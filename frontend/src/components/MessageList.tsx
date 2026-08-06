@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { Block, ChatMessage, ReplyStats } from '../types';
+import type { AgentStep, Attachment, Block, ChatMessage, ReplyStats } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
@@ -7,6 +7,7 @@ import { CodeBlock } from './CodeBlock';
 import {
   ArrowDownIcon,
   CheckIcon,
+  CloseIcon,
   CopyIcon,
   EditIcon,
   ForkIcon,
@@ -197,6 +198,97 @@ function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: numbe
   );
 }
 
+/* ============ 工具调用步骤(agent 模式:摘要条 + 点击弹出层展开) ============ */
+function fmtSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function ToolSteps({ steps }: { steps: AgentStep[] }) {
+  const [open, setOpen] = useState(false);
+  if (steps.length === 0) return null;
+  const doneCount = steps.filter((s) => s.status === 'done').length;
+  const running = steps.some((s) => s.status === 'running');
+  const denied = steps.some((s) => s.status === 'denied');
+  const failed = steps.some((s) => s.status === 'error');
+
+  return (
+    <>
+      <button
+        className="tool-steps-bar"
+        title="点击查看工具调用详情"
+        onClick={() => setOpen(true)}
+      >
+        <span className="tool-steps-bar-icon">⚙</span>
+        <span className="tool-steps-bar-text">
+          工具调用 · {steps.map((s) => s.tool).join(' → ')}
+        </span>
+        <span className="tool-steps-bar-state">
+          {running ? '进行中…' : `${doneCount}/${steps.length} 完成`}
+          {failed ? ' · 有失败' : ''}
+          {denied ? ' · 有拒绝' : ''}
+        </span>
+      </button>
+
+      {open && (
+        <div className="overlay" onClick={() => setOpen(false)}>
+          <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-head">
+              <span className="toolask-title">工具调用详情</span>
+              <button className="icon-btn" aria-label="关闭" onClick={() => setOpen(false)}>
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="dialog-body toolsteps-list scroll">
+              {steps.map((s) => (
+                <div key={s.id} className={`tool-step ${s.status}`}>
+                  <div className="tool-step-head">
+                    <span className={`tool-step-dot ${s.status}`}></span>
+                    <code className="tool-step-name">{s.tool}</code>
+                    <span className="tool-step-state">
+                      {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
+                    </span>
+                  </div>
+                  {s.args && s.args !== '{}' && <pre className="tool-step-args">{s.args}</pre>}
+                  {s.result && <pre className="tool-step-result">{s.result}</pre>}
+                  {s.attachments && s.attachments.length > 0 && (
+                    <div className="tool-step-files">
+                      {s.attachments.map((a) => (
+                        <span key={a.path} className="tool-step-file" title={a.path}>
+                          📎 {a.name} ({fmtSize(a.size)})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ============ 展示附件(气泡末尾,可另存) ============ */
+function Attachments({ atts, onSave }: { atts: Attachment[]; onSave: (path: string) => void }) {
+  if (atts.length === 0) return null;
+  return (
+    <div className="msg-attachments">
+      {atts.map((a) => (
+        <div key={a.path} className="attach-item" title={a.path}>
+          <span className="attach-name">📎 {a.name}</span>
+          <span className="attach-size">{fmtSize(a.size)}</span>
+          <button className="btn-outline small" onClick={() => onSave(a.path)}>
+            另存为
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ============ 消息操作按钮 ============ */
 function ActButton({
   title,
@@ -228,6 +320,7 @@ function ActButton({
 interface MessageItemProps {
   convId: string;
   msg: ChatMessage;
+  onSaveAttachment: (path: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -238,6 +331,7 @@ interface MessageItemProps {
 const MessageItem = memo(function MessageItem({
   convId,
   msg,
+  onSaveAttachment,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -248,6 +342,12 @@ const MessageItem = memo(function MessageItem({
   const blocks = useMemo<Block[]>(
     () => (msg.blocks && msg.blocks.length ? msg.blocks : markdownToBlocks(msg.text || '')),
     [msg.text, msg.blocks]
+  );
+
+  /* 展示附件:从工具步骤中收集(show_files 结果) */
+  const attachments = useMemo<Attachment[]>(
+    () => (msg.steps || []).flatMap((s) => s.attachments || []),
+    [msg.steps]
   );
 
   const [copied, setCopied] = useState(false);
@@ -326,6 +426,7 @@ const MessageItem = memo(function MessageItem({
           ) : (
             <>
               {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
+              {msg.steps && msg.steps.length > 0 && <ToolSteps steps={msg.steps} />}
               {blocks.map((b, i) => (
                 <BlockView
                   key={i}
@@ -335,6 +436,7 @@ const MessageItem = memo(function MessageItem({
                   cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
                 />
               ))}
+              <Attachments atts={attachments} onSave={onSaveAttachment} />
             </>
           )}
         </div>
@@ -385,6 +487,7 @@ interface MessageListProps {
   convId: string;
   messages: ChatMessage[];
   onChip: (q: string) => void;
+  onSaveAttachment: (path: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -396,6 +499,7 @@ export function MessageList({
   convId,
   messages,
   onChip,
+  onSaveAttachment,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -496,6 +600,7 @@ export function MessageList({
               key={m.id}
               convId={convId}
               msg={m}
+              onSaveAttachment={onSaveAttachment}
               onRegenerate={onRegenerate}
               onFork={onFork}
               onEditMsg={onEditMsg}

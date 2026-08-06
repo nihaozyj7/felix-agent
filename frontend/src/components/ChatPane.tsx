@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChatMessage } from '../types';
-import { ChatBubbleIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, HistoryIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
 
@@ -24,6 +24,12 @@ interface ChatPaneProps {
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
+  /** 打开文件夹(分叉对话并设为工作区) */
+  onOpenFolder: () => void;
+  /** 打开版本历史(回退对话与代码) */
+  onHistory: () => void;
+  /** 保存展示附件到用户选择位置 */
+  onSaveAttachment: (path: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -51,6 +57,9 @@ export function ChatPane(props: ChatPaneProps) {
     onSend,
     onStop,
     onAttach,
+    onOpenFolder,
+    onHistory,
+    onSaveAttachment,
     onRegenerate,
     onFork,
     onEditMsg,
@@ -80,6 +89,12 @@ export function ChatPane(props: ChatPaneProps) {
         </button>
         <span className="chat-title">{title}</span>
         <div className="chat-head-spacer"></div>
+        <button className="icon-btn" title="打开文件夹(分叉对话,设为工作区)" aria-label="打开文件夹" onClick={onOpenFolder}>
+          <FolderIcon />
+        </button>
+        <button className="icon-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" onClick={onHistory}>
+          <HistoryIcon />
+        </button>
         <button className="icon-btn" title="清空对话" aria-label="清空对话" onClick={onClear}>
           <TrashIcon />
         </button>
@@ -91,6 +106,7 @@ export function ChatPane(props: ChatPaneProps) {
         convId={convId}
         messages={messages}
         onChip={onSend}
+        onSaveAttachment={onSaveAttachment}
         onRegenerate={onRegenerate}
         onFork={onFork}
         onEditMsg={onEditMsg}

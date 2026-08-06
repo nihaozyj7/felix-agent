@@ -23,7 +23,7 @@ type StreamRequest struct {
 	Model     string    `json:"model"`
 	ConvId    string    `json:"convId"`
 	RequestId string    `json:"requestId"`
-	Thinking  bool      `json:"thinking"` // 思考模式开关
+	Thinking  bool      `json:"thinking"` // 思考模式开关(agent 循环暂不使用)
 }
 
 type Usage struct {
@@ -33,8 +33,17 @@ type Usage struct {
 	CacheMissTokens  int `json:"cacheMissTokens"`
 }
 
+// StreamAttachment 展示类工具(show_files)产生的附件
+// 前端渲染在回复气泡末尾,用户可另存到其他位置
+
+type StreamAttachment struct {
+	Path string `json:"path"` // 文件绝对路径
+	Name string `json:"name"` // 文件名
+	Size int64  `json:"size"` // 字节数
+}
+
 type StreamEvent struct {
-	Kind        string `json:"kind"` // "start" | "chunk" | "done" | "error"
+	Kind        string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "done" | "error"
 	ConvId      string `json:"convId"`
 	RequestId   string `json:"requestId"`
 	Model       string `json:"model"`
@@ -46,6 +55,13 @@ type StreamEvent struct {
 	Usage       *Usage `json:"usage,omitempty"`
 	FirstMs     int64  `json:"firstMs,omitempty"`
 	TotalMs     int64  `json:"totalMs,omitempty"`
+	/* ---- agent 工具调用事件字段 ---- */
+	CallId      string             `json:"callId,omitempty"`      // 工具调用 id
+	Tool        string             `json:"tool,omitempty"`        // 工具名
+	Args        string             `json:"args,omitempty"`        // 工具参数(JSON 字符串)
+	Result      string             `json:"result,omitempty"`      // 工具执行结果
+	Round       int                `json:"round,omitempty"`       // 工具循环轮次
+	Attachments []StreamAttachment `json:"attachments,omitempty"` // 展示类工具的附件
 }
 
 const streamEventTopic = "chat:stream"
@@ -127,58 +143,9 @@ func (a *App) StartStream(req StreamRequest) {
 
 	a.emitStream(StreamEvent{Kind: "start", ConvId: req.ConvId, RequestId: req.RequestId, Model: model})
 
-	ctx, cancel := context.WithCancel(a.ctx)
-	a.mu.Lock()
-	a.streams[req.RequestId] = cancel
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		delete(a.streams, req.RequestId)
-		a.mu.Unlock()
-	}()
-
-	start := time.Now()
-	var firstAt time.Time
-	var buf, thinkBuf strings.Builder
-	var usage Usage
-
-	err := streamLLM(ctx, baseURL, apiKey, model, req.Prompt, req.History, req.Thinking,
-		func(delta, thinkDelta string) {
-			if thinkDelta != "" {
-				thinkBuf.WriteString(thinkDelta)
-				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, ThinkDelta: thinkDelta})
-			}
-			if delta != "" {
-				if firstAt.IsZero() {
-					firstAt = time.Now()
-				}
-				buf.WriteString(delta)
-				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, Delta: delta})
-			}
-		},
-		func(u Usage) {
-			usage = u
-		},
-	)
-
-	if err != nil {
-		if ctx.Err() != nil {
-			return // 用户主动停止,前端已处理
-		}
-		a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
-		return
-	}
-
-	a.emitStream(StreamEvent{
-		Kind:        "done",
-		ConvId:      req.ConvId,
-		RequestId:   req.RequestId,
-		Content:     buf.String(),
-		ThinkContent: thinkBuf.String(),
-		Usage:       &usage,
-		FirstMs:     firstAt.Sub(start).Milliseconds(),
-		TotalMs:     time.Since(start).Milliseconds(),
-	})
+	/* 对话自身即 agent:总是启用工具调用循环(内置 + MCP 工具) */
+	a.runAgent(req, cfg, baseURL, apiKey, model)
+	return
 }
 
 // StopStream 取消指定请求的流式生成(前端停止按钮调用)

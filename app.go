@@ -18,13 +18,37 @@ type App struct {
 	mu  sync.Mutex
 	// 流式请求取消表:requestId -> cancel
 	streams map[string]context.CancelFunc
+	// MCP 服务器管理
+	mcp *mcpManager
+	// 工具调用确认(ask 模式):callId -> 等待中的确认
+	toolAskMu  sync.Mutex
+	toolAskMap map[string]*toolAskEntry
 }
 
 func NewApp() *App {
-	return &App{streams: map[string]context.CancelFunc{}}
+	return &App{
+		streams:    map[string]context.CancelFunc{},
+		mcp:        newMCPManager(),
+		toolAskMap: map[string]*toolAskEntry{},
+	}
 }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	go func() {
+		// 启动时后台连接已启用的 MCP server(不阻塞界面)
+		cfg := a.loadSettings()
+		enabled := 0
+		for _, sc := range cfg.MCPServers {
+			if sc.Enabled {
+				enabled++
+			}
+		}
+		if enabled > 0 {
+			a.RefreshMCP()
+		}
+	}()
+}
 
 /* ================= 大模型对话 ================= */
 

@@ -14,6 +14,18 @@ import (
 
 /* ================= 应用设置(持久化到用户配置目录) ================= */
 
+// MCPServerConfig 一个 MCP server 接入配置(stdio / http / sse)
+type MCPServerConfig struct {
+	Name    string            `json:"name"`    // 唯一名,工具命名 mcp__<name>__<tool>
+	Type    string            `json:"type"`    // "stdio" | "http" | "sse"
+	Command string            `json:"command"` // stdio:可执行文件
+	Args    []string          `json:"args"`    // stdio:参数
+	Env     map[string]string `json:"env"`     // stdio:附加环境变量
+	URL     string            `json:"url"`     // http/sse:远程地址
+	Headers map[string]string `json:"headers"` // http/sse:静态请求头
+	Enabled bool              `json:"enabled"` // 是否启用(启用后连接并暴露工具)
+}
+
 type Settings struct {
 	APIServer     string   `json:"apiServer"`     // OpenAI 兼容 API 地址
 	APIKey        string   `json:"apiKey"`        // 密钥
@@ -24,6 +36,11 @@ type Settings struct {
 	Theme         string   `json:"theme"`         // "dark" | "light"
 	FontFamily    string   `json:"fontFamily"`    // 字体(key,前端映射 CSS)
 	CodeCollapsed *bool    `json:"codeCollapsed"` // 代码块默认折叠(指针:兼容旧配置缺省 true)
+	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
+	PermissionMode string            `json:"permissionMode"` // 工具权限模式:"auto" | "ask" | "yolo"
+	DisabledTools  []string          `json:"disabledTools"`  // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
+	MCPServers     []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
+	SkillDirs      []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
 }
 
 const settingsFile = "settings.json"
@@ -43,11 +60,33 @@ func settingsDir() (string, error) {
 func defaultSettings() Settings {
 	trueVal := true
 	return Settings{
-		APIServer:     "https://api.deepseek.com/v1",
-		Theme:         "dark",
-		FontSize:      14,
-		Models:        []string{},
-		CodeCollapsed: &trueVal,
+		APIServer:      "https://api.deepseek.com/v1",
+		Theme:          "dark",
+		FontSize:       14,
+		Models:         []string{},
+		CodeCollapsed:  &trueVal,
+		PermissionMode: "auto", // 默认工具自动执行(仅限工作区内写入)
+		DisabledTools:  []string{},
+		MCPServers:     []MCPServerConfig{},
+		SkillDirs:      []string{},
+	}
+}
+
+// normalizeAgentSettings 规范化 agent 能力相关字段(防御旧配置/脏数据)
+func normalizeAgentSettings(cfg *Settings) {
+	switch cfg.PermissionMode {
+	case "ask", "yolo":
+	default:
+		cfg.PermissionMode = "auto"
+	}
+	if cfg.DisabledTools == nil {
+		cfg.DisabledTools = []string{}
+	}
+	if cfg.MCPServers == nil {
+		cfg.MCPServers = []MCPServerConfig{}
+	}
+	if cfg.SkillDirs == nil {
+		cfg.SkillDirs = []string{}
 	}
 }
 
@@ -76,6 +115,7 @@ func (a *App) loadSettings() Settings {
 		trueVal := true
 		cfg.CodeCollapsed = &trueVal
 	}
+	normalizeAgentSettings(&cfg)
 	return cfg
 }
 
@@ -102,6 +142,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = "dark"
 	}
+	normalizeAgentSettings(&cfg)
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

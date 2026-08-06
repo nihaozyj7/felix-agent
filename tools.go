@@ -1,0 +1,405 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+/* ================= 内置工具:agent 可调用的能力 =================
+ *
+ * 工具分两类:
+ *   - 内置工具:list_dir / read_file / write_file / grep / remember / forget / use_skill
+ *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
+ *
+ * 工作区所有权:写入类工具(write_file / remember / forget)默认只允许落在
+ * 当前对话的工作区内;只读工具可访问任意本地路径。
+ */
+
+// ToolHandler 工具执行函数。ctx 中带 agentCtxKey("workspace") 等工作区信息。
+type ToolHandler func(ctx context.Context, args json.RawMessage) (string, error)
+
+// Tool 一个工具的完整定义
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	ReadOnly    bool            `json:"readOnly"`    // 只读工具默认放行(参考 reasonix 权限模型)
+	AlwaysAsk   bool            `json:"alwaysAsk"`   // 危险工具(如 run_command):除 yolo 外必须用户确认
+	Schema      json.RawMessage `json:"schema"`      // OpenAI function parameters JSON Schema
+	Handler     ToolHandler     `json:"-"`
+}
+
+/* ---------------- 内置工具注册 ---------------- */
+
+var builtinTools []*Tool
+
+func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
+
+func init() {
+	registerTool(&Tool{
+		Name:        "list_dir",
+		Description: "列出目录内容。返回目录下的条目(文件/文件夹)名称与大小,不递归。",
+		ReadOnly:    true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "目录路径;留空表示当前对话的工作区根目录" }
+			},
+			"required": []
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			dir := p.Path
+			if strings.TrimSpace(dir) == "" {
+				dir = ctxWorkspace(ctx)
+			}
+			if dir == "" {
+				return "", fmt.Errorf("缺少 path 且当前对话无工作区")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return "", err
+			}
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				info, _ := e.Info()
+				size := int64(-1)
+				if info != nil && !e.IsDir() {
+					size = info.Size()
+				}
+				name := e.Name()
+				if e.IsDir() {
+					name += "/"
+				}
+				if size >= 0 {
+					names = append(names, fmt.Sprintf("%s\t(%d bytes)", name, size))
+				} else {
+					names = append(names, name)
+				}
+			}
+			sort.Strings(names)
+			return "目录 " + dir + " 共 " + fmt.Sprintf("%d", len(entries)) + " 项:\n" + strings.Join(names, "\n"), nil
+		},
+	})
+
+	registerTool(&Tool{
+		Name:        "read_file",
+		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。超过 200KB 时截断。",
+		ReadOnly:    true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" }
+			},
+			"required": ["path"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			full, err := resolveInWorkspace(ctx, p.Path)
+			if err != nil {
+				return "", err
+			}
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return "", err
+			}
+			const limit = 200 << 10
+			if len(data) > limit {
+				return string(data[:limit]) + "\n…(文件过大,已截断前 200KB)", nil
+			}
+			return string(data), nil
+		},
+	})
+
+	registerTool(&Tool{
+		Name:        "write_file",
+		Description: "写入文件(覆盖)。路径必须位于当前对话的工作区内(工作区所有权)。父目录不存在时自动创建。",
+		ReadOnly:    false,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "相对工作区的文件路径,如 \"notes/plan.md\"" },
+				"content": { "type": "string", "description": "要写入的完整内容" }
+			},
+			"required": ["path", "content"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			ws := ctxWorkspace(ctx)
+			if ws == "" {
+				return "", fmt.Errorf("当前对话无工作区,无法写入")
+			}
+			target := filepath.Join(ws, filepath.Clean(p.Path))
+			if !pathInWorkspace(ws, target) {
+				return "", fmt.Errorf("拒绝:写入路径超出工作区(工作区所有权)")
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(target, []byte(p.Content), 0o644); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
+		},
+	})
+
+	registerTool(&Tool{
+		Name:        "grep",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。返回匹配的文件:行号:内容,上限 100 条。",
+		ReadOnly:    true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"pattern": { "type": "string", "description": "搜索的正则表达式" },
+				"dir": { "type": "string", "description": "搜索目录;留空表示当前对话的工作区根目录" }
+			},
+			"required": ["pattern"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Pattern string `json:"pattern"`
+				Dir     string `json:"dir"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(p.Pattern) == "" {
+				return "", fmt.Errorf("pattern 不能为空")
+			}
+			dir := p.Dir
+			if strings.TrimSpace(dir) == "" {
+				dir = ctxWorkspace(ctx)
+			}
+			if dir == "" {
+				return "", fmt.Errorf("缺少 dir 且当前对话无工作区")
+			}
+			re, err := compileRegex(p.Pattern)
+			if err != nil {
+				return "", err
+			}
+			var out []string
+			err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return nil
+				}
+				if d.IsDir() {
+					// 跳过 .git / node_modules 等目录,不进入遍历
+					if isSkipDir(d.Name()) {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if len(out) >= 100 {
+					return filepath.SkipAll
+				}
+				info, _ := d.Info()
+				if info != nil && info.Size() > 2<<20 {
+					return nil
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return nil
+				}
+				lines := strings.Split(string(data), "\n")
+				for i, line := range lines {
+					if re.MatchString(line) {
+						rel, _ := filepath.Rel(dir, path)
+						out = append(out, fmt.Sprintf("%s:%d: %s", rel, i+1, truncate(strings.TrimSpace(line), 200)))
+						if len(out) >= 100 {
+							break
+						}
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return "", err
+			}
+			if len(out) == 0 {
+				return "未找到匹配", nil
+			}
+			return fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n")), nil
+		},
+	})
+
+	registerTool(&Tool{
+		Name:        "show_files",
+		Description: "展示文件:把工作区中的一个或多个文件以附件形式展示给用户(渲染在回复气泡末尾),用户可另存到其他位置。路径可相对工作区或绝对路径。",
+		ReadOnly:    true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"paths": { "type": "array", "items": { "type": "string" }, "description": "要展示的文件路径列表(相对工作区或绝对路径)" }
+			},
+			"required": ["paths"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Paths []string `json:"paths"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			if len(p.Paths) == 0 {
+				return "", fmt.Errorf("paths 不能为空")
+			}
+			files := make([]attachmentFile, 0, len(p.Paths))
+			for _, path := range p.Paths {
+				full, err := resolveInWorkspace(ctx, path)
+				if err != nil {
+					return "", err
+				}
+				info, err := os.Stat(full)
+				if err != nil {
+					return "", fmt.Errorf("无法访问 %s: %v", path, err)
+				}
+				if info.IsDir() {
+					return "", fmt.Errorf("%s 是目录,show_files 只支持文件", path)
+				}
+				files = append(files, attachmentFile{
+					Path: full,
+					Name: filepath.Base(full),
+					Size: info.Size(),
+				})
+			}
+			data, err := json.Marshal(files)
+			if err != nil {
+				return "", err
+			}
+			return string(data), nil
+		},
+	})
+
+	registerTool(&Tool{
+		Name:        "run_command",
+		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;属于危险操作,执行前需要用户确认。",
+		ReadOnly:    false,
+		AlwaysAsk:   true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"command": { "type": "string", "description": "要执行的完整命令,如 \"dir\" 或 \"go test ./...\"" },
+				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
+				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" }
+			},
+			"required": ["command", "purpose", "impact"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Command string `json:"command"`
+				Purpose string `json:"purpose"`
+				Impact  string `json:"impact"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(p.Command) == "" {
+				return "", fmt.Errorf("command 不能为空")
+			}
+			if strings.TrimSpace(p.Purpose) == "" {
+				return "", fmt.Errorf("purpose(命令功能说明)必填")
+			}
+			if strings.TrimSpace(p.Impact) == "" {
+				return "", fmt.Errorf("impact(可能造成的后果)必填")
+			}
+			return runCommand(ctx, p.Command)
+		},
+	})
+}
+
+/* ---------------- 工具辅助 ---------------- */
+
+// resolveInWorkspace 把相对工作区/绝对路径解析为绝对路径。
+// 相对路径一律锚定到当前对话工作区;绝对路径原样返回(只读工具允许)。
+func resolveInWorkspace(ctx context.Context, p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", fmt.Errorf("路径不能为空")
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	ws := ctxWorkspace(ctx)
+	if ws == "" {
+		return "", fmt.Errorf("相对路径需要当前对话工作区")
+	}
+	return filepath.Join(ws, filepath.Clean(p)), nil
+}
+
+func isSkipDir(name string) bool {
+	lower := strings.ToLower(name)
+	for _, s := range []string{".git", "node_modules", ".cache", "__pycache__"} {
+		if lower == s {
+			return true
+		}
+	}
+	return false
+}
+
+// builtinToolSchemas 返回供模型使用的全部内置工具 schema(OpenAI tools 格式)
+func builtinToolSchemas() []map[string]any {
+	out := make([]map[string]any, 0, len(builtinTools))
+	for _, t := range builtinTools {
+		var schema map[string]any
+		if err := json.Unmarshal(t.Schema, &schema); err != nil {
+			schema = map[string]any{"type": "object"}
+		}
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        t.Name,
+				"description": t.Description,
+				"parameters":  schema,
+			},
+		})
+	}
+	return out
+}
+
+// findBuiltinTool 按名称找内置工具
+func findBuiltinTool(name string) *Tool {
+	for _, t := range builtinTools {
+		if t.Name == name {
+			return t
+		}
+	}
+	return nil
+}
+
+// compileRegex 编译用户提供的正则;自动加 (?i) 不区分大小写更友好
+func compileRegex(pattern string) (*regexp.Regexp, error) {
+	if !strings.HasPrefix(pattern, "(?i)") {
+		pattern = "(?i)" + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		// 用户写的正则可能带 ^$ 等,原样重试一次
+		re2, err2 := regexp.Compile(strings.TrimPrefix(pattern, "(?i)"))
+		if err2 != nil {
+			return nil, fmt.Errorf("正则无效: %v", err)
+		}
+		return re2, nil
+	}
+	return re, nil
+}

@@ -1,0 +1,232 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+)
+
+/* ================= 版本管理:工作区即 git 仓库,agent 对话完成自动提交 =================
+ *
+ * 每个对话工作区都是一个 git 仓库(懒初始化)。agent 对话完成(有文件修改)时,
+ * 前端调用 CommitWorkspace 把对话快照 conversation.json 与全部文件改动一起提交一次。
+ * 用户可以查看提交历史并回退——回退同时恢复当时的代码(工作区文件)与对话快照
+ * (前端据此恢复对话消息)。
+ */
+
+const convSnapshotFile = "conversation.json"
+
+// ConvSnapshot 对话快照(写进工作区并纳入 git 提交)
+type ConvSnapshot struct {
+	ConvId   string          `json:"convId"`
+	Title    string          `json:"title"`
+	Summary  string          `json:"summary"`
+	Time     string          `json:"time"`
+	Messages json.RawMessage `json:"messages"` // 前端 ChatMessage[] 原始数据
+}
+
+/* ---------------- git 仓库操作 ---------------- */
+
+// ensureGitRepo 懒初始化工作区 git 仓库,返回 *git.Repository
+func ensureGitRepo(ws string) (*git.Repository, error) {
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		return nil, err
+	}
+	repo, err := git.PlainInit(ws, false)
+	if err == git.ErrRepositoryAlreadyExists {
+		return git.PlainOpen(ws)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
+}
+
+// CommitResult 提交结果
+type CommitResult struct {
+	Hash      string `json:"hash"`      // 提交 hash(无改动时为 "")
+	Committed bool   `json:"committed"` // 是否产生了新提交
+	Message   string `json:"message"`
+}
+
+// CommitWorkspace 把对话快照与工作区文件改动一起提交。
+// 前端在每次对话完成(agent 或普通流式)后调用;无改动时不产生空提交。
+func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMessage) CommitResult {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return CommitResult{Message: "工作区不可用"}
+	}
+	// 写对话快照
+	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: time.Now().Format("2006-01-02 15:04"), Messages: messages}
+	data, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return CommitResult{Message: "快照序列化失败"}
+	}
+	if err := os.WriteFile(filepath.Join(ws, convSnapshotFile), data, 0o644); err != nil {
+		return CommitResult{Message: "快照写入失败"}
+	}
+
+	repo, err := ensureGitRepo(ws)
+	if err != nil {
+		return CommitResult{Message: "git 仓库初始化失败:" + err.Error()}
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return CommitResult{Message: err.Error()}
+	}
+	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		return CommitResult{Message: "git add 失败:" + err.Error()}
+	}
+	st, err := wt.Status()
+	if err != nil {
+		return CommitResult{Message: err.Error()}
+	}
+	if st.IsClean() {
+		head, _ := repo.Head()
+		h := ""
+		if head != nil {
+			h = head.Hash().String()[:7]
+		}
+		return CommitResult{Hash: h, Committed: false, Message: "无改动,跳过提交"}
+	}
+
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "对话更新"
+	}
+	if len([]rune(title)) > 40 {
+		title = string([]rune(title)[:40])
+	}
+	msg := "对话: " + title
+	now := time.Now()
+	hash, err := wt.Commit(msg, &git.CommitOptions{
+		Author: &object.Signature{Name: "nyaachat", Email: "agent@nyaachat.local", When: now},
+	})
+	if err != nil {
+		return CommitResult{Message: "提交失败:" + err.Error()}
+	}
+	return CommitResult{Hash: hash.String(), Committed: true, Message: msg}
+}
+
+// WorkspaceCommit 一条提交记录
+type WorkspaceCommit struct {
+	Hash    string `json:"hash"`
+	Short   string `json:"short"`
+	Message string `json:"message"`
+	When    string `json:"when"`
+	Files   int    `json:"files"`
+}
+
+// ListWorkspaceCommits 列出工作区的提交历史(新→旧)
+func (a *App) ListWorkspaceCommits(convId string) []WorkspaceCommit {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return nil
+	}
+	repo, err := git.PlainOpen(ws)
+	if err != nil {
+		return nil // 尚无仓库 → 无提交
+	}
+	iter, err := repo.Log(&git.LogOptions{})
+	if err != nil {
+		return nil
+	}
+	defer iter.Close()
+	var out []WorkspaceCommit
+	_ = iter.ForEach(func(c *object.Commit) error {
+		if len(out) >= 50 {
+			return nil
+		}
+		files := 0
+		if st, err := c.Stats(); err == nil {
+			files = len(st)
+		}
+		out = append(out, WorkspaceCommit{
+			Hash:    c.Hash.String(),
+			Short:   c.Hash.String()[:7],
+			Message: c.Message,
+			When:    c.Committer.When.Local().Format("2006-01-02 15:04"),
+			Files:   files,
+		})
+		return nil
+	})
+	return out
+}
+
+// RevertResult 回退结果
+type RevertResult struct {
+	Hash    string          `json:"hash"`    // 回退到的提交 hash
+	Ok      bool            `json:"ok"`
+	Error   string          `json:"error"`
+	Snapshot *ConvSnapshot  `json:"snapshot,omitempty"` // 该提交的对话快照(前端恢复对话用)
+}
+
+// RevertWorkspace 把工作区回退到指定提交(硬回退),返回该提交的对话快照。
+func (a *App) RevertWorkspace(convId, hash string) RevertResult {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return RevertResult{Error: "工作区不可用"}
+	}
+	repo, err := git.PlainOpen(ws)
+	if err != nil {
+		return RevertResult{Error: "该对话尚无版本历史"}
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return RevertResult{Error: err.Error()}
+	}
+	if err := wt.Reset(&git.ResetOptions{Commit: plumbing.NewHash(hash), Mode: git.HardReset}); err != nil {
+		return RevertResult{Error: "回退失败:" + err.Error()}
+	}
+	// 读取快照
+	var snap *ConvSnapshot
+	if data, err := os.ReadFile(filepath.Join(ws, convSnapshotFile)); err == nil {
+		var s ConvSnapshot
+		if json.Unmarshal(data, &s) == nil {
+			snap = &s
+		}
+	}
+	return RevertResult{Hash: hash, Ok: true, Snapshot: snap}
+}
+
+// WorkspaceStatus 工作区当前 git 状态(未提交改动数)
+type WorkspaceStatus struct {
+	IsRepo  bool     `json:"isRepo"`
+	Changed int      `json:"changed"` // 未提交改动文件数
+	Files   []string `json:"files"`
+}
+
+// GetWorkspaceStatus 返回工作区是否有未提交改动(供前端显示提示)
+func (a *App) GetWorkspaceStatus(convId string) WorkspaceStatus {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return WorkspaceStatus{}
+	}
+	repo, err := git.PlainOpen(ws)
+	if err != nil {
+		return WorkspaceStatus{}
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return WorkspaceStatus{}
+	}
+	st, err := wt.Status()
+	if err != nil {
+		return WorkspaceStatus{IsRepo: true}
+	}
+	var files []string
+	for f, s := range st {
+		if s.Worktree != git.Unmodified || s.Staging != git.Unmodified {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	return WorkspaceStatus{IsRepo: true, Changed: len(files), Files: files}
+}

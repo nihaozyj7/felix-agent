@@ -21,3 +21,6 @@ Thumbs.db
 # ---- Reasonix 工具配置(会话/任务数据) ----
 .reasonix/
 reasonix.toml
+
+# ---- 根目录构建产物 ----
+nyaachat.exe

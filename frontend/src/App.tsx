@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { ChatMessage, Conversation, ReplyStats, Settings } from './types';
+import type { AgentStep, ChatMessage, Conversation, ReplyStats, Settings } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { blocksToText } from './utils/markdown';
 import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
@@ -11,7 +11,9 @@ import { StatusBar } from './components/StatusBar';
 import { Toast } from './components/Toast';
 import { SettingsModal } from './components/SettingsModal';
 import { ContextManagerModal } from './components/ContextManagerModal';
-import type { WailsChatMessage, WailsStreamEvent } from './wails.d';
+import { ToolAskModal } from './components/ToolAskModal';
+import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
+import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent } from './wails.d';
 
 const STORE_KEY = 'wrc-chat-state-v1';
 const MODEL_KEY = 'wrc-chat-model';
@@ -56,6 +58,10 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
+  permissionMode: 'auto',
+  disabledTools: [],
+  mcpServers: [],
+  skillDirs: [],
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -69,6 +75,11 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
+  /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
+  if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
+  if (!base.disabledTools) base.disabledTools = [];
+  if (!base.mcpServers) base.mcpServers = [];
+  if (!base.skillDirs) base.skillDirs = [];
   return base;
 }
 
@@ -93,6 +104,14 @@ export default function App() {
   const stopRef = useRef<{ stop: () => void } | null>(null);
   const timerRef = useRef<number | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
+
+  /* agent:工具权限确认 / 版本历史 */
+  const [toolAsk, setToolAsk] = useState<{ callId: string; tool: string; args: string } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  /* 最新状态镜像:供异步事件回调(流式 done/commit)读取最新 conversations */
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
 
   const { conversations, activeId } = chat;
   const active = conversations.find((c) => c.id === activeId) || null;
@@ -214,17 +233,33 @@ export default function App() {
   /* ---------- 会话操作 ---------- */
   const selectConv = (id: string) => setChat((s) => ({ ...s, activeId: id }));
 
+  /** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\nyaachat\workspace\<id>),回填路径 */
+  const ensureConvWorkspace = (convId: string) => {
+    const go = window.go;
+    if (!go?.main?.App?.CreateWorkspace) return;
+    go.main.App.CreateWorkspace(convId)
+      .then((path) => {
+        if (path) patchConv(convId, { workspace: path });
+      })
+      .catch(() => undefined);
+  };
+
+  /** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent) */
+  const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
+    id,
+    title: '新对话',
+    group: '今天',
+    time: nowTime(),
+    summary: '开始一段新的对话',
+    messages: [],
+    ...extra,
+  });
+
   const newConv = () => {
     const id = uid();
-    const conv: Conversation = {
-      id,
-      title: '新对话',
-      group: '今天',
-      time: nowTime(),
-      summary: '开始一段新的对话',
-      messages: [],
-    };
+    const conv = makeConv(id);
     setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
     setSearch('');
   };
 
@@ -234,7 +269,26 @@ export default function App() {
       const nextActive = s.activeId === id ? (rest.length ? rest[0].id : null) : s.activeId;
       return { conversations: rest, activeId: nextActive };
     });
+    window.go?.main?.App?.DeleteWorkspace(id).catch(() => undefined);
     toastMsg('已删除对话');
+  };
+
+  /** 打开文件夹:选择目录 → 自动分叉一个新对话,工作区设为该文件夹 */
+  const openFolder = async () => {
+    const go = window.go;
+    if (!go?.main?.App?.OpenWorkspaceFolder) {
+      toastMsg('浏览器预览模式不支持打开文件夹');
+      return;
+    }
+    const res = await go.main.App.OpenWorkspaceFolder();
+    if (res.error) {
+      if (res.error !== '已取消') toastMsg(res.error);
+      return;
+    }
+    const conv = makeConv(res.convId, { workspace: res.path });
+    setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: res.convId }));
+    setSearch('');
+    toastMsg('已打开文件夹,分叉为新对话');
   };
 
   const clearActive = () => {
@@ -272,6 +326,44 @@ export default function App() {
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) => (c.id === convId ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  /* agent 工具步骤辅助 */
+  const addStep = (convId: string, msgId: string, step: AgentStep) => {
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: c.messages.map((m) => {
+                if (m.id !== msgId) return m;
+                // 同 callId 已存在则幂等跳过(ask/确认流程可能重复收到 tool_call)
+                if ((m.steps || []).some((st) => st.id === step.id)) return m;
+                return { ...m, steps: [...(m.steps || []), step] };
+              }),
+            }
+          : c
+      ),
+    }));
+  };
+
+  const updateStep = (convId: string, msgId: string, callId: string, patch: Partial<AgentStep>) => {
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === msgId
+                  ? { ...m, steps: (m.steps || []).map((st) => (st.id === callId ? { ...st, ...patch } : st)) }
+                  : m
+              ),
+            }
+          : c
+      ),
     }));
   };
 
@@ -456,14 +548,50 @@ export default function App() {
             })
             .catch(() => undefined);
         }
+
+        /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
+         * 延后一拍读取最新 conversations(含刚回填的回复)。 */
+        if (go.main.App.CommitWorkspace) {
+          window.setTimeout(() => {
+            const convNow = chatRef.current.conversations.find((c) => c.id === convId);
+            if (!convNow) return;
+            go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
+              .then((res) => {
+                if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
+              })
+              .catch(() => undefined);
+          }, 120);
+        }
       } else if (ev.kind === 'error') {
         finished = true;
         unsub?.();
         stopLoop();
         stopRef.current = null;
         setStreamingActive(false);
+        setToolAsk(null);
         removeMsg(convId, aiMsgId);
         toastMsg(ev.error || '模型调用失败');
+      } else if (ev.kind === 'tool_call') {
+        /* agent:模型请求调用工具 */
+        const step: AgentStep = {
+          id: ev.callId || uid(),
+          tool: ev.tool || '',
+          args: ev.args,
+          status: 'running',
+          time: nowTime(),
+        };
+        addStep(convId, aiMsgId, step);
+      } else if (ev.kind === 'tool_result') {
+        /* agent:工具执行结果(更新对应步骤) */
+        updateStep(convId, aiMsgId, ev.callId || '', {
+          status: ev.error ? (ev.error === '用户拒绝' ? 'denied' : 'error') : 'done',
+          result: ev.error ? ev.error : (ev.result || '').slice(0, 3000),
+          error: ev.error,
+          ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
+        });
+      } else if (ev.kind === 'tool_ask') {
+        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
+        setToolAsk({ callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' });
       }
     });
 
@@ -473,6 +601,7 @@ export default function App() {
       finished = true;
       unsub?.();
       stopLoop();
+      setToolAsk(null);
       go.main.App.StopStream(requestId);
       patchMsg(convId, aiMsgId, { text: acc.slice(0, rendered), think: thinkAcc, streaming: false });
       stopRef.current = null;
@@ -505,16 +634,10 @@ export default function App() {
     let convId = activeId;
     if (!convId || !conversations.some((c) => c.id === convId)) {
       const id = uid();
-      const conv: Conversation = {
-        id,
-        title: '新对话',
-        group: '今天',
-        time: nowTime(),
-        summary: '开始一段新的对话',
-        messages: [],
-      };
+      const conv = makeConv(id);
       convId = id;
       setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+      ensureConvWorkspace(id);
     }
 
     const prev = conversations.find((c) => c.id === convId);
@@ -571,17 +694,39 @@ export default function App() {
     const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
     const base = idx >= 0 ? conv.messages.slice(0, idx + 1) : conv.messages.slice();
     const id = uid();
-    const newConv: Conversation = {
-      id,
+    const newConv = makeConv(id, {
       title: conv.title,
-      group: '今天',
-      time: nowTime(),
       summary: conv.summary,
       messages: base.map((m) => ({ ...m })),
-    };
+    });
     setChat((s) => ({ conversations: [newConv, ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
     setSearch('');
     toastMsg('已分叉到新对话');
+  };
+
+  /** 版本回退:恢复该提交的对话消息(标题/摘要/消息) */
+  const handleReverted = (snapshot: { title: string; summary: string; messages: unknown }) => {
+    let msgs: ChatMessage[] = [];
+    try {
+      if (Array.isArray(snapshot.messages)) msgs = snapshot.messages as ChatMessage[];
+    } catch {
+      msgs = [];
+    }
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === activeId
+          ? {
+              ...c,
+              ...(snapshot.title ? { title: snapshot.title } : {}),
+              ...(snapshot.summary ? { summary: snapshot.summary } : {}),
+              messages: msgs,
+            }
+          : c
+      ),
+    }));
+    toastMsg('已回退工作区与对话到该版本');
   };
 
   /** 编辑消息文本 */
@@ -623,6 +768,36 @@ export default function App() {
     toastMsg(on ? '思考模式已开启' : '思考模式已关闭');
   };
 
+  /* ---------- 工具权限确认(ask 模式) ---------- */
+  const answerToolAsk = (callId: string, allow: boolean) => {
+    setToolAsk(null);
+    window.go?.main?.App?.AnswerToolAsk(callId, allow).catch(() => undefined);
+  };
+
+  /* ---------- 设置面板的 MCP / 技能回调 ---------- */
+  const refreshMCP = async (): Promise<WailsMCPStatus[]> => {
+    const go = window.go;
+    if (!go?.main?.App?.RefreshMCP) {
+      throw new Error('浏览器预览模式不支持 MCP');
+    }
+    return go.main.App.RefreshMCP();
+  };
+
+  const listSkills = async () => {
+    const go = window.go;
+    if (!go?.main?.App?.ListSkills) {
+      throw new Error('浏览器预览模式不支持技能');
+    }
+    return go.main.App.ListSkills();
+  };
+
+  const browseFolder = async (): Promise<string | null> => {
+    const go = window.go;
+    if (!go?.main?.App?.SelectDirectory) return null;
+    const dir = await go.main.App.SelectDirectory();
+    return dir || null;
+  };
+
   /* ---------- 侧栏折叠(Ctrl+B) ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -652,6 +827,18 @@ export default function App() {
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  };
+
+  /** 保存附件到用户选择位置 */
+  const saveAttachment = async (path: string): Promise<void> => {
+    const go = window.go;
+    if (!go?.main?.App?.SaveAttachment || !active) return;
+    try {
+      const saved = await go.main.App.SaveAttachment(active.id, path);
+      if (saved) toastMsg(`已保存到 ${saved}`);
+    } catch {
+      toastMsg('附件保存失败');
+    }
   };
 
   return (
@@ -698,6 +885,9 @@ export default function App() {
           onSend={sendMessage}
           onStop={() => stopRef.current?.stop()}
           onAttach={() => toastMsg('选择文件的功能即将上线')}
+          onOpenFolder={() => void openFolder()}
+          onHistory={() => setHistoryOpen(true)}
+          onSaveAttachment={(path) => void saveAttachment(path)}
           onRegenerate={regenerate}
           onFork={forkFrom}
           onEditMsg={editMsgText}
@@ -710,6 +900,7 @@ export default function App() {
         messageCount={active ? active.messages.length : 0}
         group={active ? active.group : ''}
         hasConversation={!!active}
+        workspace={active?.workspace || ''}
       />
       <Toast message={toast} />
       <SettingsModal
@@ -718,6 +909,9 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={persistSettings}
         onFetchModels={fetchModels}
+        onRefreshMCP={refreshMCP}
+        onListSkills={listSkills}
+        onBrowseFolder={browseFolder}
       />
       <ContextManagerModal
         open={contextOpen}
@@ -725,6 +919,16 @@ export default function App() {
         onClose={() => setContextOpen(false)}
         onToggleMsg={(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)}
         onSetAll={(inContext) => active && setAllContext(active.id, inContext)}
+      />
+      <ToolAskModal
+        ask={toolAsk}
+        onAnswer={(callId, allow) => answerToolAsk(callId, allow)}
+      />
+      <WorkspaceHistoryModal
+        open={historyOpen && !!active}
+        convId={active ? active.id : ''}
+        onClose={() => setHistoryOpen(false)}
+        onReverted={handleReverted}
       />
     </>
   );

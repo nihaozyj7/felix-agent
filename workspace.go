@@ -1,0 +1,334 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+/* ================= 工作区:对话拥有独立的磁盘文件夹 =================
+ *
+ * 每个对话有一个 id,在 `%AppData%\nyaachat\workspace\<convId>\` 下拥有
+ * 一个专属文件夹(默认工作区)。当前对话的 agent 对该文件夹拥有所有权:
+ * 写入类工具默认只能落在当前对话的工作区内。
+ *
+ * 用户也可手动打开一个文件夹 → 自动分叉一个新对话,并把该文件夹设为
+ * 新对话的工作区。映射表持久化在 workspace/index.json。
+ */
+
+const workspaceIndexFile = "index.json"
+
+// validConvID 校验对话 id 字符集(防 index.json 手工篡改导致路径逃逸)
+var validConvID = regexp.MustCompile(`^[A-Za-z0-9_\-]{1,64}$`)
+
+func isValidConvID(convId string) bool {
+	return validConvID.MatchString(convId)
+}
+
+func appDataDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(dir, "nyaachat")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// workspaceRoot 返回全部对话工作区的根目录 %AppData%\nyaachat\workspace
+func workspaceRoot() (string, error) {
+	base, err := appDataDir()
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+type workspaceIndex struct {
+	mu         sync.Mutex
+	Workspaces map[string]string `json:"workspaces"` // convId -> 工作区路径
+	path       string
+}
+
+func loadWorkspaceIndex() (*workspaceIndex, error) {
+	root, err := workspaceRoot()
+	if err != nil {
+		return nil, err
+	}
+	idx := &workspaceIndex{Workspaces: map[string]string{}, path: filepath.Join(root, workspaceIndexFile)}
+	if data, err := os.ReadFile(idx.path); err == nil {
+		_ = json.Unmarshal(data, idx)
+	}
+	if idx.Workspaces == nil {
+		idx.Workspaces = map[string]string{}
+	}
+	return idx, nil
+}
+
+func (idx *workspaceIndex) save() error {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	data, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(idx.path, data, 0o644)
+}
+
+func (idx *workspaceIndex) get(convId string) (string, bool) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	p, ok := idx.Workspaces[convId]
+	return p, ok
+}
+
+func (idx *workspaceIndex) set(convId, path string) error {
+	idx.mu.Lock()
+	idx.Workspaces[convId] = path
+	idx.mu.Unlock()
+	return idx.save()
+}
+
+func (idx *workspaceIndex) remove(convId string) error {
+	idx.mu.Lock()
+	if _, ok := idx.Workspaces[convId]; ok {
+		delete(idx.Workspaces, convId)
+		idx.mu.Unlock()
+		return idx.save()
+	}
+	idx.mu.Unlock()
+	return nil
+}
+
+/* ---------------- 暴露给前端的接口 ---------------- */
+
+// CreateWorkspace 为新对话创建默认工作区文件夹(<root>/<convId>),登记映射并返回路径。
+// 已存在映射时直接返回(幂等)。
+func (a *App) CreateWorkspace(convId string) string {
+	convId = strings.TrimSpace(convId)
+	if !isValidConvID(convId) {
+		return ""
+	}
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return ""
+	}
+	if p, ok := idx.get(convId); ok && p != "" {
+		return p
+	}
+	root, err := workspaceRoot()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(root, convId)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return ""
+	}
+	_ = idx.set(convId, path)
+	return path
+}
+
+// GetWorkspace 返回对话的工作区路径(未登记时返回空)
+func (a *App) GetWorkspace(convId string) string {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return ""
+	}
+	p, _ := idx.get(convId)
+	return p
+}
+
+// DeleteWorkspace 删除对话的工作区登记。
+// 仅当工作区是应用自动创建的(位于 workspaceRoot 内)时同步删除文件夹;
+// 用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+func (a *App) DeleteWorkspace(convId string) {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return
+	}
+	p, ok := idx.get(convId)
+	if !ok {
+		return
+	}
+	_ = idx.remove(convId)
+	root, err := workspaceRoot()
+	if err != nil {
+		return
+	}
+	// 自动工作区 = 位于 workspace 根目录内的默认文件夹
+	if pathInWorkspace(root, p) && filepath.Dir(p) == root {
+		_ = os.RemoveAll(p)
+	}
+}
+
+// SaveAttachment 把展示附件保存到用户选择的位置(弹出保存对话框,复制文件)。
+// 仅允许保存当前对话工作区内的文件(工作区所有权)。
+func (a *App) SaveAttachment(convId, srcPath string) string {
+	ws, err := workspaceFor(convId)
+	if err != nil || ws == "" {
+		return ""
+	}
+	src, err := filepath.Abs(srcPath)
+	if err != nil {
+		return ""
+	}
+	if !pathInWorkspace(ws, src) {
+		return "" // 拒绝工作区外的附件另存
+	}
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	dst, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "保存附件",
+		DefaultFilename: filepath.Base(src),
+	})
+	if err != nil || dst == "" {
+		return "" // 用户取消
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return ""
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		return ""
+	}
+	return dst
+}
+
+// WorkspaceOpenResult 打开文件夹分叉对话的返回
+type WorkspaceOpenResult struct {
+	ConvId string `json:"convId"`
+	Path   string `json:"path"`
+	Error  string `json:"error"`
+}
+
+// SelectDirectory 仅弹出文件夹选择框并返回路径(设置界面添加技能目录等用,不产生对话)
+func (a *App) SelectDirectory() string {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择文件夹",
+	})
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	return abs
+}
+
+// OpenWorkspaceFolder 弹出文件夹选择框;用户选择后自动分叉一个新对话,
+// 并把所选文件夹设为新对话的工作区(返回新对话 id 与路径)。
+func (a *App) OpenWorkspaceFolder() WorkspaceOpenResult {
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择工作区文件夹(将分叉为新对话)",
+	})
+	if err != nil {
+		return WorkspaceOpenResult{Error: "选择文件夹失败:" + err.Error()}
+	}
+	if dir == "" {
+		return WorkspaceOpenResult{Error: "已取消"} // 用户取消,非错误,前端据此不动作
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return WorkspaceOpenResult{Error: err.Error()}
+	}
+	convId := fmt.Sprintf("ws-%d", time.Now().UnixNano())
+	_ = idx.set(convId, abs)
+	return WorkspaceOpenResult{ConvId: convId, Path: abs}
+}
+
+// WorkspaceListResult 对话工作区概览
+type WorkspaceListResult struct {
+	ConvId string `json:"convId"`
+	Path   string `json:"path"`
+}
+
+// ListWorkspaces 列出全部登记的工作区(设置/调试用)
+func (a *App) ListWorkspaces() []WorkspaceListResult {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return nil
+	}
+	idx.mu.Lock()
+	keys := make([]string, 0, len(idx.Workspaces))
+	for k := range idx.Workspaces {
+		keys = append(keys, k)
+	}
+	idx.mu.Unlock()
+	sort.Strings(keys)
+	out := make([]WorkspaceListResult, 0, len(keys))
+	for _, k := range keys {
+		p, _ := idx.get(k)
+		if p != "" {
+			out = append(out, WorkspaceListResult{ConvId: k, Path: p})
+		}
+	}
+	return out
+}
+
+// workspaceFor 供 agent 工具层使用:取对话工作区;未登记(老对话)时懒创建默认工作区
+func workspaceFor(convId string) (string, error) {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return "", err
+	}
+	if p, ok := idx.get(convId); ok && p != "" {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			return "", err
+		}
+		return p, nil
+	}
+	if !isValidConvID(convId) {
+		return "", fmt.Errorf("非法对话 id")
+	}
+	root, err := workspaceRoot()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(root, convId)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return "", err
+	}
+	_ = idx.set(convId, path)
+	return path, nil
+}
+
+// ctxWorkspace 从 agent 上下文取工作区路径(供工具执行)
+func ctxWorkspace(ctx context.Context) string {
+	if v, ok := ctx.Value(agentCtxKey("workspace")).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// pathInWorkspace 判断目标路径是否位于工作区内(允许直接等于工作区)
+func pathInWorkspace(ws, target string) bool {
+	ws = filepath.Clean(ws)
+	target = filepath.Clean(target)
+	rel, err := filepath.Rel(ws, target)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")
+}

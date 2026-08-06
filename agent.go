@@ -1,0 +1,474 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+/* ================= Agent 引擎:模型工具调用循环 =================
+ *
+ * agent 模式下,模型可以调用工具(内置 + MCP),执行结果回填后再继续,
+ * 直到模型给出最终回复。参考 reasonix:
+ *   - 权限(permissions):只读工具默认放行;写工具按 permissionMode
+ *     (auto 直接执行/ask 弹窗确认/yolo 全部放行);内置写工具受工作区所有权约束
+ *   - 缓存(cache):system prompt 稳定前缀(agent 角色 + 工作区记忆 + skill 索引)
+ *     字节不变,利于供应商侧 prompt-cache 命中
+ *   - 记忆(memory):工作区 AGENTS.md / MEMORY.md 常驻 system prompt
+ */
+
+// agentCtxKey 工具执行上下文的键类型
+type agentCtxKey string
+
+const (
+	agentMaxRounds = 12 // 单轮对话最多工具循环次数,防死循环
+	agentToolTime  = 300 * time.Second
+)
+
+/* ---------------- 权限 ---------------- */
+
+// permissionDecide 权限决策:是否允许执行指定工具。
+// 只读工具直接放行;AlwaysAsk 工具(如 run_command)除 yolo 外必须用户确认;
+// 其余写工具按全局模式:yolo 放行、auto 放行(内置写工具由 handler 内的
+// 工作区所有权校验兜底)、ask 需要用户确认。
+func (a *App) permissionDecide(tool *Tool, mode string, callId string) (bool, string) {
+	if tool.ReadOnly {
+		return true, ""
+	}
+	if tool.AlwaysAsk {
+		// 危险工具:yolo 放行;其余模式先确认是否已通过(同一次对话内按 callId 去重)
+		if mode == "yolo" {
+			return true, ""
+		}
+		if a.toolAskConfirmed(callId) {
+			return true, ""
+		}
+		return false, "always"
+	}
+	switch mode {
+	case "yolo":
+		return true, ""
+	case "ask":
+		if a.toolAskConfirmed(callId) {
+			return true, ""
+		}
+		return false, "ask"
+	default: // auto
+		return true, ""
+	}
+}
+
+/* ---------------- ask 确认流 ---------------- */
+
+type toolAskEntry struct {
+	ch chan bool
+}
+
+func (a *App) toolAskConfirmed(callId string) bool {
+	a.toolAskMu.Lock()
+	defer a.toolAskMu.Unlock()
+	if e, ok := a.toolAskMap[callId]; ok {
+		close(e.ch)
+		delete(a.toolAskMap, callId)
+		return true
+	}
+	return false
+}
+
+// requestToolAsk 发起一次用户确认(仅 ask 模式):发事件并阻塞等待前端
+// AnswerToolAsk。取消或超时视为拒绝。
+func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName string, args string) bool {
+	ch := make(chan bool, 1)
+	a.toolAskMu.Lock()
+	a.toolAskMap[ev.CallId] = &toolAskEntry{ch: ch}
+	a.toolAskMu.Unlock()
+	defer func() {
+		a.toolAskMu.Lock()
+		delete(a.toolAskMap, ev.CallId)
+		a.toolAskMu.Unlock()
+	}()
+	a.emitStream(StreamEvent{
+		Kind: "tool_ask", ConvId: ev.ConvId, RequestId: ev.RequestId,
+		CallId: ev.CallId, Tool: toolName, Args: args,
+	})
+	select {
+	case allow := <-ch:
+		return allow
+	case <-ctx.Done():
+		return false
+	case <-time.After(10 * time.Minute):
+		return false
+	}
+}
+
+// AnswerToolAsk 前端对工具调用的确认结果
+func (a *App) AnswerToolAsk(callId string, allow bool) {
+	a.toolAskMu.Lock()
+	e, ok := a.toolAskMap[callId]
+	if ok {
+		delete(a.toolAskMap, callId)
+	}
+	a.toolAskMu.Unlock()
+	if ok {
+		e.ch <- allow
+	}
+}
+
+/* ---------------- 上下文构建 ---------------- */
+
+// buildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
+// 对话自身即 agent:无独立 agent 定义,工具开关只影响工具 schema 暴露。
+func buildAgentSystem(cfg Settings, ws string) string {
+	var sb strings.Builder
+	sb.WriteString("你是一个智能助手,可以通过工具读取/修改当前对话的工作区、执行命令、展示文件等。\n")
+	sb.WriteString("## 环境\n")
+	if ws != "" {
+		sb.WriteString("- 当前对话工作区: " + ws + "\n")
+		sb.WriteString("- 写入文件、执行命令等操作只允许在工作区内进行(工作区所有权)。\n")
+	}
+	sb.WriteString("- 你需要调用工具完成任务时,先 read/list 了解现状,再 write/run_command 修改。\n")
+	sb.WriteString("- 展示文件用 show_files,执行命令必须给出用途与可能后果。\n")
+	sb.WriteString("- 回复使用与用户相同的语言。\n\n")
+	if mem := workspaceMemory(ws); mem != "" {
+		sb.WriteString(mem)
+		sb.WriteString("\n\n")
+	}
+	if idx := skillIndexText(cfg); idx != "" {
+		sb.WriteString(idx)
+		sb.WriteString("\n")
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+/* ---------------- 非流式带工具调用 ---------------- */
+
+type llmToolCall struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Function  struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type llmResp struct {
+	Content    string        `json:"content"`
+	Reasoning  string        `json:"reasoning"`
+	ToolCalls  []llmToolCall `json:"toolCalls"`
+	Usage      Usage         `json:"usage"`
+}
+
+// callLLMWithTools 非流式调用,支持 system 与 tools(tool calling)
+func callLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
+	messages []map[string]any, tools []map[string]any, thinking bool) (*llmResp, error) {
+
+	body := map[string]any{
+		"model":    model,
+		"messages": messages,
+		"stream":   false,
+	}
+	if strings.TrimSpace(system) != "" {
+		body["messages"] = append([]map[string]any{{"role": "system", "content": system}}, messages...)
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+		body["tool_choice"] = "auto"
+	}
+	if tp := thinkingParamFor(model, thinking); tp != nil {
+		for k, v := range tp {
+			body[k] = v
+		}
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: agentToolTime}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content      string        `json:"content"`
+				ReasoningContent string    `json:"reasoning_content"`
+				ToolCalls    []llmToolCall `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage *struct {
+			PromptTokens          int `json:"prompt_tokens"`
+			CompletionTokens      int `json:"completion_tokens"`
+			PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
+			PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
+			CacheHitTokens        int `json:"cache_hit_tokens"`
+			CacheMissTokens       int `json:"cache_miss_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, err
+	}
+	if len(parsed.Choices) == 0 {
+		return nil, fmt.Errorf("模型返回空 choices")
+	}
+	msg := parsed.Choices[0].Message
+	out := &llmResp{Content: msg.Content, Reasoning: msg.ReasoningContent, ToolCalls: msg.ToolCalls}
+	if parsed.Usage != nil {
+		hit, miss := parsed.Usage.PromptCacheHitTokens, parsed.Usage.PromptCacheMissTokens
+		if hit == 0 && miss == 0 {
+			hit, miss = parsed.Usage.CacheHitTokens, parsed.Usage.CacheMissTokens
+		}
+		out.Usage = Usage{
+			PromptTokens:     parsed.Usage.PromptTokens,
+			CompletionTokens: parsed.Usage.CompletionTokens,
+			CacheHitTokens:   hit,
+			CacheMissTokens:  miss,
+		}
+	}
+	return out, nil
+}
+
+/* ---------------- 工具执行与分发 ---------------- */
+
+// executeTool 执行一个工具调用(内置或 MCP),返回结果文本。
+func (a *App) executeTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	if isMCPTool(name) {
+		return a.callMCPTool(ctx, name, args)
+	}
+	tool := findBuiltinTool(name)
+	if tool == nil {
+		return "", fmt.Errorf("未知工具: %s", name)
+	}
+	return tool.Handler(ctx, args)
+}
+
+/* ---------------- agent 主循环 ---------------- */
+
+// runAgent 执行一轮 agent 对话(工具调用循环),通过 chat:stream 事件推送过程。
+// 对话自身即 agent,无独立 agent 定义;结束时发 done(带最终回复与用量)或 error。
+func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model string) {
+	// 工作区
+	ws, err := workspaceFor(req.ConvId)
+	if err != nil {
+		ws = ""
+	}
+
+	// 组装工具 schema:内置 + MCP(已连接),过滤禁用的工具
+	disabled := map[string]bool{}
+	for _, d := range cfg.DisabledTools {
+		disabled[strings.TrimSpace(d)] = true
+	}
+	tools := make([]map[string]any, 0)
+	for _, t := range builtinToolSchemas() {
+		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
+			continue
+		}
+		tools = append(tools, t)
+	}
+	for _, t := range a.mcpToolSchemas() {
+		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
+			continue
+		}
+		tools = append(tools, t)
+	}
+
+	// 会话取消(先建:工具执行上下文也挂在此 cancel 下,StopStream 可中断正在执行的工具)
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.mu.Lock()
+	a.streams[req.RequestId] = cancel
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.streams, req.RequestId)
+		a.mu.Unlock()
+	}()
+
+	// 上下文
+	system := buildAgentSystem(cfg, ws)
+	actx := context.WithValue(ctx, agentCtxKey("workspace"), ws)
+	actx = context.WithValue(actx, agentCtxKey("app"), a)
+	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
+
+	// 消息序列
+	messages := make([]map[string]any, 0, len(req.History)+4)
+	for _, m := range req.History {
+		if m.Role != "user" && m.Role != "assistant" {
+			continue
+		}
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
+
+	var totalUsage Usage
+	start := time.Now()
+
+	for round := 0; round < agentMaxRounds; round++ {
+		if ctx.Err() != nil {
+			return // 用户停止
+		}
+		resp, err := callLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
+			return
+		}
+		totalUsage.PromptTokens += resp.Usage.PromptTokens
+		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
+		totalUsage.CacheHitTokens += resp.Usage.CacheHitTokens
+		totalUsage.CacheMissTokens += resp.Usage.CacheMissTokens
+
+		// 无工具调用 → 完成
+		if len(resp.ToolCalls) == 0 {
+			content := resp.Content
+			if strings.TrimSpace(content) == "" {
+				content = "(模型未返回内容)"
+			}
+			a.emitStream(StreamEvent{
+				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
+				Content: content, Usage: &totalUsage,
+				TotalMs: time.Since(start).Milliseconds(),
+			})
+			return
+		}
+
+		// 组装 assistant 消息(带 tool_calls)
+		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
+		type tcForMsg struct {
+			ID       string `json:"id"`
+			Type     string `json:"type"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		}
+		tcs := make([]tcForMsg, 0, len(resp.ToolCalls))
+		for _, tc := range resp.ToolCalls {
+			tcs = append(tcs, tcForMsg{ID: tc.ID, Type: "function", Function: struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}{tc.Function.Name, tc.Function.Arguments}})
+		}
+		assistantMsg["tool_calls"] = tcs
+		messages = append(messages, assistantMsg)
+
+		// 逐个执行工具
+		for _, tc := range resp.ToolCalls {
+			if ctx.Err() != nil {
+				return
+			}
+			callId := tc.ID
+			if callId == "" {
+				callId = fmt.Sprintf("call-%d-%d", round, time.Now().UnixNano())
+			}
+			toolName := tc.Function.Name
+			argsRaw := json.RawMessage(tc.Function.Arguments)
+			if len(argsRaw) == 0 || string(argsRaw) == "null" {
+				argsRaw = json.RawMessage("{}")
+			}
+
+			// 权限
+			tool := findBuiltinTool(toolName)
+			if tool == nil && isMCPTool(toolName) {
+				tool = &Tool{Name: toolName, Description: "MCP 工具", ReadOnly: a.mcpToolReadOnly(toolName)}
+			}
+			if tool == nil {
+				// 未知工具:反馈给模型(先发 tool_call 让前端展示该步骤)
+				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Error: "未知工具"})
+				messages = append(messages, map[string]any{
+					"role": "tool", "tool_call_id": callId, "content": "错误:未知工具 " + toolName,
+				})
+				continue
+			}
+			// 禁用工具检查
+			if disabled[toolName] {
+				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Error: "工具已被禁用"})
+				messages = append(messages, map[string]any{
+					"role": "tool", "tool_call_id": callId, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
+				})
+				continue
+			}
+			allowed, why := a.permissionDecide(tool, cfg.PermissionMode, callId)
+			if !allowed && (why == "ask" || why == "always") {
+				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+				allowed = a.requestToolAsk(ctx, StreamEvent{
+					Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
+				}, toolName, tc.Function.Arguments)
+			}
+			if !allowed {
+				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, Error: "用户拒绝"})
+				messages = append(messages, map[string]any{
+					"role": "tool", "tool_call_id": callId, "content": "错误:用户拒绝了该工具调用",
+				})
+				continue
+			}
+
+			// 执行
+			a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+				CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+			toolCtx, tCancel := context.WithTimeout(actx, agentToolTime)
+			result, err := a.executeTool(toolCtx, toolName, argsRaw)
+			tCancel()
+
+			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+				CallId: callId, Tool: toolName, Result: result, Round: round}
+			if err != nil {
+				ev.Error = err.Error()
+				ev.Result = "错误: " + err.Error()
+			}
+			// 展示类工具(show_files)返回的附件信息挂到事件上,前端渲染在气泡末尾
+			if toolName == "show_files" && ev.Error == "" {
+				if atts, aerr := parseShowFilesResult(result, ws); aerr == nil {
+					ev.Attachments = atts
+				}
+			}
+			a.emitStream(ev)
+			// 回填给模型的工具结果:失败时用带错误信息的完整结果,避免模型拿到空内容
+			feedContent := result
+			if ev.Error != "" {
+				feedContent = ev.Result
+			}
+			messages = append(messages, map[string]any{
+				"role": "tool", "tool_call_id": callId, "content": feedContent,
+			})
+		}
+	}
+
+	// 超过轮数
+	a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
+		Error: fmt.Sprintf("工具调用超过 %d 轮上限,已停止", agentMaxRounds)})
+}

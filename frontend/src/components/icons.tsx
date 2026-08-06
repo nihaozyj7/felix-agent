@@ -243,3 +243,30 @@ export const RunIcon = (p: P) => (
     <path d="M6 4.5v15a1 1 0 0 0 1.52.86l12.5-7.5a1 1 0 0 0 0-1.72L7.52 3.64A1 1 0 0 0 6 4.5z" />
   </svg>
 );
+
+/** 打开文件夹(选择工作区) */
+export const FolderIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+  </svg>
+);
+
+/** 历史/时钟(版本记录) */
+export const HistoryIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <path d="M3 3v5h5" />
+    <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" />
+    <path d="M12 7v5l4 2" />
+  </svg>
+);
+
+/** 机器人(agent 标识) */
+export const BotIcon = (p: P) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <rect x="4" y="8" width="16" height="12" rx="2" />
+    <path d="M12 8V4M8 4h8" />
+    <circle cx="9" cy="14" r="1" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="14" r="1" fill="currentColor" stroke="none" />
+    <path d="M9 17.5h6" />
+  </svg>
+);

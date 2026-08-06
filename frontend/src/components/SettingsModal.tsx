@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Settings } from '../types'
+import type { MCPServer, MCPStatus, Settings, Skill } from '../types'
 import { FONT_OPTIONS, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_OPTIONS } from '../utils/fonts'
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons'
 
@@ -10,16 +10,73 @@ interface SettingsModalProps {
   onSave: (data: Settings) => void
   /** 拉取模型列表(包装 Go FetchModels;浏览器模式返回 Promise.reject) */
   onFetchModels: (baseURL: string, apiKey: string) => Promise<string[]>
+  /** MCP:刷新连接并返回状态 */
+  onRefreshMCP: () => Promise<MCPStatus[]>
+  /** 技能:扫描列表 */
+  onListSkills: () => Promise<Skill[]>
+  /** 选择文件夹(浏览器模式返回 null) */
+  onBrowseFolder: () => Promise<string | null>
 }
 
-/** 设置页签(后续新增设置分组时在此追加) */
+/** 设置页签 */
 const SET_TABS = [
   { key: 'appearance', label: '基本' },
   { key: 'models', label: '模型' },
+  { key: 'mcp', label: 'MCP' },
+  { key: 'skills', label: '技能' },
+  { key: 'tools', label: '工具' },
 ] as const
 type SetTabKey = (typeof SET_TABS)[number]['key']
 
-export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }: SettingsModalProps) {
+/* ---- MCP 编辑表单草稿 ---- */
+interface MCPServerDraft {
+  name: string
+  type: 'stdio' | 'http' | 'sse'
+  command: string
+  args: string
+  env: string // KEY=VALUE 每行
+  url: string
+  headers: string // KEY=VALUE 每行
+}
+
+const emptyServerDraft = (): MCPServerDraft => ({
+  name: '',
+  type: 'stdio',
+  command: '',
+  args: '',
+  env: '',
+  url: '',
+  headers: '',
+})
+
+const parseKV = (text: string): Record<string, string> => {
+  const out: Record<string, string> = {}
+  for (const line of text.split('\n')) {
+    const t = line.trim()
+    if (!t) continue
+    const i = t.indexOf('=')
+    if (i > 0) out[t.slice(0, i).trim()] = t.slice(i + 1).trim()
+  }
+  return out
+}
+
+const kvToText = (kv?: Record<string, string>): string =>
+  kv ? Object.entries(kv).map(([k, v]) => `${k}=${v}`).join('\n') : ''
+
+/* ---- 内置工具清单(设置界面开关用) ---- */
+const BUILTIN_TOOLS: { name: string; desc: string }[] = [
+  { name: 'list_dir', desc: '列出目录内容' },
+  { name: 'read_file', desc: '读取文件内容' },
+  { name: 'write_file', desc: '写入文件(限工作区内)' },
+  { name: 'grep', desc: '递归搜索文本' },
+  { name: 'remember', desc: '记入工作区记忆(MEMORY.md)' },
+  { name: 'forget', desc: '删除工作区记忆条目' },
+  { name: 'use_skill', desc: '加载技能(Skill)正文' },
+  { name: 'show_files', desc: '展示文件为附件(可另存)' },
+  { name: 'run_command', desc: '执行命令行命令(需确认)' },
+];
+
+export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, onRefreshMCP, onListSkills, onBrowseFolder }: SettingsModalProps) {
   const [draft, setDraft] = useState<Settings>(initial)
   const [tab, setTab] = useState<SetTabKey>('appearance')
   const [showKey, setShowKey] = useState(false)
@@ -27,6 +84,18 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
   const [candidates, setCandidates] = useState<string[] | null>(null)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [customModel, setCustomModel] = useState('')
+
+  /* MCP tab 状态 */
+  const [mcpStatus, setMcpStatus] = useState<MCPStatus[] | null>(null)
+  const [mcpDraft, setMcpDraft] = useState<MCPServerDraft>(emptyServerDraft())
+  const [editingServer, setEditingServer] = useState<string | null>(null)
+  const [mcpBusy, setMcpBusy] = useState(false)
+  const [mcpError, setMcpError] = useState<string | null>(null)
+
+  /* 技能 tab 状态 */
+  const [skills, setSkills] = useState<Skill[]>([])
+  const [newSkillDir, setNewSkillDir] = useState('')
+  const [skillError, setSkillError] = useState<string | null>(null)
 
   /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入) */
   useEffect(() => {
@@ -37,6 +106,15 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
       setCandidates(null)
       setFetchError(null)
       setCustomModel('')
+      setMcpStatus(null)
+      setMcpDraft(emptyServerDraft())
+      setEditingServer(null)
+      setMcpError(null)
+      setSkills([])
+      setSkillError(null)
+      if (initial.mcpServers.some((s) => s.enabled)) {
+        onRefreshMCP().then(setMcpStatus).catch(() => undefined)
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -95,6 +173,146 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
       setFetching(false)
     }
   }
+
+  /* ================= MCP tab ================= */
+
+  const saveMCPServer = () => {
+    const name = mcpDraft.name.trim()
+    if (!name) {
+      setMcpError('请填写 server 名称')
+      return
+    }
+    const args = mcpDraft.args.split(',').map((s) => s.trim()).filter(Boolean)
+    const server: MCPServer = {
+      name,
+      type: mcpDraft.type,
+      enabled: true,
+    }
+    if (mcpDraft.type === 'stdio') {
+      server.command = mcpDraft.command.trim()
+      server.args = args
+      const env = parseKV(mcpDraft.env)
+      if (Object.keys(env).length) server.env = env
+    } else {
+      server.url = mcpDraft.url.trim()
+      const headers = parseKV(mcpDraft.headers)
+      if (Object.keys(headers).length) server.headers = headers
+    }
+    if (mcpDraft.type === 'stdio' && !server.command) {
+      setMcpError('stdio server 需要可执行命令')
+      return
+    }
+    if (mcpDraft.type !== 'stdio' && !server.url) {
+      setMcpError('http/sse server 需要 URL')
+      return
+    }
+    const exists = draft.mcpServers.some((s) => s.name === name && name !== editingServer)
+    if (exists) {
+      setMcpError(`server "${name}" 已存在`)
+      return
+    }
+    let servers: MCPServer[]
+    if (editingServer) {
+      servers = draft.mcpServers.map((s) => (s.name === editingServer ? server : s))
+    } else {
+      servers = [...draft.mcpServers, server]
+    }
+    const next = { ...draft, mcpServers: servers }
+    setDraft(next)
+    onSave(next)
+    setMcpDraft(emptyServerDraft())
+    setEditingServer(null)
+    setMcpError(null)
+  }
+
+  const removeMCPServer = (name: string) => {
+    const next = { ...draft, mcpServers: draft.mcpServers.filter((s) => s.name !== name) }
+    setDraft(next)
+    onSave(next)
+  }
+
+  const toggleMCPServer = (name: string, enabled: boolean) => {
+    const next = { ...draft, mcpServers: draft.mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s)) }
+    setDraft(next)
+    onSave(next)
+  }
+
+  const editMCPServer = (s: MCPServer) => {
+    setEditingServer(s.name)
+    setMcpDraft({
+      name: s.name,
+      type: s.type,
+      command: s.command || '',
+      args: (s.args || []).join(','),
+      env: kvToText(s.env),
+      url: s.url || '',
+      headers: kvToText(s.headers),
+    })
+    setMcpError(null)
+  }
+
+  const refreshMCP = async () => {
+    setMcpBusy(true)
+    setMcpError(null)
+    try {
+      const st = await onRefreshMCP()
+      setMcpStatus(st)
+    } catch (e) {
+      setMcpError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setMcpBusy(false)
+    }
+  }
+
+  /* ================= 技能 tab ================= */
+
+  const loadSkills = async () => {
+    try {
+      setSkills(await onListSkills())
+      setSkillError(null)
+    } catch (e) {
+      setSkillError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const addSkillDir = async (dir: string) => {
+    const d = dir.trim()
+    if (!d) return
+    if (draft.skillDirs.includes(d)) return
+    const next = { ...draft, skillDirs: [...draft.skillDirs, d] }
+    setDraft(next)
+    onSave(next)
+    setNewSkillDir('')
+    await loadSkills()
+  }
+
+  const removeSkillDir = async (d: string) => {
+    const next = { ...draft, skillDirs: draft.skillDirs.filter((x) => x !== d) }
+    setDraft(next)
+    onSave(next)
+    await loadSkills()
+  }
+
+  const browseSkillDir = async () => {
+    const dir = await onBrowseFolder()
+    if (dir) await addSkillDir(dir)
+  }
+
+  /* ================= 工具开关 tab ================= */
+
+  const toggleTool = (name: string, on: boolean) => {
+    const disabled = on
+      ? draft.disabledTools.filter((x) => x !== name)
+      : draft.disabledTools.includes(name)
+        ? draft.disabledTools
+        : [...draft.disabledTools, name]
+    const next = { ...draft, disabledTools: disabled }
+    setDraft(next)
+    onSave(next)
+  }
+
+  /* MCP 工具全名列表(已连接 server 的工具) */
+  const mcpToolNames: string[] = (mcpStatus || []).flatMap((s) => s.tools.map((t) => t.name))
 
   return (
     <div className="overlay" onClick={ onClose }>
@@ -223,7 +441,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                 <div className="set-row" style={ { alignItems: 'flex-start' } }>
                   <label>模型列表</label>
                   <div className="grow">
-                    {/* 模型列表区域 */ }
                     <div className="model-list-box scroll">
                       { draft.models.length === 0 ? (
                         <div className="candidate-empty">暂无模型,可添加或从 URL 获取</div>
@@ -237,7 +454,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                             role="button"
                             tabIndex={ 0 }
                             onKeyDown={ (e) => {
-                              if (e.target !== e.currentTarget) return // 嵌套删除按钮的按键不冒泡处理
+                              if (e.target !== e.currentTarget) return
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault()
                                 setDefault(m)
@@ -259,7 +476,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                         ))
                       ) }
                     </div>
-                    {/* 下方操作行:自定义输入 + 添加 + 从 URL 获取 */ }
                     <div className="model-add-row">
                       <input
                         className="qs-input"
@@ -347,6 +563,297 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                   </select>
                 </div>
                 <div className="set-hint">用于生成对话标题与摘要,建议选择低成本模型(如 deepseek-chat)</div>
+              </div>
+            ) }
+
+            {/* ===== MCP ===== */ }
+            { tab === 'mcp' && (
+              <div className="set-group">
+                <div className="set-group-title">MCP 服务器</div>
+                <div className="set-hint">
+                  接入外部能力(工具):stdio 启动本地子进程,http/sse 连接远程地址。已连接的 server
+                  工具会以 <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> 暴露给模型。启用即授权其全部工具。
+                </div>
+
+                {/* server 列表 */}
+                <div className="agent-list scroll">
+                  { draft.mcpServers.length === 0 && (
+                    <div className="candidate-empty">尚未配置 MCP server,在下方添加</div>
+                  ) }
+                  { draft.mcpServers.map((s) => {
+                    const st = mcpStatus?.find((x) => x.name === s.name)
+                    return (
+                      <div key={ s.name } className="agent-item">
+                        <div className="agent-item-main">
+                          <span className="agent-name">
+                            { s.name }
+                            <span className="mcp-badge">{ s.type }</span>
+                            { s.enabled && st && (
+                              <span className={ `mcp-state ${st.status}` }>
+                                { st.status === 'connected' ? `已连接 · ${st.toolCount} 工具` : st.status === 'error' ? '连接失败' : '连接中' }
+                              </span>
+                            ) }
+                          </span>
+                          <span className="agent-desc">
+                            { s.type === 'stdio' ? s.command : s.url }
+                          </span>
+                        </div>
+                        <div className="agent-item-ops">
+                          <label className="switch" title="启用/停用">
+                            <input type="checkbox" checked={ s.enabled } onChange={ (e) => toggleMCPServer(s.name, e.target.checked) } />
+                            <span></span>
+                          </label>
+                          <button className="icon-btn" title="编辑" aria-label={ `编辑 ${s.name}` } onClick={ () => editMCPServer(s) }>
+                            <span className="btn-text">编辑</span>
+                          </button>
+                          <button className="icon-btn" title="删除" aria-label={ `删除 ${s.name}` } onClick={ () => removeMCPServer(s.name) }>
+                            <XSmallIcon />
+                          </button>
+                        </div>
+                        { st?.status === 'error' && st.error && (
+                          <div className="agent-item-err">{ st.error }</div>
+                        ) }
+                      </div>
+                    )
+                  }) }
+                </div>
+
+                {/* 添加/编辑表单 */}
+                <div className="mcp-form">
+                  <div className="model-add-row">
+                    <input
+                      className="qs-input"
+                      placeholder="server 名称(唯一)"
+                      value={ mcpDraft.name }
+                      onChange={ (e) => setMcpDraft({ ...mcpDraft, name: e.target.value }) }
+                      spellCheck={ false }
+                    />
+                    <select
+                      className="qs-input mcp-type"
+                      value={ mcpDraft.type }
+                      onChange={ (e) => setMcpDraft({ ...mcpDraft, type: e.target.value as 'stdio' | 'http' | 'sse' }) }
+                      aria-label="传输类型"
+                    >
+                      <option value="stdio">stdio</option>
+                      <option value="http">http</option>
+                      <option value="sse">sse</option>
+                    </select>
+                  </div>
+                  { mcpDraft.type === 'stdio' ? (
+                    <>
+                      <div className="set-row">
+                        <label>命令</label>
+                        <input
+                          className="qs-input grow"
+                          placeholder="如 npx"
+                          value={ mcpDraft.command }
+                          onChange={ (e) => setMcpDraft({ ...mcpDraft, command: e.target.value }) }
+                          spellCheck={ false }
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>参数</label>
+                        <input
+                          className="qs-input grow"
+                          placeholder="逗号分隔,如 -y,@modelcontextprotocol/server-filesystem"
+                          value={ mcpDraft.args }
+                          onChange={ (e) => setMcpDraft({ ...mcpDraft, args: e.target.value }) }
+                          spellCheck={ false }
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>环境变量</label>
+                        <textarea
+                          className="qs-input grow"
+                          rows={ 2 }
+                          placeholder="每行 KEY=VALUE"
+                          value={ mcpDraft.env }
+                          onChange={ (e) => setMcpDraft({ ...mcpDraft, env: e.target.value }) }
+                          spellCheck={ false }
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="set-row">
+                        <label>URL</label>
+                        <input
+                          className="qs-input grow"
+                          placeholder="https://…"
+                          value={ mcpDraft.url }
+                          onChange={ (e) => setMcpDraft({ ...mcpDraft, url: e.target.value }) }
+                          spellCheck={ false }
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>请求头</label>
+                        <textarea
+                          className="qs-input grow"
+                          rows={ 2 }
+                          placeholder="每行 KEY=VALUE,如 Authorization=Bearer xxx"
+                          value={ mcpDraft.headers }
+                          onChange={ (e) => setMcpDraft({ ...mcpDraft, headers: e.target.value }) }
+                          spellCheck={ false }
+                        />
+                      </div>
+                    </>
+                  ) }
+                  { mcpError && <div className="set-hint" style={ { color: 'var(--error)' } }>{ mcpError }</div> }
+                  <div className="model-add-row">
+                    <button className="btn-outline" onClick={ saveMCPServer }>
+                      { editingServer ? '保存修改' : '添加 server' }
+                    </button>
+                    { editingServer && (
+                      <button
+                        className="btn-outline"
+                        onClick={ () => {
+                          setEditingServer(null)
+                          setMcpDraft(emptyServerDraft())
+                          setMcpError(null)
+                        } }
+                      >
+                        取消编辑
+                      </button>
+                    ) }
+                    <button className="btn-outline" disabled={ mcpBusy } onClick={ refreshMCP }>
+                      { mcpBusy ? '连接中…' : '刷新连接' }
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) }
+
+            {/* ===== 技能 ===== */ }
+            { tab === 'skills' && (
+              <div className="set-group">
+                <div className="set-group-title">技能(Skill)</div>
+                <div className="set-hint">
+                  技能目录下每个子目录内的 <code>SKILL.md</code> 会被扫描(需 frontmatter:
+                  name / description)。应用只提供加载机制,技能由你自行提供。
+                </div>
+                {/* 目录列表 */}
+                <div className="skill-dir-row">
+                  <input
+                    className="qs-input grow"
+                    placeholder="技能目录路径"
+                    value={ newSkillDir }
+                    onChange={ (e) => setNewSkillDir(e.target.value) }
+                    onKeyDown={ (e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        void addSkillDir(newSkillDir)
+                      }
+                    } }
+                    spellCheck={ false }
+                  />
+                  <button className="btn-outline" onClick={ browseSkillDir }>浏览</button>
+                  <button className="btn-outline" disabled={ !newSkillDir.trim() } onClick={ () => void addSkillDir(newSkillDir) }>
+                    添加
+                  </button>
+                </div>
+                <div className="skill-dirs">
+                  { draft.skillDirs.length === 0 && (
+                    <div className="candidate-empty">未配置技能目录(默认扫描 %AppData%\nyaachat\skills)</div>
+                  ) }
+                  { draft.skillDirs.map((d) => (
+                    <div key={ d } className="agent-item">
+                      <span className="agent-desc grow" title={ d }>{ d }</span>
+                      <button className="icon-btn" title="移除目录" aria-label={ `移除 ${d}` } onClick={ () => void removeSkillDir(d) }>
+                        <XSmallIcon />
+                      </button>
+                    </div>
+                  )) }
+                </div>
+                {/* 扫描结果 */}
+                <div className="model-add-row">
+                  <button className="btn-outline" onClick={ () => void loadSkills() }>扫描技能</button>
+                </div>
+                { skillError && <div className="set-hint" style={ { color: 'var(--error)' } }>{ skillError }</div> }
+                <div className="agent-list scroll">
+                  { (skills || []).length === 0 ? (
+                    <div className="candidate-empty">未扫描到技能</div>
+                  ) : (
+                    skills.map((s) => (
+                      <div key={ s.name } className="agent-item">
+                        <div className="agent-item-main">
+                          <span className="agent-name">{ s.name }</span>
+                          <span className="agent-desc">{ s.description || '(无描述)' }</span>
+                        </div>
+                        <span className="agent-item-ops skill-path" title={ s.path }>{ s.path }</span>
+                      </div>
+                    ))
+                  ) }
+                </div>
+              </div>
+            ) }
+
+            {/* ===== 工具 ===== */ }
+            { tab === 'tools' && (
+              <div className="set-group">
+                <div className="set-group-title">工具</div>
+                <div className="set-hint">
+                  对话自身即 agent,可调用工具完成任务。在这里配置工具权限与启用的工具;
+                  禁用后模型不会看到该工具。
+                </div>
+                <div className="set-row">
+                  <label>工具权限</label>
+                  <select
+                    className="qs-input grow"
+                    value={ draft.permissionMode }
+                    onChange={ (e) => set('permissionMode', e.target.value as 'auto' | 'ask' | 'yolo') }
+                    aria-label="工具权限模式"
+                  >
+                    <option value="auto">auto · 自动执行(写操作限工作区内)</option>
+                    <option value="ask">ask · 每次写操作前询问</option>
+                    <option value="yolo">yolo · 全部直接执行</option>
+                  </select>
+                </div>
+
+                {/* 内置工具开关 */}
+                <div className="set-group-title" style={ { marginTop: 10 } }>内置工具</div>
+                <div className="tool-list">
+                  { BUILTIN_TOOLS.map((t) => {
+                    const enabled = !draft.disabledTools.includes(t.name)
+                    return (
+                      <div key={ t.name } className="agent-item">
+                        <div className="agent-item-main">
+                          <span className="agent-name">{ t.name }</span>
+                          <span className="agent-desc">{ t.desc }</span>
+                        </div>
+                        <label className="switch" title={ enabled ? '点击禁用' : '点击启用' }>
+                          <input type="checkbox" checked={ enabled } onChange={ (e) => toggleTool(t.name, e.target.checked) } />
+                          <span></span>
+                        </label>
+                      </div>
+                    )
+                  }) }
+                </div>
+
+                {/* MCP 工具开关 */}
+                { mcpToolNames.length > 0 && (
+                  <>
+                    <div className="set-group-title" style={ { marginTop: 10 } }>MCP 工具</div>
+                    <div className="tool-list">
+                      { mcpToolNames.map((name) => {
+                        const enabled = !draft.disabledTools.includes(name)
+                        return (
+                          <div key={ name } className="agent-item">
+                            <div className="agent-item-main">
+                              <span className="agent-name mcp-tool-name">{ name }</span>
+                            </div>
+                            <label className="switch" title={ enabled ? '点击禁用' : '点击启用' }>
+                              <input type="checkbox" checked={ enabled } onChange={ (e) => toggleTool(name, e.target.checked) } />
+                              <span></span>
+                            </label>
+                          </div>
+                        )
+                      }) }
+                    </div>
+                  </>
+                ) }
+                { mcpToolNames.length === 0 && (
+                  <div className="set-hint" style={ { marginTop: 6 } }>暂无已连接的 MCP 工具(在 MCP 页签配置并连接后出现)</div>
+                ) }
               </div>
             ) }
           </div>

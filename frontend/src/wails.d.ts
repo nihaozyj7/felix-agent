@@ -3,7 +3,7 @@
  * 在 WebView2(Wails 环境)中注入 window.runtime 与 window.go;
  * 纯浏览器模式(普通 vite dev)下两者都不存在,代码需做可选判断。
  */
-import type { Settings } from './types';
+import type { MCPServer, Settings, Skill } from './types';
 
 export interface WailsChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -28,7 +28,7 @@ export interface WailsUsage {
 
 /** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */
 export interface WailsStreamEvent {
-  kind: 'start' | 'chunk' | 'done' | 'error';
+  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'done' | 'error';
   convId: string;
   requestId: string;
   model?: string;
@@ -40,6 +40,14 @@ export interface WailsStreamEvent {
   usage?: WailsUsage;
   firstMs?: number;
   totalMs?: number;
+  /* agent 工具调用字段 */
+  callId?: string;
+  tool?: string;
+  args?: string;
+  result?: string;
+  round?: number;
+  /* 展示类工具附件 */
+  attachments?: { path: string; name: string; size: number }[];
 }
 
 export interface WailsMetaResult {
@@ -56,6 +64,51 @@ export interface WailsModelListRequest {
 export interface WailsModelListResult {
   models: string[];
   error: string;
+}
+
+/* ---- agent / 工作区 / MCP / 版本 ---- */
+
+export interface WailsMCPStatus {
+  name: string;
+  type: string;
+  enabled: boolean;
+  status: 'disabled' | 'connected' | 'error';
+  error: string;
+  toolCount: number;
+  tools: { name: string; rawName: string; description: string; readOnly: boolean }[];
+}
+
+export interface WailsWorkspaceOpenResult {
+  convId: string;
+  path: string;
+  error: string;
+}
+
+export interface WailsCommitResult {
+  hash: string;
+  committed: boolean;
+  message: string;
+}
+
+export interface WailsWorkspaceCommit {
+  hash: string;
+  short: string;
+  message: string;
+  when: string;
+  files: number;
+}
+
+export interface WailsRevertResult {
+  hash: string;
+  ok: boolean;
+  error: string;
+  snapshot?: {
+    convId: string;
+    title: string;
+    summary: string;
+    time: string;
+    messages: unknown;
+  };
 }
 
 declare global {
@@ -78,6 +131,28 @@ declare global {
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
+          /* 工作区 */
+          CreateWorkspace: (convId: string) => Promise<string>;
+          GetWorkspace: (convId: string) => Promise<string>;
+          DeleteWorkspace: (convId: string) => Promise<void>;
+          OpenWorkspaceFolder: () => Promise<WailsWorkspaceOpenResult>;
+          SelectDirectory: () => Promise<string>;
+          /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
+          SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
+          /* agent / 权限 */
+          AnswerToolAsk: (callId: string, allow: boolean) => Promise<void>;
+          /* MCP */
+          RefreshMCP: () => Promise<WailsMCPStatus[]>;
+          MCPStatusList: () => Promise<WailsMCPStatus[]>;
+          /* Skill */
+          ListSkills: () => Promise<Skill[]>;
+          AddSkillDir: (dir: string) => Promise<void>;
+          RemoveSkillDir: (dir: string) => Promise<void>;
+          /* 版本管理 */
+          CommitWorkspace: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
+          ListWorkspaceCommits: (convId: string) => Promise<WailsWorkspaceCommit[]>;
+          RevertWorkspace: (convId: string, hash: string) => Promise<WailsRevertResult>;
+          GetWorkspaceStatus: (convId: string) => Promise<{ isRepo: boolean; changed: number; files: string[] }>;
         };
       };
     };

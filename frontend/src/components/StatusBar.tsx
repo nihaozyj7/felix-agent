@@ -1,13 +1,29 @@
+import { FolderIcon } from './icons';
+
 interface StatusBarProps {
   model: string;
   messageCount: number;
   group: string;
   hasConversation: boolean;
+  /** 当前对话工作区路径 */
+  workspace: string;
 }
 
-export function StatusBar({ model, messageCount, group, hasConversation }: StatusBarProps) {
+/** 截断长路径:保留头尾 */
+function shortPath(p: string, n = 30): string {
+  if (p.length <= n) return p;
+  const head = p.slice(0, Math.ceil(n * 0.6));
+  const tail = p.slice(-Math.floor(n * 0.4));
+  return `${head}…${tail}`;
+}
+
+export function StatusBar({ model, messageCount, group, hasConversation, workspace }: StatusBarProps) {
   return (
     <footer className="statusbar">
+      <span className="status-ws" title={workspace || '尚未创建工作区'}>
+        <FolderIcon />
+        {workspace ? shortPath(workspace) : '无工作区'}
+      </span>
       <span className="status-saved">
         <span className="status-dot"></span>
         已保存

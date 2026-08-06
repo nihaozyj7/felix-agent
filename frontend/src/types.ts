@@ -39,6 +39,59 @@ export interface ChatMessage {
   inContext?: boolean;
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;
+  /** agent 工具调用过程(仅 agent 模式 AI 消息) */
+  steps?: AgentStep[];
+}
+
+/** agent 工具调用步骤(渲染在 AI 气泡上方的时间线) */
+export interface AgentStep {
+  id: string; // 工具调用 id(callId)
+  tool: string; // 工具名
+  args?: string; // 参数 JSON
+  result?: string; // 结果(截断)
+  error?: string; // 错误信息
+  status: 'running' | 'done' | 'error' | 'denied';
+  time: string;
+  /** 展示类工具(show_files)产生的附件 */
+  attachments?: Attachment[];
+}
+
+/** 展示附件(show_files 工具,渲染在气泡末尾,可另存) */
+export interface Attachment {
+  path: string;
+  name: string;
+  size: number;
+}
+
+/** MCP server 接入配置(设置界面管理) */
+export interface MCPServer {
+  name: string;
+  type: 'stdio' | 'http' | 'sse';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  enabled: boolean;
+}
+
+/** MCP 连接状态(Go 端返回) */
+export interface MCPStatus {
+  name: string;
+  type: string;
+  enabled: boolean;
+  status: 'disabled' | 'connected' | 'error';
+  error: string;
+  toolCount: number;
+  tools: { name: string; rawName: string; description: string; readOnly: boolean }[];
+}
+
+/** 技能(skill 扫描结果) */
+export interface Skill {
+  name: string;
+  description: string;
+  path: string;
+  dir: string;
 }
 
 export type GroupName = '今天' | '昨天' | '更早' | '其他';
@@ -50,6 +103,8 @@ export interface Conversation {
   time: string;
   summary: string;
   messages: ChatMessage[];
+  /** 对话工作区路径(Go 端登记,状态栏显示;空 = 尚未创建默认工作区) */
+  workspace?: string;
 }
 
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];
@@ -66,4 +121,9 @@ export interface Settings {
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
   startMode: 'new' | 'last';
+  /* ---- agent 能力(对话自身即 agent) ---- */
+  permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
+  disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
+  mcpServers: MCPServer[]; // MCP server 配置
+  skillDirs: string[]; // skill 目录
 }
