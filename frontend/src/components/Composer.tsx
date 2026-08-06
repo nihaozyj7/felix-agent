@@ -88,7 +88,7 @@ export function Composer({
           <ContextIcon />
           上下文管理
         </button>
-        <label className="thinking-switch" title="AI 回复是否展示思考过程">
+        <label className="thinking-switch" title="开启后请求模型进行深度思考(是否展示思考内容由回复中是否存在思考过程决定)">
           <input
             type="checkbox"
             checked={thinking}

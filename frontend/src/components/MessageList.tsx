@@ -96,6 +96,29 @@ function BlockView({
           <CodeBlock code={block.text} lang={block.lang} streaming={streaming} />
         </div>
       );
+    case 'table':
+      return (
+        <div className="md-block">
+          <table className="md-table">
+            <thead>
+              <tr>
+                {block.headers.map((h, hi) => (
+                  <th key={hi}>{renderInline(h, `${pk}-th${hi}`)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((c, ci) => (
+                    <td key={ci}>{renderInline(c, `${pk}-td${ri}-${ci}`)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
     default:
       return null;
   }
@@ -194,7 +217,6 @@ function ActButton({
 interface MessageItemProps {
   convId: string;
   msg: ChatMessage;
-  showThink: boolean;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -205,7 +227,6 @@ interface MessageItemProps {
 const MessageItem = memo(function MessageItem({
   convId,
   msg,
-  showThink,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -293,7 +314,7 @@ const MessageItem = memo(function MessageItem({
             </>
           ) : (
             <>
-              {showThink && msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
+              {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
               {blocks.map((b, i) => (
                 <BlockView
                   key={i}
@@ -352,7 +373,6 @@ function EmptyState({ onChip }: { onChip: (q: string) => void }) {
 interface MessageListProps {
   convId: string;
   messages: ChatMessage[];
-  showThink: boolean;
   onChip: (q: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
@@ -364,7 +384,6 @@ interface MessageListProps {
 export function MessageList({
   convId,
   messages,
-  showThink,
   onChip,
   onRegenerate,
   onFork,
@@ -374,18 +393,66 @@ export function MessageList({
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
-  /* 自动滚动:仅在用户本就接近底部时跟随(避免流式时被强制拉底造成抖动) */
+  /* 滚动跟随开关:
+   *  - 用户发送消息(新增 user 消息)时打开
+   *  - 用户上滑离开底部时关闭
+   *  - 用户手动触底时重新打开
+   *  - 一条回复流式接收完毕时禁用并关闭
+   */
+  const followRef = useRef(false);
+  const prevLenRef = useRef(0);
+  const wasStreamingRef = useRef(false);
+
+  /* 打开/切换对话:直接滚动到底部(无动画,长对话也一步到位) */
+  const prevConvRef = useRef(convId);
+  const firstRenderRef = useRef(true);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (nearBottom) {
+    const switched = prevConvRef.current !== convId;
+    prevConvRef.current = convId;
+    if (firstRenderRef.current || switched) {
+      firstRenderRef.current = false;
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [convId, messages]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (followRef.current) {
       el.scrollTop = el.scrollHeight;
     }
   }, [messages]);
 
+  /* 新用户消息 → 打开跟随 */
+  useEffect(() => {
+    const len = messages.length;
+    if (len > prevLenRef.current) {
+      const last = messages[len - 1];
+      if (last && last.role === 'user') followRef.current = true;
+    }
+    prevLenRef.current = len;
+  }, [messages]);
+
+  /* 回复接收完毕 → 禁用跟随 */
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    const isStreaming = !!last?.streaming;
+    if (wasStreamingRef.current && !isStreaming) {
+      followRef.current = false;
+    }
+    wasStreamingRef.current = isStreaming;
+  }, [messages]);
+
+  const handleScroll = () => {
+    const el = ref.current;
+    if (!el) return;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
+
   return (
-    <div className="messages scroll" ref={ref}>
+    <div className="messages scroll" ref={ref} onScroll={handleScroll}>
       {messages.length === 0 ? (
         <EmptyState onChip={onChip} />
       ) : (
@@ -394,7 +461,6 @@ export function MessageList({
             key={m.id}
             convId={convId}
             msg={m}
-            showThink={showThink}
             onRegenerate={onRegenerate}
             onFork={onFork}
             onEditMsg={onEditMsg}

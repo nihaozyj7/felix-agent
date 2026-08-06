@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS: Settings = {
   fontSize: 14,
   theme: 'dark',
   fontFamily: 'system',
+  startMode: 'new',
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -65,6 +66,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
+  if (base.startMode !== 'last') base.startMode = 'new';
   return base;
 }
 
@@ -152,6 +154,16 @@ export default function App() {
       return dirty ? { ...s, conversations } : s;
     });
   }, [setChat]);
+
+  /* 启动模式:new → 忽略上次对话,打开新对话;last → 恢复上次关闭时的对话 */
+  const startupModeAppliedRef = useRef(false);
+  useEffect(() => {
+    if (!settingsLoaded || startupModeAppliedRef.current) return;
+    startupModeAppliedRef.current = true;
+    if (settings.startMode === 'new' && chat.activeId) {
+      setChat((c) => (c.activeId ? { ...c, activeId: null } : c));
+    }
+  }, [settingsLoaded, settings.startMode, chat.activeId, setChat]);
 
   /* 清理未完成的回复定时器 */
   useEffect(() => {

@@ -17,7 +17,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "喵 ~",
+		Title:     "NyaaChat",
 		Width:     1200,
 		Height:    800,
 		MinWidth:  920,

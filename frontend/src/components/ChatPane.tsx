@@ -63,7 +63,6 @@ export function ChatPane(props: ChatPaneProps) {
       <MessageList
         convId={convId}
         messages={messages}
-        showThink={thinking}
         onChip={onSend}
         onRegenerate={onRegenerate}
         onFork={onFork}

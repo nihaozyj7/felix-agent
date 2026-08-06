@@ -552,6 +552,35 @@ select {
 .bubble pre:last-child {
   margin-bottom: 0;
 }
+/* Markdown 表格 */
+.bubble .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.bubble .md-table:last-child {
+  margin-bottom: 0;
+}
+.bubble .md-table th,
+.bubble .md-table td {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+.bubble .md-table th {
+  background: var(--sidebar);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bubble .md-table tbody tr:nth-child(even) td {
+  background: var(--weak-card);
+}
+.bubble .md-table code.inline {
+  background: var(--weak-card);
+}
 .msg-time {
   font-size: 10px;
   letter-spacing: 0.02em;
@@ -1346,7 +1375,7 @@ select.qs-input {
   text-overflow: ellipsis;
 }
 
-/* ============ Markdown 增强(标题/分割线/加粗/斜体/链接) ============ */
+/* ============ Markdown 增强(标题/分割线/加粗/斜体/链接/表格) ============ */
 .bubble h1, .bubble h2, .bubble h3, .bubble h4 {
   margin: 12px 0 6px;
   font-weight: 700;
@@ -1429,10 +1458,52 @@ select.qs-input {
 /* 代码内容区:完整渲染(带行号),默认只显示 5 行高度,超高自动滚动 */
 .code-body {
   position: relative;
-  overflow-y: auto;
-  max-height: calc(12px * 1.6 * 5 + 12px);
   background: var(--default);
   padding: 6px 0;
+}
+/* 滚动容器(遮罩定位在外层 .code-body 上,滚动时不会漂移消失) */
+.code-scroll {
+  max-height: calc(12px * 1.6 * 5);
+  overflow-y: auto;
+  font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+}
+/* 折叠(超高)代码块:悬停变暗并显示引导文案,点击弹出完整代码 */
+.code-body.collapsible {
+  cursor: pointer;
+}
+.code-body.collapsible .code-guide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+.code-body.collapsible:hover .code-guide {
+  opacity: 1;
+}
+.code-body.collapsible:hover .code-line {
+  opacity: 0.45;
+}
+/* 弹窗代码查看器(带行号) */
+.code-viewer {
+  width: 640px;
+  max-width: 92vw;
+}
+.code-viewer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--default);
+  padding: 10px 0;
   font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
   font-size: 12px;
   line-height: 1.6;
@@ -1454,9 +1525,6 @@ select.qs-input {
   color: var(--text);
   min-width: 0;
   overflow-x: auto;
-}
-.code-line:hover {
-  background: var(--hover-overlay);
 }
 
 /* 设置面板:开关行不被 .set-row > label 的 60px 固定宽挤压 */

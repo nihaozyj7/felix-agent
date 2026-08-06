@@ -56,6 +56,26 @@ export function markdownToBlocks(md: string): Block[] {
       continue;
     }
 
+    // 表格(表头行 + 分隔行 + 数据行,需在段落判断之前)
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const splitRow = (l: string) =>
+        l
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((c) => c.trim().replace(/\\\|/g, '|'));
+      const headers = splitRow(line);
+      i += 2; // 跳过表头与分隔行
+      const rows: string[][] = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+        rows.push(splitRow(lines[i]));
+        i++;
+      }
+      blocks.push({ type: 'table', headers, rows });
+      continue;
+    }
+
     // 列表
     if (/^\s*[-*]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
       const items: string[] = [];
@@ -117,6 +137,8 @@ export function blocksToText(blocks: Block[]): string {
           return b.text;
         case 'code':
           return '```\n' + b.text + '\n```';
+        case 'table':
+          return [b.headers.join(' | '), b.headers.map(() => '---').join(' | '), ...b.rows.map((r) => r.join(' | '))].join('\n');
         default:
           return '';
       }

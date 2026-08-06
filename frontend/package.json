@@ -1,9 +1,9 @@
 {
-  "name": "writing-cat-chat",
+  "name": "nyaachat",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "喵 ~ · 大模型对话应用(React 实现)",
+  "description": "NyaaChat · 大模型对话应用(React 实现)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

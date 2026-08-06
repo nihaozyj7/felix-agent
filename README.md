@@ -1,6 +1,6 @@
-# 喵 ~ · 大模型对话应用
+# NyaaChat · 大模型对话应用
 
-基于 Open Design 项目设计稿(「轻松愉快写作喵」对话界面)实现的桌面应用,现更名为「喵 ~」。
+基于 Open Design 项目设计稿(「轻松愉快写作喵」对话界面)实现的桌面应用,现更名为「NyaaChat」(界面内昵称保留「喵 ~」)。
 
 ## 技术栈
 
@@ -41,7 +41,7 @@ Wails 会自动启动前端 Vite dev server 并打开 WebView2 窗口,前端改�
 wails build
 ```
 
-产物:`build/bin/writing-cat-chat.exe`(Windows x64,内嵌前端资源,无需外置 web 服务器)。
+产物:`build/bin/nyaachat.exe`(Windows x64,内嵌前端资源,无需外置 web 服务器)。
 
 ## 单独预览前端(纯浏览器,不启动桌面窗口)
 
@@ -59,7 +59,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 **① 界面配置(推荐)**:点击顶栏 ⚙ 设置按钮,在设置面板填写 API 地址与密钥 →
 点「获取模型列表」从 `{API 地址}/models` 拉取可用模型 → 选择/手动输入模型加入
-模型列表 → 指定默认模型 → 保存。配置持久化在 `%AppData%\writing-cat-chat\settings.json`。
+模型列表 → 指定默认模型 → 保存。配置持久化在 `%AppData%\nyaachat\settings.json`。
 
 **② 环境变量**(不打开设置面板时兜底):
 

@@ -136,6 +136,18 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                 ))}
               </select>
             </div>
+            <div className="set-row">
+              <label>启动时</label>
+              <select
+                className="qs-input grow"
+                value={draft.startMode}
+                onChange={(e) => set('startMode', e.target.value as 'new' | 'last')}
+                aria-label="启动时打开的对话"
+              >
+                <option value="new">打开新对话</option>
+                <option value="last">恢复上次的对话</option>
+              </select>
+            </div>
           </div>
 
           {/* ===== 模型服务 ===== */}

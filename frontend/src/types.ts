@@ -1,4 +1,4 @@
-/** 消息内容块(渲染块:p/ul/quote/code/h1-h4/hr) */
+/** 消息内容块(渲染块:p/ul/quote/code/h1-h4/hr/table) */
 export type Block =
   | { type: 'p'; text: string }
   | { type: 'h1'; text: string }
@@ -8,7 +8,8 @@ export type Block =
   | { type: 'hr' }
   | { type: 'ul'; items: string[] }
   | { type: 'quote'; text: string }
-  | { type: 'code'; lang?: string; text: string };
+  | { type: 'code'; lang?: string; text: string }
+  | { type: 'table'; headers: string[]; rows: string[][] };
 
 /** 模型回复用量指标(流式结束后由 Go 端从 usage 与计时计算) */
 export interface ReplyStats {
@@ -63,4 +64,6 @@ export interface Settings {
   fontSize: number;
   theme: 'dark' | 'light';
   fontFamily: string;
+  /** 启动时打开新对话还是恢复上次关闭时的对话 */
+  startMode: 'new' | 'last';
 }

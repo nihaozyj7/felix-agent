@@ -32,7 +32,7 @@ func settingsDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, "writing-cat-chat")
+	dir = filepath.Join(dir, "nyaachat")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -45,7 +45,7 @@ func defaultSettings() Settings {
 		APIServer:     "https://api.deepseek.com/v1",
 		Theme:         "dark",
 		FontSize:      14,
-		Models:        []string{"创作版", "极速版", "深度思考版"},
+		Models:        []string{},
 		CodeCollapsed: &trueVal,
 	}
 }

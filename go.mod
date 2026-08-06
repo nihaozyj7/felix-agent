@@ -1,4 +1,4 @@
-module writing-cat-chat
+module nyaachat
 
 go 1.25.0
 
