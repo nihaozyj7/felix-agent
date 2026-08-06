@@ -1,5 +1,5 @@
 import type { ChatMessage } from '../types';
-import { TrashIcon } from './icons';
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
 
@@ -12,7 +12,11 @@ interface ChatPaneProps {
   thinking: boolean;
   streaming: boolean;
   contextTokens: number;
+  /** 左侧历史记录面板是否折叠 */
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   onClear: () => void;
+  onNew: () => void;
   onModelChange: (name: string) => void;
   onThinkingChange: (on: boolean) => void;
   onOpenContext: () => void;
@@ -36,7 +40,10 @@ export function ChatPane(props: ChatPaneProps) {
     thinking,
     streaming,
     contextTokens,
+    sidebarCollapsed,
+    onToggleSidebar,
     onClear,
+    onNew,
     onModelChange,
     onThinkingChange,
     onOpenContext,
@@ -53,11 +60,21 @@ export function ChatPane(props: ChatPaneProps) {
   return (
     <main className="chat">
       <div className="chat-head">
+        <button
+          className="icon-btn"
+          title={sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'}
+          aria-label={sidebarCollapsed ? '展开历史记录' : '折叠历史记录'}
+          onClick={onToggleSidebar}
+        >
+          {sidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+        </button>
         <span className="chat-title">{title}</span>
-        <span className="model-pill">{model || '未配置模型'}</span>
         <div className="chat-head-spacer"></div>
         <button className="icon-btn" title="清空对话" aria-label="清空对话" onClick={onClear}>
           <TrashIcon />
+        </button>
+        <button className="icon-btn" title="新建对话" aria-label="新建对话" onClick={onNew}>
+          <PlusIcon />
         </button>
       </div>
       <MessageList

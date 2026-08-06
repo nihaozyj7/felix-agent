@@ -46,6 +46,11 @@ export function Composer({
     ta.style.height = Math.min(ta.scrollHeight, 228) + 'px';
   }, [text]);
 
+  /* 打开应用时自动聚焦输入框 */
+  useEffect(() => {
+    taRef.current?.focus();
+  }, []);
+
   const submit = () => {
     if (!trimmed) return;
     onSend(trimmed);
@@ -107,7 +112,7 @@ export function Composer({
           <textarea
             ref={taRef}
             rows={1}
-            placeholder="问问写作助手,或粘贴一段文字让它帮你改…"
+            placeholder="和喵喵聊聊想法,或粘贴一段文字让它帮你润色…"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

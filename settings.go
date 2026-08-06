@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,15 +15,15 @@ import (
 /* ================= 应用设置(持久化到用户配置目录) ================= */
 
 type Settings struct {
-	APIServer      string   `json:"apiServer"`      // OpenAI 兼容 API 地址
-	APIKey         string   `json:"apiKey"`         // 密钥
-	DefaultModel   string   `json:"defaultModel"`   // 默认模型
-	TitleModel     string   `json:"titleModel"`     // 标题/摘要生成模型(建议低成本)
-	Models         []string `json:"models"`         // 模型列表
-	FontSize       int      `json:"fontSize"`       // 全局字号(px)
-	Theme          string   `json:"theme"`          // "dark" | "light"
-	FontFamily     string   `json:"fontFamily"`     // 字体(key,前端映射 CSS)
-	CodeCollapsed  *bool    `json:"codeCollapsed"`  // 代码块默认折叠(指针:兼容旧配置缺省 true)
+	APIServer     string   `json:"apiServer"`     // OpenAI 兼容 API 地址
+	APIKey        string   `json:"apiKey"`        // 密钥
+	DefaultModel  string   `json:"defaultModel"`  // 默认对话模型(未显式选择时使用)
+	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
+	Models        []string `json:"models"`        // 模型列表
+	FontSize      int      `json:"fontSize"`      // 全局字号(px)
+	Theme         string   `json:"theme"`         // "dark" | "light"
+	FontFamily    string   `json:"fontFamily"`    // 字体(key,前端映射 CSS)
+	CodeCollapsed *bool    `json:"codeCollapsed"` // 代码块默认折叠(指针:兼容旧配置缺省 true)
 }
 
 const settingsFile = "settings.json"
@@ -61,10 +62,13 @@ func (a *App) loadSettings() Settings {
 	if len(cfg.Models) == 0 {
 		cfg.Models = defaultSettings().Models
 	}
+	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
+		cfg.DefaultModel = ""
+	}
 	if cfg.Theme != "light" {
 		cfg.Theme = "dark"
 	}
-	if cfg.FontSize < 12 || cfg.FontSize > 20 {
+	if cfg.FontSize < 14 || cfg.FontSize > 24 {
 		cfg.FontSize = 14
 	}
 	// 旧配置无 codeCollapsed 字段 → 默认折叠
@@ -89,7 +93,10 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if len(cfg.Models) == 0 {
 		cfg.Models = []string{}
 	}
-	if cfg.FontSize < 12 || cfg.FontSize > 20 {
+	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
+		cfg.DefaultModel = ""
+	}
+	if cfg.FontSize < 14 || cfg.FontSize > 24 {
 		cfg.FontSize = 14
 	}
 	if cfg.Theme != "light" && cfg.Theme != "dark" {

@@ -46,12 +46,15 @@ type ChatResult struct {
 }
 
 // resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;
-// 兼容旧档位名(创作版/极速版/深度思考版)映射;未指定时用默认模型。
+// 兼容旧档位名(创作版/极速版/深度思考版)映射;未指定时用默认模型,再回退环境变量/内置默认。
 func resolveModel(requested string, cfg Settings) string {
 	switch strings.TrimSpace(requested) {
 	case "":
 		if cfg.DefaultModel != "" {
 			return cfg.DefaultModel
+		}
+		if len(cfg.Models) > 0 {
+			return cfg.Models[0] // 未设默认模型时取模型列表第一个
 		}
 		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
 	case "深度思考版":

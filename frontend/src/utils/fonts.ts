@@ -16,6 +16,13 @@ export function fontCss(key: string): string {
   return found ? found.css : FONT_OPTIONS[0].css;
 }
 
-export const FONT_SIZE_MIN = 12;
-export const FONT_SIZE_MAX = 20;
+export const FONT_SIZE_MIN = 14;
+export const FONT_SIZE_MAX = 24;
 export const FONT_SIZE_DEFAULT = 14;
+
+/** 可选字号列表(14–24,逐像素) */
+export const FONT_SIZE_OPTIONS: number[] = (() => {
+  const list: number[] = [];
+  for (let n = FONT_SIZE_MIN; n <= FONT_SIZE_MAX; n++) list.push(n);
+  return list;
+})();

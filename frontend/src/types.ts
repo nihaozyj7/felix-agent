@@ -58,7 +58,7 @@ export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他']
 export interface Settings {
   apiServer: string;
   apiKey: string;
-  defaultModel: string;
+  defaultModel: string; // 默认对话模型(对话界面未显式选择时使用)
   titleModel: string; // 标题/摘要生成模型
   models: string[];
   fontSize: number;

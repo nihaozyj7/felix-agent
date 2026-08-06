@@ -9,13 +9,16 @@ const base = {
   strokeLinejoin: 'round' as const,
 };
 
-/** 品牌 logo:羽毛笔(与原型 brand-logo 一致) */
+/** 品牌 logo:极简猫咪(双尖耳猫头,currentColor 适配深浅主题;默认尺寸仅比背景容器小一圈) */
 export const LogoIcon = (p: P) => (
-  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
-    <path d="M12 19l7-7 3 3-7 7-3-3z" />
-    <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
-    <path d="M2 2l7.586 7.586" />
-    <circle cx="11" cy="11" r="2" />
+  <svg width="21" height="21" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    {/* 猫头轮廓 + 双耳 */}
+    <path d="M12 3.5 L15.2 7.2 L18.8 5.2 L18 10.5 C19 13.5 18 17.5 15.4 18.7 C13.4 19.7 10.6 19.7 8.6 18.7 C6 17.5 5 13.5 6 10.5 L5.2 5.2 L8.8 7.2 Z" />
+    {/* 眼睛 */}
+    <circle cx="9.4" cy="11.2" r="0.95" fill="currentColor" stroke="none" />
+    <circle cx="14.6" cy="11.2" r="0.95" fill="currentColor" stroke="none" />
+    {/* 嘴(小弧线) */}
+    <path d="M10.8 14.8 Q12 15.7 13.2 14.8" />
   </svg>
 );
 
@@ -191,5 +194,23 @@ export const ContextIcon = (p: P) => (
   <svg width="12" height="12" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
     <path d="M8 6h13M8 12h13M8 18h13" />
     <path d="M3 6h.01M3 12h.01M3 18h.01" />
+  </svg>
+);
+
+/** 侧栏折叠(面板 + 左箭头,点击收起历史记录) */
+export const PanelLeftCloseIcon = (p: P) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M9.5 5v14" />
+    <path d="M14 10l-2 2 2 2" />
+  </svg>
+);
+
+/** 侧栏展开(面板 + 右箭头,点击展开历史记录) */
+export const PanelLeftOpenIcon = (p: P) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M9.5 5v14" />
+    <path d="M14 10l2 2-2 2" />
   </svg>
 );

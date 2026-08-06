@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { ChatMessage, Conversation, ReplyStats, Settings } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { blocksToText } from './utils/markdown';
-import { fontCss } from './utils/fonts';
+import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
@@ -17,6 +17,7 @@ const STORE_KEY = 'wrc-chat-state-v1';
 const MODEL_KEY = 'wrc-chat-model';
 const THINKING_KEY = 'wrc-chat-thinking';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
+const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const SETTINGS_KEY = 'wrc-settings-v1';
 const MIN_W = 220;
 const MAX_W = 400;
@@ -62,7 +63,8 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
   if (!base.models) base.models = [];
   if (base.theme !== 'light') base.theme = 'dark';
-  if (typeof base.fontSize !== 'number' || base.fontSize < 12 || base.fontSize > 20) base.fontSize = 14;
+  if (typeof base.fontSize !== 'number' || base.fontSize < FONT_SIZE_MIN || base.fontSize > FONT_SIZE_MAX)
+    base.fontSize = FONT_SIZE_DEFAULT;
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
@@ -76,6 +78,7 @@ export default function App() {
   const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
   const [thinking, setThinking] = useLocalStorage<boolean>(THINKING_KEY, true);
   const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
+  const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
 
   /* ---------- 设置 ---------- */
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -142,6 +145,14 @@ export default function App() {
     }
   }, [settingsLoaded, model, modelOptions, settings.defaultModel, setModel]);
 
+  /* 启动时当前模型为空 → 用默认模型;未设置默认模型则取模型列表第一个(保证发送走真实模型,而非内置兜底) */
+  useEffect(() => {
+    if (settingsLoaded && !model) {
+      const fallback = settings.defaultModel || (modelOptions.length ? modelOptions[0] : '');
+      if (fallback) setModel(fallback);
+    }
+  }, [settingsLoaded, model, settings.defaultModel, modelOptions, setModel]);
+
   /* 启动时清理残留的流式占位消息(上次运行中断/重启后不再卡在等待回复) */
   useEffect(() => {
     setChat((s) => {
@@ -174,24 +185,20 @@ export default function App() {
 
   const toastMsg = (msg: string) => setToast(msg);
 
-  /* ---------- 设置保存 / 拉取模型 ---------- */
-  const saveSettings = (data: Settings) => {
+  /* ---------- 设置保存(变更即持久化,静默) ---------- */
+  const persistSettings = (data: Settings) => {
     const normalized = normalizeSettings(data);
     setSettings(normalized);
     const go = window.go;
     if (go?.main?.App?.SaveConfig) {
-      go.main.App.SaveConfig(normalized)
-        .then(() => toastMsg('设置已保存'))
-        .catch(() => toastMsg('设置保存失败'));
+      go.main.App.SaveConfig(normalized).catch(() => toastMsg('设置保存失败'));
     } else {
       try {
         window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
       } catch {
         /* ignore */
       }
-      toastMsg('设置已保存');
     }
-    setSettingsOpen(false);
   };
 
   const fetchModels = async (baseURL: string, apiKey: string): Promise<string[]> => {
@@ -616,6 +623,18 @@ export default function App() {
     toastMsg(on ? '思考模式已开启' : '思考模式已关闭');
   };
 
+  /* ---------- 侧栏折叠(Ctrl+B) ---------- */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault(); // 阻止浏览器默认加粗
+        setSidebarCollapsed((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setSidebarCollapsed]);
+
   /* ---------- 侧栏拖拽 ---------- */
   const startResize = (e: ReactPointerEvent) => {
     e.preventDefault();
@@ -639,21 +658,27 @@ export default function App() {
     <>
       <TopBar
         theme={settings.theme}
-        onToggleTheme={() => setSettings((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }))}
+        onToggleTheme={() =>
+          persistSettings({ ...settings, theme: settings.theme === 'dark' ? 'light' : 'dark' })
+        }
         onSettings={() => setSettingsOpen(true)}
       />
       <div className="shell">
-        <Sidebar
-          conversations={conversations}
-          activeId={activeId}
-          search={search}
-          style={{ width: sidebarW }}
-          onSearch={setSearch}
-          onSelect={selectConv}
-          onNew={newConv}
-          onDelete={deleteConv}
-        />
-        <div className={`divider ${dragging ? 'dragging' : ''}`} onPointerDown={startResize} title="拖拽调整宽度"></div>
+        {!sidebarCollapsed && (
+          <>
+            <Sidebar
+              conversations={conversations}
+              activeId={activeId}
+              search={search}
+              style={{ width: sidebarW }}
+              onSearch={setSearch}
+              onSelect={selectConv}
+              onNew={newConv}
+              onDelete={deleteConv}
+            />
+            <div className={`divider ${dragging ? 'dragging' : ''}`} onPointerDown={startResize} title="拖拽调整宽度"></div>
+          </>
+        )}
         <ChatPane
           convId={active ? active.id : ''}
           title={active ? active.title : '新对话'}
@@ -663,7 +688,10 @@ export default function App() {
           thinking={thinking}
           streaming={streamingActive}
           contextTokens={carriedContextTokens}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           onClear={clearActive}
+          onNew={newConv}
           onModelChange={changeModel}
           onThinkingChange={changeThinking}
           onOpenContext={() => setContextOpen(true)}
@@ -688,7 +716,7 @@ export default function App() {
         open={settingsOpen}
         initial={settings}
         onClose={() => setSettingsOpen(false)}
-        onSave={saveSettings}
+        onSave={persistSettings}
         onFetchModels={fetchModels}
       />
       <ContextManagerModal

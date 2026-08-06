@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Settings } from '../types';
-import { FONT_OPTIONS, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from '../utils/fonts';
+import { FONT_OPTIONS, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN, FONT_SIZE_OPTIONS } from '../utils/fonts';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 
 interface SettingsModalProps {
@@ -20,7 +20,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [customModel, setCustomModel] = useState('');
 
-  /* 打开时同步草稿 */
+  /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入) */
   useEffect(() => {
     if (open) {
       setDraft(initial);
@@ -29,7 +29,8 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
       setFetchError(null);
       setCustomModel('');
     }
-  }, [open, initial]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   /* Esc 关闭 */
   useEffect(() => {
@@ -43,20 +44,29 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
 
   if (!open) return null;
 
-  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
+  const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
+    const next = { ...draft, [k]: v };
+    setDraft(next);
+    onSave(next);
+  };
 
   const addModel = (m: string) => {
     const name = m.trim();
     if (!name || draft.models.includes(name)) return;
     const models = [...draft.models, name];
-    set('models', models);
-    if (!draft.defaultModel) set('defaultModel', name);
+    let next: Settings = { ...draft, models };
+    if (!draft.defaultModel) next = { ...next, defaultModel: name };
+    setDraft(next);
+    onSave(next);
   };
 
   const removeModel = (m: string) => {
     const models = draft.models.filter((x) => x !== m);
-    set('models', models);
-    if (draft.defaultModel === m) set('defaultModel', models.length ? models[0] : '');
+    let next: Settings = { ...draft, models };
+    if (draft.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
+    setDraft(next);
+    onSave(next);
   };
 
   const setDefault = (m: string) => {
@@ -105,18 +115,18 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
             </div>
             <div className="set-row">
               <label>字号</label>
-              <input
-                type="number"
-                className="qs-input num-input"
-                min={FONT_SIZE_MIN}
-                max={FONT_SIZE_MAX}
+              <select
+                className="qs-input grow"
                 value={draft.fontSize}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (!Number.isNaN(n)) set('fontSize', Math.max(FONT_SIZE_MIN, Math.min(FONT_SIZE_MAX, n)));
-                }}
+                onChange={(e) => set('fontSize', Number(e.target.value))}
                 aria-label="字体大小"
-              />
+              >
+                {FONT_SIZE_OPTIONS.map((n) => (
+                  <option key={n} value={n}>
+                    {n}px
+                  </option>
+                ))}
+              </select>
               <span className="set-hint" style={{ marginTop: 0 }}>
                 {FONT_SIZE_MIN}–{FONT_SIZE_MAX}px(默认 {FONT_SIZE_DEFAULT}px)
               </span>
@@ -197,9 +207,26 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
                         key={m}
                         className={`model-tag ${m === draft.defaultModel ? 'is-default' : ''}`}
                         title={m === draft.defaultModel ? '默认模型' : '点击设为默认'}
+                        onClick={() => setDefault(m)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return; // 嵌套删除按钮的按键不冒泡处理
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setDefault(m);
+                          }
+                        }}
                       >
                         {m}
-                        <button className="rm" aria-label={`删除模型 ${m}`} onClick={() => removeModel(m)}>
+                        <button
+                          className="rm"
+                          aria-label={`删除模型 ${m}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeModel(m);
+                          }}
+                        >
                           <XSmallIcon />
                         </button>
                       </span>
@@ -295,25 +322,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
             </div>
             <div className="set-hint">用于生成对话标题与摘要,建议选择低成本模型(如 deepseek-chat)</div>
           </div>
-        </div>
-
-        <div className="dialog-foot">
-          <button className="btn-ghost" onClick={onClose}>
-            取消
-          </button>
-          <button
-            className="btn-solid"
-            onClick={() => {
-              /* 默认模型不在列表中时自动修正 */
-              const finalData = { ...draft };
-              if (finalData.defaultModel && !finalData.models.includes(finalData.defaultModel)) {
-                finalData.defaultModel = finalData.models.length ? finalData.models[0] : '';
-              }
-              onSave(finalData);
-            }}
-          >
-            保存
-          </button>
         </div>
       </div>
     </div>

@@ -22,8 +22,8 @@ export function TopBar({ theme, onToggleTheme, onSettings }: TopBarProps) {
         <div className="brand-logo">
           <LogoIcon />
         </div>
-        <span className="brand-name">喵 ~</span>
-        <span className="brand-tag">创作版</span>
+        <span className="brand-name">NyaaChat</span>
+        <span className="brand-tag">喵喵聊天</span>
       </div>
       <div className="topbar-spacer"></div>
       <button className="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" onClick={onToggleTheme}>

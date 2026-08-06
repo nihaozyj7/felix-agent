@@ -255,6 +255,11 @@ func streamLLM(ctx context.Context, baseURL, apiKey, model, prompt string, histo
 			CompletionTokens      int `json:"completion_tokens"`
 			PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
 			PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
+			CacheHitTokens        int `json:"cache_hit_tokens"`
+			CacheMissTokens       int `json:"cache_miss_tokens"`
+			PromptTokensDetails   *struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 
@@ -291,11 +296,28 @@ func streamLLM(ctx context.Context, baseURL, apiKey, model, prompt string, histo
 			}
 		}
 		if chunk.Usage != nil {
+			// 缓存命中/未命中:兼容多种供应商字段格式
+			// 1) DeepSeek:prompt_cache_hit_tokens / prompt_cache_miss_tokens
+			// 2) 部分 OpenAI 兼容网关:cache_hit_tokens / cache_miss_tokens
+			// 3) OpenAI 风格:prompt_tokens_details.cached_tokens(命中),未命中 = prompt - 命中
+			hit := chunk.Usage.PromptCacheHitTokens
+			miss := chunk.Usage.PromptCacheMissTokens
+			if hit == 0 && miss == 0 {
+				hit = chunk.Usage.CacheHitTokens
+				miss = chunk.Usage.CacheMissTokens
+			}
+			if hit == 0 && miss == 0 && chunk.Usage.PromptTokensDetails != nil {
+				hit = chunk.Usage.PromptTokensDetails.CachedTokens
+				miss = chunk.Usage.PromptTokens - hit
+				if miss < 0 {
+					miss = 0
+				}
+			}
 			onUsage(Usage{
 				PromptTokens:     chunk.Usage.PromptTokens,
 				CompletionTokens: chunk.Usage.CompletionTokens,
-				CacheHitTokens:   chunk.Usage.PromptCacheHitTokens,
-				CacheMissTokens:  chunk.Usage.PromptCacheMissTokens,
+				CacheHitTokens:   hit,
+				CacheMissTokens:  miss,
 			})
 		}
 	}

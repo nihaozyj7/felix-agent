@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 
@@ -28,7 +29,14 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 30, G: 30, B: 30, A: 255},
-		OnStartup:        app.startup,
+		OnStartup: func(ctx context.Context) {
+			app.startup(ctx)
+			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
+		},
+		OnBeforeClose: func(ctx context.Context) bool {
+			saveWindowState() // 记录关闭时的窗口位置/尺寸
+			return false
+		},
 		Bind: []interface{}{
 			app,
 		},

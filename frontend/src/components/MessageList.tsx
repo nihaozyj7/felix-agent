@@ -169,21 +169,31 @@ function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
 
 /* ============ 用量指标(气泡外,时间戳行右侧) ============ */
 function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: number }) {
-  const parts: string[] = [];
-  parts.push(`↑${stats.promptTokens} tok`);
-  parts.push(`↓${stats.completionTokens} tok`);
   const totalCache = stats.cacheHitTokens + stats.cacheMissTokens;
-  if (totalCache > 0) {
-    parts.push(`缓存 ${Math.round((stats.cacheHitTokens / totalCache) * 100)}%`);
-  }
-  /* 速度 = (思考文字 + 正文文字) ÷ 总时长(请求开始到结束,含思考时间) */
   const dtSec = stats.totalMs / 1000;
-  if (totalChars > 0 && dtSec > 0) {
-    parts.push(`${(totalChars / dtSec).toFixed(1)} t/s`);
-  }
-  /* 回复耗时:从用户发送消息到消息结束 */
-  parts.push(`耗时 ${(stats.totalMs / 1000).toFixed(1)}s`);
-  return <span className="msg-stats">{parts.join(' · ')}</span>;
+  return (
+    <span className="msg-stats">
+      <span className="stat-in">↑{stats.promptTokens} tok</span>
+      <span className="stat-sep"> · </span>
+      <span className="stat-out">↓{stats.completionTokens} tok</span>
+      {totalCache > 0 && (
+        <>
+          <span className="stat-sep"> · </span>
+          <span>缓存 {Math.round((stats.cacheHitTokens / totalCache) * 100)}%</span>
+        </>
+      )}
+      {/* 速度 = (思考文字 + 正文文字) ÷ 总时长(请求开始到结束,含思考时间) */}
+      {totalChars > 0 && dtSec > 0 && (
+        <>
+          <span className="stat-sep"> · </span>
+          <span>{(totalChars / dtSec).toFixed(1)} t/s</span>
+        </>
+      )}
+      {/* 回复耗时:从用户发送消息到消息结束 */}
+      <span className="stat-sep"> · </span>
+      <span>耗时 {dtSec.toFixed(1)}s</span>
+    </span>
+  );
 }
 
 /* ============ 消息操作按钮 ============ */
@@ -364,7 +374,7 @@ function EmptyState({ onChip }: { onChip: (q: string) => void }) {
         <LogoIcon width={24} height={24} />
       </div>
       <div className="empty-title">开始一段新的对话</div>
-      <div className="empty-desc">和写作助手聊聊你的构思、标题,或直接粘贴一段卡住的文字,让它帮你顺下去。</div>
+      <div className="empty-desc">和喵喵助手聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
     </div>
   );
 }
