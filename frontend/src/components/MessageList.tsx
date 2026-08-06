@@ -5,6 +5,7 @@ import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
 import { CodeBlock } from './CodeBlock';
 import {
+  ArrowDownIcon,
   CheckIcon,
   CopyIcon,
   EditIcon,
@@ -273,7 +274,7 @@ const MessageItem = memo(function MessageItem({
 
   if (msg.role === 'user') {
     return (
-      <div className="msg user">
+      <div className="msg user" id={`msg-${msg.id}`}>
         <div className="avatar me">
           <UserIcon />
         </div>
@@ -299,7 +300,7 @@ const MessageItem = memo(function MessageItem({
   }
 
   return (
-    <div className="msg">
+    <div className="msg" id={`msg-${msg.id}`}>
       <div className="avatar ai">
         <LogoIcon />
       </div>
@@ -413,6 +414,9 @@ export function MessageList({
   const prevLenRef = useRef(0);
   const wasStreamingRef = useRef(false);
 
+  /* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
+  const [atBottom, setAtBottom] = useState(true);
+
   /* 打开/切换对话:直接滚动到底部(无动画,长对话也一步到位) */
   const prevConvRef = useRef(convId);
   const firstRenderRef = useRef(true);
@@ -423,7 +427,12 @@ export function MessageList({
     prevConvRef.current = convId;
     if (firstRenderRef.current || switched) {
       firstRenderRef.current = false;
+      const prev = el.style.scrollBehavior;
+      el.style.scrollBehavior = 'auto';
       el.scrollTop = el.scrollHeight;
+      el.style.scrollBehavior = prev;
+      followRef.current = true;
+      setAtBottom(true);
     }
   }, [convId, messages]);
 
@@ -432,6 +441,7 @@ export function MessageList({
     if (!el) return;
     if (followRef.current) {
       el.scrollTop = el.scrollHeight;
+      setAtBottom(true);
     }
   }, [messages]);
 
@@ -458,26 +468,52 @@ export function MessageList({
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
-    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    followRef.current = nearBottom;
+    setAtBottom(nearBottom);
+  };
+
+  const scrollToBottom = () => {
+    const el = ref.current;
+    if (!el) return;
+    // 覆盖 CSS scroll-behavior: smooth,即时滚动到位,避免按钮状态与滚动动画时序错乱
+    const prev = el.style.scrollBehavior;
+    el.style.scrollBehavior = 'auto';
+    el.scrollTop = el.scrollHeight;
+    el.style.scrollBehavior = prev;
+    followRef.current = true;
+    setAtBottom(true);
   };
 
   return (
-    <div className="messages scroll" ref={ref} onScroll={handleScroll}>
-      {messages.length === 0 ? (
-        <EmptyState onChip={onChip} />
-      ) : (
-        messages.map((m) => (
-          <MessageItem
-            key={m.id}
-            convId={convId}
-            msg={m}
-            onRegenerate={onRegenerate}
-            onFork={onFork}
-            onEditMsg={onEditMsg}
-            onDeleteMsg={onDeleteMsg}
-            onReanswer={onReanswer}
-          />
-        ))
+    <div className="messages-wrap">
+      <div className="messages scroll" ref={ref} onScroll={handleScroll}>
+        {messages.length === 0 ? (
+          <EmptyState onChip={onChip} />
+        ) : (
+          messages.map((m) => (
+            <MessageItem
+              key={m.id}
+              convId={convId}
+              msg={m}
+              onRegenerate={onRegenerate}
+              onFork={onFork}
+              onEditMsg={onEditMsg}
+              onDeleteMsg={onDeleteMsg}
+              onReanswer={onReanswer}
+            />
+          ))
+        )}
+      </div>
+      {messages.length > 0 && !atBottom && (
+        <button
+          className="scroll-bottom-btn"
+          title="滚动到底部"
+          aria-label="滚动到底部"
+          onClick={scrollToBottom}
+        >
+          <ArrowDownIcon />
+        </button>
       )}
     </div>
   );

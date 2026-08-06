@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { copyText } from '../utils/clipboard';
-import { CloseIcon } from './icons';
+import { CloseIcon, RunIcon } from './icons';
 
 interface CodeBlockProps {
   code: string;
@@ -13,12 +13,19 @@ interface CodeBlockProps {
 /** 内联内容区默认显示的最大行数 */
 const MAX_INLINE_LINES = 5;
 
+/** 是否为 HTML 代码块(可提供预览) */
+const isHtmlLang = (lang?: string) => {
+  const l = (lang || '').trim().toLowerCase();
+  return l === 'html' || l === 'htm';
+};
+
 /** 代码块:完整渲染,默认 5 行高度;超高时悬停变暗引导、点击弹出完整代码 */
 export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
   const linesArr = useMemo(() => code.split('\n'), [code]);
   const lines = linesArr.length;
   const chars = code.length;
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   /* 超过 5 行视为折叠:悬停引导 + 点击弹窗 */
@@ -33,6 +40,11 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
         window.setTimeout(() => setCopied(false), 1500);
       })
       .catch(() => undefined);
+  };
+
+  const handleRun = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+    setPreviewOpen(true);
   };
 
   const handleBodyClick = () => {
@@ -55,6 +67,12 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
             {lines} 行 · {chars} 字
           </span>
           <span className="code-head-spacer" />
+          {!streaming && isHtmlLang(lang) && (
+            <button className="code-copy" onClick={handleRun} title="运行并预览 HTML" aria-label="运行并预览 HTML">
+              <RunIcon />
+              运行
+            </button>
+          )}
           {!streaming && (
             <button className={`code-copy ${copied ? 'copied' : ''}`} onClick={handleCopy} title="复制代码" aria-label="复制代码">
               {copied ? '已复制' : '复制'}
@@ -83,6 +101,12 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
                 {lang || 'code'} · {lines} 行 · {chars} 字
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {isHtmlLang(lang) && (
+                  <button className="code-copy" onClick={handleRun} title="运行并预览 HTML" aria-label="运行并预览 HTML">
+                    <RunIcon />
+                    运行
+                  </button>
+                )}
                 <button className={`code-copy ${copied ? 'copied' : ''}`} onClick={handleCopy} title="复制代码" aria-label="复制代码">
                   {copied ? '已复制' : '复制'}
                 </button>
@@ -92,6 +116,26 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
               </div>
             </div>
             <div className="code-viewer-body scroll">{codeLineViews}</div>
+          </div>
+        </div>
+      )}
+
+      {previewOpen && (
+        <div className="overlay html-preview-overlay" onClick={() => setPreviewOpen(false)}>
+          <div className="html-preview" onClick={(e) => e.stopPropagation()}>
+            <div className="html-preview-head">
+              <span>HTML 预览</span>
+              <div className="spacer"></div>
+              <button className="icon-btn" aria-label="关闭预览" onClick={() => setPreviewOpen(false)}>
+                <CloseIcon />
+              </button>
+            </div>
+            <iframe
+              className="html-preview-frame"
+              sandbox="allow-scripts allow-modals"
+              srcDoc={code}
+              title="HTML 预览"
+            />
           </div>
         </div>
       )}

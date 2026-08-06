@@ -214,3 +214,32 @@ export const PanelLeftOpenIcon = (p: P) => (
     <path d="M14 10l2 2-2 2" />
   </svg>
 );
+
+/** 聊天气泡(新建对话) */
+export const ChatBubbleIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.7" {...p}>
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  </svg>
+);
+
+/** 对话导航(消息索引) */
+export const NavIcon = (p: P) => (
+  <svg width="12" height="12" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M7 9h10M7 13h10M7 17h6" />
+  </svg>
+);
+
+/** 向下箭头(滚动到底部) */
+export const ArrowDownIcon = (p: P) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" {...base} strokeWidth="2" {...p}>
+    <path d="M12 5v14M5 12l7 7 7-7" />
+  </svg>
+);
+
+/** 运行(播放三角形,HTML 预览) */
+export const RunIcon = (p: P) => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none" {...p}>
+    <path d="M6 4.5v15a1 1 0 0 0 1.52.86l12.5-7.5a1 1 0 0 0 0-1.72L7.52 3.64A1 1 0 0 0 6 4.5z" />
+  </svg>
+);

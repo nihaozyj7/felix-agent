@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AttachIcon, ChevronDownIcon, ContextIcon, SendIcon, StopIcon } from './icons';
+import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon } from './icons';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -14,6 +14,8 @@ interface ComposerProps {
   onModelChange: (name: string) => void;
   onThinkingChange: (on: boolean) => void;
   onOpenContext: () => void;
+  /** 对话导航浮层开关 */
+  onToggleNav: () => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
@@ -28,6 +30,7 @@ export function Composer({
   onModelChange,
   onThinkingChange,
   onOpenContext,
+  onToggleNav,
   onSend,
   onStop,
   onAttach,
@@ -84,6 +87,15 @@ export function Composer({
           {trimmed.length > 0 && `${trimmed.length} 字 · `}预计 {estTokens} token
         </span>
         <div className="spacer"></div>
+        <button
+          className="clear-ctx-btn"
+          title="查看对话记录,点击跳转到对应消息"
+          aria-label="对话导航"
+          onClick={onToggleNav}
+        >
+          <NavIcon />
+          对话导航
+        </button>
         <button
           className="clear-ctx-btn"
           title="管理发送给模型的上下文"

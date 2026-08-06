@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { ChatMessage } from '../types';
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, TrashIcon } from './icons';
+import { ChatBubbleIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
 
@@ -57,6 +58,15 @@ export function ChatPane(props: ChatPaneProps) {
     onReanswer,
   } = props;
 
+  /* 对话导航浮层开关 */
+  const [navOpen, setNavOpen] = useState(false);
+
+  /** 跳转到指定消息并关闭导航(平滑滚动由 CSS scroll-behavior 提供) */
+  const jumpToMsg = (id: string) => {
+    setNavOpen(false);
+    document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <main className="chat">
       <div className="chat-head">
@@ -74,7 +84,7 @@ export function ChatPane(props: ChatPaneProps) {
           <TrashIcon />
         </button>
         <button className="icon-btn" title="新建对话" aria-label="新建对话" onClick={onNew}>
-          <PlusIcon />
+          <ChatBubbleIcon />
         </button>
       </div>
       <MessageList
@@ -87,6 +97,28 @@ export function ChatPane(props: ChatPaneProps) {
         onDeleteMsg={onDeleteMsg}
         onReanswer={onReanswer}
       />
+      {navOpen && (
+        <>
+          <div className="msg-nav-backdrop" onClick={() => setNavOpen(false)} />
+          <div className="msg-nav">
+            <div className="msg-nav-head">对话记录({messages.length})</div>
+            <div className="msg-nav-list scroll">
+              {messages.length === 0 ? (
+                <div className="msg-nav-empty">暂无消息</div>
+              ) : (
+                messages.map((m) => (
+                  <button key={m.id} className="msg-nav-item" onClick={() => jumpToMsg(m.id)}>
+                    <span className={`msg-nav-role ${m.role}`}>{m.role === 'user' ? '我' : 'AI'}</span>
+                    <span className="msg-nav-text">
+                      {m.role === 'user' ? m.text || '(空)' : m.text || '(空回复)'}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
       <Composer
         model={model}
         modelOptions={modelOptions}
@@ -96,6 +128,7 @@ export function ChatPane(props: ChatPaneProps) {
         onModelChange={onModelChange}
         onThinkingChange={onThinkingChange}
         onOpenContext={onOpenContext}
+        onToggleNav={() => setNavOpen((v) => !v)}
         onSend={onSend}
         onStop={onStop}
         onAttach={onAttach}
