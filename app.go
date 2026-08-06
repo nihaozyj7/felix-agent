@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+type App struct {
+	ctx context.Context
+	mu  sync.Mutex
+	// 流式请求取消表:requestId -> cancel
+	streams map[string]context.CancelFunc
+}
+
+func NewApp() *App {
+	return &App{streams: map[string]context.CancelFunc{}}
+}
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+/* ================= 大模型对话 ================= */
+
+type ChatMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type ChatRequest struct {
+	Prompt  string    `json:"prompt"`
+	History []ChatMsg `json:"history"`
+	Model   string    `json:"model"`
+}
+
+type ChatResult struct {
+	Reply  string `json:"reply"`
+	Source string `json:"source"` // "llm" = 真实模型回复;"fallback" = 未配置,由前端本地模拟
+	Model  string `json:"model"`
+}
+
+// resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;
+// 兼容旧档位名(创作版/极速版/深度思考版)映射;未指定时用默认模型。
+func resolveModel(requested string, cfg Settings) string {
+	switch strings.TrimSpace(requested) {
+	case "":
+		if cfg.DefaultModel != "" {
+			return cfg.DefaultModel
+		}
+		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
+	case "深度思考版":
+		return envOr("WRITING_CAT_MODEL_DEEP", "deepseek-reasoner")
+	case "创作版", "极速版":
+		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
+	default:
+		return strings.TrimSpace(requested)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
+	messages := make([]ChatMsg, 0, len(history)+1)
+	for _, m := range history {
+		if m.Role != "user" && m.Role != "assistant" && m.Role != "system" {
+			continue
+		}
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		messages = append(messages, m)
+	}
+	messages = append(messages, ChatMsg{Role: "user", Content: prompt})
+
+	payload, err := json.Marshal(map[string]any{
+		"model":    model,
+		"messages": messages,
+		"stream":   false,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("llm http %d: %s", resp.StatusCode, truncate(string(data), 300))
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return "", err
+	}
+	if len(parsed.Choices) == 0 {
+		return "", fmt.Errorf("llm 返回空 choices")
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

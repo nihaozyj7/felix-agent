@@ -1,0 +1,408 @@
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { Block, ChatMessage, ReplyStats } from '../types';
+import { markdownToBlocks } from '../utils/markdown';
+import { renderInline } from '../utils/inline';
+import { copyText } from '../utils/clipboard';
+import { CodeBlock } from './CodeBlock';
+import {
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  ForkIcon,
+  LogoIcon,
+  RefreshIcon,
+  TrashIcon,
+  UserIcon,
+} from './icons';
+
+/* ============ 内容块渲染 ============ */
+function BlockView({
+  block,
+  pk,
+  streaming,
+  cursorAtEnd,
+}: {
+  block: Block;
+  pk: string;
+  streaming: boolean;
+  /** 是否为最后一个块:流式时在其最后一行文本末尾追加光标 */
+  cursorAtEnd: boolean;
+}) {
+  const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
+  switch (block.type) {
+    case 'p':
+      return (
+        <p className="md-block">
+          {renderInline(block.text, pk)}
+          {cursor}
+        </p>
+      );
+    case 'h1':
+      return (
+        <h1 className="md-block">
+          {renderInline(block.text, pk)}
+          {cursor}
+        </h1>
+      );
+    case 'h2':
+      return (
+        <h2 className="md-block">
+          {renderInline(block.text, pk)}
+          {cursor}
+        </h2>
+      );
+    case 'h3':
+      return (
+        <h3 className="md-block">
+          {renderInline(block.text, pk)}
+          {cursor}
+        </h3>
+      );
+    case 'h4':
+      return (
+        <h4 className="md-block">
+          {renderInline(block.text, pk)}
+          {cursor}
+        </h4>
+      );
+    case 'hr':
+      return <hr className="md-block" />;
+    case 'ul':
+      return (
+        <ul className="md-block">
+          {block.items.map((it, i) => (
+            <li key={i}>
+              {renderInline(it, `${pk}-li${i}`)}
+              {cursorAtEnd && i === block.items.length - 1 ? cursor : null}
+            </li>
+          ))}
+        </ul>
+      );
+    case 'quote':
+      return (
+        <blockquote className="md-block">
+          {block.text.split('\n').map((line, i) => (
+            <span key={i}>
+              {renderInline(line, `${pk}-q${i}`)}
+              {cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null}
+              {i < block.text.split('\n').length - 1 && <br />}
+            </span>
+          ))}
+        </blockquote>
+      );
+    case 'code':
+      return (
+        <div className="md-block">
+          <CodeBlock code={block.text} lang={block.lang} streaming={streaming} />
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
+/* ============ 思考过程(灰色文字,无方框;完成后折叠) ============ */
+function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
+  /* 流式中展开,完成后自动折叠;用户可手动点击标题栏切换 */
+  const [open, setOpen] = useState(streaming);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => text.split('\n'), [text]);
+
+  useEffect(() => {
+    setOpen(streaming);
+  }, [streaming]);
+
+  /* 流式中内容区自动滚动到底部 */
+  useEffect(() => {
+    if (streaming && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }
+  }, [text, streaming]);
+
+  return (
+    <details className={`think-bubble ${streaming ? 'streaming' : ''}`} open={open}>
+      <summary
+        className="think-bubble-head"
+        title={open ? '收起思考过程' : '展开思考过程'}
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((o) => !o);
+        }}
+      >
+        思考过程
+      </summary>
+      <div className="think-bubble-body" ref={bodyRef}>
+        {lines.map((line, i) => (
+          <span key={i} className="think-line">
+            {line}
+            {streaming && i === lines.length - 1 && <span className="stream-cursor" />}
+            {i < lines.length - 1 && <br />}
+          </span>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/* ============ 用量指标(气泡外,时间戳行右侧) ============ */
+function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: number }) {
+  const parts: string[] = [];
+  parts.push(`↑${stats.promptTokens} tok`);
+  parts.push(`↓${stats.completionTokens} tok`);
+  const totalCache = stats.cacheHitTokens + stats.cacheMissTokens;
+  if (totalCache > 0) {
+    parts.push(`缓存 ${Math.round((stats.cacheHitTokens / totalCache) * 100)}%`);
+  }
+  /* 速度 = (思考文字 + 正文文字) ÷ 总时长(请求开始到结束,含思考时间) */
+  const dtSec = stats.totalMs / 1000;
+  if (totalChars > 0 && dtSec > 0) {
+    parts.push(`${(totalChars / dtSec).toFixed(1)} t/s`);
+  }
+  /* 回复耗时:从用户发送消息到消息结束 */
+  parts.push(`耗时 ${(stats.totalMs / 1000).toFixed(1)}s`);
+  return <span className="msg-stats">{parts.join(' · ')}</span>;
+}
+
+/* ============ 消息操作按钮 ============ */
+function ActButton({
+  title,
+  danger,
+  onClick,
+  children,
+}: {
+  title: string;
+  danger?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      className={`msg-act ${danger ? 'danger' : ''}`}
+      title={title}
+      aria-label={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ============ 单条消息(memo 化:流式更新只重渲染目标消息) ============ */
+interface MessageItemProps {
+  convId: string;
+  msg: ChatMessage;
+  showThink: boolean;
+  onRegenerate: (convId: string, msgId: string) => void;
+  onFork: (convId: string, msgId: string) => void;
+  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  onDeleteMsg: (convId: string, msgId: string) => void;
+  onReanswer: (convId: string, msgId: string) => void;
+}
+
+const MessageItem = memo(function MessageItem({
+  convId,
+  msg,
+  showThink,
+  onRegenerate,
+  onFork,
+  onEditMsg,
+  onDeleteMsg,
+  onReanswer,
+}: MessageItemProps) {
+  /* blocks 依赖 text 缓存,避免流式更新时反复解析全文 */
+  const blocks = useMemo<Block[]>(
+    () => (msg.blocks && msg.blocks.length ? msg.blocks : markdownToBlocks(msg.text || '')),
+    [msg.text, msg.blocks]
+  );
+
+  const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const handleCopy = () => {
+    copyText(msg.text || '')
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => undefined);
+  };
+
+  const startEdit = () => {
+    setDraft(msg.text || '');
+    setEditing(true);
+  };
+  const saveEdit = () => {
+    onEditMsg(convId, msg.id, draft);
+    setEditing(false);
+  };
+
+  if (msg.role === 'user') {
+    return (
+      <div className="msg user">
+        <div className="avatar me">
+          <UserIcon />
+        </div>
+        <div className="msg-body">
+          <div className="bubble user">{msg.text}</div>
+          <div className="msg-meta">
+            <span className="msg-time">{msg.time}</span>
+            <div className="msg-actions">
+              <ActButton title={copied ? '已复制' : '复制'} onClick={handleCopy}>
+                {copied ? <CheckIcon /> : <CopyIcon />}
+              </ActButton>
+              <ActButton title="删除" danger onClick={() => onDeleteMsg(convId, msg.id)}>
+                <TrashIcon />
+              </ActButton>
+              <ActButton title="重新回答" onClick={() => onReanswer(convId, msg.id)}>
+                <RefreshIcon />
+              </ActButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="msg">
+      <div className="avatar ai">
+        <LogoIcon />
+      </div>
+      <div className="msg-body">
+        <div className={`bubble ai ${msg.streaming ? 'streaming' : ''}`}>
+          {editing ? (
+            <>
+              <textarea
+                className="msg-edit"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                spellCheck={false}
+              />
+              <div className="msg-edit-actions">
+                <button className="btn-ghost" onClick={() => setEditing(false)}>
+                  取消
+                </button>
+                <button className="btn-solid" onClick={saveEdit}>
+                  保存
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {showThink && msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
+              {blocks.map((b, i) => (
+                <BlockView
+                  key={i}
+                  block={b}
+                  pk={`m${i}`}
+                  streaming={!!msg.streaming}
+                  cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
+                />
+              ))}
+            </>
+          )}
+        </div>
+        <div className="msg-meta">
+          <span className="msg-time">喵 ~ · {msg.time}</span>
+          <div className="msg-actions">
+            <ActButton title={copied ? '已复制' : '复制'} onClick={handleCopy}>
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </ActButton>
+            <ActButton title="重新生成" onClick={() => onRegenerate(convId, msg.id)}>
+              <RefreshIcon />
+            </ActButton>
+            <ActButton title="分叉到新对话" onClick={() => onFork(convId, msg.id)}>
+              <ForkIcon />
+            </ActButton>
+            <ActButton title="编辑" onClick={startEdit}>
+              <EditIcon />
+            </ActButton>
+            <ActButton title="删除" danger onClick={() => onDeleteMsg(convId, msg.id)}>
+              <TrashIcon />
+            </ActButton>
+          </div>
+          <span className="msg-meta-spacer"></span>
+          {!msg.streaming && msg.stats && (
+            <StatsLine stats={msg.stats} totalChars={(msg.text?.length || 0) + (msg.think?.length || 0)} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/* ============ 空状态 ============ */
+function EmptyState({ onChip }: { onChip: (q: string) => void }) {
+  return (
+    <div className="empty">
+      <div className="empty-icon">
+        <LogoIcon width={24} height={24} />
+      </div>
+      <div className="empty-title">开始一段新的对话</div>
+      <div className="empty-desc">和写作助手聊聊你的构思、标题,或直接粘贴一段卡住的文字,让它帮你顺下去。</div>
+    </div>
+  );
+}
+
+/* ============ 消息列表 ============ */
+interface MessageListProps {
+  convId: string;
+  messages: ChatMessage[];
+  showThink: boolean;
+  onChip: (q: string) => void;
+  onRegenerate: (convId: string, msgId: string) => void;
+  onFork: (convId: string, msgId: string) => void;
+  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  onDeleteMsg: (convId: string, msgId: string) => void;
+  onReanswer: (convId: string, msgId: string) => void;
+}
+
+export function MessageList({
+  convId,
+  messages,
+  showThink,
+  onChip,
+  onRegenerate,
+  onFork,
+  onEditMsg,
+  onDeleteMsg,
+  onReanswer,
+}: MessageListProps) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  /* 自动滚动:仅在用户本就接近底部时跟随(避免流式时被强制拉底造成抖动) */
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  return (
+    <div className="messages scroll" ref={ref}>
+      {messages.length === 0 ? (
+        <EmptyState onChip={onChip} />
+      ) : (
+        messages.map((m) => (
+          <MessageItem
+            key={m.id}
+            convId={convId}
+            msg={m}
+            showThink={showThink}
+            onRegenerate={onRegenerate}
+            onFork={onFork}
+            onEditMsg={onEditMsg}
+            onDeleteMsg={onDeleteMsg}
+            onReanswer={onReanswer}
+          />
+        ))
+      )}
+    </div>
+  );
+}

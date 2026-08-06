@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from 'react';
+import { AttachIcon, ChevronDownIcon, ContextIcon, SendIcon, StopIcon } from './icons';
+
+/** token 预估:每字折算系数 */
+const TOKEN_PER_CHAR = 0.9;
+
+interface ComposerProps {
+  model: string;
+  modelOptions: string[];
+  thinking: boolean;
+  streaming: boolean;
+  /** 最近一次模型返回的上下文 token 数(用于输入框 token 预估) */
+  contextTokens: number;
+  onModelChange: (name: string) => void;
+  onThinkingChange: (on: boolean) => void;
+  onOpenContext: () => void;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onAttach: () => void;
+}
+
+export function Composer({
+  model,
+  modelOptions,
+  thinking,
+  streaming,
+  contextTokens,
+  onModelChange,
+  onThinkingChange,
+  onOpenContext,
+  onSend,
+  onStop,
+  onAttach,
+}: ComposerProps) {
+  const [text, setText] = useState('');
+  const taRef = useRef<HTMLTextAreaElement>(null);
+
+  const trimmed = text.trim();
+  const estTokens = contextTokens + Math.round(trimmed.length * TOKEN_PER_CHAR);
+
+  /* 自动增高:上限 228px(10 行),与 CSS max-height 保持一致 */
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 228) + 'px';
+  }, [text]);
+
+  const submit = () => {
+    if (!trimmed) return;
+    onSend(trimmed);
+    setText('');
+  };
+
+  return (
+    <div className="composer-wrap">
+      <div className="composer-tools">
+        <span className="model-wrap">
+          <select
+            className="model-select"
+            value={model}
+            onChange={(e) => onModelChange(e.target.value)}
+            aria-label="选择模型"
+          >
+            {modelOptions.length === 0 && (
+              <option value="" disabled>
+                未配置模型,请到设置添加
+              </option>
+            )}
+            {modelOptions.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <ChevronDownIcon />
+        </span>
+        <span className="composer-meta" title="预计 token = 当前上下文 + 输入字数 × 0.9">
+          {trimmed.length > 0 && `${trimmed.length} 字 · `}预计 {estTokens} token
+        </span>
+        <div className="spacer"></div>
+        <button
+          className="clear-ctx-btn"
+          title="管理发送给模型的上下文"
+          aria-label="上下文管理"
+          onClick={onOpenContext}
+        >
+          <ContextIcon />
+          上下文管理
+        </button>
+        <label className="thinking-switch" title="AI 回复是否展示思考过程">
+          <input
+            type="checkbox"
+            checked={thinking}
+            onChange={(e) => onThinkingChange(e.target.checked)}
+            aria-label="思考模式"
+          />
+          <span className="sw-track"></span>
+          <span>思考模式</span>
+        </label>
+      </div>
+      <div className="composer">
+        <button className="attach-btn" title="附加文件" aria-label="附加文件" onClick={onAttach}>
+          <AttachIcon />
+        </button>
+        <div className="composer-input-wrap">
+          <textarea
+            ref={taRef}
+            rows={1}
+            placeholder="问问写作助手,或粘贴一段文字让它帮你改…"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          />
+          <span className={`composer-inner-hint ${text ? 'hidden' : ''}`}>Enter 发送 · Shift+Enter 换行</span>
+        </div>
+        <button
+          className={`send-btn ${streaming ? 'stop' : ''}`}
+          aria-label={streaming ? '停止生成' : '发送消息'}
+          title={streaming ? '停止生成' : '发送'}
+          disabled={!streaming && !trimmed}
+          onClick={streaming ? onStop : submit}
+        >
+          {streaming ? <StopIcon /> : <SendIcon />}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,23 @@
+# ---- 依赖与构建产物 ----
+node_modules/
+frontend/dist/
+frontend/wailsjs/
+build/
+frontend/*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+
+# ---- 编辑器 / 系统文件 ----
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.log
+
+# ---- 本地密钥 / 环境配置 ----
+.env
+*.local
+
+# ---- Reasonix 工具配置(会话/任务数据) ----
+.reasonix/
+reasonix.toml
