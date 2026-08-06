@@ -173,9 +173,9 @@ function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: numbe
   const dtSec = stats.totalMs / 1000;
   return (
     <span className="msg-stats">
-      <span className="stat-in">↑{stats.promptTokens} tok</span>
+      <span className="stat-in">↑</span>{stats.promptTokens} tok
       <span className="stat-sep"> · </span>
-      <span className="stat-out">↓{stats.completionTokens} tok</span>
+      <span className="stat-out">↓</span>{stats.completionTokens} tok
       {totalCache > 0 && (
         <>
           <span className="stat-sep"> · </span>
