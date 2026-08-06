@@ -12,8 +12,16 @@ interface SettingsModalProps {
   onFetchModels: (baseURL: string, apiKey: string) => Promise<string[]>;
 }
 
+/** 设置页签(后续新增设置分组时在此追加) */
+const SET_TABS = [
+  { key: 'appearance', label: '外观' },
+  { key: 'models', label: '模型' },
+] as const;
+type SetTabKey = (typeof SET_TABS)[number]['key'];
+
 export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }: SettingsModalProps) {
   const [draft, setDraft] = useState<Settings>(initial);
+  const [tab, setTab] = useState<SetTabKey>('appearance');
   const [showKey, setShowKey] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [candidates, setCandidates] = useState<string[] | null>(null);
@@ -24,6 +32,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
   useEffect(() => {
     if (open) {
       setDraft(initial);
+      setTab('appearance');
       setShowKey(false);
       setCandidates(null);
       setFetchError(null);
@@ -89,7 +98,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
 
   return (
     <div className="overlay" onClick={onClose}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="dialog settings-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-head">
           <span>设置</span>
           <button className="icon-btn" aria-label="关闭设置" onClick={onClose}>
@@ -98,7 +107,22 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
         </div>
 
         <div className="dialog-body">
+          <div className="set-tabs" role="tablist" aria-label="设置分类">
+            {SET_TABS.map((t) => (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
+                className={`set-tab ${tab === t.key ? 'active' : ''}`}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="set-tab-content">
           {/* ===== 外观 ===== */}
+          {tab === 'appearance' && (
           <div className="set-group">
             <div className="set-group-title">外观</div>
             <div className="set-row">
@@ -159,8 +183,10 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
               </select>
             </div>
           </div>
+          )}
 
           {/* ===== 模型服务 ===== */}
+          {tab === 'models' && (
           <div className="set-group">
             <div className="set-group-title">模型服务(OpenAI 兼容)</div>
             <div className="set-row">
@@ -321,6 +347,8 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels }:
               </select>
             </div>
             <div className="set-hint">用于生成对话标题与摘要,建议选择低成本模型(如 deepseek-chat)</div>
+          </div>
+          )}
           </div>
         </div>
       </div>
