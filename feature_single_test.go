@@ -233,6 +233,45 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub"}`)); err == nil {
 		t.Fatal("读目录被接受")
 	}
+	// read_file 行号模式:输出带「行号: 内容」前缀(1-based),优先级高于 offset
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","offset":1,"line_from":1,"line_to":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "1: hello world") {
+		t.Fatalf("read lines = %q", res)
+	}
+	// 多行:空行保留、\r 去掉、总行数统计正确(末尾无换行也算一行)
+	if err := os.WriteFile(filepath.Join(ws, "multi.txt"), []byte("L1\r\n\r\nL3\nL4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":1,"line_to":4}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "(行号区间 1-4,共 4 行;文件总行数 4)\n1: L1\n2: \n3: L3\n4: L4"; !strings.Contains(res, want) {
+		t.Fatalf("read multi lines = %q", res)
+	}
+	// 只传 line_from:读到末尾
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "3: L3\n4: L4") {
+		t.Fatalf("read from 3 = %q", res)
+	}
+	// 起始行号超出文件范围:返回提示而非报错
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":99}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "超出范围") {
+		t.Fatalf("read over range = %q", res)
+	}
+	// line_from > line_to:参数错误
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":2,"line_to":1}`)); err == nil {
+		t.Fatal("line_from > line_to 被接受")
+	}
 	// grep:递归匹配 + 行号
 	tool = findBuiltinTool("grep")
 	res, err = tool.Handler(ctx, json.RawMessage(`{"pattern":"hello"}`))

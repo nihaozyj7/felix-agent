@@ -105,22 +105,26 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "read_file",
-		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。可传 offset/limit 分段读取大文件(如读取工具结果缓存文件);不传时小文件返回全文,超过 200KB 截断。",
+		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。可按行号区间读取(传 line_from/line_to,输出带「行号: 内容」前缀,适合精确定位代码段),或用 offset/limit 按字符偏移翻页大文件(如读取工具结果缓存);不传时小文件返回全文,超过 200KB 截断。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" },
 				"offset": { "type": "number", "description": "可选:从该字符偏移位置开始读取(配合 limit 分段翻页,适合大文件/工具结果缓存)" },
-				"limit": { "type": "number", "description": "可选:最多读取的字符数(默认 6000,上限 20000);传了 offset 或 limit 即启用分段模式" }
+				"limit": { "type": "number", "description": "可选:最多读取的字符数(默认 6000,上限 20000);传了 offset 或 limit 即启用分段模式" },
+				"line_from": { "type": "number", "description": "可选:起始行号(从 1 开始)。与 line_to 任传一个即启用按行读取,输出每行带「行号: 内容」前缀(与 grep 一致);优先级高于 offset/limit" },
+				"line_to": { "type": "number", "description": "可选:结束行号(从 1 开始,含)。缺省读到文件末尾;输出超 20000 字符自动截断,可继续用 line_from 翻页" }
 			},
 			"required": ["path"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path   string `json:"path"`
-				Offset int    `json:"offset"`
-				Limit  int    `json:"limit"`
+				Path     string `json:"path"`
+				Offset   int    `json:"offset"`
+				Limit    int    `json:"limit"`
+				LineFrom int    `json:"line_from"`
+				LineTo   int    `json:"line_to"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -128,6 +132,24 @@ func init() {
 			full, err := resolveInWorkspace(ctx, p.Path)
 			if err != nil {
 				return "", err
+			}
+			// 行号模式(传了 line_from 或 line_to):按行号区间读取,输出带「行号: 内容」前缀
+			if p.LineFrom > 0 || p.LineTo > 0 {
+				info, serr := os.Stat(full)
+				if serr != nil {
+					return "", serr
+				}
+				if info.IsDir() {
+					return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+				}
+				if info.Size() > 2<<20 {
+					return "", fmt.Errorf("文件过大(超过 2MB),无法按行读取")
+				}
+				data, rerr := os.ReadFile(full)
+				if rerr != nil {
+					return "", rerr
+				}
+				return formatLines(data, p.LineFrom, p.LineTo)
 			}
 			// 分段模式(传了 offset 或 limit):按字符偏移读取,供模型翻页大文件/缓存结果
 			if p.Offset > 0 || p.Limit > 0 {
@@ -468,6 +490,41 @@ func init() {
 }
 
 /* ---------------- 工具辅助 ---------------- */
+
+// formatLines 把文件内容按行号区间格式化输出:每行带「行号: 内容」前缀(1-based,与 grep 一致)。
+// 空行保留(行号精确对应);Windows \r\n 的 \r 去掉;输出超 20K 字符截断,提示可继续用 line_from 翻页。
+func formatLines(data []byte, from, to int) (string, error) {
+	lines := strings.Split(string(data), "\n")
+	// 文件以 \n 结尾时 split 会多出一个空串,不算行
+	total := len(lines)
+	if total > 0 && lines[total-1] == "" {
+		total--
+	}
+	if from <= 0 {
+		from = 1
+	}
+	if to <= 0 || to > total {
+		to = total
+	}
+	if from > total {
+		return fmt.Sprintf("(行号区间 %d-%d 超出范围;文件总行数 %d)", from, to, total), nil
+	}
+	if from > to {
+		return "", fmt.Errorf("line_from(%d) 大于 line_to(%d)", from, to)
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "(行号区间 %d-%d,共 %d 行;文件总行数 %d)\n", from, to, to-from+1, total)
+	const maxChars = 20000
+	for i := from - 1; i < to; i++ {
+		s := fmt.Sprintf("%d: %s\n", i+1, strings.TrimSuffix(lines[i], "\r"))
+		if sb.Len()+len(s) > maxChars {
+			sb.WriteString("…(输出超 20000 字符已截断,可传 line_from 继续翻页)")
+			break
+		}
+		sb.WriteString(s)
+	}
+	return sb.String(), nil
+}
 
 // resolveInWorkspace 把相对工作区/绝对路径解析为绝对路径。
 // 相对路径一律锚定到当前对话工作区;绝对路径原样返回(只读工具允许)。

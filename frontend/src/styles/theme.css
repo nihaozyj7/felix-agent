@@ -2342,7 +2342,7 @@ select.qs-input {
   transition: color 0.15s;
 }
 .tool-steps-inline::before {
-  content: '[ ';
+  content: ' [ ';
   color: var(--text-secondary);
 }
 .tool-steps-inline::after {

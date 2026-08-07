@@ -41,7 +41,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)' },
   replace_in_file: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
   write_file: { path: '文件路径', content: '内容' },
-  read_file: { path: '文件路径' },
+  read_file: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
   list_dir: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },
   remember: { note: '记忆内容' },
