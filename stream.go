@@ -70,13 +70,54 @@ func (a *App) emitStream(ev StreamEvent) {
 	runtime.EventsEmit(a.ctx, streamEventTopic, ev)
 }
 
-/* 思考模式:不再向请求注入思考参数。
- * 此前按模型名关键词(deepseek/glm/kimi/qwen/o1 等)注入 thinking /
- * reasoning_effort 等参数,但第三方网关/中转(如 deepseek-v4-flash)的
- * 上游普遍不识别这些参数,直接返回 400 导致"模型未返回内容"。
- * 思考行为交由模型自身(如 deepseek-reasoner 自动思考)控制,
- * reasoning_content 解析保留,思考内容照常展示。 */
+/* 思考模式参数字典:按模型名关键词匹配主流供应商的请求体参数。
+ * 开关由用户设置控制(开启=思考,关闭=不思考);纯推理模型
+ * (模型名含 reasoner/thinking)不支持参数关闭,返回 nil 不注入。 */
+var thinkingParamRules = []struct {
+	Keys  []string
+	Param string
+	Value func(on bool) any
+}{
+	// OpenAI o1/o3/o4/gpt-5 等:reasoning_effort(none 关闭思考)
+	{Keys: []string{"o1", "o3", "o4", "gpt-5"}, Param: "reasoning_effort", Value: func(on bool) any {
+		if on {
+			return "medium"
+		}
+		return "none"
+	}},
+	// DeepSeek 等:thinking.type(enabled/disabled)
+	{Keys: []string{"deepseek"}, Param: "thinking", Value: func(on bool) any {
+		if on {
+			return map[string]any{"type": "enabled"}
+		}
+		return map[string]any{"type": "disabled"}
+	}},
+	// 通义千问 qwen 混合思考模型:enable_thinking
+	{Keys: []string{"qwen"}, Param: "enable_thinking", Value: func(on bool) any { return on }},
+	// Kimi / Moonshot:thinking
+	{Keys: []string{"kimi", "moonshot"}, Param: "thinking", Value: func(on bool) any { return on }},
+	// GLM / 智谱:thinking.type
+	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Param: "thinking", Value: func(on bool) any {
+		if on {
+			return map[string]any{"type": "enabled"}
+		}
+		return map[string]any{"type": "disabled"}
+	}},
+}
+
+// thinkingParamFor 按模型名匹配思考开关参数;纯推理模型(reasoner 等)无法关闭思考,返回 nil 不注入
 func thinkingParamFor(model string, on bool) map[string]any {
+	m := strings.ToLower(model)
+	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
+		return nil
+	}
+	for _, rule := range thinkingParamRules {
+		for _, k := range rule.Keys {
+			if strings.Contains(m, k) {
+				return map[string]any{rule.Param: rule.Value(on)}
+			}
+		}
+	}
 	return nil
 }
 

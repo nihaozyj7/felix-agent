@@ -18,10 +18,11 @@ import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent } from './wails
 
 const STORE_KEY = 'wrc-chat-state-v1';
 const MODEL_KEY = 'wrc-chat-model';
-const THINKING_KEY = 'wrc-chat-thinking';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const SETTINGS_KEY = 'wrc-settings-v1';
+/* 旧版全局思考开关(localStorage),升级后一次性迁移为「新对话默认思考模式」并删除 */
+const LEGACY_THINKING_KEY = 'wrc-chat-thinking';
 const MIN_W = 220;
 const MAX_W = 400;
 /** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms) */
@@ -59,8 +60,17 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
+  uiFontSize: 14,
+  bubbleFontSize: 15,
+  sendShortcut: 'enter',
+  historyLimit: 0,
+  settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
+  defaultThinking: true,
+  temperature: 0.7,
   permissionMode: 'auto',
+  toolPermissions: {},
   disabledTools: [],
+  disabledSkills: [],
   mcpServers: [],
   skillDirs: [],
 };
@@ -76,9 +86,27 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
+  /* 外观 v2:界面字号 12-20、气泡字号 12-24;旧配置只有 fontSize 时沿用为界面字号 */
+  if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) {
+    base.uiFontSize =
+      typeof base.fontSize === 'number' && base.fontSize >= 12 && base.fontSize <= 20 ? base.fontSize : 14;
+  }
+  if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
+    base.bubbleFontSize = 15;
+  /* 对话行为 */
+  if (base.sendShortcut !== 'ctrl' && base.sendShortcut !== 'shift') base.sendShortcut = 'enter';
+  if (typeof base.historyLimit !== 'number' || base.historyLimit < 0) base.historyLimit = 0;
+  if (!base.settingsShortcut || !base.settingsShortcut.code) {
+    base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
+  }
+  /* 生成参数 */
+  if (typeof base.defaultThinking !== 'boolean') base.defaultThinking = true;
+  if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
   /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
   if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
+  if (!base.toolPermissions) base.toolPermissions = {};
   if (!base.disabledTools) base.disabledTools = [];
+  if (!base.disabledSkills) base.disabledSkills = [];
   if (!base.mcpServers) base.mcpServers = [];
   if (!base.skillDirs) base.skillDirs = [];
   return base;
@@ -88,7 +116,6 @@ export default function App() {
   /* ---------- 持久化状态 ---------- */
   const [chat, setChat] = useLocalStorage<ChatState>(STORE_KEY, makeSeed);
   const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
-  const [thinking, setThinking] = useLocalStorage<boolean>(THINKING_KEY, true);
   const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
 
@@ -114,8 +141,15 @@ export default function App() {
   const chatRef = useRef(chat);
   chatRef.current = chat;
 
+  /* 最新设置镜像:供一次性迁移回调读取 */
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const { conversations, activeId } = chat;
   const active = conversations.find((c) => c.id === activeId) || null;
+
+  /** 当前对话的思考模式:对话未手动设置过时,跟随设置中的「新对话默认思考」 */
+  const convThinking = active ? (active.thinking !== undefined ? active.thinking : settings.defaultThinking) : settings.defaultThinking;
 
   /* 模型下拉选项 = 设置中的模型列表 */
   const modelOptions = settings.models;
@@ -151,12 +185,13 @@ export default function App() {
     }
   }, []);
 
-  /* 应用主题 / 字号 / 字体(CSS 变量) */
+  /* 应用主题 / 字号 / 字体(CSS 变量):--font-size 作用于界面, --bubble-font-size 仅作用于气泡与历史列表 */
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
-    document.documentElement.style.setProperty('--font-size', `${settings.fontSize}px`);
+    document.documentElement.style.setProperty('--font-size', `${settings.uiFontSize}px`);
+    document.documentElement.style.setProperty('--bubble-font-size', `${settings.bubbleFontSize}px`);
     document.documentElement.style.setProperty('--font-family', fontCss(settings.fontFamily));
-  }, [settings.theme, settings.fontSize, settings.fontFamily]);
+  }, [settings.theme, settings.uiFontSize, settings.bubbleFontSize, settings.fontFamily]);
 
   /* 模型不在可用列表时,回退到默认模型 */
   useEffect(() => {
@@ -203,6 +238,18 @@ export default function App() {
     };
   }, []);
 
+  /* 历史保留:超限自动清理最旧会话(新的在前,裁掉尾部;被裁的是当前激活会话则回退到第一条) */
+  useEffect(() => {
+    const limit = settings.historyLimit;
+    if (!limit || limit <= 0) return;
+    setChat((s) => {
+      if (s.conversations.length <= limit) return s;
+      const keep = s.conversations.slice(0, limit);
+      const nextActive = keep.some((c) => c.id === s.activeId) ? s.activeId : keep.length ? keep[0].id : null;
+      return { conversations: keep, activeId: nextActive };
+    });
+  }, [settings.historyLimit, conversations.length, setChat]);
+
   const toastMsg = (msg: string) => setToast(msg);
 
   /* ---------- 设置保存(变更即持久化,静默) ---------- */
@@ -220,6 +267,24 @@ export default function App() {
       }
     }
   };
+
+  /* 旧版全局思考开关(wrc-chat-thinking)一次性迁移为「新对话默认思考模式」后删除 */
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    try {
+      const raw = window.localStorage.getItem(LEGACY_THINKING_KEY);
+      if (raw === 'true' || raw === 'false') {
+        window.localStorage.removeItem(LEGACY_THINKING_KEY);
+        const cur = settingsRef.current;
+        if (cur.defaultThinking !== (raw === 'true')) {
+          persistSettings({ ...cur, defaultThinking: raw === 'true' });
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsLoaded]);
 
   const fetchModels = async (baseURL: string, apiKey: string): Promise<string[]> => {
     const go = window.go;
@@ -388,6 +453,9 @@ export default function App() {
       toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
       return;
     }
+    /* 当前对话的思考模式:对话未手动设置过时跟随「新对话默认思考」 */
+    const convTh = conversations.find((c) => c.id === convId)?.thinking;
+    const thinking = convTh !== undefined ? convTh : settings.defaultThinking;
 
     if (appendUser) {
       const userMsg: ChatMessage = { id: uid(), role: 'user', time: nowTime(), text: prompt };
@@ -779,8 +847,10 @@ export default function App() {
     toastMsg(`已切换到 ${name || '默认模型'}`);
   };
   const changeThinking = (on: boolean) => {
-    setThinking(on);
-    toastMsg(on ? '思考模式已开启' : '思考模式已关闭');
+    /* 只对当前对话生效:写入对话自身的 thinking,不影响其他对话与「新对话默认」 */
+    if (!active) return;
+    patchConv(active.id, { thinking: on });
+    toastMsg(on ? '该对话思考模式已开启' : '该对话思考模式已关闭');
   };
 
   /* ---------- 工具权限确认(ask 模式) ---------- */
@@ -835,6 +905,46 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [setSidebarCollapsed]);
+
+  /* ---------- 全局快捷键:新建会话(Ctrl+N)、打开设置(Ctrl+,) ---------- */
+  const newConvRef = useRef(newConv);
+  newConvRef.current = newConv;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.shiftKey || e.altKey) return;
+      /* 输入框内不触发,避免误开设置 / 误丢输入内容 */
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest('input, textarea, select, [contenteditable]')) return;
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        newConvRef.current();
+      } else if (e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setSettingsOpen]);
+
+  /* ---------- 自定义快捷键(打开/关闭设置,可在设置面板录制) ---------- */
+  useEffect(() => {
+    const sc = settings.settingsShortcut;
+    if (!sc?.code) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== sc.code) return;
+      if (!!e.ctrlKey !== !!sc.ctrl || !!e.altKey !== !!sc.alt || !!e.shiftKey !== !!sc.shift || !!e.metaKey !== !!sc.meta)
+        return;
+      /* 输入框内不触发,避免打字/编辑时误开设置 */
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest('input, textarea, select, [contenteditable]'))) return;
+      e.preventDefault();
+      setSettingsOpen((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [settings.settingsShortcut, setSettingsOpen]);
 
   /* ---------- 侧栏拖拽 ---------- */
   const startResize = (e: ReactPointerEvent) => {
@@ -949,10 +1059,11 @@ export default function App() {
           model={model}
           modelOptions={modelOptions}
           messages={active ? active.messages : []}
-          thinking={thinking}
+          thinking={convThinking}
           streaming={streamingActive}
           contextTokens={carriedContextTokens}
           sidebarCollapsed={sidebarCollapsed}
+          sendShortcut={settings.sendShortcut}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           onClear={clearActive}
           onNew={newConv}

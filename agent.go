@@ -38,8 +38,10 @@ const (
 // permissionDecide 权限决策:是否允许执行指定工具。
 // 只读工具直接放行;AlwaysAsk 工具(如 run_command)除 yolo 外必须用户确认;
 // 其余写工具按全局模式:yolo 放行、auto 放行(内置写工具由 handler 内的
-// 工作区所有权校验兜底)、ask 需要用户确认。
-func (a *App) permissionDecide(tool *Tool, mode string, callId string) (bool, string) {
+// 工作区所有权校验兜底)、ask 需要用户确认。cfg.ToolPermissions 可对单个
+// 工具覆盖 auto/ask(工具 tab 的「权限」下拉),单工具 ask 覆盖优先于全局
+// yolo(该工具仍需确认)。
+func (a *App) permissionDecide(tool *Tool, cfg Settings, callId string) (bool, string) {
 	if tool.ReadOnly {
 		return true, ""
 	}
@@ -49,6 +51,10 @@ func (a *App) permissionDecide(tool *Tool, mode string, callId string) (bool, st
 			return true, ""
 		}
 		return false, "always"
+	}
+	mode := cfg.PermissionMode
+	if pv, ok := cfg.ToolPermissions[tool.Name]; ok {
+		mode = pv // 单工具覆盖(仅 auto/ask)
 	}
 	switch mode {
 	case "yolo":
@@ -257,7 +263,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线
 		// (仅当本轮真的有文本时才插,避免连续工具调用轮产生多余分隔线)
 		pendingSep := prevHadTools && allContent.Len() > 0
-		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking,
+		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature,
 			func(delta string) {
 				if pendingSep {
 					sep := "\n\n---\n\n"
@@ -365,7 +371,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				})
 				continue
 			}
-			allowed, why := a.permissionDecide(tool, cfg.PermissionMode, callId)
+			allowed, why := a.permissionDecide(tool, cfg, callId)
 			if !allowed && (why == "ask" || why == "always") {
 				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
@@ -500,7 +506,7 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 // 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
 // 流结束后返回完整 content、reasoning、tool_calls 与 usage。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking bool,
+	messages []map[string]any, tools []map[string]any, thinking bool, temperature float64,
 	onContent, onThink func(delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 
 	body := map[string]any{
@@ -514,6 +520,11 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 	if len(tools) > 0 {
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
+	}
+	/* 温度:仅当用户显式调整(≠默认 0.7)时才注入,保持默认行为与升级前一致
+	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
+	if temperature >= 0 && temperature != defaultTemperature {
+		body["temperature"] = temperature
 	}
 	if tp := thinkingParamFor(model, thinking); tp != nil {
 		for k, v := range tp {

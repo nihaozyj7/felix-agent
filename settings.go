@@ -26,24 +26,49 @@ type MCPServerConfig struct {
 	Enabled bool              `json:"enabled"` // 是否启用(启用后连接并暴露工具)
 }
 
+// ShortcutConfig 快捷键组合(与 KeyboardEvent.code 对应)
+type ShortcutConfig struct {
+	Ctrl  bool   `json:"ctrl"`
+	Alt   bool   `json:"alt"`
+	Shift bool   `json:"shift"`
+	Meta  bool   `json:"meta"`
+	Code  string `json:"code"` // 如 "KeyK" / "Comma" / "KeyB"
+}
+
 type Settings struct {
 	APIServer     string   `json:"apiServer"`     // OpenAI 兼容 API 地址
 	APIKey        string   `json:"apiKey"`        // 密钥
 	DefaultModel  string   `json:"defaultModel"`  // 默认对话模型(未显式选择时使用)
 	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
 	Models        []string `json:"models"`        // 模型列表
-	FontSize      int      `json:"fontSize"`      // 全局字号(px)
+	FontSize      int      `json:"fontSize"`      // 全局字号(px,旧字段:仍作用于整体,前端新 UI 改走 UIFontSize)
 	Theme         string   `json:"theme"`         // "dark" | "light"
 	FontFamily    string   `json:"fontFamily"`    // 字体(key,前端映射 CSS)
 	CodeCollapsed *bool    `json:"codeCollapsed"` // 代码块默认折叠(指针:兼容旧配置缺省 true)
+	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
+	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
+	BubbleFontSize int `json:"bubbleFontSize"` // 气泡字号(px):仅聊天气泡与历史列表
+	/* ---- 对话行为 ---- */
+	SendShortcut     string          `json:"sendShortcut"`     // 发送消息快捷键:"enter" | "ctrl" | "shift"
+	HistoryLimit     int             `json:"historyLimit"`     // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
+	SettingsShortcut *ShortcutConfig `json:"settingsShortcut"` // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
+	/* ---- 生成参数 ---- */
+	DefaultThinking bool    `json:"defaultThinking"` // 新建对话默认的思考模式(对话内开关只对当前对话生效)
+	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
-	PermissionMode string            `json:"permissionMode"` // 工具权限模式:"auto" | "ask" | "yolo"
-	DisabledTools  []string          `json:"disabledTools"`  // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
-	MCPServers     []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
-	SkillDirs      []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
+	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
+	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
+	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
+	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
+	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
+	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
 }
 
 const settingsFile = "settings.json"
+
+/* 温度默认值:与多数模型的默认一致;仅当用户显式调整(≠默认)时才注入请求,
+ * 避免 deepseek-reasoner 等推理模型/第三方网关拒绝 temperature 参数(400)。 */
+const defaultTemperature = 0.7
 
 func settingsDir() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -63,12 +88,23 @@ func defaultSettings() Settings {
 		APIServer:      "https://api.deepseek.com/v1",
 		Theme:          "dark",
 		FontSize:       14,
-		Models:         []string{},
-		CodeCollapsed:  &trueVal,
-		PermissionMode: "auto", // 默认工具自动执行(仅限工作区内写入)
-		DisabledTools:  []string{},
-		MCPServers:     []MCPServerConfig{},
-		SkillDirs:      []string{},
+		UIFontSize:     14,
+		BubbleFontSize: 15,
+		SendShortcut:   "enter",
+		HistoryLimit:   0, // 默认不限制历史保留
+		SettingsShortcut: &ShortcutConfig{
+			Ctrl: true, Alt: true, Shift: false, Meta: false, Code: "KeyK",
+		},
+		DefaultThinking: true,
+		Temperature:     defaultTemperature,
+		Models:          []string{},
+		CodeCollapsed:   &trueVal,
+		PermissionMode:  "auto", // 默认工具自动执行(仅限工作区内写入)
+		ToolPermissions: map[string]string{},
+		DisabledTools:   []string{},
+		DisabledSkills:  []string{},
+		MCPServers:      []MCPServerConfig{},
+		SkillDirs:       []string{},
 	}
 }
 
@@ -79,8 +115,19 @@ func normalizeAgentSettings(cfg *Settings) {
 	default:
 		cfg.PermissionMode = "auto"
 	}
+	if cfg.ToolPermissions == nil {
+		cfg.ToolPermissions = map[string]string{}
+	}
+	for k, v := range cfg.ToolPermissions {
+		if v != "auto" && v != "ask" {
+			delete(cfg.ToolPermissions, k)
+		}
+	}
 	if cfg.DisabledTools == nil {
 		cfg.DisabledTools = []string{}
+	}
+	if cfg.DisabledSkills == nil {
+		cfg.DisabledSkills = []string{}
 	}
 	if cfg.MCPServers == nil {
 		cfg.MCPServers = []MCPServerConfig{}
@@ -107,12 +154,44 @@ func normalizeAgentSettings(cfg *Settings) {
 	}
 }
 
+// normalizeDisplaySettings 规范化外观/对话/生成参数字段(旧配置缺省补默认值)
+func normalizeDisplaySettings(cfg *Settings) {
+	if cfg.UIFontSize < 12 || cfg.UIFontSize > 20 {
+		cfg.UIFontSize = 14
+	}
+	if cfg.BubbleFontSize < 12 || cfg.BubbleFontSize > 24 {
+		cfg.BubbleFontSize = 15
+	}
+	switch cfg.SendShortcut {
+	case "ctrl", "shift":
+	default:
+		cfg.SendShortcut = "enter"
+	}
+	if cfg.HistoryLimit < 0 {
+		cfg.HistoryLimit = 0
+	}
+	if cfg.SettingsShortcut == nil || strings.TrimSpace(cfg.SettingsShortcut.Code) == "" {
+		cfg.SettingsShortcut = &ShortcutConfig{Ctrl: true, Alt: true, Code: "KeyK"}
+	}
+	if cfg.Temperature < 0 || cfg.Temperature > 2 {
+		cfg.Temperature = defaultTemperature
+	}
+}
+
 func (a *App) loadSettings() Settings {
 	cfg := defaultSettings()
 	dir, err := settingsDir()
 	if err == nil {
 		if data, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
 			_ = json.Unmarshal(data, &cfg)
+			// 设置重设计 v2:旧配置只有 fontSize(全局字号),无 uiFontSize 字段
+			// → 把旧字号迁移为「界面字号」,避免升级后静默回退默认 14
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(data, &keys) == nil {
+				if _, ok := keys["uiFontSize"]; !ok && cfg.FontSize >= 12 && cfg.FontSize <= 20 {
+					cfg.UIFontSize = cfg.FontSize
+				}
+			}
 		}
 	}
 	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
@@ -149,6 +228,7 @@ func (a *App) loadSettings() Settings {
 		trueVal := true
 		cfg.CodeCollapsed = &trueVal
 	}
+	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
 	return cfg
 }
@@ -176,6 +256,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = "dark"
 	}
+	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
 	// 已是密文(防御性)则跳过。DPAPI 加密失败(极端环境)时回退明文保存,

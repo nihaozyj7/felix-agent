@@ -109,6 +109,15 @@ export interface Skill {
 
 export type GroupName = '今天' | '昨天' | '更早' | '其他';
 
+/** 快捷键组合(与 KeyboardEvent.code 对应,如 KeyK / Comma / KeyB) */
+export interface ShortcutConfig {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+  code: string;
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -118,6 +127,8 @@ export interface Conversation {
   messages: ChatMessage[];
   /** 对话工作区路径(Go 端登记,状态栏显示;空 = 尚未创建默认工作区) */
   workspace?: string;
+  /** 当前对话的思考模式(undefined = 跟随设置中的「新建对话默认思考」) */
+  thinking?: boolean;
 }
 
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];
@@ -134,9 +145,21 @@ export interface Settings {
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
   startMode: 'new' | 'last';
+  /* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
+  uiFontSize: number; // 界面字号(px):窗口、侧栏、设置界面
+  bubbleFontSize: number; // 气泡字号(px):仅聊天气泡与历史列表
+  /* ---- 对话行为 ---- */
+  sendShortcut: 'enter' | 'ctrl' | 'shift'; // 发送消息快捷键
+  historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
+  settingsShortcut: ShortcutConfig; // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
+  /* ---- 生成参数 ---- */
+  defaultThinking: boolean; // 新建对话默认的思考模式(对话界面开关只对当前对话生效)
+  temperature: number; // 温度 0-2(默认 0.7)
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
+  toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
+  disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
 }

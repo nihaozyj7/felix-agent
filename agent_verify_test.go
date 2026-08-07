@@ -289,13 +289,13 @@ func TestAlwaysAskYoloStillApproval(t *testing.T) {
 	}
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
 	// yolo 模式下:未确认 → 拒绝并要求确认(why=always)
-	allowed, why := a.permissionDecide(tool, "yolo", "call-x")
+	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "yolo"}, "call-x")
 	if allowed || why != "always" {
 		t.Fatalf("yolo should still require approval, got allowed=%v why=%q", allowed, why)
 	}
 	// 确认过(工具确认表已有该 callId)→ 放行
 	a.toolAskMap["call-y"] = &toolAskEntry{ch: make(chan bool, 1)}
-	allowed, _ = a.permissionDecide(tool, "yolo", "call-y")
+	allowed, _ = a.permissionDecide(tool, Settings{PermissionMode: "yolo"}, "call-y")
 	if !allowed {
 		t.Fatal("approved call should be allowed")
 	}
@@ -344,7 +344,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 
 	var gotContent, gotThink strings.Builder
 	var toolStarts []string
-	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false,
+	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7,
 		func(d string) { gotContent.WriteString(d) },
 		func(d string) { gotThink.WriteString(d) },
 		func(index int, name string) { toolStarts = append(toolStarts, name) },
@@ -376,5 +376,67 @@ func TestStreamLLMWithTools(t *testing.T) {
 	// 工具名应在流中(拼完 arguments 前)即上报
 	if len(toolStarts) != 2 || toolStarts[0] != "read_file" || toolStarts[1] != "grep" {
 		t.Fatalf("toolStarts = %v", toolStarts)
+	}
+}
+
+// 验证单工具权限覆盖(ToolPermissions):全局 auto/yolo 下写工具设 ask 均需确认,
+// 设 auto 放行;只读工具忽略覆盖直接放行
+func TestToolPermissionOverride(t *testing.T) {
+	a := &App{toolAskMap: map[string]*toolAskEntry{}}
+	tool := &Tool{Name: "write_file"}
+
+	// 全局 auto + 单工具 ask → 未确认拒绝(why=ask)
+	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_file": "ask"}}, "c1")
+	if allowed || why != "ask" {
+		t.Fatalf("auto+override ask should ask, got allowed=%v why=%q", allowed, why)
+	}
+	// 全局 yolo + 单工具 ask → 单工具覆盖优先,仍按询问
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"write_file": "ask"}}, "c2")
+	if allowed || why != "ask" {
+		t.Fatalf("yolo+override ask should ask, got allowed=%v why=%q", allowed, why)
+	}
+	// 全局 auto + 单工具 auto → 放行
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_file": "auto"}}, "c3")
+	if !allowed || why != "" {
+		t.Fatalf("auto+override auto should allow, got allowed=%v why=%q", allowed, why)
+	}
+	// 只读工具忽略覆盖,直接放行
+	ro := &Tool{Name: "read_file", ReadOnly: true}
+	allowed, why = a.permissionDecide(ro, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"read_file": "ask"}}, "c4")
+	if !allowed || why != "" {
+		t.Fatalf("readonly should allow, got allowed=%v why=%q", allowed, why)
+	}
+}
+
+// 验证思考参数按模型名注入:开启/关闭思考对应不同请求体参数;reasoner/未知模型不注入
+func TestThinkingParamFor(t *testing.T) {
+	// qwen:enable_thinking 布尔
+	if tp := thinkingParamFor("qwen3-max", true); tp["enable_thinking"] != true {
+		t.Fatalf("qwen on = %v", tp)
+	}
+	if tp := thinkingParamFor("qwen3-max", false); tp["enable_thinking"] != false {
+		t.Fatalf("qwen off = %v", tp)
+	}
+	// deepseek:thinking.type disabled
+	if tp := thinkingParamFor("deepseek-chat", false); tp == nil {
+		t.Fatal("deepseek should inject thinking")
+	} else if v, ok := tp["thinking"].(map[string]any); !ok || v["type"] != "disabled" {
+		t.Fatalf("deepseek off = %v", tp)
+	}
+	// o 系列:reasoning_effort
+	if tp := thinkingParamFor("o3-mini", true); tp["reasoning_effort"] != "medium" {
+		t.Fatalf("o3 on = %v", tp)
+	}
+	// 纯推理模型(reasoner/thinking 关键词)不支持参数关闭 → 不注入
+	if tp := thinkingParamFor("deepseek-reasoner", false); tp != nil {
+		t.Fatalf("reasoner should be nil, got %v", tp)
+	}
+	// deepseek-r1 走 deepseek 规则注入(参数控制本意:按模型名匹配)
+	if tp := thinkingParamFor("deepseek-r1", false); tp == nil {
+		t.Fatal("deepseek-r1 should inject deepseek thinking param")
+	}
+	// 未知模型不注入
+	if tp := thinkingParamFor("custom-model-x", true); tp != nil {
+		t.Fatalf("unknown should be nil, got %v", tp)
 	}
 }

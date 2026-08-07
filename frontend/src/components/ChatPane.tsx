@@ -15,6 +15,8 @@ interface ChatPaneProps {
   thinking: boolean;
   streaming: boolean;
   contextTokens: number;
+  /** 发送消息快捷键模式(透传给输入区) */
+  sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
@@ -58,6 +60,7 @@ export function ChatPane(props: ChatPaneProps) {
     thinking,
     streaming,
     contextTokens,
+    sendShortcut,
     sidebarCollapsed,
     onToggleSidebar,
     onClear,
@@ -161,6 +164,7 @@ export function ChatPane(props: ChatPaneProps) {
         thinking={thinking}
         streaming={streaming}
         contextTokens={contextTokens}
+        sendShortcut={sendShortcut}
         onModelChange={onModelChange}
         onThinkingChange={onThinkingChange}
         onOpenContext={onOpenContext}

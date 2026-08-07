@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon } from './icons';
 
 /** token 预估:每字折算系数 */
@@ -11,6 +12,8 @@ interface ComposerProps {
   streaming: boolean;
   /** 最近一次模型返回的上下文 token 数(用于输入框 token 预估) */
   contextTokens: number;
+  /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
+  sendShortcut: 'enter' | 'ctrl' | 'shift';
   onModelChange: (name: string) => void;
   onThinkingChange: (on: boolean) => void;
   onOpenContext: () => void;
@@ -27,6 +30,7 @@ export function Composer({
   thinking,
   streaming,
   contextTokens,
+  sendShortcut,
   onModelChange,
   onThinkingChange,
   onOpenContext,
@@ -59,6 +63,21 @@ export function Composer({
     onSend(trimmed);
     setText('');
   };
+
+  /** 按发送快捷键模式判断 Enter 是否触发发送;换行键始终是其余两个修饰键组合 */
+  const isSendEnter = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    const { ctrlKey, shiftKey } = e;
+    if (sendShortcut === 'ctrl') return ctrlKey && !shiftKey;
+    if (sendShortcut === 'shift') return !ctrlKey && shiftKey;
+    return !ctrlKey && !shiftKey; // enter:裸回车发送
+  };
+
+  const sendHintText =
+    sendShortcut === 'enter'
+      ? 'Enter 发送 · Ctrl+Enter / Shift+Enter 换行'
+      : sendShortcut === 'ctrl'
+        ? 'Ctrl+Enter 发送 · Enter / Shift+Enter 换行'
+        : 'Shift+Enter 发送 · Enter / Ctrl+Enter 换行';
 
   return (
     <div className="composer-wrap">
@@ -105,7 +124,7 @@ export function Composer({
           <ContextIcon />
           上下文管理
         </button>
-        <label className="thinking-switch" title="开启后请求模型进行深度思考(是否展示思考内容由回复中是否存在思考过程决定)">
+        <label className="thinking-switch" title="只对当前对话生效:开启后该对话请求模型进行深度思考(是否展示思考内容由回复中是否存在思考过程决定)">
           <input
             type="checkbox"
             checked={thinking}
@@ -128,13 +147,13 @@ export function Composer({
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && isSendEnter(e)) {
                 e.preventDefault();
                 submit();
               }
             }}
           />
-          <span className={`composer-inner-hint ${text ? 'hidden' : ''}`}>Enter 发送 · Shift+Enter 换行</span>
+          <span className={`composer-inner-hint ${text ? 'hidden' : ''}`}>{sendHintText}</span>
         </div>
         <button
           className={`send-btn ${streaming ? 'stop' : ''}`}

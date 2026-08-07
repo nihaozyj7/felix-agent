@@ -81,8 +81,13 @@ func skillSourceOf(root, ws string) string {
 }
 
 // scanSkills 扫描全部 skill 目录,返回解析出的 skill 列表。
-// 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的)。
+// 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的);
+// cfg.DisabledSkills 中的技能名被过滤(设置界面可停用,不再注入索引/可加载)。
 func scanSkills(cfg Settings, ws string) []Skill {
+	disabled := map[string]bool{}
+	for _, n := range cfg.DisabledSkills {
+		disabled[strings.TrimSpace(n)] = true
+	}
 	byName := map[string]Skill{}
 	for _, root := range skillRoots(cfg, ws) {
 		src := skillSourceOf(root, ws)
@@ -112,6 +117,9 @@ func scanSkills(cfg Settings, ws string) []Skill {
 	}
 	out := make([]Skill, 0, len(byName))
 	for _, s := range byName {
+		if disabled[s.Name] {
+			continue
+		}
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
