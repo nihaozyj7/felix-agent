@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"sort"
@@ -28,7 +29,7 @@ import (
 type agentCtxKey string
 
 const (
-	agentMaxRounds = 12 // 单轮对话最多工具循环次数,防死循环
+	agentMaxRounds = 1000 // 工具循环兜底上限(不主动截断,循环检测替代;仅防极端失控)
 	agentToolTime  = 300 * time.Second
 )
 
@@ -244,6 +245,11 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	var allContent strings.Builder
 	prevHadTools := false
 
+	// 循环检测:记录每轮的"工具调用指纹"(工具名+参数摘要拼接),
+	// 相同指纹出现 loopRepeatTimes 次即视为疑似循环,弹窗让用户决定。
+	loopFreq := map[string]int{}
+	loopAlerted := map[string]bool{}
+
 	for round := 0; round < agentMaxRounds; round++ {
 		if ctx.Err() != nil {
 			return // 用户停止
@@ -251,7 +257,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线
 		// (仅当本轮真的有文本时才插,避免连续工具调用轮产生多余分隔线)
 		pendingSep := prevHadTools && allContent.Len() > 0
-		resp, err := streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking,
+		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking,
 			func(delta string) {
 				if pendingSep {
 					sep := "\n\n---\n\n"
@@ -268,7 +274,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			// 工具名在流中一出现即显示到工具条(转圈表示执行中)
 			func(index int, name string) {
 				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, Round: round})
+					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: mcpToolLabel(name), Round: round})
 			},
 		)
 		if err != nil {
@@ -362,7 +368,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			allowed, why := a.permissionDecide(tool, cfg.PermissionMode, callId)
 			if !allowed && (why == "ask" || why == "always") {
 				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+					CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 				allowed = a.requestToolAsk(ctx, StreamEvent{
 					Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
 				}, toolName, tc.Function.Arguments)
@@ -379,12 +385,18 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			// 执行
 			a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
 				CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
-			toolCtx, tCancel := context.WithTimeout(actx, agentToolTime)
+			// 执行。run_command 自带超时(最长 30 分钟),agent 层不额外套 300s
+			// 硬超时(否则超过 5 分钟的编译/测试命令会被提前砍掉);其余工具统一兜底。
+			toolCtx := actx
+			tCancel := func() {}
+			if toolName != "run_command" {
+				toolCtx, tCancel = context.WithTimeout(actx, agentToolTime)
+			}
 			result, err := a.executeTool(toolCtx, toolName, argsRaw)
 			tCancel()
 
 			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
-				CallId: callId, Tool: toolName, Result: result, Round: round}
+				CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Result: result, Round: round}
 			if err != nil {
 				ev.Error = err.Error()
 				ev.Result = "错误: " + err.Error()
@@ -405,18 +417,89 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})
 		}
+
+		// 循环检测:本轮工具调用指纹(工具名+参数摘要)重复出现即弹窗让用户决定
+		if fp := toolRoundFingerprint(resp.ToolCalls); fp != "" {
+			loopFreq[fp]++
+			if loopFreq[fp] >= loopRepeatTimes && !loopAlerted[fp] {
+				loopAlerted[fp] = true
+				if !a.requestLoopAsk(ctx, req, fp) {
+					a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
+						Error: "检测到工具调用循环,已停止"})
+					return
+				}
+				// 用户选择继续 → 重置计数,避免同一指纹反复弹窗
+				loopFreq[fp] = 0
+			}
+		}
 	}
 
-	// 超过轮数
+	// 极端兜底(正常由循环检测拦下,此处仅防配置异常)
 	a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
-		Error: fmt.Sprintf("工具调用超过 %d 轮上限,已停止", agentMaxRounds)})
+		Error: fmt.Sprintf("工具调用超过 %d 轮兜底上限,已停止", agentMaxRounds)})
+}
+
+// loopRepeatTimes 相同工具调用指纹出现多少次即判定为疑似循环
+const loopRepeatTimes = 3
+
+// toolRoundFingerprint 计算一轮工具调用的指纹(工具名+参数哈希),用于循环检测
+func toolRoundFingerprint(calls []llmToolCall) string {
+	if len(calls) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, tc := range calls {
+		b.WriteString(tc.Function.Name)
+		b.WriteByte('(')
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(tc.Function.Arguments))
+		fmt.Fprintf(&b, "%x", h.Sum32())
+		b.WriteString(");")
+	}
+	return b.String()
+}
+
+// requestLoopAsk 检测到疑似循环时弹窗询问用户是否继续;返回 true=继续, false=结束
+func (a *App) requestLoopAsk(ctx context.Context, req StreamRequest, detail string) bool {
+	ch := make(chan bool, 1)
+	a.loopAskMu.Lock()
+	a.loopAskMap[req.RequestId] = ch
+	a.loopAskMu.Unlock()
+	defer func() {
+		a.loopAskMu.Lock()
+		delete(a.loopAskMap, req.RequestId)
+		a.loopAskMu.Unlock()
+	}()
+	a.emitStream(StreamEvent{Kind: "loop_detected", ConvId: req.ConvId, RequestId: req.RequestId,
+		Content: detail})
+	select {
+	case cont := <-ch:
+		return cont
+	case <-ctx.Done():
+		return false
+	case <-time.After(10 * time.Minute):
+		return false
+	}
+}
+
+// AnswerLoop 前端对循环检测的应答:continueLoop=true 继续执行, false 结束对话
+func (a *App) AnswerLoop(requestId string, continueLoop bool) {
+	a.loopAskMu.Lock()
+	ch, ok := a.loopAskMap[requestId]
+	if ok {
+		delete(a.loopAskMap, requestId)
+	}
+	a.loopAskMu.Unlock()
+	if ok {
+		ch <- continueLoop
+	}
 }
 
 // streamLLMWithTools 流式调用(stream:true),通过回调实时推送 content / 思考增量,
 // 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments);
 // 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
 // 流结束后返回完整 content、reasoning、tool_calls 与 usage。
-func streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
+func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
 	messages []map[string]any, tools []map[string]any, thinking bool,
 	onContent, onThink func(delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 
@@ -449,7 +532,7 @@ func streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system stri
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{Timeout: agentToolTime}
+	client := a.llmHTTPClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

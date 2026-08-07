@@ -1,16 +1,9 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"context"
 	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -45,7 +38,7 @@ type StreamAttachment struct {
 }
 
 type StreamEvent struct {
-	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "done" | "error"
+	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "done" | "error"
 	ConvId       string `json:"convId"`
 	RequestId    string `json:"requestId"`
 	Model        string `json:"model"`
@@ -60,6 +53,7 @@ type StreamEvent struct {
 	/* ---- agent 工具调用事件字段 ---- */
 	CallId      string             `json:"callId,omitempty"`      // 工具调用 id
 	Tool        string             `json:"tool,omitempty"`        // 工具名
+	ToolLabel   string             `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
 	Args        string             `json:"args,omitempty"`        // 工具参数(JSON 字符串)
 	Result      string             `json:"result,omitempty"`      // 工具执行结果
 	Round       int                `json:"round,omitempty"`       // 工具循环轮次
@@ -72,52 +66,13 @@ func (a *App) emitStream(ev StreamEvent) {
 	runtime.EventsEmit(a.ctx, streamEventTopic, ev)
 }
 
-/* 思考模式参数字典:按模型名关键词匹配主流供应商的请求体参数 */
-var thinkingParamRules = []struct {
-	Keys  []string
-	Param string
-	Value func(on bool) any
-}{
-	// OpenAI o3/o4/gpt-5 等:reasoning_effort(none 关闭思考)
-	{Keys: []string{"o1", "o3", "o4", "gpt-5"}, Param: "reasoning_effort", Value: func(on bool) any {
-		if on {
-			return "medium"
-		}
-		return "none"
-	}},
-	// DeepSeek V4 等:thinking.type(enabled/disabled)
-	{Keys: []string{"deepseek"}, Param: "thinking", Value: func(on bool) any {
-		if on {
-			return map[string]any{"type": "enabled"}
-		}
-		return map[string]any{"type": "disabled"}
-	}},
-	// 通义千问 qwen 混合思考模型:enable_thinking
-	{Keys: []string{"qwen"}, Param: "enable_thinking", Value: func(on bool) any { return on }},
-	// Kimi / Moonshot:thinking
-	{Keys: []string{"kimi", "moonshot"}, Param: "thinking", Value: func(on bool) any { return on }},
-	// GLM / 智谱:thinking.type
-	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Param: "thinking", Value: func(on bool) any {
-		if on {
-			return map[string]any{"type": "enabled"}
-		}
-		return map[string]any{"type": "disabled"}
-	}},
-}
-
-// thinkingParamFor 按模型名匹配思考开关参数;纯推理模型(reasoner 等)无法关闭思考,返回 nil 不注入
+/* 思考模式:不再向请求注入思考参数。
+ * 此前按模型名关键词(deepseek/glm/kimi/qwen/o1 等)注入 thinking /
+ * reasoning_effort 等参数,但第三方网关/中转(如 deepseek-v4-flash)的
+ * 上游普遍不识别这些参数,直接返回 400 导致"模型未返回内容"。
+ * 思考行为交由模型自身(如 deepseek-reasoner 自动思考)控制,
+ * reasoning_content 解析保留,思考内容照常展示。 */
 func thinkingParamFor(model string, on bool) map[string]any {
-	m := strings.ToLower(model)
-	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
-		return nil
-	}
-	for _, rule := range thinkingParamRules {
-		for _, k := range rule.Keys {
-			if strings.Contains(m, k) {
-				return map[string]any{rule.Param: rule.Value(on)}
-			}
-		}
-	}
 	return nil
 }
 
@@ -158,139 +113,6 @@ func (a *App) StopStream(requestId string) {
 	if ok {
 		cancel()
 	}
-}
-
-// streamLLM 发送 stream:true 请求,解析 SSE 行;按思考开关注入供应商参数。
-func streamLLM(ctx context.Context, baseURL, apiKey, model, prompt string, history []ChatMsg, thinking bool,
-	onChunk func(delta, thinkDelta string), onUsage func(u Usage)) error {
-
-	messages := make([]ChatMsg, 0, len(history)+1)
-	for _, m := range history {
-		if m.Role != "user" && m.Role != "assistant" && m.Role != "system" {
-			continue
-		}
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		messages = append(messages, m)
-	}
-	messages = append(messages, ChatMsg{Role: "user", Content: prompt})
-
-	body := map[string]any{
-		"model":    model,
-		"messages": messages,
-		"stream":   true,
-	}
-	if tp := thinkingParamFor(model, thinking); tp != nil {
-		for k, v := range tp {
-			body[k] = v
-		}
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	client := &http.Client{Timeout: 300 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
-	}
-
-	type sseChunk struct {
-		Choices []struct {
-			Delta struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
-				Thinking         string `json:"thinking"`
-			} `json:"delta"`
-		} `json:"choices"`
-		Usage *struct {
-			PromptTokens          int `json:"prompt_tokens"`
-			CompletionTokens      int `json:"completion_tokens"`
-			PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
-			PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
-			CacheHitTokens        int `json:"cache_hit_tokens"`
-			CacheMissTokens       int `json:"cache_miss_tokens"`
-			PromptTokensDetails   *struct {
-				CachedTokens int `json:"cached_tokens"`
-			} `json:"prompt_tokens_details"`
-		} `json:"usage"`
-	}
-
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
-	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-		if data == "[DONE]" {
-			break
-		}
-		var chunk sseChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue // 跳过无法解析的行
-		}
-		if len(chunk.Choices) > 0 {
-			d := chunk.Choices[0].Delta
-			think := d.ReasoningContent
-			if think == "" {
-				think = d.Thinking
-			}
-			if think != "" {
-				onChunk("", think)
-			}
-			if d.Content != "" {
-				onChunk(d.Content, "")
-			}
-		}
-		if chunk.Usage != nil {
-			// 缓存命中/未命中:兼容多种供应商字段格式
-			// 1) DeepSeek:prompt_cache_hit_tokens / prompt_cache_miss_tokens
-			// 2) 部分 OpenAI 兼容网关:cache_hit_tokens / cache_miss_tokens
-			// 3) OpenAI 风格:prompt_tokens_details.cached_tokens(命中),未命中 = prompt - 命中
-			hit := chunk.Usage.PromptCacheHitTokens
-			miss := chunk.Usage.PromptCacheMissTokens
-			if hit == 0 && miss == 0 {
-				hit = chunk.Usage.CacheHitTokens
-				miss = chunk.Usage.CacheMissTokens
-			}
-			if hit == 0 && miss == 0 && chunk.Usage.PromptTokensDetails != nil {
-				hit = chunk.Usage.PromptTokensDetails.CachedTokens
-				miss = chunk.Usage.PromptTokens - hit
-				if miss < 0 {
-					miss = 0
-				}
-			}
-			onUsage(Usage{
-				PromptTokens:     chunk.Usage.PromptTokens,
-				CompletionTokens: chunk.Usage.CompletionTokens,
-				CacheHitTokens:   hit,
-				CacheMissTokens:  miss,
-			})
-		}
-	}
-	return scanner.Err()
 }
 
 /* ================= 标题 / 摘要生成(用低成本标题模型) ================= */

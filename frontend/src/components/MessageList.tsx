@@ -214,6 +214,7 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
   const running = steps.some((s) => s.status === 'running');
   const denied = steps.some((s) => s.status === 'denied');
   const failed = steps.some((s) => s.status === 'error');
+  const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
 
   return (
     <>
@@ -233,7 +234,7 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
                   s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
                 }`}
               >
-                {toolLabel(s.tool)}
+                {nameOf(s)}
               </span>
             </span>
           ))}
@@ -259,7 +260,7 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
                 <div key={s.id} className={`tool-step ${s.status}`}>
                   <div className="tool-step-head">
                     <span className={`tool-step-dot ${s.status}`}></span>
-                    <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{toolLabel(s.tool)}</code>
+                    <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{nameOf(s)}</code>
                     <span className="tool-step-state">
                       {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
                     </span>

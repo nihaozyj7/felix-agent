@@ -178,9 +178,15 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
   /* ================= MCP tab ================= */
 
   const saveMCPServer = () => {
-    const name = mcpDraft.name.trim()
+    const rawName = mcpDraft.name.trim()
+    // 名称非必填:留空自动生成(server 名将作为工具名前缀,仅允许字母/数字/下划线/连字符)
+    let name = rawName
     if (!name) {
-      setMcpError('请填写 server 名称')
+      let n = 1
+      while (draft.mcpServers.some((s) => s.name === `mcp-server-${n}`)) n++
+      name = `mcp-server-${n}`
+    } else if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+      setMcpError('server 名称仅支持字母、数字、下划线、连字符(不能包含中文等字符),或留空自动生成')
       return
     }
     const args = mcpDraft.args.split(',').map((s) => s.trim()).filter(Boolean)
@@ -625,7 +631,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   <div className="mcp-basic-row">
                     <input
                       className="qs-input"
-                      placeholder="server 名称(唯一)"
+                      placeholder="server 名称(留空自动生成;仅限字母数字_-)"
                       value={ mcpDraft.name }
                       onChange={ (e) => setMcpDraft({ ...mcpDraft, name: e.target.value }) }
                       spellCheck={ false }

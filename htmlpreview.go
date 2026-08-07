@@ -29,7 +29,7 @@ var (
 )
 
 const (
-	inlineTextMax = 1 << 20 // script/css 内联上限 1MB
+	inlineTextMax = 1 << 20  // script/css 内联上限 1MB
 	inlineImgMax  = 10 << 20 // 图片 data URI 上限 10MB
 )
 
@@ -49,20 +49,34 @@ func isRelURL(u string) bool {
 }
 
 // resolveRel 把相对引用解析为磁盘文件(以 HTML 所在目录为基)。
-func resolveRel(dir, rel string) (string, bool) {
+// 用 ws 做工作区边界校验,拒绝 ../ 逃逸到工作区外(防止把
+// settings.json、.ssh 等敏感文件内容内联进预览 DOM)。
+func resolveRel(ws, dir, rel string) (string, bool) {
 	rel = strings.TrimPrefix(strings.TrimSpace(rel), "./")
 	rel = strings.TrimPrefix(rel, "/") // 根相对也按目录基解析
-	full := filepath.Join(dir, filepath.FromSlash(rel))
-	info, err := os.Stat(full)
+	full := filepath.Clean(filepath.Join(dir, filepath.FromSlash(rel)))
+	if ws != "" && !pathInWorkspace(ws, full) {
+		return "", false
+	}
+	// 中间目录链经符号链接指向工作区外 → 拒绝(与写入侧 secureWriteTarget 对称)
+	if real, rerr := filepath.EvalSymlinks(filepath.Dir(full)); rerr == nil {
+		if !pathInWorkspace(ws, real) {
+			return "", false
+		}
+	}
+	info, err := os.Lstat(full)
 	if err != nil || info.IsDir() {
 		return "", false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", false // 拒绝符号链接,防指向工作区外的读取
 	}
 	return full, true
 }
 
 // fileDataURI 把文件读成 data URI(base64),超大文件返回 false。
-func fileDataURI(dir, rel string) (string, bool) {
-	full, ok := resolveRel(dir, rel)
+func fileDataURI(ws, dir, rel string) (string, bool) {
+	full, ok := resolveRel(ws, dir, rel)
 	if !ok {
 		return "", false
 	}
@@ -82,8 +96,8 @@ func fileDataURI(dir, rel string) (string, bool) {
 }
 
 // readInlineText 读入可内联的文本资源(script/css),超大返回 false。
-func readInlineText(dir, rel string) (string, bool) {
-	full, ok := resolveRel(dir, rel)
+func readInlineText(ws, dir, rel string) (string, bool) {
+	full, ok := resolveRel(ws, dir, rel)
 	if !ok {
 		return "", false
 	}
@@ -100,7 +114,7 @@ func readInlineText(dir, rel string) (string, bool) {
 
 // inlineHtmlAssets 把 html 里的相对资源内联,返回可独立渲染的完整文档。
 // dir 是 HTML 文件所在目录(相对引用以此为准)。
-func inlineHtmlAssets(html, dir string) string {
+func inlineHtmlAssets(html, ws, dir string) string {
 	// <script src="rel"></script> → <script>内容</script>
 	html = reScriptSrc.ReplaceAllStringFunc(html, func(m string) string {
 		sub := reScriptSrc.FindStringSubmatch(m)
@@ -108,7 +122,7 @@ func inlineHtmlAssets(html, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(dir, rel)
+		content, ok := readInlineText(ws, dir, rel)
 		if !ok {
 			return m // 读不到就保留原引用
 		}
@@ -121,7 +135,7 @@ func inlineHtmlAssets(html, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(dir, rel)
+		content, ok := readInlineText(ws, dir, rel)
 		if !ok {
 			return m
 		}
@@ -134,7 +148,7 @@ func inlineHtmlAssets(html, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(dir, rel)
+		data, ok := fileDataURI(ws, dir, rel)
 		if !ok {
 			return m
 		}
@@ -147,7 +161,7 @@ func inlineHtmlAssets(html, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(dir, rel)
+		data, ok := fileDataURI(ws, dir, rel)
 		if !ok {
 			return m
 		}
@@ -181,7 +195,7 @@ func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	if err != nil {
 		return HtmlReadResult{Error: err.Error()}
 	}
-	return HtmlReadResult{Content: inlineHtmlAssets(string(data), filepath.Dir(src))}
+	return HtmlReadResult{Content: inlineHtmlAssets(string(data), ws, filepath.Dir(src))}
 }
 
 // HtmlReadResult ReadInlineHtml 的返回结构。

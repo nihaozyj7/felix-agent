@@ -46,7 +46,8 @@ export interface ChatMessage {
 /** agent 工具调用步骤(渲染在 AI 气泡上方的时间线) */
 export interface AgentStep {
   id: string; // 工具调用 id(callId)
-  tool: string; // 工具名
+  tool: string; // 工具名(编码名)
+  label?: string; // 可读原名(MCP 工具为 server / tool)
   args?: string; // 参数 JSON
   result?: string; // 结果(截断)
   error?: string; // 错误信息

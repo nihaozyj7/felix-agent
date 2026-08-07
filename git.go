@@ -81,9 +81,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: err.Error()}
 	}
-	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
-		return CommitResult{Message: "git add 失败:" + err.Error()}
-	}
+	// 先看有没有实质改动,无改动直接跳过(避免对大型工作区全量 add + 提交)
 	st, err := wt.Status()
 	if err != nil {
 		return CommitResult{Message: err.Error()}
@@ -95,6 +93,9 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 			h = head.Hash().String()[:7]
 		}
 		return CommitResult{Hash: h, Committed: false, Message: "无改动,跳过提交"}
+	}
+	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
+		return CommitResult{Message: "git add 失败:" + err.Error()}
 	}
 
 	title = strings.TrimSpace(title)
@@ -162,10 +163,10 @@ func (a *App) ListWorkspaceCommits(convId string) []WorkspaceCommit {
 
 // RevertResult 回退结果
 type RevertResult struct {
-	Hash    string          `json:"hash"`    // 回退到的提交 hash
-	Ok      bool            `json:"ok"`
-	Error   string          `json:"error"`
-	Snapshot *ConvSnapshot  `json:"snapshot,omitempty"` // 该提交的对话快照(前端恢复对话用)
+	Hash     string        `json:"hash"` // 回退到的提交 hash
+	Ok       bool          `json:"ok"`
+	Error    string        `json:"error"`
+	Snapshot *ConvSnapshot `json:"snapshot,omitempty"` // 该提交的对话快照(前端恢复对话用)
 }
 
 // RevertWorkspace 把工作区回退到指定提交(硬回退),返回该提交的对话快照。

@@ -460,3 +460,41 @@ func pathInWorkspace(ws, target string) bool {
 	}
 	return rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")
 }
+
+// secureWriteTarget 校验写入目标安全:词法上在工作区内,
+// 且沿目录链解析最近的已存在祖先,其真实路径仍不逃逸工作区
+// (防 symlink/junction 写穿,包括"中间级是 symlink + 深路径尚不存在"的场景)。
+// 目标已存在时若其本身是符号链接也拒绝。
+func secureWriteTarget(ws, target string) error {
+	ws = filepath.Clean(ws)
+	target = filepath.Clean(target)
+	if !pathInWorkspace(ws, target) {
+		return fmt.Errorf("拒绝:写入路径超出工作区(工作区所有权)")
+	}
+	if info, err := os.Lstat(target); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("拒绝:目标文件是符号链接")
+		}
+	}
+	// 从父目录向上找最近的已存在祖先,解析真实路径必须仍在工作区内
+	dir := filepath.Dir(target)
+	for {
+		if _, err := os.Lstat(dir); err == nil {
+			// fail-closed:解析失败(权限等)也拒绝,不做静默放行
+			real, rerr := filepath.EvalSymlinks(dir)
+			if rerr != nil {
+				return fmt.Errorf("拒绝:无法解析目标目录(%v)", rerr)
+			}
+			if !pathInWorkspace(ws, real) {
+				return fmt.Errorf("拒绝:目标目录经符号链接指向工作区外")
+			}
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return nil
+}

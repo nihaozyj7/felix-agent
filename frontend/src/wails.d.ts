@@ -28,7 +28,7 @@ export interface WailsUsage {
 
 /** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */
 export interface WailsStreamEvent {
-  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'done' | 'error';
+  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'loop_detected' | 'done' | 'error';
   convId: string;
   requestId: string;
   model?: string;
@@ -44,6 +44,7 @@ export interface WailsStreamEvent {
   callId?: string;
   tool?: string;
   args?: string;
+  toolLabel?: string;
   result?: string;
   round?: number;
   /* 展示类工具附件 */
@@ -153,6 +154,7 @@ declare global {
           ReadAttachment: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /* agent / 权限 */
           AnswerToolAsk: (callId: string, allow: boolean) => Promise<void>;
+    AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

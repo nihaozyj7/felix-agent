@@ -27,7 +27,7 @@ func TestInlineHtmlAssets(t *testing.T) {
 <script src="https://cdn.example.com/lib.js"></script>
 </body></html>`
 
-	out := inlineHtmlAssets(html, dir)
+	out := inlineHtmlAssets(html, dir, dir)
 
 	if strings.Contains(out, `<link rel="stylesheet"`) {
 		t.Error("stylesheet link 未内联为 <style>")
@@ -49,6 +49,19 @@ func TestInlineHtmlAssets(t *testing.T) {
 	}
 	if strings.Contains(out, "src=\"bg.png\"") {
 		t.Error("img 相对路径未转 data URI")
+	}
+
+	// 越界资源不得内联:构造一个指向目录外的相对引用
+	outer := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outer, "secret.txt"), []byte("TOP-SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 工作区 ws 是 dir 的父目录,但 secret 在更外层 → 应被拒绝
+	ws := filepath.Dir(dir)
+	esc := `<script src="../../` + filepath.Base(outer) + `/secret.txt"></script>`
+	out2 := inlineHtmlAssets(esc, ws, dir)
+	if strings.Contains(out2, "TOP-SECRET") {
+		t.Error("工作区外文件被内联:路径逃逸未拦截")
 	}
 }
 

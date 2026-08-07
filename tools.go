@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,13 +115,27 @@ func init() {
 			if err != nil {
 				return "", err
 			}
+			const limit = 200 << 10
+			// 先预检大小,避免一次性把数百 MB 文件读进内存
+			if info, serr := os.Stat(full); serr != nil {
+				return "", serr
+			} else if info.IsDir() {
+				return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+			} else if info.Size() > limit {
+				f, ferr := os.Open(full)
+				if ferr != nil {
+					return "", ferr
+				}
+				defer f.Close()
+				data, rerr := io.ReadAll(io.LimitReader(f, limit))
+				if rerr != nil {
+					return "", rerr
+				}
+				return string(data) + "\n…(文件过大,已截断前 200KB)", nil
+			}
 			data, err := os.ReadFile(full)
 			if err != nil {
 				return "", err
-			}
-			const limit = 200 << 10
-			if len(data) > limit {
-				return string(data[:limit]) + "\n…(文件过大,已截断前 200KB)", nil
 			}
 			return string(data), nil
 		},
@@ -151,8 +166,8 @@ func init() {
 				return "", fmt.Errorf("当前对话无工作区,无法写入")
 			}
 			target := filepath.Join(ws, filepath.Clean(p.Path))
-			if !pathInWorkspace(ws, target) {
-				return "", fmt.Errorf("拒绝:写入路径超出工作区(工作区所有权)")
+			if err := secureWriteTarget(ws, target); err != nil {
+				return "", err
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return "", err
@@ -272,8 +287,8 @@ func init() {
 				return "", fmt.Errorf("当前对话无工作区")
 			}
 			full := filepath.Join(ws, filepath.Clean(p.Path))
-			if !pathInWorkspace(ws, full) {
-				return "", fmt.Errorf("拒绝:替换路径超出工作区(工作区所有权)")
+			if err := secureWriteTarget(ws, full); err != nil {
+				return "", err
 			}
 			if p.Old == "" {
 				return "", fmt.Errorf("old(要替换的原文)不能为空")

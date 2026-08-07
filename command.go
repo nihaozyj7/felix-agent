@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -113,11 +112,22 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		// 方案:无 BOM 的 UTF-8 文件。前两行(@echo off / chcp 65001)是 ASCII,
 		// 初始代码页下正常执行;chcp 65001 切到 UTF-8 后,后续命令行(可含中文)
 		// 按 UTF-8 解析,子进程输出也走 UTF-8。
-		script := filepath.Join(ws, ".nyaachat-cmd-"+strconv.FormatInt(time.Now().UnixNano(), 36)+".cmd")
-		if err := os.WriteFile(script, []byte("@echo off\r\nchcp 65001 >nul\r\n"+command+"\r\n"), 0o644); err != nil {
+		// 临时批处理写到系统 %TEMP%(随机名,0600):避免落入工作区被 git 收录,
+		// 也避免脚本内容(含命令)残留在对话历史快照里。
+		// 直接经 CreateTemp 句柄写入,保持 0600 且无两步文件操作竞态。
+		tmp, err := os.CreateTemp("", "nyaachat-cmd-*.cmd")
+		if err != nil {
 			return "", err
 		}
+		script := tmp.Name()
 		defer os.Remove(script)
+		if _, err := tmp.Write([]byte("@echo off\r\nchcp 65001 >nul\r\n" + command + "\r\n")); err != nil {
+			tmp.Close()
+			return "", err
+		}
+		if err := tmp.Close(); err != nil {
+			return "", err
+		}
 		cmd = exec.Command("cmd", "/c", script)
 		// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8
 		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")

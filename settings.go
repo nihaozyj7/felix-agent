@@ -88,6 +88,23 @@ func normalizeAgentSettings(cfg *Settings) {
 	if cfg.SkillDirs == nil {
 		cfg.SkillDirs = []string{}
 	}
+	// MCP server 名称:空名自动生成;非法字符(工具名仅允许 ^[a-zA-Z0-9_-]{1,64}$)
+	// 会破坏整个对话请求,直接清洗为合法名(中文名 → base64 编码形式保持唯一)。
+	used := map[string]bool{}
+	seq := 0
+	for i := range cfg.MCPServers {
+		n := strings.TrimSpace(cfg.MCPServers[i].Name)
+		if n == "" {
+			seq++
+			n = fmt.Sprintf("mcp-server-%d", seq)
+		}
+		cfg.MCPServers[i].Name = sanitizeMCPName(n)
+		if used[cfg.MCPServers[i].Name] {
+			seq++
+			cfg.MCPServers[i].Name = fmt.Sprintf("mcp-server-%d", seq)
+		}
+		used[cfg.MCPServers[i].Name] = true
+	}
 }
 
 func (a *App) loadSettings() Settings {
@@ -96,6 +113,23 @@ func (a *App) loadSettings() Settings {
 	if err == nil {
 		if data, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
 			_ = json.Unmarshal(data, &cfg)
+		}
+	}
+	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
+	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘)
+	if cfg.APIKey != "" {
+		if strings.HasPrefix(cfg.APIKey, secretPrefix) {
+			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
+				cfg.APIKey = plain
+			}
+		} else if enc, eerr := dpapiEncrypt(cfg.APIKey); eerr == nil && dir != "" {
+			// 仅写盘为密文:序列化一个加密副本,内存中的 cfg.APIKey 保持明文
+			// (供 API 调用与前端回显,避免首次 GetConfig/StartStream 拿到密文)
+			encCfg := cfg
+			encCfg.APIKey = secretPrefix + enc
+			if data, merr := json.MarshalIndent(encCfg, "", "  "); merr == nil {
+				_ = os.WriteFile(filepath.Join(dir, settingsFile), data, 0o644)
+			}
 		}
 	}
 	if len(cfg.Models) == 0 {
@@ -143,6 +177,14 @@ func (a *App) SaveConfig(cfg Settings) error {
 		cfg.Theme = "dark"
 	}
 	normalizeAgentSettings(&cfg)
+	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
+	// 已是密文(防御性)则跳过。DPAPI 加密失败(极端环境)时回退明文保存,
+	// 保证设置保存功能不中断(与 loadSettings 迁移期"不主动制造新明文"互补)。
+	if cfg.APIKey != "" && !strings.HasPrefix(cfg.APIKey, secretPrefix) {
+		if enc, err := dpapiEncrypt(cfg.APIKey); err == nil {
+			cfg.APIKey = secretPrefix + enc
+		}
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

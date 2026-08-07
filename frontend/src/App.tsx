@@ -585,6 +585,7 @@ export default function App() {
         const step: AgentStep = {
           id: ev.callId || uid(),
           tool: ev.tool || '',
+          ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           args: ev.args,
           status: 'running',
           time: nowTime(),
@@ -601,6 +602,10 @@ export default function App() {
       } else if (ev.kind === 'tool_ask') {
         /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
         setToolAsk({ callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' });
+      } else if (ev.kind === 'loop_detected') {
+        /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
+        const cont = window.confirm('检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话');
+        go.main.App.AnswerLoop(ev.requestId, cont);
       }
     });
 

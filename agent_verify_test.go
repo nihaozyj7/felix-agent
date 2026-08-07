@@ -344,7 +344,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 
 	var gotContent, gotThink strings.Builder
 	var toolStarts []string
-	resp, err := streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false,
+	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false,
 		func(d string) { gotContent.WriteString(d) },
 		func(d string) { gotThink.WriteString(d) },
 		func(index int, name string) { toolStarts = append(toolStarts, name) },

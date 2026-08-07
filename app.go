@@ -23,6 +23,12 @@ type App struct {
 	// 工具调用确认(ask 模式):callId -> 等待中的确认
 	toolAskMu  sync.Mutex
 	toolAskMap map[string]*toolAskEntry
+	// 循环检测确认:requestId -> 等待中的确认(用户决定继续/结束)
+	loopAskMu  sync.Mutex
+	loopAskMap map[string]chan bool
+	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
+	llmOnce   sync.Once
+	llmClient *http.Client
 }
 
 func NewApp() *App {
@@ -30,7 +36,16 @@ func NewApp() *App {
 		streams:    map[string]context.CancelFunc{},
 		mcp:        newMCPManager(),
 		toolAskMap: map[string]*toolAskEntry{},
+		loopAskMap: map[string]chan bool{},
 	}
+}
+
+// llmHTTPClient 返回共享的 LLM HTTP 客户端(复用连接池,懒创建)
+func (a *App) llmHTTPClient() *http.Client {
+	a.llmOnce.Do(func() {
+		a.llmClient = &http.Client{Timeout: agentToolTime}
+	})
+	return a.llmClient
 }
 
 func (a *App) startup(ctx context.Context) {

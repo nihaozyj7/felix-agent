@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -51,8 +52,9 @@ type mcpConn struct {
 
 // mcpManager 管理全部已连接 server(单例挂在 App 上)
 type mcpManager struct {
-	mu    sync.Mutex
-	conns map[string]*mcpConn
+	mu        sync.Mutex
+	refreshMu sync.Mutex // 序列化 RefreshMCP,防并发重连互相覆盖/重复连接
+	conns     map[string]*mcpConn
 }
 
 func newMCPManager() *mcpManager {
@@ -64,6 +66,8 @@ func newMCPManager() *mcpManager {
 // RefreshMCP 按当前设置连接/断开全部 MCP server,返回最新状态列表。
 // 连接过程在锁外执行(每 server 最长 30s),不阻塞 agent 工具循环。
 func (a *App) RefreshMCP() []MCPStatus {
+	a.mcp.refreshMu.Lock()
+	defer a.mcp.refreshMu.Unlock()
 	cfg := a.loadSettings()
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
@@ -146,6 +150,9 @@ func (a *App) MCPStatusList() []MCPStatus {
 
 func (m *mcpManager) closeLocked(name string) {
 	if conn, ok := m.conns[name]; ok {
+		if conn.client != nil {
+			_ = conn.client.Close() // 释放 stdio 子进程/SSE 读取 goroutine
+		}
 		if conn.cancel != nil {
 			conn.cancel()
 		}
@@ -160,7 +167,7 @@ func (m *mcpManager) connStatusLocked(conn *mcpConn) MCPStatus {
 	}
 	for _, t := range conn.tools {
 		st.Tools = append(st.Tools, MCPToolInfo{
-			Name:        "mcp__" + conn.cfg.Name + "__" + t.Name,
+			Name:        mcpToolName(conn.cfg.Name, t.Name),
 			RawName:     t.Name,
 			Description: t.Description,
 			ReadOnly:    toolReadOnlyHint(t),
@@ -219,6 +226,9 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 	if err != nil {
 		conn.status = "error"
 		conn.err = truncate(err.Error(), 300)
+		if c != nil {
+			_ = c.Close() // 启动后失败也要释放子进程/goroutine
+		}
 		if conn.cancel != nil {
 			conn.cancel()
 			conn.cancel = nil
@@ -258,7 +268,7 @@ func (a *App) mcpToolSchemas() []map[string]any {
 			if params == nil {
 				params = map[string]any{"type": "object"}
 			}
-			full := "mcp__" + name + "__" + t.Name
+			full := mcpToolName(name, t.Name)
 			desc := t.Description
 			if desc == "" {
 				desc = "MCP 工具(server: " + name + ")"
@@ -276,6 +286,58 @@ func (a *App) mcpToolSchemas() []map[string]any {
 	return out
 }
 
+/* ---------------- MCP 工具命名:OpenAI 工具名仅允许 ^[a-zA-Z0-9_-]{1,64}$ ----------------
+ * MCP server 名/工具名可能含中文等非法字符(如 server "搜索"),直接拼进工具名
+ * 会导致上游网关 400 拒绝整个请求 → 对话显示"(模型未返回内容)"。
+ * 策略:名字全为合法字符 → 原样;否则 base64url 编码加 b64_ 前缀(仍属合法字符集)。
+ * 展示层用 decodeMCPName/mcpToolLabel 还原原名。
+ */
+
+// sanitizeMCPName 把 MCP server/工具名转成 OpenAI 工具名合法字符集
+func sanitizeMCPName(s string) string {
+	if s == "" {
+		return ""
+	}
+	ok := true
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			ok = false
+			break
+		}
+	}
+	if ok {
+		return s
+	}
+	return "b64_" + base64.RawURLEncoding.EncodeToString([]byte(s))
+}
+
+// decodeMCPName 还原 sanitizeMCPName 编码的名字
+func decodeMCPName(s string) string {
+	if strings.HasPrefix(s, "b64_") {
+		if b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, "b64_")); err == nil {
+			return string(b)
+		}
+	}
+	return s
+}
+
+// mcpToolName 拼装合法的完整 MCP 工具名
+func mcpToolName(server, tool string) string {
+	return "mcp__" + sanitizeMCPName(server) + "__" + sanitizeMCPName(tool)
+}
+
+// mcpToolLabel 返回 MCP 工具的可读原名(server / tool);非 MCP 工具返回空
+func mcpToolLabel(name string) string {
+	if !isMCPTool(name) {
+		return ""
+	}
+	parts := strings.SplitN(name, "__", 3)
+	if len(parts) != 3 {
+		return name
+	}
+	return decodeMCPName(parts[1]) + " / " + decodeMCPName(parts[2])
+}
+
 // isMCPTool 判断工具名是否 MCP 工具
 func isMCPTool(name string) bool {
 	return strings.HasPrefix(name, "mcp__")
@@ -287,14 +349,15 @@ func (a *App) mcpToolReadOnly(name string) bool {
 	if len(parts) != 3 {
 		return false
 	}
+	server, tool := decodeMCPName(parts[1]), decodeMCPName(parts[2])
 	a.mcp.mu.Lock()
-	conn, ok := a.mcp.conns[parts[1]]
+	conn, ok := a.mcp.conns[server]
 	a.mcp.mu.Unlock()
 	if !ok {
 		return false
 	}
 	for _, t := range conn.tools {
-		if t.Name == parts[2] {
+		if t.Name == tool {
 			return toolReadOnlyHint(t)
 		}
 	}
@@ -307,7 +370,7 @@ func (a *App) callMCPTool(ctx context.Context, name string, args json.RawMessage
 	if len(parts) != 3 {
 		return "", fmt.Errorf("非法 MCP 工具名: %s", name)
 	}
-	server, tool := parts[1], parts[2]
+	server, tool := decodeMCPName(parts[1]), decodeMCPName(parts[2])
 
 	a.mcp.mu.Lock()
 	conn, ok := a.mcp.conns[server]
