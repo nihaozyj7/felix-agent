@@ -1,85 +1,191 @@
 package main
 
 import (
-	"fmt"
-	"net"
-	"net/http"
-	"net/url"
+	"encoding/base64"
+	"mime"
 	"os"
 	"path/filepath"
-	"sync"
+	"regexp"
+	"strings"
 )
 
-/* ================= HTML 附件预览:本机静态服务 =================
+/* ================= HTML 附件预览:相对资源内联 =================
  *
- * HTML 附件若用 srcDoc(内容)预览,其相对引用的 css/js 无法加载
- * (about:srcdoc 没有文件基址)。这里启动一个仅监听 127.0.0.1 的
- * 静态文件服务,托管当前附件所在目录,预览时 iframe 直接加载
- * http://127.0.0.1:<port>/<文件名>,相对资源正常生效。
- * 服务单例常驻,目录随预览请求切换;只服务用户工作区内的文件。
+ * 预览 HTML 附件时,若 iframe 只加载 HTML 原文(about:srcdoc 没有文件基址),
+ * 或顶层加载 http 地址在 Wails 环境下不可靠,页面里 `./style.css`、`game.js`
+ * 等相对资源都拿不到 → 白屏。
+ *
+ * 这里采用最稳的方案:预览前由 Go 端把 HTML 里的相对资源直接**内联**进文档
+ * —— <script src> 内联为 <script>、<link stylesheet> 内联为 <style>、
+ * <img src>/css url() 转 data URI。前端用 srcDoc 渲染,不依赖 http 服务,
+ * 不受目录层级影响(HTML 在根目录还是子目录都一样)。
  */
 
 var (
-	previewMu  sync.Mutex
-	previewSrv *http.Server
-	previewDir string
-	previewPort int
+	reScriptSrc = regexp.MustCompile(`(?is)<script[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>\s*</script>`)
+	reLinkCss   = regexp.MustCompile(`(?is)<link[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*/?>`)
+	reImgSrc    = regexp.MustCompile(`(?is)<img([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>`)
+	reCSSUrl    = regexp.MustCompile(`url\(\s*['"]?([^'")]+)['"]?\s*\)`)
 )
 
-// ensurePreviewServer 幂等启动本机预览服务(随机端口,后台常驻)
-func ensurePreviewServer() {
-	previewMu.Lock()
-	defer previewMu.Unlock()
-	if previewSrv != nil {
-		return
+const (
+	inlineTextMax = 1 << 20 // script/css 内联上限 1MB
+	inlineImgMax  = 10 << 20 // 图片 data URI 上限 10MB
+)
+
+// isRelURL 判断资源引用是否为"相对路径"(需要解析/内联)。
+// http(s)/data/blob/about/# 锚点、协议相对 // 均保持原样。
+func isRelURL(u string) bool {
+	u = strings.TrimSpace(u)
+	if u == "" {
+		return false
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		previewMu.Lock()
-		dir := previewDir
-		previewMu.Unlock()
-		if dir == "" {
-			http.NotFound(w, r)
-			return
+	for _, p := range []string{"http://", "https://", "data:", "blob:", "about:", "javascript:", "//", "#", "mailto:", "tel:"} {
+		if strings.HasPrefix(u, p) {
+			return false
 		}
-		http.FileServer(http.Dir(dir)).ServeHTTP(w, r)
-	})
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return
 	}
-	previewPort = ln.Addr().(*net.TCPAddr).Port
-	previewSrv = &http.Server{Handler: mux}
-	go func() { _ = previewSrv.Serve(ln) }()
+	return true
 }
 
-// ServeHtmlPreview 返回附件 HTML 的本地预览 URL(仅限当前对话工作区内文件)。
-// 前端 iframe 用该 URL 加载,相对 css/js 资源可正常生效。
-func (a *App) ServeHtmlPreview(convId, path string) string {
+// resolveRel 把相对引用解析为磁盘文件(以 HTML 所在目录为基)。
+func resolveRel(dir, rel string) (string, bool) {
+	rel = strings.TrimPrefix(strings.TrimSpace(rel), "./")
+	rel = strings.TrimPrefix(rel, "/") // 根相对也按目录基解析
+	full := filepath.Join(dir, filepath.FromSlash(rel))
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return full, true
+}
+
+// fileDataURI 把文件读成 data URI(base64),超大文件返回 false。
+func fileDataURI(dir, rel string) (string, bool) {
+	full, ok := resolveRel(dir, rel)
+	if !ok {
+		return "", false
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.Size() > inlineImgMax {
+		return "", false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", false
+	}
+	m := mime.TypeByExtension(strings.ToLower(filepath.Ext(full)))
+	if m == "" {
+		m = "application/octet-stream"
+	}
+	return "data:" + m + ";base64," + base64.StdEncoding.EncodeToString(data), true
+}
+
+// readInlineText 读入可内联的文本资源(script/css),超大返回 false。
+func readInlineText(dir, rel string) (string, bool) {
+	full, ok := resolveRel(dir, rel)
+	if !ok {
+		return "", false
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.Size() > inlineTextMax {
+		return "", false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+// inlineHtmlAssets 把 html 里的相对资源内联,返回可独立渲染的完整文档。
+// dir 是 HTML 文件所在目录(相对引用以此为准)。
+func inlineHtmlAssets(html, dir string) string {
+	// <script src="rel"></script> → <script>内容</script>
+	html = reScriptSrc.ReplaceAllStringFunc(html, func(m string) string {
+		sub := reScriptSrc.FindStringSubmatch(m)
+		rel := sub[1]
+		if !isRelURL(rel) {
+			return m
+		}
+		content, ok := readInlineText(dir, rel)
+		if !ok {
+			return m // 读不到就保留原引用
+		}
+		return "<script>\n" + content + "\n</script>"
+	})
+	// <link rel="stylesheet" href="rel"> → <style>内容</style>
+	html = reLinkCss.ReplaceAllStringFunc(html, func(m string) string {
+		sub := reLinkCss.FindStringSubmatch(m)
+		rel := sub[1]
+		if !isRelURL(rel) {
+			return m
+		}
+		content, ok := readInlineText(dir, rel)
+		if !ok {
+			return m
+		}
+		return "<style>\n" + content + "\n</style>"
+	})
+	// <img src="rel"> → <img src="data:...">
+	html = reImgSrc.ReplaceAllStringFunc(html, func(m string) string {
+		sub := reImgSrc.FindStringSubmatch(m)
+		rel := sub[2]
+		if !isRelURL(rel) {
+			return m
+		}
+		data, ok := fileDataURI(dir, rel)
+		if !ok {
+			return m
+		}
+		return "<img" + sub[1] + " src=\"" + data + "\"" + sub[3] + ">"
+	})
+	// css url(rel) → url(data:...) (覆盖 <style> 与 style 属性内的 url)
+	html = reCSSUrl.ReplaceAllStringFunc(html, func(m string) string {
+		sub := reCSSUrl.FindStringSubmatch(m)
+		rel := sub[1]
+		if !isRelURL(rel) {
+			return m
+		}
+		data, ok := fileDataURI(dir, rel)
+		if !ok {
+			return m
+		}
+		return "url(\"" + data + "\")"
+	})
+	return html
+}
+
+// ReadInlineHtml 读取附件 HTML 并把相对资源内联,返回可直接 srcDoc 渲染的文档。
+// 仅允许当前对话工作区内的文件;超大或读取失败返回 error。
+func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	ws, err := workspaceFor(convId)
 	if err != nil || ws == "" {
-		return ""
+		return HtmlReadResult{Error: "工作区不可用"}
 	}
 	src, err := filepath.Abs(path)
 	if err != nil {
-		return ""
+		return HtmlReadResult{Error: err.Error()}
 	}
 	if !pathInWorkspace(ws, src) {
-		return "" // 拒绝工作区外文件
+		return HtmlReadResult{Error: "拒绝访问工作区外文件"}
 	}
 	info, err := os.Stat(src)
 	if err != nil || info.IsDir() {
-		return ""
+		return HtmlReadResult{Error: "文件不可读"}
 	}
-
-	ensurePreviewServer()
-
-	previewMu.Lock()
-	previewDir = filepath.Dir(src)
-	port := previewPort
-	previewMu.Unlock()
-	if port == 0 {
-		return ""
+	if info.Size() > inlineTextMax {
+		return HtmlReadResult{Error: "文件过大,无法预览"}
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d/%s", port, url.PathEscape(filepath.Base(src)))
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return HtmlReadResult{Error: err.Error()}
+	}
+	return HtmlReadResult{Content: inlineHtmlAssets(string(data), filepath.Dir(src))}
+}
+
+// HtmlReadResult ReadInlineHtml 的返回结构。
+type HtmlReadResult struct {
+	Content string `json:"content"`
+	Error   string `json:"error"`
 }

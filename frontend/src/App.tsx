@@ -867,12 +867,12 @@ export default function App() {
   };
 
   /** 获取附件 HTML 的本地预览 URL(相对资源可加载;失败返回 null) */
-  const serveHtmlPreview = async (path: string): Promise<string | null> => {
+  const readInlineHtml = async (path: string): Promise<string | null> => {
     const go = window.go;
-    if (!go?.main?.App?.ServeHtmlPreview || !active) return null;
+    if (!go?.main?.App?.ReadInlineHtml || !active) return null;
     try {
-      const url = await go.main.App.ServeHtmlPreview(active.id, path);
-      return url || null;
+      const r = await go.main.App.ReadInlineHtml(active.id, path);
+      return r?.error ? null : (r.content || null);
     } catch {
       return null;
     }
@@ -949,7 +949,7 @@ export default function App() {
           onHistory={() => setHistoryOpen(true)}
           onSaveAttachment={(path) => void saveAttachment(path)}
           onReadAttachment={readAttachment}
-          onServeHtml={serveHtmlPreview}
+          onReadInlineHtml={readInlineHtml}
           onSaveFolder={(group, paths) => void saveBatchFolder(group, paths)}
           toolAsk={toolAsk}
           onAnswerToolAsk={(callId, allow) => answerToolAsk(callId, allow)}

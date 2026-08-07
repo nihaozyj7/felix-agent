@@ -290,13 +290,13 @@ function Attachments({
   batches,
   onSave,
   onRead,
-  onServeHtml,
+  onReadInlineHtml,
   onSaveFolder,
 }: {
   batches: AttachmentBatch[];
   onSave: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
-  onServeHtml: (path: string) => Promise<string | null>;
+  onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
 }) {
   const [preview, setPreview] = useState<{ name: string; html?: string; url?: string } | null>(null);
@@ -308,14 +308,14 @@ function Attachments({
     if (busy) return;
     setBusy(true);
     try {
-      // 优先用本地文件地址预览(相对 css/js 资源可加载),失败退回内容模式
-      const url = await onServeHtml(a.path);
-      if (url) {
-        setPreview({ name: a.name, url });
+      // 优先内联预览(Go 端已把相对 css/js/图片内联进文档),失败退回原文
+      const html = await onReadInlineHtml(a.path);
+      if (html !== null) {
+        setPreview({ name: a.name, html });
         return;
       }
-      const html = await onRead(a.path);
-      if (html !== null) setPreview({ name: a.name, html });
+      const plain = await onRead(a.path);
+      if (plain !== null) setPreview({ name: a.name, html: plain });
     } finally {
       setBusy(false);
     }
@@ -349,8 +349,8 @@ function Attachments({
               ))}
             </div>
             <div className="attach-group-foot">
-              <span className="attach-group-count">{b.files.length} 个文件</span>
               <div className="spacer"></div>
+              <span className="attach-group-count">{b.files.length} 个文件</span>
               <button
                 className="btn-outline small"
                 onClick={() => onSaveFolder(b.group, b.files.map((f) => f.path))}
@@ -401,7 +401,7 @@ interface MessageItemProps {
   msg: ChatMessage;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
-  onServeHtml: (path: string) => Promise<string | null>;
+  onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
@@ -415,7 +415,7 @@ const MessageItem = memo(function MessageItem({
   msg,
   onSaveAttachment,
   onReadAttachment,
-  onServeHtml,
+  onReadInlineHtml,
   onSaveFolder,
   onRegenerate,
   onFork,
@@ -532,7 +532,7 @@ const MessageItem = memo(function MessageItem({
                 batches={batches}
                 onSave={onSaveAttachment}
                 onRead={onReadAttachment}
-                onServeHtml={onServeHtml}
+                onReadInlineHtml={onReadInlineHtml}
                 onSaveFolder={onSaveFolder}
               />
             </>
@@ -587,7 +587,7 @@ interface MessageListProps {
   onChip: (q: string) => void;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
-  onServeHtml: (path: string) => Promise<string | null>;
+  onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
@@ -602,7 +602,7 @@ export function MessageList({
   onChip,
   onSaveAttachment,
   onReadAttachment,
-  onServeHtml,
+  onReadInlineHtml,
   onSaveFolder,
   onRegenerate,
   onFork,
@@ -706,7 +706,7 @@ export function MessageList({
               msg={m}
               onSaveAttachment={onSaveAttachment}
               onReadAttachment={onReadAttachment}
-              onServeHtml={onServeHtml}
+              onReadInlineHtml={onReadInlineHtml}
               onSaveFolder={onSaveFolder}
               onRegenerate={onRegenerate}
               onFork={onFork}

@@ -148,7 +148,7 @@ declare global {
             paths: string[]
           ) => Promise<{ path: string; error: string }>;
           /** 返回附件 HTML 的本地预览 URL(相对资源可加载) */
-          ServeHtmlPreview: (convId: string, srcPath: string) => Promise<string>;
+          ReadInlineHtml: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /** 读取附件内容(HTML 预览),返回 { content, error } */
           ReadAttachment: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /* agent / 权限 */
