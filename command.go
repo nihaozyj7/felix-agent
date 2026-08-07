@@ -50,7 +50,7 @@ const (
 	defaultCommandTimeout = 1200 * time.Millisecond // 默认 1.2s:模型不传 timeout 时快速失败
 	minCommandTimeout     = 200 * time.Millisecond
 	maxCommandTimeout     = 30 * time.Minute
-	commandOutputLimit    = 20000
+	commandOutputLimit    = 8000
 )
 
 // decodeOutput 归一化子进程输出编码:已是合法 UTF-8 直接返回;

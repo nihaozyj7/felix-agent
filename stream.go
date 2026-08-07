@@ -17,6 +17,9 @@ type StreamRequest struct {
 	ConvId    string    `json:"convId"`
 	RequestId string    `json:"requestId"`
 	Thinking  bool      `json:"thinking"` // 思考模式开关(agent 循环暂不使用)
+	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = Go 端兜底默认)
+	// 用于上下文预算检查与摘要压缩触发
+	MaxContextTokens int `json:"maxContextTokens"`
 }
 
 type Usage struct {
@@ -41,7 +44,7 @@ type StreamAttachment struct {
 }
 
 type StreamEvent struct {
-	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "done" | "error"
+	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "context_compacted" | "done" | "error"
 	ConvId       string `json:"convId"`
 	RequestId    string `json:"requestId"`
 	Model        string `json:"model"`

@@ -420,5 +420,5 @@ func (a *App) callMCPTool(ctx context.Context, name string, args json.RawMessage
 	if text == "" {
 		text = "(无内容返回)"
 	}
-	return truncate(text, 20000), nil
+	return truncate(text, 8000), nil
 }

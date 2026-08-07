@@ -122,6 +122,11 @@ func envOr(key, def string) string {
 }
 
 func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
+	return callLLMWithCtx(context.Background(), baseURL, apiKey, model, prompt, history)
+}
+
+// callLLMWithCtx 同 callLLM,但请求挂到 ctx 上(可被 StopStream 取消,如上下文压缩请求)
+func callLLMWithCtx(ctx context.Context, baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
 	messages := make([]ChatMsg, 0, len(history)+1)
 	for _, m := range history {
 		if m.Role != "user" && m.Role != "assistant" && m.Role != "system" {
@@ -143,7 +148,7 @@ func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg) (string, 
 		return "", err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}

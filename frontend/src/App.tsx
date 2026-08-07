@@ -4,6 +4,7 @@ import type { AgentStep, ChatMessage, Conversation, ReplyStats, Settings } from 
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { blocksToText } from './utils/markdown';
 import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
+import { contextLimitFor } from './utils/context';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
@@ -64,11 +65,12 @@ const DEFAULT_SETTINGS: Settings = {
   bubbleFontSize: 15,
   sendShortcut: 'enter',
   historyLimit: 0,
+  maxRounds: 50,
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: true,
   temperature: 0.7,
   contextLimit: 'auto',
-  compressThreshold: 80,
+  compressThreshold: 70,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -98,6 +100,8 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   /* 对话行为 */
   if (base.sendShortcut !== 'ctrl' && base.sendShortcut !== 'shift') base.sendShortcut = 'enter';
   if (typeof base.historyLimit !== 'number' || base.historyLimit < 0) base.historyLimit = 0;
+  /* 单次提问工具循环轮数上限(1-1000,默认 50) */
+  if (typeof base.maxRounds !== 'number' || base.maxRounds < 1 || base.maxRounds > 1000) base.maxRounds = 50;
   if (!base.settingsShortcut || !base.settingsShortcut.code) {
     base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
   }
@@ -110,7 +114,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   }
   /* 压缩阈值:0-100(%) */
   if (typeof base.compressThreshold !== 'number' || base.compressThreshold < 0 || base.compressThreshold > 100) {
-    base.compressThreshold = 80;
+    base.compressThreshold = 70;
   }
   /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
   if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
@@ -715,6 +719,9 @@ export default function App() {
         /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
         const cont = window.confirm('检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话');
         go.main.App.AnswerLoop(ev.requestId, cont);
+      } else if (ev.kind === 'context_compacted') {
+        /* 上下文已自动压缩(早期对话摘要化):轻提示,不打断流式输出 */
+        toastMsg(ev.content || '上下文已自动压缩');
       }
     });
 
@@ -733,7 +740,10 @@ export default function App() {
     stopRef.current = { stop: doStop };
     setStreamingActive(true);
 
-    go.main.App.StartStream({ prompt, history, model, convId, requestId, thinking });
+    /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
+     * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
+    const maxContextTokens = contextLimitFor(model, settings.contextLimit) ?? 131072;
+    go.main.App.StartStream({ prompt, history, model, convId, requestId, thinking, maxContextTokens });
   };
 
   /** 消息转模型对话记录 */

@@ -170,6 +170,7 @@ export interface Settings {
   /* ---- 对话行为 ---- */
   sendShortcut: 'enter' | 'ctrl' | 'shift'; // 发送消息快捷键
   historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
+  maxRounds: number; // 单次提问的工具循环轮数上限(默认 50,1-1000)
   settingsShortcut: ShortcutConfig; // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
   /* ---- 生成参数 ---- */
   defaultThinking: boolean; // 新建对话默认的思考模式(对话界面开关只对当前对话生效)

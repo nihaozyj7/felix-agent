@@ -66,6 +66,9 @@ type Settings struct {
 	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
+	// 单次提问的工具循环轮数上限(默认 50,范围 1-1000;旧值 1000 过大,
+	// 配合循环检测与上下文压缩,防止工具调用把上下文撑爆)
+	MaxRounds int `json:"maxRounds"`
 }
 
 const settingsFile = "settings.json"
@@ -101,9 +104,9 @@ func defaultSettings() Settings {
 		},
 		DefaultThinking: true,
 		Temperature:     defaultTemperature,
-		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 80%
+		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 70%
 		ContextLimit:      "auto",
-		CompressThreshold: 80,
+		CompressThreshold: 70,
 		Models:          []string{},
 		CodeCollapsed:   &trueVal,
 		PermissionMode:  "auto", // 默认工具自动执行(仅限工作区内写入)
@@ -112,6 +115,7 @@ func defaultSettings() Settings {
 		DisabledSkills:  []string{},
 		MCPServers:      []MCPServerConfig{},
 		SkillDirs:       []string{},
+		MaxRounds:       50, // 单次提问工具循环上限(旧 1000 过大,配合压缩防止上下文爆炸)
 	}
 }
 
@@ -141,6 +145,9 @@ func normalizeAgentSettings(cfg *Settings) {
 	}
 	if cfg.SkillDirs == nil {
 		cfg.SkillDirs = []string{}
+	}
+	if cfg.MaxRounds < 1 || cfg.MaxRounds > 1000 {
+		cfg.MaxRounds = 50
 	}
 	// MCP server 名称:空名自动生成;非法字符(工具名仅允许 ^[a-zA-Z0-9_-]{1,64}$)
 	// 会破坏整个对话请求,直接清洗为合法名(中文名 → base64 编码形式保持唯一)。
@@ -197,7 +204,7 @@ func normalizeDisplaySettings(cfg *Settings) {
 		cfg.ContextLimit = "auto"
 	}
 	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
-		cfg.CompressThreshold = 80
+		cfg.CompressThreshold = 70
 	}
 }
 

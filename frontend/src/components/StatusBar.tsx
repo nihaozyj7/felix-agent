@@ -13,7 +13,7 @@ interface StatusBarProps {
   usage?: ConversationUsage;
   /** 上下文数量设置:'auto' = 按内置模型表,数字 = 用户自定义 */
   contextLimit: number | 'auto';
-  /** 上下文压缩阈值(%):占比达到后警示提示(压缩逻辑暂未实现) */
+  /** 上下文压缩阈值(%):占比达到后警示(超阈值时 Go 端会自动压缩旧消息) */
   compressThreshold: number;
   /** 点击工作区 → 在资源管理器中打开 */
   onOpenWorkspace: () => void;
@@ -70,7 +70,7 @@ export function StatusBar({
               className={`status-ctx${overThreshold ? ' warn' : ''}`}
               title={
                 overThreshold
-                  ? `上下文占比已达压缩阈值 ${compressThreshold}%(压缩功能尚未实现)`
+                  ? `上下文占比已达压缩阈值 ${compressThreshold}%,继续对话将自动压缩旧消息`
                   : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit!)}`
               }
             >

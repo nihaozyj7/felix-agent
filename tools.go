@@ -71,8 +71,15 @@ func init() {
 			if err != nil {
 				return "", err
 			}
-			names := make([]string, 0, len(entries))
-			for _, e := range entries {
+			// 大目录只回填前 200 项,避免一次回填海量行
+			const maxEntries = 200
+			names := make([]string, 0, min(len(entries), maxEntries))
+			omitted := 0
+			for i, e := range entries {
+				if i >= maxEntries {
+					omitted = len(entries) - maxEntries
+					break
+				}
 				info, _ := e.Info()
 				size := int64(-1)
 				if info != nil && !e.IsDir() {
@@ -89,24 +96,31 @@ func init() {
 				}
 			}
 			sort.Strings(names)
+			if omitted > 0 {
+				names = append(names, fmt.Sprintf("…(其余 %d 项省略)", omitted))
+			}
 			return "目录 " + dir + " 共 " + fmt.Sprintf("%d", len(entries)) + " 项:\n" + strings.Join(names, "\n"), nil
 		},
 	})
 
 	registerTool(&Tool{
 		Name:        "read_file",
-		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。超过 200KB 时截断。",
+		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。可传 offset/limit 分段读取大文件(如读取工具结果缓存文件);不传时小文件返回全文,超过 200KB 截断。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" }
+				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" },
+				"offset": { "type": "number", "description": "可选:从该字符偏移位置开始读取(配合 limit 分段翻页,适合大文件/工具结果缓存)" },
+				"limit": { "type": "number", "description": "可选:最多读取的字符数(默认 6000,上限 20000);传了 offset 或 limit 即启用分段模式" }
 			},
 			"required": ["path"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path string `json:"path"`
+				Path   string `json:"path"`
+				Offset int    `json:"offset"`
+				Limit  int    `json:"limit"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -114,6 +128,44 @@ func init() {
 			full, err := resolveInWorkspace(ctx, p.Path)
 			if err != nil {
 				return "", err
+			}
+			// 分段模式(传了 offset 或 limit):按字符偏移读取,供模型翻页大文件/缓存结果
+			if p.Offset > 0 || p.Limit > 0 {
+				segLimit := p.Limit
+				if segLimit <= 0 {
+					segLimit = 6000
+				}
+				if segLimit > 20000 {
+					segLimit = 20000
+				}
+				offset := p.Offset
+				if offset < 0 {
+					offset = 0
+				}
+				info, serr := os.Stat(full)
+				if serr != nil {
+					return "", serr
+				}
+				if info.IsDir() {
+					return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+				}
+				if info.Size() > 2<<20 {
+					return "", fmt.Errorf("文件过大(超过 2MB),无法分段读取")
+				}
+				data, rerr := os.ReadFile(full)
+				if rerr != nil {
+					return "", rerr
+				}
+				runes := []rune(string(data))
+				if offset > len(runes) {
+					offset = len(runes)
+				}
+				end := offset + segLimit
+				if end > len(runes) {
+					end = len(runes)
+				}
+				seg := string(runes[offset:end])
+				return fmt.Sprintf("(片段 offset=%d,共 %d 字符;文件总长 %d 字符)\n%s", offset, end-offset, len(runes), seg), nil
 			}
 			const limit = 200 << 10
 			// 先预检大小,避免一次性把数百 MB 文件读进内存
@@ -181,7 +233,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。返回匹配的文件:行号:内容,上限 100 条。",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。返回匹配的文件:行号:内容,上限 60 条。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -225,7 +277,7 @@ func init() {
 					}
 					return nil
 				}
-				if len(out) >= 100 {
+				if len(out) >= 60 {
 					return filepath.SkipAll
 				}
 				info, _ := d.Info()
@@ -240,8 +292,8 @@ func init() {
 				for i, line := range lines {
 					if re.MatchString(line) {
 						rel, _ := filepath.Rel(dir, path)
-						out = append(out, fmt.Sprintf("%s:%d: %s", rel, i+1, truncate(strings.TrimSpace(line), 200)))
-						if len(out) >= 100 {
+						out = append(out, fmt.Sprintf("%s:%d: %s", rel, i+1, truncate(strings.TrimSpace(line), 120)))
+						if len(out) >= 60 {
 							break
 						}
 					}

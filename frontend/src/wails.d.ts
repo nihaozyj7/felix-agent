@@ -17,6 +17,8 @@ export interface WailsStreamRequest {
   convId: string;
   requestId: string;
   thinking: boolean;
+  /** 模型上下文窗口上限(按模型表解析 auto 后传入;0 = Go 端兜底默认) */
+  maxContextTokens: number;
 }
 
 export interface WailsUsage {
@@ -29,7 +31,7 @@ export interface WailsUsage {
 
 /** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */
 export interface WailsStreamEvent {
-  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'loop_detected' | 'done' | 'error';
+  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'loop_detected' | 'context_compacted' | 'done' | 'error';
   convId: string;
   requestId: string;
   model?: string;

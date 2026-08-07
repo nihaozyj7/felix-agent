@@ -29,7 +29,7 @@ import (
 type agentCtxKey string
 
 const (
-	agentMaxRounds = 1000 // 工具循环兜底上限(不主动截断,循环检测替代;仅防极端失控)
+	agentMaxRounds = 1000 // 历史兜底常量:循环上限现由设置 maxRounds 控制(默认 50),此值仅作文档留档
 	agentToolTime  = 300 * time.Second
 )
 
@@ -251,6 +251,18 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}
 	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
 
+	// 工具循环轮数上限:单次提问内由设置控制(默认 50);极端兜底防配置异常
+	maxRounds := cfg.MaxRounds
+	if maxRounds < 1 {
+		maxRounds = 50
+	}
+
+	// 上下文预算:前端解析模型上下文窗口(auto 按模型表匹配)后传入;0 = 兜底默认
+	ctxLimit := req.MaxContextTokens
+	if ctxLimit <= 0 {
+		ctxLimit = defaultContextTokens
+	}
+
 	var totalUsage Usage
 	start := time.Now()
 
@@ -264,9 +276,25 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	loopFreq := map[string]int{}
 	loopAlerted := map[string]bool{}
 
-	for round := 0; round < agentMaxRounds; round++ {
+	// 弱循环检测状态:连续多轮调用相同的工具名列表(参数可能变化,指纹检测逃逸的补充)
+	var prevToolNames []string
+	sameToolStreak := 0
+	weakAlerted := false
+
+	for round := 0; round < maxRounds; round++ {
 		if ctx.Err() != nil {
 			return // 用户停止
+		}
+		// 上下文预算检查:每轮调用前估算一次(毫秒级);超过阈值才触发摘要压缩(低频)
+		if est := estimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
+			if removed, summary := a.compactMessages(ctx, baseURL, apiKey, cfg, &messages, ctxLimit); removed > 0 {
+				note := ",旧对话已摘要化"
+				if summary == "" {
+					note = "(摘要生成失败,旧消息已直接丢弃)"
+				}
+				a.emitStream(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					Content: fmt.Sprintf("上下文已压缩:丢弃 %d 条旧消息%s", removed, note)})
+			}
 		}
 		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线
 		// (仅当本轮真的有文本时才插,避免连续工具调用轮产生多余分隔线)
@@ -322,20 +350,9 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 
 		// 组装 assistant 消息(带 tool_calls)
 		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
-		type tcForMsg struct {
-			ID       string `json:"id"`
-			Type     string `json:"type"`
-			Function struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			} `json:"function"`
-		}
-		tcs := make([]tcForMsg, 0, len(resp.ToolCalls))
+		tcs := make([]llmToolCall, 0, len(resp.ToolCalls))
 		for _, tc := range resp.ToolCalls {
-			tcs = append(tcs, tcForMsg{ID: tc.ID, Type: "function", Function: struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			}{tc.Function.Name, tc.Function.Arguments}})
+			tcs = append(tcs, tc)
 		}
 		assistantMsg["tool_calls"] = tcs
 		messages = append(messages, assistantMsg)
@@ -429,11 +446,13 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				}
 			}
 			a.emitStream(ev)
-			// 回填给模型的工具结果:失败时用带错误信息的完整结果,避免模型拿到空内容
-			feedContent := result
+			// 回填给模型的工具结果:价值分级 + 落盘 + 预览(见 context.go);
+			// 失败时把错误信息并入结果再走分级;前端展示仍用完整 ev.Result
+			feedText := result
 			if ev.Error != "" {
-				feedContent = ev.Result
+				feedText = ev.Result
 			}
+			feedContent, _ := a.feedResult(req.ConvId, toolName, argsRaw, feedText, err)
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})
@@ -453,11 +472,29 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				loopFreq[fp] = 0
 			}
 		}
+
+		// 弱循环检测:连续多轮调用相同的工具名列表(参数可能变化,指纹检测可能逃逸)
+		curNames := toolNamesOf(resp.ToolCalls)
+		if sameToolNames(prevToolNames, curNames) {
+			sameToolStreak++
+		} else {
+			sameToolStreak = 0
+		}
+		if sameToolStreak >= weakLoopRepeatTimes && !weakAlerted {
+			weakAlerted = true
+			if !a.requestLoopAsk(ctx, req, fmt.Sprintf("连续 %d 轮调用相同的工具,疑似循环", weakLoopRepeatTimes)) {
+				a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
+					Error: "检测到工具调用循环,已停止"})
+				return
+			}
+			sameToolStreak = 0
+		}
+		prevToolNames = curNames
 	}
 
 	// 极端兜底(正常由循环检测拦下,此处仅防配置异常)
 	a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
-		Error: fmt.Sprintf("工具调用超过 %d 轮兜底上限,已停止", agentMaxRounds)})
+		Error: fmt.Sprintf("工具调用超过 %d 轮兜底上限,已停止", maxRounds)})
 }
 
 // loopRepeatTimes 相同工具调用指纹出现多少次即判定为疑似循环
@@ -478,6 +515,28 @@ func toolRoundFingerprint(calls []llmToolCall) string {
 		b.WriteString(");")
 	}
 	return b.String()
+}
+
+// toolNamesOf 提取一轮调用的工具名列表(顺序敏感)
+func toolNamesOf(calls []llmToolCall) []string {
+	out := make([]string, 0, len(calls))
+	for _, tc := range calls {
+		out = append(out, tc.Function.Name)
+	}
+	return out
+}
+
+// sameToolNames 判断两轮工具名列表是否完全相同
+func sameToolNames(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // requestLoopAsk 检测到疑似循环时弹窗询问用户是否继续;返回 true=继续, false=结束
@@ -535,6 +594,13 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 	if len(tools) > 0 {
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
+	}
+	// 输出上限:防止单轮输出/工具参数把上下文撑爆(推理模型如需更长输出可在设置覆盖)。
+	// o1/o3/o4/gpt-5 系不认 max_tokens(用 max_completion_tokens),否则上游 400。
+	if isCompletionTokensModel(model) {
+		body["max_completion_tokens"] = maxOutputTokens
+	} else {
+		body["max_tokens"] = maxOutputTokens
 	}
 	/* 温度:仅当用户显式调整(≠默认 0.7)时才注入,保持默认行为与升级前一致
 	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
