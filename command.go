@@ -5,10 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 /* ================= 命令执行 与 展示附件 ================= */
@@ -41,34 +47,115 @@ func parseShowFilesResult(result, ws string) ([]StreamAttachment, error) {
 	return out, nil
 }
 
-const commandTimeout = 120 * time.Second
-const commandOutputLimit = 20000
+const (
+	defaultCommandTimeout = 1200 * time.Millisecond // 默认 1.2s:模型不传 timeout 时快速失败
+	minCommandTimeout     = 200 * time.Millisecond
+	maxCommandTimeout     = 30 * time.Minute
+	commandOutputLimit    = 20000
+)
+
+// decodeOutput 归一化子进程输出编码:已是合法 UTF-8 直接返回;
+// 否则(中文 Windows 子进程仍按 GBK 输出)尝试 GBK→UTF-8 转码,避免乱码。
+func decodeOutput(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	if dec, err := simplifiedchinese.GBK.NewDecoder().Bytes(b); err == nil {
+		return string(dec)
+	}
+	return string(b)
+}
 
 // runCommand 在对话工作区目录下执行命令(Windows 用 cmd /c,其余用 sh -c)。
-// 输出截断到 commandOutputLimit;同时返回 stdout+stderr。
-func runCommand(ctx context.Context, command string) (string, error) {
+// 返回内容只包含执行输出(隐藏命令行本身);支持可选 timeout(秒),
+// 超时后获取进程句柄强制杀死整个进程树,避免子进程残留。
+// 执行期间调用方(agent 循环)阻塞等待结果。
+func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
+	var p struct {
+		Command string  `json:"command"`
+		Timeout float64 `json:"timeout"` // 可选:超时秒数
+	}
+	if err := json.Unmarshal(args, &p); err != nil {
+		return "", err
+	}
+	command := strings.TrimSpace(p.Command)
+	if command == "" {
+		return "", fmt.Errorf("command 不能为空")
+	}
+
+	timeout := defaultCommandTimeout
+	if p.Timeout > 0 {
+		timeout = time.Duration(p.Timeout * float64(time.Second))
+		if timeout < minCommandTimeout {
+			timeout = minCommandTimeout
+		}
+		if timeout > maxCommandTimeout {
+			timeout = maxCommandTimeout
+		}
+	}
+
 	ws := ctxWorkspace(ctx)
 	if ws == "" {
 		return "", fmt.Errorf("当前对话无工作区,无法执行命令")
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// 不用 CommandContext 的自动 kill:它只杀主进程,cmd /c 派生的子进程
+	// 仍持有管道句柄导致 Wait 阻塞。这里手动 Start 拿句柄,超时后杀整棵进程树。
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(runCtx, "cmd", "/c", command)
+		// 写入临时 .cmd 批处理再执行:直接经 cmd /c 传递含引号命令时,
+		// Go 的 \" 转义与 cmd 的引号规则冲突,会把 python -c "..." 这类命令拆坏。
+		// 注意不能带 UTF-8 BOM:中文系统 cmd 按 GBK 读取批处理,BOM 会被解码成
+		// "锘緻" 前缀,把 @echo off 破坏成非法命令。
+		// 方案:无 BOM 的 UTF-8 文件。前两行(@echo off / chcp 65001)是 ASCII,
+		// 初始代码页下正常执行;chcp 65001 切到 UTF-8 后,后续命令行(可含中文)
+		// 按 UTF-8 解析,子进程输出也走 UTF-8。
+		script := filepath.Join(ws, ".nyaachat-cmd-"+strconv.FormatInt(time.Now().UnixNano(), 36)+".cmd")
+		if err := os.WriteFile(script, []byte("@echo off\r\nchcp 65001 >nul\r\n"+command+"\r\n"), 0o644); err != nil {
+			return "", err
+		}
+		defer os.Remove(script)
+		cmd = exec.Command("cmd", "/c", script)
+		// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8
+		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	} else {
-		cmd = exec.CommandContext(runCtx, "sh", "-c", command)
+		cmd = exec.Command("sh", "-c", command)
 	}
 	cmd.Dir = ws
 
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	err := cmd.Run()
 
-	out := strings.TrimSpace(buf.String())
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	// 捕获进程句柄:超时/取消时强制杀死整个进程树,释放管道让 Wait 返回
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-runCtx.Done():
+			if cmd.Process != nil {
+				pid := cmd.Process.Pid
+				if runtime.GOOS == "windows" {
+					// /T 递归杀全部子进程,/F 强制
+					_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+				} else {
+					_ = exec.Command("pkill", "-TERM", "-P", strconv.Itoa(pid)).Run()
+				}
+				_ = cmd.Process.Kill()
+			}
+		case <-done:
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	close(done)
+
+	out := strings.TrimSpace(decodeOutput(buf.Bytes()))
 	if len(out) > commandOutputLimit {
 		// 在 rune 边界截断,避免切断多字节 UTF-8 字符
 		runes := []rune(out)
@@ -80,16 +167,17 @@ func runCommand(ctx context.Context, command string) (string, error) {
 		out = "(无输出)"
 	}
 
-	msg := fmt.Sprintf("命令: %s\n执行目录: %s\n%s", command, ws, out)
-	if err != nil {
-		if runCtx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("命令执行超时(%ds)", commandTimeout/time.Second)
+	if waitErr != nil {
+		switch {
+		case runCtx.Err() == context.DeadlineExceeded:
+			return "", fmt.Errorf("命令执行超时(%.1fs),已强制终止进程树\n%s", timeout.Seconds(), out)
+		case runCtx.Err() == context.Canceled:
+			return "", fmt.Errorf("命令执行已取消\n%s", out)
+		default:
+			// 命令非零退出:附带输出
+			return "", fmt.Errorf("命令执行失败(%v)\n%s", waitErr, out)
 		}
-		if runCtx.Err() == context.Canceled {
-			return "", fmt.Errorf("命令执行已取消")
-		}
-		// 命令本身非零退出:输出有值,作为错误附带返回
-		return "", fmt.Errorf("命令执行失败(%v)\n%s", err, msg)
 	}
-	return msg, nil
+	// 只返回执行输出,不包含命令行本身
+	return out, nil
 }

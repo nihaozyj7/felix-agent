@@ -285,17 +285,21 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
   );
 }
 
-/* ============ 展示附件(气泡末尾:每个文件一张大卡片,同批次共享分组/介绍,可另存 / HTML 可预览) ============ */
+/* ============ 展示附件(气泡末尾:一批文件一张大卡片,可另存整个文件夹) ============ */
 function Attachments({
   batches,
   onSave,
   onRead,
+  onServeHtml,
+  onSaveFolder,
 }: {
   batches: AttachmentBatch[];
   onSave: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
+  onServeHtml: (path: string) => Promise<string | null>;
+  onSaveFolder: (group: string, paths: string[]) => void;
 }) {
-  const [preview, setPreview] = useState<{ name: string; html: string } | null>(null);
+  const [preview, setPreview] = useState<{ name: string; html?: string; url?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   if (batches.length === 0) return null;
   const isHtml = (name: string) => /\.html?$/i.test(name);
@@ -304,6 +308,12 @@ function Attachments({
     if (busy) return;
     setBusy(true);
     try {
+      // 优先用本地文件地址预览(相对 css/js 资源可加载),失败退回内容模式
+      const url = await onServeHtml(a.path);
+      if (url) {
+        setPreview({ name: a.name, url });
+        return;
+      }
       const html = await onRead(a.path);
       if (html !== null) setPreview({ name: a.name, html });
     } finally {
@@ -315,26 +325,39 @@ function Attachments({
     <>
       <div className="msg-attachments">
         {batches.map((b, bi) => (
-          <div key={bi} className="attach-batch">
-            {b.group && <div className="attach-batch-title">{b.group}</div>}
-            {b.intro && <div className="attach-batch-intro">{b.intro}</div>}
-            {b.files.map((a) => (
-              <div key={a.path} className="attach-card" title={a.path}>
-                <div className="attach-card-head">
-                  <span className="attach-card-name">📄 {a.name}</span>
-                  <div className="spacer"></div>
-                  <span className="attach-card-size">{fmtSize(a.size)}</span>
-                  {isHtml(a.name) && (
-                    <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
-                      运行并预览
+          <div key={bi} className="attach-group-card">
+            <div className="attach-group-head">
+              <span className="attach-group-title">📁 {b.group || '文件'}</span>
+              {b.intro && <span className="attach-group-intro">{b.intro}</span>}
+            </div>
+            <div className="attach-group-files">
+              {b.files.map((a) => (
+                <div key={a.path} className="attach-file-row" title={a.path}>
+                  <span className="attach-file-name">📄 {a.name}</span>
+                  <span className="attach-file-size">{fmtSize(a.size)}</span>
+                  <div className="attach-file-ops">
+                    {isHtml(a.name) && (
+                      <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
+                        运行并预览
+                      </button>
+                    )}
+                    <button className="btn-outline small" onClick={() => onSave(a.path)}>
+                      另存为
                     </button>
-                  )}
-                  <button className="btn-outline small" onClick={() => onSave(a.path)}>
-                    另存为
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <div className="attach-group-foot">
+              <span className="attach-group-count">{b.files.length} 个文件</span>
+              <div className="spacer"></div>
+              <button
+                className="btn-outline small"
+                onClick={() => onSaveFolder(b.group, b.files.map((f) => f.path))}
+              >
+                💾 另存为整个文件夹
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -378,6 +401,8 @@ interface MessageItemProps {
   msg: ChatMessage;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
+  onServeHtml: (path: string) => Promise<string | null>;
+  onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -390,6 +415,8 @@ const MessageItem = memo(function MessageItem({
   msg,
   onSaveAttachment,
   onReadAttachment,
+  onServeHtml,
+  onSaveFolder,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -501,7 +528,13 @@ const MessageItem = memo(function MessageItem({
                   cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
                 />
               ))}
-              <Attachments batches={batches} onSave={onSaveAttachment} onRead={onReadAttachment} />
+              <Attachments
+                batches={batches}
+                onSave={onSaveAttachment}
+                onRead={onReadAttachment}
+                onServeHtml={onServeHtml}
+                onSaveFolder={onSaveFolder}
+              />
             </>
           )}
         </div>
@@ -554,6 +587,8 @@ interface MessageListProps {
   onChip: (q: string) => void;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
+  onServeHtml: (path: string) => Promise<string | null>;
+  onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -567,6 +602,8 @@ export function MessageList({
   onChip,
   onSaveAttachment,
   onReadAttachment,
+  onServeHtml,
+  onSaveFolder,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -669,6 +706,8 @@ export function MessageList({
               msg={m}
               onSaveAttachment={onSaveAttachment}
               onReadAttachment={onReadAttachment}
+              onServeHtml={onServeHtml}
+              onSaveFolder={onSaveFolder}
               onRegenerate={onRegenerate}
               onFork={onFork}
               onEditMsg={onEditMsg}

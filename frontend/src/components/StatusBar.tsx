@@ -7,6 +7,8 @@ interface StatusBarProps {
   hasConversation: boolean;
   /** 当前对话工作区路径 */
   workspace: string;
+  /** 点击工作区 → 在资源管理器中打开 */
+  onOpenWorkspace: () => void;
 }
 
 /** 截断长路径:保留头尾 */
@@ -17,13 +19,18 @@ function shortPath(p: string, n = 30): string {
   return `${head}…${tail}`;
 }
 
-export function StatusBar({ model, messageCount, group, hasConversation, workspace }: StatusBarProps) {
+export function StatusBar({ model, messageCount, group, hasConversation, workspace, onOpenWorkspace }: StatusBarProps) {
   return (
     <footer className="statusbar">
-      <span className="status-ws" title={workspace || '尚未创建工作区'}>
+      <button
+        className="status-ws"
+        title={workspace ? `打开工作区: ${workspace}` : '尚未创建工作区'}
+        disabled={!workspace}
+        onClick={onOpenWorkspace}
+      >
         <FolderIcon />
         {workspace ? shortPath(workspace) : '无工作区'}
-      </span>
+      </button>
       <span className="status-saved">
         <span className="status-dot"></span>
         已保存

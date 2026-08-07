@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	stdruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -211,6 +213,83 @@ func (a *App) SaveAttachment(convId, srcPath string) string {
 	return dst
 }
 
+// SaveAttachmentResult 附件保存结果
+type SaveAttachmentResult struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// SaveBatchFolder 把一批展示附件(同一 show_files 调用的文件)整体另存为一个文件夹。
+// 弹出目录选择框,在所选目录下创建 group 子目录(有分组名时)并复制全部文件;
+// 仅允许保存当前对话工作区内的文件。
+func (a *App) SaveBatchFolder(convId, group string, paths []string) SaveAttachmentResult {
+	ws, err := workspaceFor(convId)
+	if err != nil || ws == "" {
+		return SaveAttachmentResult{Error: "工作区不可用"}
+	}
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择保存位置(将新建文件夹存放全部文件)",
+	})
+	if err != nil || dir == "" {
+		return SaveAttachmentResult{Error: "已取消"}
+	}
+	target := dir
+	if strings.TrimSpace(group) != "" {
+		target = filepath.Join(dir, sanitizeFolderName(group))
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return SaveAttachmentResult{Error: "创建文件夹失败:" + err.Error()}
+	}
+	saved := 0
+	for _, p := range paths {
+		src, err := filepath.Abs(p)
+		if err != nil {
+			continue
+		}
+		if !pathInWorkspace(ws, src) {
+			continue // 工作区外的文件不复制
+		}
+		info, err := os.Stat(src)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(target, filepath.Base(src)), data, 0o644); err != nil {
+			continue
+		}
+		saved++
+	}
+	if saved == 0 {
+		return SaveAttachmentResult{Error: "没有可保存的文件"}
+	}
+	return SaveAttachmentResult{Path: target}
+}
+
+// sanitizeFolderName 清洗分组名,去除文件系统非法字符,防止路径注入
+func sanitizeFolderName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "files"
+	}
+	var sb strings.Builder
+	for _, r := range name {
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+			sb.WriteRune('_')
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	out := strings.Trim(sb.String(), " .")
+	if out == "" {
+		return "files"
+	}
+	return out
+}
+
 // ReadAttachmentResult 附件读取结果(HTML 预览等用)
 type ReadAttachmentResult struct {
 	Content string `json:"content"`
@@ -243,6 +322,21 @@ func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
 		return ReadAttachmentResult{Error: err.Error()}
 	}
 	return ReadAttachmentResult{Content: string(data)}
+}
+
+// OpenWorkspaceInExplorer 在系统资源管理器中打开对话工作区(状态栏点击触发)
+func (a *App) OpenWorkspaceInExplorer(convId string) string {
+	ws, err := workspaceFor(convId)
+	if err != nil || ws == "" {
+		return ""
+	}
+	if stdruntime.GOOS == "windows" {
+		// explorer 启动不等待,避免阻塞
+		_ = exec.Command("explorer", ws).Start()
+	} else {
+		_ = exec.Command("xdg-open", ws).Start()
+	}
+	return ws
 }
 
 // WorkspaceOpenResult 打开文件夹分叉对话的返回

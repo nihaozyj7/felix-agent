@@ -866,6 +866,41 @@ export default function App() {
     }
   };
 
+  /** 获取附件 HTML 的本地预览 URL(相对资源可加载;失败返回 null) */
+  const serveHtmlPreview = async (path: string): Promise<string | null> => {
+    const go = window.go;
+    if (!go?.main?.App?.ServeHtmlPreview || !active) return null;
+    try {
+      const url = await go.main.App.ServeHtmlPreview(active.id, path);
+      return url || null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** 状态栏点击工作区 → 资源管理器打开 */
+  const openWorkspaceInExplorer = () => {
+    const go = window.go;
+    if (!go?.main?.App?.OpenWorkspaceInExplorer || !active?.workspace) return;
+    go.main.App.OpenWorkspaceInExplorer(active.id).catch(() => undefined);
+  };
+
+  /** 把一批展示附件整体另存为一个文件夹 */
+  const saveBatchFolder = async (group: string, paths: string[]): Promise<void> => {
+    const go = window.go;
+    if (!go?.main?.App?.SaveBatchFolder || !active) return;
+    try {
+      const res = await go.main.App.SaveBatchFolder(active.id, group, paths);
+      if (res.error) {
+        if (res.error !== '已取消') toastMsg(res.error);
+      } else {
+        toastMsg(`已保存到 ${res.path}`);
+      }
+    } catch {
+      toastMsg('保存文件夹失败');
+    }
+  };
+
   return (
     <>
       <TopBar
@@ -914,6 +949,8 @@ export default function App() {
           onHistory={() => setHistoryOpen(true)}
           onSaveAttachment={(path) => void saveAttachment(path)}
           onReadAttachment={readAttachment}
+          onServeHtml={serveHtmlPreview}
+          onSaveFolder={(group, paths) => void saveBatchFolder(group, paths)}
           toolAsk={toolAsk}
           onAnswerToolAsk={(callId, allow) => answerToolAsk(callId, allow)}
           onRegenerate={regenerate}
@@ -929,6 +966,7 @@ export default function App() {
         group={active ? active.group : ''}
         hasConversation={!!active}
         workspace={active?.workspace || ''}
+        onOpenWorkspace={openWorkspaceInExplorer}
       />
       <Toast message={toast} />
       <SettingsModal

@@ -34,6 +34,10 @@ interface ChatPaneProps {
   onSaveAttachment: (path: string) => void;
   /** 读取附件内容(HTML 预览) */
   onReadAttachment: (path: string) => Promise<string | null>;
+  /** 获取附件 HTML 本地预览 URL(相对资源可加载) */
+  onServeHtml: (path: string) => Promise<string | null>;
+  /** 整批附件另存为一个文件夹 */
+  onSaveFolder: (group: string, paths: string[]) => void;
   /** 工具授权请求(输入框上方悬浮条) */
   toolAsk: ToolAsk | null;
   onAnswerToolAsk: (callId: string, allow: boolean) => void;
@@ -68,6 +72,8 @@ export function ChatPane(props: ChatPaneProps) {
     onHistory,
     onSaveAttachment,
     onReadAttachment,
+    onServeHtml,
+    onSaveFolder,
     toolAsk,
     onAnswerToolAsk,
     onRegenerate,
@@ -118,6 +124,8 @@ export function ChatPane(props: ChatPaneProps) {
         onChip={onSend}
         onSaveAttachment={onSaveAttachment}
         onReadAttachment={onReadAttachment}
+        onServeHtml={onServeHtml}
+        onSaveFolder={onSaveFolder}
         onRegenerate={onRegenerate}
         onFork={onFork}
         onEditMsg={onEditMsg}

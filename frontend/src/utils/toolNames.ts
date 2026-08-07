@@ -4,6 +4,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_dir: '列出目录',
   read_file: '读取文件',
   write_file: '写入文件',
+  replace_in_file: '替换内容',
   grep: '搜索文本',
   remember: '记住',
   forget: '忘记',
@@ -32,4 +33,42 @@ export function toolLabel(name: string): string {
     return rest;
   }
   return name;
+}
+
+/** 各内置工具参数 key → 中文标签(授权窗口可读化展示) */
+const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
+  run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)' },
+  replace_in_file: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
+  write_file: { path: '文件路径', content: '内容' },
+  read_file: { path: '文件路径' },
+  list_dir: { path: '目录' },
+  grep: { pattern: '关键字', dir: '目录' },
+  remember: { note: '记忆内容' },
+  forget: { keyword: '关键字' },
+  use_skill: { skill: '技能名' },
+  show_files: { paths: '文件列表', group: '分组', intro: '介绍' },
+};
+
+const MAX_ARG_VALUE = 200;
+
+/** 把工具参数 JSON 格式化为可读的「标签: 值」行(未知 key 保留原名) */
+export function formatToolArgs(tool: string, args: string): { label: string; value: string }[] {
+  let obj: Record<string, unknown> = {};
+  try {
+    obj = JSON.parse(args || '{}');
+  } catch {
+    return [{ label: '参数', value: args || '(无)' }];
+  }
+  const labels = TOOL_ARG_LABELS[tool] || {};
+  const rows: { label: string; value: string }[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    let value: string;
+    if (Array.isArray(v)) value = (v as unknown[]).map(String).join(', ');
+    else if (typeof v === 'object' && v !== null) value = JSON.stringify(v);
+    else value = String(v);
+    if (value.length > MAX_ARG_VALUE) value = value.slice(0, MAX_ARG_VALUE) + '…';
+    rows.push({ label: labels[k] || k, value });
+  }
+  if (rows.length === 0) rows.push({ label: '参数', value: '(无)' });
+  return rows;
 }

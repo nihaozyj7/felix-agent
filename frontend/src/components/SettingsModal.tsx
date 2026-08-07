@@ -67,7 +67,8 @@ const kvToText = (kv?: Record<string, string>): string =>
 const BUILTIN_TOOLS: { name: string; desc: string }[] = [
   { name: 'list_dir', desc: '列出目录内容' },
   { name: 'read_file', desc: '读取文件内容' },
-  { name: 'write_file', desc: '写入文件(限工作区内)' },
+  { name: 'write_file', desc: '写入文件(整文件覆盖,限工作区内)' },
+  { name: 'replace_in_file', desc: '文件中精确替换文本片段' },
   { name: 'grep', desc: '递归搜索文本' },
   { name: 'remember', desc: '记入工作区记忆(MEMORY.md)' },
   { name: 'forget', desc: '删除工作区记忆条目' },
@@ -620,7 +621,8 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
 
                 {/* 添加/编辑表单 */}
                 <div className="mcp-form">
-                  <div className="model-add-row">
+                  <div className="set-sub-title">基本信息</div>
+                  <div className="mcp-basic-row">
                     <input
                       className="qs-input"
                       placeholder="server 名称(唯一)"
@@ -641,6 +643,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   </div>
                   { mcpDraft.type === 'stdio' ? (
                     <>
+                      <div className="set-sub-title">传输参数 · stdio</div>
                       <div className="set-row">
                         <label>命令</label>
                         <input
@@ -675,6 +678,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                     </>
                   ) : (
                     <>
+                      <div className="set-sub-title">传输参数 · http / sse</div>
                       <div className="set-row">
                         <label>URL</label>
                         <input

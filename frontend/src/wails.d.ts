@@ -137,8 +137,18 @@ declare global {
           DeleteWorkspace: (convId: string) => Promise<void>;
           OpenWorkspaceFolder: () => Promise<WailsWorkspaceOpenResult>;
           SelectDirectory: () => Promise<string>;
+          /** 在系统资源管理器中打开对话工作区 */
+          OpenWorkspaceInExplorer: (convId: string) => Promise<string>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
           SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
+          /** 把一批展示附件整体另存为一个文件夹(弹出目录选择) */
+          SaveBatchFolder: (
+            convId: string,
+            group: string,
+            paths: string[]
+          ) => Promise<{ path: string; error: string }>;
+          /** 返回附件 HTML 的本地预览 URL(相对资源可加载) */
+          ServeHtmlPreview: (convId: string, srcPath: string) => Promise<string>;
           /** 读取附件内容(HTML 预览),返回 { content, error } */
           ReadAttachment: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /* agent / 权限 */

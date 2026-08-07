@@ -1,5 +1,5 @@
 import { BotIcon } from './icons';
-import { toolLabel } from '../utils/toolNames';
+import { toolLabel, formatToolArgs } from '../utils/toolNames';
 
 export interface ToolAsk {
   callId: string;
@@ -13,16 +13,10 @@ interface ToolAskBarProps {
 }
 
 /** 工具授权悬浮条:显示在输入框上方。危险工具(如执行命令)授权时阻塞调用链,
- * 模型暂停等待用户决定(允许一次 / 拒绝)。 */
+ * 模型暂停等待用户决定(允许一次 / 拒绝)。参数按工具类型可读化展示,不显示原始 JSON。 */
 export function ToolAskBar({ ask, onAnswer }: ToolAskBarProps) {
   if (!ask) return null;
-  let argsText = '';
-  try {
-    const parsed = JSON.parse(ask.args);
-    argsText = JSON.stringify(parsed, null, 2);
-  } catch {
-    argsText = ask.args;
-  }
+  const rows = formatToolArgs(ask.tool, ask.args);
 
   return (
     <div className="toolask-bar" role="alertdialog" aria-label="工具授权请求">
@@ -31,7 +25,14 @@ export function ToolAskBar({ ask, onAnswer }: ToolAskBarProps) {
           <BotIcon /> 等待授权 · {toolLabel(ask.tool)}
         </span>
         <span className="toolask-bar-hint">已暂停生成,等待你的决定</span>
-        <pre className="toolask-bar-args">{argsText}</pre>
+        <div className="toolask-bar-args">
+          {rows.map((r, i) => (
+            <div key={i} className="toolask-arg-row">
+              <span className="toolask-arg-label">{r.label}</span>
+              <span className="toolask-arg-value">{r.value}</span>
+            </div>
+          ))}
+        </div>
       </div>
       <div className="toolask-bar-actions">
         <button className="btn-outline" onClick={() => onAnswer(ask.callId, false)}>

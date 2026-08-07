@@ -244,6 +244,71 @@ func init() {
 	})
 
 	registerTool(&Tool{
+		Name:        "replace_in_file",
+		Description: "在文件中做精确文本替换(读取 → 替换指定片段 → 写回)。old 必须精确匹配文件中的原文;若 old 出现多次且未指定 replace_all 会报错提示;new 为空表示删除该片段。仅限当前对话工作区内的文件。",
+		ReadOnly:    false,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "相对工作区的文件路径" },
+				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \n)" },
+				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
+				"replace_all": { "type": "boolean", "description": "可选:是否替换所有匹配处;默认 false 只允许替换唯一一处,出现多次时必须传 true" }
+			},
+			"required": ["path", "old"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Path       string `json:"path"`
+				Old        string `json:"old"`
+				New        string `json:"new"`
+				ReplaceAll bool   `json:"replace_all"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			ws := ctxWorkspace(ctx)
+			if ws == "" {
+				return "", fmt.Errorf("当前对话无工作区")
+			}
+			full := filepath.Join(ws, filepath.Clean(p.Path))
+			if !pathInWorkspace(ws, full) {
+				return "", fmt.Errorf("拒绝:替换路径超出工作区(工作区所有权)")
+			}
+			if p.Old == "" {
+				return "", fmt.Errorf("old(要替换的原文)不能为空")
+			}
+			info, err := os.Stat(full)
+			if err != nil {
+				return "", fmt.Errorf("无法访问 %s: %v", p.Path, err)
+			}
+			if info.IsDir() {
+				return "", fmt.Errorf("%s 是目录,replace_in_file 只支持文件", p.Path)
+			}
+			if info.Size() > 2<<20 {
+				return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
+			}
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return "", err
+			}
+			content := string(data)
+			count := strings.Count(content, p.Old)
+			if count == 0 {
+				return "", fmt.Errorf("未在 %s 中找到要替换的内容(请确认原文精确匹配)", p.Path)
+			}
+			if count > 1 && !p.ReplaceAll {
+				return "", fmt.Errorf("%s 中找到 %d 处匹配,请传 replace_all:true 全部替换,或提供更长的 old 片段以唯一定位", p.Path, count)
+			}
+			replaced := strings.ReplaceAll(content, p.Old, p.New)
+			if err := os.WriteFile(full, []byte(replaced), 0o644); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("已替换 %d 处:「%s」→「%s」(文件 %s)", count, truncate(p.Old, 40), truncate(p.New, 40), p.Path), nil
+		},
+	})
+
+	registerTool(&Tool{
 		Name:        "show_files",
 		Description: "展示文件:把工作区中的一个或多个文件以附件形式展示给用户(渲染在回复气泡末尾的大卡片中),用户可另存到其他位置。可传可选介绍(intro)与分组名(group,多个文件时建议按文件夹分组)。路径可相对工作区或绝对路径。",
 		ReadOnly:    true,
@@ -299,7 +364,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;属于危险操作,执行前需要用户确认。",
+		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;timeout 超时秒数务必按命令耗时合理设置(不传默认仅 1.2 秒,会快速超时;编译/测试等长命令必须给足,上限 1800);属于危险操作,执行前需要用户确认。执行结果只返回命令输出。",
 		ReadOnly:    false,
 		AlwaysAsk:   true,
 		Schema: json.RawMessage(`{
@@ -307,7 +372,8 @@ func init() {
 			"properties": {
 				"command": { "type": "string", "description": "要执行的完整命令,如 \"dir\" 或 \"go test ./...\"" },
 				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
-				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" }
+				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
+				"timeout": { "type": "number", "description": "必传:超时秒数。按命令耗时估计,如快速命令 5、编译 120、测试 300;不传默认 1.2 秒会超时;上限 1800" }
 			},
 			"required": ["command", "purpose", "impact"]
 		}`),
@@ -329,7 +395,7 @@ func init() {
 			if strings.TrimSpace(p.Impact) == "" {
 				return "", fmt.Errorf("impact(可能造成的后果)必填")
 			}
-			return runCommand(ctx, p.Command)
+			return runCommand(ctx, args)
 		},
 	})
 }

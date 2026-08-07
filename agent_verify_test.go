@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,114 @@ func TestRunCommandRequiredArgs(t *testing.T) {
 	// 危险工具标记
 	if !tool.AlwaysAsk {
 		t.Fatal("run_command should be AlwaysAsk")
+	}
+}
+
+// 验证 run_command 超时:超时后强制终止并返回超时错误(阻塞期间被中断)
+func TestRunCommandTimeout(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	command := "sleep 10"
+	if runtime.GOOS == "windows" {
+		command = "powershell -NoProfile -Command Start-Sleep 10"
+	}
+	args, _ := json.Marshal(map[string]any{"command": command, "timeout": 1})
+	start := time.Now()
+	_, err := runCommand(ctx, args)
+	if err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("expected timeout error, got %v", err)
+	}
+	// 超时 kill 应在几秒内返回,而不是等命令自然结束(10s)
+	if elapsed := time.Since(start); elapsed > 8*time.Second {
+		t.Fatalf("timeout kill too slow: %v", elapsed)
+	}
+}
+
+// 验证含双引号的命令正确执行(Windows cmd /c 引号转义回归测试)
+func TestRunCommandQuotes(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	command := `echo "hello world"`
+	if runtime.GOOS != "windows" {
+		command = `echo "hello world"`
+	}
+	args, _ := json.Marshal(map[string]any{"command": command, "timeout": 5})
+	result, err := runCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("runCommand error: %v", err)
+	}
+	if !strings.Contains(result, "hello world") {
+		t.Fatalf("expected output 'hello world', got %q", result)
+	}
+}
+
+// 验证输出编码归一化:GBK 字节(中文 Windows 子进程输出)转 UTF-8,合法 UTF-8 原样
+func TestDecodeOutput(t *testing.T) {
+	// GBK 编码的 "中文输出"
+	gbk := []byte{0xD6, 0xD0, 0xCE, 0xC4, 0xCA, 0xE4, 0xB3, 0xF6}
+	if got := decodeOutput(gbk); got != "中文输出" {
+		t.Fatalf("GBK decode = %q", got)
+	}
+	if got := decodeOutput([]byte("hello 世界")); got != "hello 世界" {
+		t.Fatalf("UTF-8 passthrough = %q", got)
+	}
+}
+
+// 验证 replace_in_file:精确替换、多处匹配需 replace_all、工作区外拒绝
+func TestReplaceInFile(t *testing.T) {
+	ws := t.TempDir()
+	target := filepath.Join(ws, "a.txt")
+	if err := os.WriteFile(target, []byte("foo bar foo baz"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	tool := findBuiltinTool("replace_in_file")
+	if tool == nil {
+		t.Fatal("replace_in_file tool missing")
+	}
+
+	// 多处匹配且未传 replace_all → 拒绝
+	_, err := tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X"}`))
+	if err == nil || !strings.Contains(err.Error(), "replace_all") {
+		t.Fatalf("expected replace_all error, got %v", err)
+	}
+	// 传 replace_all → 全部替换
+	_, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X","replace_all":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "X bar X baz" {
+		t.Fatalf("after replace_all = %q", got)
+	}
+	// 唯一匹配替换
+	_, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"baz","new":"B"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "X bar X B" {
+		t.Fatalf("after single replace = %q", got)
+	}
+	// 工作区外路径 → 拒绝
+	_, err = tool.Handler(ctx, json.RawMessage(`{"path":"../evil.txt","old":"x","new":"y"}`))
+	if err == nil || !strings.Contains(err.Error(), "工作区") {
+		t.Fatalf("expected workspace error, got %v", err)
+	}
+}
+
+// 验证中文输出不乱码(Windows:无 BOM UTF-8 批处理 + chcp 65001)
+func TestRunCommandChineseOutput(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("windows only")
+	}
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	args, _ := json.Marshal(map[string]any{"command": "echo 中文输出测试", "timeout": 5})
+	result, err := runCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("runCommand error: %v", err)
+	}
+	if !strings.Contains(result, "中文输出测试") {
+		t.Fatalf("expected Chinese output, got %q", result)
 	}
 }
 
