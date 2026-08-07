@@ -195,11 +195,14 @@ func (a *App) loadSettings() Settings {
 		}
 	}
 	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
-	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘)
+	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘;
+	// 解密失败说明密文损坏/跨用户读取,置空密钥,避免拿密文当密钥调 LLM)
 	if cfg.APIKey != "" {
 		if strings.HasPrefix(cfg.APIKey, secretPrefix) {
 			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
 				cfg.APIKey = plain
+			} else {
+				cfg.APIKey = ""
 			}
 		} else if enc, eerr := dpapiEncrypt(cfg.APIKey); eerr == nil && dir != "" {
 			// 仅写盘为密文:序列化一个加密副本,内存中的 cfg.APIKey 保持明文
@@ -259,12 +262,14 @@ func (a *App) SaveConfig(cfg Settings) error {
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
-	// 已是密文(防御性)则跳过。DPAPI 加密失败(极端环境)时回退明文保存,
-	// 保证设置保存功能不中断(与 loadSettings 迁移期"不主动制造新明文"互补)。
+	// 已是密文(防御性)则跳过。DPAPI 加密失败时拒绝保存(返回错误),
+	// 避免明文密钥落盘(与 loadSettings 迁移期的 fail-closed 一致)。
 	if cfg.APIKey != "" && !strings.HasPrefix(cfg.APIKey, secretPrefix) {
-		if enc, err := dpapiEncrypt(cfg.APIKey); err == nil {
-			cfg.APIKey = secretPrefix + enc
+		enc, err := dpapiEncrypt(cfg.APIKey)
+		if err != nil {
+			return err
 		}
+		cfg.APIKey = secretPrefix + enc
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

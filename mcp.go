@@ -226,8 +226,12 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 	if err != nil {
 		conn.status = "error"
 		conn.err = truncate(err.Error(), 300)
-		if c != nil {
-			_ = c.Close() // 启动后失败也要释放子进程/goroutine
+		/* 释放可能已启动的资源(如 stdio 子进程)后再清理。
+		 * 注意:New*MCPClient 失败时返回的是 *Client(nil) 包装进接口,
+		 * 接口判空为真但内部指针为 nil,直接 Close 会解引用 nil transport
+		 * 导致整个应用崩溃 —— 必须对具体类型做二次判空。 */
+		if cc, ok := c.(*client.Client); ok && cc != nil {
+			_ = cc.Close()
 		}
 		if conn.cancel != nil {
 			conn.cancel()

@@ -67,6 +67,12 @@ type workspaceIndex struct {
 	path       string
 }
 
+// workspaceIdxMu 全局串行化 index.json 的读-改-写:
+// loadWorkspaceIndex 每次读盘新建实例,若 set/remove 只改自己实例的内存 map
+// 再整体写回,并发调用(多对话并行发消息懒创建工作区)会互相覆盖丢失条目。
+// 因此 set/remove 必须在锁内基于"磁盘最新状态"合并后写回。
+var workspaceIdxMu sync.Mutex
+
 func loadWorkspaceIndex() (*workspaceIndex, error) {
 	root, err := workspaceRoot()
 	if err != nil {
@@ -100,20 +106,33 @@ func (idx *workspaceIndex) get(convId string) (string, bool) {
 }
 
 func (idx *workspaceIndex) set(convId, path string) error {
-	idx.mu.Lock()
-	idx.Workspaces[convId] = path
-	idx.mu.Unlock()
-	return idx.save()
+	// 锁内基于磁盘最新状态合并,避免并发写互相覆盖(见 workspaceIdxMu 注释)
+	workspaceIdxMu.Lock()
+	defer workspaceIdxMu.Unlock()
+	latest, err := loadWorkspaceIndex()
+	if err != nil {
+		return err
+	}
+	latest.mu.Lock()
+	latest.Workspaces[convId] = path
+	latest.mu.Unlock()
+	return latest.save()
 }
 
 func (idx *workspaceIndex) remove(convId string) error {
-	idx.mu.Lock()
-	if _, ok := idx.Workspaces[convId]; ok {
-		delete(idx.Workspaces, convId)
-		idx.mu.Unlock()
-		return idx.save()
+	workspaceIdxMu.Lock()
+	defer workspaceIdxMu.Unlock()
+	latest, err := loadWorkspaceIndex()
+	if err != nil {
+		return err
 	}
-	idx.mu.Unlock()
+	latest.mu.Lock()
+	if _, ok := latest.Workspaces[convId]; ok {
+		delete(latest.Workspaces, convId)
+		latest.mu.Unlock()
+		return latest.save()
+	}
+	latest.mu.Unlock()
 	return nil
 }
 

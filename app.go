@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -54,6 +55,12 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
+		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("startup 后台 MCP 连接 panic: %v", r)
+			}
+		}()
 		cfg := a.loadSettings()
 		enabled := 0
 		for _, sc := range cfg.MCPServers {

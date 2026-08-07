@@ -1,0 +1,742 @@
+package main
+
+// 单对单功能测试:每个功能点独立验证(设置/模型解析/工作区/内置工具/记忆/
+// skill/权限/MCP 命名/标题与模型列表/附件展示/git 提交回退)。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+/* ---------------- 设置持久化 ---------------- */
+
+// SaveConfig → loadSettings 往返:密钥 DPAPI 加解密、非法单工具权限清理、
+// 默认模型不在列表中被清空
+func TestSaveLoadSettingsRoundTrip(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	cfg := defaultSettings()
+	cfg.APIServer = "https://example.com/v1"
+	cfg.APIKey = "sk-test-123"
+	cfg.DefaultModel = "m1"
+	cfg.Models = []string{"m1", "m2"}
+	cfg.PermissionMode = "ask"
+	cfg.ToolPermissions = map[string]string{"write_file": "ask", "bad": "yolo"}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := a.loadSettings()
+	if got.APIKey != "sk-test-123" {
+		t.Fatalf("key roundtrip = %q", got.APIKey)
+	}
+	if got.DefaultModel != "m1" || len(got.Models) != 2 {
+		t.Fatalf("models = %v default=%q", got.Models, got.DefaultModel)
+	}
+	if got.PermissionMode != "ask" {
+		t.Fatalf("mode = %q", got.PermissionMode)
+	}
+	if _, ok := got.ToolPermissions["bad"]; ok {
+		t.Fatal("非法单工具权限应被清理")
+	}
+	// Windows:磁盘上不应出现明文密钥(DPAPI 加密)
+	raw, err := os.ReadFile(filepath.Join(mustSettingsDir(t), settingsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && strings.Contains(string(raw), "sk-test-123") {
+		t.Fatal("settings.json 中出现明文密钥")
+	}
+}
+
+// 默认模型不在模型列表中 → 归一化清空
+func TestSaveConfigDropsUnknownDefaultModel(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	cfg := defaultSettings()
+	cfg.DefaultModel = "ghost"
+	cfg.Models = []string{"a"}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.loadSettings(); got.DefaultModel != "" {
+		t.Fatalf("default model should be cleared, got %q", got.DefaultModel)
+	}
+}
+
+/* ---------------- 模型解析 ---------------- */
+
+func TestResolveModel(t *testing.T) {
+	t.Setenv("WRITING_CAT_MODEL", "")
+	t.Setenv("WRITING_CAT_MODEL_DEEP", "")
+	cfg := defaultSettings()
+	cfg.DefaultModel = "default-m"
+	cfg.Models = []string{"a", "b"}
+	if got := resolveModel("", cfg); got != "default-m" {
+		t.Fatalf("default = %q", got)
+	}
+	cfg.DefaultModel = ""
+	if got := resolveModel("", cfg); got != "a" {
+		t.Fatalf("first in list = %q", got)
+	}
+	if got := resolveModel("explicit", cfg); got != "explicit" {
+		t.Fatalf("explicit = %q", got)
+	}
+	if got := resolveModel("创作版", cfg); got != "deepseek-chat" {
+		t.Fatalf("创作版 = %q", got)
+	}
+	if got := resolveModel("极速版", cfg); got != "deepseek-chat" {
+		t.Fatalf("极速版 = %q", got)
+	}
+	if got := resolveModel("深度思考版", cfg); got != "deepseek-reasoner" {
+		t.Fatalf("深度思考版 = %q", got)
+	}
+}
+
+/* ---------------- 工作区 ---------------- */
+
+// 并发创建多个对话工作区:索引读写已串行化(workspaceIdxMu 内基于磁盘最新
+// 状态合并),并发下不应丢条目(回归:P1 缺陷——loadWorkspaceIndex 每次读盘
+// + set 整体写回,并发互相覆盖丢失登记)
+func TestWorkspaceIndexConcurrentWrites(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	const n = 40
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			conv := fmt.Sprintf("conv-c%d", i)
+			if a.CreateWorkspace(conv) == "" {
+				t.Errorf("conv %s 创建失败", conv)
+			}
+		}(i)
+	}
+	wg.Wait()
+	ws := a.ListWorkspaces()
+	got := make(map[string]bool)
+	for _, w := range ws {
+		got[w.ConvId] = true
+	}
+	missing := 0
+	for i := 0; i < n; i++ {
+		if !got[fmt.Sprintf("conv-c%d", i)] {
+			missing++
+		}
+	}
+	if missing > 0 {
+		t.Errorf("并发创建后丢失 %d/%d 个工作区登记", missing, n)
+	}
+}
+
+func TestWorkspaceCreateGetDelete(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	path := a.CreateWorkspace("conv-abc")
+	if path == "" {
+		t.Fatal("创建失败")
+	}
+	// 幂等
+	if a.CreateWorkspace("conv-abc") != path {
+		t.Fatal("重复创建返回不一致")
+	}
+	if a.GetWorkspace("conv-abc") != path {
+		t.Fatal("GetWorkspace 不一致")
+	}
+	// 非法 id 拒绝(防路径逃逸)
+	if a.CreateWorkspace("../evil") != "" {
+		t.Fatal("非法 convId 被接受")
+	}
+	if a.CreateWorkspace("") != "" {
+		t.Fatal("空 convId 被接受")
+	}
+	// 删除自动工作区:文件夹一并删除
+	a.DeleteWorkspace("conv-abc")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("自动工作区文件夹未删除")
+	}
+	// 外部目录:只移除登记,绝不删除用户数据
+	ext := t.TempDir()
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.set("conv-ext", ext); err != nil {
+		t.Fatal(err)
+	}
+	a.DeleteWorkspace("conv-ext")
+	if _, err := os.Stat(ext); err != nil {
+		t.Fatal("外部文件夹被误删")
+	}
+}
+
+/* ---------------- 内置工具直测 ---------------- */
+
+func TestListDirReadWriteFileGrepTools(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello world"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// write_file:创建嵌套目录写入
+	tool := findBuiltinTool("write_file")
+	if tool == nil {
+		t.Fatal("write_file 缺失")
+	}
+	res, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub/b.md","content":"# hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "sub/b.md") {
+		t.Fatalf("write res = %q", res)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "sub", "b.md")); err != nil {
+		t.Fatal(err)
+	}
+	// 词法逃逸拒绝
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"../x.txt","content":"x"}`)); err == nil {
+		t.Fatal("工作区逃逸写入被接受")
+	}
+	// 无工作区拒绝
+	if _, err := tool.Handler(context.Background(), json.RawMessage(`{"path":"x.txt","content":"x"}`)); err == nil {
+		t.Fatal("无工作区写入被接受")
+	}
+	// list_dir
+	tool = findBuiltinTool("list_dir")
+	res, err = tool.Handler(ctx, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "a.txt") || !strings.Contains(res, "sub/") {
+		t.Fatalf("list = %q", res)
+	}
+	// read_file 相对路径
+	tool = findBuiltinTool("read_file")
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"sub/b.md"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "# hi") {
+		t.Fatalf("read = %q", res)
+	}
+	// 读目录报错
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub"}`)); err == nil {
+		t.Fatal("读目录被接受")
+	}
+	// grep:递归匹配 + 行号
+	tool = findBuiltinTool("grep")
+	res, err = tool.Handler(ctx, json.RawMessage(`{"pattern":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "a.txt:1: hello world") {
+		t.Fatalf("grep = %q", res)
+	}
+	// grep 空 pattern 拒绝
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"pattern":"  "}`)); err == nil {
+		t.Fatal("空 pattern 被接受")
+	}
+}
+
+/* ---------------- remember / forget ---------------- */
+
+func TestRememberForgetTools(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	tool := findBuiltinTool("remember")
+	if tool == nil {
+		t.Fatal("remember 缺失")
+	}
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"note":"用户偏好简体中文"}`)); err != nil {
+		t.Fatal(err)
+	}
+	mem, err := os.ReadFile(filepath.Join(ws, memoryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mem), "用户偏好简体中文") {
+		t.Fatalf("MEMORY.md = %q", string(mem))
+	}
+	// 记忆注入 system prompt
+	sys := buildAgentSystem(defaultSettings(), ws)
+	if !strings.Contains(sys, "用户偏好简体中文") {
+		t.Fatal("记忆未注入 system prompt")
+	}
+	// forget 删除
+	tool = findBuiltinTool("forget")
+	res, err := tool.Handler(ctx, json.RawMessage(`{"keyword":"简体中文"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "已删除 1 条") {
+		t.Fatalf("forget res = %q", res)
+	}
+	mem, _ = os.ReadFile(filepath.Join(ws, memoryFile))
+	if strings.Contains(string(mem), "用户偏好") {
+		t.Fatal("记忆未删除干净")
+	}
+	// forget 未命中
+	res, err = tool.Handler(ctx, json.RawMessage(`{"keyword":"不存在"}`))
+	if err != nil || !strings.Contains(res, "未找到") {
+		t.Fatalf("forget miss res = %q err=%v", res, err)
+	}
+}
+
+/* ---------------- use_skill ---------------- */
+
+func TestUseSkillTool(t *testing.T) {
+	isolateAppData(t)
+	dir := defaultSkillDir()
+	p := filepath.Join(dir, "test-skill", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("---\nname: test-skill\ndescription: 测试技能\n---\n步骤一:xxx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	ctx = context.WithValue(ctx, agentCtxKey("app"), &App{})
+	tool := findBuiltinTool("use_skill")
+	if tool == nil {
+		t.Fatal("use_skill 缺失")
+	}
+	res, err := tool.Handler(ctx, json.RawMessage(`{"skill":"test-skill"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "步骤一:xxx") {
+		t.Fatalf("use_skill = %q", res)
+	}
+	// frontmatter 不应出现在正文里
+	if strings.Contains(res, "description:") {
+		t.Fatal("frontmatter 泄漏到正文")
+	}
+	// 不存在的技能
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"skill":"nope"}`)); err == nil {
+		t.Fatal("未知技能被接受")
+	}
+}
+
+/* ---------------- show_files ---------------- */
+
+func TestShowFilesTool(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	if err := os.WriteFile(filepath.Join(ws, "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := findBuiltinTool("show_files")
+	if tool == nil {
+		t.Fatal("show_files 缺失")
+	}
+	res, err := tool.Handler(ctx, json.RawMessage(`{"paths":["f.txt"],"group":"g","intro":"i"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atts, err := parseShowFilesResult(res, ws)
+	if err != nil || len(atts) != 1 || atts[0].Name != "f.txt" || atts[0].Group != "g" || atts[0].Intro != "i" {
+		t.Fatalf("atts=%+v err=%v", atts, err)
+	}
+	// 不存在的文件报错
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"paths":["nope.txt"]}`)); err == nil {
+		t.Fatal("缺失文件被接受")
+	}
+	// 空 paths 拒绝
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"paths":[]}`)); err == nil {
+		t.Fatal("空 paths 被接受")
+	}
+}
+
+/* ---------------- 权限决策 ---------------- */
+
+func TestPermissionDecideModes(t *testing.T) {
+	a := &App{toolAskMap: map[string]*toolAskEntry{}}
+	ro := &Tool{Name: "read_file", ReadOnly: true}
+	wr := &Tool{Name: "write_file"}
+	// 只读工具任何模式下放行
+	for _, mode := range []string{"auto", "ask", "yolo"} {
+		if ok, _ := a.permissionDecide(ro, Settings{PermissionMode: mode}, "c"); !ok {
+			t.Fatalf("只读工具在 %s 下被拦", mode)
+		}
+	}
+	// auto / yolo 写工具放行
+	if ok, _ := a.permissionDecide(wr, Settings{PermissionMode: "auto"}, "c"); !ok {
+		t.Fatal("auto 写工具未放行")
+	}
+	if ok, _ := a.permissionDecide(wr, Settings{PermissionMode: "yolo"}, "c"); !ok {
+		t.Fatal("yolo 写工具未放行")
+	}
+	// ask 写工具需确认
+	if ok, why := a.permissionDecide(wr, Settings{PermissionMode: "ask"}, "c1"); ok || why != "ask" {
+		t.Fatalf("ask 写工具应为 ask, ok=%v why=%q", ok, why)
+	}
+	// 已确认的 callId 放行
+	a.toolAskMap["c2"] = &toolAskEntry{ch: make(chan bool, 1)}
+	if ok, _ := a.permissionDecide(wr, Settings{PermissionMode: "ask"}, "c2"); !ok {
+		t.Fatal("已确认的 ask 未放行")
+	}
+}
+
+// ask 确认流:tool_ask 事件 → AnswerToolAsk(true/false) 对应放行/拒绝
+func TestToolAskFlow(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &App{toolAskMap: map[string]*toolAskEntry{}}
+	var gotAsk *StreamEvent
+	var mu sync.Mutex
+	a.emitHook = func(ev StreamEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ev.Kind == "tool_ask" {
+			e := ev
+			gotAsk = &e
+		}
+	}
+	done := make(chan bool, 1)
+	go func() {
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-1"}, "write_file", `{"path":"x"}`)
+		done <- allowed
+	}()
+	waitAsk := func(callId string) *StreamEvent {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			e := gotAsk
+			mu.Unlock()
+			if e != nil && e.CallId == callId {
+				return e
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return nil
+	}
+	if waitAsk("call-1") == nil {
+		t.Fatal("未收到 tool_ask 事件")
+	}
+	// 允许
+	a.AnswerToolAsk("call-1", true)
+	if !<-done {
+		t.Fatal("允许后应返回 true")
+	}
+	// 拒绝
+	go func() {
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "write_file", "{}")
+		done <- allowed
+	}()
+	if waitAsk("call-2") == nil {
+		t.Fatal("未收到第二次 tool_ask 事件")
+	}
+	a.AnswerToolAsk("call-2", false)
+	if <-done {
+		t.Fatal("拒绝后应返回 false")
+	}
+}
+
+/* ---------------- MCP 命名 ---------------- */
+func TestMCPSanitizeAndLabel(t *testing.T) {
+	full := mcpToolName("搜索", "web_search")
+	if full != "mcp__b64_5pCc57Si__web_search" {
+		t.Fatalf("mcpToolName = %q", full)
+	}
+	if mcpToolLabel(full) != "搜索 / web_search" {
+		t.Fatalf("mcpToolLabel = %q", mcpToolLabel(full))
+	}
+	if !isMCPTool(full) || isMCPTool("list_dir") {
+		t.Fatal("isMCPTool 判定错误")
+	}
+	if mcpToolLabel("list_dir") != "" {
+		t.Fatal("非 MCP 工具 label 应为空")
+	}
+	// 合法名原样
+	if mcpToolName("server-1", "tool_x") != "mcp__server-1__tool_x" {
+		t.Fatalf("合法名 = %q", mcpToolName("server-1", "tool_x"))
+	}
+}
+
+/* ---------------- 标题生成 / 模型列表 ---------------- */
+
+func TestGenerateMetaAndFetchModels(t *testing.T) {
+	isolateAppData(t)
+	var mux http.ServeMux
+	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"title\":\"测试标题\",\"summary\":\"一句话摘要\"}"}}]}`)
+	})
+	mux.HandleFunc("/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"m1"},{"id":"m2"},{"id":"m1"}]}`)
+	})
+	srv := httptest.NewServer(&mux)
+	defer srv.Close()
+
+	a := &App{}
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.TitleModel = "title-m"
+	cfg.Models = []string{"m1", "m2"}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	meta := a.GenerateMeta("第一条消息")
+	if meta.Error != "" || meta.Title != "测试标题" || meta.Summary != "一句话摘要" {
+		t.Fatalf("meta = %+v", meta)
+	}
+	// 未配置标题模型 → 报错
+	cfg.TitleModel = ""
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if m := a.GenerateMeta("x"); m.Error == "" {
+		t.Fatal("未配置标题模型应报错")
+	}
+	// FetchModels:去重、过滤空
+	res := a.FetchModels(ModelListRequest{BaseURL: srv.URL, APIKey: "k"})
+	if res.Error != "" || len(res.Models) != 2 || res.Models[0] != "m1" {
+		t.Fatalf("models=%v err=%s", res.Models, res.Error)
+	}
+	// 缺 API 地址/密钥
+	if r := a.FetchModels(ModelListRequest{}); r.Error == "" {
+		t.Fatal("缺地址应报错")
+	}
+}
+
+/* ---------------- git 提交 / 状态 / 回退 ---------------- */
+
+func TestCommitStatusRevert(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-git"
+	ws := a.CreateWorkspace(conv)
+	if ws == "" {
+		t.Fatal("无工作区")
+	}
+	if err := os.WriteFile(filepath.Join(ws, "plan.md"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msgs := json.RawMessage(`[{"role":"user","content":"hi"}]`)
+	r := a.CommitWorkspace(conv, "第一次", "摘要", msgs)
+	if !r.Committed || r.Hash == "" {
+		t.Fatalf("首次提交失败: %+v", r)
+	}
+	// 无改动 → 不产生空提交(相同快照参数,快照内容不变)
+	r2 := a.CommitWorkspace(conv, "第一次", "摘要", msgs)
+	if r2.Committed {
+		t.Fatal("无改动仍产生提交")
+	}
+	// 状态干净
+	if st := a.GetWorkspaceStatus(conv); st.Changed != 0 {
+		t.Fatalf("提交后状态应为干净: %+v", st)
+	}
+	// 修改文件 → 状态变化 → 第二次提交
+	if err := os.WriteFile(filepath.Join(ws, "plan.md"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.GetWorkspaceStatus(conv); st.Changed != 1 {
+		t.Fatalf("修改后 changed = %d", st.Changed)
+	}
+	r3 := a.CommitWorkspace(conv, "第二次", "", msgs)
+	if !r3.Committed {
+		t.Fatalf("第二次提交失败: %+v", r3)
+	}
+	commits := a.ListWorkspaceCommits(conv)
+	if len(commits) != 2 {
+		t.Fatalf("提交历史数 = %d", len(commits))
+	}
+	// 回退到第一次:文件恢复 + 快照返回
+	rv := a.RevertWorkspace(conv, r.Hash)
+	if !rv.Ok {
+		t.Fatalf("回退失败: %+v", rv)
+	}
+	data, err := os.ReadFile(filepath.Join(ws, "plan.md"))
+	if err != nil || string(data) != "v1" {
+		t.Fatalf("回退后 plan = %q err=%v", string(data), err)
+	}
+	if rv.Snapshot == nil || rv.Snapshot.Title != "第一次" {
+		t.Fatalf("快照未恢复: %+v", rv.Snapshot)
+	}
+	// 非法 hash 回退报错
+	if rv := a.RevertWorkspace(conv, "deadbeef"); rv.Ok {
+		t.Fatal("非法 hash 回退应失败")
+	}
+}
+
+/* ---------------- ReadAttachment / ReadInlineHtml 边界 ---------------- */
+
+func TestReadAttachmentWorkspaceBoundary(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-att"
+	ws := a.CreateWorkspace(conv)
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("内容"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := a.ReadAttachment(conv, filepath.Join(ws, "a.txt"))
+	if r.Error != "" || r.Content != "内容" {
+		t.Fatalf("read = %+v", r)
+	}
+	// 工作区外拒绝
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, "secret.txt"), []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.ReadAttachment(conv, filepath.Join(out, "secret.txt")); r.Error == "" {
+		t.Fatal("工作区外文件被读取")
+	}
+	// 目录拒绝
+	if r := a.ReadAttachment(conv, ws); r.Error == "" {
+		t.Fatal("目录被当作附件读取")
+	}
+	// HTML 内联读取
+	if err := os.WriteFile(filepath.Join(ws, "page.html"), []byte("<html><script src=\"a.js\"></script></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "a.js"), []byte("console.log(1)"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hr := a.ReadInlineHtml(conv, filepath.Join(ws, "page.html"))
+	if hr.Error != "" || !strings.Contains(hr.Content, "console.log(1)") {
+		t.Fatalf("inline html = %+v", hr)
+	}
+	// 工作区外 HTML 拒绝
+	if hr := a.ReadInlineHtml(conv, filepath.Join(out, "secret.txt")); hr.Error == "" {
+		t.Fatal("工作区外 HTML 被读取")
+	}
+}
+
+/* ---------------- skill 目录管理(设置面板) ---------------- */
+
+func TestSettingsSkillDirManagement(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	dir := t.TempDir()
+	if err := a.AddSkillDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AddSkillDir(dir); err != nil {
+		t.Fatal("重复添加应幂等")
+	}
+	cfg := a.loadSettings()
+	if len(cfg.SkillDirs) != 1 || cfg.SkillDirs[0] != dir {
+		t.Fatalf("skillDirs = %v", cfg.SkillDirs)
+	}
+	if err := a.AddSkillDir(""); err == nil {
+		t.Fatal("空目录应拒绝")
+	}
+	if err := a.RemoveSkillDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := a.loadSettings(); len(cfg.SkillDirs) != 0 {
+		t.Fatalf("移除后 = %v", cfg.SkillDirs)
+	}
+	if a.DefaultSkillDir() == "" {
+		t.Fatal("默认技能目录为空")
+	}
+}
+
+/* ---------------- MCP 管理(连接/状态/禁用) ---------------- */
+
+// stdio server 命令不存在时:RefreshMCP 不应崩溃,返回 status=error
+// (回归:P0 缺陷——失败 client 是 nil 指针包进接口,直接 Close 会 panic 崩掉整个应用)
+func TestMCPFailedConnectStatus(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	cfg := defaultSettings()
+	cfg.MCPServers = []MCPServerConfig{{Name: "ghost", Type: "stdio", Command: "definitely-not-exist-cmd-xyz", Enabled: true}}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	sts := a.RefreshMCP()
+	if len(sts) != 1 || sts[0].Name != "ghost" || sts[0].Status != "error" || sts[0].Error == "" {
+		t.Fatalf("RefreshMCP 失败连接 = %+v", sts)
+	}
+	// MCPStatusList 同样安全
+	if st := a.MCPStatusList(); len(st) != 1 || st[0].Status != "error" {
+		t.Fatalf("MCPStatusList 失败连接 = %+v", st)
+	}
+}
+
+// MCP 空配置 / 禁用配置:状态查询与刷新不崩溃,状态标记正确
+func TestMCPDisabledAndEmptyStatus(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	// 空配置:无 server
+	if st := a.MCPStatusList(); len(st) != 0 {
+		t.Fatalf("空配置状态 = %+v", st)
+	}
+	// 禁用的 stdio server:RefreshMCP 不连接,状态 disabled
+	cfg := defaultSettings()
+	cfg.MCPServers = []MCPServerConfig{{Name: "ghost", Type: "stdio", Command: "definitely-not-exist-cmd-xyz", Enabled: false}}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	sts := a.RefreshMCP()
+	if len(sts) != 1 || sts[0].Status != "disabled" || sts[0].Name != "ghost" {
+		t.Fatalf("禁用后状态 = %+v", sts)
+	}
+	if st := a.MCPStatusList(); len(st) != 1 || st[0].Status != "disabled" {
+		t.Fatalf("MCPStatusList 禁用 = %+v", st)
+	}
+}
+
+/* ---------------- 回归:agent 引擎防御性兜底 ---------------- */
+
+// a.ctx 为 nil(理论上 Wails startup 前不应有消息,防御兜底)时 runAgent 不 panic
+func TestRunAgentNilAppCtx(t *testing.T) {
+	isolateAppData(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"}}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	// 不设置 ctx(保持 nil)
+	a := &App{streams: map[string]context.CancelFunc{}, toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
+	conv := "conv-nil-ctx"
+	a.CreateWorkspace(conv)
+	writeAppConfig(t, a, srv.URL, nil)
+	collector := newEvCollector()
+	a.emitHook = collector.hook()
+	a.StartStream(StreamRequest{Prompt: "hi", ConvId: conv, RequestId: "req-nil", Model: "mock-model"})
+	if !collector.waitEnded(5 * time.Second) {
+		t.Fatal("流未结束")
+	}
+	var done bool
+	for _, ev := range collector.events() {
+		if ev.Kind == "done" {
+			done = true
+		}
+	}
+	if !done {
+		t.Fatal("nil ctx 下未正常完成")
+	}
+}
+
+// DPAPI 密文损坏时 loadSettings 置空密钥,而不是拿密文当密钥(Windows)
+func TestSettingsCorruptCipherKeyCleared(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("DPAPI 仅 Windows")
+	}
+	isolateAppData(t)
+	a := &App{}
+	dir := mustSettingsDir(t)
+	// 手工写损坏密文(非法 base64)
+	bad := `{"apiServer":"https://api.deepseek.com/v1","apiKey":"enc:v1:!!!not-base64!!!","defaultModel":"m"}`
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := a.loadSettings(); cfg.APIKey != "" {
+		t.Fatalf("损坏密文应置空密钥, got %q", cfg.APIKey)
+	}
+}

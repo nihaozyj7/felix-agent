@@ -214,7 +214,12 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}
 
 	// 会话取消(先建:工具执行上下文也挂在此 cancel 下,StopStream 可中断正在执行的工具)
-	ctx, cancel := context.WithCancel(a.ctx)
+	// a.ctx 在 Wails startup 时注入;防御性兜底:未注入时退回 Background,避免 nil panic
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	a.mu.Lock()
 	a.streams[req.RequestId] = cancel
 	a.mu.Unlock()
