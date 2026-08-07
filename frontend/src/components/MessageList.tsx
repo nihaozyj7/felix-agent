@@ -416,45 +416,55 @@ function Attachments({
     }
   };
 
+  /* 单个附件行(文件卡片内的文件条目,带预览/另存操作) */
+  const renderFileRow = (a: Attachment) => (
+    <div key={a.path} className="attach-file-row" title={a.path}>
+      <span className="attach-file-name">📄 {a.name}</span>
+      <span className="attach-file-size">{fmtSize(a.size)}</span>
+      <div className="attach-file-ops">
+        {isHtml(a.name) && (
+          <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
+            运行并预览
+          </button>
+        )}
+        <button className="btn-outline small" onClick={() => onSave(a.path)}>
+          另存为
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <>
       <div className="msg-attachments">
-        {batches.map((b, bi) => (
-          <div key={bi} className="attach-group-card">
-            <div className="attach-group-head">
-              <span className="attach-group-title">📁 {b.group || '文件'}</span>
-              {b.intro && <span className="attach-group-intro">{b.intro}</span>}
+        {batches.map((b, bi) =>
+          b.files.length === 1 ? (
+            /* 单文件:只展示这一个文件本身,不提供文件夹形式的展示/整文件夹另存 */
+            <div key={bi} className="attach-group-card attach-single">
+              {b.intro && <div className="attach-single-intro">{b.intro}</div>}
+              {renderFileRow(b.files[0])}
             </div>
-            <div className="attach-group-files">
-              {b.files.map((a) => (
-                <div key={a.path} className="attach-file-row" title={a.path}>
-                  <span className="attach-file-name">📄 {a.name}</span>
-                  <span className="attach-file-size">{fmtSize(a.size)}</span>
-                  <div className="attach-file-ops">
-                    {isHtml(a.name) && (
-                      <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
-                        运行并预览
-                      </button>
-                    )}
-                    <button className="btn-outline small" onClick={() => onSave(a.path)}>
-                      另存为
-                    </button>
-                  </div>
-                </div>
-              ))}
+          ) : (
+            /* 多文件:以文件夹分组卡片展示,提供整体另存为文件夹 */
+            <div key={bi} className="attach-group-card">
+              <div className="attach-group-head">
+                <span className="attach-group-title">📁 {b.group || '文件'}</span>
+                {b.intro && <span className="attach-group-intro">{b.intro}</span>}
+              </div>
+              <div className="attach-group-files">{b.files.map((a) => renderFileRow(a))}</div>
+              <div className="attach-group-foot">
+                <div className="spacer"></div>
+                <span className="attach-group-count">{b.files.length} 个文件</span>
+                <button
+                  className="btn-outline small"
+                  onClick={() => onSaveFolder(b.group, b.files.map((f) => f.path))}
+                >
+                  💾 另存为整个文件夹
+                </button>
+              </div>
             </div>
-            <div className="attach-group-foot">
-              <div className="spacer"></div>
-              <span className="attach-group-count">{b.files.length} 个文件</span>
-              <button
-                className="btn-outline small"
-                onClick={() => onSaveFolder(b.group, b.files.map((f) => f.path))}
-              >
-                💾 另存为整个文件夹
-              </button>
-            </div>
-          </div>
-        ))}
+          )
+        )}
       </div>
       {preview && (
         <HtmlPreview title={`HTML 预览 · ${preview.name}`} html={preview.html} onClose={() => setPreview(null)} />

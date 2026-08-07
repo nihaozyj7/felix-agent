@@ -2520,6 +2520,14 @@ select.qs-input {
   font-size: 11px;
   color: var(--text-secondary);
 }
+/* 单文件展示:不套文件夹分组头/整文件夹另存,仅文件本身 */
+.attach-single-intro {
+  padding: 10px 12px 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 /* ============ 工具开关列表(设置) ============ */
 .tool-list {
