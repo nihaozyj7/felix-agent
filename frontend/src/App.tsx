@@ -538,7 +538,7 @@ export default function App() {
             }
           : undefined;
         patchMsg(convId, aiMsgId, {
-          text: ev.content ?? acc,
+          text: ev.content || acc,
           think: ev.thinkContent ?? thinkAcc,
           streaming: false,
           stats,
@@ -578,7 +578,8 @@ export default function App() {
         stopRef.current = null;
         setStreamingActive(false);
         setToolAsk(null);
-        removeMsg(convId, aiMsgId);
+        /* 不删除消息:保留已输出的内容(避免"消息被吞"),标记结束并提示错误 */
+        patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
         toastMsg(ev.error || '模型调用失败');
       } else if (ev.kind === 'tool_call') {
         /* agent:模型请求调用工具 */
@@ -609,7 +610,7 @@ export default function App() {
       }
     });
 
-    /* 停止生成:取消 Go 请求,保留已输出的内容 */
+    /* 停止生成:取消 Go 请求,保留已输出的内容(全文,不截断到渲染进度) */
     const doStop = () => {
       if (finished) return;
       finished = true;
@@ -617,7 +618,7 @@ export default function App() {
       stopLoop();
       setToolAsk(null);
       go.main.App.StopStream(requestId);
-      patchMsg(convId, aiMsgId, { text: acc.slice(0, rendered), think: thinkAcc, streaming: false });
+      patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
       stopRef.current = null;
       setStreamingActive(false);
     };

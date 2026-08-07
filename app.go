@@ -29,6 +29,8 @@ type App struct {
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
 	llmOnce   sync.Once
 	llmClient *http.Client
+	// 事件发射钩子(测试注入;为空走 Wails runtime)
+	emitHook func(StreamEvent)
 }
 
 func NewApp() *App {

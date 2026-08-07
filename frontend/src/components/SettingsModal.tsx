@@ -582,10 +582,25 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   工具会以 <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> 暴露给模型。启用即授权其全部工具。
                 </div>
 
+                {/* 操作栏:创建 / 刷新连接 */}
+                <div className="skill-dir-row" style={ { justifyContent: 'flex-end' } }>
+                  <button className="btn-outline" onClick={ () => {
+                    setEditingServer(null)
+                    setMcpDraft(emptyServerDraft())
+                    setMcpError(null)
+                    setMcpModalOpen(true)
+                  } }>
+                    创建
+                  </button>
+                  <button className="btn-outline" disabled={ mcpBusy } onClick={ refreshMCP }>
+                    { mcpBusy ? '连接中…' : '刷新连接' }
+                  </button>
+                </div>
+
                 {/* server 列表 */}
                 <div className="agent-list scroll">
                   { draft.mcpServers.length === 0 && (
-                    <div className="candidate-empty">尚未配置 MCP server,在下方添加</div>
+                    <div className="candidate-empty">尚未配置 MCP server,点击右上「创建」添加</div>
                   ) }
                   { draft.mcpServers.map((s) => {
                     const st = mcpStatus?.find((x) => x.name === s.name)
@@ -625,111 +640,111 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   }) }
                 </div>
 
-                {/* 添加/编辑表单 */}
-                <div className="mcp-form">
-                  <div className="set-sub-title">基本信息</div>
-                  <div className="mcp-basic-row">
-                    <input
-                      className="qs-input"
-                      placeholder="server 名称(留空自动生成;仅限字母数字_-)"
-                      value={ mcpDraft.name }
-                      onChange={ (e) => setMcpDraft({ ...mcpDraft, name: e.target.value }) }
-                      spellCheck={ false }
-                    />
-                    <select
-                      className="qs-input mcp-type"
-                      value={ mcpDraft.type }
-                      onChange={ (e) => setMcpDraft({ ...mcpDraft, type: e.target.value as 'stdio' | 'http' | 'sse' }) }
-                      aria-label="传输类型"
-                    >
-                      <option value="stdio">stdio</option>
-                      <option value="http">http</option>
-                      <option value="sse">sse</option>
-                    </select>
+                {/* 添加/编辑 server 弹窗 */}
+                { mcpModalOpen && (
+                  <div className="overlay" onClick={ () => setMcpModalOpen(false) }>
+                    <div className="dialog" onClick={ (e) => e.stopPropagation() }>
+                      <div className="dialog-head">
+                        <span>{ editingServer ? '编辑 MCP server' : '创建 MCP server' }</span>
+                        <button className="icon-btn" aria-label="关闭" onClick={ () => setMcpModalOpen(false) }>
+                          <XSmallIcon />
+                        </button>
+                      </div>
+                      <div className="dialog-body">
+                        <div className="mcp-form">
+                          <div className="set-sub-title">基本信息</div>
+                          <div className="mcp-basic-row">
+                            <input
+                              className="qs-input"
+                              placeholder="server 名称(留空自动生成;仅限字母数字_-)"
+                              value={ mcpDraft.name }
+                              onChange={ (e) => setMcpDraft({ ...mcpDraft, name: e.target.value }) }
+                              spellCheck={ false }
+                            />
+                            <select
+                              className="qs-input mcp-type"
+                              value={ mcpDraft.type }
+                              onChange={ (e) => setMcpDraft({ ...mcpDraft, type: e.target.value as 'stdio' | 'http' | 'sse' }) }
+                              aria-label="传输类型"
+                            >
+                              <option value="stdio">stdio</option>
+                              <option value="http">http</option>
+                              <option value="sse">sse</option>
+                            </select>
+                          </div>
+                          { mcpDraft.type === 'stdio' ? (
+                            <>
+                              <div className="set-sub-title">传输参数 · stdio</div>
+                              <div className="set-row">
+                                <label>命令</label>
+                                <input
+                                  className="qs-input grow"
+                                  placeholder="如 npx"
+                                  value={ mcpDraft.command }
+                                  onChange={ (e) => setMcpDraft({ ...mcpDraft, command: e.target.value }) }
+                                  spellCheck={ false }
+                                />
+                              </div>
+                              <div className="set-row">
+                                <label>参数</label>
+                                <input
+                                  className="qs-input grow"
+                                  placeholder="逗号分隔,如 -y,@modelcontextprotocol/server-filesystem"
+                                  value={ mcpDraft.args }
+                                  onChange={ (e) => setMcpDraft({ ...mcpDraft, args: e.target.value }) }
+                                  spellCheck={ false }
+                                />
+                              </div>
+                              <div className="set-row">
+                                <label>环境变量</label>
+                                <textarea
+                                  className="qs-input grow"
+                                  rows={ 2 }
+                                  placeholder="每行 KEY=VALUE"
+                                  value={ mcpDraft.env }
+                                  onChange={ (e) => setMcpDraft({ ...mcpDraft, env: e.target.value }) }
+                                  spellCheck={ false }
+                                />
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="set-sub-title">传输参数 · http / sse</div>
+                              <div className="set-row">
+                                <label>URL</label>
+                                <input
+                                  className="qs-input grow"
+                                  placeholder="https://…"
+                                  value={ mcpDraft.url }
+                                  onChange={ (e) => setMcpDraft({ ...mcpDraft, url: e.target.value }) }
+                                  spellCheck={ false }
+                                />
+                              </div>
+                              <div className="set-row">
+                                <label>请求头</label>
+                                <textarea
+                                  className="qs-input grow"
+                                  rows={ 2 }
+                                  placeholder="每行 KEY=VALUE,如 Authorization=Bearer xxx"
+                                  value={ mcpDraft.headers }
+                                  onChange={ (e) => setMcpDraft({ ...mcpDraft, headers: e.target.value }) }
+                                  spellCheck={ false }
+                                />
+                              </div>
+                            </>
+                          ) }
+                          { mcpError && <div className="set-hint" style={ { color: 'var(--error)' } }>{ mcpError }</div> }
+                          <div className="model-add-row">
+                            <button className="btn-solid" onClick={ saveMCPServer }>
+                              { editingServer ? '保存修改' : '创建' }
+                            </button>
+                            <button className="btn-outline" onClick={ () => setMcpModalOpen(false) }>取消</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  { mcpDraft.type === 'stdio' ? (
-                    <>
-                      <div className="set-sub-title">传输参数 · stdio</div>
-                      <div className="set-row">
-                        <label>命令</label>
-                        <input
-                          className="qs-input grow"
-                          placeholder="如 npx"
-                          value={ mcpDraft.command }
-                          onChange={ (e) => setMcpDraft({ ...mcpDraft, command: e.target.value }) }
-                          spellCheck={ false }
-                        />
-                      </div>
-                      <div className="set-row">
-                        <label>参数</label>
-                        <input
-                          className="qs-input grow"
-                          placeholder="逗号分隔,如 -y,@modelcontextprotocol/server-filesystem"
-                          value={ mcpDraft.args }
-                          onChange={ (e) => setMcpDraft({ ...mcpDraft, args: e.target.value }) }
-                          spellCheck={ false }
-                        />
-                      </div>
-                      <div className="set-row">
-                        <label>环境变量</label>
-                        <textarea
-                          className="qs-input grow"
-                          rows={ 2 }
-                          placeholder="每行 KEY=VALUE"
-                          value={ mcpDraft.env }
-                          onChange={ (e) => setMcpDraft({ ...mcpDraft, env: e.target.value }) }
-                          spellCheck={ false }
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="set-sub-title">传输参数 · http / sse</div>
-                      <div className="set-row">
-                        <label>URL</label>
-                        <input
-                          className="qs-input grow"
-                          placeholder="https://…"
-                          value={ mcpDraft.url }
-                          onChange={ (e) => setMcpDraft({ ...mcpDraft, url: e.target.value }) }
-                          spellCheck={ false }
-                        />
-                      </div>
-                      <div className="set-row">
-                        <label>请求头</label>
-                        <textarea
-                          className="qs-input grow"
-                          rows={ 2 }
-                          placeholder="每行 KEY=VALUE,如 Authorization=Bearer xxx"
-                          value={ mcpDraft.headers }
-                          onChange={ (e) => setMcpDraft({ ...mcpDraft, headers: e.target.value }) }
-                          spellCheck={ false }
-                        />
-                      </div>
-                    </>
-                  ) }
-                  { mcpError && <div className="set-hint" style={ { color: 'var(--error)' } }>{ mcpError }</div> }
-                  <div className="model-add-row">
-                    <button className="btn-outline" onClick={ saveMCPServer }>
-                      { editingServer ? '保存修改' : '添加 server' }
-                    </button>
-                    { editingServer && (
-                      <button
-                        className="btn-outline"
-                        onClick={ () => {
-                          setEditingServer(null)
-                          setMcpDraft(emptyServerDraft())
-                          setMcpError(null)
-                        } }
-                      >
-                        取消编辑
-                      </button>
-                    ) }
-                    <button className="btn-outline" disabled={ mcpBusy } onClick={ refreshMCP }>
-                      { mcpBusy ? '连接中…' : '刷新连接' }
-                    </button>
-                  </div>
-                </div>
+                ) }
               </div>
             ) }
 
@@ -819,8 +834,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   </select>
                 </div>
 
-                {/* 内置工具开关 */}
-                <div className="set-group-title" style={ { marginTop: 10 } }>内置工具</div>
+                {/* 工具开关:内置 + MCP 共用同一个滚动容器(避免嵌套滚动不流畅) */}
                 <div className="tool-list">
                   { BUILTIN_TOOLS.map((t) => {
                     const enabled = !draft.disabledTools.includes(t.name)
@@ -837,13 +851,9 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                       </div>
                     )
                   }) }
-                </div>
-
-                {/* MCP 工具开关 */}
-                { mcpToolNames.length > 0 && (
-                  <>
-                    <div className="set-group-title" style={ { marginTop: 10 } }>MCP 工具</div>
-                    <div className="tool-list">
+                  { mcpToolNames.length > 0 && (
+                    <>
+                      <div className="tool-list-sep">MCP 工具({ mcpToolNames.length })</div>
                       { mcpToolNames.map((name) => {
                         const enabled = !draft.disabledTools.includes(name)
                         return (
@@ -858,9 +868,9 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                           </div>
                         )
                       }) }
-                    </div>
-                  </>
-                ) }
+                    </>
+                  ) }
+                </div>
                 { mcpToolNames.length === 0 && (
                   <div className="set-hint" style={ { marginTop: 6 } }>暂无已连接的 MCP 工具(在 MCP 页签配置并连接后出现)</div>
                 ) }

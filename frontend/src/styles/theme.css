@@ -2722,3 +2722,21 @@ select.qs-input {
 .spacer {
   flex: 1 1 auto;
 }
+
+/* 工具开关列表内的分隔标题(内置工具 / MCP 工具分组) */
+.tool-list-sep {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  padding: 8px 2px 2px;
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+}
+
+/* 设置行控件宽度够用即可,不拉满整行 */
+.set-row .grow {
+  max-width: 460px;
+}
+.set-row .field-wrap.grow {
+  max-width: 460px;
+}

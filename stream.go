@@ -63,6 +63,10 @@ type StreamEvent struct {
 const streamEventTopic = "chat:stream"
 
 func (a *App) emitStream(ev StreamEvent) {
+	if a.emitHook != nil {
+		a.emitHook(ev)
+		return
+	}
 	runtime.EventsEmit(a.ctx, streamEventTopic, ev)
 }
 

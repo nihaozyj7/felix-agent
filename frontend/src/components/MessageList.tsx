@@ -426,7 +426,7 @@ const MessageItem = memo(function MessageItem({
 }: MessageItemProps) {
   /* blocks 依赖 text 缓存,避免流式更新时反复解析全文 */
   const blocks = useMemo<Block[]>(
-    () => (msg.blocks && msg.blocks.length ? msg.blocks : markdownToBlocks(msg.text || '')),
+    () => (msg.text ? markdownToBlocks(msg.text) : msg.blocks || []),
     [msg.text, msg.blocks]
   );
 
