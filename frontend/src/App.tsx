@@ -201,6 +201,38 @@ export default function App() {
     }
   }, []);
 
+  /* 启动时清理上次会话残留的 running 工具步骤:应用在工具执行中被关闭/崩溃时,
+   * 收不到流结束事件,localStorage 里会留下永远转圈的步骤;此处一次性标记为中断。 */
+  useEffect(() => {
+    setChat((s) => {
+      let dirty = false;
+      const conversations = s.conversations.map((c) => {
+        const messages = c.messages.map((m) => {
+          const steps = m.steps || [];
+          if (!steps.some((st) => st.status === 'running')) return m;
+          dirty = true;
+          return {
+            ...m,
+            steps: steps.map((st) =>
+              st.status === 'running'
+                ? {
+                    ...st,
+                    status: 'error' as const,
+                    error: '应用在上次执行中被关闭,工具已中断',
+                    durMs: typeof st.ts === 'number' ? Math.max(0, Date.now() - st.ts) : st.durMs,
+                  }
+                : st
+            ),
+          };
+        });
+        return { ...c, messages };
+      });
+      return dirty ? { ...s, conversations } : s;
+    });
+    /* 仅启动时执行一次 */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /* 应用主题 / 字号 / 字体(CSS 变量):--font-size 作用于界面, --bubble-font-size 仅作用于气泡与历史列表 */
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
