@@ -211,6 +211,40 @@ func (a *App) SaveAttachment(convId, srcPath string) string {
 	return dst
 }
 
+// ReadAttachmentResult 附件读取结果(HTML 预览等用)
+type ReadAttachmentResult struct {
+	Content string `json:"content"`
+	Error   string `json:"error"`
+}
+
+// ReadAttachment 读取对话工作区内附件的内容(用于 HTML 附件预览)。
+// 与 SaveAttachment 同样受工作区所有权约束;超过 2MB 拒绝。
+func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
+	ws, err := workspaceFor(convId)
+	if err != nil || ws == "" {
+		return ReadAttachmentResult{Error: "工作区不可用"}
+	}
+	src, err := filepath.Abs(srcPath)
+	if err != nil {
+		return ReadAttachmentResult{Error: err.Error()}
+	}
+	if !pathInWorkspace(ws, src) {
+		return ReadAttachmentResult{Error: "拒绝访问工作区外文件"}
+	}
+	info, err := os.Stat(src)
+	if err != nil || info.IsDir() {
+		return ReadAttachmentResult{Error: "文件不可读"}
+	}
+	if info.Size() > 2<<20 {
+		return ReadAttachmentResult{Error: "文件过大(超过 2MB),无法预览"}
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return ReadAttachmentResult{Error: err.Error()}
+	}
+	return ReadAttachmentResult{Content: string(data)}
+}
+
 // WorkspaceOpenResult 打开文件夹分叉对话的返回
 type WorkspaceOpenResult struct {
 	ConvId string `json:"convId"`

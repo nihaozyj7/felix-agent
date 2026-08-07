@@ -28,9 +28,9 @@ type ToolHandler func(ctx context.Context, args json.RawMessage) (string, error)
 type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
-	ReadOnly    bool            `json:"readOnly"`    // 只读工具默认放行(参考 reasonix 权限模型)
-	AlwaysAsk   bool            `json:"alwaysAsk"`   // 危险工具(如 run_command):除 yolo 外必须用户确认
-	Schema      json.RawMessage `json:"schema"`      // OpenAI function parameters JSON Schema
+	ReadOnly    bool            `json:"readOnly"`  // 只读工具默认放行(参考 reasonix 权限模型)
+	AlwaysAsk   bool            `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
+	Schema      json.RawMessage `json:"schema"`    // OpenAI function parameters JSON Schema
 	Handler     ToolHandler     `json:"-"`
 }
 
@@ -245,18 +245,22 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "show_files",
-		Description: "展示文件:把工作区中的一个或多个文件以附件形式展示给用户(渲染在回复气泡末尾),用户可另存到其他位置。路径可相对工作区或绝对路径。",
+		Description: "展示文件:把工作区中的一个或多个文件以附件形式展示给用户(渲染在回复气泡末尾的大卡片中),用户可另存到其他位置。可传可选介绍(intro)与分组名(group,多个文件时建议按文件夹分组)。路径可相对工作区或绝对路径。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"paths": { "type": "array", "items": { "type": "string" }, "description": "要展示的文件路径列表(相对工作区或绝对路径)" }
+				"paths": { "type": "array", "items": { "type": "string" }, "description": "要展示的文件路径列表(相对工作区或绝对路径)" },
+				"group": { "type": "string", "description": "可选:分组名称(如文件夹名),同一批文件归为一组展示" },
+				"intro": { "type": "string", "description": "可选:这批文件的介绍说明" }
 			},
 			"required": ["paths"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
 				Paths []string `json:"paths"`
+				Group string   `json:"group"`
+				Intro string   `json:"intro"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -278,9 +282,11 @@ func init() {
 					return "", fmt.Errorf("%s 是目录,show_files 只支持文件", path)
 				}
 				files = append(files, attachmentFile{
-					Path: full,
-					Name: filepath.Base(full),
-					Size: info.Size(),
+					Path:  full,
+					Name:  filepath.Base(full),
+					Size:  info.Size(),
+					Group: strings.TrimSpace(p.Group),
+					Intro: strings.TrimSpace(p.Intro),
 				})
 			}
 			data, err := json.Marshal(files)

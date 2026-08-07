@@ -61,6 +61,17 @@ export interface Attachment {
   path: string;
   name: string;
   size: number;
+  /** 分组名(可选,同一批文件共享) */
+  group?: string;
+  /** 介绍(可选,同一批文件共享) */
+  intro?: string;
+}
+
+/** 附件批次(一次 show_files 调用的一组文件,共享 group/intro) */
+export interface AttachmentBatch {
+  group: string;
+  intro: string;
+  files: Attachment[];
 }
 
 /** MCP server 接入配置(设置界面管理) */

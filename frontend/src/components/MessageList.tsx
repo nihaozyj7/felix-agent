@@ -1,9 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentStep, Attachment, Block, ChatMessage, ReplyStats } from '../types';
+import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
+import { toolLabel } from '../utils/toolNames';
 import { CodeBlock } from './CodeBlock';
+import { HtmlPreview } from './HtmlPreview';
 import {
   ArrowDownIcon,
   CheckIcon,
@@ -222,10 +224,22 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
       >
         <span className="tool-steps-bar-icon">⚙</span>
         <span className="tool-steps-bar-text">
-          工具调用 · {steps.map((s) => s.tool).join(' → ')}
+          工具调用 ·{' '}
+          {steps.map((s, i) => (
+            <span key={s.id}>
+              {i > 0 && <span className="tool-sep"> → </span>}
+              <span
+                className={`tool-label ${
+                  s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
+                }`}
+              >
+                {toolLabel(s.tool)}
+              </span>
+            </span>
+          ))}
         </span>
         <span className="tool-steps-bar-state">
-          {running ? '进行中…' : `${doneCount}/${steps.length} 完成`}
+          {running ? '执行中…' : `${doneCount}/${steps.length} 完成`}
           {failed ? ' · 有失败' : ''}
           {denied ? ' · 有拒绝' : ''}
         </span>
@@ -245,7 +259,7 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
                 <div key={s.id} className={`tool-step ${s.status}`}>
                   <div className="tool-step-head">
                     <span className={`tool-step-dot ${s.status}`}></span>
-                    <code className="tool-step-name">{s.tool}</code>
+                    <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{toolLabel(s.tool)}</code>
                     <span className="tool-step-state">
                       {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
                     </span>
@@ -271,21 +285,63 @@ function ToolSteps({ steps }: { steps: AgentStep[] }) {
   );
 }
 
-/* ============ 展示附件(气泡末尾,可另存) ============ */
-function Attachments({ atts, onSave }: { atts: Attachment[]; onSave: (path: string) => void }) {
-  if (atts.length === 0) return null;
+/* ============ 展示附件(气泡末尾:每个文件一张大卡片,同批次共享分组/介绍,可另存 / HTML 可预览) ============ */
+function Attachments({
+  batches,
+  onSave,
+  onRead,
+}: {
+  batches: AttachmentBatch[];
+  onSave: (path: string) => void;
+  onRead: (path: string) => Promise<string | null>;
+}) {
+  const [preview, setPreview] = useState<{ name: string; html: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (batches.length === 0) return null;
+  const isHtml = (name: string) => /\.html?$/i.test(name);
+
+  const openPreview = async (a: Attachment) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const html = await onRead(a.path);
+      if (html !== null) setPreview({ name: a.name, html });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="msg-attachments">
-      {atts.map((a) => (
-        <div key={a.path} className="attach-item" title={a.path}>
-          <span className="attach-name">📎 {a.name}</span>
-          <span className="attach-size">{fmtSize(a.size)}</span>
-          <button className="btn-outline small" onClick={() => onSave(a.path)}>
-            另存为
-          </button>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="msg-attachments">
+        {batches.map((b, bi) => (
+          <div key={bi} className="attach-batch">
+            {b.group && <div className="attach-batch-title">{b.group}</div>}
+            {b.intro && <div className="attach-batch-intro">{b.intro}</div>}
+            {b.files.map((a) => (
+              <div key={a.path} className="attach-card" title={a.path}>
+                <div className="attach-card-head">
+                  <span className="attach-card-name">📄 {a.name}</span>
+                  <div className="spacer"></div>
+                  <span className="attach-card-size">{fmtSize(a.size)}</span>
+                  {isHtml(a.name) && (
+                    <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
+                      运行并预览
+                    </button>
+                  )}
+                  <button className="btn-outline small" onClick={() => onSave(a.path)}>
+                    另存为
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      {preview && (
+        <HtmlPreview title={`HTML 预览 · ${preview.name}`} html={preview.html} onClose={() => setPreview(null)} />
+      )}
+    </>
   );
 }
 
@@ -321,6 +377,7 @@ interface MessageItemProps {
   convId: string;
   msg: ChatMessage;
   onSaveAttachment: (path: string) => void;
+  onReadAttachment: (path: string) => Promise<string | null>;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -332,6 +389,7 @@ const MessageItem = memo(function MessageItem({
   convId,
   msg,
   onSaveAttachment,
+  onReadAttachment,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -344,9 +402,16 @@ const MessageItem = memo(function MessageItem({
     [msg.text, msg.blocks]
   );
 
-  /* 展示附件:从工具步骤中收集(show_files 结果) */
-  const attachments = useMemo<Attachment[]>(
-    () => (msg.steps || []).flatMap((s) => s.attachments || []),
+  /* 展示附件批次:按工具步骤分组(一次 show_files 调用 = 一批,共享 group/intro) */
+  const batches = useMemo<AttachmentBatch[]>(
+    () =>
+      (msg.steps || [])
+        .filter((s) => s.attachments && s.attachments.length > 0)
+        .map((s) => ({
+          group: (s.attachments || [])[0]?.group || '',
+          intro: (s.attachments || [])[0]?.intro || '',
+          files: s.attachments || [],
+        })),
     [msg.steps]
   );
 
@@ -436,7 +501,7 @@ const MessageItem = memo(function MessageItem({
                   cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
                 />
               ))}
-              <Attachments atts={attachments} onSave={onSaveAttachment} />
+              <Attachments batches={batches} onSave={onSaveAttachment} onRead={onReadAttachment} />
             </>
           )}
         </div>
@@ -488,6 +553,7 @@ interface MessageListProps {
   messages: ChatMessage[];
   onChip: (q: string) => void;
   onSaveAttachment: (path: string) => void;
+  onReadAttachment: (path: string) => Promise<string | null>;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -500,6 +566,7 @@ export function MessageList({
   messages,
   onChip,
   onSaveAttachment,
+  onReadAttachment,
   onRegenerate,
   onFork,
   onEditMsg,
@@ -601,6 +668,7 @@ export function MessageList({
               convId={convId}
               msg={m}
               onSaveAttachment={onSaveAttachment}
+              onReadAttachment={onReadAttachment}
               onRegenerate={onRegenerate}
               onFork={onFork}
               onEditMsg={onEditMsg}

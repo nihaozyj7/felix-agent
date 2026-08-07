@@ -2381,7 +2381,15 @@ select.qs-input {
   flex-direction: column;
   gap: 6px;
   max-height: 56vh;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 子步骤禁止收缩:内容多时列表滚动,而不是把步骤挤扁 */
+}
+.toolsteps-list .tool-step {
+  flex: 0 0 auto;
+}
+.toolsteps-list .tool-step:last-child {
+  margin-bottom: 2px;
 }
 .tool-step {
   border: 1px solid var(--border);
@@ -2404,8 +2412,9 @@ select.qs-input {
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 170px;
-  overflow: auto;
+  /* 默认展开,最高 5 行,超出部分折叠(滚动查看) */
+  max-height: calc(5 * 1.45em + 12px);
+  overflow-y: auto;
   color: var(--text-secondary);
 }
 .tool-step-result { color: var(--text); }
@@ -2424,35 +2433,58 @@ select.qs-input {
   border-radius: 4px;
 }
 
-/* ============ 展示附件(气泡末尾) ============ */
+/* ============ 展示附件(气泡末尾:批次 + 大卡片) ============ */
 .msg-attachments {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 10px;
 }
-.attach-item {
+.attach-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.attach-batch-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 0 2px;
+}
+.attach-batch-intro {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding: 0 2px 2px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.attach-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  overflow: hidden;
+}
+.attach-card-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-soft, rgba(128, 128, 128, 0.06));
-  font-size: 12px;
+  padding: 9px 12px;
 }
-.attach-name {
+.attach-card-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text);
 }
-.attach-size {
+.attach-card-size {
   flex: 0 0 auto;
   font-size: 11px;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 /* ============ 工具开关列表(设置) ============ */
@@ -2466,4 +2498,110 @@ select.qs-input {
 .mcp-tool-name {
   font-family: var(--font-mono, Consolas, monospace);
   font-size: 11.5px;
+}
+
+/* ============ 工具调用:执行中彩虹边框 / 失败红色 ============ */
+@property --tool-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+.tool-running {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1.5px solid transparent;
+  border-radius: 7px;
+  background:
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    conic-gradient(
+        from var(--tool-angle),
+        #ff004c, #ff8a00, #ffe600, #00e676, #00b0ff, #7c4dff, #ff004c
+      )
+      border-box;
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  animation: tool-rainbow 1.5s linear infinite;
+  font-weight: 600;
+}
+@keyframes tool-rainbow {
+  to { --tool-angle: 360deg; }
+}
+.tool-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+.tool-failed {
+  color: var(--error);
+  font-weight: 600;
+}
+.tool-denied {
+  color: #e5a50a;
+  font-weight: 600;
+}
+.tool-sep {
+  color: var(--text-secondary);
+  opacity: 0.6;
+}
+
+/* ============ 工具授权悬浮条(输入框上方,阻塞调用链) ============ */
+.toolask-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 14px 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  animation: toolask-slide 0.22s ease;
+}
+@keyframes toolask-slide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.toolask-bar-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.toolask-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.toolask-bar-title svg { color: var(--accent); }
+.toolask-bar-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.toolask-bar-args {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.07));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 96px;
+  overflow: auto;
+  color: var(--text);
+}
+.toolask-bar-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
 }

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +172,26 @@ func TestRunCommandRequiredArgs(t *testing.T) {
 	}
 }
 
+// 验证 yolo 模式下 run_command(AlwaysAsk)仍要求用户确认,不可自动放行
+func TestAlwaysAskYoloStillApproval(t *testing.T) {
+	tool := findBuiltinTool("run_command")
+	if tool == nil || !tool.AlwaysAsk {
+		t.Fatal("run_command should be AlwaysAsk")
+	}
+	a := &App{toolAskMap: map[string]*toolAskEntry{}}
+	// yolo 模式下:未确认 → 拒绝并要求确认(why=always)
+	allowed, why := a.permissionDecide(tool, "yolo", "call-x")
+	if allowed || why != "always" {
+		t.Fatalf("yolo should still require approval, got allowed=%v why=%q", allowed, why)
+	}
+	// 确认过(工具确认表已有该 callId)→ 放行
+	a.toolAskMap["call-y"] = &toolAskEntry{ch: make(chan bool, 1)}
+	allowed, _ = a.permissionDecide(tool, "yolo", "call-y")
+	if !allowed {
+		t.Fatal("approved call should be allowed")
+	}
+}
+
 // 验证 show_files 附件解析与无工作区时报错
 func TestShowFilesParse(t *testing.T) {
 	tool := findBuiltinTool("show_files")
@@ -185,5 +208,64 @@ func TestShowFilesParse(t *testing.T) {
 	atts, err := parseShowFilesResult(`[{"path":"C:\\ws\\a.txt","name":"a.txt","size":10}]`, "")
 	if err != nil || len(atts) != 1 || atts[0].Name != "a.txt" {
 		t.Fatalf("parse atts failed: %v %v", atts, err)
+	}
+}
+
+// 验证流式解析:文本/思考增量实时回调,tool_calls 增量跨 chunk 正确拼接
+func TestStreamLLMWithTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		lines := []string{
+			`{"choices":[{"delta":{"content":"你好"}}]}`,
+			`{"choices":[{"delta":{"content":"世界"}}]}`,
+			`{"choices":[{"delta":{"reasoning_content":"想一下"}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"grep","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"a.txt\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"pattern\":\"foo\"}"}}]}}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
+		}
+		for _, l := range lines {
+			fmt.Fprint(w, "data: "+l+"\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	var gotContent, gotThink strings.Builder
+	var toolStarts []string
+	resp, err := streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false,
+		func(d string) { gotContent.WriteString(d) },
+		func(d string) { gotThink.WriteString(d) },
+		func(index int, name string) { toolStarts = append(toolStarts, name) },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotContent.String() != "你好世界" {
+		t.Fatalf("content = %q", gotContent.String())
+	}
+	if gotThink.String() != "想一下" {
+		t.Fatalf("think = %q", gotThink.String())
+	}
+	if len(resp.ToolCalls) != 2 {
+		t.Fatalf("want 2 tool calls, got %d", len(resp.ToolCalls))
+	}
+	if resp.ToolCalls[0].ID != "call_1" || resp.ToolCalls[0].Function.Name != "read_file" {
+		t.Fatalf("tc0 = %+v", resp.ToolCalls[0])
+	}
+	if resp.ToolCalls[0].Function.Arguments != `{"path":"a.txt"}` {
+		t.Fatalf("tc0 args = %q", resp.ToolCalls[0].Function.Arguments)
+	}
+	if resp.ToolCalls[1].Function.Name != "grep" || resp.ToolCalls[1].Function.Arguments != `{"pattern":"foo"}` {
+		t.Fatalf("tc1 = %+v args=%q", resp.ToolCalls[1], resp.ToolCalls[1].Function.Arguments)
+	}
+	if resp.Usage.PromptTokens != 10 || resp.Usage.CompletionTokens != 5 {
+		t.Fatalf("usage = %+v", resp.Usage)
+	}
+	// 工具名应在流中(拼完 arguments 前)即上报
+	if len(toolStarts) != 2 || toolStarts[0] != "read_file" || toolStarts[1] != "grep" {
+		t.Fatalf("toolStarts = %v", toolStarts)
 	}
 }

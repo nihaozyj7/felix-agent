@@ -3,6 +3,8 @@ import type { ChatMessage } from '../types';
 import { ChatBubbleIcon, FolderIcon, HistoryIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
+import { ToolAskBar } from './ToolAskBar';
+import type { ToolAsk } from './ToolAskBar';
 
 interface ChatPaneProps {
   convId: string;
@@ -30,6 +32,11 @@ interface ChatPaneProps {
   onHistory: () => void;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
+  /** 读取附件内容(HTML 预览) */
+  onReadAttachment: (path: string) => Promise<string | null>;
+  /** 工具授权请求(输入框上方悬浮条) */
+  toolAsk: ToolAsk | null;
+  onAnswerToolAsk: (callId: string, allow: boolean) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -60,6 +67,9 @@ export function ChatPane(props: ChatPaneProps) {
     onOpenFolder,
     onHistory,
     onSaveAttachment,
+    onReadAttachment,
+    toolAsk,
+    onAnswerToolAsk,
     onRegenerate,
     onFork,
     onEditMsg,
@@ -107,6 +117,7 @@ export function ChatPane(props: ChatPaneProps) {
         messages={messages}
         onChip={onSend}
         onSaveAttachment={onSaveAttachment}
+        onReadAttachment={onReadAttachment}
         onRegenerate={onRegenerate}
         onFork={onFork}
         onEditMsg={onEditMsg}
@@ -135,6 +146,7 @@ export function ChatPane(props: ChatPaneProps) {
           </div>
         </>
       )}
+      <ToolAskBar ask={toolAsk} onAnswer={onAnswerToolAsk} />
       <Composer
         model={model}
         modelOptions={modelOptions}

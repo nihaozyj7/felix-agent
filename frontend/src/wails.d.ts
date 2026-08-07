@@ -47,7 +47,7 @@ export interface WailsStreamEvent {
   result?: string;
   round?: number;
   /* 展示类工具附件 */
-  attachments?: { path: string; name: string; size: number }[];
+  attachments?: { path: string; name: string; size: number; group?: string; intro?: string }[];
 }
 
 export interface WailsMetaResult {
@@ -139,6 +139,8 @@ declare global {
           SelectDirectory: () => Promise<string>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
           SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
+          /** 读取附件内容(HTML 预览),返回 { content, error } */
+          ReadAttachment: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /* agent / 权限 */
           AnswerToolAsk: (callId: string, allow: boolean) => Promise<void>;
           /* MCP */

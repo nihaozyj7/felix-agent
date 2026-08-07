@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { copyText } from '../utils/clipboard';
 import { CloseIcon, RunIcon } from './icons';
+import { HtmlPreview } from './HtmlPreview';
 
 interface CodeBlockProps {
   code: string;
@@ -121,23 +122,7 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
       )}
 
       {previewOpen && (
-        <div className="overlay html-preview-overlay" onClick={() => setPreviewOpen(false)}>
-          <div className="html-preview" onClick={(e) => e.stopPropagation()}>
-            <div className="html-preview-head">
-              <span>HTML 预览</span>
-              <div className="spacer"></div>
-              <button className="icon-btn" aria-label="关闭预览" onClick={() => setPreviewOpen(false)}>
-                <CloseIcon />
-              </button>
-            </div>
-            <iframe
-              className="html-preview-frame"
-              sandbox="allow-scripts allow-modals"
-              srcDoc={code}
-              title="HTML 预览"
-            />
-          </div>
-        </div>
+        <HtmlPreview title="HTML 预览" html={code} onClose={() => setPreviewOpen(false)} />
       )}
     </>
   );

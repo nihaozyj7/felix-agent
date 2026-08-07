@@ -11,7 +11,8 @@ import { StatusBar } from './components/StatusBar';
 import { Toast } from './components/Toast';
 import { SettingsModal } from './components/SettingsModal';
 import { ContextManagerModal } from './components/ContextManagerModal';
-import { ToolAskModal } from './components/ToolAskModal';
+import { ToolAskBar } from './components/ToolAskBar';
+import type { ToolAsk } from './components/ToolAskBar';
 import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent } from './wails.d';
 
@@ -106,7 +107,7 @@ export default function App() {
   const [contextOpen, setContextOpen] = useState(false);
 
   /* agent:工具权限确认 / 版本历史 */
-  const [toolAsk, setToolAsk] = useState<{ callId: string; tool: string; args: string } | null>(null);
+  const [toolAsk, setToolAsk] = useState<ToolAsk | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   /* 最新状态镜像:供异步事件回调(流式 done/commit)读取最新 conversations */
@@ -339,8 +340,16 @@ export default function App() {
               ...c,
               messages: c.messages.map((m) => {
                 if (m.id !== msgId) return m;
-                // 同 callId 已存在则幂等跳过(ask/确认流程可能重复收到 tool_call)
-                if ((m.steps || []).some((st) => st.id === step.id)) return m;
+                // 同 callId 已存在:合并更新(流中先上报工具名,流结束后补全参数);
+                // 保留原状态与时间,避免 running 被覆盖
+                if ((m.steps || []).some((st) => st.id === step.id)) {
+                  return {
+                    ...m,
+                    steps: (m.steps || []).map((st) =>
+                      st.id === step.id ? { ...st, ...step, status: st.status, time: st.time } : st
+                    ),
+                  };
+                }
                 return { ...m, steps: [...(m.steps || []), step] };
               }),
             }
@@ -841,6 +850,22 @@ export default function App() {
     }
   };
 
+  /** 读取附件内容(HTML 预览;失败返回 null) */
+  const readAttachment = async (path: string): Promise<string | null> => {
+    const go = window.go;
+    if (!go?.main?.App?.ReadAttachment || !active) return null;
+    try {
+      const res = await go.main.App.ReadAttachment(active.id, path);
+      if (res.error) {
+        toastMsg(res.error);
+        return null;
+      }
+      return res.content;
+    } catch {
+      return null;
+    }
+  };
+
   return (
     <>
       <TopBar
@@ -888,6 +913,9 @@ export default function App() {
           onOpenFolder={() => void openFolder()}
           onHistory={() => setHistoryOpen(true)}
           onSaveAttachment={(path) => void saveAttachment(path)}
+          onReadAttachment={readAttachment}
+          toolAsk={toolAsk}
+          onAnswerToolAsk={(callId, allow) => answerToolAsk(callId, allow)}
           onRegenerate={regenerate}
           onFork={forkFrom}
           onEditMsg={editMsgText}
@@ -919,10 +947,6 @@ export default function App() {
         onClose={() => setContextOpen(false)}
         onToggleMsg={(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)}
         onSetAll={(inContext) => active && setAllContext(active.id, inContext)}
-      />
-      <ToolAskModal
-        ask={toolAsk}
-        onAnswer={(callId, allow) => answerToolAsk(callId, allow)}
       />
       <WorkspaceHistoryModal
         open={historyOpen && !!active}

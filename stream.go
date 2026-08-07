@@ -37,24 +37,26 @@ type Usage struct {
 // 前端渲染在回复气泡末尾,用户可另存到其他位置
 
 type StreamAttachment struct {
-	Path string `json:"path"` // 文件绝对路径
-	Name string `json:"name"` // 文件名
-	Size int64  `json:"size"` // 字节数
+	Path  string `json:"path"`            // 文件绝对路径
+	Name  string `json:"name"`            // 文件名
+	Size  int64  `json:"size"`            // 字节数
+	Group string `json:"group,omitempty"` // 分组名(可选,同一批文件共享)
+	Intro string `json:"intro,omitempty"` // 介绍(可选,同一批文件共享)
 }
 
 type StreamEvent struct {
-	Kind        string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "done" | "error"
-	ConvId      string `json:"convId"`
-	RequestId   string `json:"requestId"`
-	Model       string `json:"model"`
-	Delta       string `json:"delta,omitempty"`       // 正文增量
-	ThinkDelta  string `json:"thinkDelta,omitempty"`  // 思考内容增量
-	Content     string `json:"content,omitempty"`     // done:完整正文
+	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "done" | "error"
+	ConvId       string `json:"convId"`
+	RequestId    string `json:"requestId"`
+	Model        string `json:"model"`
+	Delta        string `json:"delta,omitempty"`        // 正文增量
+	ThinkDelta   string `json:"thinkDelta,omitempty"`   // 思考内容增量
+	Content      string `json:"content,omitempty"`      // done:完整正文
 	ThinkContent string `json:"thinkContent,omitempty"` // done:完整思考内容
-	Error       string `json:"error,omitempty"`
-	Usage       *Usage `json:"usage,omitempty"`
-	FirstMs     int64  `json:"firstMs,omitempty"`
-	TotalMs     int64  `json:"totalMs,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Usage        *Usage `json:"usage,omitempty"`
+	FirstMs      int64  `json:"firstMs,omitempty"`
+	TotalMs      int64  `json:"totalMs,omitempty"`
 	/* ---- agent 工具调用事件字段 ---- */
 	CallId      string             `json:"callId,omitempty"`      // 工具调用 id
 	Tool        string             `json:"tool,omitempty"`        // 工具名

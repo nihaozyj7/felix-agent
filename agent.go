@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -41,10 +43,7 @@ func (a *App) permissionDecide(tool *Tool, mode string, callId string) (bool, st
 		return true, ""
 	}
 	if tool.AlwaysAsk {
-		// 危险工具:yolo 放行;其余模式先确认是否已通过(同一次对话内按 callId 去重)
-		if mode == "yolo" {
-			return true, ""
-		}
+		// 危险工具(如 run_command):无论 auto/ask/yolo 都必须用户确认
 		if a.toolAskConfirmed(callId) {
 			return true, ""
 		}
@@ -148,106 +147,19 @@ func buildAgentSystem(cfg Settings, ws string) string {
 /* ---------------- 非流式带工具调用 ---------------- */
 
 type llmToolCall struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Function  struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
 }
 
 type llmResp struct {
-	Content    string        `json:"content"`
-	Reasoning  string        `json:"reasoning"`
-	ToolCalls  []llmToolCall `json:"toolCalls"`
-	Usage      Usage         `json:"usage"`
-}
-
-// callLLMWithTools 非流式调用,支持 system 与 tools(tool calling)
-func callLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking bool) (*llmResp, error) {
-
-	body := map[string]any{
-		"model":    model,
-		"messages": messages,
-		"stream":   false,
-	}
-	if strings.TrimSpace(system) != "" {
-		body["messages"] = append([]map[string]any{{"role": "system", "content": system}}, messages...)
-	}
-	if len(tools) > 0 {
-		body["tools"] = tools
-		body["tool_choice"] = "auto"
-	}
-	if tp := thinkingParamFor(model, thinking); tp != nil {
-		for k, v := range tp {
-			body[k] = v
-		}
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	client := &http.Client{Timeout: agentToolTime}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
-	}
-
-	var parsed struct {
-		Choices []struct {
-			Message struct {
-				Content      string        `json:"content"`
-				ReasoningContent string    `json:"reasoning_content"`
-				ToolCalls    []llmToolCall `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage *struct {
-			PromptTokens          int `json:"prompt_tokens"`
-			CompletionTokens      int `json:"completion_tokens"`
-			PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
-			PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
-			CacheHitTokens        int `json:"cache_hit_tokens"`
-			CacheMissTokens       int `json:"cache_miss_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return nil, err
-	}
-	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("模型返回空 choices")
-	}
-	msg := parsed.Choices[0].Message
-	out := &llmResp{Content: msg.Content, Reasoning: msg.ReasoningContent, ToolCalls: msg.ToolCalls}
-	if parsed.Usage != nil {
-		hit, miss := parsed.Usage.PromptCacheHitTokens, parsed.Usage.PromptCacheMissTokens
-		if hit == 0 && miss == 0 {
-			hit, miss = parsed.Usage.CacheHitTokens, parsed.Usage.CacheMissTokens
-		}
-		out.Usage = Usage{
-			PromptTokens:     parsed.Usage.PromptTokens,
-			CompletionTokens: parsed.Usage.CompletionTokens,
-			CacheHitTokens:   hit,
-			CacheMissTokens:  miss,
-		}
-	}
-	return out, nil
+	Content   string        `json:"content"`
+	Reasoning string        `json:"reasoning"`
+	ToolCalls []llmToolCall `json:"toolCalls"`
+	Usage     Usage         `json:"usage"`
 }
 
 /* ---------------- 工具执行与分发 ---------------- */
@@ -327,11 +239,38 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	var totalUsage Usage
 	start := time.Now()
 
+	// 累积所有轮次的正文输出(轮次之间用 --- 分割线分隔,最终 done 发送全文,
+	// 避免工具调用后前面轮次的输出被覆盖丢失)
+	var allContent strings.Builder
+	prevHadTools := false
+
 	for round := 0; round < agentMaxRounds; round++ {
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
-		resp, err := callLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking)
+		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线
+		// (仅当本轮真的有文本时才插,避免连续工具调用轮产生多余分隔线)
+		pendingSep := prevHadTools && allContent.Len() > 0
+		resp, err := streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking,
+			func(delta string) {
+				if pendingSep {
+					sep := "\n\n---\n\n"
+					allContent.WriteString(sep)
+					a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, Delta: sep})
+					pendingSep = false
+				}
+				allContent.WriteString(delta)
+				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, Delta: delta})
+			},
+			func(delta string) {
+				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, ThinkDelta: delta})
+			},
+			// 工具名在流中一出现即显示到工具条(转圈表示执行中)
+			func(index int, name string) {
+				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, Round: round})
+			},
+		)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -344,9 +283,10 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		totalUsage.CacheHitTokens += resp.Usage.CacheHitTokens
 		totalUsage.CacheMissTokens += resp.Usage.CacheMissTokens
 
-		// 无工具调用 → 完成
+		// 无工具调用 → 完成(正文/思考增量已通过 chunk 实时推送,这里补发 done,
+		// Content 为所有轮次累积输出,含 --- 分割线)
 		if len(resp.ToolCalls) == 0 {
-			content := resp.Content
+			content := allContent.String()
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
 			}
@@ -357,6 +297,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			})
 			return
 		}
+		prevHadTools = true
 
 		// 组装 assistant 消息(带 tool_calls)
 		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
@@ -378,15 +319,13 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		assistantMsg["tool_calls"] = tcs
 		messages = append(messages, assistantMsg)
 
-		// 逐个执行工具
-		for _, tc := range resp.ToolCalls {
+		// 逐个执行工具(事件 CallId 用 stream-<round>-<idx> 与流中上报的工具名对应;
+		// 发给模型的 tool_call_id 用真实 tc.ID)
+		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
 			}
-			callId := tc.ID
-			if callId == "" {
-				callId = fmt.Sprintf("call-%d-%d", round, time.Now().UnixNano())
-			}
+			callId := fmt.Sprintf("stream-%d-%d", round, idx)
 			toolName := tc.Function.Name
 			argsRaw := json.RawMessage(tc.Function.Arguments)
 			if len(argsRaw) == 0 || string(argsRaw) == "null" {
@@ -405,7 +344,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "未知工具"})
 				messages = append(messages, map[string]any{
-					"role": "tool", "tool_call_id": callId, "content": "错误:未知工具 " + toolName,
+					"role": "tool", "tool_call_id": tc.ID, "content": "错误:未知工具 " + toolName,
 				})
 				continue
 			}
@@ -416,7 +355,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "工具已被禁用"})
 				messages = append(messages, map[string]any{
-					"role": "tool", "tool_call_id": callId, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
+					"role": "tool", "tool_call_id": tc.ID, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
 				})
 				continue
 			}
@@ -432,7 +371,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "用户拒绝"})
 				messages = append(messages, map[string]any{
-					"role": "tool", "tool_call_id": callId, "content": "错误:用户拒绝了该工具调用",
+					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
 				})
 				continue
 			}
@@ -463,7 +402,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				feedContent = ev.Result
 			}
 			messages = append(messages, map[string]any{
-				"role": "tool", "tool_call_id": callId, "content": feedContent,
+				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})
 		}
 	}
@@ -471,4 +410,174 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// 超过轮数
 	a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
 		Error: fmt.Sprintf("工具调用超过 %d 轮上限,已停止", agentMaxRounds)})
+}
+
+// streamLLMWithTools 流式调用(stream:true),通过回调实时推送 content / 思考增量,
+// 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments);
+// 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
+// 流结束后返回完整 content、reasoning、tool_calls 与 usage。
+func streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
+	messages []map[string]any, tools []map[string]any, thinking bool,
+	onContent, onThink func(delta string), onToolStart func(index int, name string)) (*llmResp, error) {
+
+	body := map[string]any{
+		"model":    model,
+		"messages": messages,
+		"stream":   true,
+	}
+	if strings.TrimSpace(system) != "" {
+		body["messages"] = append([]map[string]any{{"role": "system", "content": system}}, messages...)
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+		body["tool_choice"] = "auto"
+	}
+	if tp := thinkingParamFor(model, thinking); tp != nil {
+		for k, v := range tp {
+			body[k] = v
+		}
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: agentToolTime}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
+	}
+
+	// tool_calls 增量累积:index -> 累积器
+	type tcAcc struct {
+		ID, Name, Args string
+	}
+	tcMap := map[int]*tcAcc{}
+
+	var fullContent, fullReasoning strings.Builder
+	var usage Usage
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage *struct {
+				PromptTokens          int `json:"prompt_tokens"`
+				CompletionTokens      int `json:"completion_tokens"`
+				PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
+				PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
+				CacheHitTokens        int `json:"cache_hit_tokens"`
+				CacheMissTokens       int `json:"cache_miss_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if chunk.Usage != nil {
+			hit, miss := chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens
+			if hit == 0 && miss == 0 {
+				hit, miss = chunk.Usage.CacheHitTokens, chunk.Usage.CacheMissTokens
+			}
+			usage = Usage{
+				PromptTokens:     chunk.Usage.PromptTokens,
+				CompletionTokens: chunk.Usage.CompletionTokens,
+				CacheHitTokens:   hit,
+				CacheMissTokens:  miss,
+			}
+		}
+		for _, ch := range chunk.Choices {
+			d := ch.Delta
+			if d.Content != "" {
+				fullContent.WriteString(d.Content)
+				if onContent != nil {
+					onContent(d.Content)
+				}
+			}
+			if d.Reasoning != "" {
+				fullReasoning.WriteString(d.Reasoning)
+				if onThink != nil {
+					onThink(d.Reasoning)
+				}
+			}
+			for _, tc := range d.ToolCalls {
+				acc := tcMap[tc.Index]
+				if acc == nil {
+					acc = &tcAcc{}
+					tcMap[tc.Index] = acc
+				}
+				if tc.ID != "" {
+					acc.ID = tc.ID
+				}
+				if tc.Function.Name != "" && acc.Name == "" {
+					acc.Name = tc.Function.Name
+					// 工具名一到即上报(前端立即显示工具名 + 转圈动画)
+					if onToolStart != nil {
+						onToolStart(tc.Index, acc.Name)
+					}
+				}
+				acc.Args += tc.Function.Arguments
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	// 按 index 升序还原 tool_calls
+	out := &llmResp{
+		Content:   fullContent.String(),
+		Reasoning: fullReasoning.String(),
+		Usage:     usage,
+	}
+	indexes := make([]int, 0, len(tcMap))
+	for idx := range tcMap {
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+	for _, idx := range indexes {
+		acc := tcMap[idx]
+		out.ToolCalls = append(out.ToolCalls, llmToolCall{
+			ID:   acc.ID,
+			Type: "function",
+			Function: struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}{acc.Name, acc.Args},
+		})
+	}
+	return out, nil
 }

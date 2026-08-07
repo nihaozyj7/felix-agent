@@ -13,11 +13,13 @@ import (
 
 /* ================= 命令执行 与 展示附件 ================= */
 
-// attachmentFile 展示类工具的附件信息(挂到 tool_result 事件,前端渲染附件条)
+// attachmentFile 展示类工具的附件信息(挂到 tool_result 事件,前端渲染附件卡片)
 type attachmentFile struct {
-	Path string `json:"path"` // 文件绝对路径
-	Name string `json:"name"` // 文件名
-	Size int64  `json:"size"` // 字节数
+	Path  string `json:"path"`            // 文件绝对路径
+	Name  string `json:"name"`            // 文件名
+	Size  int64  `json:"size"`            // 字节数
+	Group string `json:"group,omitempty"` // 分组名(可选)
+	Intro string `json:"intro,omitempty"` // 介绍(可选)
 }
 
 // parseShowFilesResult 解析 show_files 工具的返回 JSON 为附件列表
@@ -29,9 +31,11 @@ func parseShowFilesResult(result, ws string) ([]StreamAttachment, error) {
 	out := make([]StreamAttachment, 0, len(files))
 	for _, f := range files {
 		out = append(out, StreamAttachment{
-			Path: f.Path,
-			Name: f.Name,
-			Size: f.Size,
+			Path:  f.Path,
+			Name:  f.Name,
+			Size:  f.Size,
+			Group: f.Group,
+			Intro: f.Intro,
 		})
 	}
 	return out, nil
