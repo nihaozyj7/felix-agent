@@ -1,10 +1,16 @@
 import type { Block } from '../types';
+import { stripToolTokens } from './toolTokens';
 
 /**
  * Markdown → Block[] 解析(供模型回复渲染):
  * 支持标题(# 至 ######)、分割线(--- 或 *** 或 ___)、代码块(```)、引用(>)、
  * 列表(- / 数字)、普通段落;行内样式(加粗/斜体/行内代码/链接)由
  * renderInline(utils/inline.tsx)在渲染层解析。
+ *
+ * 表格结构判断会对每行先剥离内联工具占位符(\\u0001tool:…\\u0001):agent 模式下
+ * 工具条锚点常落在表格第一行之前或行内,若不剥离,控制字符会破坏
+ * /^\s*\|.*\|\s*$/ 的匹配,导致整张表格退化为普通段落。剥离只用于"判断行形
+ * 态",单元格内容仍保留原始行(含占位符),渲染层会把占位符替换为内联工具条。
  */
 export function markdownToBlocks(md: string): Block[] {
   const lines = md.split('\n');
@@ -68,8 +74,14 @@ export function markdownToBlocks(md: string): Block[] {
       continue;
     }
 
-    // 表格(表头行 + 分隔行 + 数据行,需在段落判断之前)
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+    // 表格(表头行 + 分隔行 + 数据行,需在段落判断之前)。
+    // 结构判断先剥离内联工具占位符,避免锚点控制字符破坏行形态判断;
+    // 单元格内容保留原行(含占位符),渲染时替换为内联工具条。
+    if (
+      /^\s*\|.*\|\s*$/.test(stripToolLine(line)) &&
+      i + 1 < lines.length &&
+      /^\s*\|[\s:|-]+\|\s*$/.test(stripToolLine(lines[i + 1]))
+    ) {
       const splitRow = (l: string) =>
         l
           .trim()
@@ -80,7 +92,7 @@ export function markdownToBlocks(md: string): Block[] {
       const headers = splitRow(line);
       i += 2; // 跳过表头与分隔行
       const rows: string[][] = [];
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(stripToolLine(lines[i]))) {
         rows.push(splitRow(lines[i]));
         i++;
       }
@@ -127,6 +139,11 @@ export function markdownToBlocks(md: string): Block[] {
   }
 
   return blocks.length ? blocks : [{ type: 'p', text: md, start: 0 }];
+}
+
+/** 剥离行内工具占位符后再做结构判断(仅表格检测使用) */
+function stripToolLine(l: string): string {
+  return stripToolTokens(l);
 }
 
 /** Block[] → 纯文本(用于把历史消息发给模型) */

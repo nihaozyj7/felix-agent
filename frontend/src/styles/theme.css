@@ -2325,18 +2325,21 @@ select.qs-input {
 }
 
 /* ============ 工具调用:内联跟随正文 + 弹出层 ============ */
-/* 内联工具条:作为文本流的一部分渲染(span,不单独占行),
- * 跟随在工具调用时刻的正文文字后面;点击打开详情弹窗。
+/* 内联工具条:作为文本流的一部分渲染(不单独占行,inline-block 保留文本流
+ * 位置,超宽时截断省略号防止撑破气泡),点击打开详情弹窗。
  * 完成(成功)整体绿色;运行中/失败/已拒绝各有状态样式。
- * vertical-align 用 middle:小字号按基线对齐在行内容易视觉偏下,
- * 按 x-height 中线对齐后与正常正文文字 y 轴平齐。 */
+ * 字号继承气泡正文(不写死小号):与正文同大后按基线对齐,
+ * 文字底部与正文自然平齐,不会视觉歪斜。 */
 .tool-steps-inline {
-  display: inline;
+  display: inline-block;
   cursor: pointer;
-  font-size: 12px;
+  font-size: inherit;
   color: var(--text-secondary);
-  vertical-align: middle;
+  vertical-align: baseline;
   white-space: nowrap;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: color 0.15s;
 }
 .tool-steps-inline:hover {
@@ -2821,12 +2824,27 @@ select.qs-input {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  vertical-align: middle;
+  vertical-align: baseline;
 }
 /* 单个工具标签可单独点击:悬停加下划线提示可定位到该工具 */
 .tool-label:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* 工具条括号摘要:参数摘要(字数 / ↓↑ / 路径名)与动态计时。
+ * 摘要弱化(次要色),执行中的计时用强调色并等宽数字,随 ticker 每秒跳动,
+ * 用户可实时观察到数字在变,从而判断任务仍在推进而非卡死。 */
+.tool-badge {
+  font-weight: 400;
+  opacity: 0.9;
+  white-space: nowrap;
+}
+.tool-badge-inner {
+  font-variant-numeric: tabular-nums;
+}
+.tool-badge-dur.live {
+  color: var(--accent);
+  font-weight: 600;
 }
 .tool-failed {
   color: var(--error);

@@ -753,7 +753,12 @@ export default function App() {
         finalizeRunningSteps(convId, aiMsgId, '已中断: ' + (ev.error || '模型调用失败'));
         toastMsg(ev.error || '模型调用失败');
       } else if (ev.kind === 'tool_call') {
-        /* agent:模型请求调用工具 */
+        /* agent:模型请求调用工具。
+         * 先追平已接收正文:工具调用发生前的文字立即全部渲染出来,再显示工具条,
+         * 否则打字机还在慢慢输出前半段文字时工具条就被迫贴在其后,看起来像
+         * "工具调用被前方文字推着走"。flush 后渲染进度与锚点(acc.length)一致,
+         * 工具条落在调用时刻的正确位置;后续正文增量由渲染循环照常续打。 */
+        flushNow();
         const step: AgentStep = {
           id: ev.callId || uid(),
           tool: ev.tool || '',
