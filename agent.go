@@ -36,7 +36,9 @@ const (
 /* ---------------- 权限 ---------------- */
 
 // permissionDecide 权限决策:是否允许执行指定工具。
-// 只读工具直接放行;AlwaysAsk 工具(如 run_command)除 yolo 外必须用户确认;
+// 只读工具直接放行;AlwaysAsk 工具(如 run_command)在 auto/ask 模式必须用户确认,
+// yolo 模式下改由命令级风险分类器决定(仅高危命令确认,见 command_policy.go,
+// 调用处 runCommandYoloSkipConfirm 处理放行);
 // 其余写工具按全局模式:yolo 放行、auto 放行(内置写工具由 handler 内的
 // 工作区所有权校验兜底)、ask 需要用户确认。cfg.ToolPermissions 可对单个
 // 工具覆盖 auto/ask(工具 tab 的「权限」下拉),单工具 ask 覆盖优先于全局
@@ -46,7 +48,8 @@ func (a *App) permissionDecide(tool *Tool, cfg Settings, callId string) (bool, s
 		return true, ""
 	}
 	if tool.AlwaysAsk {
-		// 危险工具(如 run_command):无论 auto/ask/yolo 都必须用户确认
+		// 危险工具(如 run_command):auto/ask 一律确认;yolo 模式下命令级
+		// 风险决策(低危放行)在 agent 循环调用处(runCommandYoloSkipConfirm)处理
 		if a.toolAskConfirmed(callId) {
 			return true, ""
 		}
@@ -378,11 +381,17 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			}
 			allowed, why := a.permissionDecide(tool, cfg, callId)
 			if !allowed && (why == "ask" || why == "always") {
-				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
-				allowed = a.requestToolAsk(ctx, StreamEvent{
-					Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
-				}, toolName, tc.Function.Arguments)
+				// run_command 命令级风险:yolo 模式下仅高危命令仍需确认(危险模式
+				// 识别),低危命令直接放行;auto / ask 模式保持全部确认。
+				if runCommandYoloSkipConfirm(cfg, tool, argsRaw, ctxWorkspace(actx)) {
+					allowed = true
+				} else {
+					a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+						CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
+					allowed = a.requestToolAsk(ctx, StreamEvent{
+						Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
+					}, toolName, tc.Function.Arguments)
+				}
 			}
 			if !allowed {
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,

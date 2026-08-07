@@ -78,7 +78,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'forget', desc: '删除工作区记忆条目' },
   { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
   { name: 'show_files', desc: '展示文件为附件(可另存)' },
-  { name: 'run_command', desc: '执行命令行命令(需确认)', alwaysAsk: true },
+  { name: 'run_command', desc: '执行命令行命令(yolo 低危放行,高危仍确认)', alwaysAsk: true },
   { name: 'run_js', desc: 'QuickJS 沙箱执行 JavaScript(计算/转换)', readOnly: true },
 ];
 
@@ -1193,7 +1193,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                         className="qs-input perm"
                         value={ t.alwaysAsk ? 'ask' : perm }
                         disabled={ !!t.readOnly || !!t.alwaysAsk }
-                        title={ t.readOnly ? '只读工具默认放行' : t.alwaysAsk ? '危险工具固定需确认' : '自动允许 / 询问' }
+                        title={ t.readOnly ? '只读工具默认放行' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问' }
                         aria-label={ `${t.name} 权限` }
                         onChange={ (e) => setToolPerm(t.name, e.target.value as 'auto' | 'ask') }
                       >

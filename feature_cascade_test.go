@@ -438,13 +438,13 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	}
 }
 
-// run_command AlwaysAsk:即使 yolo 模式也必须弹窗确认;确认后执行成功
+// run_command 危险模式识别:yolo 模式下高危命令仍需弹窗确认;确认后执行成功
 func TestCascadeRunCommandAlwaysAskInYolo(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi & del /q temp.txt\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"执行完毕"}}]}`,
@@ -458,11 +458,50 @@ func TestCascadeRunCommandAlwaysAskInYolo(t *testing.T) {
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	go a.StartStream(StreamRequest{Prompt: "执行命令", ConvId: conv, RequestId: "req-cmd", Model: "mock-model"})
+	// 命令含高危段(del)→ yolo 下仍弹窗确认
 	ask := collector.waitKind("tool_ask", 5*time.Second)
 	if ask == nil {
-		t.Fatal("yolo 下 run_command 未弹窗确认")
+		t.Fatal("yolo 下高危命令未弹窗确认")
 	}
 	a.AnswerToolAsk(ask.CallId, true)
+	if !collector.waitEnded(5 * time.Second) {
+		t.Fatal("流未结束")
+	}
+	var got string
+	for _, ev := range collector.events() {
+		if ev.Kind == "tool_result" && ev.Tool == "run_command" {
+			got = ev.Result
+		}
+	}
+	if !strings.Contains(got, "hi") {
+		t.Fatalf("run_command 结果 = %q", got)
+	}
+}
+
+// run_command 危险模式识别:yolo 模式下低危命令直接执行,不弹窗
+func TestCascadeRunCommandYoloLowRiskAutoRuns(t *testing.T) {
+	isolateAppData(t)
+	rounds := [][]string{
+		{
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
+		},
+		{
+			`{"choices":[{"delta":{"content":"执行完毕"}}]}`,
+		},
+	}
+	srv := newAgentMock(t, rounds)
+	a := newTestApp(t)
+	conv := "conv-cmd-low"
+	a.CreateWorkspace(conv)
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.PermissionMode = "yolo" })
+	collector := newEvCollector()
+	a.emitHook = collector.hook()
+	go a.StartStream(StreamRequest{Prompt: "执行命令", ConvId: conv, RequestId: "req-cmd-low", Model: "mock-model"})
+	// 低危命令(echo hi)→ 不应弹窗,直接执行
+	if ask := collector.waitKind("tool_ask", 800*time.Millisecond); ask != nil {
+		t.Fatal("yolo 下低危命令不应弹窗确认")
+	}
 	if !collector.waitEnded(5 * time.Second) {
 		t.Fatal("流未结束")
 	}
