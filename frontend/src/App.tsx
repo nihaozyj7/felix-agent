@@ -14,7 +14,7 @@ import { ContextManagerModal } from './components/ContextManagerModal';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
 import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
-import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent } from './wails.d';
+import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
 
 const STORE_KEY = 'wrc-chat-state-v1';
 const MODEL_KEY = 'wrc-chat-model';
@@ -67,6 +67,8 @@ const DEFAULT_SETTINGS: Settings = {
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: true,
   temperature: 0.7,
+  contextLimit: 'auto',
+  compressThreshold: 80,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -102,6 +104,14 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   /* 生成参数 */
   if (typeof base.defaultThinking !== 'boolean') base.defaultThinking = true;
   if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
+  /* 上下文数量:'auto' 或 ≥1024 的数字 */
+  if (base.contextLimit !== 'auto' && (typeof base.contextLimit !== 'number' || base.contextLimit < 1024)) {
+    base.contextLimit = 'auto';
+  }
+  /* 压缩阈值:0-100(%) */
+  if (typeof base.compressThreshold !== 'number' || base.compressThreshold < 0 || base.compressThreshold > 100) {
+    base.compressThreshold = 80;
+  }
   /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
   if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
   if (!base.toolPermissions) base.toolPermissions = {};
@@ -395,6 +405,27 @@ export default function App() {
     }));
   };
 
+  /** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */
+  const accumulateUsage = (convId: string, u: WailsUsage) => {
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id !== convId
+          ? c
+          : {
+              ...c,
+              usage: {
+                inputTokens: (c.usage?.inputTokens || 0) + (u.promptTokens || 0),
+                lastInputTokens: u.promptTokens || 0,
+                cacheHitTokens: (c.usage?.cacheHitTokens || 0) + (u.cacheHitTokens || 0),
+                outputTokens: (c.usage?.outputTokens || 0) + (u.completionTokens || 0),
+                thinkingTokens: (c.usage?.thinkingTokens || 0) + (u.reasoningTokens || 0),
+              },
+            }
+      ),
+    }));
+  };
+
   /* agent 工具步骤辅助 */
   const addStep = (convId: string, msgId: string, step: AgentStep) => {
     setChat((s) => ({
@@ -603,6 +634,7 @@ export default function App() {
               completionTokens: ev.usage.completionTokens,
               cacheHitTokens: ev.usage.cacheHitTokens,
               cacheMissTokens: ev.usage.cacheMissTokens,
+              thinkingTokens: ev.usage.reasoningTokens || 0,
               firstMs: ev.firstMs ?? 0,
               totalMs: ev.totalMs ?? 0,
             }
@@ -613,6 +645,8 @@ export default function App() {
           streaming: false,
           stats,
         });
+        /* 会话级 token 用量累加(输入/缓存命中/输出/思考) */
+        if (ev.usage) accumulateUsage(convId, ev.usage);
 
         /* 首条消息 → 用标题模型生成标题与摘要 */
         if (isFirst && settings.titleModel) {
@@ -1100,6 +1134,9 @@ export default function App() {
         group={active ? active.group : ''}
         hasConversation={!!active}
         workspace={active?.workspace || ''}
+        usage={active?.usage}
+        contextLimit={settings.contextLimit}
+        compressThreshold={settings.compressThreshold}
         onOpenWorkspace={openWorkspaceInExplorer}
       />
       <Toast message={toast} />

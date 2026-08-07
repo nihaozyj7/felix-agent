@@ -24,6 +24,9 @@ type Usage struct {
 	CompletionTokens int `json:"completionTokens"`
 	CacheHitTokens   int `json:"cacheHitTokens"`
 	CacheMissTokens  int `json:"cacheMissTokens"`
+	// 思考过程 token(部分 API 提供 reasoning_tokens 或
+	// completion_tokens_details.reasoning_tokens;拿不到时为 0)
+	ReasoningTokens int `json:"reasoningTokens"`
 }
 
 // StreamAttachment 展示类工具(show_files)产生的附件

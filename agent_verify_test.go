@@ -333,7 +333,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"a.txt\"}"}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"pattern\":\"foo\"}"}}]}}]}`,
-			`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
+			`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"reasoning_tokens":3}}`,
 		}
 		for _, l := range lines {
 			fmt.Fprint(w, "data: "+l+"\n\n")
@@ -372,6 +372,9 @@ func TestStreamLLMWithTools(t *testing.T) {
 	}
 	if resp.Usage.PromptTokens != 10 || resp.Usage.CompletionTokens != 5 {
 		t.Fatalf("usage = %+v", resp.Usage)
+	}
+	if resp.Usage.ReasoningTokens != 3 {
+		t.Fatalf("reasoning tokens = %d, want 3", resp.Usage.ReasoningTokens)
 	}
 	// 工具名应在流中(拼完 arguments 前)即上报
 	if len(toolStarts) != 2 || toolStarts[0] != "read_file" || toolStarts[1] != "grep" {
@@ -438,5 +441,43 @@ func TestThinkingParamFor(t *testing.T) {
 	// 未知模型不注入
 	if tp := thinkingParamFor("custom-model-x", true); tp != nil {
 		t.Fatalf("unknown should be nil, got %v", tp)
+	}
+}
+
+// 验证思考 token 提取:顶层 reasoning_tokens 优先,
+// 缺省时回退 completion_tokens_details.reasoning_tokens,都没有则为 0
+func TestUsageReasoningExtraction(t *testing.T) {
+	cases := []struct {
+		name string
+		body string // usage 对象 JSON(不含外层)
+		want int
+	}{
+		{"top-level", `"reasoning_tokens":7`, 7},
+		{"details", `"completion_tokens_details":{"reasoning_tokens":9}`, 9},
+		{"both-top-wins", `"reasoning_tokens":4,"completion_tokens_details":{"reasoning_tokens":9}`, 4},
+		{"none", ``, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			usageField := "{}"
+			if tc.body != "" {
+				usageField = "{" + tc.body + "}"
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":%s}\n\n", usageField)
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7,
+				func(string) {}, func(string) {}, func(int, string) {},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Usage.ReasoningTokens != tc.want {
+				t.Fatalf("reasoning = %d, want %d", resp.Usage.ReasoningTokens, tc.want)
+			}
+		})
 	}
 }

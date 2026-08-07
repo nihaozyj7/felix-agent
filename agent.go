@@ -302,6 +302,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
 		totalUsage.CacheHitTokens += resp.Usage.CacheHitTokens
 		totalUsage.CacheMissTokens += resp.Usage.CacheMissTokens
+		totalUsage.ReasoningTokens += resp.Usage.ReasoningTokens
 
 		// 无工具调用 → 完成(正文/思考增量已通过 chunk 实时推送,这里补发 done,
 		// Content 为所有轮次累积输出,含 --- 分割线)
@@ -610,6 +611,10 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 				PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
 				CacheHitTokens        int `json:"cache_hit_tokens"`
 				CacheMissTokens       int `json:"cache_miss_tokens"`
+				ReasoningTokens       int `json:"reasoning_tokens"`
+				CompletionTokensDetails *struct {
+					ReasoningTokens int `json:"reasoning_tokens"`
+				} `json:"completion_tokens_details"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -620,11 +625,18 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 			if hit == 0 && miss == 0 {
 				hit, miss = chunk.Usage.CacheHitTokens, chunk.Usage.CacheMissTokens
 			}
+			// 思考 token:顶层 reasoning_tokens 或
+			// completion_tokens_details.reasoning_tokens 均可
+			reasoning := chunk.Usage.ReasoningTokens
+			if reasoning == 0 && chunk.Usage.CompletionTokensDetails != nil {
+				reasoning = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+			}
 			usage = Usage{
 				PromptTokens:     chunk.Usage.PromptTokens,
 				CompletionTokens: chunk.Usage.CompletionTokens,
 				CacheHitTokens:   hit,
 				CacheMissTokens:  miss,
+				ReasoningTokens:  reasoning,
 			}
 		}
 		for _, ch := range chunk.Choices {

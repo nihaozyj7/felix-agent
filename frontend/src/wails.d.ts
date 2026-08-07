@@ -24,6 +24,7 @@ export interface WailsUsage {
   completionTokens: number;
   cacheHitTokens: number;
   cacheMissTokens: number;
+  reasoningTokens: number;
 }
 
 /** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */

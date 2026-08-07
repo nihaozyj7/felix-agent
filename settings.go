@@ -55,6 +55,10 @@ type Settings struct {
 	/* ---- 生成参数 ---- */
 	DefaultThinking bool    `json:"defaultThinking"` // 新建对话默认的思考模式(对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
+	// 上下文数量(token 上限):"auto" = 按内置模型上下文表自动匹配,数字 = 用户自定义
+	ContextLimit any `json:"contextLimit"`
+	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩(UI 先行,压缩逻辑暂未实现)
+	CompressThreshold float64 `json:"compressThreshold"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
@@ -97,6 +101,9 @@ func defaultSettings() Settings {
 		},
 		DefaultThinking: true,
 		Temperature:     defaultTemperature,
+		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 80%
+		ContextLimit:      "auto",
+		CompressThreshold: 80,
 		Models:          []string{},
 		CodeCollapsed:   &trueVal,
 		PermissionMode:  "auto", // 默认工具自动执行(仅限工作区内写入)
@@ -175,6 +182,22 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.Temperature < 0 || cfg.Temperature > 2 {
 		cfg.Temperature = defaultTemperature
+	}
+	// 上下文数量:"auto" 或 ≥1024 的数字;其余置回 auto
+	switch v := cfg.ContextLimit.(type) {
+	case string:
+		if v != "auto" {
+			cfg.ContextLimit = "auto"
+		}
+	case float64:
+		if v < 1024 {
+			cfg.ContextLimit = "auto"
+		}
+	default:
+		cfg.ContextLimit = "auto"
+	}
+	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
+		cfg.CompressThreshold = 80
 	}
 }
 

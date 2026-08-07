@@ -17,6 +17,8 @@
   --link: #5863ff;
   --error: #ff0000;
   --success: #2484a1;
+  --warning: #f0ad4e; /* 上下文占比达压缩阈值等警示色 */
+  --warning-soft: rgba(240, 173, 78, 0.18);
   --hover-overlay: rgba(255, 255, 255, 0.1);
   --hover-overlay-strong: rgba(255, 255, 255, 0.2);
   --scrollbar-thumb: #555555;
@@ -44,6 +46,8 @@
   --link: #3B46D9;
   --error: #D13438;
   --success: #1E8E5A;
+  --warning: #b25e09;
+  --warning-soft: rgba(178, 94, 9, 0.14);
   --hover-overlay: rgba(0, 0, 0, 0.07);
   --hover-overlay-strong: rgba(0, 0, 0, 0.12);
   --scrollbar-thumb: #A0A0A0;
@@ -1081,6 +1085,31 @@ kbd {
   border-radius: 50%;
   background: var(--success);
 }
+/* 状态栏 token 统计(工作区右侧):字号与状态栏其余文案一致(继承 11px) */
+.status-tokens {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.status-tokens .status-sep {
+  opacity: 0.5;
+}
+.status-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  border-radius: 8px;
+  line-height: 14px;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.12));
+  color: var(--text);
+}
+/* 上下文占比达到压缩阈值:警示色 */
+.status-ctx.warn {
+  background: var(--warning-soft, rgba(240, 173, 78, 0.18));
+  color: var(--warning);
+}
 .statusbar-spacer {
   flex: 1;
 }
@@ -1962,6 +1991,8 @@ select.qs-input {
   text-overflow: ellipsis;
   color: var(--text);
   opacity: 0.85;
+  /* 与状态栏其余文案字号保持一致(11px) */
+  font-size: inherit;
 }
 .status-agent {
   color: var(--accent);

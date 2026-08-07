@@ -17,8 +17,23 @@ export interface ReplyStats {
   completionTokens: number; // 输出 token
   cacheHitTokens: number; // 缓存命中 token
   cacheMissTokens: number; // 缓存未命中 token
+  thinkingTokens: number; // 思考过程 token(部分 API 提供,拿不到为 0)
   firstMs: number; // 请求开始 → 首次响应(ms)
   totalMs: number; // 请求开始 → 结束(ms)
+}
+
+/** 对话级累计用量(每次请求结束累加,状态栏显示) */
+export interface ConversationUsage {
+  /** 累计输入 token(含缓存命中与未命中) */
+  inputTokens: number;
+  /** 最近一次请求的输入 token(上下文占比用,反映当前窗口实际占用) */
+  lastInputTokens: number;
+  /** 累计缓存命中输入 token */
+  cacheHitTokens: number;
+  /** 累计输出 token(正文 + 思考) */
+  outputTokens: number;
+  /** 累计思考过程 token(部分 API 提供,拿不到为 0) */
+  thinkingTokens: number;
 }
 
 export interface ChatMessage {
@@ -131,6 +146,8 @@ export interface Conversation {
   workspace?: string;
   /** 当前对话的思考模式(undefined = 跟随设置中的「新建对话默认思考」) */
   thinking?: boolean;
+  /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
+  usage?: ConversationUsage;
 }
 
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];
@@ -157,6 +174,10 @@ export interface Settings {
   /* ---- 生成参数 ---- */
   defaultThinking: boolean; // 新建对话默认的思考模式(对话界面开关只对当前对话生效)
   temperature: number; // 温度 0-2(默认 0.7)
+  /** 上下文数量(token 上限):'auto' = 按内置模型上下文支持表自动匹配,数字 = 用户自定义 */
+  contextLimit: number | 'auto';
+  /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(压缩逻辑暂未实现,仅状态栏提示) */
+  compressThreshold: number;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)

@@ -92,6 +92,14 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
   { v: 200, label: '最近 200 条' },
   { v: 500, label: '最近 500 条' },
 ]
+
+/* ---- 上下文数量预设(生成参数;选 auto 时按内置模型上下文表匹配) ---- */
+const CTX_PRESETS: { key: string; label: string; value: number }[] = [
+  { key: '128k', label: '128K', value: 131072 },
+  { key: '256k', label: '256K', value: 262144 },
+  { key: '512k', label: '512K', value: 524288 },
+  { key: '1m', label: '1M', value: 1048576 },
+]
 const DEFAULT_SC: ShortcutConfig = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' }
 
 /** 快捷键键名 → 显示名 */
@@ -257,6 +265,20 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
     setDraft(next)
     onSave(next)
     markSaving()
+  }
+
+  /* 上下文数量控件:auto / 预设值 / 自定义(自定义时显示数字输入框) */
+  const ctxMode: string =
+    draft.contextLimit === 'auto'
+      ? 'auto'
+      : CTX_PRESETS.find((p) => p.value === draft.contextLimit)?.key ?? 'custom'
+  const setCtxMode = (key: string) => {
+    if (key === 'auto') {
+      set('contextLimit', 'auto')
+    } else {
+      const p = CTX_PRESETS.find((x) => x.key === key)
+      set('contextLimit', p ? p.value : typeof draft.contextLimit === 'number' ? draft.contextLimit : 131072)
+    }
   }
 
   /** 底部保存状态:保存中… → ● 已保存 */
@@ -976,6 +998,42 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                         aria-label="温度"
                       />
                       <span className="slider-val">{ draft.temperature.toFixed(1) }</span>
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      上下文数量<small>auto 按内置模型上下文表自动匹配;也可手动设定 token 上限(如 DeepSeek V4 支持 1M)</small>
+                    </div>
+                    <div className="setting-ctrl">
+                      <select className="qs-input" style={ { width: 150 } } value={ ctxMode } onChange={ (e) => setCtxMode(e.target.value) } aria-label="上下文数量">
+                        <option value="auto">自动(按模型)</option>
+                        { CTX_PRESETS.map((p) => (
+                          <option key={ p.key } value={ p.key }>{ p.label }</option>
+                        )) }
+                        <option value="custom">自定义…</option>
+                      </select>
+                      { ctxMode === 'custom' && (
+                        <input
+                          type="number" min={ 1024 } step={ 1024 }
+                          style={ { width: 110 } }
+                          value={ typeof draft.contextLimit === 'number' ? draft.contextLimit : 131072 }
+                          onChange={ (e) => set('contextLimit', Math.max(1024, Math.round(Number(e.target.value) || 1024))) }
+                          aria-label="自定义上下文 token 数"
+                        />
+                      ) }
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      压缩阈值<small>上下文占比达到该值后触发压缩(功能尚未实现,状态栏占比会警示提示)</small>
+                    </div>
+                    <div className="setting-ctrl">
+                      <input
+                        type="range" min="0" max="100" value={ Math.round(draft.compressThreshold) }
+                        onChange={ (e) => set('compressThreshold', Number(e.target.value)) }
+                        aria-label="压缩阈值"
+                      />
+                      <span className="slider-val">{ Math.round(draft.compressThreshold) }%</span>
                     </div>
                   </div>
                 </div>
