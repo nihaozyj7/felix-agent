@@ -44,6 +44,7 @@ func toolCacheDir(convId string) (string, error) {
 
 // writeToolCache 把工具结果写入缓存文件,返回绝对路径。
 // args 参与命名:同一工具同一参数的重复调用命中同一文件(幂等覆盖)。
+// 内容与已落盘完全一致时跳过写盘(高频重复调用避免反复全量写盘)。
 func writeToolCache(convId, toolName string, args json.RawMessage, content string) (string, error) {
 	dir, err := toolCacheDir(convId)
 	if err != nil {
@@ -53,6 +54,9 @@ func writeToolCache(convId, toolName string, args json.RawMessage, content strin
 	_, _ = h.Write(args)
 	name := fmt.Sprintf("%s-%x.txt", sanitizeCacheName(toolName), h.Sum32())
 	path := filepath.Join(dir, name)
+	if old, rerr := os.ReadFile(path); rerr == nil && string(old) == content {
+		return path, nil
+	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		return "", err
 	}

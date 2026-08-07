@@ -121,12 +121,27 @@ func envOr(key, def string) string {
 	return def
 }
 
+// callLLM 非流式 LLM 调用(标题生成/摘要压缩);复用共享连接池客户端
 func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
-	return callLLMWithCtx(context.Background(), baseURL, apiKey, model, prompt, history)
+	return callLLMWithCtx(context.Background(), sharedLLMClient120(), baseURL, apiKey, model, prompt, history)
+}
+
+// sharedLLMClient120 非流式 LLM 调用共享客户端(120s 超时;包级单例,复用连接池,
+// 避免每次调用都新建连接 + TLS 握手)
+var (
+	llm120Once   sync.Once
+	llm120Client *http.Client
+)
+
+func sharedLLMClient120() *http.Client {
+	llm120Once.Do(func() {
+		llm120Client = &http.Client{Timeout: 120 * time.Second}
+	})
+	return llm120Client
 }
 
 // callLLMWithCtx 同 callLLM,但请求挂到 ctx 上(可被 StopStream 取消,如上下文压缩请求)
-func callLLMWithCtx(ctx context.Context, baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
+func callLLMWithCtx(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
 	messages := make([]ChatMsg, 0, len(history)+1)
 	for _, m := range history {
 		if m.Role != "user" && m.Role != "assistant" && m.Role != "system" {
@@ -155,7 +170,6 @@ func callLLMWithCtx(ctx context.Context, baseURL, apiKey, model, prompt string, 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{Timeout: 120 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

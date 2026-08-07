@@ -875,6 +875,51 @@ export function MessageList({
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
+  /* 回调稳定化(性能关键):父组件(App)每次渲染都会重建全部回调引用,若直接透传,
+   * MessageItem 的 memo 会因回调 props 变化而全部失效——流式输出期间 App 每帧
+   * setChat 重渲染,导致所有历史消息每帧全量重渲染,是主要卡顿来源。
+   * 这里用 ref 保存最新回调,对外只暴露空依赖的稳定包装(调用时始终走最新实现,
+   * 行为与直接透传完全一致),让非目标消息的 memo 生效。 */
+  const cbRef = useRef({
+    onChip,
+    onSaveAttachment,
+    onReadAttachment,
+    onReadInlineHtml,
+    onSaveFolder,
+    onRegenerate,
+    onFork,
+    onEditMsg,
+    onDeleteMsg,
+    onReanswer,
+  });
+  cbRef.current = {
+    onChip,
+    onSaveAttachment,
+    onReadAttachment,
+    onReadInlineHtml,
+    onSaveFolder,
+    onRegenerate,
+    onFork,
+    onEditMsg,
+    onDeleteMsg,
+    onReanswer,
+  };
+  const stable = useMemo(
+    () => ({
+      onChip: (q: string) => cbRef.current.onChip(q),
+      onSaveAttachment: (p: string) => cbRef.current.onSaveAttachment(p),
+      onReadAttachment: (p: string) => cbRef.current.onReadAttachment(p),
+      onReadInlineHtml: (p: string) => cbRef.current.onReadInlineHtml(p),
+      onSaveFolder: (g: string, ps: string[]) => cbRef.current.onSaveFolder(g, ps),
+      onRegenerate: (c: string, m: string) => cbRef.current.onRegenerate(c, m),
+      onFork: (c: string, m: string) => cbRef.current.onFork(c, m),
+      onEditMsg: (c: string, m: string, t: string) => cbRef.current.onEditMsg(c, m, t),
+      onDeleteMsg: (c: string, m: string) => cbRef.current.onDeleteMsg(c, m),
+      onReanswer: (c: string, m: string) => cbRef.current.onReanswer(c, m),
+    }),
+    []
+  );
+
   /* 滚动跟随开关:
    *  - 用户发送消息(新增 user 消息)时打开
    *  - 用户上滑离开底部时关闭
@@ -960,22 +1005,22 @@ export function MessageList({
     <div className="messages-wrap">
       <div className="messages scroll" ref={ref} onScroll={handleScroll}>
         {messages.length === 0 ? (
-          <EmptyState onChip={onChip} />
+          <EmptyState onChip={stable.onChip} />
         ) : (
           messages.map((m) => (
             <MessageItem
               key={m.id}
               convId={convId}
               msg={m}
-              onSaveAttachment={onSaveAttachment}
-              onReadAttachment={onReadAttachment}
-              onReadInlineHtml={onReadInlineHtml}
-              onSaveFolder={onSaveFolder}
-              onRegenerate={onRegenerate}
-              onFork={onFork}
-              onEditMsg={onEditMsg}
-              onDeleteMsg={onDeleteMsg}
-              onReanswer={onReanswer}
+              onSaveAttachment={stable.onSaveAttachment}
+              onReadAttachment={stable.onReadAttachment}
+              onReadInlineHtml={stable.onReadInlineHtml}
+              onSaveFolder={stable.onSaveFolder}
+              onRegenerate={stable.onRegenerate}
+              onFork={stable.onFork}
+              onEditMsg={stable.onEditMsg}
+              onDeleteMsg={stable.onDeleteMsg}
+              onReanswer={stable.onReanswer}
             />
           ))
         )}

@@ -322,7 +322,7 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 	prompt := "把以下对话压缩为简明摘要,保留:关键决策、文件路径、已执行/待办事项、用户偏好、已确认的事实。使用与对话相同的语言。只输出摘要正文。\n\n" +
 		truncate(text, 30000)
 	// 挂 ctx:用户停止生成时压缩请求一并取消
-	reply, err := callLLMWithCtx(ctx, baseURL, apiKey, model, prompt, nil)
+	reply, err := callLLMWithCtx(ctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil)
 	if err != nil {
 		return ""
 	}
