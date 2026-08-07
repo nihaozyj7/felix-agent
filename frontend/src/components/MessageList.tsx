@@ -7,6 +7,7 @@ import { copyText } from '../utils/clipboard';
 import { toolLabel } from '../utils/toolNames';
 import { CodeBlock } from './CodeBlock';
 import { HtmlPreview } from './HtmlPreview';
+import { TextPreview, isTextFile } from './TextPreview';
 import {
   ArrowDownIcon,
   CheckIcon,
@@ -226,10 +227,16 @@ const TOOL_TOKEN_END = '\u0001';
 const TOOL_TOKEN_RE = /\u0001tool:[^\u0001]*\u0001/g;
 
 /** 把工具步骤按 offset 锚点插入正文文本(多个同位置步骤连续占位,渲染时合并为一组)。
+ * show_files 属于展示类工具:它的「调用」不显示为内联工具条,附件卡片直接插在调用处正文流中,
+ * 因此不生成占位符,只把锚点位置记录到 attachAnchors(step id → 展示文本中的字符偏移)。
  * 流式渐进渲染期间 msg.text 短于已接收正文,offset 会被 clamp 到渲染末尾——
  * 这是预期行为:工具条先贴住「当前已渲染正文」的尾部,渲染追平后自然落回锚点。 */
-function buildDisplayText(text: string, steps: AgentStep[]): string {
-  if (!steps || steps.length === 0) return text || '';
+function buildDisplayText(
+  text: string,
+  steps: AgentStep[]
+): { text: string; attachAnchors: Map<string, number> } {
+  const attachAnchors = new Map<string, number>();
+  if (!steps || steps.length === 0) return { text: text || '', attachAnchors };
   const anchored = steps
     .filter((s) => typeof s.offset === 'number' && s.offset >= 0)
     .sort((a, b) => (a.offset as number) - (b.offset as number));
@@ -238,14 +245,27 @@ function buildDisplayText(text: string, steps: AgentStep[]): string {
   for (const s of anchored) {
     const off = Math.min(Math.max(0, s.offset as number), text.length);
     if (off < last) continue; // 防御:重复锚点已插入
-    out += text.slice(last, off) + TOOL_TOKEN + s.id + TOOL_TOKEN_END;
+    out += text.slice(last, off);
+    if (s.tool === 'show_files') {
+      /* 展示类:记录正文位置,不插占位符(其调用不在工具条中显示) */
+      attachAnchors.set(s.id, out.length);
+    } else {
+      out += TOOL_TOKEN + s.id + TOOL_TOKEN_END;
+    }
     last = off;
   }
   out += text.slice(last);
-  /* 无锚点 / 锚点非法(负值、NaN)的旧数据:兜底追加(正文末尾,内联不换行) */
+  /* 无锚点 / 锚点非法(负值、NaN)的旧数据:普通工具兜底追加(正文末尾,内联不换行);
+   * show_files 记录为正文末尾位置(附件排最后) */
   const tail = steps.filter((s) => typeof s.offset !== 'number' || !(s.offset >= 0));
-  if (tail.length > 0) out += tail.map((s) => TOOL_TOKEN + s.id + TOOL_TOKEN_END).join('');
-  return out;
+  for (const s of tail) {
+    if (s.tool === 'show_files') {
+      attachAnchors.set(s.id, out.length);
+    } else {
+      out += TOOL_TOKEN + s.id + TOOL_TOKEN_END;
+    }
+  }
+  return { text: out, attachAnchors };
 }
 
 /** 把含占位符的文本切分为「文本段 / 工具 id 段」交替序列 */
@@ -310,18 +330,19 @@ function renderSegments(
   return parts;
 }
 
-/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情 */
+/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情。
+ * 全部步骤完成(成功)时整体显示绿色;运行中/失败/已拒绝各有状态样式 */
 function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => void }) {
   const running = steps.some((s) => s.status === 'running');
   const failed = steps.some((s) => s.status === 'error');
   const denied = steps.some((s) => s.status === 'denied');
+  const done = !running && !failed && !denied;
   return (
     <span
-      className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}`}
+      className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}${done ? ' done' : ''}`}
       onClick={onOpen}
       title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
     >
-      <span className="tool-steps-inline-icon">⚙</span>
       {steps.map((s, i) => (
         <span key={s.id}>
           {i > 0 && <span className="tool-sep"> → </span>}
@@ -339,9 +360,22 @@ function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => 
   );
 }
 
-/** 工具调用详情弹出层 */
+/** 工具调用用时格式化 */
+function fmtDur(s: AgentStep): string {
+  if (typeof s.durMs !== 'number') return '—';
+  return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
+}
+
+/** 工具调用详情弹出层:纵向时间线。
+ * 每个项目展示:工具名称 / 起始时间 / 调用用时,以及单行「工具输入」「工具输出」摘要;
+ * 点击项目展开完整输入输出与附件。 */
 function ToolStepsDialog({ steps, onClose }: { steps: AgentStep[]; onClose: () => void }) {
   const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
+  const [openId, setOpenId] = useState<string | null>(null);
+  /* 多行内容压成一行摘要 */
+  const oneLine = (t?: string) => (t || '').replace(/\s+/g, ' ').trim();
+  const stateText = (s: AgentStep) =>
+    s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败';
   return (
     <div className="overlay" onClick={onClose}>
       <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
@@ -352,28 +386,79 @@ function ToolStepsDialog({ steps, onClose }: { steps: AgentStep[]; onClose: () =
           </button>
         </div>
         <div className="dialog-body toolsteps-list scroll">
-          {steps.map((s) => (
-            <div key={s.id} className={`tool-step ${s.status}`}>
-              <div className="tool-step-head">
-                <span className={`tool-step-dot ${s.status}`}></span>
-                <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{nameOf(s)}</code>
-                <span className="tool-step-state">
-                  {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
-                </span>
-              </div>
-              {s.args && s.args !== '{}' && <pre className="tool-step-args">{s.args}</pre>}
-              {s.result && <pre className="tool-step-result">{s.result}</pre>}
-              {s.attachments && s.attachments.length > 0 && (
-                <div className="tool-step-files">
-                  {s.attachments.map((a) => (
-                    <span key={a.path} className="tool-step-file" title={a.path}>
-                      📎 {a.name} ({fmtSize(a.size)})
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+          <ol className="tool-timeline">
+            {steps.map((s) => {
+              const open = openId === s.id;
+              const showArgs = !!s.args && s.args !== '{}';
+              const showResult = !!s.result;
+              return (
+                <li key={s.id} className={`tl-item ${s.status}${open ? ' open' : ''}`}>
+                  <span className={`tl-dot ${s.status}`} />
+                  <div
+                    className="tl-card"
+                    onClick={() => setOpenId(open ? null : s.id)}
+                    title={open ? '收起详情' : '点击查看完整输入输出'}
+                  >
+                    <div className="tl-head">
+                      <span className="tl-name">{nameOf(s)}</span>
+                      <span className="tl-time">起始 {s.time || '—'}</span>
+                      <span className="tl-dur">用时 {fmtDur(s)}</span>
+                      <span className={`tl-state ${s.status}`}>{stateText(s)}</span>
+                    </div>
+                    {open ? (
+                      /* 展开区点击不触发卡片收起(避免查看/选择内容时误操作) */
+                      <div className="tl-detail" onClick={(e) => e.stopPropagation()}>
+                        {showArgs && (
+                          <>
+                            <div className="tl-detail-label">工具输入</div>
+                            <pre className="tool-step-args">{s.args}</pre>
+                          </>
+                        )}
+                        {showResult && (
+                          <>
+                            <div className="tl-detail-label">工具输出</div>
+                            <pre className="tool-step-result">{s.result}</pre>
+                          </>
+                        )}
+                        {s.attachments && s.attachments.length > 0 && (
+                          <>
+                            <div className="tl-detail-label">附件</div>
+                            <div className="tool-step-files">
+                              {s.attachments.map((a) => (
+                                <span key={a.path} className="tool-step-file" title={a.path}>
+                                  📎 {a.name} ({fmtSize(a.size)})
+                                </span>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        {showArgs && (
+                          <div className="tl-row">
+                            <span className="tl-row-label">输入</span>
+                            <span className="tl-row-text">{oneLine(s.args)}</span>
+                          </div>
+                        )}
+                        {showResult && (
+                          <div className="tl-row">
+                            <span className="tl-row-label">输出</span>
+                            <span className="tl-row-text">{oneLine(s.result)}</span>
+                          </div>
+                        )}
+                        {!showArgs && !showResult && (
+                          <div className="tl-row empty">
+                            {s.status === 'running' ? '正在执行…' : '无输入输出'}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       </div>
     </div>
@@ -395,6 +480,7 @@ function Attachments({
   onSaveFolder: (group: string, paths: string[]) => void;
 }) {
   const [preview, setPreview] = useState<{ name: string; html?: string; url?: string } | null>(null);
+  const [textPreview, setTextPreview] = useState<{ name: string; path: string } | null>(null);
   const [busy, setBusy] = useState(false);
   if (batches.length === 0) return null;
   const isHtml = (name: string) => /\.html?$/i.test(name);
@@ -425,6 +511,11 @@ function Attachments({
         {isHtml(a.name) && (
           <button className="btn-outline small" disabled={busy} onClick={() => void openPreview(a)}>
             运行并预览
+          </button>
+        )}
+        {!isHtml(a.name) && isTextFile(a.name) && (
+          <button className="btn-outline small" disabled={busy} onClick={() => setTextPreview({ name: a.name, path: a.path })}>
+            预览
           </button>
         )}
         <button className="btn-outline small" onClick={() => onSave(a.path)}>
@@ -468,6 +559,14 @@ function Attachments({
       </div>
       {preview && (
         <HtmlPreview title={`HTML 预览 · ${preview.name}`} html={preview.html} onClose={() => setPreview(null)} />
+      )}
+      {textPreview && (
+        <TextPreview
+          title={textPreview.name}
+          path={textPreview.path}
+          onRead={onRead}
+          onClose={() => setTextPreview(null)}
+        />
       )}
     </>
   );
@@ -535,8 +634,12 @@ const MessageItem = memo(function MessageItem({
   );
 
   /* blocks 依赖 text + steps 缓存:工具步骤锚点先插入占位符再解析 markdown,
-   * 避免流式更新时反复解析全文;锚点随正文增长保持稳定位置 */
-  const displayText = useMemo(() => buildDisplayText(msg.text || '', msg.steps || []), [msg.text, msg.steps]);
+   * 避免流式更新时反复解析全文;锚点随正文增长保持稳定位置。
+   * show_files 的「调用」不进锚点流(不显示为工具条),其附件锚点单独记录。 */
+  const { text: displayText, attachAnchors } = useMemo(
+    () => buildDisplayText(msg.text || '', msg.steps || []),
+    [msg.text, msg.steps]
+  );
   const blocks = useMemo<Block[]>(
     () => (displayText ? markdownToBlocks(displayText) : msg.blocks || []),
     [displayText, msg.blocks]
@@ -545,18 +648,53 @@ const MessageItem = memo(function MessageItem({
   /* 内联工具条点击 → 详情弹出层 */
   const [toolOpen, setToolOpen] = useState(false);
 
-  /* 展示附件批次:按工具步骤分组(一次 show_files 调用 = 一批,共享 group/intro) */
-  const batches = useMemo<AttachmentBatch[]>(
-    () =>
-      (msg.steps || [])
-        .filter((s) => s.attachments && s.attachments.length > 0)
-        .map((s) => ({
+  /* 展示附件批次:一次 show_files 调用 = 一批(共享 group/intro),按锚点定位到
+   * 工具调用处的正文流;无锚点(旧数据)记 MAX 排末尾 */
+  const attachBatches = useMemo<{ key: string; pos: number; batch: AttachmentBatch }[]>(() => {
+    const list = (msg.steps || [])
+      .filter((s) => s.tool === 'show_files' && s.attachments && s.attachments.length > 0)
+      .map((s) => ({
+        key: s.id,
+        pos: attachAnchors.get(s.id) ?? Number.MAX_SAFE_INTEGER,
+        batch: {
           group: (s.attachments || [])[0]?.group || '',
           intro: (s.attachments || [])[0]?.intro || '',
           files: s.attachments || [],
-        })),
-    [msg.steps]
-  );
+        },
+      }));
+    return list.sort((a, b) => a.pos - b.pos);
+  }, [msg.steps, attachAnchors]);
+
+  /* 渲染序列:正文块与附件批次按位置归并——附件插到「第一个 start 大于其锚点」的块之前,
+   * 即紧跟工具调用时刻的正文之后;剩余(无锚点/正文末尾)追加到末尾 */
+  const renderList = useMemo<
+    ({ kind: 'block'; block: Block } | { kind: 'attach'; batch: AttachmentBatch; key: string })[]
+  >(() => {
+    const out: ({ kind: 'block'; block: Block } | { kind: 'attach'; batch: AttachmentBatch; key: string })[] = [];
+    let bi = 0;
+    for (const b of blocks) {
+      const bStart = b.start ?? 0;
+      /* <= :锚点恰落在某块行首(上一段换行后立刻调用工具)时也插到该块前 */
+      while (bi < attachBatches.length && attachBatches[bi].pos <= bStart) {
+        out.push({ kind: 'attach', batch: attachBatches[bi].batch, key: attachBatches[bi].key });
+        bi++;
+      }
+      out.push({ kind: 'block', block: b });
+    }
+    while (bi < attachBatches.length) {
+      out.push({ kind: 'attach', batch: attachBatches[bi].batch, key: attachBatches[bi].key });
+      bi++;
+    }
+    return out;
+  }, [blocks, attachBatches]);
+
+  /* 最后一个正文块的索引(流式光标只追加在正文末尾,附件之后不追加) */
+  const lastBlockIndex = useMemo(() => {
+    for (let k = renderList.length - 1; k >= 0; k--) {
+      if (renderList[k].kind === 'block') return k;
+    }
+    return -1;
+  }, [renderList]);
 
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -634,24 +772,29 @@ const MessageItem = memo(function MessageItem({
           ) : (
             <>
               {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
-              {blocks.map((b, i) => (
-                <BlockView
-                  key={i}
-                  block={b}
-                  pk={`m${i}`}
-                  streaming={!!msg.streaming}
-                  cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
-                  stepById={stepById}
-                  onToolClick={() => setToolOpen(true)}
-                />
-              ))}
-              <Attachments
-                batches={batches}
-                onSave={onSaveAttachment}
-                onRead={onReadAttachment}
-                onReadInlineHtml={onReadInlineHtml}
-                onSaveFolder={onSaveFolder}
-              />
+              {renderList.map((it, i) =>
+                it.kind === 'block' ? (
+                  <BlockView
+                    key={i}
+                    block={it.block}
+                    pk={`m${i}`}
+                    streaming={!!msg.streaming}
+                    cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === lastBlockIndex}
+                    stepById={stepById}
+                    onToolClick={() => setToolOpen(true)}
+                  />
+                ) : (
+                  /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
+                  <Attachments
+                    key={it.key}
+                    batches={[it.batch]}
+                    onSave={onSaveAttachment}
+                    onRead={onReadAttachment}
+                    onReadInlineHtml={onReadInlineHtml}
+                    onSaveFolder={onSaveFolder}
+                  />
+                )
+              )}
               {toolOpen && msg.steps && msg.steps.length > 0 && (
                 <ToolStepsDialog steps={msg.steps} onClose={() => setToolOpen(false)} />
               )}

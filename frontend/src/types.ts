@@ -1,5 +1,5 @@
 /** 消息内容块(渲染块:p/ul/quote/code/h1-h4/hr/table) */
-export type Block =
+export type Block = (
   | { type: 'p'; text: string }
   | { type: 'h1'; text: string }
   | { type: 'h2'; text: string }
@@ -9,7 +9,10 @@ export type Block =
   | { type: 'ul'; items: string[] }
   | { type: 'quote'; text: string }
   | { type: 'code'; lang?: string; text: string }
-  | { type: 'table'; headers: string[]; rows: string[][] };
+  | { type: 'table'; headers: string[]; rows: string[][] }
+) &
+  // 该块在源文本(含工具锚点占位符)中的起始字符偏移,用于把展示附件定位到正文对应位置
+  { start?: number };
 
 /** 模型回复用量指标(流式结束后由 Go 端从 usage 与计时计算) */
 export interface ReplyStats {
@@ -67,14 +70,18 @@ export interface AgentStep {
   result?: string; // 结果(截断)
   error?: string; // 错误信息
   status: 'running' | 'done' | 'error' | 'denied';
-  time: string;
+  time: string; // 工具调用起始时间(HH:MM)
+  /** 工具调用起始时间戳(ms,用于计算用时;旧数据可能缺失) */
+  ts?: number;
+  /** 工具调用用时(ms,终态时计算;旧数据可能缺失) */
+  durMs?: number;
   /** 工具调用时已输出的正文字符数(内联锚点:工具条跟随在调用时刻的正文末尾;旧数据缺省时兜底显示在正文尾部) */
   offset?: number;
   /** 展示类工具(show_files)产生的附件 */
   attachments?: Attachment[];
 }
 
-/** 展示附件(show_files 工具,渲染在气泡末尾,可另存) */
+/** 展示附件(show_files 工具,渲染在工具调用处的正文流中,可另存) */
 export interface Attachment {
   path: string;
   name: string;
@@ -85,7 +92,7 @@ export interface Attachment {
   intro?: string;
 }
 
-/** 附件批次(一次 show_files 调用的一组文件,共享 group/intro) */
+/** 附件批次(一次 show_files 调用的一组文件,共享 group/intro,按锚点插入正文) */
 export interface AttachmentBatch {
   group: string;
   intro: string;

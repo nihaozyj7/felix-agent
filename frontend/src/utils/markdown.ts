@@ -11,8 +11,20 @@ export function markdownToBlocks(md: string): Block[] {
   const blocks: Block[] = [];
   let i = 0;
 
+  /* 每行在 md 中的起始字符偏移(行尾含换行符);用于给每个块标注 start,
+   * 供展示附件按锚点插入正文对应位置 */
+  const lineStarts: number[] = [];
+  {
+    let p = 0;
+    for (const l of lines) {
+      lineStarts.push(p);
+      p += l.length + 1;
+    }
+  }
+
   while (i < lines.length) {
     const line = lines[i];
+    const start = lineStarts[i];
 
     // 代码块
     if (line.trimStart().startsWith('```')) {
@@ -24,7 +36,7 @@ export function markdownToBlocks(md: string): Block[] {
         i++;
       }
       i++; // 跳过结束标记
-      blocks.push({ type: 'code', lang: lang || undefined, text: buf.join('\n') });
+      blocks.push({ type: 'code', lang: lang || undefined, text: buf.join('\n'), start });
       continue;
     }
 
@@ -33,14 +45,14 @@ export function markdownToBlocks(md: string): Block[] {
     if (heading) {
       const headingTypes = ['h1', 'h2', 'h3', 'h4'] as const;
       const ht = headingTypes[Math.min(heading[1].length, 4) - 1];
-      blocks.push({ type: ht, text: heading[2].trim() });
+      blocks.push({ type: ht, text: heading[2].trim(), start });
       i++;
       continue;
     }
 
     // 分割线 --- / *** / ___
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-      blocks.push({ type: 'hr' });
+      blocks.push({ type: 'hr', start });
       i++;
       continue;
     }
@@ -52,7 +64,7 @@ export function markdownToBlocks(md: string): Block[] {
         buf.push(lines[i].replace(/^>\s?/, ''));
         i++;
       }
-      blocks.push({ type: 'quote', text: buf.join('\n') });
+      blocks.push({ type: 'quote', text: buf.join('\n'), start });
       continue;
     }
 
@@ -72,7 +84,7 @@ export function markdownToBlocks(md: string): Block[] {
         rows.push(splitRow(lines[i]));
         i++;
       }
-      blocks.push({ type: 'table', headers, rows });
+      blocks.push({ type: 'table', headers, rows, start });
       continue;
     }
 
@@ -86,7 +98,7 @@ export function markdownToBlocks(md: string): Block[] {
         items.push(lines[i].replace(/^\s*[-*]\s+/, '').replace(/^\s*\d+[.)]\s+/, ''));
         i++;
       }
-      blocks.push({ type: 'ul', items });
+      blocks.push({ type: 'ul', items, start });
       continue;
     }
 
@@ -107,14 +119,14 @@ export function markdownToBlocks(md: string): Block[] {
         buf.push(lines[i].trim());
         i++;
       }
-      blocks.push({ type: 'p', text: buf.join('\n') });
+      blocks.push({ type: 'p', text: buf.join('\n'), start });
       continue;
     }
 
     i++;
   }
 
-  return blocks.length ? blocks : [{ type: 'p', text: md }];
+  return blocks.length ? blocks : [{ type: 'p', text: md, start: 0 }];
 }
 
 /** Block[] → 纯文本(用于把历史消息发给模型) */

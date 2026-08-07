@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log"
 	"net/http"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"time"
@@ -175,7 +177,16 @@ type llmResp struct {
 /* ---------------- 工具执行与分发 ---------------- */
 
 // executeTool 执行一个工具调用(内置或 MCP),返回结果文本。
-func (a *App) executeTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
+func (a *App) executeTool(ctx context.Context, name string, args json.RawMessage) (result string, err error) {
+	/* panic 兜底:任何工具实现的运行时异常都转为错误返回,保证 tool_result
+	 * 一定发回前端——否则步骤会永远停在"执行中"(转圈),且进程级 panic 更会拖垮整个应用 */
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("工具 %s 执行 panic: %v\n%s", name, r, debug.Stack())
+			result = ""
+			err = fmt.Errorf("工具 %s 执行异常: %v", name, r)
+		}
+	}()
 	if isMCPTool(name) {
 		return a.callMCPTool(ctx, name, args)
 	}

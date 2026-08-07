@@ -393,6 +393,40 @@ export default function App() {
     }));
   };
 
+  /** 工具错误兜底:流结束时把仍在 running 的步骤标记为中断。
+   * 触发场景:用户停止 / 模型调用失败(error)/ 事件丢失 —— 这些路径 Go 端不会
+   * (或来不及)补发 tool_result,若不做兜底,步骤会永远停留在"转圈"状态。 */
+  const finalizeRunningSteps = (convId: string, msgId: string, reason: string) => {
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: c.messages.map((m) => {
+                if (m.id !== msgId) return m;
+                const steps = m.steps || [];
+                if (!steps.some((st) => st.status === 'running')) return m;
+                return {
+                  ...m,
+                  steps: steps.map((st) =>
+                    st.status === 'running'
+                      ? {
+                          ...st,
+                          status: 'error',
+                          error: reason,
+                          durMs: typeof st.ts === 'number' ? Math.max(0, Date.now() - st.ts) : st.durMs,
+                        }
+                      : st
+                  ),
+                };
+              }),
+            }
+          : c
+      ),
+    }));
+  };
+
   const removeMsg = (convId: string, msgId: string) => {
     setChat((s) => ({
       ...s,
@@ -447,7 +481,14 @@ export default function App() {
                     ...m,
                     steps: (m.steps || []).map((st) =>
                       st.id === step.id
-                        ? { ...st, ...step, status: st.status, time: st.time, offset: st.offset ?? step.offset }
+                        ? {
+                            ...st,
+                            ...step,
+                            status: st.status,
+                            time: st.time,
+                            ts: st.ts ?? step.ts, // 保留首次起始时间戳,避免被后续事件刷新
+                            offset: st.offset ?? step.offset,
+                          }
                         : st
                     ),
                   };
@@ -469,7 +510,23 @@ export default function App() {
               ...c,
               messages: c.messages.map((m) =>
                 m.id === msgId
-                  ? { ...m, steps: (m.steps || []).map((st) => (st.id === callId ? { ...st, ...patch } : st)) }
+                  ? {
+                      ...m,
+                      steps: (m.steps || []).map((st) => {
+                        if (st.id !== callId) return st;
+                        const merged = { ...st, ...patch };
+                        /* 终态时以首次起始时间戳补算调用用时 */
+                        if (
+                          merged.durMs === undefined &&
+                          typeof st.ts === 'number' &&
+                          patch.status &&
+                          patch.status !== 'running'
+                        ) {
+                          merged.durMs = Math.max(0, Date.now() - st.ts);
+                        }
+                        return merged;
+                      }),
+                    }
                   : m
               ),
             }
@@ -649,6 +706,8 @@ export default function App() {
           streaming: false,
           stats,
         });
+        /* 兜底:正常结束不应有 running 步骤,但防御事件丢失导致转圈残留 */
+        finalizeRunningSteps(convId, aiMsgId, '已中断');
         /* 会话级 token 用量累加(输入/缓存命中/输出/思考) */
         if (ev.usage) accumulateUsage(convId, ev.usage);
 
@@ -688,6 +747,8 @@ export default function App() {
         setToolAsk(null);
         /* 不删除消息:保留已输出的内容(避免"消息被吞"),标记结束并提示错误 */
         patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
+        /* 工具错误兜底:模型调用失败结束流时,把该轮已上报但未收到结果的工具标记为中断 */
+        finalizeRunningSteps(convId, aiMsgId, '已中断: ' + (ev.error || '模型调用失败'));
         toastMsg(ev.error || '模型调用失败');
       } else if (ev.kind === 'tool_call') {
         /* agent:模型请求调用工具 */
@@ -698,6 +759,7 @@ export default function App() {
           args: ev.args,
           status: 'running',
           time: nowTime(),
+          ts: Date.now(), /* 起始时间戳:终态时据此计算调用用时 */
           /* 内联锚点:当前已输出的正文字符数 = 工具调用发生处;
            * 流中先上报工具名(此时正文可能只输出了一部分),执行阶段的重复
            * tool_call 事件在 addStep 合并时保留首次记录的 offset。 */
@@ -734,6 +796,8 @@ export default function App() {
       setToolAsk(null);
       go.main.App.StopStream(requestId);
       patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
+      /* 工具错误兜底:停止生成后 Go 端不再补发 tool_result,把正在执行的工具标记为已停止 */
+      finalizeRunningSteps(convId, aiMsgId, '已停止');
       stopRef.current = null;
       setStreamingActive(false);
     };

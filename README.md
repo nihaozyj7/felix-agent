@@ -17,24 +17,26 @@
 ```
 .
 ├── main.go            # Wails 入口:窗口配置(frameless 自定义标题栏)
-├── app.go             # Go 后端:Chat 方法(大模型调用 / 本地模拟 fallback)+ 启动时后台连 MCP
+├── app.go             # App 根对象:Chat/ChatStream 方法、LLM 调用、启动时后台连 MCP
 ├── agent.go           # Agent 引擎:工具调用循环、权限(只读放行/auto/ask/yolo)、ask 确认流
-├── tools.go           # 内置工具:list_dir / read_file / write_file / grep
+├── tools.go           # 内置工具:list_dir / read_file / write_file / grep / show_files
+├── command.go         # run_command 工具:命令执行与结果收集
+├── command_policy.go  # 命令权限策略(危险命令识别 / 高危确认)
 ├── memory.go          # 工作区记忆:AGENTS.md 指令 + MEMORY.md 事实 + remember/forget 工具
 ├── skill.go           # Skill 加载:扫描 */SKILL.md + use_skill 工具 + 目录管理
 ├── mcp.go             # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)
-├── workspace.go       # 工作区:对话专属文件夹、打开文件夹分叉、index.json 映射
+├── workspace.go       # 工作区:对话专属文件夹、打开文件夹分叉、路径安全、index.json 映射
 ├── git.go             # 版本管理:go-git 自动提交(对话快照+代码)、历史查看、回退
-├── settings.go        # 设置持久化(含 agents/mcp/skills/permissionMode)
-├── stream.go          # SSE 流式对话(普通模式)+ agent 分流
+├── settings.go        # 设置持久化(含 agents/mcp/skills/permissionMode、密钥 DPAPI 加密)
+├── stream.go          # SSE 流式对话:chat:stream 事件推送(agent 工具循环全过程)
 ├── wails.json         # Wails 配置(前端构建接入)
 ├── go.mod
 └── frontend/          # React 前端(Vite)
-    ├── src/App.tsx          # 状态与交互逻辑(会话/主题/模型/思考模式/agent/工作区)
+    ├── src/App.tsx          # 状态与交互逻辑(会话/主题/模型/agent 流式处理/附件)
     ├── src/components/      # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
-    │                        # / SettingsModal / ToolAskModal / WorkspaceHistoryModal / …
-    ├── src/data/seed.ts     # 预置会话 + 关键词回复池
-    ├── src/utils/markdown.ts# 真实模型回复的 Markdown 轻量渲染
+    │                        # / SettingsModal / ToolAskBar / WorkspaceHistoryModal
+    │                        # / CodeBlock / HtmlPreview / TextPreview(附件预览)/ …
+    ├── src/utils/           # markdown 渲染 / 行内样式 / 工具名映射
     └── src/wails.d.ts       # window.runtime / window.go 类型声明
 ```
 
@@ -117,9 +119,11 @@ wails dev
   /`remember`/`forget`/`use_skill`/`show_files`/`run_command`)与 MCP 工具,
   执行结果回填后继续,直到给出最终回复(单轮最多 12 次工具循环);
   连续多个工具调用**合并显示**在气泡上的摘要条(如 `工具调用 · list_dir → read_file`),
-  **点击弹出层展开**查看每个调用的参数/结果/状态;
-- **展示附件**:`show_files` 工具把工作区文件以**附件形式挂在回复气泡末尾**,
-  每个附件带「另存为」按钮,可保存到其他位置;
+  **点击弹出层展开**为**纵向时间线**查看:每个项目展示工具名称 / 起始时间 / 调用用时
+  及单行输入输出摘要,点击项目展开完整参数与结果;
+- **展示附件**:`show_files` 工具把工作区文件以**附件卡片形式插在工具调用处的正文流中**
+  (其工具条调用本身不显示),一批文件一张卡片,支持单文件「另存为」、多文件「另存为整个文件夹」;
+  文本类文件(代码/配置/md 等)带「预览」按钮弹出查看:`.md` 走 markdown 渲染,其余显示原文并带行号;
 - **命令执行**:`run_command` 工具要求模型必须提供 `command`(命令)、`purpose`(用途)、
   `impact`(可能后果)三个必选参数,执行前需用户确认(auto/ask 模式),
   结果插入工具调用步骤中展示;
