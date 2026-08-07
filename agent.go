@@ -138,7 +138,7 @@ func buildAgentSystem(cfg Settings, ws string) string {
 		sb.WriteString(mem)
 		sb.WriteString("\n\n")
 	}
-	if idx := skillIndexText(cfg); idx != "" {
+	if idx := skillIndexText(cfg, ws); idx != "" {
 		sb.WriteString(idx)
 		sb.WriteString("\n")
 	}

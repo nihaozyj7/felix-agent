@@ -806,11 +806,22 @@ export default function App() {
     return go.main.App.ListSkills();
   };
 
+  const defaultSkillDir = async (): Promise<string> => {
+    const go = window.go;
+    return go?.main?.App?.DefaultSkillDir ? go.main.App.DefaultSkillDir() : '';
+  };
+
   const browseFolder = async (): Promise<string | null> => {
     const go = window.go;
     if (!go?.main?.App?.SelectDirectory) return null;
     const dir = await go.main.App.SelectDirectory();
     return dir || null;
+  };
+
+  /** 在系统资源管理器中打开指定目录(技能目录路径点击) */
+  const openSkillDir = (path: string): void => {
+    const go = window.go;
+    go?.main?.App?.OpenDirInExplorer?.(path);
   };
 
   /* ---------- 侧栏折叠(Ctrl+B) ---------- */
@@ -983,7 +994,9 @@ export default function App() {
         onFetchModels={fetchModels}
         onRefreshMCP={refreshMCP}
         onListSkills={listSkills}
+        onDefaultSkillDir={defaultSkillDir}
         onBrowseFolder={browseFolder}
+        onOpenDir={openSkillDir}
       />
       <ContextManagerModal
         open={contextOpen}

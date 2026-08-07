@@ -2222,14 +2222,21 @@ select.qs-input {
 .mcp-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  border-top: 1px dashed var(--border);
-  padding-top: 10px;
-  margin-top: 4px;
+  gap: 0;
+  /* 与弹窗内容区统一的内边距;顶部由 dialog-head 的实线分隔 */
+  padding: 12px 16px;
 }
 .mcp-type {
   width: 90px;
   flex: 0 0 auto;
+}
+/* 类型标签:普通 label 宽度为 80px,这里按内容自适应 */
+.set-row > label.mcp-type-label {
+  flex: 0 0 auto;
+  margin-left: 12px;
+  padding-right: 6px;
+  text-align: left;
+  color: var(--text-secondary);
 }
 .mcp-form textarea {
   resize: vertical;
@@ -2241,6 +2248,15 @@ select.qs-input {
   display: flex;
   gap: 6px;
   margin: 6px 0;
+}
+/* 技能目录行:输入框弹性撑开,按钮固定不压缩(否则会被 width:100% 的输入框挤掉) */
+.skill-dir-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+.skill-dir-row .btn-outline {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .skill-dirs {
   display: flex;
@@ -2255,6 +2271,14 @@ select.qs-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 目录路径可点击:在系统资源管理器中打开 */
+.skill-path.open {
+  cursor: pointer;
+}
+.skill-path.open:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 .agent-prompt {
   width: 100%;
@@ -2669,30 +2693,12 @@ select.qs-input {
   color: var(--accent);
   margin: 2px 0 8px;
 }
-.mcp-form .set-sub-title:not(:first-child) {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border);
-}
-/* MCP 基本信息行(名称 + 类型) */
-.mcp-basic-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.mcp-basic-row .qs-input:first-child {
-  flex: 1;
-  min-width: 0;
-}
-.mcp-basic-row .mcp-type {
-  width: 96px;
-  flex: 0 0 auto;
-}
-/* MCP 表单按钮行分隔 */
+/* MCP 表单按钮行分隔(实线,按钮右对齐) */
 .mcp-form .model-add-row {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
 }
 /* 列表项统一高度与间距 */
 .agent-item {
@@ -2739,4 +2745,28 @@ select.qs-input {
 }
 .set-row .field-wrap.grow {
   max-width: 460px;
+}
+
+/* 技能来源徽章(工作区/用户/默认) */
+.skill-source-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.skill-source-badge.workspace {
+  color: #2ea043;
+  border-color: rgba(46, 160, 67, 0.5);
+  background: rgba(46, 160, 67, 0.08);
+}
+.skill-source-badge.user {
+  color: #58a6ff;
+  border-color: rgba(88, 166, 255, 0.5);
+  background: rgba(88, 166, 255, 0.08);
+}
+.skill-source-badge.default {
+  color: #8b949e;
 }

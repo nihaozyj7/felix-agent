@@ -31,6 +31,7 @@ type Skill struct {
 	Description string `json:"description"` // frontmatter description
 	Path        string `json:"path"`        // SKILL.md 绝对路径
 	Dir         string `json:"dir"`         // skill 目录名
+	Source      string `json:"source"`      // "default"(AppData) | "user"(用户目录) | "workspace"(工作区)
 }
 
 // defaultSkillDir 默认 skill 目录 %AppData%\nyaachat\skills
@@ -44,29 +45,47 @@ func defaultSkillDir() string {
 	return dir
 }
 
-// skillRoots 返回全部 skill 扫描目录(默认目录总是排在最后,用户目录优先)
-func skillRoots(cfg Settings) []string {
+// skillRoots 返回全部 skill 扫描目录,按优先级从低到高排列:
+// 默认目录(AppData,永远扫描) → 用户添加的目录 → 工作区 skills 目录。
+// scanSkills 按此顺序扫描,同名 skill 后者覆盖前者(工作区 > 用户 > 默认)。
+func skillRoots(cfg Settings, ws string) []string {
 	var dirs []string
 	seen := map[string]bool{}
-	for _, d := range cfg.SkillDirs {
+	add := func(d string) {
 		d = strings.TrimSpace(d)
 		if d == "" || seen[d] {
-			continue
+			return
 		}
 		seen[d] = true
 		dirs = append(dirs, d)
 	}
-	if def := defaultSkillDir(); def != "" && !seen[def] {
-		dirs = append(dirs, def)
+	add(defaultSkillDir()) // 默认目录永远扫描,优先级最低
+	for _, d := range cfg.SkillDirs {
+		add(d)
+	}
+	if ws != "" {
+		add(filepath.Join(ws, "skills"))
 	}
 	return dirs
 }
 
-// scanSkills 扫描全部 skill 目录,返回解析出的 skill 列表
-func scanSkills(cfg Settings) []Skill {
-	out := []Skill{} // 保证非 nil,避免 JSON 序列化为 null 导致前端崩溃
-	seen := map[string]bool{}
-	for _, root := range skillRoots(cfg) {
+// skillSourceOf 判断扫描目录的来源
+func skillSourceOf(root, ws string) string {
+	if root == defaultSkillDir() {
+		return "default"
+	}
+	if ws != "" && root == filepath.Join(ws, "skills") {
+		return "workspace"
+	}
+	return "user"
+}
+
+// scanSkills 扫描全部 skill 目录,返回解析出的 skill 列表。
+// 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的)。
+func scanSkills(cfg Settings, ws string) []Skill {
+	byName := map[string]Skill{}
+	for _, root := range skillRoots(cfg, ws) {
+		src := skillSourceOf(root, ws)
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			continue
@@ -84,12 +103,16 @@ func scanSkills(cfg Settings) []Skill {
 				continue
 			}
 			name, desc := parseSkillFrontmatter(string(data), e.Name())
-			if name == "" || seen[name] {
+			if name == "" {
 				continue
 			}
-			seen[name] = true
-			out = append(out, Skill{Name: name, Description: desc, Path: path, Dir: e.Name()})
+			// 同名覆盖:后面(高优先级)覆盖前面
+			byName[name] = Skill{Name: name, Description: desc, Path: path, Dir: e.Name(), Source: src}
 		}
+	}
+	out := make([]Skill, 0, len(byName))
+	for _, s := range byName {
+		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -137,8 +160,8 @@ func parseSkillFrontmatter(content, fallback string) (name, desc string) {
 }
 
 // skillIndexText 生成注入 system prompt 的 skill 索引段
-func skillIndexText(cfg Settings) string {
-	skills := scanSkills(cfg)
+func skillIndexText(cfg Settings, ws string) string {
+	skills := scanSkills(cfg, ws)
 	if len(skills) == 0 {
 		return ""
 	}
@@ -193,7 +216,8 @@ func init() {
 			}
 			name := strings.TrimSpace(p.Skill)
 			cfg := loadSettingsForCtx(ctx)
-			for _, s := range scanSkills(cfg) {
+			ws := ctxWorkspace(ctx)
+			for _, s := range scanSkills(cfg, ws) {
 				if s.Name == name {
 					body := loadSkillBody(s.Path)
 					if body == "" {
@@ -217,9 +241,14 @@ func loadSettingsForCtx(ctx context.Context) Settings {
 
 /* ---------------- 前端接口 ---------------- */
 
-// ListSkills 返回当前已扫描到的全部技能
+// DefaultSkillDir 返回默认技能目录(%AppData%\nyaachat\skills,始终参与扫描)
+func (a *App) DefaultSkillDir() string {
+	return defaultSkillDir()
+}
+
+// ListSkills 返回当前已扫描到的全部技能(设置界面用;无工作区上下文,只扫默认+用户目录)
 func (a *App) ListSkills() []Skill {
-	return scanSkills(a.loadSettings())
+	return scanSkills(a.loadSettings(), "")
 }
 
 // AddSkillDir 添加一个技能目录

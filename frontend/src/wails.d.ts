@@ -140,6 +140,8 @@ declare global {
           SelectDirectory: () => Promise<string>;
           /** 在系统资源管理器中打开对话工作区 */
           OpenWorkspaceInExplorer: (convId: string) => Promise<string>;
+          /** 在系统资源管理器中打开指定目录(技能目录路径点击等) */
+          OpenDirInExplorer: (path: string) => Promise<boolean>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
           SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
           /** 把一批展示附件整体另存为一个文件夹(弹出目录选择) */
@@ -160,6 +162,7 @@ declare global {
           MCPStatusList: () => Promise<WailsMCPStatus[]>;
           /* Skill */
           ListSkills: () => Promise<Skill[]>;
+    DefaultSkillDir: () => Promise<string>;
           AddSkillDir: (dir: string) => Promise<void>;
           RemoveSkillDir: (dir: string) => Promise<void>;
           /* 版本管理 */

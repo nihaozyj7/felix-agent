@@ -14,8 +14,12 @@ interface SettingsModalProps {
   onRefreshMCP: () => Promise<MCPStatus[]>
   /** 技能:扫描列表 */
   onListSkills: () => Promise<Skill[]>
+  /** 技能:默认目录(始终扫描) */
+  onDefaultSkillDir: () => Promise<string>
   /** 选择文件夹(浏览器模式返回 null) */
   onBrowseFolder: () => Promise<string | null>
+  /** 技能:在系统资源管理器中打开目录 */
+  onOpenDir: (path: string) => void
 }
 
 /** 设置页签 */
@@ -77,7 +81,7 @@ const BUILTIN_TOOLS: { name: string; desc: string }[] = [
   { name: 'run_command', desc: '执行命令行命令(需确认)' },
 ];
 
-export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, onRefreshMCP, onListSkills, onBrowseFolder }: SettingsModalProps) {
+export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, onRefreshMCP, onListSkills, onDefaultSkillDir, onBrowseFolder, onOpenDir }: SettingsModalProps) {
   const [draft, setDraft] = useState<Settings>(initial)
   const [tab, setTab] = useState<SetTabKey>('appearance')
   const [showKey, setShowKey] = useState(false)
@@ -92,9 +96,11 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
   const [editingServer, setEditingServer] = useState<string | null>(null)
   const [mcpBusy, setMcpBusy] = useState(false)
   const [mcpError, setMcpError] = useState<string | null>(null)
+  const [mcpModalOpen, setMcpModalOpen] = useState(false)
 
   /* 技能 tab 状态 */
   const [skills, setSkills] = useState<Skill[]>([])
+  const [defaultSkillDir, setDefaultSkillDir] = useState('')
   const [newSkillDir, setNewSkillDir] = useState('')
   const [skillError, setSkillError] = useState<string | null>(null)
 
@@ -230,6 +236,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
     setMcpDraft(emptyServerDraft())
     setEditingServer(null)
     setMcpError(null)
+    setMcpModalOpen(false)
   }
 
   const removeMCPServer = (name: string) => {
@@ -246,6 +253,8 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
 
   const editMCPServer = (s: MCPServer) => {
     setEditingServer(s.name)
+    setMcpError(null)
+    setMcpModalOpen(true)
     setMcpDraft({
       name: s.name,
       type: s.type,
@@ -276,6 +285,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
   const loadSkills = async () => {
     try {
       setSkills(await onListSkills())
+      setDefaultSkillDir(await onDefaultSkillDir())
       setSkillError(null)
     } catch (e) {
       setSkillError(e instanceof Error ? e.message : String(e))
@@ -652,15 +662,16 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                       </div>
                       <div className="dialog-body">
                         <div className="mcp-form">
-                          <div className="set-sub-title">基本信息</div>
-                          <div className="mcp-basic-row">
+                          <div className="set-row">
+                            <label>名称</label>
                             <input
-                              className="qs-input"
-                              placeholder="server 名称(留空自动生成;仅限字母数字_-)"
+                              className="qs-input grow"
+                              placeholder="留空自动生成;仅限字母数字_-"
                               value={ mcpDraft.name }
                               onChange={ (e) => setMcpDraft({ ...mcpDraft, name: e.target.value }) }
                               spellCheck={ false }
                             />
+                            <label className="mcp-type-label">类型</label>
                             <select
                               className="qs-input mcp-type"
                               value={ mcpDraft.type }
@@ -674,7 +685,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                           </div>
                           { mcpDraft.type === 'stdio' ? (
                             <>
-                              <div className="set-sub-title">传输参数 · stdio</div>
                               <div className="set-row">
                                 <label>命令</label>
                                 <input
@@ -709,7 +719,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                             </>
                           ) : (
                             <>
-                              <div className="set-sub-title">传输参数 · http / sse</div>
                               <div className="set-row">
                                 <label>URL</label>
                                 <input
@@ -755,8 +764,10 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                 <div className="set-hint">
                   技能目录下每个子目录内的 <code>SKILL.md</code> 会被扫描(需 frontmatter:
                   name / description)。应用只提供加载机制,技能由你自行提供。
+                  <br />
+                  同名技能按优先级加载:<b>工作区 skills</b> &gt; <b>用户目录</b> &gt; <b>默认目录</b>(优先级高的覆盖低的)。
                 </div>
-                {/* 目录列表 */}
+                {/* 目录管理:输入 + 浏览/添加/扫描 右对齐 */}
                 <div className="skill-dir-row">
                   <input
                     className="qs-input grow"
@@ -775,25 +786,53 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   <button className="btn-outline" disabled={ !newSkillDir.trim() } onClick={ () => void addSkillDir(newSkillDir) }>
                     添加
                   </button>
+                  <button className="btn-outline" onClick={ () => void loadSkills() }>扫描</button>
                 </div>
+                {/* 目录列表:默认目录固定显示 + 用户目录;点击路径可在资源管理器中打开 */}
                 <div className="skill-dirs">
+                  <div className="agent-item">
+                    <span
+                      className="agent-desc grow skill-path open"
+                      title={ `打开文件夹:${defaultSkillDir}` }
+                      role="button"
+                      tabIndex={ 0 }
+                      onClick={ () => defaultSkillDir && onOpenDir(defaultSkillDir) }
+                      onKeyDown={ (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          defaultSkillDir && onOpenDir(defaultSkillDir)
+                        }
+                      } }
+                    >{ defaultSkillDir }</span>
+                    <span className="skill-source-badge default">默认</span>
+                  </div>
                   { draft.skillDirs.length === 0 && (
-                    <div className="candidate-empty">未配置技能目录(默认扫描 %AppData%\nyaachat\skills)</div>
+                    <div className="candidate-empty">未添加用户技能目录(可选)</div>
                   ) }
                   { draft.skillDirs.map((d) => (
                     <div key={ d } className="agent-item">
-                      <span className="agent-desc grow" title={ d }>{ d }</span>
+                      <span
+                        className="agent-desc grow skill-path open"
+                        title={ `打开文件夹:${d}` }
+                        role="button"
+                        tabIndex={ 0 }
+                        onClick={ () => onOpenDir(d) }
+                        onKeyDown={ (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            onOpenDir(d)
+                          }
+                        } }
+                      >{ d }</span>
+                      <span className="skill-source-badge user">用户</span>
                       <button className="icon-btn" title="移除目录" aria-label={ `移除 ${d}` } onClick={ () => void removeSkillDir(d) }>
                         <XSmallIcon />
                       </button>
                     </div>
                   )) }
                 </div>
-                {/* 扫描结果 */}
-                <div className="model-add-row">
-                  <button className="btn-outline" onClick={ () => void loadSkills() }>扫描技能</button>
-                </div>
                 { skillError && <div className="set-hint" style={ { color: 'var(--error)' } }>{ skillError }</div> }
+                {/* 扫描结果 */}
                 <div className="agent-list scroll">
                   { (skills || []).length === 0 ? (
                     <div className="candidate-empty">未扫描到技能</div>
@@ -804,6 +843,9 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                           <span className="agent-name">{ s.name }</span>
                           <span className="agent-desc">{ s.description || '(无描述)' }</span>
                         </div>
+                        <span className={ `skill-source-badge ${s.source || 'user'}` }>
+                          { s.source === 'workspace' ? '工作区' : s.source === 'default' ? '默认' : '用户' }
+                        </span>
                         <span className="agent-item-ops skill-path" title={ s.path }>{ s.path }</span>
                       </div>
                     ))

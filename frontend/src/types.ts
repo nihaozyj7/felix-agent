@@ -104,6 +104,7 @@ export interface Skill {
   description: string;
   path: string;
   dir: string;
+  source?: string; // "default" | "user" | "workspace"
 }
 
 export type GroupName = '今天' | '昨天' | '更早' | '其他';

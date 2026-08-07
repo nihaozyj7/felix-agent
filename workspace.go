@@ -339,6 +339,22 @@ func (a *App) OpenWorkspaceInExplorer(convId string) string {
 	return ws
 }
 
+// OpenDirInExplorer 在系统资源管理器中打开指定目录(设置界面点击技能目录路径等)
+func (a *App) OpenDirInExplorer(path string) bool {
+	if path == "" {
+		return false
+	}
+	switch stdruntime.GOOS {
+	case "windows":
+		_ = exec.Command("explorer", path).Start()
+	case "darwin":
+		_ = exec.Command("open", path).Start()
+	default:
+		_ = exec.Command("xdg-open", path).Start()
+	}
+	return true
+}
+
 // WorkspaceOpenResult 打开文件夹分叉对话的返回
 type WorkspaceOpenResult struct {
 	ConvId string `json:"convId"`
