@@ -2823,6 +2823,11 @@ select.qs-input {
   gap: 4px;
   vertical-align: middle;
 }
+/* 单个工具标签可单独点击:悬停加下划线提示可定位到该工具 */
+.tool-label:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .tool-failed {
   color: var(--error);
   font-weight: 600;

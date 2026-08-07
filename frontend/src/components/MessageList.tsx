@@ -310,7 +310,7 @@ function renderSegments(
       const group = toolRun;
       toolRun = [];
       parts.push(
-        <ToolStepsInline key={`${pk}-t${ti++}`} steps={group} onOpen={() => onToolClick(group[0].id)} />
+        <ToolStepsInline key={`${pk}-t${ti++}`} steps={group} onOpen={onToolClick} />
       );
     }
   };
@@ -330,9 +330,10 @@ function renderSegments(
   return parts;
 }
 
-/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情。
+/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情并定位到该工具。
+ * 点击具体工具标签 → 详情定位并展开该工具;点击条的其他空白处 → 定位到第一个。
  * 全部步骤完成(成功)时整体显示绿色;运行中/失败/已拒绝各有状态样式 */
-function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => void }) {
+function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: (id: string) => void }) {
   const running = steps.some((s) => s.status === 'running');
   const failed = steps.some((s) => s.status === 'error');
   const denied = steps.some((s) => s.status === 'denied');
@@ -340,7 +341,7 @@ function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => 
   return (
     <span
       className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}${done ? ' done' : ''}`}
-      onClick={onOpen}
+      onClick={() => onOpen(steps[0]?.id)}
       title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
     >
       {steps.map((s, i) => (
@@ -350,6 +351,11 @@ function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => 
             className={`tool-label ${
               s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
             }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(s.id);
+            }}
+            title={s.status === 'running' ? '工具执行中,点击查看详情' : '点击查看该工具详情'}
           >
             {s.label || toolLabel(s.tool)}
           </span>
@@ -368,10 +374,23 @@ function fmtDur(s: AgentStep): string {
 
 /** 工具调用详情弹出层:纵向时间线。
  * 每个项目展示:工具名称 / 起始时间 / 调用用时,以及单行「工具输入」「工具输出」摘要;
- * 点击项目展开完整输入输出与附件。 */
-function ToolStepsDialog({ steps, onClose }: { steps: AgentStep[]; onClose: () => void }) {
+ * 点击项目展开完整输入输出与附件。
+ * focusId:打开时定位(滚动)到该工具并自动展开,只滚动对话框内部列表,不带动外层聊天滚动。 */
+function ToolStepsDialog({ steps, focusId, onClose }: { steps: AgentStep[]; focusId?: string | null; onClose: () => void }) {
   const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(focusId ?? null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
+  /* 挂载时把当前点击的工具滚动到列表可视区(顶部留一点间距) */
+  useEffect(() => {
+    if (!focusId || !bodyRef.current) return;
+    const el = itemRefs.current.get(focusId);
+    const box = bodyRef.current;
+    if (!el || !box) return;
+    const elRect = el.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    box.scrollTop = box.scrollTop + elRect.top - boxRect.top - 12;
+  }, [focusId]);
   /* 多行内容压成一行摘要 */
   const oneLine = (t?: string) => (t || '').replace(/\s+/g, ' ').trim();
   const stateText = (s: AgentStep) =>
@@ -385,14 +404,21 @@ function ToolStepsDialog({ steps, onClose }: { steps: AgentStep[]; onClose: () =
             <CloseIcon />
           </button>
         </div>
-        <div className="dialog-body toolsteps-list scroll">
+        <div className="dialog-body toolsteps-list scroll" ref={bodyRef}>
           <ol className="tool-timeline">
             {steps.map((s) => {
               const open = openId === s.id;
               const showArgs = !!s.args && s.args !== '{}';
               const showResult = !!s.result;
               return (
-                <li key={s.id} className={`tl-item ${s.status}${open ? ' open' : ''}`}>
+                <li
+                  key={s.id}
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(s.id, el);
+                    else itemRefs.current.delete(s.id);
+                  }}
+                  className={`tl-item ${s.status}${open ? ' open' : ''}`}
+                >
                   <span className={`tl-dot ${s.status}`} />
                   <div
                     className="tl-card"
@@ -645,8 +671,9 @@ const MessageItem = memo(function MessageItem({
     [displayText, msg.blocks]
   );
 
-  /* 内联工具条点击 → 详情弹出层 */
+  /* 内联工具条点击 → 详情弹出层:记录当前点击的工具 id,打开时定位到它 */
   const [toolOpen, setToolOpen] = useState(false);
+  const [toolFocusId, setToolFocusId] = useState<string | null>(null);
 
   /* 展示附件批次:一次 show_files 调用 = 一批(共享 group/intro),按锚点定位到
    * 工具调用处的正文流;无锚点(旧数据)记 MAX 排末尾 */
@@ -781,7 +808,10 @@ const MessageItem = memo(function MessageItem({
                     streaming={!!msg.streaming}
                     cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === lastBlockIndex}
                     stepById={stepById}
-                    onToolClick={() => setToolOpen(true)}
+                    onToolClick={(id) => {
+                      setToolFocusId(id);
+                      setToolOpen(true);
+                    }}
                   />
                 ) : (
                   /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
@@ -796,7 +826,7 @@ const MessageItem = memo(function MessageItem({
                 )
               )}
               {toolOpen && msg.steps && msg.steps.length > 0 && (
-                <ToolStepsDialog steps={msg.steps} onClose={() => setToolOpen(false)} />
+                <ToolStepsDialog steps={msg.steps} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
               )}
             </>
           )}

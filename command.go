@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -129,6 +130,12 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 			return "", err
 		}
 		cmd = exec.Command("cmd", "/c", script)
+		// 隐藏命令行窗口:应用是 GUI 程序,不让 cmd 派生新控制台窗口闪现
+		// (HideWindow + CREATE_NO_WINDOW 双保险,覆盖从终端启动 wails dev 的场景)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: 0x08000000, // CREATE_NO_WINDOW:子进程不创建控制台窗口
+		}
 		// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8
 		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	} else {
@@ -151,8 +158,10 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 			if cmd.Process != nil {
 				pid := cmd.Process.Pid
 				if runtime.GOOS == "windows" {
-					// /T 递归杀全部子进程,/F 强制
-					_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+					// /T 递归杀全部子进程,/F 强制;同样隐藏窗口
+					tk := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+					tk.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+					_ = tk.Run()
 				} else {
 					_ = exec.Command("pkill", "-TERM", "-P", strconv.Itoa(pid)).Run()
 				}

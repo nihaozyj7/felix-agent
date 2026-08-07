@@ -175,6 +175,7 @@ export interface Settings {
   uiFontSize: number; // 界面字号(px):窗口、侧栏、设置界面
   bubbleFontSize: number; // 气泡字号(px):仅聊天气泡与历史列表
   /* ---- 对话行为 ---- */
+  language: string; // 回复语言(注入 system prompt,强制模型使用该语言回复,默认为中文)
   sendShortcut: 'enter' | 'ctrl' | 'shift'; // 发送消息快捷键
   historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
   maxRounds: number; // 单次提问的工具循环轮数上限(默认 50,1-1000)

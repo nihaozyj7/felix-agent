@@ -64,6 +64,7 @@ const DEFAULT_SETTINGS: Settings = {
   uiFontSize: 14,
   bubbleFontSize: 15,
   sendShortcut: 'enter',
+  language: '中文',
   historyLimit: 0,
   maxRounds: 50,
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
@@ -98,6 +99,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
     base.bubbleFontSize = 15;
   /* 对话行为 */
+  if (!base.language || !base.language.trim()) base.language = '中文';
   if (base.sendShortcut !== 'ctrl' && base.sendShortcut !== 'shift') base.sendShortcut = 'enter';
   if (typeof base.historyLimit !== 'number' || base.historyLimit < 0) base.historyLimit = 0;
   /* 单次提问工具循环轮数上限(1-1000,默认 50) */

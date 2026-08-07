@@ -740,3 +740,45 @@ func TestSettingsCorruptCipherKeyCleared(t *testing.T) {
 		t.Fatalf("损坏密文应置空密钥, got %q", cfg.APIKey)
 	}
 }
+
+/* ---------------- 回复语言设置 ---------------- */
+
+// 回复语言注入 system prompt:默认中文;自定义语言跟随;空值回退中文
+func TestSystemPromptLanguage(t *testing.T) {
+	// 默认设置:注入「中文」
+	def := defaultSettings()
+	sys := buildAgentSystem(def, "")
+	if !strings.Contains(sys, "请始终使用「中文」回复") {
+		t.Fatalf("默认语言未注入中文:\n%s", sys)
+	}
+	// 自定义语言:跟随设置
+	cfg := def
+	cfg.Language = "简体中文"
+	sys = buildAgentSystem(cfg, "")
+	if !strings.Contains(sys, "请始终使用「简体中文」回复") {
+		t.Fatalf("自定义语言未注入:\n%s", sys)
+	}
+	if strings.Contains(sys, "「中文」") {
+		t.Fatalf("自定义语言被默认值覆盖:\n%s", sys)
+	}
+	// 空值/空白:回退默认中文
+	cfg.Language = "  "
+	sys = buildAgentSystem(cfg, "")
+	if !strings.Contains(sys, "请始终使用「中文」回复") {
+		t.Fatalf("空语言未回退中文:\n%s", sys)
+	}
+}
+
+// 旧配置无 language 字段:loadSettings 兜底为中文
+func TestSettingsLanguageDefaultFallback(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	dir := mustSettingsDir(t)
+	old := `{"apiServer":"https://api.deepseek.com/v1","apiKey":"","defaultModel":"m","models":["m"]}`
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := a.loadSettings(); cfg.Language != "中文" {
+		t.Fatalf("旧配置 language 应回退中文, got %q", cfg.Language)
+	}
+}

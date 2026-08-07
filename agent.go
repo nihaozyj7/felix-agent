@@ -144,7 +144,11 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	}
 	sb.WriteString("- 你需要调用工具完成任务时,先 read/list 了解现状,再 write/run_command 修改。\n")
 	sb.WriteString("- 展示文件用 show_files,执行命令必须给出用途与可能后果。\n")
-	sb.WriteString("- 回复使用与用户相同的语言。\n\n")
+	lang := strings.TrimSpace(cfg.Language)
+	if lang == "" {
+		lang = "中文"
+	}
+	sb.WriteString("- 请始终使用「" + lang + "」回复,与用户设置的语言保持一致,不要擅自切换为其他语言。\n\n")
 	if mem := workspaceMemory(ws); mem != "" {
 		sb.WriteString(mem)
 		sb.WriteString("\n\n")

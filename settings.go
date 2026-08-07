@@ -49,6 +49,8 @@ type Settings struct {
 	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
 	BubbleFontSize int `json:"bubbleFontSize"` // 气泡字号(px):仅聊天气泡与历史列表
 	/* ---- 对话行为 ---- */
+	// 回复语言:注入 system prompt 强制模型使用该语言回复(默认为中文)
+	Language         string          `json:"language"`
 	SendShortcut     string          `json:"sendShortcut"`     // 发送消息快捷键:"enter" | "ctrl" | "shift"
 	HistoryLimit     int             `json:"historyLimit"`     // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
 	SettingsShortcut *ShortcutConfig `json:"settingsShortcut"` // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
@@ -97,6 +99,7 @@ func defaultSettings() Settings {
 		FontSize:       14,
 		UIFontSize:     14,
 		BubbleFontSize: 15,
+		Language:       "中文",
 		SendShortcut:   "enter",
 		HistoryLimit:   0, // 默认不限制历史保留
 		SettingsShortcut: &ShortcutConfig{
@@ -183,6 +186,10 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.HistoryLimit < 0 {
 		cfg.HistoryLimit = 0
+	}
+	// 回复语言:空值/空白回退默认中文(旧配置无此字段)
+	if strings.TrimSpace(cfg.Language) == "" {
+		cfg.Language = "中文"
 	}
 	if cfg.SettingsShortcut == nil || strings.TrimSpace(cfg.SettingsShortcut.Code) == "" {
 		cfg.SettingsShortcut = &ShortcutConfig{Ctrl: true, Alt: true, Code: "KeyK"}

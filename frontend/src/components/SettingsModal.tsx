@@ -673,6 +673,21 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">
+                      回复语言<small>注入系统提示词,强制模型使用该语言回复</small>
+                    </div>
+                    <div className="setting-ctrl">
+                      <input
+                        className="qs-input"
+                        style={ { width: 140 } }
+                        value={ draft.language ?? '中文' }
+                        onChange={ (e) => set('language', e.target.value.trim() || '中文') }
+                        placeholder="中文"
+                        aria-label="回复语言"
+                      />
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
                       发送消息快捷键<small className="hint">{ sendHint }</small>
                     </div>
                     <div className="setting-ctrl">
