@@ -382,14 +382,10 @@ func init() {
 				return "", err
 			}
 			content := string(data)
-			count := strings.Count(content, p.Old)
-			if count == 0 {
-				return "", fmt.Errorf("未在 %s 中找到要替换的内容(请确认原文精确匹配)", p.Path)
+			replaced, count, err := applyReplace(content, p.Old, p.New, p.ReplaceAll)
+			if err != nil {
+				return "", fmt.Errorf("%s: %v", p.Path, err)
 			}
-			if count > 1 && !p.ReplaceAll {
-				return "", fmt.Errorf("%s 中找到 %d 处匹配,请传 replace_all:true 全部替换,或提供更长的 old 片段以唯一定位", p.Path, count)
-			}
-			replaced := strings.ReplaceAll(content, p.Old, p.New)
 			if err := os.WriteFile(full, []byte(replaced), 0o644); err != nil {
 				return "", err
 			}
