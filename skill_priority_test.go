@@ -2,8 +2,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +58,36 @@ func TestSkillPriorityOverride(t *testing.T) {
 	}
 	if s := got2["same"]; s.Source != "user" || s.Description != "user-version" {
 		t.Fatalf("无工作区时 same 应由用户目录覆盖, got %+v", s)
+	}
+}
+
+// skill 索引注入 system prompt 超上限时截断,防止前缀无限膨胀
+func TestSkillIndexTruncated(t *testing.T) {
+	old := os.Getenv("APPDATA")
+	os.Setenv("APPDATA", t.TempDir())
+	defer os.Setenv("APPDATA", old)
+
+	defDir := defaultSkillDir()
+	for i := 0; i < 60; i++ {
+		p := filepath.Join(defDir, fmt.Sprintf("skill-%02d", i), "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		content := fmt.Sprintf("---\nname: skill-%02d\ndescription: %s\n---\nbody", i, strings.Repeat("长", 30))
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idx := skillIndexText(Settings{}, "")
+	if idx == "" {
+		t.Fatalf("skill 索引不应为空")
+	}
+	// 允许略超(省略提示行本身);但不能超过上限 + 省略行长度 + 余量
+	overhead := len([]rune("- …(更多技能未列出,可直接 use_skill 尝试名称)\n")) + 100
+	if len([]rune(idx)) > maxSkillIndexRunes+overhead {
+		t.Errorf("索引长度 %d 超过上限 %d", len([]rune(idx)), maxSkillIndexRunes)
+	}
+	if !strings.Contains(idx, "更多技能未列出") {
+		t.Errorf("截断后应含省略提示")
 	}
 }

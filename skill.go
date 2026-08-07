@@ -167,7 +167,12 @@ func parseSkillFrontmatter(content, fallback string) (name, desc string) {
 	return strings.TrimSpace(name), strings.TrimSpace(desc)
 }
 
-// skillIndexText 生成注入 system prompt 的 skill 索引段
+// maxSkillIndexRunes skill 索引注入 system prompt 的长度上限(rune):
+// 参考 reasonix 的 IndexMaxChars=4000,防止 skill 过多时前缀膨胀伤害缓存预算
+const maxSkillIndexRunes = 4000
+
+// skillIndexText 生成注入 system prompt 的 skill 索引段(一行式:名 + 描述,
+// 正文永不进前缀,按需 use_skill 加载)。总长度超过 maxSkillIndexRunes 时截断。
 func skillIndexText(cfg Settings, ws string) string {
 	skills := scanSkills(cfg, ws)
 	if len(skills) == 0 {
@@ -176,10 +181,15 @@ func skillIndexText(cfg Settings, ws string) string {
 	var sb strings.Builder
 	sb.WriteString("## 可用技能(Skill)\n以下技能已就绪,需要时用 use_skill 工具加载正文:\n")
 	for _, s := range skills {
-		sb.WriteString("- " + s.Name)
+		line := "- " + s.Name
 		if s.Description != "" {
-			sb.WriteString(": " + s.Description)
+			line += ": " + s.Description
 		}
+		if sb.Len()+len([]rune(line))+1 > maxSkillIndexRunes {
+			sb.WriteString("- …(更多技能未列出,可直接 use_skill 尝试名称)\n")
+			return sb.String()
+		}
+		sb.WriteString(line)
 		sb.WriteString("\n")
 	}
 	return sb.String()

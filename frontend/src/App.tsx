@@ -378,7 +378,9 @@ export default function App() {
     if (!c || c.messages.length === 0) return;
     setChat((s) => ({
       ...s,
-      conversations: s.conversations.map((x) => (x.id === s.activeId ? { ...x, messages: [] } : x)),
+      conversations: s.conversations.map((x) =>
+        x.id === s.activeId ? { ...x, messages: [], compacted: undefined } : x
+      ),
     }));
     toastMsg('已清空当前对话');
   };
@@ -433,7 +435,9 @@ export default function App() {
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
-        c.id === convId ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) } : c
+        c.id === convId
+          ? { ...c, messages: c.messages.filter((m) => m.id !== msgId), compacted: undefined }
+          : c
       ),
     }));
   };
@@ -541,9 +545,17 @@ export default function App() {
   const sendPrompt = (
     convId: string,
     prompt: string,
-    opts: { appendUser: boolean; history: WailsChatMessage[]; isFirst: boolean }
+    opts: {
+      appendUser: boolean;
+      history: WailsChatMessage[];
+      isFirst: boolean;
+      /** 早期对话已压缩为摘要(A1):Go 端直接复用,避免重复压缩 */
+      compacted?: { summary: string; count: number };
+    }
   ) => {
-    const { appendUser, history, isFirst } = opts;
+    const { appendUser, history, isFirst, compacted } = opts;
+    /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
+    let compactedCount = compacted?.count || 0;
     const go = window.go;
     if (!go?.main?.App?.StartStream) {
       toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
@@ -789,8 +801,15 @@ export default function App() {
         const cont = window.confirm('检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话');
         go.main.App.AnswerLoop(ev.requestId, cont);
       } else if (ev.kind === 'context_compacted') {
-        /* 上下文已自动压缩(早期对话摘要化):轻提示,不打断流式输出 */
+        /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
+         * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
         toastMsg(ev.content || '上下文已自动压缩');
+        if (ev.summary && typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
+          compactedCount += ev.coveredCount;
+          patchConv(convId, {
+            compacted: { summary: ev.summary, count: compactedCount },
+          });
+        }
       }
     });
 
@@ -814,7 +833,17 @@ export default function App() {
     /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
      * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
     const maxContextTokens = contextLimitFor(model, settings.contextLimit) ?? 131072;
-    go.main.App.StartStream({ prompt, history, model, convId, requestId, thinking, maxContextTokens });
+    go.main.App.StartStream({
+      prompt,
+      history,
+      model,
+      convId,
+      requestId,
+      thinking,
+      maxContextTokens,
+      compactedSummary: compacted?.summary || '',
+      compactedCount,
+    });
   };
 
   /** 消息转模型对话记录 */
@@ -823,9 +852,13 @@ export default function App() {
     content: m.role === 'user' ? m.text || '' : blocksToText(m.blocks || []) || m.text || '',
   });
 
-  /** 构建发送给模型的上下文:只包含被勾选携带(inContext !== false)的消息 */
+  /** 构建发送给模型的上下文:只包含被勾选携带(inContext !== false)且非空的消息。
+   *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
+   *  否则 compacted.count 的「过滤后条数」口径会错位。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
-    msgs.filter((m) => m.inContext !== false).map(toWailsMsg);
+    msgs
+      .filter((m) => m.inContext !== false && Boolean(m.text || (m.blocks && m.blocks.length)))
+      .map(toWailsMsg);
 
   /* ---------- 发送消息:确定目标会话后走 sendPrompt ---------- */
   const sendMessage = (raw: string) => {
@@ -845,8 +878,14 @@ export default function App() {
     }
 
     const prev = conversations.find((c) => c.id === convId);
-    const history = prev ? toHistory(prev.messages) : [];
-    sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0 });
+    /* A1:早期对话已被压缩为摘要时直接复用——前端全量传历史 + compactedCount,
+     * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史 */
+    const history = toHistory(prev?.messages || []);
+    const compacted =
+      prev?.compacted && prev.compacted.summary
+        ? { summary: prev.compacted.summary, count: Math.min(prev.compacted.count, history.length) }
+        : undefined;
+    sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted });
   };
 
   /* ---------- 消息操作 ---------- */
@@ -869,7 +908,9 @@ export default function App() {
     const history = toHistory(conv.messages.slice(0, idx));
     setChat((s) => ({
       ...s,
-      conversations: s.conversations.map((c) => (c.id === convId ? { ...c, messages: c.messages.slice(0, idx) } : c)),
+      conversations: s.conversations.map((c) =>
+        c.id === convId ? { ...c, messages: c.messages.slice(0, idx), compacted: undefined } : c
+      ),
     }));
     sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
   };
@@ -886,7 +927,9 @@ export default function App() {
     const history = toHistory(conv.messages.slice(0, idx + 1));
     setChat((s) => ({
       ...s,
-      conversations: s.conversations.map((c) => (c.id === convId ? { ...c, messages: c.messages.slice(0, idx + 1) } : c)),
+      conversations: s.conversations.map((c) =>
+        c.id === convId ? { ...c, messages: c.messages.slice(0, idx + 1), compacted: undefined } : c
+      ),
     }));
     sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
   };
@@ -926,6 +969,7 @@ export default function App() {
               ...(snapshot.title ? { title: snapshot.title } : {}),
               ...(snapshot.summary ? { summary: snapshot.summary } : {}),
               messages: msgs,
+              compacted: undefined,
             }
           : c
       ),
@@ -943,21 +987,26 @@ export default function App() {
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
-        c.id === convId ? { ...c, messages: c.messages.filter((m) => m.id !== msgId) } : c
+        c.id === convId ? { ...c, messages: c.messages.filter((m) => m.id !== msgId), compacted: undefined } : c
       ),
     }));
   };
 
   /* ---------- 上下文管理 ---------- */
+
+  /** 清空会话的压缩摘要状态:消息结构/过滤变化后,旧的 count 口径不再可靠 */
+  const clearCompacted = (convId: string) => patchConv(convId, { compacted: undefined });
+
   const toggleMsgContext = (convId: string, msgId: string, inContext: boolean) => {
     patchMsg(convId, msgId, { inContext });
+    clearCompacted(convId); // 过滤变化 → compacted.count 口径失效,重新压缩
   };
 
   const setAllContext = (convId: string, inContext: boolean) => {
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
-        c.id === convId ? { ...c, messages: c.messages.map((m) => ({ ...m, inContext })) } : c
+        c.id === convId ? { ...c, messages: c.messages.map((m) => ({ ...m, inContext })), compacted: undefined } : c
       ),
     }));
   };

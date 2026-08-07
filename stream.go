@@ -20,6 +20,11 @@ type StreamRequest struct {
 	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = Go 端兜底默认)
 	// 用于上下文预算检查与摘要压缩触发
 	MaxContextTokens int `json:"maxContextTokens"`
+	// 早期对话已被压缩为摘要的部分(前端 compacted 回传):
+	// CompactedSummary 为摘要文本,CompactedCount 为其覆盖的前端历史条数。
+	// Go 端直接用摘要替换该段历史,避免每轮重复压缩同样的旧内容(A1)。
+	CompactedSummary string `json:"compactedSummary"`
+	CompactedCount   int    `json:"compactedCount"`
 }
 
 type Usage struct {
@@ -64,6 +69,9 @@ type StreamEvent struct {
 	Result      string             `json:"result,omitempty"`      // 工具执行结果
 	Round       int                `json:"round,omitempty"`       // 工具循环轮次
 	Attachments []StreamAttachment `json:"attachments,omitempty"` // 展示类工具的附件
+	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
+	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
+	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
 }
 
 const streamEventTopic = "chat:stream"

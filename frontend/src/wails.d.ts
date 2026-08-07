@@ -19,6 +19,9 @@ export interface WailsStreamRequest {
   thinking: boolean;
   /** 模型上下文窗口上限(按模型表解析 auto 后传入;0 = Go 端兜底默认) */
   maxContextTokens: number;
+  /** 早期对话已压缩为摘要:Go 端直接复用,避免重复压缩(与 Conversation.compacted 对应) */
+  compactedSummary?: string;
+  compactedCount?: number;
 }
 
 export interface WailsUsage {
@@ -52,6 +55,9 @@ export interface WailsStreamEvent {
   round?: number;
   /* 展示类工具附件 */
   attachments?: { path: string; name: string; size: number; group?: string; intro?: string }[];
+  /* context_compacted 事件字段(A1:摘要复用回写) */
+  summary?: string;
+  coveredCount?: number;
 }
 
 export interface WailsMetaResult {

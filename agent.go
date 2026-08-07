@@ -160,6 +160,37 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	return strings.TrimSpace(sb.String())
 }
 
+// buildAgentMessages 组装 agent 请求消息序列:
+// [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
+// 末尾整体合并相邻 user 消息(摘要块与首条历史 user、连续 user 等),
+// 保证发给模型的序列 user/assistant 交替。
+// 截断只在这里做一次(前端全量传 history + compactedCount,不得再在前端 slice,
+// 否则双重截断会多丢 compactedCount 条历史);空消息跳过。
+func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string) []map[string]any {
+	if compactedCount > 0 {
+		if compactedCount >= len(history) {
+			history = nil
+		} else {
+			history = history[compactedCount:]
+		}
+	}
+	messages := make([]map[string]any, 0, len(history)+4)
+	if strings.TrimSpace(compactedSummary) != "" {
+		messages = append(messages, map[string]any{"role": "user", "content": summaryMsgPrefix + "\n" + compactedSummary})
+	}
+	for _, m := range history {
+		if m.Role != "user" && m.Role != "assistant" {
+			continue
+		}
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": prompt})
+	return mergeAdjacentUsers(messages)
+}
+
 /* ---------------- 非流式带工具调用 ---------------- */
 
 type llmToolCall struct {
@@ -253,18 +284,11 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	actx = context.WithValue(actx, agentCtxKey("app"), a)
 	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
 
-	// 消息序列
-	messages := make([]map[string]any, 0, len(req.History)+4)
-	for _, m := range req.History {
-		if m.Role != "user" && m.Role != "assistant" {
-			continue
-		}
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
-	}
-	messages = append(messages, map[string]any{"role": "user", "content": req.Prompt})
+	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传),
+	// 用摘要替换已覆盖的前段历史,避免每轮重复压缩同样的旧内容(A1)。
+	// 注意:截断只在这里做一次(前端全量传 history + compactedCount,见
+	// buildAgentMessages),两端不能重复 slice,否则会多丢 compactedCount 条历史。
+	messages := buildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt)
 
 	// 工具循环轮数上限:单次提问内由设置控制(默认 50);极端兜底防配置异常
 	maxRounds := cfg.MaxRounds
@@ -302,13 +326,15 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		}
 		// 上下文预算检查:每轮调用前估算一次(毫秒级);超过阈值才触发摘要压缩(低频)
 		if est := estimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
-			if removed, summary := a.compactMessages(ctx, baseURL, apiKey, cfg, &messages, ctxLimit); removed > 0 {
+			if removed, covered, summary := a.compactMessages(ctx, req.ConvId, baseURL, apiKey, cfg, &messages, ctxLimit); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
 				}
 				a.emitStream(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content: fmt.Sprintf("上下文已压缩:丢弃 %d 条旧消息%s", removed, note)})
+					Content:      fmt.Sprintf("上下文已压缩:丢弃 %d 条旧消息%s", removed, note),
+					Summary:      summary,
+					CoveredCount: covered})
 			}
 		}
 		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线

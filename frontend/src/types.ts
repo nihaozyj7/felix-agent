@@ -155,6 +155,10 @@ export interface Conversation {
   thinking?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
+  /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。
+   * summary = 摘要文本;count = 已覆盖的「过滤后历史条数」
+   * (toHistory 输出口径,即后端跳过前 count 条)。随 localStorage 持久化。 */
+  compacted?: { summary: string; count: number };
 }
 
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];

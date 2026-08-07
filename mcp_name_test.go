@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
 )
 
 func TestSanitizeMCPName(t *testing.T) {
@@ -27,6 +29,36 @@ func TestSanitizeMCPName(t *testing.T) {
 		// 往返
 		if back := decodeMCPName(got); back != c.in {
 			t.Errorf("decode(%q) = %q, want %q", got, back, c.in)
+		}
+	}
+}
+
+// MCP 工具 schema 必须按工具名排序:请求体 tools 顺序稳定 → 前缀缓存命中率更高
+func TestMCPToolSchemasSorted(t *testing.T) {
+	app := &App{mcp: newMCPManager()}
+	app.mcp.mu.Lock()
+	app.mcp.conns["srv"] = &mcpConn{
+		status: "connected",
+		tools: []mcp.Tool{
+			{Name: "zeta", Description: "z", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+			{Name: "alpha", Description: "a", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+			{Name: "mid", Description: "m", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+		},
+	}
+	app.mcp.mu.Unlock()
+
+	tools := app.mcpToolSchemas()
+	if len(tools) != 3 {
+		t.Fatalf("schema 数 = %d, want 3", len(tools))
+	}
+	names := make([]string, 0, len(tools))
+	for _, s := range tools {
+		names = append(names, s["function"].(map[string]any)["name"].(string))
+	}
+	want := []string{"mcp__srv__alpha", "mcp__srv__mid", "mcp__srv__zeta"}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("工具顺序 = %v, want %v(按名排序)", names, want)
 		}
 	}
 }

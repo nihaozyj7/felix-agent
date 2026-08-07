@@ -44,6 +44,8 @@ const (
 	compactKeepTurns = 2
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
 	compactTargetRatio = 0.6
+	// summaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩
+	summaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -241,55 +243,184 @@ func splitMessageTurns(messages []map[string]any) [][]map[string]any {
 	return turns
 }
 
-// compactMessages 摘要压缩最旧的用户回合,直到剩余估算 ≤ limit × 60%。
-// 保底保留最近 compactKeepTurns 个回合(最近完整回合 + 当前 prompt)。
-// 摘要生成失败(无 titleModel / 调用失败)时降级为直接丢弃被压缩回合,保证对话继续。
-// 返回被压缩的消息条数(0 = 未触发)与生成的摘要(空 = 未生成摘要)。
-func (a *App) compactMessages(ctx context.Context, baseURL, apiKey string, cfg Settings, messages *[]map[string]any, ctxLimit int) (int, string) {
+// isSummaryMessage 判断消息是否为压缩摘要占位(user 消息 + 固定前缀)
+func isSummaryMessage(m map[string]any) bool {
+	role, _ := m["role"].(string)
+	if role != "user" {
+		return false
+	}
+	c, _ := m["content"].(string)
+	return strings.HasPrefix(c, summaryMsgPrefix)
+}
+
+// countFrontMessages 统计消息块中「前端历史条数」:user + 纯文本 assistant。
+// 带 tool_calls 的 assistant 与 tool 消息在前端历史中无对应条目,不计入——
+// 前端据此记录「已压缩进度」,下次请求直接复用摘要,避免重复压缩。
+func countFrontMessages(msgs []map[string]any) int {
+	n := 0
+	for _, m := range msgs {
+		role, _ := m["role"].(string)
+		switch role {
+		case "user":
+			n++
+		case "assistant":
+			if _, has := m["tool_calls"]; !has {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// dropToolRoundTrips 从回合中免费移除「assistant(tool_calls) + 紧随的 tool 结果」
+// 往返组,保证消息序列合法(assistant.tool_calls 与其 tool 结果成对删除);
+// 保留 user 与纯文本 assistant。对应 reasonix 的 snip/prune 免费裁剪层——
+// 旧 tool 结果本就是「预览 + 路径」(价值分级产物),丢弃损失极小,且不调模型。
+func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) {
+	i := 0
+	for i < len(turn) {
+		role, _ := turn[i]["role"].(string)
+		if role == "assistant" {
+			if _, has := turn[i]["tool_calls"]; has {
+				j := i + 1
+				for j < len(turn) {
+					if r, _ := turn[j]["role"].(string); r == "tool" {
+						j++
+						continue
+					}
+					break
+				}
+				dropped = append(dropped, turn[i:j]...)
+				i = j
+				continue
+			}
+		}
+		kept = append(kept, turn[i])
+		i++
+	}
+	return kept, dropped
+}
+
+// mergeAdjacentUsers 合并相邻的 user 消息(免费裁剪可能把回合裁到只剩 user、
+// 前端 inContext 过滤导致连续 user、摘要块与首条未覆盖 user 相邻等),
+// 保证发给模型的序列 user/assistant 交替,避免部分 API 拒绝连续 user。
+// 摘要块合并后仍以 summaryMsgPrefix 开头,isSummaryMessage 保护不失效。
+func mergeAdjacentUsers(msgs []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		if len(out) > 0 {
+			last := out[len(out)-1]
+			if lr, _ := last["role"].(string); lr == "user" {
+				if cr, _ := m["role"].(string); cr == "user" {
+					lc, _ := last["content"].(string)
+					cc, _ := m["content"].(string)
+					last["content"] = lc + "\n\n" + cc
+					continue
+				}
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// compactMessages 分层压缩最旧回合,直到剩余估算 ≤ limit × 60%:
+//
+//	① 免费裁剪旧工具往返组(不调模型;对应 reasonix snip/prune 层);
+//	② 仍超预算才调用低成本模型把最旧完整回合压成摘要(付费);
+//	③ 摘要生成失败时降级为直接丢弃被压缩回合,保证对话继续。
+//
+// 摘要块(以 summaryMsgPrefix 开头)永不被压缩;保底保留最近 compactKeepTurns 个回合。
+// 所有被移除的消息先归档到 archive/<convId>(见 archive.go),不永久丢失。
+// 返回:removed 被移除的消息条数(0 = 未触发);
+//
+//	coveredFront 被覆盖的「前端历史条数」(user + 纯文本 assistant),前端据此
+//	记录已压缩进度,下次请求直接复用摘要,避免重复压缩;
+//	summary 生成的摘要(空 = 未生成/未触发)。
+func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey string, cfg Settings, messages *[]map[string]any, ctxLimit int) (removed, coveredFront int, summary string) {
 	if ctxLimit <= 0 {
 		ctxLimit = defaultContextTokens
 	}
 	target := int(float64(ctxLimit) * compactTargetRatio)
-	turns := splitMessageTurns(*messages)
-	if len(turns) <= compactKeepTurns {
-		return 0, ""
+	msgs := *messages
+
+	turns := splitMessageTurns(msgs)
+	// 摘要块(最早,由上次压缩生成)永不压缩:从其后开始找可压缩回合
+	start := 0
+	if len(turns) > 0 && isSummaryMessage(turns[0][0]) {
+		start = 1
 	}
-	// 从最前累积可移除块,直到剩余估算 ≤ target
-	remainTokens := estimateMessagesTokens(*messages)
-	toRemove := 0
-	for i := 0; i < len(turns)-compactKeepTurns; i++ {
-		if remainTokens <= target {
-			break
-		}
-		remainTokens -= estimateMessagesTokens(turns[i])
-		toRemove = i + 1
-	}
-	if toRemove == 0 {
-		return 0, ""
+	removable := turns[start:]
+	if len(removable) <= compactKeepTurns {
+		return 0, 0, ""
 	}
 
 	var removedMsgs []map[string]any
-	for _, t := range turns[:toRemove] {
-		removedMsgs = append(removedMsgs, t...)
-	}
-	summary := ""
-	if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
-		summary = a.buildCompactionSummary(ctx, baseURL, apiKey, titleModel, removedMsgs)
+	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
+	var compactedBlocks []map[string]any
+	remain := estimateMessagesTokens(msgs)
+
+	// 阶段①:免费裁剪旧 tool 往返组(成对删除,序列保持合法,不调模型)
+	for i := 0; i < len(removable)-compactKeepTurns; i++ {
+		if remain <= target {
+			break
+		}
+		if len(removable[i]) <= 1 {
+			continue // 单条 user 回合无往返可裁
+		}
+		kept, dropped := dropToolRoundTrips(removable[i])
+		if len(dropped) == 0 {
+			continue
+		}
+		remain -= estimateMessagesTokens(dropped)
+		removedMsgs = append(removedMsgs, dropped...)
+		removable[i] = kept
 	}
 
-	// 重组消息:剩余回合 + (可选)摘要头
-	merged := make([]map[string]any, 0, len(*messages)-len(removedMsgs)+1)
-	for _, t := range turns[toRemove:] {
+	// 阶段②:仍超预算 → 最旧完整回合摘要化(或降级丢弃)
+	toRemove := 0
+	for i := 0; i < len(removable)-compactKeepTurns; i++ {
+		if remain <= target {
+			break
+		}
+		remain -= estimateMessagesTokens(removable[i])
+		removedMsgs = append(removedMsgs, removable[i]...)
+		compactedBlocks = append(compactedBlocks, removable[i]...)
+		toRemove = i + 1
+	}
+	if toRemove == 0 && len(removedMsgs) == 0 {
+		return 0, 0, ""
+	}
+	// 摘要输入 = 现有摘要块(若有,防止多次压缩时前段覆盖区信息丢失)
+	// + 本次整块移除的回合;仅当本次确实移除了完整回合时才生成新摘要
+	// (纯免费裁剪阶段不调模型)
+	if len(compactedBlocks) > 0 {
+		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
+			summaryInput := compactedBlocks
+			if start > 0 {
+				summaryInput = append(append([]map[string]any{}, turns[0]...), compactedBlocks...)
+			}
+			summary = a.buildCompactionSummary(ctx, baseURL, apiKey, titleModel, summaryInput)
+		}
+	}
+
+	// 归档被移除的原始消息(防御性兜底,失败不影响压缩)
+	writeArchive(convId, removedMsgs)
+	coveredFront = countFrontMessages(removedMsgs)
+
+	// 重组:摘要块(若有)+ 保留回合(含阶段①裁剪结果)
+	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
+	for _, t := range turns[:start] {
 		merged = append(merged, t...)
 	}
-	if strings.TrimSpace(summary) != "" {
-		merged = append([]map[string]any{{
-			"role":    "user",
-			"content": "(上下文摘要,由旧对话压缩而来)\n" + summary,
-		}}, merged...)
+	for i, t := range removable {
+		if i < toRemove {
+			continue
+		}
+		merged = append(merged, t...)
 	}
-	*messages = merged
-	return len(removedMsgs), summary
+	*messages = mergeAdjacentUsers(merged)
+	return len(removedMsgs), coveredFront, summary
 }
 
 // buildCompactionSummary 调低成本模型把被压缩的对话块压成摘要;失败返回空串

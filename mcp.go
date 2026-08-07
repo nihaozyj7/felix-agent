@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -287,6 +288,13 @@ func (a *App) mcpToolSchemas() []map[string]any {
 			})
 		}
 	}
+	// 按工具名排序:工具 schema 顺序固定 → 请求字节稳定 → 供应商 prompt-cache
+	// 命中率更高(MCP 工具随连接时序变化会打乱顺序,导致前缀缓存 miss)
+	sort.Slice(out, func(i, j int) bool {
+		ni, _ := out[i]["function"].(map[string]any)["name"].(string)
+		nj, _ := out[j]["function"].(map[string]any)["name"].(string)
+		return ni < nj
+	})
 	return out
 }
 
