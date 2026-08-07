@@ -11,6 +11,7 @@ const TOOL_LABELS: Record<string, string> = {
   use_skill: '加载技能',
   show_files: '展示文件',
   run_command: '执行命令',
+  run_js: '执行JS',
 };
 
 /**
@@ -47,6 +48,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   forget: { keyword: '关键字' },
   use_skill: { skill: '技能名' },
   show_files: { paths: '文件列表', group: '分组', intro: '介绍' },
+  run_js: { code: '代码', timeout: '超时(秒)' },
 };
 
 const MAX_ARG_VALUE = 200;

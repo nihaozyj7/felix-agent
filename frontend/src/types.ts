@@ -53,6 +53,8 @@ export interface AgentStep {
   error?: string; // 错误信息
   status: 'running' | 'done' | 'error' | 'denied';
   time: string;
+  /** 工具调用时已输出的正文字符数(内联锚点:工具条跟随在调用时刻的正文末尾;旧数据缺省时兜底显示在正文尾部) */
+  offset?: number;
   /** 展示类工具(show_files)产生的附件 */
   attachments?: Attachment[];
 }

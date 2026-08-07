@@ -79,6 +79,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
   { name: 'show_files', desc: '展示文件为附件(可另存)' },
   { name: 'run_command', desc: '执行命令行命令(需确认)', alwaysAsk: true },
+  { name: 'run_js', desc: 'QuickJS 沙箱执行 JavaScript(计算/转换)', readOnly: true },
 ];
 
 /* ---- 外观选项 ---- */

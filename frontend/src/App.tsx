@@ -411,7 +411,9 @@ export default function App() {
                   return {
                     ...m,
                     steps: (m.steps || []).map((st) =>
-                      st.id === step.id ? { ...st, ...step, status: st.status, time: st.time } : st
+                      st.id === step.id
+                        ? { ...st, ...step, status: st.status, time: st.time, offset: st.offset ?? step.offset }
+                        : st
                     ),
                   };
                 }
@@ -658,6 +660,10 @@ export default function App() {
           args: ev.args,
           status: 'running',
           time: nowTime(),
+          /* 内联锚点:当前已输出的正文字符数 = 工具调用发生处;
+           * 流中先上报工具名(此时正文可能只输出了一部分),执行阶段的重复
+           * tool_call 事件在 addStep 合并时保留首次记录的 offset。 */
+          offset: acc.length,
         };
         addStep(convId, aiMsgId, step);
       } else if (ev.kind === 'tool_result') {

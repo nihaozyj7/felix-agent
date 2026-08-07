@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
@@ -25,48 +26,49 @@ function BlockView({
   pk,
   streaming,
   cursorAtEnd,
+  stepById,
+  onToolClick,
 }: {
   block: Block;
   pk: string;
   streaming: boolean;
   /** 是否为最后一个块:流式时在其最后一行文本末尾追加光标 */
   cursorAtEnd: boolean;
+  /** 工具步骤映射(callId → step),用于把内联工具条锚点替换为组件 */
+  stepById: Map<string, AgentStep>;
+  /** 点击内联工具条打开详情 */
+  onToolClick: (id: string) => void;
 }) {
   const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
   switch (block.type) {
     case 'p':
       return (
         <p className="md-block">
-          {renderInline(block.text, pk)}
-          {cursor}
+          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
         </p>
       );
     case 'h1':
       return (
         <h1 className="md-block">
-          {renderInline(block.text, pk)}
-          {cursor}
+          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
         </h1>
       );
     case 'h2':
       return (
         <h2 className="md-block">
-          {renderInline(block.text, pk)}
-          {cursor}
+          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
         </h2>
       );
     case 'h3':
       return (
         <h3 className="md-block">
-          {renderInline(block.text, pk)}
-          {cursor}
+          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
         </h3>
       );
     case 'h4':
       return (
         <h4 className="md-block">
-          {renderInline(block.text, pk)}
-          {cursor}
+          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
         </h4>
       );
     case 'hr':
@@ -76,8 +78,12 @@ function BlockView({
         <ul className="md-block">
           {block.items.map((it, i) => (
             <li key={i}>
-              {renderInline(it, `${pk}-li${i}`)}
-              {cursorAtEnd && i === block.items.length - 1 ? cursor : null}
+              {renderSegments(it, {
+                pk: `${pk}-li${i}`,
+                stepById,
+                onToolClick,
+                cursor: cursorAtEnd && i === block.items.length - 1 ? cursor : null,
+              })}
             </li>
           ))}
         </ul>
@@ -87,17 +93,22 @@ function BlockView({
         <blockquote className="md-block">
           {block.text.split('\n').map((line, i) => (
             <span key={i}>
-              {renderInline(line, `${pk}-q${i}`)}
-              {cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null}
+              {renderSegments(line, {
+                pk: `${pk}-q${i}`,
+                stepById,
+                onToolClick,
+                cursor: cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null,
+              })}
               {i < block.text.split('\n').length - 1 && <br />}
             </span>
           ))}
         </blockquote>
       );
     case 'code':
+      /* 代码块内不内联插入工具条(会破坏代码),占位符清理为空白 */
       return (
         <div className="md-block">
-          <CodeBlock code={block.text} lang={block.lang} streaming={streaming} />
+          <CodeBlock code={stripToolTokens(block.text)} lang={block.lang} streaming={streaming} />
         </div>
       );
     case 'table':
@@ -107,7 +118,7 @@ function BlockView({
             <thead>
               <tr>
                 {block.headers.map((h, hi) => (
-                  <th key={hi}>{renderInline(h, `${pk}-th${hi}`)}</th>
+                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick })}</th>
                 ))}
               </tr>
             </thead>
@@ -115,7 +126,7 @@ function BlockView({
               {block.rows.map((r, ri) => (
                 <tr key={ri}>
                   {r.map((c, ci) => (
-                    <td key={ci}>{renderInline(c, `${pk}-td${ri}-${ci}`)}</td>
+                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick })}</td>
                   ))}
                 </tr>
               ))}
@@ -200,89 +211,172 @@ function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: numbe
   );
 }
 
-/* ============ 工具调用步骤(agent 模式:摘要条 + 点击弹出层展开) ============ */
+/* ============ 工具调用步骤(agent 模式:内联跟随正文,点击弹出层展开) ============ */
 function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function ToolSteps({ steps }: { steps: AgentStep[] }) {
-  const [open, setOpen] = useState(false);
-  if (steps.length === 0) return null;
-  const doneCount = steps.filter((s) => s.status === 'done').length;
+/* ---- 工具条内联锚点:在 markdown 源文本中插入占位符,渲染时替换为内联工具条 ---- */
+
+/** 占位符前缀/后缀:控制字符保证不参与 markdown 语法解析 */
+const TOOL_TOKEN = '\u0001tool:';
+const TOOL_TOKEN_END = '\u0001';
+const TOOL_TOKEN_RE = /\u0001tool:[^\u0001]*\u0001/g;
+
+/** 把工具步骤按 offset 锚点插入正文文本(多个同位置步骤连续占位,渲染时合并为一组)。
+ * 流式渐进渲染期间 msg.text 短于已接收正文,offset 会被 clamp 到渲染末尾——
+ * 这是预期行为:工具条先贴住「当前已渲染正文」的尾部,渲染追平后自然落回锚点。 */
+function buildDisplayText(text: string, steps: AgentStep[]): string {
+  if (!steps || steps.length === 0) return text || '';
+  const anchored = steps
+    .filter((s) => typeof s.offset === 'number' && s.offset >= 0)
+    .sort((a, b) => (a.offset as number) - (b.offset as number));
+  let out = '';
+  let last = 0;
+  for (const s of anchored) {
+    const off = Math.min(Math.max(0, s.offset as number), text.length);
+    if (off < last) continue; // 防御:重复锚点已插入
+    out += text.slice(last, off) + TOOL_TOKEN + s.id + TOOL_TOKEN_END;
+    last = off;
+  }
+  out += text.slice(last);
+  /* 无锚点 / 锚点非法(负值、NaN)的旧数据:兜底追加(正文末尾,内联不换行) */
+  const tail = steps.filter((s) => typeof s.offset !== 'number' || !(s.offset >= 0));
+  if (tail.length > 0) out += tail.map((s) => TOOL_TOKEN + s.id + TOOL_TOKEN_END).join('');
+  return out;
+}
+
+/** 把含占位符的文本切分为「文本段 / 工具 id 段」交替序列 */
+function splitByToolTokens(text: string): { kind: 'text' | 'tool'; value: string }[] {
+  const out: { kind: 'text' | 'tool'; value: string }[] = [];
+  let idx = 0;
+  while (true) {
+    const s = text.indexOf(TOOL_TOKEN, idx);
+    if (s < 0) {
+      if (idx < text.length) out.push({ kind: 'text', value: text.slice(idx) });
+      break;
+    }
+    const e = text.indexOf(TOOL_TOKEN_END, s + TOOL_TOKEN.length);
+    if (e < 0) {
+      if (idx < text.length) out.push({ kind: 'text', value: text.slice(idx) });
+      break;
+    }
+    if (s > idx) out.push({ kind: 'text', value: text.slice(idx, s) });
+    out.push({ kind: 'tool', value: text.slice(s + TOOL_TOKEN.length, e) });
+    idx = e + 1;
+  }
+  return out;
+}
+
+/** 清理占位符(代码块等不宜内联插入的场景) */
+function stripToolTokens(text: string): string {
+  return text.replace(TOOL_TOKEN_RE, '');
+}
+
+/** 渲染文本段:普通文本走 renderInline,占位符替换为内联工具条(连续占位符合并为一组) */
+function renderSegments(
+  text: string,
+  opts: { pk: string; stepById: Map<string, AgentStep>; onToolClick: (id: string) => void; cursor?: ReactNode }
+): ReactNode[] {
+  const { pk, stepById, onToolClick, cursor } = opts;
+  const parts: ReactNode[] = [];
+  let ri = 0;
+  let ti = 0;
+  let toolRun: AgentStep[] = [];
+  const flushTool = () => {
+    if (toolRun.length > 0) {
+      const group = toolRun;
+      toolRun = [];
+      parts.push(
+        <ToolStepsInline key={`${pk}-t${ti++}`} steps={group} onOpen={() => onToolClick(group[0].id)} />
+      );
+    }
+  };
+  for (const seg of splitByToolTokens(text)) {
+    if (seg.kind === 'text') {
+      if (seg.value) {
+        flushTool();
+        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`));
+      }
+    } else {
+      const st = stepById.get(seg.value);
+      if (st) toolRun.push(st);
+    }
+  }
+  flushTool();
+  if (cursor) parts.push(cursor);
+  return parts;
+}
+
+/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情 */
+function ToolStepsInline({ steps, onOpen }: { steps: AgentStep[]; onOpen: () => void }) {
   const running = steps.some((s) => s.status === 'running');
-  const denied = steps.some((s) => s.status === 'denied');
   const failed = steps.some((s) => s.status === 'error');
-  const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
-
+  const denied = steps.some((s) => s.status === 'denied');
   return (
-    <>
-      <button
-        className="tool-steps-bar"
-        title="点击查看工具调用详情"
-        onClick={() => setOpen(true)}
-      >
-        <span className="tool-steps-bar-icon">⚙</span>
-        <span className="tool-steps-bar-text">
-          工具调用 ·{' '}
-          {steps.map((s, i) => (
-            <span key={s.id}>
-              {i > 0 && <span className="tool-sep"> → </span>}
-              <span
-                className={`tool-label ${
-                  s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
-                }`}
-              >
-                {nameOf(s)}
-              </span>
-            </span>
-          ))}
+    <span
+      className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}`}
+      onClick={onOpen}
+      title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
+    >
+      <span className="tool-steps-inline-icon">⚙</span>
+      {steps.map((s, i) => (
+        <span key={s.id}>
+          {i > 0 && <span className="tool-sep"> → </span>}
+          <span
+            className={`tool-label ${
+              s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
+            }`}
+          >
+            {s.label || toolLabel(s.tool)}
+          </span>
         </span>
-        <span className="tool-steps-bar-state">
-          {running ? '执行中…' : `${doneCount}/${steps.length} 完成`}
-          {failed ? ' · 有失败' : ''}
-          {denied ? ' · 有拒绝' : ''}
-        </span>
-      </button>
+      ))}
+      {running && <span className="tool-steps-inline-state">…</span>}
+    </span>
+  );
+}
 
-      {open && (
-        <div className="overlay" onClick={() => setOpen(false)}>
-          <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="dialog-head">
-              <span className="toolask-title">工具调用详情</span>
-              <button className="icon-btn" aria-label="关闭" onClick={() => setOpen(false)}>
-                <CloseIcon />
-              </button>
-            </div>
-            <div className="dialog-body toolsteps-list scroll">
-              {steps.map((s) => (
-                <div key={s.id} className={`tool-step ${s.status}`}>
-                  <div className="tool-step-head">
-                    <span className={`tool-step-dot ${s.status}`}></span>
-                    <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{nameOf(s)}</code>
-                    <span className="tool-step-state">
-                      {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
-                    </span>
-                  </div>
-                  {s.args && s.args !== '{}' && <pre className="tool-step-args">{s.args}</pre>}
-                  {s.result && <pre className="tool-step-result">{s.result}</pre>}
-                  {s.attachments && s.attachments.length > 0 && (
-                    <div className="tool-step-files">
-                      {s.attachments.map((a) => (
-                        <span key={a.path} className="tool-step-file" title={a.path}>
-                          📎 {a.name} ({fmtSize(a.size)})
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+/** 工具调用详情弹出层 */
+function ToolStepsDialog({ steps, onClose }: { steps: AgentStep[]; onClose: () => void }) {
+  const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="dialog-head">
+          <span className="toolask-title">工具调用详情</span>
+          <button className="icon-btn" aria-label="关闭" onClick={onClose}>
+            <CloseIcon />
+          </button>
         </div>
-      )}
-    </>
+        <div className="dialog-body toolsteps-list scroll">
+          {steps.map((s) => (
+            <div key={s.id} className={`tool-step ${s.status}`}>
+              <div className="tool-step-head">
+                <span className={`tool-step-dot ${s.status}`}></span>
+                <code className={`tool-step-name ${s.status === 'running' ? 'tool-running' : ''}`}>{nameOf(s)}</code>
+                <span className="tool-step-state">
+                  {s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败'}
+                </span>
+              </div>
+              {s.args && s.args !== '{}' && <pre className="tool-step-args">{s.args}</pre>}
+              {s.result && <pre className="tool-step-result">{s.result}</pre>}
+              {s.attachments && s.attachments.length > 0 && (
+                <div className="tool-step-files">
+                  {s.attachments.map((a) => (
+                    <span key={a.path} className="tool-step-file" title={a.path}>
+                      📎 {a.name} ({fmtSize(a.size)})
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -424,11 +518,22 @@ const MessageItem = memo(function MessageItem({
   onDeleteMsg,
   onReanswer,
 }: MessageItemProps) {
-  /* blocks 依赖 text 缓存,避免流式更新时反复解析全文 */
-  const blocks = useMemo<Block[]>(
-    () => (msg.text ? markdownToBlocks(msg.text) : msg.blocks || []),
-    [msg.text, msg.blocks]
+  /* 工具步骤映射:callId → step(内联工具条锚点替换用) */
+  const stepById = useMemo<Map<string, AgentStep>>(
+    () => new Map((msg.steps || []).map((s) => [s.id, s])),
+    [msg.steps]
   );
+
+  /* blocks 依赖 text + steps 缓存:工具步骤锚点先插入占位符再解析 markdown,
+   * 避免流式更新时反复解析全文;锚点随正文增长保持稳定位置 */
+  const displayText = useMemo(() => buildDisplayText(msg.text || '', msg.steps || []), [msg.text, msg.steps]);
+  const blocks = useMemo<Block[]>(
+    () => (displayText ? markdownToBlocks(displayText) : msg.blocks || []),
+    [displayText, msg.blocks]
+  );
+
+  /* 内联工具条点击 → 详情弹出层 */
+  const [toolOpen, setToolOpen] = useState(false);
 
   /* 展示附件批次:按工具步骤分组(一次 show_files 调用 = 一批,共享 group/intro) */
   const batches = useMemo<AttachmentBatch[]>(
@@ -519,7 +624,6 @@ const MessageItem = memo(function MessageItem({
           ) : (
             <>
               {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
-              {msg.steps && msg.steps.length > 0 && <ToolSteps steps={msg.steps} />}
               {blocks.map((b, i) => (
                 <BlockView
                   key={i}
@@ -527,6 +631,8 @@ const MessageItem = memo(function MessageItem({
                   pk={`m${i}`}
                   streaming={!!msg.streaming}
                   cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === blocks.length - 1}
+                  stepById={stepById}
+                  onToolClick={() => setToolOpen(true)}
                 />
               ))}
               <Attachments
@@ -536,6 +642,9 @@ const MessageItem = memo(function MessageItem({
                 onReadInlineHtml={onReadInlineHtml}
                 onSaveFolder={onSaveFolder}
               />
+              {toolOpen && msg.steps && msg.steps.length > 0 && (
+                <ToolStepsDialog steps={msg.steps} onClose={() => setToolOpen(false)} />
+              )}
             </>
           )}
         </div>
