@@ -30,6 +30,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse,工具以 `mcp__<server>__<tool>` 暴露
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
+- `appmemory.go` — 应用级持久记忆(所有对话共享):JSONL + 内存缓存 + 余弦语义检索;嵌入走 OpenAI 兼容 `/embeddings`(设置中独立配置向量模型,留空继承对话配置);App 方法 SaveMemory/QueryMemory/ListMemories/DeleteMemory/TestEmbedding + agent 工具 save_memory/query_memory;前端入口 `components/MemoryPanel.tsx`(顶栏记忆库按钮)
 - `stream.go` — SSE 流式对话(`chat:stream` 事件)
 - `frontend/src/App.tsx` — 前端主状态;`components/` 各 UI 组件;`utils/markdown.ts` 轻量渲染;`wails.d.ts` 绑定类型
 

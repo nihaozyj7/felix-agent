@@ -3836,3 +3836,35 @@ details.adv .adv-body {
   background: rgba(0, 122, 204, 0.08);
   font-weight: 600;
 }
+
+/* ===== 应用级记忆面板 ===== */
+.memory-dialog {
+  width: 640px;
+}
+.memory-dialog .dialog-body {
+  overflow-y: auto;
+  padding: 14px 16px 20px;
+}
+.memory-dialog .section + .section {
+  margin-top: 18px;
+}
+.memory-result {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--bg-soft, var(--bg));
+}
+.memory-answer {
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.memory-hit {
+  padding: 6px 0;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+}
+.memory-hit:first-of-type {
+  border-top: none;
+}

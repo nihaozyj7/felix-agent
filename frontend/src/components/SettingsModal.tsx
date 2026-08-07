@@ -10,6 +10,8 @@ interface SettingsModalProps {
   onSave: (data: Settings) => void
   /** 拉取模型列表(包装 Go FetchModels;浏览器模式返回 Promise.reject) */
   onFetchModels: (baseURL: string, apiKey: string) => Promise<string[]>
+  /** 测试向量模型连接(包装 Go TestEmbedding;浏览器模式返回 Promise.reject) */
+  onTestEmbedding: (req: { server: string; key: string; model: string }) => Promise<{ ok: boolean; dim: number; error: string }>
   /** MCP:刷新连接并返回状态 */
   onRefreshMCP: () => Promise<MCPStatus[]>
   /** 技能:扫描列表 */
@@ -129,7 +131,7 @@ function shortcutConflict(s: ShortcutConfig): string | null {
   return null
 }
 
-export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, onRefreshMCP, onListSkills, onDefaultSkillDir, onBrowseFolder, onOpenDir }: SettingsModalProps) {
+export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, onTestEmbedding, onRefreshMCP, onListSkills, onDefaultSkillDir, onBrowseFolder, onOpenDir }: SettingsModalProps) {
   const [draft, setDraft] = useState<Settings>(initial)
   const [tab, setTab] = useState<SetTabKey>('appearance')
   const [showKey, setShowKey] = useState(false)
@@ -140,6 +142,10 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
   /* 连接测试状态 */
   const [connState, setConnState] = useState<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null })
   const [testing, setTesting] = useState(false)
+  /* 向量模型测试状态 */
+  const [embedState, setEmbedState] = useState<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null })
+  const [embedTesting, setEmbedTesting] = useState(false)
+  const [embedShowKey, setEmbedShowKey] = useState(false)
 
   /* MCP tab 状态 */
   const [mcpStatus, setMcpStatus] = useState<MCPStatus[] | null>(null)
@@ -190,6 +196,8 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
       setRecText(null)
       setExpandedMCP({})
       setConnState({ text: '— 未测试', ok: null })
+      setEmbedState({ text: '— 未测试', ok: null })
+      setEmbedShowKey(false)
       setSaveState('● 已保存')
       if (initial.mcpServers.some((s) => s.enabled)) {
         onRefreshMCP().then(setMcpStatus).catch(() => undefined)
@@ -333,6 +341,26 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
     } finally {
       setFetching(false)
       setTesting(false)
+      if (asTest) setConnState((s) => (s.ok === null ? { text: '✕ 测试失败', ok: false } : s))
+    }
+  }
+
+  /* 向量模型(嵌入)连接测试:发一次真实嵌入请求验证 */
+  const testEmbedding = async () => {
+    setEmbedTesting(true)
+    setEmbedState({ text: '… 测试中', ok: null })
+    try {
+      const res = await onTestEmbedding({
+        server: draft.embeddingServer.trim(),
+        key: draft.embeddingKey.trim(),
+        model: draft.embeddingModel.trim(),
+      })
+      if (res.ok) setEmbedState({ text: `✓ 连接成功 · 向量维度 ${res.dim}`, ok: true })
+      else setEmbedState({ text: `✕ ${res.error}`, ok: false })
+    } catch {
+      setEmbedState({ text: '✕ 测试失败(请检查配置)', ok: false })
+    } finally {
+      setEmbedTesting(false)
     }
   }
 
@@ -991,6 +1019,87 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                 <div className="section">
                   <div className="section-head">
                     <span className="section-no">04</span>
+                    <span className="section-title">向量模型(嵌入)</span>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      接口地址<small>提供 /embeddings 的服务端点;留空继承上方服务配置</small>
+                    </div>
+                    <div className="setting-ctrl wide">
+                      <input
+                        className="qs-input"
+                        placeholder="https://api.siliconflow.cn/v1"
+                        value={ draft.embeddingServer }
+                        onChange={ (e) => set('embeddingServer', e.target.value) }
+                        spellCheck={ false }
+                      />
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      密钥<small>留空继承上方 API 密钥</small>
+                    </div>
+                    <div className="setting-ctrl wide">
+                      <span className="pass-field" style={ { flex: 1, position: 'relative', display: 'flex', alignItems: 'center', minWidth: 0 } }>
+                        <input
+                          className="qs-input"
+                          style={ { flex: 1, minWidth: 0, paddingRight: 30 } }
+                          type={ embedShowKey ? 'text' : 'password' }
+                          placeholder="sk-…"
+                          value={ draft.embeddingKey }
+                          onChange={ (e) => set('embeddingKey', e.target.value) }
+                          spellCheck={ false }
+                        />
+                        <button
+                          className="icon-btn"
+                          style={ { position: 'absolute', right: 2, width: 26, height: 26 } }
+                          title={ embedShowKey ? '隐藏密钥' : '显示密钥' }
+                          aria-label={ embedShowKey ? '隐藏密钥' : '显示密钥' }
+                          onClick={ () => setEmbedShowKey((s) => !s) }
+                        >
+                          { embedShowKey ? <EyeOffIcon /> : <EyeIcon /> }
+                        </button>
+                      </span>
+                      <button
+                        className="btn-outline"
+                        disabled={ embedTesting || (!draft.embeddingServer.trim() && !draft.embeddingModel.trim()) }
+                        onClick={ () => void testEmbedding() }
+                      >
+                        { embedTesting ? '测试中…' : '测试连接' }
+                      </button>
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      模型名<small>如 BAAI/bge-m3、text-embedding-3-small</small>
+                    </div>
+                    <div className="setting-ctrl wide">
+                      <input
+                        className="qs-input"
+                        placeholder="BAAI/bge-m3"
+                        value={ draft.embeddingModel }
+                        onChange={ (e) => set('embeddingModel', e.target.value) }
+                        spellCheck={ false }
+                      />
+                    </div>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">连接状态</div>
+                    <div className="setting-ctrl">
+                      <span
+                        className="conn-state"
+                        style={ embedState.ok === true ? { color: 'var(--success)' } : embedState.ok === false ? { color: 'var(--error)' } : undefined }
+                      >
+                        { embedState.text }
+                      </span>
+                    </div>
+                  </div>
+                  <p className="hint" style={ { marginTop: 8 } }>用于应用级记忆的语义检索。注意:DeepSeek 官方接口不提供 /embeddings,请填写支持嵌入的服务(留空的字段自动继承上方服务配置)。</p>
+                </div>
+
+                <div className="section">
+                  <div className="section-head">
+                    <span className="section-no">05</span>
                     <span className="section-title">生成参数</span>
                   </div>
                   <div className="setting-row">

@@ -191,6 +191,10 @@ export interface Settings {
   contextLimit: number | 'auto';
   /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(压缩逻辑暂未实现,仅状态栏提示) */
   compressThreshold: number;
+  /* ---- 向量模型(应用级记忆语义检索嵌入;留空继承服务配置) ---- */
+  embeddingServer: string; // 向量 API 地址,如 https://api.siliconflow.cn/v1
+  embeddingKey: string; // 向量 API 密钥
+  embeddingModel: string; // 向量模型名,如 BAAI/bge-m3、text-embedding-3-small
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)

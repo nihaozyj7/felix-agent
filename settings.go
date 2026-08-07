@@ -61,6 +61,10 @@ type Settings struct {
 	ContextLimit any `json:"contextLimit"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩(UI 先行,压缩逻辑暂未实现)
 	CompressThreshold float64 `json:"compressThreshold"`
+	/* ---- 向量模型(应用级记忆语义检索嵌入;留空继承对话配置) ---- */
+	EmbeddingServer string `json:"embeddingServer"` // 向量 API 地址,如 https://api.siliconflow.cn/v1
+	EmbeddingKey    string `json:"embeddingKey"`    // 向量 API 密钥(DPAPI 加密落盘,同 apiKey)
+	EmbeddingModel  string `json:"embeddingModel"`  // 向量模型名,如 BAAI/bge-m3、text-embedding-3-small
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
@@ -234,6 +238,13 @@ func (a *App) loadSettings() Settings {
 	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
 	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘;
 	// 解密失败说明密文损坏/跨用户读取,置空密钥,避免拿密文当密钥调 LLM)
+	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
+	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘;
+	// 解密失败说明密文损坏/跨用户读取,置空密钥,避免拿密文当密钥调 LLM)
+	// encCfg 保留磁盘原始值,仅各加密分支把对应字段替换为密文,最后一次性写盘
+	// (避免 apiKey / embeddingKey 两条迁移路径各自写盘时互相覆盖回明文)。
+	encCfg := cfg
+	needRewrite := false
 	if cfg.APIKey != "" {
 		if strings.HasPrefix(cfg.APIKey, secretPrefix) {
 			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
@@ -242,13 +253,26 @@ func (a *App) loadSettings() Settings {
 				cfg.APIKey = ""
 			}
 		} else if enc, eerr := dpapiEncrypt(cfg.APIKey); eerr == nil && dir != "" {
-			// 仅写盘为密文:序列化一个加密副本,内存中的 cfg.APIKey 保持明文
-			// (供 API 调用与前端回显,避免首次 GetConfig/StartStream 拿到密文)
-			encCfg := cfg
 			encCfg.APIKey = secretPrefix + enc
-			if data, merr := json.MarshalIndent(encCfg, "", "  "); merr == nil {
-				_ = os.WriteFile(filepath.Join(dir, settingsFile), data, 0o644)
+			needRewrite = true
+		}
+	}
+	// 向量模型密钥:与 apiKey 同一套 DPAPI 加解密(明文/密文迁移逻辑一致)
+	if cfg.EmbeddingKey != "" {
+		if strings.HasPrefix(cfg.EmbeddingKey, secretPrefix) {
+			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.EmbeddingKey, secretPrefix)); derr == nil {
+				cfg.EmbeddingKey = plain
+			} else {
+				cfg.EmbeddingKey = ""
 			}
+		} else if enc, eerr := dpapiEncrypt(cfg.EmbeddingKey); eerr == nil && dir != "" {
+			encCfg.EmbeddingKey = secretPrefix + enc
+			needRewrite = true
+		}
+	}
+	if needRewrite {
+		if data, merr := json.MarshalIndent(encCfg, "", "  "); merr == nil {
+			_ = os.WriteFile(filepath.Join(dir, settingsFile), data, 0o644)
 		}
 	}
 	if len(cfg.Models) == 0 {
@@ -307,6 +331,14 @@ func (a *App) SaveConfig(cfg Settings) error {
 			return err
 		}
 		cfg.APIKey = secretPrefix + enc
+	}
+	// 向量模型密钥:同一套 DPAPI 加密落盘
+	if cfg.EmbeddingKey != "" && !strings.HasPrefix(cfg.EmbeddingKey, secretPrefix) {
+		enc, err := dpapiEncrypt(cfg.EmbeddingKey)
+		if err != nil {
+			return err
+		}
+		cfg.EmbeddingKey = secretPrefix + enc
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

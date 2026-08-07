@@ -15,6 +15,7 @@ import { ContextManagerModal } from './components/ContextManagerModal';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
 import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
+import { MemoryPanel } from './components/MemoryPanel';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
 
 const STORE_KEY = 'wrc-chat-state-v1';
@@ -72,6 +73,9 @@ const DEFAULT_SETTINGS: Settings = {
   temperature: 0.7,
   contextLimit: 'auto',
   compressThreshold: 70,
+  embeddingServer: '',
+  embeddingKey: '',
+  embeddingModel: '',
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -138,6 +142,7 @@ export default function App() {
   /* ---------- 设置 ---------- */
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   /* ---------- 瞬态状态 ---------- */
@@ -342,6 +347,15 @@ export default function App() {
     const res = await go.main.App.FetchModels({ baseURL, apiKey });
     if (res.error) throw new Error(res.error);
     return res.models;
+  };
+
+  /** 测试向量模型连接(应用级记忆嵌入;浏览器预览模式直接拒绝) */
+  const testEmbedding = async (req: { server: string; key: string; model: string }) => {
+    const go = window.go;
+    if (!go?.main?.App?.TestEmbedding) {
+      throw new Error('浏览器预览模式不支持测试向量模型,请运行 wails dev 后使用');
+    }
+    return await go.main.App.TestEmbedding(req);
   };
 
   /* ---------- 会话操作 ---------- */
@@ -1238,6 +1252,7 @@ export default function App() {
           persistSettings({ ...settings, theme: settings.theme === 'dark' ? 'light' : 'dark' })
         }
         onSettings={() => setSettingsOpen(true)}
+        onMemory={() => setMemoryOpen(true)}
       />
       <div className="shell">
         {!sidebarCollapsed && (
@@ -1308,6 +1323,7 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={persistSettings}
         onFetchModels={fetchModels}
+        onTestEmbedding={testEmbedding}
         onRefreshMCP={refreshMCP}
         onListSkills={listSkills}
         onDefaultSkillDir={defaultSkillDir}
@@ -1326,6 +1342,10 @@ export default function App() {
         convId={active ? active.id : ''}
         onClose={() => setHistoryOpen(false)}
         onReverted={handleReverted}
+      />
+      <MemoryPanel
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
       />
     </>
   );

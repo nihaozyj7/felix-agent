@@ -179,6 +179,17 @@ declare global {
           ListWorkspaceCommits: (convId: string) => Promise<WailsWorkspaceCommit[]>;
           RevertWorkspace: (convId: string, hash: string) => Promise<WailsRevertResult>;
           GetWorkspaceStatus: (convId: string) => Promise<{ isRepo: boolean; changed: number; files: string[] }>;
+          /* 应用级记忆(语义检索) */
+          SaveMemory: (content: string) => Promise<{ id: string; content: string; ts: string }>;
+          QueryMemory: (question: string) => Promise<{
+            answer: string;
+            hits: { content: string; similarity: number }[];
+            source: string;
+            error: string;
+          }>;
+          ListMemories: () => Promise<{ id: string; content: string; ts: string }[]>;
+          DeleteMemory: (id: string) => Promise<void>;
+          TestEmbedding: (req: { server: string; key: string; model: string }) => Promise<{ ok: boolean; dim: number; error: string }>;
         };
       };
     };
