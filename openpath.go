@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+)
+
+/* ================= 气泡内路径/链接点击打开 =================
+ *
+ * 让气泡输出的路径可点击打开,行为按类型分流(前端先 InspectPath 探测,
+ * 再决定走哪条路):
+ *   - 目录 → OpenDirInExplorer(资源管理器)
+ *   - .exe 等可执行文件 → 前端弹二次确认后 OpenExternal 执行
+ *   - 文本文件(≤1MB 且无 NUL)→ ReadTextPreview 读内容,前端自带预览层展示
+ *   - 其他文件 → OpenExternal 用系统默认程序打开
+ *   - 网址 → 前端直接用 Wails runtime BrowserOpenURL(见 inline.tsx)
+ *
+ * 打开行为由用户主动点击触发(非 agent 自动执行),不套工作区约束;
+ * 但路径必须真实存在,否则提示错误,不执行任何操作。
+ */
+
+const textPreviewMax = 1 << 20 // 文本预览上限 1MB
+
+// PathInspect 路径探测结果(前端据此选择打开方式)
+type PathInspect struct {
+	Exists       bool   `json:"exists"`
+	IsDir        bool   `json:"isDir"`
+	IsExecutable bool   `json:"isExecutable"`
+	IsText       bool   `json:"isText"`
+	Size         int64  `json:"size"`
+	Error        string `json:"error"`
+}
+
+// InspectPath 探测路径:是否存在/目录/可执行/文本。
+// 文本判定:大小 ≤1MB 且前 512 字节不含 NUL(UTF-16/二进制含 NUL)。
+func (a *App) InspectPath(path string) PathInspect {
+	path = strings.Trim(strings.TrimSpace(path), `"`)
+	if path == "" {
+		return PathInspect{Error: "路径为空"}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return PathInspect{Error: "文件或目录不存在"}
+	}
+	r := PathInspect{Exists: true, Size: info.Size()}
+	if info.IsDir() {
+		r.IsDir = true
+		return r
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".exe", ".com", ".msi", ".bat", ".cmd":
+		r.IsExecutable = true
+	}
+	if info.Size() <= textPreviewMax {
+		if f, ferr := os.Open(path); ferr == nil {
+			buf := make([]byte, 512)
+			n, _ := f.Read(buf)
+			f.Close()
+			r.IsText = bytes.IndexByte(buf[:n], 0) < 0
+		}
+	}
+	return r
+}
+
+// OpenExternal 用系统默认程序打开文件或目录:
+// Windows 用 explorer(文件走关联默认程序,目录开资源管理器);其余平台 xdg-open。
+func (a *App) OpenExternal(path string) string {
+	path = strings.Trim(strings.TrimSpace(path), `"`)
+	if path == "" {
+		return "路径为空"
+	}
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("explorer.exe", path)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+		if err := cmd.Start(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if err := exec.Command("xdg-open", path).Start(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// TextPreview 文本预览结果(前端弹出层展示)
+type TextPreview struct {
+	Content   string `json:"content"`
+	Truncated bool   `json:"truncated"`
+	Error     string `json:"error"`
+}
+
+// ReadTextPreview 读取文本文件内容供前端自带预览层展示(≤1MB,GBK→UTF-8 容错)。
+// 超过 1MB 返回错误(前端可提示改走默认程序打开)。
+func (a *App) ReadTextPreview(path string) TextPreview {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return TextPreview{Error: "文件不可读"}
+	}
+	if info.Size() > textPreviewMax {
+		return TextPreview{Error: "文件过大(超过 1MB),请改用默认程序打开"}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return TextPreview{Error: err.Error()}
+	}
+	content := decodeOutput(data) // 复用命令输出的 GBK→UTF-8 容错
+	if len([]rune(content)) > textPreviewMax {
+		content = string([]rune(content)[:textPreviewMax])
+		return TextPreview{Content: content, Truncated: true}
+	}
+	return TextPreview{Content: content}
+}

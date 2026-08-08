@@ -177,28 +177,6 @@ func TestUserProfileEnabledDefault(t *testing.T) {
 	}
 }
 
-// 启动清理:删除旧版向量记忆库 memories.jsonl
-func TestRemoveLegacyMemoryFile(t *testing.T) {
-	isolateAppData(t)
-	dir, err := settingsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := filepath.Join(dir, "memory", "memories.jsonl")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("old data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	removeLegacyMemoryFile()
-	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
-		t.Fatalf("旧记忆库文件应被删除,err=%v", err)
-	}
-	// 文件不存在时静默跳过(不报错)
-	removeLegacyMemoryFile()
-}
-
 // mustUserProfilePath 取画像文件路径(测试用;出错即失败)
 func mustUserProfilePath(t *testing.T) string {
 	t.Helper()

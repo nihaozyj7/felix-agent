@@ -57,7 +57,6 @@ func (a *App) llmHTTPClient() *http.Client {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	removeLegacyMemoryFile() // 清理旧版向量记忆库数据(已被用户画像 markdown 取代)
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { AgentStep, ChatMessage, Conversation, ReplyStats, Settings } from './types';
+import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Settings, TextPreview } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { blocksToText } from './utils/markdown';
 import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
@@ -15,6 +15,8 @@ import { ContextManagerModal } from './components/ContextManagerModal';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
 import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
+import { TextPreviewModal } from './components/TextPreviewModal';
+import { CloseIcon } from './components/icons';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
 
 const STORE_KEY = 'wrc-chat-state-v1';
@@ -139,6 +141,9 @@ export default function App() {
   /* ---------- 瞬态状态 ---------- */
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  /* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
+  const [textPreview, setTextPreview] = useState<{ title: string; content: string; truncated: boolean } | null>(null);
+  const [exeConfirmPath, setExeConfirmPath] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [streamingActive, setStreamingActive] = useState(false);
   const stopRef = useRef<{ stop: () => void } | null>(null);
@@ -291,6 +296,55 @@ export default function App() {
   }, [settings.historyLimit, conversations.length, setChat]);
 
   const toastMsg = (msg: string) => setToast(msg);
+
+  /* ---------- 气泡路径点击打开 ----------
+   * 按路径类型分流:目录→资源管理器;exe→二次确认;文本→自带预览层;其他→默认程序。 */
+  const openPath = useCallback(async (path: string) => {
+    const go = window.go;
+    if (!go?.main?.App?.InspectPath) {
+      toastMsg('浏览器预览模式不支持打开本地文件');
+      return;
+    }
+    const info: PathInspect = await go.main.App.InspectPath(path);
+    if (info.error) {
+      toastMsg(`${path} — ${info.error}`);
+      return;
+    }
+    if (info.isDir) {
+      void go.main.App.OpenDirInExplorer(path);
+      return;
+    }
+    if (info.isExecutable) {
+      setExeConfirmPath(path);
+      return;
+    }
+    if (info.isText) {
+      const res: TextPreview = await go.main.App.ReadTextPreview(path);
+      if (res.error) {
+        toastMsg(res.error);
+        return;
+      }
+      setTextPreview({
+        title: path.split(/[\\/]/).pop() || path,
+        content: res.content,
+        truncated: res.truncated,
+      });
+      return;
+    }
+    const err = await go.main.App.OpenExternal(path);
+    if (err) toastMsg(err);
+  }, []);
+
+  /** 确认后执行 exe */
+  const confirmRunExe = useCallback(async () => {
+    if (!exeConfirmPath) return;
+    const go = window.go;
+    if (go?.main?.App?.OpenExternal) {
+      const err = await go.main.App.OpenExternal(exeConfirmPath);
+      if (err) toastMsg(err);
+    }
+    setExeConfirmPath(null);
+  }, [exeConfirmPath]);
 
   /* ---------- 设置保存(变更即持久化,静默) ---------- */
   const persistSettings = (data: Settings) => {
@@ -1262,6 +1316,7 @@ export default function App() {
           onEditMsg={editMsgText}
           onDeleteMsg={deleteMsg}
           onReanswer={reanswer}
+          onOpenPath={openPath}
         />
       </div>
       <StatusBar
@@ -1301,6 +1356,37 @@ export default function App() {
         onClose={() => setHistoryOpen(false)}
         onReverted={handleReverted}
       />
+      <TextPreviewModal
+        open={!!textPreview}
+        title={textPreview?.title || ''}
+        content={textPreview?.content || ''}
+        truncated={textPreview?.truncated || false}
+        onClose={() => setTextPreview(null)}
+      />
+      {exeConfirmPath && (
+        <div className="overlay" onClick={() => setExeConfirmPath(null)}>
+          <div className="dialog exe-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-head">
+              <span>确认运行可执行程序</span>
+              <button className="icon-btn" aria-label="关闭" onClick={() => setExeConfirmPath(null)}>
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p className="set-hint">点击的路径是可执行程序,运行前请确认其来源可信:</p>
+              <code className="exe-confirm-path">{exeConfirmPath}</code>
+              <div className="exe-confirm-actions">
+                <button className="btn-outline" onClick={() => setExeConfirmPath(null)}>
+                  取消
+                </button>
+                <button className="btn-solid" onClick={() => void confirmRunExe()}>
+                  确认运行
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

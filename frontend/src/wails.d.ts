@@ -3,7 +3,7 @@
  * 在 WebView2(Wails 环境)中注入 window.runtime 与 window.go;
  * 纯浏览器模式(普通 vite dev)下两者都不存在,代码需做可选判断。
  */
-import type { MCPServer, Settings, Skill } from './types';
+import type { MCPServer, PathInspect, Settings, Skill, TextPreview } from './types';
 
 export interface WailsChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -151,6 +151,12 @@ declare global {
           OpenWorkspaceInExplorer: (convId: string) => Promise<string>;
           /** 在系统资源管理器中打开指定目录(技能目录路径点击等) */
           OpenDirInExplorer: (path: string) => Promise<boolean>;
+          /** 气泡路径点击:探测路径类型 */
+          InspectPath: (path: string) => Promise<PathInspect>;
+          /** 用系统默认程序打开文件/目录(前端确认后调用) */
+          OpenExternal: (path: string) => Promise<string>;
+          /** 读取文本文件内容供自带预览层展示 */
+          ReadTextPreview: (path: string) => Promise<TextPreview>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
           SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
           /** 把一批展示附件整体另存为一个文件夹(弹出目录选择) */

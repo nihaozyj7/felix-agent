@@ -30,6 +30,7 @@ function BlockView({
   cursorAtEnd,
   stepById,
   onToolClick,
+  onOpenPath,
 }: {
   block: Block;
   pk: string;
@@ -40,37 +41,39 @@ function BlockView({
   stepById: Map<string, AgentStep>;
   /** 点击内联工具条打开详情 */
   onToolClick: (id: string) => void;
+  /** 点击路径/本地链接时打开(气泡路径点击) */
+  onOpenPath: (path: string) => void;
 }) {
   const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
   switch (block.type) {
     case 'p':
       return (
         <p className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </p>
       );
     case 'h1':
       return (
         <h1 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h1>
       );
     case 'h2':
       return (
         <h2 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h2>
       );
     case 'h3':
       return (
         <h3 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h3>
       );
     case 'h4':
       return (
         <h4 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h4>
       );
     case 'hr':
@@ -84,6 +87,7 @@ function BlockView({
                 pk: `${pk}-li${i}`,
                 stepById,
                 onToolClick,
+                onOpenPath,
                 cursor: cursorAtEnd && i === block.items.length - 1 ? cursor : null,
               })}
             </li>
@@ -99,6 +103,7 @@ function BlockView({
                 pk: `${pk}-q${i}`,
                 stepById,
                 onToolClick,
+                onOpenPath,
                 cursor: cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null,
               })}
               {i < block.text.split('\n').length - 1 && <br />}
@@ -120,7 +125,7 @@ function BlockView({
             <thead>
               <tr>
                 {block.headers.map((h, hi) => (
-                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick })}</th>
+                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath })}</th>
                 ))}
               </tr>
             </thead>
@@ -128,7 +133,7 @@ function BlockView({
               {block.rows.map((r, ri) => (
                 <tr key={ri}>
                   {r.map((c, ci) => (
-                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick })}</td>
+                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath })}</td>
                   ))}
                 </tr>
               ))}
@@ -293,9 +298,9 @@ function splitByToolTokens(text: string): { kind: 'text' | 'tool'; value: string
 /** 渲染文本段:普通文本走 renderInline,占位符替换为内联工具条(连续占位符合并为一组) */
 function renderSegments(
   text: string,
-  opts: { pk: string; stepById: Map<string, AgentStep>; onToolClick: (id: string) => void; cursor?: ReactNode }
+  opts: { pk: string; stepById: Map<string, AgentStep>; onToolClick: (id: string) => void; onOpenPath: (path: string) => void; cursor?: ReactNode }
 ): ReactNode[] {
-  const { pk, stepById, onToolClick, cursor } = opts;
+  const { pk, stepById, onToolClick, onOpenPath, cursor } = opts;
   const parts: ReactNode[] = [];
   let ri = 0;
   let ti = 0;
@@ -313,7 +318,7 @@ function renderSegments(
     if (seg.kind === 'text') {
       if (seg.value) {
         flushTool();
-        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`));
+        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`, onOpenPath));
       }
     } else {
       const st = stepById.get(seg.value);
@@ -770,6 +775,7 @@ interface MessageItemProps {
   onEditMsg: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  onOpenPath: (path: string) => void;
 }
 
 const MessageItem = memo(function MessageItem({
@@ -784,6 +790,7 @@ const MessageItem = memo(function MessageItem({
   onEditMsg,
   onDeleteMsg,
   onReanswer,
+  onOpenPath,
 }: MessageItemProps) {
   /* 工具步骤映射:callId → step(内联工具条锚点替换用) */
   const stepById = useMemo<Map<string, AgentStep>>(
@@ -947,6 +954,7 @@ const MessageItem = memo(function MessageItem({
                     cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === lastBlockIndex}
                     stepById={stepById}
                     onToolClick={handleToolClick}
+                    onOpenPath={onOpenPath}
                   />
                 ) : (
                   /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
@@ -1022,6 +1030,7 @@ interface MessageListProps {
   onEditMsg: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  onOpenPath: (path: string) => void;
 }
 
 export function MessageList({
@@ -1037,6 +1046,7 @@ export function MessageList({
   onEditMsg,
   onDeleteMsg,
   onReanswer,
+  onOpenPath,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -1056,6 +1066,7 @@ export function MessageList({
     onEditMsg,
     onDeleteMsg,
     onReanswer,
+    onOpenPath,
   });
   cbRef.current = {
     onChip,
@@ -1068,6 +1079,7 @@ export function MessageList({
     onEditMsg,
     onDeleteMsg,
     onReanswer,
+    onOpenPath,
   };
   const stable = useMemo(
     () => ({
@@ -1081,6 +1093,7 @@ export function MessageList({
       onEditMsg: (c: string, m: string, t: string) => cbRef.current.onEditMsg(c, m, t),
       onDeleteMsg: (c: string, m: string) => cbRef.current.onDeleteMsg(c, m),
       onReanswer: (c: string, m: string) => cbRef.current.onReanswer(c, m),
+      onOpenPath: (p: string) => cbRef.current.onOpenPath(p),
     }),
     []
   );
@@ -1186,6 +1199,7 @@ export function MessageList({
               onEditMsg={stable.onEditMsg}
               onDeleteMsg={stable.onDeleteMsg}
               onReanswer={stable.onReanswer}
+              onOpenPath={stable.onOpenPath}
             />
           ))
         )}

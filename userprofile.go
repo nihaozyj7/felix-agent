@@ -104,13 +104,3 @@ func isUserProfilePath(target string) bool {
 	}
 	return strings.EqualFold(filepath.Clean(profAbs), filepath.Clean(tgtAbs))
 }
-
-// removeLegacyMemoryFile 删除旧版向量记忆库数据文件 memories.jsonl
-// (已被用户画像 markdown 取代,用户已确认清理;文件不存在时静默跳过)。
-func removeLegacyMemoryFile() {
-	dir, err := settingsDir()
-	if err != nil {
-		return
-	}
-	_ = os.Remove(filepath.Join(dir, "memory", "memories.jsonl"))
-}

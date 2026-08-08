@@ -99,6 +99,23 @@ export interface AttachmentBatch {
   files: Attachment[];
 }
 
+/** 气泡路径点击:路径探测结果(前端据此选择打开方式) */
+export interface PathInspect {
+  exists: boolean;
+  isDir: boolean;
+  isExecutable: boolean;
+  isText: boolean;
+  size: number;
+  error: string;
+}
+
+/** 气泡文本文件预览结果(自带预览弹出层) */
+export interface TextPreview {
+  content: string;
+  truncated: boolean;
+  error: string;
+}
+
 /** MCP server 接入配置(设置界面管理) */
 export interface MCPServer {
   name: string;

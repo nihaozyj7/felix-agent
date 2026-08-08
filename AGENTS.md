@@ -30,6 +30,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `memory.go` — 工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护),作为 system prompt 稳定前缀注入
 - `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse,工具以 `mcp__<server>__<tool>` 暴露
+- `openpath.go` — 气泡路径点击打开:InspectPath(目录/exe/文本/其他探测)、OpenExternal(默认程序打开)、ReadTextPreview(文本预览);前端按类型分流:目录→资源管理器、exe→二次确认、文本→自带预览层、其他→默认程序,URL 走 Wails BrowserOpenURL
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
 - `userprofile.go` — 用户画像(所有对话共享):单个全局 markdown 文件(`%AppData%\nyaachat\memory\user-profile.md`)维护用户偏好/行事准则/习惯,AI 用通用工具自行读写(system prompt 注入文件路径与维护说明,不注入内容);该文件是写工具唯一允许的工作区外路径(白名单 `resolveWritePath`);由设置「对话→记忆」开关控制(默认开启),启动时清理旧版 `memories.jsonl`

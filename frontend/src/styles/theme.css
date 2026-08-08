@@ -2765,6 +2765,62 @@ select.qs-input {
 .md-body a:hover {
   text-decoration: underline;
 }
+/* 气泡内可点击的本地路径:虚线提示可点,悬停变链接色 */
+.md-body a.path-link {
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px dashed var(--text-tertiary, var(--border));
+  cursor: pointer;
+  border-radius: 2px;
+}
+.md-body a.path-link:hover {
+  color: var(--link);
+  border-bottom-color: var(--link);
+  background: var(--bg-soft, rgba(128, 128, 128, 0.08));
+}
+/* 文本文件预览弹出层 */
+.text-preview-dialog {
+  width: min(760px, 92vw);
+}
+.text-preview-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.text-preview-content {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: calc(80vh - 120px);
+  overflow: auto;
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+/* exe 二次确认 */
+.exe-confirm-dialog {
+  width: 420px;
+}
+.exe-confirm-path {
+  display: block;
+  margin: 10px 0 14px;
+  padding: 8px 10px;
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12.5px;
+  word-break: break-all;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.exe-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .md-body code.inline {
   font-family: var(--font-mono, Consolas, monospace);
   font-size: 0.92em;

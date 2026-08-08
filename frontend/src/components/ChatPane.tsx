@@ -48,6 +48,7 @@ interface ChatPaneProps {
   onEditMsg: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  onOpenPath: (path: string) => void;
 }
 
 export function ChatPane(props: ChatPaneProps) {
@@ -84,6 +85,7 @@ export function ChatPane(props: ChatPaneProps) {
     onEditMsg,
     onDeleteMsg,
     onReanswer,
+    onOpenPath,
   } = props;
 
   /* 对话导航浮层开关 */
@@ -134,6 +136,7 @@ export function ChatPane(props: ChatPaneProps) {
         onEditMsg={onEditMsg}
         onDeleteMsg={onDeleteMsg}
         onReanswer={onReanswer}
+        onOpenPath={onOpenPath}
       />
       {navOpen && (
         <>
