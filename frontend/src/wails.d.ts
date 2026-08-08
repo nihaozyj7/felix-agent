@@ -167,6 +167,8 @@ declare global {
           OpenDirInExplorer: (path: string) => Promise<boolean>;
           /** 气泡路径点击:探测路径类型 */
           InspectPath: (path: string) => Promise<PathInspect>;
+          /** 气泡路径识别验证:绝对路径查存在性;./ 与文件名在对话工作区内匹配 */
+          ResolvePath: (convId: string, candidate: string) => Promise<PathInspect>;
           /** 用系统默认程序打开文件/目录(前端确认后调用) */
           OpenExternal: (path: string) => Promise<string>;
           /** 读取文本文件内容供自带预览层展示 */

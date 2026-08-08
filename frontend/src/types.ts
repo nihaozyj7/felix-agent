@@ -107,6 +107,8 @@ export interface PathInspect {
   isText: boolean;
   size: number;
   error: string;
+  /** 解析后的绝对路径(相对路径/文件名经工作区匹配后返回;前端点击打开用) */
+  resolved?: string;
 }
 
 /** 气泡文本文件预览结果(自带预览弹出层) */

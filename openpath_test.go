@@ -80,3 +80,91 @@ func TestReadTextPreview(t *testing.T) {
 		t.Fatal("不存在应报错")
 	}
 }
+
+/* ================= 路径候选解析(openpath.go ResolvePath) ================= */
+
+func TestResolvePath(t *testing.T) {
+	/* 隔离:工作区索引落在 APPDATA 下,切到临时目录避免污染真实数据 */
+	t.Setenv("APPDATA", t.TempDir())
+	dir := t.TempDir()
+	a := &App{}
+	convId := "test-conv"
+
+	// 1. 绝对路径:存在 → 返回解析结果;不存在 → exists=false
+	absFile := filepath.Join(dir, "abs.go")
+	_ = os.WriteFile(absFile, []byte("package main"), 0o644)
+	if r := a.ResolvePath(convId, absFile); !r.Exists || r.Resolved != absFile {
+		t.Fatalf("绝对路径应解析成功: %+v", r)
+	}
+	if r := a.ResolvePath(convId, filepath.Join(dir, "nope.go")); r.Exists {
+		t.Fatalf("不存在的绝对路径应失败: %+v", r)
+	}
+	// unix 风格绝对路径(Windows 上通常不存在)
+	if r := a.ResolvePath(convId, "/etc/hosts"); r.Exists {
+		t.Fatalf("unix 路径在 Windows 上应不存在: %+v", r)
+	}
+
+	// 2. 工作区匹配:相对路径直接拼接
+	ws := filepath.Join(dir, "ws")
+	_ = os.MkdirAll(filepath.Join(ws, "src"), 0o755)
+	_ = os.WriteFile(filepath.Join(ws, "src", "main.go"), []byte("package main"), 0o644)
+	_ = os.WriteFile(filepath.Join(ws, "README.md"), []byte("# readme"), 0o644)
+	// 注册工作区映射(set 内部基于磁盘最新合并后写回,勿再手动 save 同一实例)
+	idx, _ := loadWorkspaceIndex()
+	_ = idx.set(convId, ws)
+	defer func() {
+		idx, _ := loadWorkspaceIndex()
+		_ = idx.remove(convId)
+	}()
+
+	// ./ 相对路径 → 工作区拼接
+	if r := a.ResolvePath(convId, "./src/main.go"); !r.Exists || r.Resolved != filepath.Join(ws, "src", "main.go") {
+		t.Fatalf("./ 相对路径应解析到工作区: %+v", r)
+	}
+
+	// 单文件名 → 工作区根目录匹配
+	if r := a.ResolvePath(convId, "README.md"); !r.Exists || r.Resolved != filepath.Join(ws, "README.md") {
+		t.Fatalf("单文件名应匹配工作区: %+v", r)
+	}
+
+	// 单文件名(子目录)→ 递归匹配
+	if r := a.ResolvePath(convId, "main.go"); !r.Exists || r.Resolved != filepath.Join(ws, "src", "main.go") {
+		t.Fatalf("子目录单文件名应递归匹配: %+v", r)
+	}
+
+	// 工作区没有的文件 → 失败
+	if r := a.ResolvePath(convId, "missing.go"); r.Exists {
+		t.Fatalf("工作区不存在的文件应失败: %+v", r)
+	}
+
+	// 3. 防逃逸:../ 越出工作区 → 拒绝
+	if r := a.ResolvePath(convId, "../outside.txt"); r.Exists {
+		t.Fatalf("越出工作区的相对路径应被拒绝: %+v", r)
+	}
+
+	// 4. 无工作区的对话 → 失败(仅绝对路径可用)
+	if r := a.ResolvePath("no-ws-conv", "./src/main.go"); r.Exists {
+		t.Fatalf("无工作区对话的相对路径应失败: %+v", r)
+	}
+}
+
+func TestIsAbsoluteCandidate(t *testing.T) {
+	t.Logf("IsAbs('a:b')=%v", filepath.IsAbs("a:b"))
+	cases := map[string]bool{
+		`C:\Users\x\a.go`: true,
+		`C:/Users/x/a.go`: true,
+		`c:\a\b`:          true,
+		`\\server\share`:  true,
+		`/etc/hosts`:      true,
+		`src/main.go`:     false,
+		`main.go`:         false,
+		`./rel/path`:      false,
+		`../rel`:          false,
+		`a:b`:             false, // 无盘符后斜杠,不视为绝对路径
+	}
+	for p, want := range cases {
+		if got := isAbsoluteCandidate(p); got != want {
+			t.Errorf("isAbsoluteCandidate(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
