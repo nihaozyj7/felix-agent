@@ -1107,21 +1107,20 @@ export function MessageList({
     []
   );
 
-  /* 滚动跟随:用消息流底部的哨兵 + IntersectionObserver 判定"用户是否在底部"。
-   *  - 哨兵可见(触底)→ 自动跟随
-   *  - 哨兵不可见(用户上滑离开底部)→ 暂停跟随
-   *  - 用户向下滚回底部 → 哨兵重新可见 → 恢复跟随
-   * 相比在 scroll 事件里做位置/方向判定,IO 基于真实视口几何,不受
-   * scroll-behavior、滚动动画、事件派发时序影响,不会误判。 */
+  /* 滚动跟随:仅在"用户主动滚动"时打断。
+   *  - 用户发送消息(新增 user 消息)时强制打开跟随并立即滚到底
+   *  - 用户向上滚动(内容高度不变时 scrollTop 减小 = 滚轮向上/拖拽滚动条/键盘)时取消
+   *  - 用户向下滚回底部时恢复
+   *  - 内容高度变化(打字机文本增长/流式渲染中间状态导致的布局波动)引发的
+   *    scrollTop 被动调整,不视为用户滚动,不打断跟随——这是关键:流式渲染中
+   *    内容高度会自行波动(如代码块/表格等中间态解析、消息重排),浏览器会把
+   *    scrollTop 自动拉回,若按"距底距离"判定会被误判为"用户离开底部",
+   *    导致跟随被错误取消、后续输出不再滚动。 */
   const followRef = useRef(false);
   const prevLenRef = useRef(0);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  /* 诊断用:上一次滚动容器内容高度(区分"用户滚动"与"内容高度变化") */
+  /* 上一次滚动位置与内容高度:用于区分"用户滚动"与"内容高度变化" */
+  const lastScrollTopRef = useRef(0);
   const lastScrollHRef = useRef(0);
-  /* 诊断用:follow=false 日志节流 */
-  const lastFollowLogRef = useRef(0);
-  /* 诊断用:状态快照日志节流 */
-  const lastStateLogRef = useRef(0);
 
   /* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
   const [atBottom, setAtBottom] = useState(true);
@@ -1142,76 +1141,14 @@ export function MessageList({
     }
   }, [convId, messages]);
 
-  /* 底部哨兵观察:rootMargin 底部扩展 40px,滚到距底 40px 内即视为触底 */
-  useEffect(() => {
-    const el = ref.current;
-    const sentinel = sentinelRef.current;
-    if (!el || !sentinel) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          const was = followRef.current;
-          followRef.current = e.isIntersecting;
-          setAtBottom(e.isIntersecting);
-          if (was !== e.isIntersecting) {
-            console.log('[scroll] IO 跟随切换', {
-              now: e.isIntersecting,
-              was,
-              top: el.scrollTop,
-              max: el.scrollHeight - el.clientHeight,
-            });
-          }
-        }
-      },
-      { root: el, rootMargin: '0px 0px 40px 0px', threshold: 0 }
-    );
-    obs.observe(sentinel);
-    return () => obs.disconnect();
-  }, []);
-
   /* 流式期间持续跟随:内容增长时跟着滚到底。
-   * 必须用 useLayoutEffect(同步于 DOM 提交之后、浏览器 IO 回调之前):
-   * 若用 useEffect(paint 后才执行),每帧渲染提交后内容变长、滚动未发生时,
-   * 底部哨兵会先被 IntersectionObserver 判为不可见而把 followRef 置 false,
-   * 导致 effect 看到 false 不再滚——表现为"只滚一次就彻底停止"。 */
+   * 用 useLayoutEffect(同步于 DOM 提交之后)避免 paint 后的一帧闪烁 */
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const max = el.scrollHeight - el.clientHeight;
     if (followRef.current) {
       el.scrollTop = el.scrollHeight;
       setAtBottom(true);
-      /* 诊断(修正):仅当"内容确实增长但滚动未跟到新底部"才报异常;
-       * 已到底且无新内容时 after==max 是正常状态,不再误报 */
-      if (el.scrollHeight > lastScrollHRef.current + 5 && el.scrollTop < max - 2) {
-        console.log('[scroll] ⚠ 内容增长但未滚到底', { top: el.scrollTop, max, scrollH: el.scrollHeight, prevScrollH: lastScrollHRef.current });
-      }
-    } else {
-      /* 诊断:跟随为 false 不滚(节流打印,确认是否因跟随关闭导致不动) */
-      const now = Date.now();
-      if (now - lastFollowLogRef.current > 500) {
-        lastFollowLogRef.current = now;
-        console.log('[scroll] follow=false 不滚', {
-          len: messages.length,
-          streaming: messages[messages.length - 1]?.streaming,
-          top: el.scrollTop,
-          max,
-        });
-      }
-    }
-    lastScrollHRef.current = el.scrollHeight;
-    /* 诊断:滚动状态快照(500ms 节流),确认滚动是否在持续进行 */
-    const now2 = Date.now();
-    if (now2 - lastStateLogRef.current > 500) {
-      lastStateLogRef.current = now2;
-      console.log('[scroll] 状态', {
-        follow: followRef.current,
-        top: el.scrollTop,
-        max,
-        scrollH: el.scrollHeight,
-        len: messages.length,
-        streaming: messages[messages.length - 1]?.streaming,
-      });
     }
   }, [messages]);
 
@@ -1229,23 +1166,46 @@ export function MessageList({
         if (el) {
           el.scrollTop = el.scrollHeight;
           setAtBottom(true);
-          console.log('[scroll] 发送消息:强制滚到底', {
-            top: el.scrollTop,
-            max: el.scrollHeight - el.clientHeight,
-            len: messages.length,
-          });
+          console.log('[scroll] 发送消息:强制滚到底', { top: el.scrollTop, max: el.scrollHeight - el.clientHeight, len: messages.length });
         }
       }
     }
     prevLenRef.current = len;
   }, [messages]);
 
-  /* onScroll 仅用于即时更新"滚动到底部"按钮显示;
-   * 跟随与否由哨兵 IntersectionObserver 决定,不在这里判定 */
+  /* 滚动处理:区分"用户主动滚动"与"内容高度变化导致的被动位移"。
+   *  - 内容高度不变时 scrollTop 减小 = 用户主动上滑(滚轮向上/拖拽滚动条/键盘)
+   *    → 取消跟随;滚回底部附近 → 恢复跟随
+   *  - 内容高度变化(打字机增长/流式渲染布局波动)且正在跟随 → 不被视为用户滚动,
+   *    直接滚回新底部(覆盖浏览器对 scrollTop 的 clamp 回拉,消除悬空) */
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
-    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+    const scrollH = el.scrollHeight;
+    const contentChanged = Math.abs(scrollH - lastScrollHRef.current) > 2;
+    lastScrollHRef.current = scrollH;
+    const st = el.scrollTop;
+    const nearBottom = scrollH - st - el.clientHeight < 40;
+    if (!contentChanged) {
+      /* 内容没变:scrollTop 变化只可能来自用户操作 */
+      const delta = st - lastScrollTopRef.current;
+      if (delta < -1) {
+        /* 用户向上滚动 → 取消自动跟随 */
+        followRef.current = false;
+        console.log('[scroll] 用户上滑,取消跟随', { st });
+      } else if (nearBottom) {
+        /* 用户滚回底部 → 恢复自动跟随 */
+        followRef.current = true;
+      }
+    } else if (followRef.current) {
+      /* 内容高度变化且正在跟随:滚回新底部,不被视为用户滚动 */
+      el.scrollTop = el.scrollHeight;
+      setAtBottom(true);
+      lastScrollTopRef.current = el.scrollTop;
+      return;
+    }
+    lastScrollTopRef.current = st;
+    setAtBottom(nearBottom);
   };
 
   const scrollToBottom = () => {
@@ -1280,8 +1240,6 @@ export function MessageList({
             />
           ))
         )}
-        {/* 底部哨兵:自动滚动跟随的判定锚点(IntersectionObserver 观察) */}
-        <div ref={sentinelRef} className="scroll-sentinel" />
       </div>
       {messages.length > 0 && !atBottom && (
         <button
