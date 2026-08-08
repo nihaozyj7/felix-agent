@@ -16,6 +16,9 @@ const TOOL_LABELS: Record<string, string> = {
   show_files: '展示文件',
   run_command: '执行命令',
   run_js: '执行JS',
+  read_background: '读后台任务',
+  kill_background: '终止后台任务',
+  wait_background: '等待后台任务',
 };
 
 /**
@@ -42,7 +45,7 @@ export function toolLabel(name: string): string {
 
 /** 各内置工具参数 key → 中文标签(授权窗口可读化展示) */
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
-  run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)' },
+  run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)', background: '后台启动' },
   replace_in_file: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
   multi_edit: { path: '文件路径', edits: '编辑项列表' },
   delete_range: { path: '文件路径', start_anchor: '起始行锚', end_anchor: '结束行锚', inclusive: '包含锚行' },
@@ -57,6 +60,9 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   use_skill: { skill: '技能名' },
   show_files: { paths: '文件列表', group: '分组', intro: '介绍' },
   run_js: { code: '代码', timeout: '超时(秒)' },
+  read_background: { task_id: '任务id', offset: '偏移', filter: '过滤正则' },
+  kill_background: { task_id: '任务id' },
+  wait_background: { task_id: '任务id', timeout: '超时(秒)' },
 };
 
 const MAX_ARG_VALUE = 200;

@@ -34,7 +34,8 @@ func main() {
 			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
-			saveWindowState() // 记录关闭时的窗口位置/尺寸
+			saveWindowState()       // 记录关闭时的窗口位置/尺寸
+			app.killAllBackground() // 应用退出时终止全部运行中的后台任务,防止进程残留
 			return false
 		},
 		Bind: []interface{}{

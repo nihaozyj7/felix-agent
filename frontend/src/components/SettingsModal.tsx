@@ -84,8 +84,11 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'forget', desc: '删除工作区记忆条目' },
   { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
   { name: 'show_files', desc: '展示文件为附件(可另存)' },
-  { name: 'run_command', desc: '执行命令行命令(yolo 低危放行,高危仍确认)', alwaysAsk: true },
+  { name: 'run_command', desc: '执行命令行命令(yolo 低危放行,高危仍确认;background 可后台启动)', alwaysAsk: true },
   { name: 'run_js', desc: 'QuickJS 沙箱执行 JavaScript(计算/转换)', readOnly: true },
+  { name: 'read_background', desc: '读取后台任务输出与状态', readOnly: true },
+  { name: 'kill_background', desc: '终止后台任务' },
+  { name: 'wait_background', desc: '等待后台任务结束', readOnly: true },
 ];
 
 /* ---- 外观选项 ---- */
