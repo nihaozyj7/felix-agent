@@ -44,7 +44,3 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` localStorage key;样式用 CSS 变量,勿硬编码颜色
 - 环境变量兜底:`WRITING_CAT_API_KEY` / `WRITING_CAT_BASE_URL` / `WRITING_CAT_MODEL`
 - 暴露给前端的功能实现为 `App` 的方法(可放任意 .go 文件,`main.go` 绑定 `app` 实例,前端 `window.go` 自动可见)
-
-## Notes
-
-(待补充)

@@ -1,9 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, PathInspect, ReplyStats } from '../types';
+import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
-import type { PathState } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
 import { toolLabel } from '../utils/toolNames';
 import { stripToolTokens, TOOL_TOKEN, TOOL_TOKEN_END } from '../utils/toolTokens';
@@ -33,7 +32,6 @@ function BlockView({
   stepById,
   onToolClick,
   onOpenPath,
-  pathState,
 }: {
   block: Block;
   pk: string;
@@ -46,39 +44,37 @@ function BlockView({
   onToolClick: (id: string) => void;
   /** 点击路径/本地链接时打开(气泡路径点击) */
   onOpenPath: (path: string) => void;
-  /** 路径验证状态(存在才显示为链接);不传则路径按普通文本渲染 */
-  pathState?: PathState;
 }) {
   const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
   switch (block.type) {
     case 'p':
       return (
         <p className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, pathState })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </p>
       );
     case 'h1':
       return (
         <h1 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, pathState })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h1>
       );
     case 'h2':
       return (
         <h2 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, pathState })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h2>
       );
     case 'h3':
       return (
         <h3 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, pathState })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h3>
       );
     case 'h4':
       return (
         <h4 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, pathState })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
         </h4>
       );
     case 'hr':
@@ -93,7 +89,6 @@ function BlockView({
                 stepById,
                 onToolClick,
                 onOpenPath,
-                pathState,
                 cursor: cursorAtEnd && i === block.items.length - 1 ? cursor : null,
               })}
             </li>
@@ -110,7 +105,6 @@ function BlockView({
                 stepById,
                 onToolClick,
                 onOpenPath,
-                pathState,
                 cursor: cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null,
               })}
               {i < block.text.split('\n').length - 1 && <br />}
@@ -132,7 +126,7 @@ function BlockView({
             <thead>
               <tr>
                 {block.headers.map((h, hi) => (
-                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath, pathState })}</th>
+                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath })}</th>
                 ))}
               </tr>
             </thead>
@@ -140,7 +134,7 @@ function BlockView({
               {block.rows.map((r, ri) => (
                 <tr key={ri}>
                   {r.map((c, ci) => (
-                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath, pathState })}</td>
+                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath })}</td>
                   ))}
                 </tr>
               ))}
@@ -311,10 +305,9 @@ function renderSegments(
     onToolClick: (id: string) => void;
     onOpenPath: (path: string) => void;
     cursor?: ReactNode;
-    pathState?: PathState;
   }
 ): ReactNode[] {
-  const { pk, stepById, onToolClick, onOpenPath, cursor, pathState } = opts;
+  const { pk, stepById, onToolClick, onOpenPath, cursor } = opts;
   const parts: ReactNode[] = [];
   let ri = 0;
   let ti = 0;
@@ -332,7 +325,7 @@ function renderSegments(
     if (seg.kind === 'text') {
       if (seg.value) {
         flushTool();
-        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`, onOpenPath, pathState));
+        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`, onOpenPath));
       }
     } else {
       const st = stepById.get(seg.value);
@@ -792,10 +785,6 @@ interface MessageItemProps {
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
-  /** 路径验证状态(存在才显示为链接);由 MessageList 维护,验证通过后重渲染 */
-  pathState?: PathState;
-  /** 路径验证完成计数:递增触发 memo 失效重渲染(把已确认路径从纯文本变链接) */
-  pathTick: number;
 }
 
 const MessageItem = memo(function MessageItem({
@@ -811,8 +800,6 @@ const MessageItem = memo(function MessageItem({
   onDeleteMsg,
   onReanswer,
   onOpenPath,
-  pathState,
-  pathTick,
 }: MessageItemProps) {
   /* 工具步骤映射:callId → step(内联工具条锚点替换用) */
   const stepById = useMemo<Map<string, AgentStep>>(
@@ -977,7 +964,6 @@ const MessageItem = memo(function MessageItem({
                     stepById={stepById}
                     onToolClick={handleToolClick}
                     onOpenPath={onOpenPath}
-                    pathState={pathState}
                   />
                 ) : (
                   /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
@@ -1121,60 +1107,6 @@ export function MessageList({
     []
   );
 
-  /* 路径验证(气泡内路径识别):
-   *  - 候选路径先显示为普通文本,后台调 ResolvePath 验证(绝对路径查存在性,
-   *    ./ 与文件名在对话工作区内匹配)
-   *  - 验证通过(exists)才渲染为可点击链接,点击用解析后的绝对路径
-   *  - 缓存结果避免重复验证;pathState 引用稳定,不破坏 MessageItem 的 memo */
-  const [pathVerified, setPathVerified] = useState(0);
-  const pathCacheRef = useRef<Map<string, PathInspect>>(new Map());
-  const pathPendingRef = useRef<Set<string>>(new Set());
-  const pathTimerRef = useRef<number | null>(null);
-  /* 当前对话(用于切换后丢弃过期验证结果) */
-  const prevConvRef2 = useRef(convId);
-  const pathState = useMemo<PathState>(
-    () => ({
-      get: (token: string) => pathCacheRef.current.get(token),
-      request: (token: string) => {
-        /* 已验证(含确认不存在)不再重复请求 */
-        if (pathCacheRef.current.has(token) || pathPendingRef.current.has(token)) return;
-        pathPendingRef.current.add(token);
-        if (pathTimerRef.current !== null) return; // 已排队,批量合并
-        pathTimerRef.current = window.setTimeout(() => {
-          pathTimerRef.current = null;
-          const batch = Array.from(pathPendingRef.current);
-          pathPendingRef.current.clear();
-          const go = window.go;
-          if (!go?.main?.App?.ResolvePath || batch.length === 0) return;
-          /* 执行前确认对话未切换:切换会清空 pending 并重建缓存,这里以当前
-           * convId 为准(闭包里的 convId 就是发起时的值,可能已过期) */
-          if (prevConvRef2.current !== convId) return;
-          for (const t of batch) {
-            go.main.App.ResolvePath(convId, t)
-              .then((info) => {
-                /* 无论存在与否都缓存:存在 → 渲染为链接;不存在 → 保持纯文本且不再重试。
-                 * 回调到达时若已切换对话,丢弃结果(缓存已随切换清空,写入会串对话)。 */
-                if (prevConvRef2.current !== convId) return;
-                pathCacheRef.current.set(t, info || { exists: false, isDir: false, isExecutable: false, isText: false, size: 0, error: '未验证' });
-                setPathVerified((v) => v + 1); // 触发重渲染,纯文本 → 链接(若存在)
-              })
-              .catch(() => undefined);
-          }
-        }, 120);
-      },
-    }),
-    [convId]
-  );
-  /* 切换对话时清空缓存(工作区不同,匹配结果可能不同) */
-  useEffect(() => {
-    if (prevConvRef2.current !== convId) {
-      prevConvRef2.current = convId;
-      pathCacheRef.current = new Map();
-      pathPendingRef.current = new Set();
-      setPathVerified((v) => v + 1);
-    }
-  }, [convId]);
-
   /* 滚动跟随开关:
    *  - 用户发送消息(新增 user 消息)时打开
    *  - 用户上滑离开底部时关闭
@@ -1277,8 +1209,6 @@ export function MessageList({
               onDeleteMsg={stable.onDeleteMsg}
               onReanswer={stable.onReanswer}
               onOpenPath={stable.onOpenPath}
-              pathState={pathState}
-              pathTick={pathVerified}
             />
           ))
         )}
