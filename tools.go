@@ -46,7 +46,7 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 func init() {
 	registerTool(&Tool{
 		Name:        "list_dir",
-		Description: "列出目录内容。返回目录下的条目(文件/文件夹)名称与大小,不递归。",
+		Description: "列出目录内容。返回目录下的条目(文件/文件夹)名称与大小,不递归。不显示 git 内部目录(.git)与对话数据(conversation.json)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -76,6 +76,10 @@ func init() {
 					return "", rerr
 				}
 			}
+			/* git 内部目录(路径段含 .git)不允许列出,防止穿透读取对象库 */
+			if pathHasGitSegment(dir) {
+				return "", fmt.Errorf("%s 是 git 内部目录,不允许列出", dir)
+			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				return "", err
@@ -84,10 +88,20 @@ func init() {
 			const maxEntries = 200
 			names := make([]string, 0, min(len(entries), maxEntries))
 			omitted := 0
-			for i, e := range entries {
-				if i >= maxEntries {
-					omitted = len(entries) - maxEntries
-					break
+			hidden := 0
+			for _, e := range entries {
+				/* 隐藏 git 内部目录与对话数据(对话快照),避免泄露消息内容与版本库细节 */
+				if e.IsDir() && e.Name() == ".git" {
+					hidden++
+					continue
+				}
+				if !e.IsDir() && e.Name() == convSnapshotFile {
+					hidden++
+					continue
+				}
+				if len(names) >= maxEntries {
+					omitted++
+					continue
 				}
 				info, _ := e.Info()
 				size := int64(-1)
@@ -105,10 +119,20 @@ func init() {
 				}
 			}
 			sort.Strings(names)
+			note := ""
 			if omitted > 0 {
-				names = append(names, fmt.Sprintf("…(其余 %d 项省略)", omitted))
+				note += fmt.Sprintf("…(其余 %d 项省略)", omitted)
 			}
-			return "目录 " + dir + " 共 " + fmt.Sprintf("%d", len(entries)) + " 项:\n" + strings.Join(names, "\n"), nil
+			if hidden > 0 {
+				if note != "" {
+					note += "\n"
+				}
+				note += fmt.Sprintf("(已隐藏 %d 项:git 内部与对话数据)", hidden)
+			}
+			if note != "" {
+				note = "\n" + note
+			}
+			return "目录 " + dir + " 共 " + fmt.Sprintf("%d", len(names)) + " 项:" + note + "\n" + strings.Join(names, "\n"), nil
 		},
 	})
 
@@ -441,6 +465,17 @@ func init() {
 }
 
 /* ---------------- 工具辅助 ---------------- */
+
+// pathHasGitSegment 判断路径是否位于 git 内部(任一路径段为 .git,
+// 如 <工作区>/.git/objects)。用于 list_dir 等工具拦截穿透读取版本库内部。
+func pathHasGitSegment(dir string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
+		if seg == ".git" {
+			return true
+		}
+	}
+	return false
+}
 
 // toolAppFromCtx 从工具执行上下文取 App 实例(用于读设置/注册后台任务等;
 // 取不到返回零值 App,保证工具层不崩溃)
