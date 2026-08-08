@@ -20,6 +20,19 @@ go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
 cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 ```
 
+## Development Workflow(新功能开发流程)
+
+用户提出新功能需求时,严格按以下流程执行(目的是让每个功能可独立回退、可单独 diff 对比):
+
+1. **基线提交**:先检查 `git status`。若工作区不干净,先提交一个 checkpoint(commit message 用 `chore: checkpoint before <功能描述>`),确保从干净基线开始
+2. **需求拆分**:把需求拆成原子性功能——拆分粒度以「一个可描述的行为变化、一次独立提交」为准,每个功能互不依赖、可单独回退;开发前向用户展示拆分清单
+3. **逐功能开发**:对每个原子功能:
+   - 从 `main` 创建分支 `dev/<功能slug>`(slug 用英文 kebab-case,如 `dev/path-open`)
+   - 实现功能,提交用 conventional commits(`feat(scope): ...` / `fix(scope): ...`,与现有历史一致)
+   - 本地验证:相关 Go 测试 + `go vet ./...` + 前端 `npm run build` 通过
+   - 用 `--no-ff` 合并回 `main`(保留 merge commit 以便整功能回退),**保留 dev 分支不删除**(随时 `git diff main dev/<功能>` 对比)
+4. **继续下一个**:完成一个原子功能并合并后再开始下一个;全部完成后做整体验证并向用户汇报
+
 ## Architecture
 
 - `app.go` — App 根对象:`Chat`/`ChatStream` 方法、LLM 调用(`callLLM`)、`startup` 后台连 MCP
