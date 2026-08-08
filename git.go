@@ -53,7 +53,42 @@ func ensureGitRepo(ws string) (*git.Repository, error) {
 type CommitResult struct {
 	Hash      string `json:"hash"`      // 提交 hash(无改动时为 "")
 	Committed bool   `json:"committed"` // 是否产生了新提交
+	Ok        bool   `json:"ok"`        // 保存/提交是否成功(CommitWorkspace 恒 true)
 	Message   string `json:"message"`
+}
+
+/* ---------------- 对话持久化:消息正文走磁盘,localStorage 只存索引 ---------------- */
+
+// SaveConversation 把对话消息快照写入工作区 conversation.json(仅写盘,不提交 git,
+// 供前端频繁持久化;版本提交仍由 CommitWorkspace 在对话完成时负责)。
+// Ok=true 表示写盘成功;失败时前端不记录"已保存"引用,下次变更可重试。
+func (a *App) SaveConversation(convId, title, summary string, messages json.RawMessage) CommitResult {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return CommitResult{Ok: false, Message: "工作区不可用"}
+	}
+	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: time.Now().Format("2006-01-02 15:04"), Messages: messages}
+	data, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return CommitResult{Ok: false, Message: "快照序列化失败"}
+	}
+	if err := os.WriteFile(filepath.Join(ws, convSnapshotFile), data, 0o644); err != nil {
+		return CommitResult{Ok: false, Message: "快照写入失败"}
+	}
+	return CommitResult{Ok: true, Message: "已保存"}
+}
+
+// LoadConversation 读取对话消息快照;无工作区/无快照时返回空对象(前端按空对话处理)。
+func (a *App) LoadConversation(convId string) ConvSnapshot {
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return ConvSnapshot{}
+	}
+	var snap ConvSnapshot
+	if data, err := os.ReadFile(filepath.Join(ws, convSnapshotFile)); err == nil {
+		_ = json.Unmarshal(data, &snap)
+	}
+	return snap
 }
 
 // CommitWorkspace 把对话快照与工作区文件改动一起提交。
@@ -92,7 +127,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		if head != nil {
 			h = head.Hash().String()[:7]
 		}
-		return CommitResult{Hash: h, Committed: false, Message: "无改动,跳过提交"}
+		return CommitResult{Hash: h, Committed: false, Ok: true, Message: "无改动,跳过提交"}
 	}
 	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
 		return CommitResult{Message: "git add 失败:" + err.Error()}
@@ -113,7 +148,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: "提交失败:" + err.Error()}
 	}
-	return CommitResult{Hash: hash.String(), Committed: true, Message: msg}
+	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg}
 }
 
 // WorkspaceCommit 一条提交记录

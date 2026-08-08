@@ -97,6 +97,7 @@ export interface WailsWorkspaceOpenResult {
 export interface WailsCommitResult {
   hash: string;
   committed: boolean;
+  ok: boolean;
   message: string;
 }
 
@@ -112,13 +113,16 @@ export interface WailsRevertResult {
   hash: string;
   ok: boolean;
   error: string;
-  snapshot?: {
-    convId: string;
-    title: string;
-    summary: string;
-    time: string;
-    messages: unknown;
-  };
+  snapshot?: WailsConvSnapshot;
+}
+
+/** 对话快照(磁盘 conversation.json 的镜像,消息正文持久化用) */
+export interface WailsConvSnapshot {
+  convId: string;
+  title: string;
+  summary: string;
+  time: string;
+  messages: unknown; // 前端 ChatMessage[]
 }
 
 declare global {
@@ -182,6 +186,10 @@ declare global {
           RemoveSkillDir: (dir: string) => Promise<void>;
           /* 版本管理 */
           CommitWorkspace: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
+          /** 对话持久化:消息正文落盘(conversation.json,不 git 提交) */
+          SaveConversation: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
+          /** 对话持久化:按需读回消息正文 */
+          LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;
           ListWorkspaceCommits: (convId: string) => Promise<WailsWorkspaceCommit[]>;
           RevertWorkspace: (convId: string, hash: string) => Promise<WailsRevertResult>;
           GetWorkspaceStatus: (convId: string) => Promise<{ isRepo: boolean; changed: number; files: string[] }>;

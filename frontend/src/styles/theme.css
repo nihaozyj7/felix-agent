@@ -557,10 +557,15 @@ select {
   word-break: break-word;
 }
 /* 消息 */
+/* 长对话性能:content-visibility 让浏览器跳过视口外消息的渲染/布局(Chromium 原生
+ * 窗口化,WebView2 支持),消息多时滚动、重排都显著变快;contain-intrinsic-size
+ * 提供占位高度,避免滚动条跳动。视口内消息始终正常渲染,不影响流式输出。 */
 .msg {
   display: flex;
   gap: 10px;
   max-width: 100%;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 /* 用户消息整体靠右(气泡宽度自适应,meta 对齐气泡右边缘) */
 .msg.user {
@@ -1122,20 +1127,10 @@ kbd {
   white-space: nowrap;
   position: relative;
 }
-.sb-item:hover {
-  background: var(--hover-overlay);
-}
 .sb-item:focus-visible {
   outline: 1.5px solid var(--status);
   outline-offset: -1px;
   border-radius: 3px;
-}
-.sb-item:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.sb-item:disabled:hover {
-  background: transparent;
 }
 .sb-item .num {
   color: var(--text);
@@ -1155,19 +1150,15 @@ kbd {
 .sb-item.sb-static {
   cursor: default;
 }
-.sb-item.sb-static:hover {
-  background: transparent;
-}
-.sb-item.sb-static:hover .icon,
-.sb-item.sb-static:hover .num {
-  color: inherit;
-}
 /* 工作区路径 */
 .sb-path {
   max-width: min(300px, 26vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sb-item.sb-path:hover {
+  background-color: var(--text-secondary);
 }
 /* 上下文迷你进度条 */
 .ctx-bar {

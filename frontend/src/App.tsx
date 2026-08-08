@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Settings, TextPreview } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
+import { useChatStore } from './hooks/useChatStore';
 import { blocksToText } from './utils/markdown';
 import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
 import { contextLimitFor } from './utils/context';
@@ -10,16 +11,19 @@ import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
 import { StatusBar } from './components/StatusBar';
 import { Toast } from './components/Toast';
-import { SettingsModal } from './components/SettingsModal';
-import { ContextManagerModal } from './components/ContextManagerModal';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
-import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
-import { TextPreviewModal } from './components/TextPreviewModal';
 import { CloseIcon } from './components/icons';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
 
-const STORE_KEY = 'wrc-chat-state-v1';
+/* 弹窗组件懒加载(首屏不下载,打开时才拉取):
+ * SettingsModal/ContextManagerModal/WorkspaceHistoryModal/TextPreviewModal 仅在
+ * 打开时渲染,拆成独立 chunk 可显著减少首屏 JS 解析量。 */
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const ContextManagerModal = lazy(() => import('./components/ContextManagerModal').then((m) => ({ default: m.ContextManagerModal })));
+const WorkspaceHistoryModal = lazy(() => import('./components/WorkspaceHistoryModal').then((m) => ({ default: m.WorkspaceHistoryModal })));
+const TextPreviewModal = lazy(() => import('./components/TextPreviewModal').then((m) => ({ default: m.TextPreviewModal })));
+
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
@@ -43,13 +47,6 @@ function nowTime(): string {
 function short(text: string, n: number): string {
   return text.length > n ? text.slice(0, n) + '…' : text;
 }
-
-interface ChatState {
-  conversations: Conversation[];
-  activeId: string | null;
-}
-
-const makeSeed = (): ChatState => ({ conversations: [], activeId: null });
 
 const DEFAULT_SETTINGS: Settings = {
   apiServer: 'https://api.deepseek.com/v1',
@@ -128,13 +125,24 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
 
 export default function App() {
   /* ---------- 持久化状态 ---------- */
-  const [chat, setChat] = useLocalStorage<ChatState>(STORE_KEY, makeSeed);
+  const { chat, setChat, restored: chatRestored } = useChatStore();
   const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
   const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
 
   /* ---------- 设置 ---------- */
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  /* 初始 theme 从 wrc-theme 镜像读取(index.html 内联脚本同源),避免首帧用默认
+   * dark 覆盖内联脚本已预设的浅色主题、造成二次闪烁;真实值随后由 GetConfig 回填。 */
+  const [settings, setSettings] = useState<Settings>(() => {
+    let theme: Settings['theme'] = DEFAULT_SETTINGS.theme;
+    try {
+      const t = window.localStorage.getItem('wrc-theme');
+      if (t === 'light' || t === 'dark') theme = t;
+    } catch {
+      /* ignore */
+    }
+    return { ...DEFAULT_SETTINGS, theme };
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
@@ -184,7 +192,16 @@ export default function App() {
     const go = window.go;
     if (go?.main?.App?.GetConfig) {
       go.main.App.GetConfig()
-        .then((cfg) => setSettings(normalizeSettings(cfg)))
+        .then((cfg) => {
+          const normalized = normalizeSettings(cfg);
+          setSettings(normalized);
+          /* 与 persistSettings 保持一致:同步主题镜像,供下次启动防闪烁 */
+          try {
+            window.localStorage.setItem('wrc-theme', normalized.theme);
+          } catch {
+            /* ignore */
+          }
+        })
         .catch(() => undefined)
         .finally(() => setSettingsLoaded(true));
     } else {
@@ -199,8 +216,10 @@ export default function App() {
   }, []);
 
   /* 启动时清理上次会话残留的 running 工具步骤:应用在工具执行中被关闭/崩溃时,
-   * 收不到流结束事件,localStorage 里会留下永远转圈的步骤;此处一次性标记为中断。 */
+   * 收不到流结束事件,localStorage 里会留下永远转圈的步骤;此处一次性标记为中断。
+   * 需等 useChatStore 恢复(chatRestored)后再执行,否则恢复的数据会覆盖清理结果。 */
   useEffect(() => {
+    if (!chatRestored) return;
     setChat((s) => {
       let dirty = false;
       const conversations = s.conversations.map((c) => {
@@ -226,9 +245,9 @@ export default function App() {
       });
       return dirty ? { ...s, conversations } : s;
     });
-    /* 仅启动时执行一次 */
+    /* 仅启动时执行一次(等恢复完成) */
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [chatRestored]);
 
   /* 应用主题 / 字号 / 字体(CSS 变量):--font-size 作用于界面, --bubble-font-size 仅作用于气泡与历史列表 */
   useEffect(() => {
@@ -253,8 +272,10 @@ export default function App() {
     }
   }, [settingsLoaded, model, settings.defaultModel, modelOptions, setModel]);
 
-  /* 启动时清理残留的流式占位消息(上次运行中断/重启后不再卡在等待回复) */
+  /* 启动时清理残留的流式占位消息(上次运行中断/重启后不再卡在等待回复)。
+   * 同样等 chatRestored,避免恢复数据覆盖清理结果。 */
   useEffect(() => {
+    if (!chatRestored) return;
     setChat((s) => {
       let dirty = false;
       const conversations = s.conversations.map((c) => {
@@ -264,17 +285,17 @@ export default function App() {
       });
       return dirty ? { ...s, conversations } : s;
     });
-  }, [setChat]);
+  }, [chatRestored, setChat]);
 
   /* 启动模式:new → 忽略上次对话,打开新对话;last → 恢复上次关闭时的对话 */
   const startupModeAppliedRef = useRef(false);
   useEffect(() => {
-    if (!settingsLoaded || startupModeAppliedRef.current) return;
+    if (!settingsLoaded || !chatRestored || startupModeAppliedRef.current) return;
     startupModeAppliedRef.current = true;
     if (settings.startMode === 'new' && chat.activeId) {
       setChat((c) => (c.activeId ? { ...c, activeId: null } : c));
     }
-  }, [settingsLoaded, settings.startMode, chat.activeId, setChat]);
+  }, [settingsLoaded, chatRestored, settings.startMode, chat.activeId, setChat]);
 
   /* 清理未完成的回复定时器 */
   useEffect(() => {
@@ -350,6 +371,12 @@ export default function App() {
   const persistSettings = (data: Settings) => {
     const normalized = normalizeSettings(data);
     setSettings(normalized);
+    /* 主题镜像:index.html 内联脚本据此预设 data-theme,防启动闪烁 */
+    try {
+      window.localStorage.setItem('wrc-theme', normalized.theme);
+    } catch {
+      /* ignore */
+    }
     const go = window.go;
     if (go?.main?.App?.SaveConfig) {
       go.main.App.SaveConfig(normalized).catch(() => toastMsg('设置保存失败'));
@@ -1331,38 +1358,40 @@ export default function App() {
         onOpenWorkspace={openWorkspaceInExplorer}
       />
       <Toast message={toast} />
-      <SettingsModal
-        open={settingsOpen}
-        initial={settings}
-        onClose={() => setSettingsOpen(false)}
-        onSave={persistSettings}
-        onFetchModels={fetchModels}
-        onRefreshMCP={refreshMCP}
-        onListSkills={listSkills}
-        onDefaultSkillDir={defaultSkillDir}
-        onBrowseFolder={browseFolder}
-        onOpenDir={openSkillDir}
-      />
-      <ContextManagerModal
-        open={contextOpen}
-        messages={active ? active.messages : []}
-        onClose={() => setContextOpen(false)}
-        onToggleMsg={(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)}
-        onSetAll={(inContext) => active && setAllContext(active.id, inContext)}
-      />
-      <WorkspaceHistoryModal
-        open={historyOpen && !!active}
-        convId={active ? active.id : ''}
-        onClose={() => setHistoryOpen(false)}
-        onReverted={handleReverted}
-      />
-      <TextPreviewModal
-        open={!!textPreview}
-        title={textPreview?.title || ''}
-        content={textPreview?.content || ''}
-        truncated={textPreview?.truncated || false}
-        onClose={() => setTextPreview(null)}
-      />
+      <Suspense fallback={null}>
+        <SettingsModal
+          open={settingsOpen}
+          initial={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={persistSettings}
+          onFetchModels={fetchModels}
+          onRefreshMCP={refreshMCP}
+          onListSkills={listSkills}
+          onDefaultSkillDir={defaultSkillDir}
+          onBrowseFolder={browseFolder}
+          onOpenDir={openSkillDir}
+        />
+        <ContextManagerModal
+          open={contextOpen}
+          messages={active ? active.messages : []}
+          onClose={() => setContextOpen(false)}
+          onToggleMsg={(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)}
+          onSetAll={(inContext) => active && setAllContext(active.id, inContext)}
+        />
+        <WorkspaceHistoryModal
+          open={historyOpen && !!active}
+          convId={active ? active.id : ''}
+          onClose={() => setHistoryOpen(false)}
+          onReverted={handleReverted}
+        />
+        <TextPreviewModal
+          open={!!textPreview}
+          title={textPreview?.title || ''}
+          content={textPreview?.content || ''}
+          truncated={textPreview?.truncated || false}
+          onClose={() => setTextPreview(null)}
+        />
+      </Suspense>
       {exeConfirmPath && (
         <div className="overlay" onClick={() => setExeConfirmPath(null)}>
           <div className="dialog exe-confirm-dialog" onClick={(e) => e.stopPropagation()}>
