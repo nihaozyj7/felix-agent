@@ -136,20 +136,16 @@ func (a *App) AnswerToolAsk(callId string, allow bool) {
 // 对话自身即 agent:无独立 agent 定义,工具开关只影响工具 schema 暴露。
 func buildAgentSystem(cfg Settings, ws string) string {
 	var sb strings.Builder
-	sb.WriteString("你是一个智能助手,可以通过工具读取/修改当前对话的工作区、执行命令、展示文件等。\n")
-	sb.WriteString("## 环境\n")
+	sb.WriteString("你是 NyaaChat！\n")
 	if ws != "" {
-		sb.WriteString("- 当前对话工作区: " + ws + "\n")
-		sb.WriteString("- 写入文件、执行命令等操作只允许在工作区内进行(工作区所有权)。\n")
-		sb.WriteString("- 工具路径参数支持相对路径(如 \"notes/plan.md\"、\"./README.md\"),一律相对于当前对话工作区解析;绝对路径也可用,但必须位于工作区内。\n")
+		sb.WriteString("- 当前工作区: " + ws + "\n")
+		sb.WriteString("- 你拥有工作区的所有权限，请记得在文件更新后把他们展示出来！\n")
 	}
-	sb.WriteString("- 你需要调用工具完成任务时,先 read/list 了解现状,再 write/run_command 修改。\n")
-	sb.WriteString("- 展示文件用 show_files,执行命令必须给出用途与可能后果。\n")
 	lang := strings.TrimSpace(cfg.Language)
 	if lang == "" {
 		lang = "中文"
 	}
-	sb.WriteString("- 请始终使用「" + lang + "」回复,与用户设置的语言保持一致,不要擅自切换为其他语言。\n\n")
+	sb.WriteString("- 请始终使用「" + lang + "」回复。\n\n")
 	if mem := workspaceMemory(ws); mem != "" {
 		sb.WriteString(mem)
 		sb.WriteString("\n\n")
