@@ -44,7 +44,7 @@ type Settings struct {
 	FontSize      int      `json:"fontSize"`      // 全局字号(px,旧字段:仍作用于整体,前端新 UI 改走 UIFontSize)
 	Theme         string   `json:"theme"`         // "dark" | "light"
 	FontFamily    string   `json:"fontFamily"`    // 字体(key,前端映射 CSS)
-	CodeCollapsed *bool    `json:"codeCollapsed"` // 代码块默认折叠(指针:兼容旧配置缺省 true)
+	CodeCollapsed bool     `json:"codeCollapsed"` // 代码块默认折叠
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
 	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
 	BubbleFontSize int `json:"bubbleFontSize"` // 气泡字号(px):仅聊天气泡与历史列表
@@ -61,10 +61,8 @@ type Settings struct {
 	ContextLimit any `json:"contextLimit"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩(UI 先行,压缩逻辑暂未实现)
 	CompressThreshold float64 `json:"compressThreshold"`
-	/* ---- 向量模型(应用级记忆语义检索嵌入;留空继承对话配置) ---- */
-	EmbeddingServer string `json:"embeddingServer"` // 向量 API 地址,如 https://api.siliconflow.cn/v1
-	EmbeddingKey    string `json:"embeddingKey"`    // 向量 API 密钥(DPAPI 加密落盘,同 apiKey)
-	EmbeddingModel  string `json:"embeddingModel"`  // 向量模型名,如 BAAI/bge-m3、text-embedding-3-small
+	// 用户记忆开关(用户画像):AI 记录并了解用户偏好/行事准则/习惯
+	UserProfileEnabled bool `json:"userProfileEnabled"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
@@ -96,7 +94,6 @@ func settingsDir() (string, error) {
 }
 
 func defaultSettings() Settings {
-	trueVal := true
 	return Settings{
 		APIServer:      "https://api.deepseek.com/v1",
 		Theme:          "dark",
@@ -112,17 +109,18 @@ func defaultSettings() Settings {
 		DefaultThinking: true,
 		Temperature:     defaultTemperature,
 		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 70%
-		ContextLimit:      "auto",
-		CompressThreshold: 70,
-		Models:          []string{},
-		CodeCollapsed:   &trueVal,
-		PermissionMode:  "auto", // 默认工具自动执行(仅限工作区内写入)
-		ToolPermissions: map[string]string{},
-		DisabledTools:   []string{},
-		DisabledSkills:  []string{},
-		MCPServers:      []MCPServerConfig{},
-		SkillDirs:       []string{},
-		MaxRounds:       50, // 单次提问工具循环上限(旧 1000 过大,配合压缩防止上下文爆炸)
+		ContextLimit:       "auto",
+		CompressThreshold:  70,
+		UserProfileEnabled: true, // 用户记忆默认开启
+		Models:             []string{},
+		CodeCollapsed:      true,
+		PermissionMode:     "auto", // 默认工具自动执行(仅限工作区内写入)
+		ToolPermissions:    map[string]string{},
+		DisabledTools:      []string{},
+		DisabledSkills:     []string{},
+		MCPServers:         []MCPServerConfig{},
+		SkillDirs:          []string{},
+		MaxRounds:          50, // 单次提问工具循环上限(旧 1000 过大,配合压缩防止上下文爆炸)
 	}
 }
 
@@ -191,7 +189,7 @@ func normalizeDisplaySettings(cfg *Settings) {
 	if cfg.HistoryLimit < 0 {
 		cfg.HistoryLimit = 0
 	}
-	// 回复语言:空值/空白回退默认中文(旧配置无此字段)
+	// 回复语言:空值/空白回退默认中文
 	if strings.TrimSpace(cfg.Language) == "" {
 		cfg.Language = "中文"
 	}
@@ -225,54 +223,15 @@ func (a *App) loadSettings() Settings {
 	if err == nil {
 		if data, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
 			_ = json.Unmarshal(data, &cfg)
-			// 设置重设计 v2:旧配置只有 fontSize(全局字号),无 uiFontSize 字段
-			// → 把旧字号迁移为「界面字号」,避免升级后静默回退默认 14
-			var keys map[string]json.RawMessage
-			if json.Unmarshal(data, &keys) == nil {
-				if _, ok := keys["uiFontSize"]; !ok && cfg.FontSize >= 12 && cfg.FontSize <= 20 {
-					cfg.UIFontSize = cfg.FontSize
-				}
-			}
 		}
 	}
-	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
-	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘;
-	// 解密失败说明密文损坏/跨用户读取,置空密钥,避免拿密文当密钥调 LLM)
-	// 密钥:旧配置明文 → 立即迁移为 DPAPI 密文落盘;密文 → 解密供内存使用
-	// (加密失败时保持内存明文但不主动重写文件,避免 fail-open 扩增明文落盘;
-	// 解密失败说明密文损坏/跨用户读取,置空密钥,避免拿密文当密钥调 LLM)
-	// encCfg 保留磁盘原始值,仅各加密分支把对应字段替换为密文,最后一次性写盘
-	// (避免 apiKey / embeddingKey 两条迁移路径各自写盘时互相覆盖回明文)。
-	encCfg := cfg
-	needRewrite := false
-	if cfg.APIKey != "" {
-		if strings.HasPrefix(cfg.APIKey, secretPrefix) {
-			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
-				cfg.APIKey = plain
-			} else {
-				cfg.APIKey = ""
-			}
-		} else if enc, eerr := dpapiEncrypt(cfg.APIKey); eerr == nil && dir != "" {
-			encCfg.APIKey = secretPrefix + enc
-			needRewrite = true
-		}
-	}
-	// 向量模型密钥:与 apiKey 同一套 DPAPI 加解密(明文/密文迁移逻辑一致)
-	if cfg.EmbeddingKey != "" {
-		if strings.HasPrefix(cfg.EmbeddingKey, secretPrefix) {
-			if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.EmbeddingKey, secretPrefix)); derr == nil {
-				cfg.EmbeddingKey = plain
-			} else {
-				cfg.EmbeddingKey = ""
-			}
-		} else if enc, eerr := dpapiEncrypt(cfg.EmbeddingKey); eerr == nil && dir != "" {
-			encCfg.EmbeddingKey = secretPrefix + enc
-			needRewrite = true
-		}
-	}
-	if needRewrite {
-		if data, merr := json.MarshalIndent(encCfg, "", "  "); merr == nil {
-			_ = os.WriteFile(filepath.Join(dir, settingsFile), data, 0o644)
+	// 密钥:DPAPI 密文解密供内存使用(解密失败说明密文损坏/跨用户读取,置空密钥,
+	// 避免拿密文当密钥调 LLM;密文由 SaveConfig 加密落盘,loadSettings 不做迁移)
+	if strings.HasPrefix(cfg.APIKey, secretPrefix) {
+		if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
+			cfg.APIKey = plain
+		} else {
+			cfg.APIKey = ""
 		}
 	}
 	if len(cfg.Models) == 0 {
@@ -286,11 +245,6 @@ func (a *App) loadSettings() Settings {
 	}
 	if cfg.FontSize < 14 || cfg.FontSize > 24 {
 		cfg.FontSize = 14
-	}
-	// 旧配置无 codeCollapsed 字段 → 默认折叠
-	if cfg.CodeCollapsed == nil {
-		trueVal := true
-		cfg.CodeCollapsed = &trueVal
 	}
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
@@ -324,21 +278,13 @@ func (a *App) SaveConfig(cfg Settings) error {
 	normalizeAgentSettings(&cfg)
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
 	// 已是密文(防御性)则跳过。DPAPI 加密失败时拒绝保存(返回错误),
-	// 避免明文密钥落盘(与 loadSettings 迁移期的 fail-closed 一致)。
+	// 避免明文密钥落盘(密钥始终以 DPAPI 密文形式写入磁盘)
 	if cfg.APIKey != "" && !strings.HasPrefix(cfg.APIKey, secretPrefix) {
 		enc, err := dpapiEncrypt(cfg.APIKey)
 		if err != nil {
 			return err
 		}
 		cfg.APIKey = secretPrefix + enc
-	}
-	// 向量模型密钥:同一套 DPAPI 加密落盘
-	if cfg.EmbeddingKey != "" && !strings.HasPrefix(cfg.EmbeddingKey, secretPrefix) {
-		enc, err := dpapiEncrypt(cfg.EmbeddingKey)
-		if err != nil {
-			return err
-		}
-		cfg.EmbeddingKey = secretPrefix + enc
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

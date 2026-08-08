@@ -32,7 +32,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse,工具以 `mcp__<server>__<tool>` 暴露
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
-- `appmemory.go` — 应用级持久记忆(所有对话共享):JSONL + 内存缓存 + 余弦语义检索;嵌入走 OpenAI 兼容 `/embeddings`(设置中独立配置向量模型,留空继承对话配置);App 方法 SaveMemory/QueryMemory/ListMemories/DeleteMemory/TestEmbedding + agent 工具 save_memory/query_memory;前端入口 `components/MemoryPanel.tsx`(顶栏记忆库按钮)
+- `userprofile.go` — 用户画像(所有对话共享):单个全局 markdown 文件(`%AppData%\nyaachat\memory\user-profile.md`)维护用户偏好/行事准则/习惯,AI 用通用工具自行读写(system prompt 注入文件路径与维护说明,不注入内容);该文件是写工具唯一允许的工作区外路径(白名单 `resolveWritePath`);由设置「对话→记忆」开关控制(默认开启),启动时清理旧版 `memories.jsonl`
 - `stream.go` — SSE 流式对话(`chat:stream` 事件)
 - `frontend/src/App.tsx` — 前端主状态;`components/` 各 UI 组件;`utils/markdown.ts` 轻量渲染;`wails.d.ts` 绑定类型
 
@@ -41,7 +41,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - Go:标准库风格,单文件平铺(无子包),注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
 - 工具权限:只读默认放行;写操作受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试);`run_command` 必须提供 `command`/`purpose`/`impact` 且需用户确认
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` localStorage key;样式用 CSS 变量,勿硬编码颜色
-- 环境变量兜底:`WRITING_CAT_API_KEY` / `WRITING_CAT_BASE_URL` / `WRITING_CAT_MODEL` / `WRITING_CAT_MODEL_DEEP`
+- 环境变量兜底:`WRITING_CAT_API_KEY` / `WRITING_CAT_BASE_URL` / `WRITING_CAT_MODEL`
 - 暴露给前端的功能实现为 `App` 的方法(可放任意 .go 文件,`main.go` 绑定 `app` 实例,前端 `window.go` 自动可见)
 
 ## Notes

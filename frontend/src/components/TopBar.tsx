@@ -1,11 +1,9 @@
-import { CloseIcon, LogoIcon, MaxIcon, MemoryIcon, MinIcon, MoonIcon, SettingsIcon, SunIcon } from './icons';
+import { CloseIcon, LogoIcon, MaxIcon, MinIcon, MoonIcon, SettingsIcon, SunIcon } from './icons';
 
 interface TopBarProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onSettings: () => void;
-  /** 打开应用级记忆面板 */
-  onMemory: () => void;
 }
 
 /**
@@ -17,7 +15,7 @@ const minimize = () => window.runtime?.WindowMinimise();
 const toggleMaximize = () => window.runtime?.WindowToggleMaximise();
 const close = () => window.runtime?.Quit();
 
-export function TopBar({ theme, onToggleTheme, onSettings, onMemory }: TopBarProps) {
+export function TopBar({ theme, onToggleTheme, onSettings }: TopBarProps) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -28,9 +26,6 @@ export function TopBar({ theme, onToggleTheme, onSettings, onMemory }: TopBarPro
         <span className="brand-tag">喵喵聊天</span>
       </div>
       <div className="topbar-spacer"></div>
-      <button className="icon-btn" title="记忆库(应用级)" aria-label="记忆库" onClick={onMemory}>
-        <MemoryIcon />
-      </button>
       <button className="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" onClick={onToggleTheme}>
         {theme === 'dark' ? <MoonIcon /> : <SunIcon />}
       </button>

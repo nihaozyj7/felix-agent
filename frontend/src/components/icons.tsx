@@ -270,12 +270,3 @@ export const BotIcon = (p: P) => (
     <path d="M9 17.5h6" />
   </svg>
 );
-
-/** 记忆库:书本档案(应用级记忆入口) */
-export const MemoryIcon = (p: P) => (
-  <svg width="16" height="16" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
-    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
-    <path d="M9 7h7M9 11h7" />
-  </svg>
-);

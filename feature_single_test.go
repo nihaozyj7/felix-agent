@@ -77,7 +77,6 @@ func TestSaveConfigDropsUnknownDefaultModel(t *testing.T) {
 
 func TestResolveModel(t *testing.T) {
 	t.Setenv("WRITING_CAT_MODEL", "")
-	t.Setenv("WRITING_CAT_MODEL_DEEP", "")
 	cfg := defaultSettings()
 	cfg.DefaultModel = "default-m"
 	cfg.Models = []string{"a", "b"}
@@ -90,15 +89,6 @@ func TestResolveModel(t *testing.T) {
 	}
 	if got := resolveModel("explicit", cfg); got != "explicit" {
 		t.Fatalf("explicit = %q", got)
-	}
-	if got := resolveModel("创作版", cfg); got != "deepseek-chat" {
-		t.Fatalf("创作版 = %q", got)
-	}
-	if got := resolveModel("极速版", cfg); got != "deepseek-chat" {
-		t.Fatalf("极速版 = %q", got)
-	}
-	if got := resolveModel("深度思考版", cfg); got != "deepseek-reasoner" {
-		t.Fatalf("深度思考版 = %q", got)
 	}
 }
 

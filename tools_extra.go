@@ -197,12 +197,8 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区")
-			}
-			full := filepath.Join(ws, filepath.Clean(p.Path))
-			if err := secureWriteTarget(ws, full); err != nil {
+			full, _, err := resolveWritePath(ctx, p.Path)
+			if err != nil {
 				return "", err
 			}
 			if len(p.Edits) == 0 {
@@ -268,12 +264,8 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区")
-			}
-			full := filepath.Join(ws, filepath.Clean(p.Path))
-			if err := secureWriteTarget(ws, full); err != nil {
+			full, _, err := resolveWritePath(ctx, p.Path)
+			if err != nil {
 				return "", err
 			}
 			if p.StartAnchor == "" || p.EndAnchor == "" {

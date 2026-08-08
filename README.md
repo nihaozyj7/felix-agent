@@ -88,8 +88,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 ```powershell
 $env:WRITING_CAT_API_KEY = "sk-xxxx"        # 必填,才走真实模型
 $env:WRITING_CAT_BASE_URL  = "https://api.deepseek.com/v1"  # 默认即此
-$env:WRITING_CAT_MODEL     = "deepseek-chat"    # 普通/极速档
-$env:WRITING_CAT_MODEL_DEEP= "deepseek-reasoner"# 深度思考版
+$env:WRITING_CAT_MODEL     = "deepseek-chat"    # 默认模型
 wails dev
 ```
 

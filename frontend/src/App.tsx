@@ -15,7 +15,6 @@ import { ContextManagerModal } from './components/ContextManagerModal';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
 import { WorkspaceHistoryModal } from './components/WorkspaceHistoryModal';
-import { MemoryPanel } from './components/MemoryPanel';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
 
 const STORE_KEY = 'wrc-chat-state-v1';
@@ -23,8 +22,6 @@ const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const SETTINGS_KEY = 'wrc-settings-v1';
-/* 旧版全局思考开关(localStorage),升级后一次性迁移为「新对话默认思考模式」并删除 */
-const LEGACY_THINKING_KEY = 'wrc-chat-thinking';
 const MIN_W = 220;
 const MAX_W = 400;
 /** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms) */
@@ -73,9 +70,7 @@ const DEFAULT_SETTINGS: Settings = {
   temperature: 0.7,
   contextLimit: 'auto',
   compressThreshold: 70,
-  embeddingServer: '',
-  embeddingKey: '',
-  embeddingModel: '',
+  userProfileEnabled: true,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -95,11 +90,8 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
-  /* 外观 v2:界面字号 12-20、气泡字号 12-24;旧配置只有 fontSize 时沿用为界面字号 */
-  if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) {
-    base.uiFontSize =
-      typeof base.fontSize === 'number' && base.fontSize >= 12 && base.fontSize <= 20 ? base.fontSize : 14;
-  }
+  /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
+  if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
     base.bubbleFontSize = 15;
   /* 对话行为 */
@@ -142,7 +134,6 @@ export default function App() {
   /* ---------- 设置 ---------- */
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   /* ---------- 瞬态状态 ---------- */
@@ -161,10 +152,6 @@ export default function App() {
   /* 最新状态镜像:供异步事件回调(流式 done/commit)读取最新 conversations */
   const chatRef = useRef(chat);
   chatRef.current = chat;
-
-  /* 最新设置镜像:供一次性迁移回调读取 */
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
 
   const { conversations, activeId } = chat;
   const active = conversations.find((c) => c.id === activeId) || null;
@@ -321,24 +308,6 @@ export default function App() {
     }
   };
 
-  /* 旧版全局思考开关(wrc-chat-thinking)一次性迁移为「新对话默认思考模式」后删除 */
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    try {
-      const raw = window.localStorage.getItem(LEGACY_THINKING_KEY);
-      if (raw === 'true' || raw === 'false') {
-        window.localStorage.removeItem(LEGACY_THINKING_KEY);
-        const cur = settingsRef.current;
-        if (cur.defaultThinking !== (raw === 'true')) {
-          persistSettings({ ...cur, defaultThinking: raw === 'true' });
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settingsLoaded]);
-
   const fetchModels = async (baseURL: string, apiKey: string): Promise<string[]> => {
     const go = window.go;
     if (!go?.main?.App?.FetchModels) {
@@ -347,15 +316,6 @@ export default function App() {
     const res = await go.main.App.FetchModels({ baseURL, apiKey });
     if (res.error) throw new Error(res.error);
     return res.models;
-  };
-
-  /** 测试向量模型连接(应用级记忆嵌入;浏览器预览模式直接拒绝) */
-  const testEmbedding = async (req: { server: string; key: string; model: string }) => {
-    const go = window.go;
-    if (!go?.main?.App?.TestEmbedding) {
-      throw new Error('浏览器预览模式不支持测试向量模型,请运行 wails dev 后使用');
-    }
-    return await go.main.App.TestEmbedding(req);
   };
 
   /* ---------- 会话操作 ---------- */
@@ -1252,7 +1212,6 @@ export default function App() {
           persistSettings({ ...settings, theme: settings.theme === 'dark' ? 'light' : 'dark' })
         }
         onSettings={() => setSettingsOpen(true)}
-        onMemory={() => setMemoryOpen(true)}
       />
       <div className="shell">
         {!sidebarCollapsed && (
@@ -1323,7 +1282,6 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSave={persistSettings}
         onFetchModels={fetchModels}
-        onTestEmbedding={testEmbedding}
         onRefreshMCP={refreshMCP}
         onListSkills={listSkills}
         onDefaultSkillDir={defaultSkillDir}
@@ -1342,10 +1300,6 @@ export default function App() {
         convId={active ? active.id : ''}
         onClose={() => setHistoryOpen(false)}
         onReverted={handleReverted}
-      />
-      <MemoryPanel
-        open={memoryOpen}
-        onClose={() => setMemoryOpen(false)}
       />
     </>
   );

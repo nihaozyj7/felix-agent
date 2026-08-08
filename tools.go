@@ -19,7 +19,9 @@ import (
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
  * 工作区所有权:写入类工具(write_file / remember / forget)默认只允许落在
- * 当前对话的工作区内;只读工具可访问任意本地路径。
+ * 当前对话的工作区内;唯一例外是全局用户画像文件(userprofile.go,
+ * AI 用通用工具维护用户偏好/准则/习惯,见 system prompt 指引);
+ * 只读工具可访问任意本地路径。
  */
 
 // ToolHandler 工具执行函数。ctx 中带 agentCtxKey("workspace") 等工作区信息。
@@ -217,7 +219,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write_file",
-		Description: "写入文件(覆盖)。路径必须位于当前对话的工作区内(工作区所有权)。父目录不存在时自动创建。",
+		Description: "写入文件(覆盖)。路径默认必须位于当前对话的工作区内(工作区所有权);唯一例外是用户画像文件(路径见 system prompt 的用户画像指引),用于 AI 维护用户偏好/准则/习惯。父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -235,18 +237,14 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区,无法写入")
-			}
-			target := filepath.Join(ws, filepath.Clean(p.Path))
-			if err := secureWriteTarget(ws, target); err != nil {
+			full, _, err := resolveWritePath(ctx, p.Path)
+			if err != nil {
 				return "", err
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 				return "", err
 			}
-			if err := os.WriteFile(target, []byte(p.Content), 0o644); err != nil {
+			if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
@@ -356,12 +354,8 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区")
-			}
-			full := filepath.Join(ws, filepath.Clean(p.Path))
-			if err := secureWriteTarget(ws, full); err != nil {
+			full, _, err := resolveWritePath(ctx, p.Path)
+			if err != nil {
 				return "", err
 			}
 			if p.Old == "" {
@@ -488,6 +482,15 @@ func init() {
 
 /* ---------------- 工具辅助 ---------------- */
 
+// toolAppFromCtx 从工具执行上下文取 App 实例(用于读设置/注册后台任务等;
+// 取不到返回零值 App,保证工具层不崩溃)
+func toolAppFromCtx(ctx context.Context) *App {
+	if a, ok := ctx.Value(agentCtxKey("app")).(*App); ok && a != nil {
+		return a
+	}
+	return &App{}
+}
+
 // formatLines 把文件内容按行号区间格式化输出:每行带「行号: 内容」前缀(1-based,与 grep 一致)。
 // 空行保留(行号精确对应);Windows \r\n 的 \r 去掉;输出超 20K 字符截断,提示可继续用 line_from 翻页。
 func formatLines(data []byte, from, to int) (string, error) {
@@ -538,6 +541,33 @@ func resolveInWorkspace(ctx context.Context, p string) (string, error) {
 		return "", fmt.Errorf("相对路径需要当前对话工作区")
 	}
 	return filepath.Join(ws, filepath.Clean(p)), nil
+}
+
+// resolveWritePath 解析写工具的路径参数(工作区所有权 + 画像白名单):
+//   - 用户画像文件(全局唯一允许写的工作区外路径,见 userprofile.go)→ 放行,
+//     返回 isProfile=true(不需要工作区)
+//   - 其余路径 → 相对路径锚定工作区并经 secureWriteTarget 校验
+func resolveWritePath(ctx context.Context, p string) (full string, isProfile bool, err error) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", false, fmt.Errorf("路径不能为空")
+	}
+	if isUserProfilePath(p) {
+		prof, perr := userProfilePath()
+		if perr != nil {
+			return "", false, perr
+		}
+		return prof, true, nil
+	}
+	ws := ctxWorkspace(ctx)
+	if ws == "" {
+		return "", false, fmt.Errorf("当前对话无工作区,无法写入")
+	}
+	full = filepath.Join(ws, filepath.Clean(p))
+	if err := secureWriteTarget(ws, full); err != nil {
+		return "", false, err
+	}
+	return full, false, nil
 }
 
 func isSkipDir(name string) bool {

@@ -28,8 +28,8 @@ type App struct {
 	loopAskMu  sync.Mutex
 	loopAskMap map[string]chan bool
 	// 后台任务注册表(run_command background:true 启动):task id -> 任务
-	bgMu     sync.Mutex
-	bgTasks  map[string]*bgTask
+	bgMu    sync.Mutex
+	bgTasks map[string]*bgTask
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
 	llmOnce   sync.Once
 	llmClient *http.Client
@@ -57,6 +57,7 @@ func (a *App) llmHTTPClient() *http.Client {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	removeLegacyMemoryFile() // 清理旧版向量记忆库数据(已被用户画像 markdown 取代)
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃
@@ -98,7 +99,7 @@ type ChatResult struct {
 }
 
 // resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;
-// 兼容旧档位名(创作版/极速版/深度思考版)映射;未指定时用默认模型,再回退环境变量/内置默认。
+// 未指定时用默认模型,再回退环境变量/内置默认。
 func resolveModel(requested string, cfg Settings) string {
 	switch strings.TrimSpace(requested) {
 	case "":
@@ -108,10 +109,6 @@ func resolveModel(requested string, cfg Settings) string {
 		if len(cfg.Models) > 0 {
 			return cfg.Models[0] // 未设默认模型时取模型列表第一个
 		}
-		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
-	case "深度思考版":
-		return envOr("WRITING_CAT_MODEL_DEEP", "deepseek-reasoner")
-	case "创作版", "极速版":
 		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
 	default:
 		return strings.TrimSpace(requested)

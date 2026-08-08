@@ -160,6 +160,21 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	return strings.TrimSpace(sb.String())
 }
 
+// buildAgentSystemWithProfile 在 buildAgentSystem 基础上追加「用户画像」指引段
+// (全局画像文件路径与维护说明,所有对话共享;AI 自行 read_file 了解用户,
+// 用 write_file/replace_in_file 等维护)。实现见 userprofile.go。
+func buildAgentSystemWithProfile(cfg Settings, ws string) string {
+	sys := buildAgentSystem(cfg, ws)
+	// 用户记忆开关:关闭时不注入画像指引(AI 不读取/维护用户画像)
+	if !cfg.UserProfileEnabled {
+		return sys
+	}
+	if g := userProfileGuideText(); g != "" {
+		sys += "\n\n" + g
+	}
+	return sys
+}
+
 // buildAgentMessages 组装 agent 请求消息序列:
 // [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
 // 末尾整体合并相邻 user 消息(摘要块与首条历史 user、连续 user 等),
@@ -279,7 +294,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}()
 
 	// 上下文
-	system := buildAgentSystem(cfg, ws)
+	system := buildAgentSystemWithProfile(cfg, ws)
 	actx := context.WithValue(ctx, agentCtxKey("workspace"), ws)
 	actx = context.WithValue(actx, agentCtxKey("app"), a)
 	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
@@ -712,13 +727,13 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 				} `json:"delta"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens          int `json:"prompt_tokens"`
-				CompletionTokens      int `json:"completion_tokens"`
-				PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
-				PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
-				CacheHitTokens        int `json:"cache_hit_tokens"`
-				CacheMissTokens       int `json:"cache_miss_tokens"`
-				ReasoningTokens       int `json:"reasoning_tokens"`
+				PromptTokens            int `json:"prompt_tokens"`
+				CompletionTokens        int `json:"completion_tokens"`
+				PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
+				PromptCacheMissTokens   int `json:"prompt_cache_miss_tokens"`
+				CacheHitTokens          int `json:"cache_hit_tokens"`
+				CacheMissTokens         int `json:"cache_miss_tokens"`
+				ReasoningTokens         int `json:"reasoning_tokens"`
 				CompletionTokensDetails *struct {
 					ReasoningTokens int `json:"reasoning_tokens"`
 				} `json:"completion_tokens_details"`

@@ -45,7 +45,7 @@ export interface ChatMessage {
   time: string;
   /** AI 思考过程(本地模拟时代遗留,现基本不使用) */
   think?: string;
-  /** 旧版块数据(兼容历史 localStorage);新版统一走 text + markdown 渲染 */
+  /** 富文本块数据(轻量 markdown 渲染产物;与 text 字段二选一) */
   blocks?: Block[];
   /** 用户消息纯文本 / AI 流式累积全文 */
   text?: string;
@@ -191,10 +191,8 @@ export interface Settings {
   contextLimit: number | 'auto';
   /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(压缩逻辑暂未实现,仅状态栏提示) */
   compressThreshold: number;
-  /* ---- 向量模型(应用级记忆语义检索嵌入;留空继承服务配置) ---- */
-  embeddingServer: string; // 向量 API 地址,如 https://api.siliconflow.cn/v1
-  embeddingKey: string; // 向量 API 密钥
-  embeddingModel: string; // 向量模型名,如 BAAI/bge-m3、text-embedding-3-small
+  /** 用户记忆开关(用户画像):AI 记录并了解用户的偏好/行事准则/习惯 */
+  userProfileEnabled: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
