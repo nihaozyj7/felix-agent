@@ -1042,6 +1042,8 @@ interface MessageListProps {
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
+  /** 消息流末尾的附加内容(如对话结束自动 diff 卡片);渲染在滚动区内部,随消息滚动 */
+  footer?: ReactNode;
 }
 
 export function MessageList({
@@ -1059,6 +1061,7 @@ export function MessageList({
   onDeleteMsg,
   onReanswer,
   onOpenPath,
+  footer,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -1232,6 +1235,12 @@ export function MessageList({
     setAtBottom(true);
   };
 
+  /* footer(对话结束 diff 卡片)出现时滚到底部,保证用户看得到 */
+  useEffect(() => {
+    if (footer) scrollToBottom();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [footer]);
+
   return (
     <div className="messages-wrap">
       <div className="messages scroll" ref={ref} onScroll={handleScroll}>
@@ -1256,6 +1265,8 @@ export function MessageList({
             />
           ))
         )}
+        {/* 消息流末尾附加内容(如对话结束自动 diff 卡片) */}
+        {footer}
       </div>
       {messages.length > 0 && !atBottom && (
         <button
