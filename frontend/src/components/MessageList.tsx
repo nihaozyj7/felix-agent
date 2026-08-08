@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
@@ -1167,8 +1167,12 @@ export function MessageList({
     return () => obs.disconnect();
   }, []);
 
-  /* 流式期间持续跟随:内容增长时跟着滚到底 */
-  useEffect(() => {
+  /* 流式期间持续跟随:内容增长时跟着滚到底。
+   * 必须用 useLayoutEffect(同步于 DOM 提交之后、浏览器 IO 回调之前):
+   * 若用 useEffect(paint 后才执行),每帧渲染提交后内容变长、滚动未发生时,
+   * 底部哨兵会先被 IntersectionObserver 判为不可见而把 followRef 置 false,
+   * 导致 effect 看到 false 不再滚——表现为"只滚一次就彻底停止"。 */
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (followRef.current) {
