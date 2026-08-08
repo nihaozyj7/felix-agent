@@ -239,6 +239,7 @@ func init() {
 			if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 				return "", err
 			}
+			noteChangedFile(ctx, full)
 			return fmt.Sprintf("已应用 %d 项编辑(共替换 %d 处),文件 %s", len(p.Edits), total, p.Path), nil
 		},
 	})
@@ -339,6 +340,7 @@ func init() {
 			if err := os.WriteFile(full, []byte(newContent), 0o644); err != nil {
 				return "", err
 			}
+			noteChangedFile(ctx, full)
 			return fmt.Sprintf("已删除第 %d-%d 行(共 %d 行);剩余 %d 行:\n- %d | %s\n- %d | %s",
 				sIdx+1, eIdx+1, removed, total-removed,
 				sIdx+1, truncate(lines[sIdx], 60), eIdx+1, truncate(lines[eIdx], 60)), nil
@@ -417,6 +419,7 @@ func init() {
 					return "", fmt.Errorf("文件已复制到目标但源删除失败: %v", rerr)
 				}
 			}
+			noteChangedFile(ctx, dst)
 			relSrc, _ := filepath.Rel(ws, src)
 			relDst, _ := filepath.Rel(ws, dst)
 			return fmt.Sprintf("已移动: %s → %s", filepath.ToSlash(relSrc), filepath.ToSlash(relDst)), nil

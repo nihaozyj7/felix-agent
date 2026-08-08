@@ -57,6 +57,7 @@ type StreamEvent struct {
 	Args        string             `json:"args,omitempty"`        // 工具参数(JSON 字符串)
 	Result      string             `json:"result,omitempty"`      // 工具执行结果
 	Round       int                `json:"round,omitempty"` // 工具循环轮次
+	Attachments []Attachment       `json:"attachments,omitempty"` // 工具结果附件(如 show_files / 变更文件展示)
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)

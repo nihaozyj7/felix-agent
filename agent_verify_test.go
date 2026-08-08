@@ -116,6 +116,47 @@ func TestResolveWritePath(t *testing.T) {
 	}
 }
 
+// 验证变更文件登记:去重、存相对工作区路径;attachChangedFiles 只包含存在的文件
+func TestChangedFiles(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	ctx = context.WithValue(ctx, agentCtxKey("changedFiles"), &[]string{})
+
+	f1 := filepath.Join(ws, "a.txt")
+	f2 := filepath.Join(ws, "sub", "b.md")
+	if err := os.MkdirAll(filepath.Dir(f2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f1, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f2, []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	noteChangedFile(ctx, f1)
+	noteChangedFile(ctx, f1) // 重复登记应去重
+	noteChangedFile(ctx, f2)
+	noteChangedFile(ctx, filepath.Join(ws, "gone.txt")) // 不存在的文件登记后可被展示层跳过
+
+	lst := *ctxChangedFiles(ctx)
+	if len(lst) != 3 {
+		t.Fatalf("登记数量 = %d, want 3(%v)", len(lst), lst)
+	}
+	if lst[0] != "a.txt" {
+		t.Errorf("首个登记应为相对路径 a.txt,got %q", lst[0])
+	}
+
+	atts := attachChangedFiles(ctx)
+	if len(atts) != 2 {
+		t.Fatalf("展示附件数量 = %d, want 2(不存在的文件应跳过)", len(atts))
+	}
+	names := attsNames(atts)
+	if len(names) != 2 || names[0] != "a.txt" || names[1] != "b.md" {
+		t.Errorf("附件名 = %v", names)
+	}
+}
+
 // 验证 go-git 提交 + 回退流程(临时工作区)
 func TestGitCommitRevert(t *testing.T) {
 	tmp := t.TempDir()

@@ -66,6 +66,16 @@ export interface WailsStreamEvent {
   /* context_compacted 事件字段(A1:摘要复用回写) */
   summary?: string;
   coveredCount?: number;
+  /* 工具结果附件(show_files / 变更文件展示) */
+  attachments?: WailsAttachment[];
+}
+
+export interface WailsAttachment {
+  path: string;
+  name: string;
+  size: number;
+  group?: string;
+  intro?: string;
 }
 
 export interface WailsMetaResult {

@@ -278,6 +278,7 @@ func init() {
 			if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
 				return "", err
 			}
+			noteChangedFile(ctx, full)
 			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
 		},
 	})
@@ -421,6 +422,7 @@ func init() {
 			if err := os.WriteFile(full, []byte(replaced), 0o644); err != nil {
 				return "", err
 			}
+			noteChangedFile(ctx, full)
 			return fmt.Sprintf("已替换 %d 处:「%s」→「%s」(文件 %s)", count, truncate(p.Old, 40), truncate(p.New, 40), p.Path), nil
 		},
 	})
@@ -570,6 +572,73 @@ func resolveWritePath(ctx context.Context, p string) (full string, isProfile boo
 		return "", false, err
 	}
 	return full, false, nil
+}
+
+// Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)
+type Attachment struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Group string `json:"group,omitempty"`
+	Intro string `json:"intro,omitempty"`
+}
+
+// ctxChangedFiles 取本次请求写工具成功修改过的文件列表(相对工作区路径)
+func ctxChangedFiles(ctx context.Context) *[]string {
+	if v, ok := ctx.Value(agentCtxKey("changedFiles")).(*[]string); ok {
+		return v
+	}
+	return nil
+}
+
+// noteChangedFile 写工具成功修改文件后登记,供消息末尾以附件形式展示。
+// 存相对工作区路径(去重);工作区外路径原样保留(仅画像文件会出现)。
+func noteChangedFile(ctx context.Context, full string) {
+	lst := ctxChangedFiles(ctx)
+	if lst == nil {
+		return
+	}
+	rel := full
+	if ws := ctxWorkspace(ctx); ws != "" {
+		if r, err := filepath.Rel(ws, full); err == nil && !strings.HasPrefix(r, "..") {
+			rel = r
+		}
+	}
+	for _, f := range *lst {
+		if f == rel {
+			return
+		}
+	}
+	*lst = append(*lst, rel)
+}
+
+// attachChangedFiles 把本次写操作变更的文件组装为 show_files 附件列表
+// (已删除的文件跳过;按登记顺序展示)
+func attachChangedFiles(ctx context.Context) []Attachment {
+	lst := ctxChangedFiles(ctx)
+	if lst == nil {
+		return nil
+	}
+	out := make([]Attachment, 0, len(*lst))
+	for _, rel := range *lst {
+		full := rel
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(ctxWorkspace(ctx), rel)
+		}
+		if info, err := os.Stat(full); err == nil && !info.IsDir() {
+			out = append(out, Attachment{Path: full, Name: filepath.Base(full), Size: info.Size()})
+		}
+	}
+	return out
+}
+
+// attsNames 提取附件文件名列表(供工具结果文案展示)
+func attsNames(atts []Attachment) []string {
+	names := make([]string, 0, len(atts))
+	for _, a := range atts {
+		names = append(names, a.Name)
+	}
+	return names
 }
 
 func isSkipDir(name string) bool {
