@@ -31,6 +31,9 @@
   --msg-time: rgba(255, 255, 255, 0.75);
   --stat-in: #4FC3F7;
   --stat-out: #4CAF50;
+  /* 状态栏上下文迷你进度条:轨道 + 阈值刻度 */
+  --progress-track: rgba(127, 127, 127, 0.25);
+  --tick: rgba(255, 255, 255, 0.75);
 }
 [data-theme="light"] {
   --bg: #FFFFFF;
@@ -60,6 +63,9 @@
   --msg-time: rgba(0, 0, 0, 0.55);
   --stat-in: #007ACC;
   --stat-out: #2E7D32;
+  /* 状态栏上下文迷你进度条:轨道 + 阈值刻度 */
+  --progress-track: rgba(0, 0, 0, 0.15);
+  --tick: rgba(0, 0, 0, 0.6);
 }
 /* ============ 基础 ============ */
 * {
@@ -1069,52 +1075,214 @@ kbd {
   flex: 0 0 23px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 12px;
+  gap: 4px;
   background: var(--sidebar);
   border-top: 1px solid var(--border);
   font-size: 11px;
-  letter-spacing: 0.02em;
   color: var(--text-secondary);
+  user-select: none;
+  position: relative;
+  z-index: 30;
 }
-.status-saved {
+.sb-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.sb-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+}
+.sb-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--border);
+  flex: none;
+  margin: 0 4px;
+}
+/* 状态栏条目 */
+.sb-item {
   display: flex;
   align-items: center;
   gap: 5px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  font-family: inherit;
+  transition: background 150ms;
+  white-space: nowrap;
+  position: relative;
 }
-.status-dot {
+.sb-item:hover {
+  background: var(--hover-overlay);
+}
+.sb-item:focus-visible {
+  outline: 1.5px solid var(--status);
+  outline-offset: -1px;
+  border-radius: 3px;
+}
+.sb-item:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.sb-item:disabled:hover {
+  background: transparent;
+}
+.sb-item .num {
+  color: var(--text);
+  font-size: 11px;
+}
+.sb-item .lbl {
+  letter-spacing: 0.02em;
+}
+.sb-item .icon {
+  width: 11px;
+  height: 11px;
+}
+.sb-item:hover .icon {
+  color: var(--text);
+}
+/* 右侧纯状态显示条目:不可点击、无悬浮反馈 */
+.sb-item.sb-static {
+  cursor: default;
+}
+.sb-item.sb-static:hover {
+  background: transparent;
+}
+.sb-item.sb-static:hover .icon,
+.sb-item.sb-static:hover .num {
+  color: inherit;
+}
+/* 工作区路径 */
+.sb-path {
+  max-width: min(300px, 26vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 上下文迷你进度条 */
+.ctx-bar {
+  position: relative;
+  width: 64px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--progress-track);
+  flex: none;
+  overflow: hidden;
+}
+.ctx-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  background: var(--status);
+  transition: width 300ms ease, background 200ms;
+}
+.sb-ctx .ctx-bar .ctx-tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 1.5px;
+  background: var(--tick);
+  z-index: 2;
+  border-radius: 1px;
+  transition: left 200ms ease;
+}
+/* 上下文三态:正常(蓝)/ 接近阈值(黄)/ 超限(红 + 脉冲) */
+.sb-ctx.warn .ctx-fill {
+  background: var(--warning);
+}
+.sb-ctx.warn .num {
+  color: var(--warning);
+}
+.sb-ctx.over .ctx-fill {
+  background: var(--error);
+}
+.sb-ctx.over .num {
+  color: var(--error);
+}
+.sb-ctx .ctx-thr {
+  color: var(--text-secondary);
+  text-decoration: underline dotted var(--border);
+  text-underline-offset: 2px;
+}
+.sb-ctx.warn .ctx-thr,
+.sb-ctx.over .ctx-thr {
+  color: var(--text-secondary);
+}
+.sb-ctx.over .pulse-dot {
+  display: block;
+}
+/* 压缩脉冲点 */
+.pulse-dot {
+  display: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--success);
+  background: var(--error);
+  animation: tpulse 1s ease-in-out infinite;
 }
-/* 状态栏 token 统计(工作区右侧):字号与状态栏其余文案一致(继承 11px) */
-.status-tokens {
-  display: inline-flex;
+@keyframes tpulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+/* 压缩提示(达到阈值时条件出现,纯状态显示不可点击) */
+.compress-btn {
+  height: 17px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 3px;
+  background: var(--status);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: none;
   align-items: center;
-  gap: 6px;
-  white-space: nowrap;
+  gap: 4px;
+  letter-spacing: 0.02em;
+  font-family: inherit;
 }
-.status-tokens .status-sep {
-  opacity: 0.5;
+.compress-btn.visible {
+  display: flex;
 }
-.status-ctx {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 5px;
-  border-radius: 8px;
-  line-height: 14px;
-  background: var(--bg-soft, rgba(128, 128, 128, 0.12));
-  color: var(--text);
+.compress-btn .icon {
+  width: 10px;
+  height: 10px;
 }
-/* 上下文占比达到压缩阈值:警示色 */
-.status-ctx.warn {
-  background: var(--warning-soft, rgba(240, 173, 78, 0.18));
-  color: var(--warning);
+/* 窄屏:状态栏降密度,避免横向溢出 */
+@media (max-width: 760px) {
+  .sb-path {
+    display: none;
+  }
+  .sb-item .lbl {
+    display: none;
+  }
+  .ctx-bar {
+    width: 44px;
+  }
 }
-.statusbar-spacer {
-  flex: 1;
+@media (max-width: 560px) {
+  .ctx-bar {
+    display: none;
+  }
+  .sb-sep {
+    display: none;
+  }
 }
 /* ============ 菜单/通知 ============ */
 .toast {
@@ -1981,27 +2149,6 @@ select.qs-input {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text);
-}
-/* ============ Agent 能力:状态栏工作区/agent 标识 ============ */
-.status-ws, .status-agent {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 260px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--text);
-  opacity: 0.85;
-  /* 与状态栏其余文案字号保持一致(11px) */
-  font-size: inherit;
-}
-.status-agent {
-  color: var(--accent);
-  opacity: 1;
-}
-.status-ws svg, .status-agent svg {
-  flex: 0 0 auto;
 }
 /* ============ Agent 能力:工具权限确认(ask) ============ */
 .toolask-dialog {
@@ -3892,7 +4039,6 @@ details.adv .adv-body {
   background: rgba(0, 122, 204, 0.08);
   font-weight: 600;
 }
-
 /* ===== 应用级记忆面板 ===== */
 .memory-dialog {
   width: 640px;
@@ -3901,7 +4047,7 @@ details.adv .adv-body {
   overflow-y: auto;
   padding: 14px 16px 20px;
 }
-.memory-dialog .section + .section {
+.memory-dialog .section+.section {
   margin-top: 18px;
 }
 .memory-result {

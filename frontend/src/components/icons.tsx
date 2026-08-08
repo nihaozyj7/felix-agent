@@ -270,3 +270,28 @@ export const BotIcon = (p: P) => (
     <path d="M9 17.5h6" />
   </svg>
 );
+
+/** 上下文占用(六边形 + 感叹号,状态栏) */
+export const ContextGaugeIcon = (p: P) => (
+  <svg width="12" height="12" viewBox="0 0 16 16" {...base} strokeWidth="1.3" {...p}>
+    <path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7L8 1.5z" />
+    <path d="M8 5v3.5" />
+    <circle cx="8" cy="10.2" r="0.6" />
+  </svg>
+);
+
+/** token 消耗(数据库柱状,状态栏) */
+export const TokenIcon = (p: P) => (
+  <svg width="12" height="12" viewBox="0 0 16 16" {...base} strokeWidth="1.3" {...p}>
+    <path d="M8 1.5l4.5 2.2v5L8 12.9l-4.5-4.2v-5L8 1.5z" />
+    <path d="M3.5 3.7L8 5.9l4.5-2.2M8 5.9v7" />
+  </svg>
+);
+
+/** 压缩上下文(双向箭头 + 减号,状态栏) */
+export const CompressIcon = (p: P) => (
+  <svg width="11" height="11" viewBox="0 0 16 16" {...base} strokeWidth="1.5" {...p}>
+    <path d="M4 7.5h8M8 4v4" />
+    <path d="M2.5 12.5h11" />
+  </svg>
+);
