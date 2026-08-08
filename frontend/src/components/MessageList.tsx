@@ -1029,6 +1029,8 @@ function EmptyState({ onChip }: { onChip: (q: string) => void }) {
 interface MessageListProps {
   convId: string;
   messages: ChatMessage[];
+  /** 当前是否有流式回复在接收(自动滚动跟随仅流式期间生效) */
+  streaming: boolean;
   onChip: (q: string) => void;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
@@ -1045,6 +1047,7 @@ interface MessageListProps {
 export function MessageList({
   convId,
   messages,
+  streaming,
   onChip,
   onSaveAttachment,
   onReadAttachment,
@@ -1142,10 +1145,11 @@ export function MessageList({
   }, [convId, messages]);
 
   /* 流式期间持续跟随:内容增长时跟着滚到底。
-   * 用 useLayoutEffect(同步于 DOM 提交之后)避免 paint 后的一帧闪烁 */
+   * 用 useLayoutEffect(同步于 DOM 提交之后)避免 paint 后的一帧闪烁;
+   * 仅流式接收期间生效(平时无新内容,不做跟随,节省性能)。 */
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !streaming) return;
     if (followRef.current) {
       el.scrollTop = el.scrollHeight;
       setAtBottom(true);
@@ -1155,8 +1159,10 @@ export function MessageList({
   /* 新用户消息 → 打开跟随并立即滚到底。
    * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
    * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。
-   * 发送后强制滚动与跟随,不依赖用户当前是否触底。 */
-  useEffect(() => {
+   * 用 useLayoutEffect(同步于 DOM 提交后,scrollHeight 已含新消息)并追加一帧
+   * 双保险:首 chunk 到来前没有新的 messages 变化触发再次滚动,必须一次到位,
+   * 否则会停在"差一点"的位置。 */
+  useLayoutEffect(() => {
     const len = messages.length;
     if (len > prevLenRef.current) {
       const added = messages.slice(prevLenRef.current);
@@ -1167,6 +1173,12 @@ export function MessageList({
           el.scrollTop = el.scrollHeight;
           setAtBottom(true);
           console.log('[scroll] 发送消息:强制滚到底', { top: el.scrollTop, max: el.scrollHeight - el.clientHeight, len: messages.length });
+          /* 布局完全稳定后再确保一次到底(双保险) */
+          requestAnimationFrame(() => {
+            if (el.scrollTop < el.scrollHeight - el.clientHeight - 2) {
+              el.scrollTop = el.scrollHeight;
+            }
+          });
         }
       }
     }
@@ -1174,6 +1186,8 @@ export function MessageList({
   }, [messages]);
 
   /* 滚动处理:区分"用户主动滚动"与"内容高度变化导致的被动位移"。
+   * 仅流式接收期间维护自动跟随;平时(无新内容)只更新"滚动到底部"按钮状态,
+   * 不做跟随判定,节省性能。
    *  - 内容高度不变时 scrollTop 减小 = 用户主动上滑(滚轮向上/拖拽滚动条/键盘)
    *    → 取消跟随;滚回底部附近 → 恢复跟随
    *  - 内容高度变化(打字机增长/流式渲染布局波动)且正在跟随 → 不被视为用户滚动,
@@ -1181,11 +1195,14 @@ export function MessageList({
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
+    const st = el.scrollTop;
+    const nearBottom = el.scrollHeight - st - el.clientHeight < 40;
+    setAtBottom(nearBottom);
+    /* 非流式期间不维护自动跟随(节省性能) */
+    if (!streaming) return;
     const scrollH = el.scrollHeight;
     const contentChanged = Math.abs(scrollH - lastScrollHRef.current) > 2;
     lastScrollHRef.current = scrollH;
-    const st = el.scrollTop;
-    const nearBottom = scrollH - st - el.clientHeight < 40;
     if (!contentChanged) {
       /* 内容没变:scrollTop 变化只可能来自用户操作 */
       const delta = st - lastScrollTopRef.current;
@@ -1205,7 +1222,6 @@ export function MessageList({
       return;
     }
     lastScrollTopRef.current = st;
-    setAtBottom(nearBottom);
   };
 
   const scrollToBottom = () => {
