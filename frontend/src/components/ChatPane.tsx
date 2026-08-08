@@ -143,9 +143,8 @@ export function ChatPane(props: ChatPaneProps) {
         onDeleteMsg={onDeleteMsg}
         onReanswer={onReanswer}
         onOpenPath={onOpenPath}
+        footer={convDiff && convDiff.convId === convId ? <FileChangesCard diff={convDiff.diff} /> : undefined}
       />
-      {/* 对话结束自动 diff:仅当前对话、且本轮有文件变更时展示在消息流末尾 */}
-      {convDiff && convDiff.convId === convId && <FileChangesCard diff={convDiff.diff} />}
       {navOpen && (
         <>
           <div className="msg-nav-backdrop" onClick={() => setNavOpen(false)} />
