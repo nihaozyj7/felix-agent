@@ -1108,14 +1108,26 @@ export function MessageList({
   );
 
   /* 滚动跟随开关:
-   *  - 用户发送消息(新增 user 消息)时打开
-   *  - 用户上滑离开底部时关闭
-   *  - 用户手动触底时重新打开
+   *  - 用户发送消息(新增 user 消息)时打开并立即滚到底,不依赖用户是否触底
+   *  - 仅当用户手动向上滚动(滚轮向上 / 拖拽滚动条 / PageUp 等使内容上移)时关闭
+   *  - 用户向下滚动回到底部附近时重新打开(触底恢复)
    *  - 一条回复流式接收完毕时禁用并关闭
-   */
+   * 程序自动滚动一律走 jumpToBottom(临时覆盖 CSS scroll-behavior: smooth,
+   * 直接跳到目标位置)——否则平滑动画被打字机每帧的新目标反复打断、永远追不上,
+   * 视觉卡在半途,且动画中途派发的 scroll 事件会被误判为"用户离开底部"。 */
   const followRef = useRef(false);
   const prevLenRef = useRef(0);
   const wasStreamingRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+
+  /** 即时滚到底:覆盖 scroll-behavior: smooth 一步到位,并同步方向基准位置 */
+  const jumpToBottom = (el: HTMLElement) => {
+    const prev = el.style.scrollBehavior;
+    el.style.scrollBehavior = 'auto';
+    el.scrollTop = el.scrollHeight;
+    el.style.scrollBehavior = prev;
+    lastScrollTopRef.current = el.scrollTop;
+  };
 
   /* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
   const [atBottom, setAtBottom] = useState(true);
@@ -1130,28 +1142,25 @@ export function MessageList({
     prevConvRef.current = convId;
     if (firstRenderRef.current || switched) {
       firstRenderRef.current = false;
-      const prev = el.style.scrollBehavior;
-      el.style.scrollBehavior = 'auto';
-      el.scrollTop = el.scrollHeight;
-      el.style.scrollBehavior = prev;
+      jumpToBottom(el);
       followRef.current = true;
       setAtBottom(true);
     }
   }, [convId, messages]);
 
+  /* 流式期间持续跟随:内容增长时跟着滚到底 */
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (followRef.current) {
-      el.scrollTop = el.scrollHeight;
+      jumpToBottom(el);
       setAtBottom(true);
     }
   }, [messages]);
 
   /* 新用户消息 → 打开跟随并立即滚到底。
    * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
-   * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。
-   * 同一提交内直接滚动,避免等待下一条流式 chunk 才滚动(思考模式响应慢时尤其明显)。 */
+   * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。 */
   useEffect(() => {
     const len = messages.length;
     if (len > prevLenRef.current) {
@@ -1160,7 +1169,7 @@ export function MessageList({
         followRef.current = true;
         const el = ref.current;
         if (el) {
-          el.scrollTop = el.scrollHeight;
+          jumpToBottom(el);
           setAtBottom(true);
         }
       }
@@ -1178,22 +1187,34 @@ export function MessageList({
     wasStreamingRef.current = isStreaming;
   }, [messages]);
 
+  /* 滚动处理:只按「内容移动方向」判断是否打断跟随。
+   *  - 内容上移(scrollTop 减小)= 用户手动向上滚动 → 取消自动滚动
+   *  - 内容下移且到达底部附近(scrollTop 增大到距底 <40px)= 触底 → 恢复自动滚动
+   *  - 内容下移但未触底 = 程序自动滚或用户向下滚,不视为打断
+   *  - 位置未变(delta=0)= 程序滚动到目标位,不干预 */
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    followRef.current = nearBottom;
-    setAtBottom(nearBottom);
+    const st = el.scrollTop;
+    const delta = st - lastScrollTopRef.current;
+    lastScrollTopRef.current = st;
+    if (delta === 0) return;
+    const nearBottom = el.scrollHeight - st - el.clientHeight < 40;
+    if (delta < 0) {
+      followRef.current = false;
+      setAtBottom(false);
+    } else if (nearBottom) {
+      followRef.current = true;
+      setAtBottom(true);
+    } else {
+      setAtBottom(false);
+    }
   };
 
   const scrollToBottom = () => {
     const el = ref.current;
     if (!el) return;
-    // 覆盖 CSS scroll-behavior: smooth,即时滚动到位,避免按钮状态与滚动动画时序错乱
-    const prev = el.style.scrollBehavior;
-    el.style.scrollBehavior = 'auto';
-    el.scrollTop = el.scrollHeight;
-    el.style.scrollBehavior = prev;
+    jumpToBottom(el);
     followRef.current = true;
     setAtBottom(true);
   };
