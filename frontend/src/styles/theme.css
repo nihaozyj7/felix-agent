@@ -448,7 +448,12 @@ select {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  scroll-behavior: smooth;
+}
+/* 消息流底部哨兵:自动滚动跟随用 IntersectionObserver 观察它,
+ * 可见(触底)= 跟随,不可见(用户上滑)= 暂停跟随 */
+.scroll-sentinel {
+  flex-shrink: 0;
+  height: 1px;
 }
 /* 未在底部时的"滚动到底部"悬浮按钮(对话区底部居中) */
 .scroll-bottom-btn {

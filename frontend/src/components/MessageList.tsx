@@ -1107,32 +1107,24 @@ export function MessageList({
     []
   );
 
-  /* 滚动跟随开关:
-   *  - 用户发送消息(新增 user 消息)时打开并立即滚到底,不依赖用户是否触底
-   *  - 仅当用户手动向上滚动(滚轮向上 / 拖拽滚动条 / PageUp 等使内容上移)时关闭
-   *  - 用户向下滚动回到底部附近时重新打开(触底恢复)
-   *  - 一条回复流式接收完毕时禁用并关闭
-   * 程序自动滚动一律走 jumpToBottom(临时覆盖 CSS scroll-behavior: smooth,
-   * 直接跳到目标位置)——否则平滑动画被打字机每帧的新目标反复打断、永远追不上,
-   * 视觉卡在半途,且动画中途派发的 scroll 事件会被误判为"用户离开底部"。 */
+  /* 滚动跟随:用消息流底部的哨兵 + IntersectionObserver 判定"用户是否在底部"。
+   *  - 哨兵可见(触底)→ 自动跟随
+   *  - 哨兵不可见(用户上滑离开底部)→ 暂停跟随
+   *  - 用户向下滚回底部 → 哨兵重新可见 → 恢复跟随
+   * 相比在 scroll 事件里做位置/方向判定,IO 基于真实视口几何,不受
+   * scroll-behavior、滚动动画、事件派发时序影响,不会误判。 */
   const followRef = useRef(false);
   const prevLenRef = useRef(0);
-  const wasStreamingRef = useRef(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  /* 诊断用:记录上一次滚动位置,检测"用户无操作时内容上移" */
   const lastScrollTopRef = useRef(0);
-
-  /** 即时滚到底:覆盖 scroll-behavior: smooth 一步到位,并同步方向基准位置 */
-  const jumpToBottom = (el: HTMLElement) => {
-    const prev = el.style.scrollBehavior;
-    el.style.scrollBehavior = 'auto';
-    el.scrollTop = el.scrollHeight;
-    el.style.scrollBehavior = prev;
-    lastScrollTopRef.current = el.scrollTop;
-  };
+  /* 诊断用:follow=false 日志节流 */
+  const lastFollowLogRef = useRef(0);
 
   /* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
   const [atBottom, setAtBottom] = useState(true);
 
-  /* 打开/切换对话:直接滚动到底部(无动画,长对话也一步到位) */
+  /* 打开/切换对话:直接滚动到底部(长对话也一步到位) */
   const prevConvRef = useRef(convId);
   const firstRenderRef = useRef(true);
   useEffect(() => {
@@ -1142,25 +1134,72 @@ export function MessageList({
     prevConvRef.current = convId;
     if (firstRenderRef.current || switched) {
       firstRenderRef.current = false;
-      jumpToBottom(el);
+      el.scrollTop = el.scrollHeight;
       followRef.current = true;
       setAtBottom(true);
     }
   }, [convId, messages]);
+
+  /* 底部哨兵观察:rootMargin 底部扩展 40px,滚到距底 40px 内即视为触底 */
+  useEffect(() => {
+    const el = ref.current;
+    const sentinel = sentinelRef.current;
+    if (!el || !sentinel) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const was = followRef.current;
+          followRef.current = e.isIntersecting;
+          setAtBottom(e.isIntersecting);
+          if (was !== e.isIntersecting) {
+            console.log('[scroll] IO 跟随切换', {
+              now: e.isIntersecting,
+              was,
+              top: el.scrollTop,
+              max: el.scrollHeight - el.clientHeight,
+            });
+          }
+        }
+      },
+      { root: el, rootMargin: '0px 0px 40px 0px', threshold: 0 }
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, []);
 
   /* 流式期间持续跟随:内容增长时跟着滚到底 */
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (followRef.current) {
-      jumpToBottom(el);
+      const before = el.scrollTop;
+      el.scrollTop = el.scrollHeight;
+      const after = el.scrollTop;
+      const max = el.scrollHeight - el.clientHeight;
       setAtBottom(true);
+      /* 诊断:跟随中却滚不到新底部,或滚动完全没生效 */
+      if (after < max - 2 || after <= before) {
+        console.log('[scroll] ⚠ 跟随滚异常', { before, after, max, scrollH: el.scrollHeight, clientH: el.clientHeight, len: messages.length });
+      }
+    } else {
+      /* 诊断:跟随为 false 不滚(节流打印,确认是否因跟随关闭导致不动) */
+      const now = Date.now();
+      if (now - lastFollowLogRef.current > 500) {
+        lastFollowLogRef.current = now;
+        console.log('[scroll] follow=false 不滚', {
+          len: messages.length,
+          streaming: messages[messages.length - 1]?.streaming,
+          top: el.scrollTop,
+          max: el.scrollHeight - el.clientHeight,
+        });
+      }
     }
   }, [messages]);
 
   /* 新用户消息 → 打开跟随并立即滚到底。
    * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
-   * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。 */
+   * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。
+   * 发送后强制滚动与跟随,不依赖用户当前是否触底。 */
   useEffect(() => {
     const len = messages.length;
     if (len > prevLenRef.current) {
@@ -1169,52 +1208,37 @@ export function MessageList({
         followRef.current = true;
         const el = ref.current;
         if (el) {
-          jumpToBottom(el);
+          el.scrollTop = el.scrollHeight;
           setAtBottom(true);
+          console.log('[scroll] 发送消息:强制滚到底', {
+            top: el.scrollTop,
+            max: el.scrollHeight - el.clientHeight,
+            len: messages.length,
+          });
         }
       }
     }
     prevLenRef.current = len;
   }, [messages]);
 
-  /* 回复接收完毕 → 禁用跟随 */
-  useEffect(() => {
-    const last = messages[messages.length - 1];
-    const isStreaming = !!last?.streaming;
-    if (wasStreamingRef.current && !isStreaming) {
-      followRef.current = false;
-    }
-    wasStreamingRef.current = isStreaming;
-  }, [messages]);
-
-  /* 滚动处理:只按「内容移动方向」判断是否打断跟随。
-   *  - 内容上移(scrollTop 减小)= 用户手动向上滚动 → 取消自动滚动
-   *  - 内容下移且到达底部附近(scrollTop 增大到距底 <40px)= 触底 → 恢复自动滚动
-   *  - 内容下移但未触底 = 程序自动滚或用户向下滚,不视为打断
-   *  - 位置未变(delta=0)= 程序滚动到目标位,不干预 */
+  /* onScroll 仅用于即时更新"滚动到底部"按钮显示;
+   * 跟随与否由哨兵 IntersectionObserver 决定,不在这里判定 */
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
-    const st = el.scrollTop;
-    const delta = st - lastScrollTopRef.current;
-    lastScrollTopRef.current = st;
-    if (delta === 0) return;
-    const nearBottom = el.scrollHeight - st - el.clientHeight < 40;
-    if (delta < 0) {
-      followRef.current = false;
-      setAtBottom(false);
-    } else if (nearBottom) {
-      followRef.current = true;
-      setAtBottom(true);
-    } else {
-      setAtBottom(false);
+    /* 诊断:用户无操作时内容却上移(scrollTop 减小) */
+    const delta = el.scrollTop - lastScrollTopRef.current;
+    lastScrollTopRef.current = el.scrollTop;
+    if (delta < -1) {
+      console.log('[scroll] 内容上移', { delta, st: el.scrollTop, follow: followRef.current });
     }
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
   };
 
   const scrollToBottom = () => {
     const el = ref.current;
     if (!el) return;
-    jumpToBottom(el);
+    el.scrollTop = el.scrollHeight;
     followRef.current = true;
     setAtBottom(true);
   };
@@ -1243,6 +1267,8 @@ export function MessageList({
             />
           ))
         )}
+        {/* 底部哨兵:自动滚动跟随的判定锚点(IntersectionObserver 观察) */}
+        <div ref={sentinelRef} className="scroll-sentinel" />
       </div>
       {messages.length > 0 && !atBottom && (
         <button
