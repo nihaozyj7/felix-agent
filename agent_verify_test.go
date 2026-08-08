@@ -78,6 +78,44 @@ func TestResolveInWorkspace(t *testing.T) {
 	}
 }
 
+// 验证写工具路径解析:相对路径锚定工作区;工作区内绝对路径可用;工作区外绝对路径被拒
+func TestResolveWritePath(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+
+	inside := filepath.Join(ws, "a.txt")
+	outside := filepath.Join(t.TempDir(), "evil.txt")
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+		err  bool
+	}{
+		{"相对路径锚定工作区", "a.txt", filepath.Join(ws, "a.txt"), false},
+		{"./ 前缀锚定工作区", "./sub/b.md", filepath.Join(ws, "sub", "b.md"), false},
+		{"工作区内绝对路径可用", inside, inside, false},
+		{"工作区外绝对路径被拒", outside, "", true},
+		{"含 .. 逃逸被拒", "a/../../evil.txt", "", true},
+	}
+	for _, c := range cases {
+		got, _, err := resolveWritePath(ctx, c.in)
+		if c.err {
+			if err == nil {
+				t.Errorf("%s: 期望报错,得到 %q", c.name, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: 意外错误 %v", c.name, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // 验证 go-git 提交 + 回退流程(临时工作区)
 func TestGitCommitRevert(t *testing.T) {
 	tmp := t.TempDir()

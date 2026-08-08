@@ -175,7 +175,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "相对工作区的文件路径" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
 				"edits": {
 					"type": "array",
 					"items": {
@@ -254,7 +254,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "相对工作区的文件路径" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
 				"start_anchor": { "type": "string", "description": "删除区间起始行的整行文本(必须与文件中某一行完全一致且唯一)" },
 				"end_anchor": { "type": "string", "description": "删除区间结束行的整行文本(必须与文件中某一行完全一致且唯一,须位于 start_anchor 之后)" },
 				"inclusive": { "type": "boolean", "description": "可选:是否包含两个锚行,默认 true;false 表示保留锚行只删中间" }
@@ -388,7 +388,13 @@ func init() {
 			if info.IsDir() {
 				return "", fmt.Errorf("move_file 目前只支持文件;移动目录请用 run_command")
 			}
-			dst := filepath.Join(ws, filepath.Clean(p.Destination))
+			/* 目标:相对路径锚定工作区;绝对路径原样(与写工具一致,均经校验) */
+			var dst string
+			if filepath.IsAbs(p.Destination) {
+				dst = filepath.Clean(p.Destination)
+			} else {
+				dst = filepath.Join(ws, filepath.Clean(p.Destination))
+			}
 			if err := secureWriteTarget(ws, dst); err != nil {
 				return "", err
 			}
