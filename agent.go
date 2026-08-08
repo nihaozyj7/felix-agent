@@ -295,6 +295,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	actx := context.WithValue(ctx, agentCtxKey("workspace"), ws)
 	actx = context.WithValue(actx, agentCtxKey("app"), a)
 	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
+	actx = context.WithValue(actx, agentCtxKey("changedFiles"), &[]string{}) // 本次写操作变更的文件
 
 	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传),
 	// 用摘要替换已覆盖的前段历史,避免每轮重复压缩同样的旧内容(A1)。
@@ -395,6 +396,17 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			content := allContent.String()
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
+			}
+			// 变更文件展示:本次写工具修改过的文件以 show_files 附件形式排在回复末尾
+			// (前端 MessageList 已按 show_files 步骤渲染附件;锚点取当前正文长度 → 末尾)
+			if atts := attachChangedFiles(actx); len(atts) > 0 {
+				callId := "stream-changed-files"
+				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: "show_files", Round: round})
+				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: "show_files",
+					Result:      fmt.Sprintf("已修改 %d 个文件:%s", len(atts), strings.Join(attsNames(atts), "、")),
+					Attachments: atts})
 			}
 			a.emitStream(StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,

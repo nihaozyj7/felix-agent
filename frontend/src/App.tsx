@@ -913,11 +913,12 @@ export default function App() {
         };
         addStep(convId, aiMsgId, step);
       } else if (ev.kind === 'tool_result') {
-        /* agent:工具执行结果(更新对应步骤) */
+        /* agent:工具执行结果(更新对应步骤;show_files 等携带附件) */
         updateStep(convId, aiMsgId, ev.callId || '', {
           status: ev.error ? (ev.error === '用户拒绝' ? 'denied' : 'error') : 'done',
           result: ev.error ? ev.error : (ev.result || '').slice(0, 3000),
           error: ev.error,
+          ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
         });
       } else if (ev.kind === 'tool_ask') {
         /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
