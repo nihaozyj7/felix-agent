@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Settings, TextPreview } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
@@ -175,17 +175,10 @@ export default function App() {
   /* 模型下拉选项 = 设置中的模型列表 */
   const modelOptions = settings.models;
 
-  /** 当前携带上下文的 token 预估:发送请求时将携带的消息(按勾选过滤)文本折算,
-   *  实时反映历史消息、上下文勾选与输入框变化,非单纯文本框字数。 */
-  const carriedContextTokens = useMemo(() => {
-    if (!active) return 0;
-    let chars = 0;
-    for (const m of active.messages) {
-      if (m.inContext === false) continue;
-      chars += (m.role === 'user' ? m.text || '' : blocksToText(m.blocks || []) || m.text || '').length;
-    }
-    return Math.round(chars * 0.9);
-  }, [active]);
+  /* 输入框 token 预估的「当前上下文」基数:与状态栏 sb-ctx 同源 —— 取最近一次
+   * 请求的实际输入 token(lastInputTokens),旧数据缺失时回退到累计输入,
+   * 避免字符估算与实际 token 偏差过大。 */
+  const contextTokens = active?.usage?.lastInputTokens ?? active?.usage?.inputTokens ?? 0;
 
   /* ---------- 启动时加载设置并应用 ---------- */
   useEffect(() => {
@@ -1323,7 +1316,7 @@ export default function App() {
           messages={active ? active.messages : []}
           thinking={convThinking}
           streaming={streamingActive}
-          contextTokens={carriedContextTokens}
+          contextTokens={contextTokens}
           sidebarCollapsed={sidebarCollapsed}
           sendShortcut={settings.sendShortcut}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}

@@ -102,7 +102,10 @@ export function Composer({
           </select>
           <ChevronDownIcon />
         </span>
-        <span className="composer-meta" title="预计 token = 当前上下文 + 输入字数 × 0.9">
+        <span
+          className="composer-meta"
+          title="预计 token = 当前上下文(最近一次请求实际输入,与状态栏一致)+ 输入字数 × 0.9"
+        >
           {trimmed.length > 0 && `${trimmed.length} 字 · `}预计 {estTokens} token
         </span>
         <div className="spacer"></div>
