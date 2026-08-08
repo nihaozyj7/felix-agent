@@ -1148,12 +1148,22 @@ export function MessageList({
     }
   }, [messages]);
 
-  /* 新用户消息 → 打开跟随 */
+  /* 新用户消息 → 打开跟随并立即滚到底。
+   * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
+   * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。
+   * 同一提交内直接滚动,避免等待下一条流式 chunk 才滚动(思考模式响应慢时尤其明显)。 */
   useEffect(() => {
     const len = messages.length;
     if (len > prevLenRef.current) {
-      const last = messages[len - 1];
-      if (last && last.role === 'user') followRef.current = true;
+      const added = messages.slice(prevLenRef.current);
+      if (added.some((m) => m.role === 'user')) {
+        followRef.current = true;
+        const el = ref.current;
+        if (el) {
+          el.scrollTop = el.scrollHeight;
+          setAtBottom(true);
+        }
+      }
     }
     prevLenRef.current = len;
   }, [messages]);
