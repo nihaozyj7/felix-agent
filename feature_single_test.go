@@ -357,36 +357,6 @@ func TestUseSkillTool(t *testing.T) {
 	}
 }
 
-/* ---------------- show_files ---------------- */
-
-func TestShowFilesTool(t *testing.T) {
-	ws := t.TempDir()
-	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
-	if err := os.WriteFile(filepath.Join(ws, "f.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	tool := findBuiltinTool("show_files")
-	if tool == nil {
-		t.Fatal("show_files 缺失")
-	}
-	res, err := tool.Handler(ctx, json.RawMessage(`{"paths":["f.txt"],"group":"g","intro":"i"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	atts, err := parseShowFilesResult(res, ws)
-	if err != nil || len(atts) != 1 || atts[0].Name != "f.txt" || atts[0].Group != "g" || atts[0].Intro != "i" {
-		t.Fatalf("atts=%+v err=%v", atts, err)
-	}
-	// 不存在的文件报错
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"paths":["nope.txt"]}`)); err == nil {
-		t.Fatal("缺失文件被接受")
-	}
-	// 空 paths 拒绝
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"paths":[]}`)); err == nil {
-		t.Fatal("空 paths 被接受")
-	}
-}
-
 /* ---------------- 权限决策 ---------------- */
 
 func TestPermissionDecideModes(t *testing.T) {

@@ -63,8 +63,6 @@ export interface WailsStreamEvent {
   toolLabel?: string;
   result?: string;
   round?: number;
-  /* 展示类工具附件 */
-  attachments?: { path: string; name: string; size: number; group?: string; intro?: string }[];
   /* context_compacted 事件字段(A1:摘要复用回写) */
   summary?: string;
   coveredCount?: number;

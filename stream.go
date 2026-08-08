@@ -37,17 +37,6 @@ type Usage struct {
 	ReasoningTokens int `json:"reasoningTokens"`
 }
 
-// StreamAttachment 展示类工具(show_files)产生的附件
-// 前端渲染在回复气泡末尾,用户可另存到其他位置
-
-type StreamAttachment struct {
-	Path  string `json:"path"`            // 文件绝对路径
-	Name  string `json:"name"`            // 文件名
-	Size  int64  `json:"size"`            // 字节数
-	Group string `json:"group,omitempty"` // 分组名(可选,同一批文件共享)
-	Intro string `json:"intro,omitempty"` // 介绍(可选,同一批文件共享)
-}
-
 type StreamEvent struct {
 	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "context_compacted" | "done" | "error"
 	ConvId       string `json:"convId"`
@@ -67,8 +56,7 @@ type StreamEvent struct {
 	ToolLabel   string             `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
 	Args        string             `json:"args,omitempty"`        // 工具参数(JSON 字符串)
 	Result      string             `json:"result,omitempty"`      // 工具执行结果
-	Round       int                `json:"round,omitempty"`       // 工具循环轮次
-	Attachments []StreamAttachment `json:"attachments,omitempty"` // 展示类工具的附件
+	Round       int                `json:"round,omitempty"` // 工具循环轮次
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)

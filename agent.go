@@ -496,12 +496,6 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				ev.Error = err.Error()
 				ev.Result = "错误: " + err.Error()
 			}
-			// 展示类工具(show_files)返回的附件信息挂到事件上,前端渲染在气泡末尾
-			if toolName == "show_files" && ev.Error == "" {
-				if atts, aerr := parseShowFilesResult(result, ws); aerr == nil {
-					ev.Attachments = atts
-				}
-			}
 			a.emitStream(ev)
 			// 回填给模型的工具结果:价值分级 + 落盘 + 预览(见 context.go);
 			// 失败时把错误信息并入结果再走分级;前端展示仍用完整 ev.Result

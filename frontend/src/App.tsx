@@ -914,7 +914,6 @@ export default function App() {
           status: ev.error ? (ev.error === '用户拒绝' ? 'denied' : 'error') : 'done',
           result: ev.error ? ev.error : (ev.result || '').slice(0, 3000),
           error: ev.error,
-          ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
         });
       } else if (ev.kind === 'tool_ask') {
         /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
