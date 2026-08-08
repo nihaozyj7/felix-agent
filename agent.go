@@ -141,6 +141,7 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	if ws != "" {
 		sb.WriteString("- 当前对话工作区: " + ws + "\n")
 		sb.WriteString("- 写入文件、执行命令等操作只允许在工作区内进行(工作区所有权)。\n")
+		sb.WriteString("- 工具路径参数支持相对路径(如 \"notes/plan.md\"、\"./README.md\"),一律相对于当前对话工作区解析;绝对路径也可用,但必须位于工作区内。\n")
 	}
 	sb.WriteString("- 你需要调用工具完成任务时,先 read/list 了解现状,再 write/run_command 修改。\n")
 	sb.WriteString("- 展示文件用 show_files,执行命令必须给出用途与可能后果。\n")
