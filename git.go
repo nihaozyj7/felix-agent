@@ -55,6 +55,9 @@ type CommitResult struct {
 	Committed bool   `json:"committed"` // 是否产生了新提交
 	Ok        bool   `json:"ok"`        // 保存/提交是否成功(CommitWorkspace 恒 true)
 	Message   string `json:"message"`
+	// Diff 本轮对话的文件变更(提交后对比父提交生成;无改动/首次提交时为 nil)。
+	// 仅本轮展示,不随对话消息持久化。
+	Diff *WorkspaceDiff `json:"diff,omitempty"`
 }
 
 /* ---------------- 对话持久化:消息正文走磁盘,localStorage 只存索引 ---------------- */
@@ -148,7 +151,96 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: "提交失败:" + err.Error()}
 	}
-	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg}
+	// 提交成功后计算本轮文件变更(对比父提交),供前端展示在对话末尾
+	diff := workspaceDiffFor(repo, hash)
+	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg, Diff: diff}
+}
+
+/* ---------------- 对话结束 diff:提交后对比父提交生成 ---------------- */
+
+// FileDiff 单个文件的变更信息(展示在对话末尾的「本轮文件变更」卡片中)
+type FileDiff struct {
+	Path      string `json:"path"`      // 相对工作区路径(/ 分隔)
+	Added     int    `json:"added"`     // 新增行数
+	Removed   int    `json:"removed"`   // 删除行数
+	Diff      string `json:"diff"`      // unified diff 文本(可能截断;二进制文件为空)
+	Truncated bool   `json:"truncated"` // diff 文本是否被截断
+}
+
+// WorkspaceDiff 一轮对话的文件变更汇总
+type WorkspaceDiff struct {
+	Files []FileDiff `json:"files"`
+	Total int        `json:"total"` // 变更文件总数
+}
+
+// diffTextLimit 单个文件 diff 文本的最大长度(rune),超过截断,防止对话末尾刷屏
+const diffTextLimit = 40000
+
+// workspaceDiffFor 计算指定提交相对其父提交的文件变更;首次提交(无父)返回 nil。
+func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
+	commit, err := repo.CommitObject(hash)
+	if err != nil || commit.NumParents() == 0 {
+		return nil
+	}
+	parent, err := commit.Parent(0)
+	if err != nil {
+		return nil
+	}
+	fromTree, err := parent.Tree()
+	if err != nil {
+		return nil
+	}
+	toTree, err := commit.Tree()
+	if err != nil {
+		return nil
+	}
+	changes, err := object.DiffTree(fromTree, toTree)
+	if err != nil {
+		return nil
+	}
+	wd := &WorkspaceDiff{}
+	for _, ch := range changes {
+		path := ch.To.Name
+		if path == "" {
+			path = ch.From.Name // 删除的文件只有 From
+		}
+		// 对话快照是内部状态而非用户文件,不展示
+		if path == convSnapshotFile {
+			continue
+		}
+		patch, err := ch.Patch()
+		if err != nil {
+			continue
+		}
+		text := patch.String()
+		// 二进制或无法生成文本 diff 的文件:只报文件名,不展开内容
+		if strings.Contains(text, "Binary files") || strings.ContainsRune(text, '\x00') {
+			wd.Files = append(wd.Files, FileDiff{Path: path})
+			continue
+		}
+		added, removed := diffLineCounts(text)
+		truncated := false
+		if n := len([]rune(text)); n > diffTextLimit {
+			text = string([]rune(text)[:diffTextLimit]) + "\n…(diff 过长,已截断)"
+			truncated = true
+		}
+		wd.Files = append(wd.Files, FileDiff{Path: path, Added: added, Removed: removed, Diff: text, Truncated: truncated})
+	}
+	sort.Slice(wd.Files, func(i, j int) bool { return wd.Files[i].Path < wd.Files[j].Path })
+	wd.Total = len(wd.Files)
+	return wd
+}
+
+// diffLineCounts 从 unified diff 文本统计新增/删除行数(排除 ---/+++ 头)
+func diffLineCounts(text string) (added, removed int) {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+			added++
+		} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+			removed++
+		}
+	}
+	return
 }
 
 // WorkspaceCommit 一条提交记录

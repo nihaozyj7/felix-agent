@@ -14,7 +14,7 @@ import { Toast } from './components/Toast';
 import { ToolAskBar } from './components/ToolAskBar';
 import type { ToolAsk } from './components/ToolAskBar';
 import { CloseIcon } from './components/icons';
-import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage } from './wails.d';
+import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage, WailsWorkspaceDiff } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
  * SettingsModal/ContextManagerModal/WorkspaceHistoryModal/TextPreviewModal 仅在
@@ -165,6 +165,8 @@ export default function App() {
   /* agent:工具权限确认 / 版本历史 */
   const [toolAsk, setToolAsk] = useState<ToolAsk | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  /* 对话结束自动 diff(仅本轮展示,不持久化;新一轮开始时清空) */
+  const [convDiff, setConvDiff] = useState<{ convId: string; diff: WailsWorkspaceDiff } | null>(null);
 
   /* 最新状态镜像:供异步事件回调(流式 done/commit)读取最新 conversations */
   const chatRef = useRef(chat);
@@ -822,6 +824,8 @@ export default function App() {
           go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
             .then((res) => {
               if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
+              /* 本轮有文件变更 → 展示在对话末尾(仅本轮,不持久化) */
+              if (res.diff && res.diff.files.length > 0) setConvDiff({ convId, diff: res.diff });
             })
             .catch(() => undefined);
         }, 120);
@@ -986,6 +990,9 @@ export default function App() {
   const sendMessage = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+
+    /* 新一轮开始:清掉上一轮末尾的变更 diff(仅本轮展示) */
+    setConvDiff(null);
 
     /* 若上一轮还在生成,先停止它(避免多路并发混淆) */
     if (stopRef.current) stopRef.current.stop();
@@ -1355,6 +1362,7 @@ export default function App() {
           streaming={streamingActive}
           contextTokens={contextTokens}
           sidebarCollapsed={sidebarCollapsed}
+          convDiff={convDiff}
           sendShortcut={settings.sendShortcut}
           onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
           onClear={clearActive}
