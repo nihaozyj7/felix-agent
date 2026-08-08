@@ -378,25 +378,6 @@ func TestAlwaysAskYoloStillApproval(t *testing.T) {
 	}
 }
 
-// 验证 show_files 附件解析与无工作区时报错
-func TestShowFilesParse(t *testing.T) {
-	tool := findBuiltinTool("show_files")
-	if tool == nil {
-		t.Fatal("show_files tool missing")
-	}
-	// 无工作区(空 ctx workspace)→ 相对路径解析失败
-	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), "")
-	_, err := tool.Handler(ctx, json.RawMessage(`{"paths":["a.txt"]}`))
-	if err == nil {
-		t.Fatal("expected workspace error")
-	}
-	// 附件 JSON 解析
-	atts, err := parseShowFilesResult(`[{"path":"C:\\ws\\a.txt","name":"a.txt","size":10}]`, "")
-	if err != nil || len(atts) != 1 || atts[0].Name != "a.txt" {
-		t.Fatalf("parse atts failed: %v %v", atts, err)
-	}
-}
-
 // 验证流式解析:文本/思考增量实时回调,tool_calls 增量跨 chunk 正确拼接
 func TestStreamLLMWithTools(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

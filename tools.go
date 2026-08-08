@@ -402,60 +402,6 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "show_files",
-		Description: "展示文件:把工作区中的一个或多个文件以附件形式展示给用户(渲染在回复气泡末尾的大卡片中),用户可另存到其他位置。可传可选介绍(intro)与分组名(group,多个文件时建议按文件夹分组)。路径可相对工作区或绝对路径。",
-		ReadOnly:    true,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"paths": { "type": "array", "items": { "type": "string" }, "description": "要展示的文件路径列表(相对工作区或绝对路径)" },
-				"group": { "type": "string", "description": "可选:分组名称(如文件夹名),同一批文件归为一组展示" },
-				"intro": { "type": "string", "description": "可选:这批文件的介绍说明" }
-			},
-			"required": ["paths"]
-		}`),
-		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Paths []string `json:"paths"`
-				Group string   `json:"group"`
-				Intro string   `json:"intro"`
-			}
-			if err := json.Unmarshal(args, &p); err != nil {
-				return "", err
-			}
-			if len(p.Paths) == 0 {
-				return "", fmt.Errorf("paths 不能为空")
-			}
-			files := make([]attachmentFile, 0, len(p.Paths))
-			for _, path := range p.Paths {
-				full, err := resolveInWorkspace(ctx, path)
-				if err != nil {
-					return "", err
-				}
-				info, err := os.Stat(full)
-				if err != nil {
-					return "", fmt.Errorf("无法访问 %s: %v", path, err)
-				}
-				if info.IsDir() {
-					return "", fmt.Errorf("%s 是目录,show_files 只支持文件", path)
-				}
-				files = append(files, attachmentFile{
-					Path:  full,
-					Name:  filepath.Base(full),
-					Size:  info.Size(),
-					Group: strings.TrimSpace(p.Group),
-					Intro: strings.TrimSpace(p.Intro),
-				})
-			}
-			data, err := json.Marshal(files)
-			if err != nil {
-				return "", err
-			}
-			return string(data), nil
-		},
-	})
-
-	registerTool(&Tool{
 		Name:        "run_command",
 		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;timeout 超时秒数务必按命令耗时合理设置(不传默认仅 1.2 秒,会快速超时;编译/测试等长命令必须给足,上限 1800);属于危险操作,执行前需要用户确认。background=true 时后台启动:立即返回任务 id,进程与对话并行运行(适合启动游戏控制程序/服务器等长驻进程),后续用 read_background 读输出、kill_background 终止、wait_background 等待结束,后台任务不受 timeout 限制。执行结果只返回命令输出。",
 		ReadOnly:    false,
