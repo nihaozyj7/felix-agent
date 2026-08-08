@@ -1116,10 +1116,12 @@ export function MessageList({
   const followRef = useRef(false);
   const prevLenRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  /* 诊断用:记录上一次滚动位置,检测"用户无操作时内容上移" */
-  const lastScrollTopRef = useRef(0);
+  /* 诊断用:上一次滚动容器内容高度(区分"用户滚动"与"内容高度变化") */
+  const lastScrollHRef = useRef(0);
   /* 诊断用:follow=false 日志节流 */
   const lastFollowLogRef = useRef(0);
+  /* 诊断用:状态快照日志节流 */
+  const lastStateLogRef = useRef(0);
 
   /* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
   const [atBottom, setAtBottom] = useState(true);
@@ -1175,15 +1177,14 @@ export function MessageList({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const max = el.scrollHeight - el.clientHeight;
     if (followRef.current) {
-      const before = el.scrollTop;
       el.scrollTop = el.scrollHeight;
-      const after = el.scrollTop;
-      const max = el.scrollHeight - el.clientHeight;
       setAtBottom(true);
-      /* 诊断:跟随中却滚不到新底部,或滚动完全没生效 */
-      if (after < max - 2 || after <= before) {
-        console.log('[scroll] ⚠ 跟随滚异常', { before, after, max, scrollH: el.scrollHeight, clientH: el.clientHeight, len: messages.length });
+      /* 诊断(修正):仅当"内容确实增长但滚动未跟到新底部"才报异常;
+       * 已到底且无新内容时 after==max 是正常状态,不再误报 */
+      if (el.scrollHeight > lastScrollHRef.current + 5 && el.scrollTop < max - 2) {
+        console.log('[scroll] ⚠ 内容增长但未滚到底', { top: el.scrollTop, max, scrollH: el.scrollHeight, prevScrollH: lastScrollHRef.current });
       }
     } else {
       /* 诊断:跟随为 false 不滚(节流打印,确认是否因跟随关闭导致不动) */
@@ -1194,9 +1195,23 @@ export function MessageList({
           len: messages.length,
           streaming: messages[messages.length - 1]?.streaming,
           top: el.scrollTop,
-          max: el.scrollHeight - el.clientHeight,
+          max,
         });
       }
+    }
+    lastScrollHRef.current = el.scrollHeight;
+    /* 诊断:滚动状态快照(500ms 节流),确认滚动是否在持续进行 */
+    const now2 = Date.now();
+    if (now2 - lastStateLogRef.current > 500) {
+      lastStateLogRef.current = now2;
+      console.log('[scroll] 状态', {
+        follow: followRef.current,
+        top: el.scrollTop,
+        max,
+        scrollH: el.scrollHeight,
+        len: messages.length,
+        streaming: messages[messages.length - 1]?.streaming,
+      });
     }
   }, [messages]);
 
@@ -1230,12 +1245,6 @@ export function MessageList({
   const handleScroll = () => {
     const el = ref.current;
     if (!el) return;
-    /* 诊断:用户无操作时内容却上移(scrollTop 减小) */
-    const delta = el.scrollTop - lastScrollTopRef.current;
-    lastScrollTopRef.current = el.scrollTop;
-    if (delta < -1) {
-      console.log('[scroll] 内容上移', { delta, st: el.scrollTop, follow: followRef.current });
-    }
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
   };
 
