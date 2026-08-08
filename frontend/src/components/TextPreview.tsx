@@ -4,6 +4,7 @@ import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
 import { CloseIcon } from './icons';
 import { CodeBlock } from './CodeBlock';
+import { Portal } from './Portal';
 
 /** 是否 markdown 文件(md 附件走渲染预览,其余文本走行号视图) */
 export function isMarkdownFile(name: string): boolean {
@@ -141,8 +142,9 @@ export function TextPreview({ title, path, onRead, onClose }: TextPreviewProps) 
   );
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="dialog text-preview" onClick={(e) => e.stopPropagation()}>
+    <Portal>
+      <div className="overlay" onClick={onClose}>
+        <div className="dialog text-preview" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-head">
           <span className="text-preview-title">📄 {title}</span>
           <div className="spacer"></div>
@@ -164,7 +166,8 @@ export function TextPreview({ title, path, onRead, onClose }: TextPreviewProps) 
               <LinesView content={state.content} />
             ))}
         </div>
+        </div>
       </div>
-    </div>
+    </Portal>
   );
 }

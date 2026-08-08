@@ -9,6 +9,7 @@ import { stripToolTokens, TOOL_TOKEN, TOOL_TOKEN_END } from '../utils/toolTokens
 import { CodeBlock } from './CodeBlock';
 import { HtmlPreview } from './HtmlPreview';
 import { TextPreview, isTextFile } from './TextPreview';
+import { Portal } from './Portal';
 import {
   ArrowDownIcon,
   CheckIcon,
@@ -533,8 +534,9 @@ function ToolStepsDialog({ steps, focusId, onClose }: { steps: AgentStep[]; focu
   const stateText = (s: AgentStep) =>
     s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败';
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
+    <Portal>
+      <div className="overlay" onClick={onClose}>
+        <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="dialog-head">
           <span className="toolask-title">工具调用详情</span>
           <button className="icon-btn" aria-label="关闭" onClick={onClose}>
@@ -624,7 +626,8 @@ function ToolStepsDialog({ steps, focusId, onClose }: { steps: AgentStep[]; focu
           </ol>
         </div>
       </div>
-    </div>
+      </div>
+    </Portal>
   );
 }
 

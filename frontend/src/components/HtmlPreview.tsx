@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { CloseIcon } from './icons';
+import { Portal } from './Portal';
 
 interface HtmlPreviewProps {
   title: string;
@@ -75,22 +76,24 @@ function injectStorageShim(html: string): string {
 export function HtmlPreview({ title, html, src, onClose }: HtmlPreviewProps) {
   const doc = useMemo(() => (html !== undefined ? injectStorageShim(html) : undefined), [html]);
   return (
-    <div className="overlay html-preview-overlay" onClick={onClose}>
-      <div className="html-preview" onClick={(e) => e.stopPropagation()}>
-        <div className="html-preview-head">
-          <span>{title}</span>
-          <div className="spacer"></div>
-          <button className="icon-btn" aria-label="关闭预览" onClick={onClose}>
-            <CloseIcon />
-          </button>
+    <Portal>
+      <div className="overlay html-preview-overlay" onClick={onClose}>
+        <div className="html-preview" onClick={(e) => e.stopPropagation()}>
+          <div className="html-preview-head">
+            <span>{title}</span>
+            <div className="spacer"></div>
+            <button className="icon-btn" aria-label="关闭预览" onClick={onClose}>
+              <CloseIcon />
+            </button>
+          </div>
+          <iframe
+            className="html-preview-frame"
+            sandbox="allow-scripts allow-modals allow-downloads allow-forms"
+            {...(src ? { src } : { srcDoc: doc || '' })}
+            title="HTML 预览"
+          />
         </div>
-        <iframe
-          className="html-preview-frame"
-          sandbox="allow-scripts allow-modals allow-downloads allow-forms"
-          {...(src ? { src } : { srcDoc: doc || '' })}
-          title="HTML 预览"
-        />
       </div>
-    </div>
+    </Portal>
   );
 }

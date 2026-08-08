@@ -34,7 +34,17 @@ export interface WailsUsage {
 
 /** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */
 export interface WailsStreamEvent {
-  kind: 'start' | 'chunk' | 'tool_call' | 'tool_result' | 'tool_ask' | 'loop_detected' | 'context_compacted' | 'done' | 'error';
+  kind:
+    | 'start'
+    | 'chunk'
+    | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
+    | 'tool_call'
+    | 'tool_result'
+    | 'tool_ask'
+    | 'loop_detected'
+    | 'context_compacted'
+    | 'done'
+    | 'error';
   convId: string;
   requestId: string;
   model?: string;

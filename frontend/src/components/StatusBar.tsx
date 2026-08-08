@@ -1,4 +1,4 @@
-import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, FolderIcon, TokenIcon } from './icons';
+import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, TokenIcon } from './icons';
 import type { ConversationUsage } from '../types';
 import { contextLimitFor, fmtTokens } from '../utils/context';
 
@@ -112,6 +112,21 @@ export function StatusBar({
         {showTokens && (
           <>
             <span className="sb-sep" />
+
+            {/* 缓存命中率(在总用量左侧):命中输入 token ÷ 累计输入 token */}
+            {cachePct !== null && (
+              <span
+                className="sb-item sb-static"
+                title={
+                  `缓存命中率 ${Math.round(cachePct)}%` +
+                  `\n命中 ${fmtTokens(usage!.cacheHitTokens)} / 输入 ${fmtTokens(usage!.inputTokens)}`
+                }
+              >
+                <ContextIcon />
+                <span className="num mono">{Math.round(cachePct)}%</span>
+                <span className="lbl">缓存命中</span>
+              </span>
+            )}
 
             {/* token 总消耗 */}
             <span

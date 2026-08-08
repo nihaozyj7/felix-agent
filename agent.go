@@ -388,6 +388,10 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		totalUsage.CacheMissTokens += resp.Usage.CacheMissTokens
 		totalUsage.ReasoningTokens += resp.Usage.ReasoningTokens
 
+		// 每轮工具调用结束(模型返回具体用量)立即上报本轮用量:前端据此实时累加
+		// 会话统计、刷新上下文占用,不必等整个 agent 循环结束(一轮可能长达数分钟)。
+		a.emitStream(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
+
 		// 无工具调用 → 完成(正文/思考增量已通过 chunk 实时推送,这里补发 done,
 		// Content 为所有轮次累积输出,含 --- 分割线)
 		if len(resp.ToolCalls) == 0 {

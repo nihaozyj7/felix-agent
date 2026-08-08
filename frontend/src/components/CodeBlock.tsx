@@ -3,6 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import { copyText } from '../utils/clipboard';
 import { CloseIcon, RunIcon } from './icons';
 import { HtmlPreview } from './HtmlPreview';
+import { Portal } from './Portal';
 
 interface CodeBlockProps {
   code: string;
@@ -95,30 +96,32 @@ export function CodeBlock({ code, lang, streaming }: CodeBlockProps) {
       </figure>
 
       {viewerOpen && (
-        <div className="overlay" onClick={() => setViewerOpen(false)}>
-          <div className="dialog code-viewer" onClick={(e) => e.stopPropagation()}>
-            <div className="dialog-head">
-              <span>
-                {lang || 'code'} · {lines} 行 · {chars} 字
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                {isHtmlLang(lang) && (
-                  <button className="code-copy" onClick={handleRun} title="运行并预览 HTML" aria-label="运行并预览 HTML">
-                    <RunIcon />
-                    运行
+        <Portal>
+          <div className="overlay" onClick={() => setViewerOpen(false)}>
+            <div className="dialog code-viewer" onClick={(e) => e.stopPropagation()}>
+              <div className="dialog-head">
+                <span>
+                  {lang || 'code'} · {lines} 行 · {chars} 字
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {isHtmlLang(lang) && (
+                    <button className="code-copy" onClick={handleRun} title="运行并预览 HTML" aria-label="运行并预览 HTML">
+                      <RunIcon />
+                      运行
+                    </button>
+                  )}
+                  <button className={`code-copy ${copied ? 'copied' : ''}`} onClick={handleCopy} title="复制代码" aria-label="复制代码">
+                    {copied ? '已复制' : '复制'}
                   </button>
-                )}
-                <button className={`code-copy ${copied ? 'copied' : ''}`} onClick={handleCopy} title="复制代码" aria-label="复制代码">
-                  {copied ? '已复制' : '复制'}
-                </button>
-                <button className="icon-btn" aria-label="关闭" onClick={() => setViewerOpen(false)}>
-                  <CloseIcon />
-                </button>
+                  <button className="icon-btn" aria-label="关闭" onClick={() => setViewerOpen(false)}>
+                    <CloseIcon />
+                  </button>
+                </div>
               </div>
+              <div className="code-viewer-body scroll">{codeLineViews}</div>
             </div>
-            <div className="code-viewer-body scroll">{codeLineViews}</div>
           </div>
-        </div>
+        </Portal>
       )}
 
       {previewOpen && (

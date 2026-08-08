@@ -784,6 +784,11 @@ export default function App() {
           rateEvents.push({ t: performance.now(), chars: ev.delta.length });
           ensureLoop();
         }
+      } else if (ev.kind === 'usage') {
+        /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
+         * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
+         * 不必等整个 agent 循环结束。 */
+        if (ev.usage) accumulateUsage(convId, ev.usage);
       } else if (ev.kind === 'done') {
         finished = true;
         unsub?.();
@@ -809,8 +814,8 @@ export default function App() {
         });
         /* 兜底:正常结束不应有 running 步骤,但防御事件丢失导致转圈残留 */
         finalizeRunningSteps(convId, aiMsgId, '已中断');
-        /* 会话级 token 用量累加(输入/缓存命中/输出/思考) */
-        if (ev.usage) accumulateUsage(convId, ev.usage);
+        /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
+         * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
 
         /* 首条消息 → 用标题模型生成标题与摘要 */
         if (isFirst && settings.titleModel) {
