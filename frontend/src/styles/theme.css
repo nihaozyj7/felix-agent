@@ -4060,3 +4060,118 @@ details.adv .adv-body {
 .memory-hit:first-of-type {
   border-top: none;
 }
+
+/* ================= 对话结束自动 diff 卡片(FileChangesCard) ================= */
+.file-changes-card {
+  margin: 12px 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  overflow: hidden;
+}
+.file-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+}
+.file-changes-head:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
+.fc-chevron {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+.fc-chevron.open {
+  transform: rotate(90deg);
+}
+.fc-head-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.file-changes-body {
+  border-top: 1px solid var(--border);
+}
+.fc-file {
+  border-bottom: 1px solid var(--border);
+}
+.fc-file:last-child {
+  border-bottom: none;
+}
+.fc-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text);
+  text-align: left;
+}
+.fc-file-row:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
+.fc-path {
+  font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  word-break: break-all;
+}
+.fc-stats {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.fc-add {
+  color: var(--success);
+}
+.fc-del {
+  color: var(--error);
+}
+.fc-diff {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--default);
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+}
+.fc-diff-line {
+  white-space: pre;
+}
+.fc-diff-add {
+  color: var(--success);
+}
+.fc-diff-del {
+  color: var(--error);
+}
+.fc-diff-hunk {
+  color: var(--accent);
+  font-weight: 600;
+}
+.fc-diff-meta {
+  color: var(--text-secondary);
+}
+.fc-diff-truncated,
+.fc-diff-empty {
+  padding: 6px 0 2px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}

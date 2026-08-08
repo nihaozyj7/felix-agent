@@ -107,6 +107,21 @@ export interface WailsCommitResult {
   committed: boolean;
   ok: boolean;
   message: string;
+  /** 本轮对话的文件变更(无改动/首次提交时为 null) */
+  diff?: WailsWorkspaceDiff | null;
+}
+
+export interface WailsFileDiff {
+  path: string;
+  added: number;
+  removed: number;
+  diff: string;
+  truncated: boolean;
+}
+
+export interface WailsWorkspaceDiff {
+  files: WailsFileDiff[];
+  total: number;
 }
 
 export interface WailsWorkspaceCommit {

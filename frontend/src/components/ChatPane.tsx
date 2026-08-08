@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { ChatMessage } from '../types';
+import type { WailsWorkspaceDiff } from '../wails.d';
 import { ChatBubbleIcon, FolderIcon, HistoryIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
+import { FileChangesCard } from './FileChangesCard';
 import { Composer } from './Composer';
 import { ToolAskBar } from './ToolAskBar';
 import type { ToolAsk } from './ToolAskBar';
@@ -19,6 +21,8 @@ interface ChatPaneProps {
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
+  /** 对话结束自动 diff(仅本轮展示;convId 与当前对话匹配时渲染在消息流末尾) */
+  convDiff?: { convId: string; diff: WailsWorkspaceDiff } | null;
   onToggleSidebar: () => void;
   onClear: () => void;
   onNew: () => void;
@@ -63,6 +67,7 @@ export function ChatPane(props: ChatPaneProps) {
     contextTokens,
     sendShortcut,
     sidebarCollapsed,
+    convDiff,
     onToggleSidebar,
     onClear,
     onNew,
@@ -139,6 +144,8 @@ export function ChatPane(props: ChatPaneProps) {
         onReanswer={onReanswer}
         onOpenPath={onOpenPath}
       />
+      {/* 对话结束自动 diff:仅当前对话、且本轮有文件变更时展示在消息流末尾 */}
+      {convDiff && convDiff.convId === convId && <FileChangesCard diff={convDiff.diff} />}
       {navOpen && (
         <>
           <div className="msg-nav-backdrop" onClick={() => setNavOpen(false)} />
