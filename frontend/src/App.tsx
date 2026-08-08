@@ -30,11 +30,15 @@ const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const SETTINGS_KEY = 'wrc-settings-v1';
 const MIN_W = 220;
 const MAX_W = 400;
-/** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms) */
+/** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms)
+ *  MAX_STREAM_RATE:渲染速率钳制上限(防止大 chunk 涌入时瞬间吐字)
+ *  STREAM_END_RATE:回复结束后的收尾追平速率(平滑补完剩余内容,不瞬间全量) */
 const RATE_WINDOW_MS = 5000;
 const STREAM_RATE_FALLBACK = 200;
-const MAX_PER_FRAME = 200;
+const MAX_PER_FRAME = 120;
 const STREAM_FRAME_MS = 33;
+const MAX_STREAM_RATE = 1200;
+const STREAM_END_RATE = 800;
 
 let seq = 0;
 const uid = () => `id-${Date.now()}-${seq++}`;
@@ -684,21 +688,29 @@ export default function App() {
     let thinkAcc = ''; // 思考内容缓冲
     let rendered = 0; // 已渲染的正文长度
     let thinkRendered = 0; // 已渲染的思考长度
-    let finished = false;
+    let finished = false; // 已结束(不再接收新 chunk)
+    let ending = false; // done 已到、剩余内容追平中(收尾渲染)
+    let finishDone = false; // 收尾回调已执行(防重入)
+    let finishData: { text: string; think: string; stats?: ReplyStats } | null = null; // done 收尾数据
     let loopTimer: number | null = null;
     let thinkStart = 0; // 思考开始渲染时刻(performance.now)
     let textStart = 0; // 正文开始渲染时刻(思考渲染完成后才计时)
     let rateEvents: { t: number; chars: number }[] = []; // 速率统计窗口
+    let smoothedRate = STREAM_RATE_FALLBACK; // 指数平滑后的渲染速率
 
     /* 动态速率:取最近 5 秒接口实际返回的字符数 / 窗口时长,让动画跟上真实输出;
-     * 数据不足时回退兜底速率。 */
+     * 数据不足时回退兜底速率。
+     * 对瞬时速率做指数平滑(α=0.12):接口大块到达时速率只会缓慢爬升,
+     * 避免"刚才慢慢打字、突然加速补一大块";收尾期不再平滑(速率已固定为追平值)。 */
     const currentRate = () => {
       const now = performance.now();
       rateEvents = rateEvents.filter((e) => now - e.t <= RATE_WINDOW_MS);
       let total = 0;
       for (const e of rateEvents) total += e.chars;
-      const rate = total / (RATE_WINDOW_MS / 1000);
-      return rate >= 10 ? rate : STREAM_RATE_FALLBACK;
+      const instant = total / (RATE_WINDOW_MS / 1000);
+      const target = instant >= 10 ? instant : STREAM_RATE_FALLBACK;
+      if (!ending) smoothedRate = smoothedRate + (target - smoothedRate) * 0.12;
+      return Math.min(smoothedRate, MAX_STREAM_RATE);
     };
 
     /* 时间驱动渲染循环:
@@ -707,7 +719,7 @@ export default function App() {
      * 3) 行优先:预算内补完最后一行。 */
     const renderLoop = () => {
       loopTimer = null;
-      if (finished) return;
+      if (finished && !ending) return;
       const now = performance.now();
       const rate = currentRate();
 
@@ -744,10 +756,13 @@ export default function App() {
       }
       if (rendered < acc.length || thinkRendered < thinkAcc.length) {
         loopTimer = window.setTimeout(renderLoop, STREAM_FRAME_MS);
+      } else if (ending && finishData) {
+        /* 收尾:剩余内容已追平,结束流式态(不再瞬间补全剩余文本) */
+        finishWith(finishData.text, finishData.think, finishData.stats);
       }
     };
     const ensureLoop = () => {
-      if (loopTimer === null && !finished) {
+      if (loopTimer === null && (!finished || ending)) {
         loopTimer = window.setTimeout(renderLoop, STREAM_FRAME_MS);
       }
     };
@@ -762,6 +777,55 @@ export default function App() {
       rendered = acc.length;
       thinkRendered = thinkAcc.length;
       patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc });
+    };
+
+    /* 流式结束收尾:回填最终文本、结束流式态,并触发标题生成与 git 提交。
+     * done 时剩余内容可能尚未渲染完,由渲染循环逐帧追平后再调用,
+     * 避免"打字机还在慢慢输出,突然补出一大块"。 */
+    const finishWith = (finalText: string, finalThink: string, stats?: ReplyStats) => {
+      if (finishDone) return;
+      finishDone = true;
+      ending = false;
+      finishData = null;
+      stopLoop();
+      patchMsg(convId, aiMsgId, {
+        text: finalText,
+        think: finalThink,
+        streaming: false,
+        ...(stats ? { stats } : {}),
+      });
+      /* 兜底:正常结束不应有 running 步骤,但防御事件丢失导致转圈残留 */
+      finalizeRunningSteps(convId, aiMsgId, '已中断');
+      /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
+       * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
+
+      /* 首条消息 → 用标题模型生成标题与摘要 */
+      if (isFirst && settings.titleModel) {
+        go.main.App.GenerateMeta(prompt)
+          .then((res) => {
+            if (!res.error && (res.title || res.summary)) {
+              patchConv(convId, {
+                ...(res.title ? { title: res.title } : {}),
+                ...(res.summary ? { summary: res.summary } : {}),
+              });
+            }
+          })
+          .catch(() => undefined);
+      }
+
+      /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
+       * 延后一拍读取最新 conversations(含刚回填的回复)。 */
+      if (go.main.App.CommitWorkspace) {
+        window.setTimeout(() => {
+          const convNow = chatRef.current.conversations.find((c) => c.id === convId);
+          if (!convNow) return;
+          go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
+            .then((res) => {
+              if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
+            })
+            .catch(() => undefined);
+        }, 120);
+      }
     };
 
     const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
@@ -783,9 +847,8 @@ export default function App() {
          * 不必等整个 agent 循环结束。 */
         if (ev.usage) accumulateUsage(convId, ev.usage);
       } else if (ev.kind === 'done') {
-        finished = true;
+        finished = true; // 停止接收新 chunk
         unsub?.();
-        stopLoop();
         stopRef.current = null;
         setStreamingActive(false);
         const stats: ReplyStats | undefined = ev.usage
@@ -799,43 +862,18 @@ export default function App() {
               totalMs: ev.totalMs ?? 0,
             }
           : undefined;
-        patchMsg(convId, aiMsgId, {
-          text: ev.content || acc,
-          think: ev.thinkContent ?? thinkAcc,
-          streaming: false,
-          stats,
-        });
-        /* 兜底:正常结束不应有 running 步骤,但防御事件丢失导致转圈残留 */
-        finalizeRunningSteps(convId, aiMsgId, '已中断');
-        /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
-         * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
-
-        /* 首条消息 → 用标题模型生成标题与摘要 */
-        if (isFirst && settings.titleModel) {
-          go.main.App.GenerateMeta(prompt)
-            .then((res) => {
-              if (!res.error && (res.title || res.summary)) {
-                patchConv(convId, {
-                  ...(res.title ? { title: res.title } : {}),
-                  ...(res.summary ? { summary: res.summary } : {}),
-                });
-              }
-            })
-            .catch(() => undefined);
-        }
-
-        /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
-         * 延后一拍读取最新 conversations(含刚回填的回复)。 */
-        if (go.main.App.CommitWorkspace) {
-          window.setTimeout(() => {
-            const convNow = chatRef.current.conversations.find((c) => c.id === convId);
-            if (!convNow) return;
-            go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
-              .then((res) => {
-                if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
-              })
-              .catch(() => undefined);
-          }, 120);
+        const finalText = ev.content || acc;
+        const finalThink = ev.thinkContent ?? thinkAcc;
+        if (rendered >= acc.length && thinkRendered >= thinkAcc.length) {
+          /* 剩余内容已全部渲染完,直接收尾 */
+          finishWith(finalText, finalThink, stats);
+        } else {
+          /* 剩余内容还没打完:提速追平(仍逐帧连续输出,不瞬间补全),
+           * 渲染循环追平后自动调用 finishWith */
+          ending = true;
+          finishData = { text: finalText, think: finalThink, stats };
+          smoothedRate = Math.max(smoothedRate * 2, STREAM_END_RATE);
+          ensureLoop();
         }
       } else if (ev.kind === 'error') {
         finished = true;
