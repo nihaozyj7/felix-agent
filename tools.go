@@ -231,7 +231,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "相对工作区的文件路径,如 \"notes/plan.md\"" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
 				"content": { "type": "string", "description": "要写入的完整内容" }
 			},
 			"required": ["path", "content"]
@@ -351,7 +351,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "相对工作区的文件路径" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
 				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \n)" },
 				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
 				"replace_all": { "type": "boolean", "description": "可选:是否替换所有匹配处;默认 false 只允许替换唯一一处,出现多次时必须传 true" }
@@ -560,7 +560,8 @@ func resolveInWorkspace(ctx context.Context, p string) (string, error) {
 // resolveWritePath 解析写工具的路径参数(工作区所有权 + 画像白名单):
 //   - 用户画像文件(全局唯一允许写的工作区外路径,见 userprofile.go)→ 放行,
 //     返回 isProfile=true(不需要工作区)
-//   - 其余路径 → 相对路径锚定工作区并经 secureWriteTarget 校验
+//   - 其余路径 → 相对路径锚定工作区;绝对路径原样保留(两者都经
+//     secureWriteTarget 校验,工作区外一律拒绝)
 func resolveWritePath(ctx context.Context, p string) (full string, isProfile bool, err error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -577,7 +578,13 @@ func resolveWritePath(ctx context.Context, p string) (full string, isProfile boo
 	if ws == "" {
 		return "", false, fmt.Errorf("当前对话无工作区,无法写入")
 	}
-	full = filepath.Join(ws, filepath.Clean(p))
+	if filepath.IsAbs(p) {
+		/* 绝对路径:原样返回,由 secureWriteTarget 校验是否在工作区内 */
+		full = filepath.Clean(p)
+	} else {
+		/* 相对路径(裸文件名 / ./ 前缀):锚定当前对话工作区 */
+		full = filepath.Join(ws, filepath.Clean(p))
+	}
 	if err := secureWriteTarget(ws, full); err != nil {
 		return "", false, err
 	}
