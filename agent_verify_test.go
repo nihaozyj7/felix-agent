@@ -39,6 +39,45 @@ func TestPathInWorkspace(t *testing.T) {
 	}
 }
 
+// 验证工具路径解析:相对路径(裸文件名 / ./ 前缀)锚定工作区,绝对路径原样
+func TestResolveInWorkspace(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "ws")
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	noWs := context.Background()
+
+	cases := []struct {
+		name string
+		ctx  context.Context
+		in   string
+		want string
+		err  bool
+	}{
+		{"空路径报错", ctx, "  ", "", true},
+		{"无工作区时相对路径报错", noWs, "a.txt", "", true},
+		{"裸文件名锚定工作区", ctx, "a.txt", filepath.Join(ws, "a.txt"), false},
+		{"./ 前缀锚定工作区", ctx, "./sub/b.md", filepath.Join(ws, "sub", "b.md"), false},
+		{"子目录相对路径", ctx, "docs/readme.md", filepath.Join(ws, "docs", "readme.md"), false},
+		{"绝对路径原样返回", ctx, `C:\ws\other\c.txt`, filepath.Clean(`C:\ws\other\c.txt`), false},
+		{"含 .. 的相对路径被 Clean", ctx, "a/../b.txt", filepath.Join(ws, "b.txt"), false},
+	}
+	for _, c := range cases {
+		got, err := resolveInWorkspace(c.ctx, c.in)
+		if c.err {
+			if err == nil {
+				t.Errorf("%s: 期望报错,得到 %q", c.name, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: 意外错误 %v", c.name, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // 验证 go-git 提交 + 回退流程(临时工作区)
 func TestGitCommitRevert(t *testing.T) {
 	tmp := t.TempDir()

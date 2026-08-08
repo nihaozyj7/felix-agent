@@ -51,7 +51,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "目录路径;留空表示当前对话的工作区根目录" }
+				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" }
 			},
 			"required": []
 		}`),
@@ -65,9 +65,16 @@ func init() {
 			dir := p.Path
 			if strings.TrimSpace(dir) == "" {
 				dir = ctxWorkspace(ctx)
-			}
-			if dir == "" {
-				return "", fmt.Errorf("缺少 path 且当前对话无工作区")
+				if dir == "" {
+					return "", fmt.Errorf("缺少 path 且当前对话无工作区")
+				}
+			} else {
+				/* 相对路径(裸文件名 / ./ 前缀)一律锚定当前对话工作区;绝对路径原样 */
+				var rerr error
+				dir, rerr = resolveInWorkspace(ctx, dir)
+				if rerr != nil {
+					return "", rerr
+				}
 			}
 			entries, err := os.ReadDir(dir)
 			if err != nil {
@@ -259,7 +266,7 @@ func init() {
 			"type": "object",
 			"properties": {
 				"pattern": { "type": "string", "description": "搜索的正则表达式" },
-				"dir": { "type": "string", "description": "搜索目录;留空表示当前对话的工作区根目录" }
+				"dir": { "type": "string", "description": "搜索目录;支持相对路径(相对当前对话工作区,如 \"src\" 或 \"./src\")或绝对路径;留空表示工作区根目录" }
 			},
 			"required": ["pattern"]
 		}`),
@@ -277,9 +284,16 @@ func init() {
 			dir := p.Dir
 			if strings.TrimSpace(dir) == "" {
 				dir = ctxWorkspace(ctx)
-			}
-			if dir == "" {
-				return "", fmt.Errorf("缺少 dir 且当前对话无工作区")
+				if dir == "" {
+					return "", fmt.Errorf("缺少 dir 且当前对话无工作区")
+				}
+			} else {
+				/* 相对路径(裸文件名 / ./ 前缀)一律锚定当前对话工作区;绝对路径原样 */
+				var rerr error
+				dir, rerr = resolveInWorkspace(ctx, dir)
+				if rerr != nil {
+					return "", rerr
+				}
 			}
 			re, err := compileRegex(p.Pattern)
 			if err != nil {
