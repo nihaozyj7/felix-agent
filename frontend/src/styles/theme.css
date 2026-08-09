@@ -3098,6 +3098,27 @@ select.qs-input {
   font-weight: 400;
   opacity: 0.7;
 }
+/* 工具调用折叠入口:正文开始输出后,工具调用过程折叠成顶部一个小标签,
+ * 点击打开详情弹窗(与内联工具条点击行为一致);弱化显示不干扰答案正文 */
+.tool-collapsed-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 6px;
+  padding: 1px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--weak-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s, border-color 0.15s;
+}
+.tool-collapsed-bar:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .tool-failed {
   color: var(--error);
   font-weight: 600;

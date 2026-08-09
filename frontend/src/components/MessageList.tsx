@@ -32,6 +32,7 @@ function BlockView({
   stepById,
   onToolClick,
   onOpenPath,
+  toolsCollapsed,
 }: {
   block: Block;
   pk: string;
@@ -44,37 +45,39 @@ function BlockView({
   onToolClick: (id: string) => void;
   /** 点击路径/本地链接时打开(气泡路径点击) */
   onOpenPath: (path: string) => void;
+  /** 折叠工具调用:为 true 时不内联渲染工具条(正文开始输出后) */
+  toolsCollapsed?: boolean;
 }) {
   const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
   switch (block.type) {
     case 'p':
       return (
         <p className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
         </p>
       );
     case 'h1':
       return (
         <h1 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
         </h1>
       );
     case 'h2':
       return (
         <h2 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
         </h2>
       );
     case 'h3':
       return (
         <h3 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
         </h3>
       );
     case 'h4':
       return (
         <h4 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor })}
+          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
         </h4>
       );
     case 'hr':
@@ -90,6 +93,7 @@ function BlockView({
                 onToolClick,
                 onOpenPath,
                 cursor: cursorAtEnd && i === block.items.length - 1 ? cursor : null,
+                toolsCollapsed,
               })}
             </li>
           ))}
@@ -106,6 +110,7 @@ function BlockView({
                 onToolClick,
                 onOpenPath,
                 cursor: cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null,
+                toolsCollapsed,
               })}
               {i < block.text.split('\n').length - 1 && <br />}
             </span>
@@ -126,7 +131,7 @@ function BlockView({
             <thead>
               <tr>
                 {block.headers.map((h, hi) => (
-                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath })}</th>
+                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath, toolsCollapsed })}</th>
                 ))}
               </tr>
             </thead>
@@ -134,7 +139,7 @@ function BlockView({
               {block.rows.map((r, ri) => (
                 <tr key={ri}>
                   {r.map((c, ci) => (
-                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath })}</td>
+                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath, toolsCollapsed })}</td>
                   ))}
                 </tr>
               ))}
@@ -305,9 +310,11 @@ function renderSegments(
     onToolClick: (id: string) => void;
     onOpenPath: (path: string) => void;
     cursor?: ReactNode;
+    /** 折叠工具调用:正文开始输出后不再内联渲染工具条,由消息顶部统一入口 */
+    toolsCollapsed?: boolean;
   }
 ): ReactNode[] {
-  const { pk, stepById, onToolClick, onOpenPath, cursor } = opts;
+  const { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed } = opts;
   const parts: ReactNode[] = [];
   let ri = 0;
   let ti = 0;
@@ -316,6 +323,8 @@ function renderSegments(
     if (toolRun.length > 0) {
       const group = toolRun;
       toolRun = [];
+      /* 折叠态:工具调用从正文流中移除(正文连续),详情统一走顶部「工具调用 xN」入口 */
+      if (toolsCollapsed) return;
       parts.push(
         <ToolStepsInline key={`${pk}-t${ti++}`} steps={group} onOpen={onToolClick} />
       );
@@ -708,6 +717,29 @@ const MessageItem = memo(function MessageItem({
     [msg.steps]
   );
 
+  /* 工具调用折叠:所有工具步骤已进入终态(无执行中),且已渲染正文越过最后一个
+   * 工具锚点(最后一个工具调用后模型开始输出正文)——此时把正文流中的工具条
+   * 折叠成消息上方一个「工具调用 xN」入口,让答案正文不被中间过程干扰。
+   * 流式中若再有新的工具调用(running)则自动恢复内联显示;旧数据无 offset
+   * 时退化为「有正文即折叠」。 */
+  const toolsCollapsed = useMemo(() => {
+    const steps = msg.steps || [];
+    if (steps.length === 0) return false;
+    if (steps.some((s) => s.status === 'running')) return false;
+    let lastOffset = -1;
+    for (const s of steps) {
+      if (typeof s.offset === 'number' && s.offset > lastOffset) lastOffset = s.offset;
+    }
+    const len = msg.text?.length ?? 0;
+    return lastOffset >= 0 ? len > lastOffset : len > 0;
+  }, [msg.steps, msg.text]);
+
+  /* 参与内联工具条展示的步骤(show_files 只展示附件,不计入工具调用计数与入口) */
+  const toolBarSteps = useMemo(
+    () => (msg.steps || []).filter((s) => s.tool !== 'show_files'),
+    [msg.steps]
+  );
+
   /* blocks 依赖 text + steps 缓存:工具步骤锚点先插入占位符再解析 markdown,
    * 避免流式更新时反复解析全文;锚点随正文增长保持稳定位置。
    * show_files 的「调用」不进锚点流(不显示为工具条),其附件锚点单独记录。 */
@@ -854,6 +886,20 @@ const MessageItem = memo(function MessageItem({
           ) : (
             <>
               {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
+              {toolsCollapsed && toolBarSteps.length > 0 && (
+                <button
+                  className="tool-collapsed-bar"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    /* 打开详情弹窗并定位到第一个工具 */
+                    setToolFocusId(toolBarSteps[0].id);
+                    setToolOpen(true);
+                  }}
+                  title={`${toolBarSteps.length} 次工具调用,点击查看详情`}
+                >
+                  ⚙ 工具调用 x{toolBarSteps.length}
+                </button>
+              )}
               {renderList.map((it, i) =>
                 it.kind === 'block' ? (
                   <BlockView
@@ -865,6 +911,7 @@ const MessageItem = memo(function MessageItem({
                     stepById={stepById}
                     onToolClick={handleToolClick}
                     onOpenPath={onOpenPath}
+                    toolsCollapsed={toolsCollapsed}
                   />
                 ) : (
                   /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
