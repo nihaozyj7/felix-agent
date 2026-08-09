@@ -3100,21 +3100,6 @@ select.qs-input {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* 工具条括号摘要:参数摘要(字数 / ↓↑ / 路径名)与动态计时。
- * 摘要弱化(次要色),执行中的计时用强调色并等宽数字,随 ticker 每秒跳动,
- * 用户可实时观察到数字在变,从而判断任务仍在推进而非卡死。 */
-.tool-badge {
-  font-weight: 400;
-  opacity: 0.9;
-  white-space: nowrap;
-}
-.tool-badge-inner {
-  font-variant-numeric: tabular-nums;
-}
-.tool-badge-dur.live {
-  color: var(--accent);
-  font-weight: 600;
-}
 .tool-failed {
   color: var(--error);
   font-weight: 600;
