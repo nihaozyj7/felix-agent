@@ -1075,7 +1075,8 @@ kbd {
 }
 /* ============ 状态栏 23px ============ */
 .statusbar {
-  height: 23px;
+  height: 33px;
+  padding: 5px;
   flex: 0 0 23px;
   display: flex;
   align-items: center;
@@ -4060,7 +4061,6 @@ details.adv .adv-body {
 .memory-hit:first-of-type {
   border-top: none;
 }
-
 /* ================= 对话结束自动 diff 卡片(FileChangesCard) ================= */
 .file-changes-card {
   margin: 12px 8px 4px;
