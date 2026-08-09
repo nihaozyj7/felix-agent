@@ -2534,7 +2534,7 @@ select.qs-input {
 /* ============ 工具调用:内联跟随正文 + 弹出层 ============ */
 /* 内联工具条:作为文本流的一部分渲染(不单独占行,inline-block 保留文本流
  * 位置,超宽时截断省略号防止撑破气泡),点击打开详情弹窗。
- * 完成(成功)整体绿色;运行中/失败/已拒绝各有状态样式。
+ * 完成(成功)灰色(继承默认次要色);运行中/失败/已拒绝各有状态样式。
  * 字号继承气泡正文(不写死小号):与正文同大后按基线对齐,
  * 文字底部与正文自然平齐,不会视觉歪斜。 */
 .tool-steps-inline {
@@ -2558,13 +2558,6 @@ select.qs-input {
 }
 .tool-steps-inline:hover {
   color: var(--accent);
-}
-/* 全部步骤执行成功 → 绿色(固定绿色:--success 在深色主题下偏青蓝,不符合"成功=绿"的视觉预期) */
-.tool-steps-inline.done {
-  color: #2ea043;
-}
-.tool-steps-inline.done:hover {
-  color: #2ea043;
 }
 .tool-steps-inline-state {
   margin-left: 2px;
