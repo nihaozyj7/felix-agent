@@ -337,7 +337,6 @@ function renderSegments(
   return parts;
 }
 
-/** 解析工具参数 JSON(失败返回空对象) */
 /** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情并定位到该工具。
  * 点击具体工具标签 → 详情定位并展开该工具;点击条的其他空白处 → 定位到第一个。
  * 只显示工具名,不再展示参数摘要与用时等额外信息;运行中/失败/已拒绝各有状态样式。
@@ -357,29 +356,49 @@ const ToolStepsInline = memo(
     const failed = steps.some((s) => s.status === 'error');
     const denied = steps.some((s) => s.status === 'denied');
     const done = !running && !failed && !denied;
+    /* 连续的相同工具合并为一组显示(如 列出目录 → 列出目录 显示为 列出目录x2) */
+    const groups: { name: string; steps: AgentStep[] }[] = [];
+    for (const s of steps) {
+      const name = s.label || toolLabel(s.tool);
+      const last = groups[groups.length - 1];
+      if (last && last.name === name) last.steps.push(s);
+      else groups.push({ name, steps: [s] });
+    }
     return (
       <span
         className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}${done ? ' done' : ''}`}
         onClick={() => onOpen(steps[0]?.id)}
         title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
       >
-        {steps.map((s, i) => (
-          <span key={s.id}>
-            {i > 0 && <span className="tool-sep"> → </span>}
-            <span
-              className={`tool-label ${
-                s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
-              }`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpen(s.id);
-              }}
-              title={s.status === 'running' ? '工具执行中,点击查看详情' : '点击查看该工具详情'}
-            >
-              {s.label || toolLabel(s.tool)}
+        {groups.map((g, gi) => {
+          const gRunning = g.steps.some((s) => s.status === 'running');
+          const gFailed = g.steps.some((s) => s.status === 'error');
+          const gDenied = g.steps.some((s) => s.status === 'denied');
+          /* 定位目标:优先组内失败/拒绝的步骤,便于点击直达问题处;否则第一个 */
+          const focus = g.steps.find((s) => s.status === 'error' || s.status === 'denied') || g.steps[0];
+          return (
+            <span key={focus.id}>
+              {gi > 0 && <span className="tool-sep"> → </span>}
+              <span
+                className={`tool-label ${gRunning ? 'tool-running' : gFailed ? 'tool-failed' : gDenied ? 'tool-denied' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen(focus.id);
+                }}
+                title={
+                  gRunning
+                    ? '工具执行中,点击查看详情'
+                    : g.steps.length > 1
+                    ? `连续调用 ${g.steps.length} 次,点击查看详情`
+                    : '点击查看该工具详情'
+                }
+              >
+                {g.name}
+                {g.steps.length > 1 && <span className="tool-count">x{g.steps.length}</span>}
+              </span>
             </span>
-          </span>
-        ))}
+          );
+        })}
         {running && <span className="tool-steps-inline-state">…</span>}
       </span>
     );

@@ -3100,6 +3100,11 @@ select.qs-input {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* 连续重复调用的合并计数(xN):弱化显示,与工具名区分 */
+.tool-count {
+  font-weight: 400;
+  opacity: 0.7;
+}
 .tool-failed {
   color: var(--error);
   font-weight: 600;
