@@ -619,6 +619,9 @@ select {
   background: var(--weak-card);
   border: 1px solid transparent;
   border-bottom-left-radius: 4px;
+  /* 参考工具调用回复演示:更宽松的内边距与行高 */
+  padding: 13px 16px;
+  line-height: 1.75;
 }
 .bubble p {
   margin: 0 0 8px;
@@ -1753,6 +1756,72 @@ select.qs-input {
 }
 .bubble em {
   font-style: italic;
+}
+/* ============ AI 气泡 markdown 排版(参考工具调用回复演示设计) ============
+   仅作用于 AI 气泡:标题上边框分隔、紧凑段落/列表间距、
+   行内代码带边框、引用块用状态色左边框与淡蓝背景 */
+.bubble.ai h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 13px 0 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.bubble.ai h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+.bubble.ai h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 11px 0 5px;
+}
+.bubble.ai h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 10px 0 4px;
+}
+.bubble.ai p {
+  margin: 6px 0;
+}
+.bubble.ai p:last-child {
+  margin-bottom: 0;
+}
+.bubble.ai ul,
+.bubble.ai ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.bubble.ai ul:last-child,
+.bubble.ai ol:last-child {
+  margin-bottom: 0;
+}
+.bubble.ai li {
+  margin: 3px 0;
+}
+.bubble.ai li:last-child {
+  margin-bottom: 0;
+}
+.bubble.ai strong {
+  font-weight: 600;
+}
+.bubble.ai code.inline {
+  font-size: 11.5px;
+  background: var(--default);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  color: inherit;
+}
+.bubble.ai blockquote {
+  border-left: 2px solid var(--status);
+  padding: 2px 12px;
+  margin: 8px 0;
+  color: var(--text-secondary);
+  background: rgba(0, 122, 204, 0.06);
+  border-radius: 0 4px 4px 0;
 }
 /* ============ 代码块(标题栏/复制/完整渲染自动滚动) ============ */
 .codeblock {
