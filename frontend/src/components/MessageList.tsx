@@ -338,106 +338,9 @@ function renderSegments(
 }
 
 /** 解析工具参数 JSON(失败返回空对象) */
-function stepArgs(s: AgentStep): Record<string, unknown> {
-  try {
-    const v = JSON.parse(s.args || '{}');
-    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** 统计字符串 / 字符串数组 / 替换片段数组({old,new})的字符总数;不适用返回 null */
-function countChars(v: unknown): number | null {
-  if (typeof v === 'string') return v.length;
-  if (Array.isArray(v)) {
-    let n = 0;
-    let any = false;
-    for (const it of v) {
-      if (typeof it === 'string') {
-        n += it.length;
-        any = true;
-      } else if (it && typeof it === 'object') {
-        const o = it as Record<string, unknown>;
-        if (typeof o.old === 'string') {
-          n += o.old.length;
-          any = true;
-        }
-        if (typeof o.new === 'string') {
-          n += o.new.length;
-          any = true;
-        }
-      }
-    }
-    return any ? n : null;
-  }
-  return null;
-}
-
-/** 取路径的末段文件名/目录名(超长截断) */
-function pathBase(v: unknown): string {
-  if (typeof v !== 'string' || !v) return '';
-  const i = Math.max(v.lastIndexOf('/'), v.lastIndexOf('\\'));
-  const base = i >= 0 ? v.slice(i + 1) : v;
-  return base.length > 24 ? base.slice(0, 24) + '…' : base;
-}
-
-/** 工具条的展示文本:名称 + 括号内「参数摘要 / 动态计时」。
- * 摘要示例:写入文件(65字)、替换内容(↓56,↑580)、读取文件(app.ts)、
- * 执行命令(6s)。执行中计时随 ticker 每秒刷新,任务卡死时数字也会跳动,
- * 用户可据此判断工具仍在推进而非假死。 */
-function toolBadge(s: AgentStep): { name: string; arg: string; dur: string | null } {
-  const name = s.label || toolLabel(s.tool);
-  const a = stepArgs(s);
-  let arg = '';
-  switch (s.tool) {
-    case 'write_file': {
-      const c = a.content;
-      if (typeof c === 'string') arg = `${c.length}字`;
-      break;
-    }
-    case 'replace_in_file': {
-      const oldL = countChars(a.old);
-      const newL = countChars(a.new);
-      const parts: string[] = [];
-      if (oldL !== null) parts.push(`↓${oldL}`);
-      if (newL !== null) parts.push(`↑${newL}`);
-      arg = parts.join(',');
-      break;
-    }
-    case 'read_file': {
-      const b = pathBase(a.path);
-      if (b) arg = b;
-      break;
-    }
-    case 'list_dir': {
-      const b = pathBase(a.path);
-      if (b) arg = b;
-      break;
-    }
-    case 'grep': {
-      if (typeof a.pattern === 'string' && a.pattern) {
-        arg = a.pattern.length > 16 ? a.pattern.slice(0, 16) + '…' : a.pattern;
-      }
-      break;
-    }
-  }
-  /* 计时:执行中动态显示(随 ticker 刷新);完成且 ≥1s 显示固定用时,避免噪音 */
-  let dur: string | null = null;
-  if (s.status === 'running') {
-    if (typeof s.ts === 'number') {
-      const ms = Math.max(0, Date.now() - s.ts);
-      dur = ms < 1000 ? '<1s' : `${Math.round(ms / 1000)}s`;
-    }
-  } else if (s.status === 'done' && typeof s.durMs === 'number' && s.durMs >= 1000) {
-    dur = `${Math.round(s.durMs / 1000)}s`;
-  }
-  return { name, arg, dur };
-}
-
 /** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情并定位到该工具。
  * 点击具体工具标签 → 详情定位并展开该工具;点击条的其他空白处 → 定位到第一个。
- * 全部步骤完成(成功)时整体显示绿色;运行中/失败/已拒绝各有状态样式。
+ * 只显示工具名,不再展示参数摘要与用时等额外信息;运行中/失败/已拒绝各有状态样式。
  * memo + areEqual(引用比较):renderSegments 每次渲染都会新建 steps 数组,
  * 但元素来自 stepById(引用随 msg.steps 稳定),流式输出期间父级每帧重渲染
  * 时元素引用不变 → 跳过工具条重渲染;步骤数据真正变化(addStep/updateStep
@@ -454,50 +357,29 @@ const ToolStepsInline = memo(
     const failed = steps.some((s) => s.status === 'error');
     const denied = steps.some((s) => s.status === 'denied');
     const done = !running && !failed && !denied;
-    /* 执行中每秒刷新:让计时数字持续跳动,用户可实时观察任务是否仍在推进 */
-    const [, setTick] = useState(0);
-    useEffect(() => {
-      if (!running) return;
-      const t = window.setInterval(() => setTick((x) => x + 1), 500);
-      return () => window.clearInterval(t);
-    }, [running]);
     return (
       <span
         className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}${done ? ' done' : ''}`}
         onClick={() => onOpen(steps[0]?.id)}
         title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
       >
-        {steps.map((s, i) => {
-          const b = toolBadge(s);
-          return (
-            <span key={s.id}>
-              {i > 0 && <span className="tool-sep"> → </span>}
-              <span
-                className={`tool-label ${
-                  s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
-                }`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpen(s.id);
-                }}
-                title={s.status === 'running' ? '工具执行中,点击查看详情' : '点击查看该工具详情'}
-              >
-                {b.name}
-                {(b.arg || b.dur) && (
-                  <span className="tool-badge">
-                    (
-                    <span className="tool-badge-inner">
-                      {b.arg && <span className="tool-badge-arg">{b.arg}</span>}
-                      {b.arg && b.dur && <span className="tool-badge-sep">,</span>}
-                      {b.dur && <span className={`tool-badge-dur${running ? ' live' : ''}`}>{b.dur}</span>}
-                    </span>
-                    )
-                  </span>
-                )}
-              </span>
+        {steps.map((s, i) => (
+          <span key={s.id}>
+            {i > 0 && <span className="tool-sep"> → </span>}
+            <span
+              className={`tool-label ${
+                s.status === 'running' ? 'tool-running' : s.status === 'error' ? 'tool-failed' : s.status === 'denied' ? 'tool-denied' : ''
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(s.id);
+              }}
+              title={s.status === 'running' ? '工具执行中,点击查看详情' : '点击查看该工具详情'}
+            >
+              {s.label || toolLabel(s.tool)}
             </span>
-          );
-        })}
+          </span>
+        ))}
         {running && <span className="tool-steps-inline-state">…</span>}
       </span>
     );
