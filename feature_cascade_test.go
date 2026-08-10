@@ -179,7 +179,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 	var done *StreamEvent
 	for _, ev := range collector.events() {
 		switch ev.Kind {
-		case "tool_call":
+		case "tool_begin":
 			toolCall = &ev
 		case "tool_result":
 			toolResult = &ev
@@ -625,7 +625,7 @@ func TestStopStreamCancelsAgent(t *testing.T) {
 	a.emitHook = func(ev StreamEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		if ev.Kind == "chunk" {
+		if ev.Kind == "text_delta" {
 			gotChunk = true
 		}
 		if ev.Kind == "done" || ev.Kind == "error" {
