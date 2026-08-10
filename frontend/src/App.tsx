@@ -210,8 +210,8 @@ export default function App() {
     }
   }, []);
 
-  /* 启动时清理上次会话残留的 running 工具步骤:应用在工具执行中被关闭/崩溃时,
-   * 收不到流结束事件,localStorage 里会留下永远转圈的步骤;此处一次性标记为中断。
+  /* 启动时清理上次会话残留的 running 工具段:应用在工具执行中被关闭/崩溃时,
+   * 收不到流结束事件,localStorage 里会留下永远转圈的段;此处一次性标记为中断。
    * 需等 useChatStore 恢复(chatRestored)后再执行,否则恢复的数据会覆盖清理结果。 */
   useEffect(() => {
     if (!chatRestored) return;
@@ -219,19 +219,14 @@ export default function App() {
       let dirty = false;
       const conversations = s.conversations.map((c) => {
         const messages = c.messages.map((m) => {
-          const steps = m.steps || [];
-          if (!steps.some((st) => st.status === 'running')) return m;
+          const segs = m.segments || [];
+          if (!segs.some((st) => st.type === 'tool' && st.status === 'running')) return m;
           dirty = true;
           return {
             ...m,
-            steps: steps.map((st) =>
-              st.status === 'running'
-                ? {
-                    ...st,
-                    status: 'error' as const,
-                    error: '应用在上次执行中被关闭,工具已中断',
-                    durMs: typeof st.ts === 'number' ? Math.max(0, Date.now() - st.ts) : st.durMs,
-                  }
+            segments: segs.map((st) =>
+              st.type === 'tool' && st.status === 'running'
+                ? { ...st, status: 'interrupted' as const, error: '应用在上次执行中被关闭,工具已中断' }
                 : st
             ),
           };

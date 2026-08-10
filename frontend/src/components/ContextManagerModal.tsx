@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { ChatMessage } from '../types';
+import { segmentsToText } from '../streamModel';
 import { CloseIcon } from './icons';
 
 interface ContextManagerModalProps {
@@ -11,7 +12,7 @@ interface ContextManagerModalProps {
 }
 
 function preview(m: ChatMessage): string {
-  const raw = m.role === 'user' ? m.text || '' : m.text || '';
+  const raw = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
   const oneLine = raw.replace(/\s+/g, ' ');
   return oneLine.length > 60 ? oneLine.slice(0, 60) + '…' : oneLine;
 }

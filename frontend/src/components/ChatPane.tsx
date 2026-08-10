@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ChatMessage } from '../types';
 import type { WailsWorkspaceDiff } from '../wails.d';
+import { segmentsToText } from '../streamModel';
 import { ChatBubbleIcon, FolderIcon, HistoryIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
 import { MessageList } from './MessageList';
 import { FileChangesCard } from './FileChangesCard';
@@ -157,7 +158,7 @@ export function ChatPane(props: ChatPaneProps) {
                   <button key={m.id} className="msg-nav-item" onClick={() => jumpToMsg(m.id)}>
                     <span className={`msg-nav-role ${m.role}`}>{m.role === 'user' ? '我' : 'AI'}</span>
                     <span className="msg-nav-text">
-                      {m.role === 'user' ? m.text || '(空)' : m.text || '(空回复)'}
+                      {m.role === 'user' ? m.text || '(空)' : segmentsToText(m.segments) || m.text || '(空回复)'}
                     </span>
                   </button>
                 ))
