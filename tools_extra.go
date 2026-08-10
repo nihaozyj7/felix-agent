@@ -204,7 +204,7 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			full, _, err := resolveWritePath(ctx, p.Path)
+			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
 				return "", err
 			}
@@ -272,7 +272,7 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			full, _, err := resolveWritePath(ctx, p.Path)
+			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
 				return "", err
 			}

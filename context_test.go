@@ -179,26 +179,6 @@ func TestToolNamesOf(t *testing.T) {
 	}
 }
 
-func TestIsCompletionTokensModel(t *testing.T) {
-	cases := []struct {
-		model string
-		want  bool
-	}{
-		{"deepseek-chat", false},
-		{"deepseek-reasoner", false},
-		{"gpt-4o", false},
-		{"o1", true},
-		{"o3-mini", true},
-		{"o4-mini", true},
-		{"gpt-5", true},
-	}
-	for _, c := range cases {
-		if got := isCompletionTokensModel(c.model); got != c.want {
-			t.Errorf("isCompletionTokensModel(%q) = %v, want %v", c.model, got, c.want)
-		}
-	}
-}
-
 /* feedResult 落盘依赖 APPDATA,测试隔离到临时目录并清理 */
 func TestFeedResult(t *testing.T) {
 	old := os.Getenv("APPDATA")
@@ -249,7 +229,6 @@ func TestCompactMessages(t *testing.T) {
 	app := &App{}
 	cfg := Settings{} // TitleModel 空 → 摘要生成失败,降级为直接丢弃
 	convId := "ct-compact"
-	defer clearArchive(convId)
 
 	bigTurn := []map[string]any{
 		{"role": "user", "content": strings.Repeat("a", 20000)}, // ≈6666 token
@@ -278,10 +257,6 @@ func TestCompactMessages(t *testing.T) {
 	if messages[0]["content"] != "第二问" {
 		t.Errorf("压缩后应以最近的完整回合开头, got %v", messages[0])
 	}
-	// 归档:被压缩的原始消息已落盘,不永久丢失
-	if files := archiveFiles(convId); len(files) == 0 {
-		t.Errorf("压缩后应生成归档文件")
-	}
 
 	// 消息太少不触发
 	messages2 := []map[string]any{
@@ -302,7 +277,6 @@ func TestCompactFreeCropFirst(t *testing.T) {
 	app := &App{}
 	cfg := Settings{}
 	convId := "ct-crop"
-	defer clearArchive(convId)
 
 	turn1 := []map[string]any{
 		{"role": "user", "content": "q1"},
@@ -349,7 +323,6 @@ func TestCompactSkipsSummaryBlock(t *testing.T) {
 	app := &App{}
 	cfg := Settings{}
 	convId := "ct-summary-block"
-	defer clearArchive(convId)
 
 	summaryBlock := []map[string]any{
 		{"role": "user", "content": summaryMsgPrefix + "\n早期决策摘要"},
@@ -490,32 +463,6 @@ func TestDropToolRoundTrips(t *testing.T) {
 	if len(dropped2) != 0 || len(kept2) != 2 {
 		t.Errorf("无往返时不应移除任何消息, kept=%d dropped=%d", len(kept2), len(dropped2))
 	}
-}
-
-func TestArchive(t *testing.T) {
-	old := os.Getenv("APPDATA")
-	os.Setenv("APPDATA", t.TempDir())
-	defer os.Setenv("APPDATA", old)
-	convId := "ct-archive"
-
-	writeArchive(convId, []map[string]any{
-		{"role": "user", "content": "q"},
-		{"role": "assistant", "content": "a"},
-	})
-	writeArchive(convId, []map[string]any{{"role": "tool", "tool_call_id": "c1", "content": "r"}})
-	if files := archiveFiles(convId); len(files) != 2 {
-		t.Fatalf("归档文件数 = %d, want 2", len(files))
-	}
-	clearArchive(convId)
-	if files := archiveFiles(convId); len(files) != 0 {
-		t.Errorf("清理后归档文件数 = %d, want 0", len(files))
-	}
-	// 非法 convId(路径穿越)必须被 hash 替代,不得逃逸到路径
-	writeArchive("../../evil", []map[string]any{{"role": "user", "content": "x"}})
-	if files := archiveFiles("../../evil"); len(files) != 1 {
-		t.Errorf("非法 convId 归档失败")
-	}
-	clearArchive("../../evil")
 }
 
 /* ---------- 工具缓存路径安全 ---------- */

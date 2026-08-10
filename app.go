@@ -8,7 +8,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -75,6 +74,8 @@ func (a *App) startup(ctx context.Context) {
 		if enabled > 0 {
 			a.RefreshMCP()
 		}
+		// 启动后台保活:每 60s 心跳探测,断线自动重连(不再依赖手动刷新)
+		a.mcp.startAutoReconnect(a)
 	}()
 }
 
@@ -98,7 +99,7 @@ type ChatResult struct {
 }
 
 // resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;
-// 未指定时用默认模型,再回退环境变量/内置默认。
+// 未指定时用默认模型,再回退模型列表第一个;都为空时返回空串(由前端保证配置)。
 func resolveModel(requested string, cfg Settings) string {
 	switch strings.TrimSpace(requested) {
 	case "":
@@ -108,17 +109,10 @@ func resolveModel(requested string, cfg Settings) string {
 		if len(cfg.Models) > 0 {
 			return cfg.Models[0] // 未设默认模型时取模型列表第一个
 		}
-		return envOr("WRITING_CAT_MODEL", "deepseek-chat")
+		return ""
 	default:
 		return strings.TrimSpace(requested)
 	}
-}
-
-func envOr(key, def string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return def
 }
 
 // callLLM 非流式 LLM 调用(标题生成/摘要压缩);复用共享连接池客户端

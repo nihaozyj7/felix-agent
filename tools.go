@@ -19,9 +19,7 @@ import (
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
  * 工作区所有权:写入类工具(write_file / remember / forget)默认只允许落在
- * 当前对话的工作区内;唯一例外是全局用户画像文件(userprofile.go,
- * AI 用通用工具维护用户偏好/准则/习惯,见 system prompt 指引);
- * 只读工具可访问任意本地路径。
+ * 当前对话的工作区内;只读工具可访问任意本地路径。
  */
 
 // ToolHandler 工具执行函数。ctx 中带 agentCtxKey("workspace") 等工作区信息。
@@ -268,7 +266,7 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			full, _, err := resolveWritePath(ctx, p.Path)
+			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
 				return "", err
 			}
@@ -393,7 +391,7 @@ func init() {
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			full, _, err := resolveWritePath(ctx, p.Path)
+			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
 				return "", err
 			}
@@ -540,26 +538,17 @@ func resolveInWorkspace(ctx context.Context, p string) (string, error) {
 	return filepath.Join(ws, filepath.Clean(p)), nil
 }
 
-// resolveWritePath 解析写工具的路径参数(工作区所有权 + 画像白名单):
-//   - 用户画像文件(全局唯一允许写的工作区外路径,见 userprofile.go)→ 放行,
-//     返回 isProfile=true(不需要工作区)
-//   - 其余路径 → 相对路径锚定工作区;绝对路径原样保留(两者都经
-//     secureWriteTarget 校验,工作区外一律拒绝)
-func resolveWritePath(ctx context.Context, p string) (full string, isProfile bool, err error) {
+// resolveWritePath 解析写工具的路径参数(工作区所有权约束):
+// 相对路径锚定工作区;绝对路径原样保留(两者都经 secureWriteTarget 校验,
+// 工作区外一律拒绝)。
+func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return "", false, fmt.Errorf("路径不能为空")
-	}
-	if isUserProfilePath(p) {
-		prof, perr := userProfilePath()
-		if perr != nil {
-			return "", false, perr
-		}
-		return prof, true, nil
+		return "", fmt.Errorf("路径不能为空")
 	}
 	ws := ctxWorkspace(ctx)
 	if ws == "" {
-		return "", false, fmt.Errorf("当前对话无工作区,无法写入")
+		return "", fmt.Errorf("当前对话无工作区,无法写入")
 	}
 	if filepath.IsAbs(p) {
 		/* 绝对路径:原样返回,由 secureWriteTarget 校验是否在工作区内 */
@@ -569,9 +558,9 @@ func resolveWritePath(ctx context.Context, p string) (full string, isProfile boo
 		full = filepath.Join(ws, filepath.Clean(p))
 	}
 	if err := secureWriteTarget(ws, full); err != nil {
-		return "", false, err
+		return "", err
 	}
-	return full, false, nil
+	return full, nil
 }
 
 // Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)
@@ -592,7 +581,7 @@ func ctxChangedFiles(ctx context.Context) *[]string {
 }
 
 // noteChangedFile 写工具成功修改文件后登记,供消息末尾以附件形式展示。
-// 存相对工作区路径(去重);工作区外路径原样保留(仅画像文件会出现)。
+// 存相对工作区路径(去重)。
 func noteChangedFile(ctx context.Context, full string) {
 	lst := ctxChangedFiles(ctx)
 	if lst == nil {

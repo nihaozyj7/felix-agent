@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -16,7 +15,7 @@ type StreamRequest struct {
 	Model     string    `json:"model"`
 	ConvId    string    `json:"convId"`
 	RequestId string    `json:"requestId"`
-	Thinking  bool      `json:"thinking"` // 思考模式开关(agent 循环暂不使用)
+	Thinking  bool      `json:"thinking"` // 思考模式开关(注入 thinking 参数,见 thinkingParamFor;纯推理模型自动忽略)
 	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = Go 端兜底默认)
 	// 用于上下文预算检查与摘要压缩触发
 	MaxContextTokens int `json:"maxContextTokens"`
@@ -130,21 +129,19 @@ func (a *App) StartStream(req StreamRequest) {
 	cfg := a.loadSettings()
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" {
-		apiKey = os.Getenv("WRITING_CAT_API_KEY")
-	}
-	if apiKey == "" {
 		a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "未配置 API 密钥,请先在设置中填写"})
 		return
 	}
 
 	baseURL := strings.TrimRight(cfg.APIServer, "/")
 	if baseURL == "" {
-		baseURL = os.Getenv("WRITING_CAT_BASE_URL")
-	}
-	if baseURL == "" {
 		baseURL = "https://api.deepseek.com/v1"
 	}
 	model := resolveModel(req.Model, cfg)
+	if model == "" {
+		a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "未配置模型,请先在设置中添加"})
+		return
+	}
 
 	a.emitStream(StreamEvent{Kind: "start", ConvId: req.ConvId, RequestId: req.RequestId, Model: model})
 
@@ -179,9 +176,6 @@ func (a *App) GenerateMeta(text string) MetaResult {
 		return MetaResult{Error: "未配置标题生成模型"}
 	}
 	apiKey := strings.TrimSpace(cfg.APIKey)
-	if apiKey == "" {
-		apiKey = os.Getenv("WRITING_CAT_API_KEY")
-	}
 	if apiKey == "" {
 		return MetaResult{Error: "未配置 API 密钥"}
 	}

@@ -195,9 +195,8 @@ func (a *App) DeleteWorkspace(convId string) {
 	if pathInWorkspace(root, p) && filepath.Dir(p) == root {
 		_ = os.RemoveAll(p)
 	}
-	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)与上下文归档(archive 目录)
+	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)
-	clearArchive(convId)
 }
 
 // SaveAttachment 把展示附件保存到用户选择的位置(弹出保存对话框,复制文件)。

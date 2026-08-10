@@ -36,8 +36,6 @@ const (
 	runCmdPreviewTail = 2500
 	// defaultContextTokens Go 端兜底上下文上限(前端解析 auto 后传入,此处仅防未传)
 	defaultContextTokens = 131072
-	// maxOutputTokens 单次模型调用的输出上限(防单轮输出/工具参数爆炸;推理模型可覆盖)
-	maxOutputTokens = 8192
 	// weakLoopRepeatTimes 连续多少轮调用相同工具名列表判为疑似循环(参数可能变化,指纹检测逃逸的补充)
 	weakLoopRepeatTimes = 8
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
@@ -404,8 +402,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		}
 	}
 
-	// 归档被移除的原始消息(防御性兜底,失败不影响压缩)
-	writeArchive(convId, removedMsgs)
+	// 被移除的原始消息直接丢弃(归档功能已移除,不落盘)
 	coveredFront = countFrontMessages(removedMsgs)
 
 	// 重组:摘要块(若有)+ 保留回合(含阶段①裁剪结果)
@@ -458,16 +455,4 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 		return ""
 	}
 	return strings.TrimSpace(reply)
-}
-
-// isCompletionTokensModel 使用 max_completion_tokens 的模型(o1/o3/o4/gpt-5 等,
-// 与 thinkingParamRules 一致;这些模型不认 max_tokens,注入会 400)
-func isCompletionTokensModel(model string) bool {
-	m := strings.ToLower(model)
-	for _, k := range []string{"o1", "o3", "o4", "gpt-5"} {
-		if strings.Contains(m, k) {
-			return true
-		}
-	}
-	return false
 }

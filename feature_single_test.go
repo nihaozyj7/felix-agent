@@ -76,7 +76,6 @@ func TestSaveConfigDropsUnknownDefaultModel(t *testing.T) {
 /* ---------------- 模型解析 ---------------- */
 
 func TestResolveModel(t *testing.T) {
-	t.Setenv("WRITING_CAT_MODEL", "")
 	cfg := defaultSettings()
 	cfg.DefaultModel = "default-m"
 	cfg.Models = []string{"a", "b"}

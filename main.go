@@ -36,6 +36,7 @@ func main() {
 		OnBeforeClose: func(ctx context.Context) bool {
 			saveWindowState()       // 记录关闭时的窗口位置/尺寸
 			app.killAllBackground() // 应用退出时终止全部运行中的后台任务,防止进程残留
+			app.mcp.stopAutoReconnect() // 停止 MCP 后台保活
 			return false
 		},
 		Bind: []interface{}{

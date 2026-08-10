@@ -31,8 +31,7 @@ import (
 type agentCtxKey string
 
 const (
-	agentMaxRounds = 1000 // 历史兜底常量:循环上限现由设置 maxRounds 控制(默认 50),此值仅作文档留档
-	agentToolTime  = 300 * time.Second
+	agentToolTime = 300 * time.Second
 )
 
 /* ---------------- 权限 ---------------- */
@@ -157,21 +156,6 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	return strings.TrimSpace(sb.String())
 }
 
-// buildAgentSystemWithProfile 在 buildAgentSystem 基础上追加「用户画像」指引段
-// (全局画像文件路径与维护说明,所有对话共享;AI 自行 read_file 了解用户,
-// 用 write_file/replace_in_file 等维护)。实现见 userprofile.go。
-func buildAgentSystemWithProfile(cfg Settings, ws string) string {
-	sys := buildAgentSystem(cfg, ws)
-	// 用户记忆开关:关闭时不注入画像指引(AI 不读取/维护用户画像)
-	if !cfg.UserProfileEnabled {
-		return sys
-	}
-	if g := userProfileGuideText(); g != "" {
-		sys += "\n\n" + g
-	}
-	return sys
-}
-
 // buildAgentMessages 组装 agent 请求消息序列:
 // [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
 // 末尾整体合并相邻 user 消息(摘要块与首条历史 user、连续 user 等),
@@ -291,7 +275,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}()
 
 	// 上下文
-	system := buildAgentSystemWithProfile(cfg, ws)
+	system := buildAgentSystem(cfg, ws)
 	actx := context.WithValue(ctx, agentCtxKey("workspace"), ws)
 	actx = context.WithValue(actx, agentCtxKey("app"), a)
 	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
@@ -303,11 +287,9 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// buildAgentMessages),两端不能重复 slice,否则会多丢 compactedCount 条历史。
 	messages := buildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt)
 
-	// 工具循环轮数上限:单次提问内由设置控制(默认 50);极端兜底防配置异常
-	maxRounds := cfg.MaxRounds
-	if maxRounds < 1 {
-		maxRounds = 50
-	}
+	// 工具调用轮数不设上限(由模型自行决定何时结束),疑似死循环由循环检测兜底:
+	// 相同「工具名+参数指纹」出现 loopRepeatTimes 次、或连续多轮调用相同工具名
+	// 列表(见下方 loopFreq / prevToolNames)时弹窗询问用户是否继续。
 
 	// 上下文预算:前端解析模型上下文窗口(auto 按模型表匹配)后传入;0 = 兜底默认
 	ctxLimit := req.MaxContextTokens
@@ -333,7 +315,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	sameToolStreak := 0
 	weakAlerted := false
 
-	for round := 0; round < maxRounds; round++ {
+	for round := 0; ; round++ {
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
@@ -554,10 +536,6 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		}
 		prevToolNames = curNames
 	}
-
-	// 极端兜底(正常由循环检测拦下,此处仅防配置异常)
-	a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
-		Error: fmt.Sprintf("工具调用超过 %d 轮兜底上限,已停止", maxRounds)})
 }
 
 // loopRepeatTimes 相同工具调用指纹出现多少次即判定为疑似循环
@@ -658,13 +636,8 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
 	}
-	// 输出上限:防止单轮输出/工具参数把上下文撑爆(推理模型如需更长输出可在设置覆盖)。
-	// o1/o3/o4/gpt-5 系不认 max_tokens(用 max_completion_tokens),否则上游 400。
-	if isCompletionTokensModel(model) {
-		body["max_completion_tokens"] = maxOutputTokens
-	} else {
-		body["max_tokens"] = maxOutputTokens
-	}
+	// 输出上限不设硬性限制:由模型按内容自行决定输出长度
+	// (不再注入 max_tokens / max_completion_tokens)
 	/* 温度:仅当用户显式调整(≠默认 0.7)时才注入,保持默认行为与升级前一致
 	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
 	if temperature >= 0 && temperature != defaultTemperature {

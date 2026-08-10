@@ -99,7 +99,7 @@ func TestResolveWritePath(t *testing.T) {
 		{"含 .. 逃逸被拒", "a/../../evil.txt", "", true},
 	}
 	for _, c := range cases {
-		got, _, err := resolveWritePath(ctx, c.in)
+		got, err := resolveWritePath(ctx, c.in)
 		if c.err {
 			if err == nil {
 				t.Errorf("%s: 期望报错,得到 %q", c.name, got)

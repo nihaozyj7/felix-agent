@@ -54,8 +54,11 @@ type mcpConn struct {
 // mcpManager 管理全部已连接 server(单例挂在 App 上)
 type mcpManager struct {
 	mu        sync.Mutex
-	refreshMu sync.Mutex // 序列化 RefreshMCP,防并发重连互相覆盖/重复连接
+	refreshMu sync.Mutex // 序列化 RefreshMCP / ensureConnections,防并发重连互相覆盖/重复连接
 	conns     map[string]*mcpConn
+
+	autoOnce sync.Once
+	autoStop chan struct{} // 关闭后后台保活循环退出
 }
 
 func newMCPManager() *mcpManager {
@@ -111,7 +114,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 		a.mcp.mu.Unlock()
 	}
 
-	// 第三步:汇总状态
+	// 第三步:汇总状态(启用但未连上统一报 error,与 MCPStatusList 口径一致)
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
 	statuses := make([]MCPStatus, 0, len(cfg.MCPServers))
@@ -124,11 +127,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 			statuses = append(statuses, MCPStatus{Name: name, Type: sc.Type, Enabled: false, Status: "disabled"})
 			continue
 		}
-		if conn, ok := a.mcp.conns[name]; ok {
-			statuses = append(statuses, a.mcp.connStatusLocked(conn))
-		} else {
-			statuses = append(statuses, MCPStatus{Name: name, Type: sc.Type, Enabled: true, Status: "connecting"})
-		}
+		statuses = append(statuses, a.mcp.connStatusLockedOrError(name, sc))
 	}
 	return statuses
 }
@@ -140,13 +139,28 @@ func (a *App) MCPStatusList() []MCPStatus {
 	defer a.mcp.mu.Unlock()
 	statuses := make([]MCPStatus, 0, len(cfg.MCPServers))
 	for _, sc := range cfg.MCPServers {
-		if conn, ok := a.mcp.conns[strings.TrimSpace(sc.Name)]; ok {
-			statuses = append(statuses, a.mcp.connStatusLocked(conn))
-		} else {
-			statuses = append(statuses, MCPStatus{Name: sc.Name, Type: sc.Type, Enabled: sc.Enabled, Status: "disabled"})
+		name := strings.TrimSpace(sc.Name)
+		if name == "" {
+			continue
 		}
+		statuses = append(statuses, a.mcp.connStatusLockedOrError(name, sc))
 	}
 	return statuses
+}
+
+// connStatusLockedOrError 汇总单个 server 状态(须持 mcp.mu):
+// 未启用 → disabled;已连接 → connected;启用但未连上 → error(口径统一,不再区分 connecting/disabled)。
+func (m *mcpManager) connStatusLockedOrError(name string, sc MCPServerConfig) MCPStatus {
+	if !sc.Enabled {
+		return MCPStatus{Name: name, Type: sc.Type, Enabled: false, Status: "disabled"}
+	}
+	if conn, ok := m.conns[name]; ok && conn.status == "connected" {
+		return m.connStatusLocked(conn)
+	}
+	if conn, ok := m.conns[name]; ok && conn.err != "" {
+		return MCPStatus{Name: name, Type: sc.Type, Enabled: true, Status: "error", Error: conn.err}
+	}
+	return MCPStatus{Name: name, Type: sc.Type, Enabled: true, Status: "error", Error: "未连接"}
 }
 
 func (m *mcpManager) closeLocked(name string) {
@@ -158,6 +172,80 @@ func (m *mcpManager) closeLocked(name string) {
 			conn.cancel()
 		}
 		delete(m.conns, name)
+	}
+}
+
+/* ---------------- 后台自动保活(心跳 + 断线重连) ---------------- */
+
+// startAutoReconnect 启动后台保活 goroutine:定期 Ping 已连接 server,
+// 失败或未连接时自动重连,避免长时间运行后连接静默断开(不依赖手动刷新)。
+// 幂等:重复调用只启动一次。
+func (m *mcpManager) startAutoReconnect(a *App) {
+	m.autoOnce.Do(func() {
+		m.autoStop = make(chan struct{})
+		go m.autoReconnectLoop(a)
+	})
+}
+
+// stopAutoReconnect 停止后台保活(应用退出时调用)
+func (m *mcpManager) stopAutoReconnect() {
+	if m.autoStop != nil {
+		close(m.autoStop)
+	}
+}
+
+// autoReconnectLoop 保活主循环:每 60s 探测一次(轻量,仅在失败/断线时重连)。
+func (m *mcpManager) autoReconnectLoop(a *App) {
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.autoStop:
+			return
+		case <-ticker.C:
+			a.ensureConnections()
+		}
+	}
+}
+
+// ensureConnections 后台保活探测:对每个已启用 server,
+// 已连接 → Ping 心跳(失败视为断线);未连接/失败 → 摘除并重连。
+// 与 RefreshMCP 共用 refreshMu 串行化,避免并发连接互相覆盖。
+func (a *App) ensureConnections() {
+	a.mcp.refreshMu.Lock()
+	defer a.mcp.refreshMu.Unlock()
+	cfg := a.loadSettings()
+
+	var toReconnect []MCPServerConfig
+	a.mcp.mu.Lock()
+	for _, sc := range cfg.MCPServers {
+		name := strings.TrimSpace(sc.Name)
+		if name == "" || !sc.Enabled {
+			continue
+		}
+		conn, ok := a.mcp.conns[name]
+		if !ok || conn.status != "connected" {
+			// 未连接/连接失败 → 重连
+			a.mcp.closeLocked(name)
+			toReconnect = append(toReconnect, sc)
+			continue
+		}
+		// 心跳探测:10s 内无响应视为断线
+		pingCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := conn.client.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			a.mcp.closeLocked(name)
+			toReconnect = append(toReconnect, sc)
+		}
+	}
+	a.mcp.mu.Unlock()
+
+	for _, sc := range toReconnect {
+		conn := a.mcp.connectServer(context.Background(), sc)
+		a.mcp.mu.Lock()
+		a.mcp.conns[strings.TrimSpace(sc.Name)] = conn
+		a.mcp.mu.Unlock()
 	}
 }
 

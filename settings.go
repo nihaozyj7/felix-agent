@@ -41,9 +41,8 @@ type Settings struct {
 	DefaultModel  string   `json:"defaultModel"`  // 默认对话模型(未显式选择时使用)
 	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
 	Models        []string `json:"models"`        // 模型列表
-	FontSize      int      `json:"fontSize"`      // 全局字号(px,旧字段:仍作用于整体,前端新 UI 改走 UIFontSize)
 	Theme         string   `json:"theme"`         // "dark" | "light"
-	FontFamily    string   `json:"fontFamily"`    // 字体(key,前端映射 CSS)
+	FontFamily    string   `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed bool     `json:"codeCollapsed"` // 代码块默认折叠
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
 	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
@@ -59,10 +58,8 @@ type Settings struct {
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
 	// 上下文数量(token 上限):"auto" = 按内置模型上下文表自动匹配,数字 = 用户自定义
 	ContextLimit any `json:"contextLimit"`
-	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩(UI 先行,压缩逻辑暂未实现)
+	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
-	// 用户记忆开关(用户画像):AI 记录并了解用户偏好/行事准则/习惯
-	UserProfileEnabled bool `json:"userProfileEnabled"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
@@ -70,9 +67,6 @@ type Settings struct {
 	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
-	// 单次提问的工具循环轮数上限(默认 50,范围 1-1000;旧值 1000 过大,
-	// 配合循环检测与上下文压缩,防止工具调用把上下文撑爆)
-	MaxRounds int `json:"maxRounds"`
 }
 
 const settingsFile = "settings.json"
@@ -97,7 +91,6 @@ func defaultSettings() Settings {
 	return Settings{
 		APIServer:      "https://api.deepseek.com/v1",
 		Theme:          "dark",
-		FontSize:       14,
 		UIFontSize:     14,
 		BubbleFontSize: 15,
 		Language:       "中文",
@@ -111,7 +104,6 @@ func defaultSettings() Settings {
 		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 70%
 		ContextLimit:       "auto",
 		CompressThreshold:  70,
-		UserProfileEnabled: true, // 用户记忆默认开启
 		Models:             []string{},
 		CodeCollapsed:      true,
 		PermissionMode:     "auto", // 默认工具自动执行(仅限工作区内写入)
@@ -120,7 +112,6 @@ func defaultSettings() Settings {
 		DisabledSkills:     []string{},
 		MCPServers:         []MCPServerConfig{},
 		SkillDirs:          []string{},
-		MaxRounds:          50, // 单次提问工具循环上限(旧 1000 过大,配合压缩防止上下文爆炸)
 	}
 }
 
@@ -151,11 +142,9 @@ func normalizeAgentSettings(cfg *Settings) {
 	if cfg.SkillDirs == nil {
 		cfg.SkillDirs = []string{}
 	}
-	if cfg.MaxRounds < 1 || cfg.MaxRounds > 1000 {
-		cfg.MaxRounds = 50
-	}
-	// MCP server 名称:空名自动生成;非法字符(工具名仅允许 ^[a-zA-Z0-9_-]{1,64}$)
-	// 会破坏整个对话请求,直接清洗为合法名(中文名 → base64 编码形式保持唯一)。
+	// MCP server 名称:空名自动生成;重名加序号。**不在此清洗名字**——
+	// 中文等非法字符保留原名落盘(用户配置可见),仅在运行时由 mcpToolName
+	// 拼装工具名时做 base64 清洗(mcp.go),保证 OpenAI 工具名合法。
 	used := map[string]bool{}
 	seq := 0
 	for i := range cfg.MCPServers {
@@ -164,8 +153,8 @@ func normalizeAgentSettings(cfg *Settings) {
 			seq++
 			n = fmt.Sprintf("mcp-server-%d", seq)
 		}
-		cfg.MCPServers[i].Name = sanitizeMCPName(n)
-		if used[cfg.MCPServers[i].Name] {
+		cfg.MCPServers[i].Name = n
+		if used[n] {
 			seq++
 			cfg.MCPServers[i].Name = fmt.Sprintf("mcp-server-%d", seq)
 		}
@@ -243,9 +232,6 @@ func (a *App) loadSettings() Settings {
 	if cfg.Theme != "light" {
 		cfg.Theme = "dark"
 	}
-	if cfg.FontSize < 14 || cfg.FontSize > 24 {
-		cfg.FontSize = 14
-	}
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
 	return cfg
@@ -267,9 +253,6 @@ func (a *App) SaveConfig(cfg Settings) error {
 	}
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
-	}
-	if cfg.FontSize < 14 || cfg.FontSize > 24 {
-		cfg.FontSize = 14
 	}
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = "dark"
