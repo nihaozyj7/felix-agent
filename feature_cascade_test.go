@@ -156,7 +156,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 		{
 			`{"choices":[{"delta":{"content":"先写入文件"}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"notes.md\",\"content\":\"hello agent\"}]}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"[{\"path\":\"notes.md\",\"content\":\"hello agent\"}]"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"完成"}}]}`,
@@ -230,7 +230,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	// 两个场景(允许/拒绝)各用两轮,共 4 轮
 	first := []string{
 		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"secret.txt\",\"content\":\"data\"}]}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"[{\"path\":\"secret.txt\",\"content\":\"data\"}]"}}]}}]}`,
 	}
 	second := []string{
 		`{"choices":[{"delta":{"content":"已写入"}}]}`,
@@ -339,7 +339,7 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"x.txt\",\"content\":\"x\"}]}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"[{\"path\":\"x.txt\",\"content\":\"x\"}]"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"ok"}}]}`,

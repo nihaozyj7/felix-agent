@@ -177,12 +177,12 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello world"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// edit:创建嵌套目录写入(files 数组,单文件)
+	// edit:创建嵌套目录写入(顶层数组,单文件)
 	tool := findBuiltinTool("edit")
 	if tool == nil {
 		t.Fatal("edit 缺失")
 	}
-	res, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"sub/b.md","content":"# hi"}]}`))
+	res, err := tool.Handler(ctx, json.RawMessage(`[{"path":"sub/b.md","content":"# hi"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 一次写入多文件
-	res, err = tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"m1.txt","content":"one"},{"path":"sub/m2.txt","content":"two"}]}`))
+	res, err = tool.Handler(ctx, json.RawMessage(`[{"path":"m1.txt","content":"one"},{"path":"sub/m2.txt","content":"two"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,16 +206,16 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ws, "sub", "m2.txt")); err != nil {
 		t.Fatal(err)
 	}
-	// 空 files 拒绝
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"files":[]}`)); err == nil {
-		t.Fatal("空 files 被接受")
+	// 空数组拒绝
+	if _, err := tool.Handler(ctx, json.RawMessage(`[]`)); err == nil {
+		t.Fatal("空数组被接受")
 	}
 	// 词法逃逸拒绝
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"../x.txt","content":"x"}]}`)); err == nil {
+	if _, err := tool.Handler(ctx, json.RawMessage(`[{"path":"../x.txt","content":"x"}]`)); err == nil {
 		t.Fatal("工作区逃逸写入被接受")
 	}
 	// 无工作区拒绝
-	if _, err := tool.Handler(context.Background(), json.RawMessage(`{"files":[{"path":"x.txt","content":"x"}]}`)); err == nil {
+	if _, err := tool.Handler(context.Background(), json.RawMessage(`[{"path":"x.txt","content":"x"}]`)); err == nil {
 		t.Fatal("无工作区写入被接受")
 	}
 	// ls
