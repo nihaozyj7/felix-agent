@@ -3,7 +3,6 @@ module nyaachat
 go 1.25.5
 
 require (
-	github.com/buke/quickjs-go v0.7.7
 	github.com/go-git/go-git/v5 v5.19.2
 	github.com/mark3labs/mcp-go v0.57.0
 	github.com/wailsapp/wails/v2 v2.13.0
