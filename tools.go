@@ -248,7 +248,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write_file",
-		Description: "写入文件(覆盖)。路径默认必须位于当前对话的工作区内(工作区所有权);唯一例外是用户画像文件(路径见 system prompt 的用户画像指引),用于 AI 维护用户偏好/准则/习惯。父目录不存在时自动创建。",
+		Description: "写入文件(覆盖)。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",

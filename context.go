@@ -329,7 +329,7 @@ func mergeAdjacentUsers(msgs []map[string]any) []map[string]any {
 //	③ 摘要生成失败时降级为直接丢弃被压缩回合,保证对话继续。
 //
 // 摘要块(以 summaryMsgPrefix 开头)永不被压缩;保底保留最近 compactKeepTurns 个回合。
-// 所有被移除的消息先归档到 archive/<convId>(见 archive.go),不永久丢失。
+// 被移除的原始消息直接丢弃(归档功能已移除,不落盘)。
 // 返回:removed 被移除的消息条数(0 = 未触发);
 //
 //	coveredFront 被覆盖的「前端历史条数」(user + 纯文本 assistant),前端据此
