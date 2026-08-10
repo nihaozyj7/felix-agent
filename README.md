@@ -1,56 +1,69 @@
 # NyaaChat · 大模型对话应用
 
-基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),界面昵称保留「喵 ~」。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆与 go-git 版本管理,所有对话开箱即具备自主执行能力。
+基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),界面昵称保留「喵 ~」。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆、上下文压缩与 go-git 版本管理,所有对话开箱即具自主执行能力。
 
 ## 功能亮点
 
-- 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器
-- 🤖 **对话即 agent**:模型可自主调用工具(MCP + 内置),循环执行直到给出最终答复
-- 🧰 **11 个内置工具**:文件读写 / 搜索 / 精确替换 / 命令执行 / 记忆 / 技能加载 / 附件展示 / JS 执行
-- 🔌 **MCP 客户端**:stdio / HTTP / SSE 三种传输,外部能力即插即用
-- 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入
-- 🕐 **版本管理**:go-git 自动提交(对话快照 + 文件改动),支持历史查看与一键回退
+- 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
+- 🤖 **对话即 agent**:模型可自主调用工具(16 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **17 个内置工具**:文件读写 / 搜索 / 精确替换 / 原子多编辑 / 命令执行 / 后台任务 / 记忆 / 技能加载 / JS 沙箱 / 附件展示
+- 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外部能力即插即用(接入入口,不内置任何 server)
+- 🧠 **上下文管理**:上下文占用实时监控、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩、被压缩内容归档不丢失
+- 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实 + 全局用户画像,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
+- 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交(对话快照 + 文件改动),支持历史查看、一键回退、本轮文件变更 diff 展示
 - 🎨 **深浅双主题**:纯 CSS 变量,按 `UI设计规范.md` 复刻 VS Code 深色工作台视觉
 
 ## 技术栈
 
 | 层 | 技术 |
 |---|---|
-| 桌面壳 | Go + WebView2(Wails v2.13,frameless 自定义标题栏) |
-| 前端 | React 18 + TypeScript + Vite |
-| 样式 | 纯 CSS 变量主题(#007ACC 强调色,深/浅双主题) |
-| 对话 | Go 后端调用 OpenAI 兼容大模型(缺省本地模拟回复,开箱即用) |
-| Agent | 工具调用循环 + 内置文件工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
+| 桌面壳 | Go 1.25 + WebView2(Wails v2.13,frameless 自定义标题栏,Win32 窗口状态持久化) |
+| 前端 | React 18 + TypeScript + Vite 5(仅 react/react-dom 两个运行时依赖) |
+| 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
+| 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置时前端模拟回复,开箱即用) |
+| Agent | 工具调用循环 + 17 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
+| 其他 | QuickJS 沙箱(quickjs-go)、Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
 
 ```
 .
-├── main.go            # Wails 入口:窗口配置(frameless 自定义标题栏)
-├── app.go             # App 根对象:Chat/ChatStream 方法、LLM 调用、启动时后台连 MCP
-├── agent.go           # Agent 引擎:工具调用循环(默认 ≤50 轮)、权限判定、ask 确认流
-├── tools.go           # 内置工具:list_dir / read_file / write_file / grep / replace_in_file / show_files / run_command
-├── js_tool.go         # run_js 工具:沙箱执行 JavaScript(长耗时任务计时)
-├── command.go         # run_command 工具:命令执行与结果收集
-├── command_policy.go  # 命令权限策略(危险命令识别 / 高危确认)
-├── memory.go          # 工作区记忆:AGENTS.md 指令 + MEMORY.md 事实 + remember/forget 工具
-├── skill.go           # Skill 加载:扫描 */SKILL.md + use_skill 工具 + 目录管理
-├── mcp.go             # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)
-├── workspace.go       # 工作区:对话专属文件夹、路径安全、index.json 映射
-├── git.go             # 版本管理:go-git 自动提交(对话快照+代码)、历史查看、回退
-├── settings.go        # 设置持久化(agent/mcp/skills/permissionMode 等)
-├── dpapi_windows.go   # 密钥 DPAPI 加密(Windows)
-├── stream.go          # SSE 流式对话:chat:stream 事件推送(agent 工具循环全过程)
-├── wails.json         # Wails 配置(前端构建接入)
-├── go.mod
-└── frontend/          # React 前端(Vite)
-    ├── src/App.tsx          # 状态与交互逻辑(会话/主题/模型/agent 流式处理/附件)
-    ├── src/components/      # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
-    │                        # / SettingsModal / ToolAskBar / WorkspaceHistoryModal
-    │                        # / CodeBlock / HtmlPreview / TextPreview(附件预览)/ …
-    ├── src/utils/           # markdown 渲染 / 行内样式 / 工具名映射 / 工具占位符(toolTokens)
-    ├── src/styles/          # theme.css(双主题 CSS 变量)
-    └── src/wails.d.ts       # window.runtime / window.go 类型声明
+├── main.go             # Wails 入口:窗口配置(frameless)、启动/退出钩子
+├── app.go              # App 根对象:LLM 调用(流式/非流式)、流式取消表、启动连 MCP
+├── agent.go            # Agent 引擎:工具循环(≤maxRounds,默认 50)、权限判定、ask 确认流、循环检测
+├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
+├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
+├── archive.go          # 上下文归档:被压缩/裁剪的原始消息落盘 %AppData%\nyaachat\archive\
+├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\nyaachat\toolcache\(工作区外)
+├── tools.go            # 内置工具:list_dir / read_file / write_file / grep / replace_in_file / run_command
+├── tools_extra.go      # 增强工具:glob / multi_edit / delete_range / move_file
+├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
+├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
+├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
+├── js_tool.go          # run_js 工具:QuickJS 沙箱执行 JS(无文件/网络,视为只读)
+├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
+├── userprofile.go      # 用户画像:全局 user-profile.md(写工具唯一工作区外白名单)
+├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
+├── mcp.go              # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)、命名清洗
+├── workspace.go        # 工作区:对话专属文件夹、index.json 映射、路径安全、附件保存/HTML 读取
+├── git.go              # 版本管理:go-git 自动提交、对话快照 conversation.json、历史/回退/diff
+├── settings.go         # 设置持久化 + 模型列表拉取(/models)
+├── dpapi_windows.go    # 密钥 DPAPI 加密(Windows;非 Windows 见 dpapi_other.go)
+├── openpath.go         # 气泡路径点击打开:InspectPath / OpenExternal / ReadTextPreview
+├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
+├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
+├── wails.json / go.mod
+├── *.go 测试文件        # 表驱动测试(httptest 模拟 LLM API,无需真实 key)
+└── frontend/           # React 前端(Vite)
+    ├── src/App.tsx           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
+    ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
+    │                         # / SettingsModal / ContextManagerModal / WorkspaceHistoryModal
+    │                         # / ToolAskBar / ToolStepsDialog / Attachments / CodeBlock
+    │                         # / HtmlPreview / TextPreview / FileChangesCard / Toast / Portal / icons
+    ├── src/utils/            # markdown 渲染 / 行内样式 / 工具名映射 / toolTokens / 模型上下文表 / 字体
+    ├── src/styles/theme.css  # 双主题 CSS 变量(约 91KB)
+    ├── src/types.ts          # 前端类型(会话/消息/步骤/附件/Settings 镜像)
+    └── src/wails.d.ts        # window.runtime / window.go 类型声明(手写)
 ```
 
 ## 快速开始
@@ -67,9 +80,7 @@ wails dev
 wails build        # 产物:build/bin/nyaachat.exe(内嵌前端资源)
 ```
 
-如需压缩体积,可安装 UPX 后 `wails build -upx`(约 11.5MB → 4MB),或 `wails build -obfuscated`(再减 20–30%,构建变慢且存在绑定兼容风险,不建议默认启用)。
-
-**纯浏览器预览前端**(无桌面窗口,聊天走本地模拟回复,其余功能完整):
+**纯浏览器预览前端**(无桌面窗口,无 `window.runtime`/`window.go`,聊天走前端模拟回复,UI 与交互完整):
 
 ```powershell
 cd frontend
@@ -77,11 +88,9 @@ npm install
 npm run dev        # 浏览器打开 http://localhost:5173
 ```
 
-## 接入真实大模型(可选)
+## 接入真实大模型
 
-两种方式(设置面板优先):
-
-**① 界面配置(推荐)**:顶栏 ⚙ 设置 → 填写 API 地址与密钥 → 「获取模型列表」从 `{API 地址}/models` 拉取 → 选择/手动输入模型加入列表 → 指定默认模型 → 保存。配置持久化在 `%AppData%\nyaachat\settings.json`。
+**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\nyaachat\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
 
 **② 环境变量**(未打开设置面板时兜底):
 
@@ -92,43 +101,117 @@ $env:WRITING_CAT_MODEL     = "deepseek-chat"    # 默认模型
 wails dev
 ```
 
-未配置 API Key 时自动回退到本地关键词模拟回复,保证开箱即用。
+未配置 API Key 时前端自动回退本地模拟回复,保证开箱即用。
+
+## 主界面功能地图(UI → 代码)
+
+界面框架在 `frontend/src/App.tsx`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 4 个懒加载弹窗。
+
+| 区域 | 功能 | 组件 | 后端对应 |
+|---|---|---|---|
+| 顶栏 | 品牌「NyaaChat 喵喵聊天」、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.tsx` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
+| 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除;拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
+| 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
+| 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(思考块/内联工具条/附件/操作按钮/用量指标)、代码块、编辑模式、滚动跟随 | `MessageList.tsx`、`CodeBlock.tsx` | 流式事件渲染(见下) |
+| 对话记录 | 消息索引浮层,点击平滑滚动到对应消息 | `ChatPane.tsx`(浮层) | — |
+| 输入区 | 模型下拉、字数+预计 token、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
+| 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.tsx` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
+
+**消息流渲染**(`MessageList.tsx`):Go 端经 `chat:stream` 事件推送增量,前端时间驱动渲染循环逐帧消费(`App.tsx` sendPrompt)。事件 kind: `start` / `chunk`(正文+思考增量)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_call` / `tool_result` / `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。
+
+**消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.tsx` 中实现。
 
 ## 设置面板(页签导航)
 
 「基本」「模型」「MCP」「技能」「工具」五组,全部**即时生效并自动持久化**(无保存/取消按钮):
 
-- **外观**:主题(深/浅)、气泡字号、字体(仅作用于聊天气泡与历史列表,UI 控件保持系统默认);
-- **模型服务**(OpenAI 兼容):API 地址 / 密钥(可切明文)/ 获取模型列表 / 模型管理(添加、删除、设默认)、默认模型下拉、标题模型(自动生成对话标题与摘要,建议选低成本模型);
-- **MCP**:管理外部能力服务器(添加/编辑/启用/删除/刷新连接)。三种传输:`stdio`(本地子进程)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE);已连接 server 的工具以 `mcp__<server>__<tool>` 暴露给模型;
-- **技能**:管理 skill 目录(添加/浏览/移除),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供;
-- **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 内置工具与 MCP 工具逐个启用/禁用(禁用的不暴露给模型)。
+- **基本**:主题(深/浅)、界面字号、气泡字号(仅聊天气泡与历史列表)、内容字体(9 种中文字体)、回复语言(注入 system prompt 强制模型使用)、用户记忆开关(用户画像,默认开)、发送快捷键(Enter/Ctrl+Enter/Shift+Enter)、历史保留条数(超限自动清理最旧会话)、自定义设置快捷键(默认 Ctrl+Alt+K,键盘录制);
+- **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / 上下文数量(`auto` 按内置模型表自动匹配,或 128K–1M 自定义)/ 压缩阈值(默认 70%);
+- **MCP**:管理外部能力服务器(添加/编辑/启用/删除/刷新连接)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名);
+- **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\nyaachat\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供;
+- **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 17 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema。
 
-## Agent 能力(工作区 / 工具 / MCP / Skill / 记忆 / 版本)
+## Agent 能力(工作区 / 工具 / MCP / Skill / 记忆 / 上下文 / 版本)
 
 对话自身即 agent:不需要单独定义 agent,所有对话都具备工具调用能力。
 
-- **工作区**:每个对话在 `%AppData%\nyaachat\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧;
-- **工具调用**:模型可调用 11 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(单轮默认上限 **50** 次,设置可调 1–1000);
-- **内联工具条**:工具调用以**内联工具条**形式出现在正文对应位置(点击展开纵向时间线详情)。工具条展示**参数摘要与动态计时**,如 `写入文件(65字)`、`替换内容(↓56,↑580)`、`执行命令(6s)`——执行中计时每秒跳动,可实时观察任务推进状态;连续工具调用合并显示(`list_dir → read_file`);
-- **工具详情时间线**:点击工具条弹出层查看:工具名称 / 起始时间 / 调用用时 / 单行输入输出摘要,点击项目展开完整参数与结果;
-- **展示附件**:`show_files` 以附件卡片插入工具调用处正文流(其工具条调用本身不显示),支持单文件「另存为」、多文件「另存为整个文件夹」;文本类文件带「预览」(`.md` 走 markdown 渲染,其余原文带行号);
-- **命令执行**:`run_command` 要求模型必须提供 `command` / `purpose` / `impact` 三参数,执行前需用户确认(auto/ask 模式),结果插入工具步骤展示;
-- **权限**:只读工具默认放行;`ask` 写操作弹出确认框,`auto` 直接执行(写操作限工作区内),`yolo` 全部直接执行;危险命令(如删库/格式化)强制确认;
-- **MCP**:应用是 MCP 客户端,设置界面配置 server,启动时后台连接,不内置任何 MCP server;
-- **Skill**:扫描用户提供的 skill 目录,索引注入 system prompt,模型用 `use_skill` 按需加载;
-- **记忆与缓存**:工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`remember`/`forget` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变可提高供应商侧 prompt-cache 命中率;
-- **版本管理**(go-git):工作区即 git 仓库,agent 对话完成自动提交(对话快照 `conversation.json` + 全部文件改动);点聊天头部 🕐 查看提交历史,可回退到任一版本(同时恢复当时的代码与对话消息);
-- **删除对话**:同步删除其**自动工作区**文件夹;用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+### 工作区
+
+每个对话在 `%AppData%\nyaachat\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时同步删除其**自动工作区**文件夹及 toolcache/archive;用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+
+### 工具调用循环(agent.go)
+
+模型可调用 17 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(单轮默认上限 **50** 次,设置可调 1–1000)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
+
+- **内联工具条**:工具调用以内联工具条出现在正文对应位置(点击展开纵向时间线详情)。只显示工具名(如 `列出目录`、`写入文件`);连续重复工具调用合并显示为「名称xN」;成功调用灰色、失败红色;正文开始输出后工具调用自动折叠(点击展开);
+- **工具详情时间线**:点击工具条弹出层查看:工具名称 / 起始时间 / 调用用时 / 输入输出摘要,点击项目展开完整参数与结果;
+- **权限模型**(`permissionDecide` + `command_policy.go`):只读工具默认放行;`ask` 写操作弹出确认条(`ToolAskBar`,可看参数、「拒绝/允许一次」);`auto` 直接执行(写操作限工作区内);`yolo` 全部直接执行——但 `run_command` 在 yolo 下仍走**命令级风险分类**:命中高危命令表(del/rm/format/shutdown 等)、敏感组合(git push --force、npm publish、docker rmi 等)、工作区外路径/重定向、或经 `cmd /c` / `bash -c` / `ssh` / `wsl` / `docker exec` 等包装器嵌套的(递归深度 ≤5)一律仍需确认;
+- **循环检测**:相同「工具名+参数指纹」出现 3 次,或连续 8 轮调用相同工具名列表(参数变化的逃逸补充)→ 弹窗询问用户继续/结束,防死循环烧 token;
+- **ask 确认流**:Go 端发 `tool_ask` 事件阻塞等待,前端 `ToolAskBar` 显示 → 前端调 `AnswerToolAsk` 回传;取消或 10 分钟超时视为拒绝。
+
+### 内置工具一览(17 个)
+
+| 工具 | 说明 | 代码 |
+|---|---|---|
+| `list_dir` | 列出目录条目(不递归,大目录截断 200 项;隐藏 `.git` 与对话快照) | tools.go |
+| `read_file` | 读文件:行号区间(`line_from/line_to`)、字符偏移翻页(`offset/limit`)、超 200KB 截断 | tools.go |
+| `write_file` | 覆盖写入(自动建父目录);工作区所有权 + 用户画像白名单 | tools.go |
+| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
+| `replace_in_file` | 精确文本替换(多处匹配需 `replace_all`);限工作区内 | tools.go |
+| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 1.2s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
+| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
+| `multi_edit` | 一次调用原子应用多处替换,任一失败整个文件不变 | tools_extra.go |
+| `delete_range` | 按起止行锚删除连续段落(锚需唯一;`inclusive` 控制是否保留锚行) | tools_extra.go |
+| `move_file` | 工作区内移动/重命名(源目标均限工作区,目标存在拒绝覆盖) | tools_extra.go |
+| `run_js` | QuickJS 沙箱执行 JS(无文件/网络,只读;64MB 内存,默认 2s 超时;`console.log` 收集) | js_tool.go |
+| `remember` / `forget` | 维护工作区 `MEMORY.md`(追加事实 / 按关键字删条目) | memory.go |
+| `use_skill` | 按名加载技能正文到当前回合 | skill.go |
+| `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |
+| `kill_background` | 终止后台任务进程树(返回退出码) | background.go |
+| `wait_background` | 阻塞等待后台任务结束(默认 60s,上限 600s) | background.go |
+
+> `show_files` 不是可调用工具:写工具成功修改文件后,agent 在回复末尾自动以附件卡片形式展示本次变更的文件(前端按 `show_files` 步骤渲染,见 agent.go `attachChangedFiles`)。
+
+### MCP(接入入口)
+
+应用是 MCP 客户端:设置界面配置 server,启动时后台连接已启用的 server(不阻塞界面),工具以 `mcp__<server>__<tool>` 暴露给模型。连接超时 30s、调用超时 5min、结果截断 8000 字符;server/工具名含非法字符时自动 base64 编码(`b64_` 前缀),展示层还原原名。MCP 工具的只读性按其 `Annotations.ReadOnlyHint` 参与权限判定。
+
+### Skill(用户提供的可复用能力)
+
+扫描优先级从低到高:默认目录(AppData,永远扫描)→ 用户添加目录 → 工作区 `skills/`(同名后者覆盖前者);`DisabledSkills` 过滤停用。扫描结果以「名称 + 描述」一行式索引注入 system prompt(≤4000 字符,正文永不进前缀),模型用 `use_skill` 按需加载正文到当前回合。
+
+### 记忆与用户画像
+
+- 工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`remember`/`forget` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变 + 工具 schema 顺序固定,利于供应商侧 prompt-cache 命中;
+- **用户画像**(所有对话共享):单个全局 markdown 文件 `%AppData%\nyaachat\memory\user-profile.md`,由 AI 用通用工具自行读写(read_file 了解用户,write_file/replace_in_file 更新偏好/准则/习惯);system prompt 只注入文件路径与维护说明(不注入内容,省 token);该文件是写工具**唯一允许的工作区外路径**(`resolveWritePath` 白名单);由设置「基本→用户记忆」开关控制(默认开启)。
+
+### 上下文管理(context.go / archive.go / toolcache.go)
+
+- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`list_dir`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\nyaachat\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read_file` 自行翻页;
+- **摘要压缩**(窗口守卫,低频触发):每轮调用前 token 估算(中文字符加权),超过 `上下文上限 × 压缩阈值%` 时:① 免费裁剪旧工具往返组(不调模型)→ ② 仍超预算则调标题模型把最旧完整回合压成摘要(保底保留最近 2 个回合,摘要块永不被再压缩)→ ③ 摘要失败降级直接丢弃。被移除的原始消息先**归档**到 `%AppData%\nyaachat\archive\<对话id>\`(不永久丢失,随对话删除清理);压缩进度(`compactedSummary`/`compactedCount`)由前端回传,下次请求直接复用摘要,避免重复压缩;
+- 前端提供「上下文管理」弹窗(`ContextManagerModal`):逐条勾选每条消息是否携带给模型,支持「全部携带/清空上下文」批量操作。
+
+### 版本管理(go-git,git.go)
+
+工作区即 git 仓库(懒初始化)。对话完成(有文件修改)时,前端调用 `CommitWorkspace` 把对话快照 `conversation.json` 与全部文件改动一起提交(无改动跳过,不产生空提交);提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
-- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 事件逐块推送;前端打字机渐进渲染(动态速率跟随真实输出),实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格**(表格解析对工具锚点占位符健壮,工具调用前后输出的表格均正常渲染);
-- **显示顺序控制**:工具调用发生时,前方正文立即渲染完成再显示工具条,避免"工具调用被前方文字推着走";
-- **用量指标**:每条回复气泡下方显示 `↑输入token · ↓输出token · 缓存命中% · 速度 t/s`(速度 = 输出字符 ÷ 总时长);
-- **自动标题/摘要**:配置标题模型后,首条消息发出即异步生成会话标题与摘要;
-- **思考过程**:可折叠思考块,流式中展开、完成后自动折叠;
+- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 事件逐块推送;前端打字机渐进渲染(动态速率跟随真实输出,最近 5s 速率 + 指数平滑),实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格** / 分割线,代码块默认折叠 5 行、可全屏查看;
+- **思考过程**:可折叠思考块,流式中展开、完成后自动折叠;思考开关按模型自动映射参数(deepseek/qwen/kimi/glm 系与 o1–gpt-5 系各有对应字段,见 stream.go `thinkingParamRules`;纯推理模型如 reasoner 不注入);
+- **用量指标**:每条回复气泡下方显示 `↑输入token · ↓输出token · 缓存命中% · 速度 t/s`(速度 = 输出字符 ÷ 总时长),思考 token 单独计入;
+- **自动标题/摘要**:配置标题模型后,首条消息发出即异步生成会话标题与摘要(`GenerateMeta`);
+- **显示顺序控制**:工具调用发生时,前方正文立即渲染完成再显示工具条,避免「工具调用被前方文字推着走」;
+- **附件展示**:写工具修改的文件/`show_files` 以附件卡片插入正文流,支持单文件「另存为」、多文件「另存为整个文件夹」;文本类带「预览」(`.md` 走 markdown 渲染,其余原文带行号,2 万行截断),HTML 附件「运行」走自带预览(Go 端把相对 script/css/img/url 资源内联为独立文档,`ReadInlineHtml`,沙箱 iframe 不含 same-origin);
+- **气泡路径点击**:输出中的路径可点击,按类型分流——目录→资源管理器、exe→二次确认后执行、文本(≤1MB)→自带预览层、其他→默认程序;裸 URL 用系统浏览器打开(`BrowserOpenURL`);
 - 无预置假模型与示例消息,模型列表由用户在设置中自行配置。
+
+## 数据与安全
+
+- 数据目录:`%AppData%\nyaachat\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`memory\user-profile.md`(用户画像)、`workspace\`(对话工作区 + index.json 映射)、`toolcache\` 与 `archive\`(工作区外缓存/归档);
+- 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`list_dir` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
+- 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
+- 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
 
 ## 验证
 
@@ -143,6 +226,6 @@ wails build                  # 完整构建
 ## 与设计稿的一致性
 
 - 视觉:深/浅双主题 CSS 变量、圆角(4/8/999px)、间距(8px 基准)、字号层级,均按 `UI设计规范.md` 复刻;
-- 交互:搜索会话、新建/删除/清空对话、侧栏拖拽调宽(220–400px)、侧栏折叠(Ctrl+B,状态持久化)、Enter 发送 / Shift+Enter 换行、输入自动增高、字符计数、思考模式开关、模型切换、启动自动聚焦输入框、Toast 通知;
-- 窗口:关闭时记忆位置/尺寸/最大化状态,下次启动恢复;若上次位置落在显示器外部则自动居中回主屏;
-- 持久化:localStorage(key 与原型一致),刷新不丢数据。
+- 交互:搜索会话、新建/删除/清空对话、侧栏拖拽调宽(220–400px)、侧栏折叠(Ctrl+B,状态持久化)、Enter 发送 / Shift+Enter 换行、输入自动增高、字符计数、思考模式开关、模型切换、启动自动聚焦输入框、Toast 通知、全局快捷键(Ctrl+B/N/,及自定义设置快捷键 Ctrl+Alt+K);
+- 窗口:关闭时记忆位置/尺寸/最大化状态,下次启动恢复;若上次位置落在显示器外部则自动居中回主屏(`window_state.go`);
+- 持久化:localStorage key 与原型一致(`wrc-*`),刷新不丢数据;消息正文磁盘化(`conversation.json`)保证长会话性能。
