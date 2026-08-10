@@ -147,7 +147,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `edit` | 写入文件(覆盖):`files:[{path,content}]` 数组一次写一个或多个文件;自动建父目录;限工作区内 | tools.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
 | `replace` | 精确文本替换(多处匹配默认只替换第一处,`replace_all:true` 全部替换);限工作区内 | tools.go |
-| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 1.2s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
+| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `multi_edit` | 一次调用原子应用多处替换,任一失败整个文件不变 | tools_extra.go |
 | `delete_range` | 按起止行锚删除连续段落(锚需唯一;`inclusive` 控制是否保留锚行) | tools_extra.go |

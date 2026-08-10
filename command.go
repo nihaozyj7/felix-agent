@@ -20,7 +20,7 @@ import (
 /* ================= 命令执行 ================= */
 
 const (
-	defaultCommandTimeout = 1200 * time.Millisecond // 默认 1.2s:模型不传 timeout 时快速失败
+	defaultCommandTimeout = 30 * time.Second // 默认 30s:模型不传 timeout 时留足常规命令执行时间
 	minCommandTimeout     = 200 * time.Millisecond
 	maxCommandTimeout     = 30 * time.Minute
 	commandOutputLimit    = 8000
