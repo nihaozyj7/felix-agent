@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AgentStep, Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats } from '../types';
+import type { Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats, Seg } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
 import { toolLabel } from '../utils/toolNames';
-import { stripToolTokens, TOOL_TOKEN, TOOL_TOKEN_END } from '../utils/toolTokens';
+import { stripToolTokens } from '../utils/toolTokens';
+import { isToolSeg, legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { CodeBlock } from './CodeBlock';
 import { HtmlPreview } from './HtmlPreview';
 import { TextPreview, isTextFile } from './TextPreview';
@@ -23,61 +24,55 @@ import {
   UserIcon,
 } from './icons';
 
+/** 工具段类型(渲染组件统一接收) */
+type ToolSeg = Extract<Seg, { type: 'tool' }>;
+
 /* ============ 内容块渲染 ============ */
 function BlockView({
   block,
   pk,
   streaming,
   cursorAtEnd,
-  stepById,
-  onToolClick,
   onOpenPath,
-  toolsCollapsed,
 }: {
   block: Block;
   pk: string;
   streaming: boolean;
   /** 是否为最后一个块:流式时在其最后一行文本末尾追加光标 */
   cursorAtEnd: boolean;
-  /** 工具步骤映射(callId → step),用于把内联工具条锚点替换为组件 */
-  stepById: Map<string, AgentStep>;
-  /** 点击内联工具条打开详情 */
-  onToolClick: (id: string) => void;
   /** 点击路径/本地链接时打开(气泡路径点击) */
   onOpenPath: (path: string) => void;
-  /** 折叠工具调用:为 true 时不内联渲染工具条(正文开始输出后) */
-  toolsCollapsed?: boolean;
 }) {
   const cursor = cursorAtEnd ? <span className="stream-cursor" /> : null;
   switch (block.type) {
     case 'p':
       return (
         <p className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
+          {renderSegments(block.text, { pk, onOpenPath, cursor })}
         </p>
       );
     case 'h1':
       return (
         <h1 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
+          {renderSegments(block.text, { pk, onOpenPath, cursor })}
         </h1>
       );
     case 'h2':
       return (
         <h2 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
+          {renderSegments(block.text, { pk, onOpenPath, cursor })}
         </h2>
       );
     case 'h3':
       return (
         <h3 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
+          {renderSegments(block.text, { pk, onOpenPath, cursor })}
         </h3>
       );
     case 'h4':
       return (
         <h4 className="md-block">
-          {renderSegments(block.text, { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed })}
+          {renderSegments(block.text, { pk, onOpenPath, cursor })}
         </h4>
       );
     case 'hr':
@@ -89,11 +84,8 @@ function BlockView({
             <li key={i}>
               {renderSegments(it, {
                 pk: `${pk}-li${i}`,
-                stepById,
-                onToolClick,
                 onOpenPath,
                 cursor: cursorAtEnd && i === block.items.length - 1 ? cursor : null,
-                toolsCollapsed,
               })}
             </li>
           ))}
@@ -106,11 +98,8 @@ function BlockView({
             <span key={i}>
               {renderSegments(line, {
                 pk: `${pk}-q${i}`,
-                stepById,
-                onToolClick,
                 onOpenPath,
                 cursor: cursorAtEnd && i === block.text.split('\n').length - 1 ? cursor : null,
-                toolsCollapsed,
               })}
               {i < block.text.split('\n').length - 1 && <br />}
             </span>
@@ -131,7 +120,7 @@ function BlockView({
             <thead>
               <tr>
                 {block.headers.map((h, hi) => (
-                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, stepById, onToolClick, onOpenPath, toolsCollapsed })}</th>
+                  <th key={hi}>{renderSegments(h, { pk: `${pk}-th${hi}`, onOpenPath })}</th>
                 ))}
               </tr>
             </thead>
@@ -139,7 +128,7 @@ function BlockView({
               {block.rows.map((r, ri) => (
                 <tr key={ri}>
                   {r.map((c, ci) => (
-                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, stepById, onToolClick, onOpenPath, toolsCollapsed })}</td>
+                    <td key={ci}>{renderSegments(c, { pk: `${pk}-td${ri}-${ci}`, onOpenPath })}</td>
                   ))}
                 </tr>
               ))}
@@ -235,130 +224,33 @@ function fmtSize(n: number): string {
  * 占位符常量与清理函数统一在 utils/toolTokens.ts,markdown 解析器(utils/markdown.ts)
  * 与渲染层共用同一份定义。 */
 
-/** 把工具步骤按 offset 锚点插入正文文本(多个同位置步骤连续占位,渲染时合并为一组)。
- * show_files 属于展示类工具:它的「调用」不显示为内联工具条,附件卡片直接插在调用处正文流中,
- * 因此不生成占位符,只把锚点位置记录到 attachAnchors(step id → 展示文本中的字符偏移)。
- * 流式渐进渲染期间 msg.text 短于已接收正文,offset 会被 clamp 到渲染末尾——
- * 这是预期行为:工具条先贴住「当前已渲染正文」的尾部,渲染追平后自然落回锚点。 */
-function buildDisplayText(
-  text: string,
-  steps: AgentStep[]
-): { text: string; attachAnchors: Map<string, number> } {
-  const attachAnchors = new Map<string, number>();
-  if (!steps || steps.length === 0) return { text: text || '', attachAnchors };
-  const anchored = steps
-    .filter((s) => typeof s.offset === 'number' && s.offset >= 0)
-    .sort((a, b) => (a.offset as number) - (b.offset as number));
-  let out = '';
-  let last = 0;
-  for (const s of anchored) {
-    const off = Math.min(Math.max(0, s.offset as number), text.length);
-    if (off < last) continue; // 防御:重复锚点已插入
-    out += text.slice(last, off);
-    if (s.tool === 'show_files') {
-      /* 展示类:记录正文位置,不插占位符(其调用不在工具条中显示) */
-      attachAnchors.set(s.id, out.length);
-    } else {
-      out += TOOL_TOKEN + s.id + TOOL_TOKEN_END;
-    }
-    last = off;
-  }
-  out += text.slice(last);
-  /* 无锚点 / 锚点非法(负值、NaN)的旧数据:普通工具兜底追加(正文末尾,内联不换行);
-   * show_files 记录为正文末尾位置(附件排最后) */
-  const tail = steps.filter((s) => typeof s.offset !== 'number' || !(s.offset >= 0));
-  for (const s of tail) {
-    if (s.tool === 'show_files') {
-      attachAnchors.set(s.id, out.length);
-    } else {
-      out += TOOL_TOKEN + s.id + TOOL_TOKEN_END;
-    }
-  }
-  return { text: out, attachAnchors };
-}
-
-/** 把含占位符的文本切分为「文本段 / 工具 id 段」交替序列 */
-function splitByToolTokens(text: string): { kind: 'text' | 'tool'; value: string }[] {
-  const out: { kind: 'text' | 'tool'; value: string }[] = [];
-  let idx = 0;
-  while (true) {
-    const s = text.indexOf(TOOL_TOKEN, idx);
-    if (s < 0) {
-      if (idx < text.length) out.push({ kind: 'text', value: text.slice(idx) });
-      break;
-    }
-    const e = text.indexOf(TOOL_TOKEN_END, s + TOOL_TOKEN.length);
-    if (e < 0) {
-      if (idx < text.length) out.push({ kind: 'text', value: text.slice(idx) });
-      break;
-    }
-    if (s > idx) out.push({ kind: 'text', value: text.slice(idx, s) });
-    out.push({ kind: 'tool', value: text.slice(s + TOOL_TOKEN.length, e) });
-    idx = e + 1;
-  }
-  return out;
-}
-
-/** 清理占位符(代码块等不宜内联插入的场景)——由 utils/toolTokens.ts 提供 */
-
-/** 渲染文本段:普通文本走 renderInline,占位符替换为内联工具条(连续占位符合并为一组) */
+/** 渲染文本段:普通文本走 renderInline(段模型下文本内不再含工具占位符) */
 function renderSegments(
   text: string,
   opts: {
     pk: string;
-    stepById: Map<string, AgentStep>;
-    onToolClick: (id: string) => void;
     onOpenPath: (path: string) => void;
     cursor?: ReactNode;
-    /** 折叠工具调用:正文开始输出后不再内联渲染工具条,由消息顶部统一入口 */
-    toolsCollapsed?: boolean;
   }
 ): ReactNode[] {
-  const { pk, stepById, onToolClick, onOpenPath, cursor, toolsCollapsed } = opts;
+  const { pk, onOpenPath, cursor } = opts;
   const parts: ReactNode[] = [];
-  let ri = 0;
-  let ti = 0;
-  let toolRun: AgentStep[] = [];
-  const flushTool = () => {
-    if (toolRun.length > 0) {
-      const group = toolRun;
-      toolRun = [];
-      /* 折叠态:工具调用从正文流中移除(正文连续),详情统一走顶部「工具调用 xN」入口 */
-      if (toolsCollapsed) return;
-      parts.push(
-        <ToolStepsInline key={`${pk}-t${ti++}`} steps={group} onOpen={onToolClick} />
-      );
-    }
-  };
-  for (const seg of splitByToolTokens(text)) {
-    if (seg.kind === 'text') {
-      if (seg.value) {
-        flushTool();
-        parts.push(...renderInline(seg.value, `${pk}-r${ri++}`, onOpenPath));
-      }
-    } else {
-      const st = stepById.get(seg.value);
-      if (st) toolRun.push(st);
-    }
-  }
-  flushTool();
+  if (text) parts.push(...renderInline(text, `${pk}-r`, onOpenPath));
   if (cursor) parts.push(cursor);
   return parts;
 }
 
-/** 内联工具条:跟随在正文文本流中,不单独占行;点击打开详情并定位到该工具。
+/** 内联工具条:跟随在段序列中,不单独占行;点击打开详情并定位到该工具。
  * 点击具体工具标签 → 详情定位并展开该工具;点击条的其他空白处 → 定位到第一个。
- * 只显示工具名,不再展示参数摘要与用时等额外信息;运行中/失败/已拒绝各有状态样式。
- * memo + areEqual(引用比较):renderSegments 每次渲染都会新建 steps 数组,
- * 但元素来自 stepById(引用随 msg.steps 稳定),流式输出期间父级每帧重渲染
- * 时元素引用不变 → 跳过工具条重渲染;步骤数据真正变化(addStep/updateStep
- * 创建新对象)或执行中计时 ticker(内部 setState)时才刷新。 */
+ * 只显示工具名,不再展示参数摘要与用时等额外信息;运行中/失败/已拒绝/已中断各有状态样式。
+ * memo + areEqual(引用比较):段元素来自 msg.segments(引用随 setChat 稳定),
+ * 流式输出期间父级每帧重渲染时元素引用不变 → 跳过工具条重渲染。 */
 const ToolStepsInline = memo(
   function ToolStepsInline({
     steps,
     onOpen,
   }: {
-    steps: AgentStep[];
+    steps: ToolSeg[];
     onOpen: (id: string) => void;
   }) {
     const running = steps.some((s) => s.status === 'running');
@@ -366,7 +258,7 @@ const ToolStepsInline = memo(
     const denied = steps.some((s) => s.status === 'denied');
     const done = !running && !failed && !denied;
     /* 连续的相同工具合并为一组显示(如 列出目录 → 列出目录 显示为 列出目录x2) */
-    const groups: { name: string; steps: AgentStep[] }[] = [];
+    const groups: { name: string; steps: ToolSeg[] }[] = [];
     for (const s of steps) {
       const name = s.label || toolLabel(s.tool);
       const last = groups[groups.length - 1];
@@ -421,7 +313,7 @@ const ToolStepsInline = memo(
 );
 
 /** 工具调用用时格式化 */
-function fmtDur(s: AgentStep): string {
+function fmtDur(s: ToolSeg): string {
   if (typeof s.durMs !== 'number') return '—';
   return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
 }
@@ -430,8 +322,8 @@ function fmtDur(s: AgentStep): string {
  * 每个项目展示:工具名称 / 起始时间 / 调用用时,以及单行「工具输入」「工具输出」摘要;
  * 点击项目展开完整输入输出与附件。
  * focusId:打开时定位(滚动)到该工具并自动展开,只滚动对话框内部列表,不带动外层聊天滚动。 */
-function ToolStepsDialog({ steps, focusId, onClose }: { steps: AgentStep[]; focusId?: string | null; onClose: () => void }) {
-  const nameOf = (s: AgentStep) => s.label || toolLabel(s.tool);
+function ToolStepsDialog({ steps, focusId, onClose }: { steps: ToolSeg[]; focusId?: string | null; onClose: () => void }) {
+  const nameOf = (s: ToolSeg) => s.label || toolLabel(s.tool);
   const [openId, setOpenId] = useState<string | null>(focusId ?? null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -447,8 +339,16 @@ function ToolStepsDialog({ steps, focusId, onClose }: { steps: AgentStep[]; focu
   }, [focusId]);
   /* 多行内容压成一行摘要 */
   const oneLine = (t?: string) => (t || '').replace(/\s+/g, ' ').trim();
-  const stateText = (s: AgentStep) =>
-    s.status === 'running' ? '运行中…' : s.status === 'done' ? '完成' : s.status === 'denied' ? '已拒绝' : '失败';
+  const stateText = (s: ToolSeg) =>
+    s.status === 'running'
+      ? '运行中…'
+      : s.status === 'done'
+      ? '完成'
+      : s.status === 'denied'
+      ? '已拒绝'
+      : s.status === 'interrupted'
+      ? '已中断'
+      : '失败';
   return (
     <Portal>
       <div className="overlay" onClick={onClose}>
@@ -709,46 +609,33 @@ const MessageItem = memo(function MessageItem({
   onReanswer,
   onOpenPath,
 }: MessageItemProps) {
-  /* 工具步骤映射:callId → step(内联工具条锚点替换用) */
-  const stepById = useMemo<Map<string, AgentStep>>(
-    () => new Map((msg.steps || []).map((s) => [s.id, s])),
-    [msg.steps]
+  /* 段模型:优先消息自身的 segments;旧数据(text/think/steps 三字段)渲染时转换 */
+  const segs = useMemo<Seg[]>(
+    () => (msg.segments && msg.segments.length > 0 ? msg.segments : legacyToSegments(msg)),
+    [msg.segments, msg.text, msg.think, msg.steps]
+  );
+  /* 工具段(参与工具条/详情);show_files 展示类单独渲染附件卡片 */
+  const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
+  const toolBarSegs = useMemo<ToolSeg[]>(
+    () => toolSegs.filter((s) => s.tool !== 'show_files'),
+    [toolSegs]
   );
 
-  /* 工具调用折叠:所有工具步骤已进入终态(无执行中),且已渲染正文越过最后一个
-   * 工具锚点(最后一个工具调用后模型开始输出正文)——此时把正文流中的工具条
-   * 折叠成消息上方一个「工具调用 xN」入口,让答案正文不被中间过程干扰。
-   * 流式中若再有新的工具调用(running)则自动恢复内联显示;旧数据无 offset
-   * 时退化为「有正文即折叠」。 */
+  /* 工具调用折叠:所有工具段已进入终态(无执行中),且最后一个工具段之后还有正文段
+   * (工具调用后模型已开始输出答案)——此时把段流中的工具条折叠成消息上方一个
+   * 「工具调用 xN」入口,让答案正文不被中间过程干扰。流式中若有新的工具段
+   * (running)则自动恢复内联显示。 */
   const toolsCollapsed = useMemo(() => {
-    const steps = msg.steps || [];
-    if (steps.length === 0) return false;
-    if (steps.some((s) => s.status === 'running')) return false;
-    let lastOffset = -1;
-    for (const s of steps) {
-      if (typeof s.offset === 'number' && s.offset > lastOffset) lastOffset = s.offset;
+    if (toolBarSegs.length === 0) return false;
+    if (toolBarSegs.some((s) => s.status === 'running')) return false;
+    let lastToolIdx = -1;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.type === 'tool' && s.tool !== 'show_files') lastToolIdx = i;
     }
-    const len = msg.text?.length ?? 0;
-    return lastOffset >= 0 ? len > lastOffset : len > 0;
-  }, [msg.steps, msg.text]);
-
-  /* 参与内联工具条展示的步骤(show_files 只展示附件,不计入工具调用计数与入口) */
-  const toolBarSteps = useMemo(
-    () => (msg.steps || []).filter((s) => s.tool !== 'show_files'),
-    [msg.steps]
-  );
-
-  /* blocks 依赖 text + steps 缓存:工具步骤锚点先插入占位符再解析 markdown,
-   * 避免流式更新时反复解析全文;锚点随正文增长保持稳定位置。
-   * show_files 的「调用」不进锚点流(不显示为工具条),其附件锚点单独记录。 */
-  const { text: displayText, attachAnchors } = useMemo(
-    () => buildDisplayText(msg.text || '', msg.steps || []),
-    [msg.text, msg.steps]
-  );
-  const blocks = useMemo<Block[]>(
-    () => (displayText ? markdownToBlocks(displayText) : msg.blocks || []),
-    [displayText, msg.blocks]
-  );
+    if (lastToolIdx < 0) return false;
+    return segs.slice(lastToolIdx + 1).some((s) => s.type === 'text');
+  }, [segs, toolBarSegs]);
 
   /* 内联工具条点击 → 详情弹出层:记录当前点击的工具 id,打开时定位到它。
    * useCallback 稳定引用:ToolStepsInline 是 memo 组件,引用不稳定会让 memo 失效,
@@ -760,60 +647,13 @@ const MessageItem = memo(function MessageItem({
     setToolOpen(true);
   }, []);
 
-  /* 展示附件批次:一次 show_files 调用 = 一批(共享 group/intro),按锚点定位到
-   * 工具调用处的正文流;无锚点(旧数据)记 MAX 排末尾 */
-  const attachBatches = useMemo<{ key: string; pos: number; batch: AttachmentBatch }[]>(() => {
-    const list = (msg.steps || [])
-      .filter((s) => s.tool === 'show_files' && s.attachments && s.attachments.length > 0)
-      .map((s) => ({
-        key: s.id,
-        pos: attachAnchors.get(s.id) ?? Number.MAX_SAFE_INTEGER,
-        batch: {
-          group: (s.attachments || [])[0]?.group || '',
-          intro: (s.attachments || [])[0]?.intro || '',
-          files: s.attachments || [],
-        },
-      }));
-    return list.sort((a, b) => a.pos - b.pos);
-  }, [msg.steps, attachAnchors]);
-
-  /* 渲染序列:正文块与附件批次按位置归并——附件插到「第一个 start 大于其锚点」的块之前,
-   * 即紧跟工具调用时刻的正文之后;剩余(无锚点/正文末尾)追加到末尾 */
-  const renderList = useMemo<
-    ({ kind: 'block'; block: Block } | { kind: 'attach'; batch: AttachmentBatch; key: string })[]
-  >(() => {
-    const out: ({ kind: 'block'; block: Block } | { kind: 'attach'; batch: AttachmentBatch; key: string })[] = [];
-    let bi = 0;
-    for (const b of blocks) {
-      const bStart = b.start ?? 0;
-      /* <= :锚点恰落在某块行首(上一段换行后立刻调用工具)时也插到该块前 */
-      while (bi < attachBatches.length && attachBatches[bi].pos <= bStart) {
-        out.push({ kind: 'attach', batch: attachBatches[bi].batch, key: attachBatches[bi].key });
-        bi++;
-      }
-      out.push({ kind: 'block', block: b });
-    }
-    while (bi < attachBatches.length) {
-      out.push({ kind: 'attach', batch: attachBatches[bi].batch, key: attachBatches[bi].key });
-      bi++;
-    }
-    return out;
-  }, [blocks, attachBatches]);
-
-  /* 最后一个正文块的索引(流式光标只追加在正文末尾,附件之后不追加) */
-  const lastBlockIndex = useMemo(() => {
-    for (let k = renderList.length - 1; k >= 0; k--) {
-      if (renderList[k].kind === 'block') return k;
-    }
-    return -1;
-  }, [renderList]);
-
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
   const handleCopy = () => {
-    copyText(msg.text || '')
+    /* 复制全文:正文段(含 --- 分隔);旧消息回退 msg.text */
+    copyText(segmentsToFullText(segs) || msg.text || '')
       .then(() => {
         setCopied(true);
         window.setTimeout(() => setCopied(false), 1500);
@@ -883,48 +723,74 @@ const MessageItem = memo(function MessageItem({
             </>
           ) : (
             <>
-              {msg.think ? <Thinking text={msg.think} streaming={!!msg.streaming && !msg.thinkDone} /> : null}
-              {toolsCollapsed && toolBarSteps.length > 0 && (
+              {/* 折叠入口:工具调用已全部结束且正文已越过最后一个工具,正文流中不再内联工具条 */}
+              {toolsCollapsed && toolBarSegs.length > 0 && (
                 <button
                   className="tool-collapsed-bar"
                   onClick={(e) => {
                     e.stopPropagation();
                     /* 打开详情弹窗并定位到第一个工具 */
-                    setToolFocusId(toolBarSteps[0].id);
+                    setToolFocusId(toolBarSegs[0].id);
                     setToolOpen(true);
                   }}
-                  title={`${toolBarSteps.length} 次工具调用,点击查看详情`}
+                  title={`${toolBarSegs.length} 次工具调用,点击查看详情`}
                 >
-                  ⚙ 工具调用 x{toolBarSteps.length}
+                  ⚙ 工具调用 x{toolBarSegs.length}
                 </button>
               )}
-              {renderList.map((it, i) =>
-                it.kind === 'block' ? (
-                  <BlockView
-                    key={i}
-                    block={it.block}
-                    pk={`m${i}`}
-                    streaming={!!msg.streaming}
-                    cursorAtEnd={!!msg.streaming && (msg.text?.length ?? 0) > 0 && i === lastBlockIndex}
-                    stepById={stepById}
-                    onToolClick={handleToolClick}
-                    onOpenPath={onOpenPath}
-                    toolsCollapsed={toolsCollapsed}
-                  />
-                ) : (
-                  /* 展示附件:插在工具调用处的正文流中(show_files 调用本身不显示工具条) */
-                  <Attachments
-                    key={it.key}
-                    batches={[it.batch]}
-                    onSave={onSaveAttachment}
-                    onRead={onReadAttachment}
-                    onReadInlineHtml={onReadInlineHtml}
-                    onSaveFolder={onSaveFolder}
-                  />
-                )
-              )}
-              {toolOpen && msg.steps && msg.steps.length > 0 && (
-                <ToolStepsDialog steps={msg.steps} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
+              {/* 段序列渲染:思考段 → 思考块;正文段 → markdown;工具段 → 内联工具条/附件。
+               * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。 */}
+              {segs.map((seg, i) => {
+                if (seg.type === 'think') {
+                  return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
+                }
+                if (seg.type === 'text') {
+                  /* 工具调用后的新一轮正文:段前加分隔线(替代 Go 端注入 --- 的做法) */
+                  const sep = i > 0 && segs[i - 1].type === 'tool' ? '\n\n---\n\n' : '';
+                  const text = sep + seg.text;
+                  const blocks = text ? markdownToBlocks(text) : [];
+                  return (
+                    <div key={seg.id}>
+                      {blocks.map((b, bi) => (
+                        <BlockView
+                          key={bi}
+                          block={b}
+                          pk={`m${i}-${bi}`}
+                          streaming={seg.open}
+                          cursorAtEnd={seg.open && bi === blocks.length - 1}
+                          onOpenPath={onOpenPath}
+                        />
+                      ))}
+                      {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
+                    </div>
+                  );
+                }
+                /* tool 段 */
+                if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
+                  /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
+                  return (
+                    <Attachments
+                      key={seg.id}
+                      batches={[
+                        {
+                          group: seg.attachments[0].group || '',
+                          intro: seg.attachments[0].intro || '',
+                          files: seg.attachments,
+                        },
+                      ]}
+                      onSave={onSaveAttachment}
+                      onRead={onReadAttachment}
+                      onReadInlineHtml={onReadInlineHtml}
+                      onSaveFolder={onSaveFolder}
+                    />
+                  );
+                }
+                if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
+                if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
+                return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
+              })}
+              {toolOpen && toolSegs.length > 0 && (
+                <ToolStepsDialog steps={toolSegs} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
               )}
             </>
           )}
@@ -950,7 +816,10 @@ const MessageItem = memo(function MessageItem({
           </div>
           <span className="msg-meta-spacer"></span>
           {!msg.streaming && msg.stats && (
-            <StatsLine stats={msg.stats} totalChars={(msg.text?.length || 0) + (msg.think?.length || 0)} />
+            <StatsLine
+              stats={msg.stats}
+              totalChars={segmentsToFullText(segs).length + segmentsToThink(segs).length}
+            />
           )}
         </div>
       </div>

@@ -6,6 +6,16 @@ import { useChatStore } from './hooks/useChatStore';
 import { blocksToText } from './utils/markdown';
 import { fontCss } from './utils/fonts';
 import { contextLimitFor } from './utils/context';
+import {
+  applyStreamEvent,
+  closeStreamModel,
+  emptyStreamModel,
+  replayEvents,
+  segmentsToFullText,
+  segmentsToText,
+  segmentsToThink,
+} from './streamModel';
+import type { ReplyStreamModel } from './streamModel';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
@@ -463,40 +473,6 @@ export default function App() {
     }));
   };
 
-  /** 工具错误兜底:流结束时把仍在 running 的步骤标记为中断。
-   * 触发场景:用户停止 / 模型调用失败(error)/ 事件丢失 —— 这些路径 Go 端不会
-   * (或来不及)补发 tool_result,若不做兜底,步骤会永远停留在"转圈"状态。 */
-  const finalizeRunningSteps = (convId: string, msgId: string, reason: string) => {
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: c.messages.map((m) => {
-                if (m.id !== msgId) return m;
-                const steps = m.steps || [];
-                if (!steps.some((st) => st.status === 'running')) return m;
-                return {
-                  ...m,
-                  steps: steps.map((st) =>
-                    st.status === 'running'
-                      ? {
-                          ...st,
-                          status: 'error',
-                          error: reason,
-                          durMs: typeof st.ts === 'number' ? Math.max(0, Date.now() - st.ts) : st.durMs,
-                        }
-                      : st
-                  ),
-                };
-              }),
-            }
-          : c
-      ),
-    }));
-  };
-
   const removeMsg = (convId: string, msgId: string) => {
     setChat((s) => ({
       ...s,
@@ -532,77 +508,6 @@ export default function App() {
                 thinkingTokens: (c.usage?.thinkingTokens || 0) + (u.reasoningTokens || 0),
               },
             }
-      ),
-    }));
-  };
-
-  /* agent 工具步骤辅助 */
-  const addStep = (convId: string, msgId: string, step: AgentStep) => {
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: c.messages.map((m) => {
-                if (m.id !== msgId) return m;
-                // 同 callId 已存在:合并更新(流中先上报工具名,流结束后补全参数);
-                // 保留原状态与时间,避免 running 被覆盖
-                if ((m.steps || []).some((st) => st.id === step.id)) {
-                  return {
-                    ...m,
-                    steps: (m.steps || []).map((st) =>
-                      st.id === step.id
-                        ? {
-                            ...st,
-                            ...step,
-                            status: st.status,
-                            time: st.time,
-                            ts: st.ts ?? step.ts, // 保留首次起始时间戳,避免被后续事件刷新
-                            offset: st.offset ?? step.offset,
-                          }
-                        : st
-                    ),
-                  };
-                }
-                return { ...m, steps: [...(m.steps || []), step] };
-              }),
-            }
-          : c
-      ),
-    }));
-  };
-
-  const updateStep = (convId: string, msgId: string, callId: string, patch: Partial<AgentStep>) => {
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: c.messages.map((m) =>
-                m.id === msgId
-                  ? {
-                      ...m,
-                      steps: (m.steps || []).map((st) => {
-                        if (st.id !== callId) return st;
-                        const merged = { ...st, ...patch };
-                        /* 终态时以首次起始时间戳补算调用用时 */
-                        if (
-                          merged.durMs === undefined &&
-                          typeof st.ts === 'number' &&
-                          patch.status &&
-                          patch.status !== 'running'
-                        ) {
-                          merged.durMs = Math.max(0, Date.now() - st.ts);
-                        }
-                        return merged;
-                      }),
-                    }
-                  : m
-              ),
-            }
-          : c
       ),
     }));
   };
@@ -666,118 +571,29 @@ export default function App() {
     }));
 
     const requestId = uid();
-    let acc = ''; // 正文缓冲(收到的全部)
-    let thinkAcc = ''; // 思考内容缓冲
-    let rendered = 0; // 已渲染的正文长度
-    let thinkRendered = 0; // 已渲染的思考长度
-    let finished = false; // 已结束(不再接收新 chunk)
-    let ending = false; // done 已到、剩余内容追平中(收尾渲染)
-    let finishDone = false; // 收尾回调已执行(防重入)
-    let finishData: { text: string; think: string; stats?: ReplyStats } | null = null; // done 收尾数据
-    let loopTimer: number | null = null;
-    let thinkStart = 0; // 思考开始渲染时刻(performance.now)
-    let textStart = 0; // 正文开始渲染时刻(思考渲染完成后才计时)
-    let rateEvents: { t: number; chars: number }[] = []; // 速率统计窗口
-    let smoothedRate = STREAM_RATE_FALLBACK; // 指数平滑后的渲染速率
+    /* 数据层:段模型由事件驱动累积(append-only,多块收多快,不阻塞界面);
+     * eventLog 保留全部事件,乱序到达(seq 倒退)时按 seq 排序全量重放,自愈重建。 */
+    let smodel: ReplyStreamModel = emptyStreamModel();
+    let eventLog: WailsStreamEvent[] = [];
+    let lastSeq = 0; // 已处理的最大事件序号
+    let finished = false; // 已结束(不再接收新事件)
 
-    /* 动态速率:取最近 5 秒接口实际返回的字符数 / 窗口时长,让动画跟上真实输出;
-     * 数据不足时回退兜底速率。
-     * 对瞬时速率做指数平滑(α=0.12):接口大块到达时速率只会缓慢爬升,
-     * 避免"刚才慢慢打字、突然加速补一大块";收尾期不再平滑(速率已固定为追平值)。 */
-    const currentRate = () => {
-      const now = performance.now();
-      rateEvents = rateEvents.filter((e) => now - e.t <= RATE_WINDOW_MS);
-      let total = 0;
-      for (const e of rateEvents) total += e.chars;
-      const instant = total / (RATE_WINDOW_MS / 1000);
-      const target = instant >= 10 ? instant : STREAM_RATE_FALLBACK;
-      if (!ending) smoothedRate = smoothedRate + (target - smoothedRate) * 0.12;
-      return Math.min(smoothedRate, MAX_STREAM_RATE);
+    /* 应用一个段事件到模型并同步界面(数据到多少,界面显示多少,无限速打字机) */
+    const applyEvent = (ev: WailsStreamEvent) => {
+      const seq = ev.seq ?? 0;
+      eventLog.push(ev);
+      if (seq > 0 && seq < lastSeq) {
+        // 乱序到达:按 seq 排序全量重放,保证段序列正确
+        smodel = replayEvents(eventLog);
+      } else {
+        lastSeq = seq;
+        smodel = applyStreamEvent(smodel, ev);
+      }
+      patchMsg(convId, aiMsgId, { segments: smodel.segments, streaming: !smodel.done });
     };
 
-    /* 时间驱动渲染循环:
-     * 1) 思考与正文串行——思考未渲染完之前,正文排队等待,避免"思考没输出完正文就抢跑";
-     * 2) 各自独立计时,按动态速率逐帧消费,单帧有上限(防掉帧);
-     * 3) 行优先:预算内补完最后一行。 */
-    const renderLoop = () => {
-      loopTimer = null;
-      if (finished && !ending) return;
-      const now = performance.now();
-      const rate = currentRate();
-
-      /* 思考:独立计时,从首个思考 chunk 开始 */
-      let thinkPos = thinkRendered;
-      if (thinkAcc.length > 0) {
-        if (thinkStart === 0) thinkStart = now;
-        const kBudget = Math.floor(((now - thinkStart) / 1000) * rate);
-        const kCap = Math.min(thinkAcc.length, kBudget, thinkRendered + MAX_PER_FRAME);
-        const kl = thinkAcc.lastIndexOf('\n', kCap);
-        if (kl > thinkRendered) thinkPos = kl;
-        else if (kCap > thinkRendered) thinkPos = kCap;
-      }
-
-      /* 正文:思考渲染完成后才开始,独立计时 */
-      let textPos = rendered;
-      if (thinkPos >= thinkAcc.length && acc.length > 0) {
-        if (textStart === 0) {
-          textStart = now;
-          /* 思考已全部渲染完:通知思考块提前折叠,无需等正文输出完 */
-          patchMsg(convId, aiMsgId, { thinkDone: true });
-        }
-        const tBudget = Math.floor(((now - textStart) / 1000) * rate);
-        const tCap = Math.min(acc.length, tBudget, rendered + MAX_PER_FRAME);
-        const nl = acc.lastIndexOf('\n', tCap);
-        if (nl > rendered) textPos = nl;
-        else if (tCap > rendered) textPos = tCap;
-      }
-
-      if (textPos > rendered || thinkPos > thinkRendered) {
-        rendered = textPos;
-        thinkRendered = thinkPos;
-        patchMsg(convId, aiMsgId, { text: acc.slice(0, rendered), think: thinkAcc.slice(0, thinkRendered) });
-      }
-      if (rendered < acc.length || thinkRendered < thinkAcc.length) {
-        loopTimer = window.setTimeout(renderLoop, STREAM_FRAME_MS);
-      } else if (ending && finishData) {
-        /* 收尾:剩余内容已追平,结束流式态(不再瞬间补全剩余文本) */
-        finishWith(finishData.text, finishData.think, finishData.stats);
-      }
-    };
-    const ensureLoop = () => {
-      if (loopTimer === null && (!finished || ending)) {
-        loopTimer = window.setTimeout(renderLoop, STREAM_FRAME_MS);
-      }
-    };
-    const stopLoop = () => {
-      if (loopTimer !== null) {
-        window.clearTimeout(loopTimer);
-        loopTimer = null;
-      }
-    };
-    const flushNow = () => {
-      stopLoop();
-      rendered = acc.length;
-      thinkRendered = thinkAcc.length;
-      patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc });
-    };
-
-    /* 流式结束收尾:回填最终文本、结束流式态,并触发标题生成与 git 提交。
-     * done 时剩余内容可能尚未渲染完,由渲染循环逐帧追平后再调用,
-     * 避免"打字机还在慢慢输出,突然补出一大块"。 */
-    const finishWith = (finalText: string, finalThink: string, stats?: ReplyStats) => {
-      if (finishDone) return;
-      finishDone = true;
-      ending = false;
-      finishData = null;
-      stopLoop();
-      patchMsg(convId, aiMsgId, {
-        text: finalText,
-        think: finalThink,
-        streaming: false,
-        ...(stats ? { stats } : {}),
-      });
-      /* 兜底:正常结束不应有 running 步骤,但防御事件丢失导致转圈残留 */
-      finalizeRunningSteps(convId, aiMsgId, '已中断');
+    /* 流式结束收尾:标题生成(首条消息)与自动 git 提交(对话快照 + 工作区改动) */
+    const finishDone = () => {
       /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
        * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
 
@@ -814,123 +630,104 @@ export default function App() {
 
     const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
       if (finished || ev.requestId !== requestId) return;
-      if (ev.kind === 'chunk') {
-        if (ev.thinkDelta) {
-          thinkAcc += ev.thinkDelta;
-          rateEvents.push({ t: performance.now(), chars: ev.thinkDelta.length });
-          ensureLoop();
-        }
-        if (ev.delta) {
-          acc += ev.delta;
-          rateEvents.push({ t: performance.now(), chars: ev.delta.length });
-          ensureLoop();
-        }
-      } else if (ev.kind === 'usage') {
-        /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
-         * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
-         * 不必等整个 agent 循环结束。 */
-        if (ev.usage) accumulateUsage(convId, ev.usage);
-      } else if (ev.kind === 'done') {
-        finished = true; // 停止接收新 chunk
-        unsub?.();
-        stopRef.current = null;
-        setStreamingActive(false);
-        const stats: ReplyStats | undefined = ev.usage
-          ? {
-              promptTokens: ev.usage.promptTokens,
-              completionTokens: ev.usage.completionTokens,
-              cacheHitTokens: ev.usage.cacheHitTokens,
-              cacheMissTokens: ev.usage.cacheMissTokens,
-              thinkingTokens: ev.usage.reasoningTokens || 0,
-              firstMs: ev.firstMs ?? 0,
-              totalMs: ev.totalMs ?? 0,
-            }
-          : undefined;
-        const finalText = ev.content || acc;
-        const finalThink = ev.thinkContent ?? thinkAcc;
-        if (rendered >= acc.length && thinkRendered >= thinkAcc.length) {
-          /* 剩余内容已全部渲染完,直接收尾 */
-          finishWith(finalText, finalThink, stats);
-        } else {
-          /* 剩余内容还没打完:提速追平(仍逐帧连续输出,不瞬间补全),
-           * 渲染循环追平后自动调用 finishWith */
-          ending = true;
-          finishData = { text: finalText, think: finalThink, stats };
-          smoothedRate = Math.max(smoothedRate * 2, STREAM_END_RATE);
-          ensureLoop();
-        }
-      } else if (ev.kind === 'error') {
-        finished = true;
-        unsub?.();
-        stopLoop();
-        stopRef.current = null;
-        setStreamingActive(false);
-        setToolAsk(null);
-        /* 不删除消息:保留已输出的内容(避免"消息被吞"),标记结束并提示错误 */
-        patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
-        /* 工具错误兜底:模型调用失败结束流时,把该轮已上报但未收到结果的工具标记为中断 */
-        finalizeRunningSteps(convId, aiMsgId, '已中断: ' + (ev.error || '模型调用失败'));
-        toastMsg(ev.error || '模型调用失败');
-      } else if (ev.kind === 'tool_call') {
-        /* agent:模型请求调用工具。
-         * 先追平已接收正文:工具调用发生前的文字立即全部渲染出来,再显示工具条,
-         * 否则打字机还在慢慢输出前半段文字时工具条就被迫贴在其后,看起来像
-         * "工具调用被前方文字推着走"。flush 后渲染进度与锚点(acc.length)一致,
-         * 工具条落在调用时刻的正确位置;后续正文增量由渲染循环照常续打。 */
-        flushNow();
-        const step: AgentStep = {
-          id: ev.callId || uid(),
-          tool: ev.tool || '',
-          ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
-          args: ev.args,
-          status: 'running',
-          time: nowTime(),
-          ts: Date.now(), /* 起始时间戳:终态时据此计算调用用时 */
-          /* 内联锚点:当前已输出的正文字符数 = 工具调用发生处;
-           * 流中先上报工具名(此时正文可能只输出了一部分),执行阶段的重复
-           * tool_call 事件在 addStep 合并时保留首次记录的 offset。 */
-          offset: acc.length,
-        };
-        addStep(convId, aiMsgId, step);
-      } else if (ev.kind === 'tool_result') {
-        /* agent:工具执行结果(更新对应步骤;show_files 等携带附件) */
-        updateStep(convId, aiMsgId, ev.callId || '', {
-          status: ev.error ? (ev.error === '用户拒绝' ? 'denied' : 'error') : 'done',
-          result: ev.error ? ev.error : (ev.result || '').slice(0, 3000),
-          error: ev.error,
-          ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
-        });
-      } else if (ev.kind === 'tool_ask') {
-        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
-        setToolAsk({ callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' });
-      } else if (ev.kind === 'loop_detected') {
-        /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
-        const cont = window.confirm('检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话');
-        go.main.App.AnswerLoop(ev.requestId, cont);
-      } else if (ev.kind === 'context_compacted') {
-        /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
-         * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
-        toastMsg(ev.content || '上下文已自动压缩');
-        if (ev.summary && typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
-          compactedCount += ev.coveredCount;
-          patchConv(convId, {
-            compacted: { summary: ev.summary, count: compactedCount },
+      switch (ev.kind) {
+        case 'think_begin':
+        case 'think_delta':
+        case 'think_end':
+        case 'text_begin':
+        case 'text_delta':
+        case 'text_end':
+        case 'tool_begin':
+        case 'tool_result':
+          /* 段事件:更新段模型并同步界面(顺序由段序列保证,数据多快界面多快) */
+          applyEvent(ev);
+          break;
+        case 'usage':
+          /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
+           * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
+           * 不必等整个 agent 循环结束。 */
+          if (ev.usage) accumulateUsage(convId, ev.usage);
+          break;
+        case 'done': {
+          finished = true; // 停止接收新事件
+          unsub?.();
+          stopRef.current = null;
+          setStreamingActive(false);
+          /* done 事件闭合所有打开的段;界面即最终段序列。
+           * closeStreamModel 兜底:防御事件丢失导致 running 工具段残留转圈 */
+          applyEvent(ev);
+          const closed = closeStreamModel(smodel);
+          const stats: ReplyStats | undefined = ev.usage
+            ? {
+                promptTokens: ev.usage.promptTokens,
+                completionTokens: ev.usage.completionTokens,
+                cacheHitTokens: ev.usage.cacheHitTokens,
+                cacheMissTokens: ev.usage.cacheMissTokens,
+                thinkingTokens: ev.usage.reasoningTokens || 0,
+                firstMs: ev.firstMs ?? 0,
+                totalMs: ev.totalMs ?? 0,
+              }
+            : undefined;
+          patchMsg(convId, aiMsgId, {
+            segments: closed.segments,
+            /* 冗余落 text/think:复制按钮与旧数据/持久化兼容 */
+            text: segmentsToFullText(closed.segments),
+            think: segmentsToThink(closed.segments),
+            streaming: false,
+            ...(stats ? { stats } : {}),
           });
+          finishDone(); /* 标题生成 + git 提交 */
+          break;
         }
+        case 'error': {
+          finished = true;
+          unsub?.();
+          stopRef.current = null;
+          setStreamingActive(false);
+          setToolAsk(null);
+          /* error 事件入模型(done:true),再把 running 工具段标记为中断 */
+          applyEvent(ev);
+          const closed = closeStreamModel(smodel);
+          patchMsg(convId, aiMsgId, { segments: closed.segments, streaming: false });
+          toastMsg(ev.error || '模型调用失败');
+          break;
+        }
+        case 'tool_ask':
+          /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
+          setToolAsk({ callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' });
+          break;
+        case 'loop_detected':
+          /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
+          {
+            const cont = window.confirm('检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话');
+            go.main.App.AnswerLoop(ev.requestId, cont);
+          }
+          break;
+        case 'context_compacted':
+          /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
+           * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
+          toastMsg(ev.content || '上下文已自动压缩');
+          if (ev.summary && typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
+            compactedCount += ev.coveredCount;
+            patchConv(convId, {
+              compacted: { summary: ev.summary, count: compactedCount },
+            });
+          }
+          break;
+        default:
+          break;
       }
     });
 
-    /* 停止生成:取消 Go 请求,保留已输出的内容(全文,不截断到渲染进度) */
+    /* 停止生成:取消 Go 请求,保留已输出的内容(段模型即时闭合,不截断) */
     const doStop = () => {
       if (finished) return;
       finished = true;
       unsub?.();
-      stopLoop();
       setToolAsk(null);
       go.main.App.StopStream(requestId);
-      patchMsg(convId, aiMsgId, { text: acc, think: thinkAcc, streaming: false });
-      /* 工具错误兜底:停止生成后 Go 端不再补发 tool_result,把正在执行的工具标记为已停止 */
-      finalizeRunningSteps(convId, aiMsgId, '已停止');
+      const closed = closeStreamModel(smodel);
+      patchMsg(convId, aiMsgId, { segments: closed.segments, streaming: false });
       stopRef.current = null;
       setStreamingActive(false);
     };
@@ -953,10 +750,13 @@ export default function App() {
     });
   };
 
-  /** 消息转模型对话记录 */
+  /** 消息转模型对话记录(段模型优先:只取正文 text 段,思考/工具不发给模型) */
   const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
     role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-    content: m.role === 'user' ? m.text || '' : blocksToText(m.blocks || []) || m.text || '',
+    content:
+      m.role === 'user'
+        ? m.text || ''
+        : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
   });
 
   /** 构建发送给模型的上下文:只包含被勾选携带(inContext !== false)且非空的消息。
@@ -964,7 +764,11 @@ export default function App() {
    *  否则 compacted.count 的「过滤后条数」口径会错位。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
     msgs
-      .filter((m) => m.inContext !== false && Boolean(m.text || (m.blocks && m.blocks.length)))
+      .filter(
+        (m) =>
+          m.inContext !== false &&
+          Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
+      )
       .map(toWailsMsg);
 
   /* ---------- 发送消息:确定目标会话后走 sendPrompt ---------- */
@@ -1087,9 +891,13 @@ export default function App() {
     toastMsg('已回退工作区与对话到该版本');
   };
 
-  /** 编辑消息文本 */
+  /** 编辑消息文本(段模型:重建为单一正文段,保留其他字段) */
   const editMsgText = (convId: string, msgId: string, text: string) => {
-    patchMsg(convId, msgId, { text, blocks: undefined });
+    patchMsg(convId, msgId, {
+      text,
+      blocks: undefined,
+      segments: [{ type: 'text', id: 'text-edited', text, open: false }],
+    });
   };
 
   /** 删除单条消息 */
