@@ -240,8 +240,8 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub"}`)); err == nil {
 		t.Fatal("读目录被接受")
 	}
-	// read 行号模式:输出带「行号: 内容」前缀(1-based),优先级高于 offset
-	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","offset":1,"line_from":1,"line_to":1}`))
+	// read 行号模式:输出带「行号: 内容」前缀(1-based)
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","start_line":1,"end_line":1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,15 +252,15 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "multi.txt"), []byte("L1\r\n\r\nL3\nL4"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":1,"line_to":4}`))
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","start_line":1,"end_line":4}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "(行号区间 1-4,共 4 行;文件总行数 4)\n1: L1\n2: \n3: L3\n4: L4"; !strings.Contains(res, want) {
 		t.Fatalf("read multi lines = %q", res)
 	}
-	// 只传 line_from:读到末尾
-	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":3}`))
+	// 只传 start_line:读到末尾
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","start_line":3}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,16 +268,16 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 		t.Fatalf("read from 3 = %q", res)
 	}
 	// 起始行号超出文件范围:返回提示而非报错
-	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":99}`))
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","start_line":99}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res, "超出范围") {
 		t.Fatalf("read over range = %q", res)
 	}
-	// line_from > line_to:参数错误
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","line_from":2,"line_to":1}`)); err == nil {
-		t.Fatal("line_from > line_to 被接受")
+	// start_line > end_line:参数错误
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"multi.txt","start_line":2,"end_line":1}`)); err == nil {
+		t.Fatal("start_line > end_line 被接受")
 	}
 	// grep:递归匹配 + 行号
 	tool = findBuiltinTool("grep")
