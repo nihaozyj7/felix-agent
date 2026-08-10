@@ -5,8 +5,7 @@ const TOOL_LABELS: Record<string, string> = {
   read: '读取文件',
   edit: '写入文件',  replace: '替换内容',
   multi_edit: '批量编辑',
-  glob: '搜索文件',
-  grep: '搜索文本',
+  glob: '搜索文件',  grep: '搜索文本',
   remember: '记住',
   forget: '忘记',
   use_skill: '加载技能',
@@ -43,7 +42,6 @@ export function toolLabel(name: string): string {
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)', background: '后台启动' },
   replace: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
-  multi_edit: { path: '文件路径', edits: '编辑项列表' },
   glob: { pattern: '模式', dir: '目录' },
   read: { path: '文件路径', start_line: '起始行号', end_line: '结束行号' },
   ls: { path: '目录' },
