@@ -32,6 +32,9 @@ type App struct {
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
 	llmOnce   sync.Once
 	llmClient *http.Client
+	// 流事件全局序号(每个事件唯一递增,前端按序重建消息模型)
+	seqMu     sync.Mutex
+	streamSeq uint64
 	// 事件发射钩子(测试注入;为空走 Wails runtime)
 	emitHook func(StreamEvent)
 }
