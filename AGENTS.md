@@ -47,7 +47,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `openpath.go` — 气泡路径点击打开:InspectPath(目录/exe/文本/其他探测)、OpenExternal(默认程序打开)、ReadTextPreview(文本预览);前端按类型分流:目录→资源管理器、exe→二次确认、文本→自带预览层、其他→默认程序,URL 走 Wails BrowserOpenURL
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
-- `stream.go` — SSE 流式对话(`chat:stream` 事件,`StartStream`/`StopStream`/`GenerateMeta`;`thinkingParamFor` 按模型注入思考参数)
+- `stream.go` — SSE 流式对话(`chat:stream` 事件带全局 `seq`,段事件协议;`StartStream`/`StopStream`/`GenerateMeta`;`thinkingParamFor` 按模型注入思考参数)
 - `frontend/src/App.tsx` — 前端主状态;`components/` 各 UI 组件;`utils/markdown.ts` 轻量渲染;`wails.d.ts` 绑定类型
 
 ## Conventions
