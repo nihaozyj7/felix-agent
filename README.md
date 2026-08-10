@@ -21,8 +21,8 @@
 | 前端 | React 18 + TypeScript + Vite 5(仅 react/react-dom 两个运行时依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 17 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
-| 其他 | QuickJS 沙箱(quickjs-go)、Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
+| Agent | 工具调用循环 + 16 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
+| 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
 
@@ -39,7 +39,6 @@
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
-├── js_tool.go          # run_js 工具:QuickJS 沙箱执行 JS(无文件/网络,视为只读)
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
 ├── mcp.go              # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
@@ -153,7 +152,6 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `multi_edit` | 一次调用原子应用多处替换,任一失败整个文件不变 | tools_extra.go |
 | `delete_range` | 按起止行锚删除连续段落(锚需唯一;`inclusive` 控制是否保留锚行) | tools_extra.go |
 | `move_file` | 工作区内移动/重命名(源目标均限工作区,目标存在拒绝覆盖) | tools_extra.go |
-| `run_js` | QuickJS 沙箱执行 JS(无文件/网络,只读;64MB 内存,默认 2s 超时;`console.log` 收集) | js_tool.go |
 | `remember` / `forget` | 维护工作区 `MEMORY.md`(追加事实 / 按关键字删条目) | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |

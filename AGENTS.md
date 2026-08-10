@@ -39,7 +39,6 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `agent.go` — Agent 引擎:`runAgent` 工具循环(不设轮数上限,循环检测兜底)、权限判定(`permissionDecide`)、ask 确认流、`streamLLMWithTools`
 - `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具(ls/read/edit/grep/replace/glob/multi_edit/delete_range/move_file/show_files/run_command 等)与命令权限策略
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
-- `js_tool.go` — `run_js`:QuickJS 沙箱执行 JS(无文件/网络能力,视为只读)
 - `memory.go` — 工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护),作为 system prompt 稳定前缀注入
 - `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse,工具以 `mcp__<server>__<tool>` 暴露;后台自动心跳 + 断线重连(`startAutoReconnect`)
