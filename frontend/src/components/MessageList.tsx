@@ -740,55 +740,63 @@ const MessageItem = memo(function MessageItem({
               )}
               {/* 段序列渲染:思考段 → 思考块;正文段 → markdown;工具段 → 内联工具条/附件。
                * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。 */}
-              {segs.map((seg, i) => {
-                if (seg.type === 'think') {
-                  return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
-                }
-                if (seg.type === 'text') {
-                  /* 工具调用后的新一轮正文:段前加分隔线(替代 Go 端注入 --- 的做法) */
-                  const sep = i > 0 && segs[i - 1].type === 'tool' ? '\n\n---\n\n' : '';
-                  const text = sep + seg.text;
-                  const blocks = text ? markdownToBlocks(text) : [];
-                  return (
-                    <div key={seg.id}>
-                      {blocks.map((b, bi) => (
-                        <BlockView
-                          key={bi}
-                          block={b}
-                          pk={`m${i}-${bi}`}
-                          streaming={seg.open}
-                          cursorAtEnd={seg.open && bi === blocks.length - 1}
-                          onOpenPath={onOpenPath}
-                        />
-                      ))}
-                      {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
-                    </div>
-                  );
-                }
-                /* tool 段 */
-                if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
-                  /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
-                  return (
-                    <Attachments
-                      key={seg.id}
-                      batches={[
-                        {
-                          group: seg.attachments[0].group || '',
-                          intro: seg.attachments[0].intro || '',
-                          files: seg.attachments,
-                        },
-                      ]}
-                      onSave={onSaveAttachment}
-                      onRead={onReadAttachment}
-                      onReadInlineHtml={onReadInlineHtml}
-                      onSaveFolder={onSaveFolder}
-                    />
-                  );
-                }
-                if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-                if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
-                return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
-              })}
+              {(() => {
+                /* 正文段分隔线:与持久化 segmentsToFullText 规则一致——只有「前面已存在正文段
+                 * 且其间隔了工具段」的新一轮正文才加 ---(避免纯工具轮后孤立前导分隔线) */
+                let hasTextBefore = false; // 已出现过正文段
+                let toolBetween = false; // 自上一个正文段之后是否出现工具段
+                return segs.map((seg, i) => {
+                  if (seg.type === 'think') {
+                    return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
+                  }
+                  if (seg.type === 'text') {
+                    const sep = hasTextBefore && toolBetween ? '\n\n---\n\n' : '';
+                    const text = sep + seg.text;
+                    const blocks = text ? markdownToBlocks(text) : [];
+                    hasTextBefore = true;
+                    toolBetween = false;
+                    return (
+                      <div key={seg.id}>
+                        {blocks.map((b, bi) => (
+                          <BlockView
+                            key={bi}
+                            block={b}
+                            pk={`m${i}-${bi}`}
+                            streaming={seg.open}
+                            cursorAtEnd={seg.open && bi === blocks.length - 1}
+                            onOpenPath={onOpenPath}
+                          />
+                        ))}
+                        {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
+                      </div>
+                    );
+                  }
+                  /* tool 段:记录"自上一正文段后出现工具",正文段渲染时据此决定是否加分隔线 */
+                  toolBetween = true;
+                  if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
+                    /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
+                    return (
+                      <Attachments
+                        key={seg.id}
+                        batches={[
+                          {
+                            group: seg.attachments[0].group || '',
+                            intro: seg.attachments[0].intro || '',
+                            files: seg.attachments,
+                          },
+                        ]}
+                        onSave={onSaveAttachment}
+                        onRead={onReadAttachment}
+                        onReadInlineHtml={onReadInlineHtml}
+                        onSaveFolder={onSaveFolder}
+                      />
+                    );
+                  }
+                  if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
+                  if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
+                  return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
+                });
+              })()}
               {toolOpen && toolSegs.length > 0 && (
                 <ToolStepsDialog steps={toolSegs} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
               )}

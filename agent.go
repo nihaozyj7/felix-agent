@@ -104,7 +104,7 @@ func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName strin
 	}()
 	a.emitStream(StreamEvent{
 		Kind: "tool_ask", ConvId: ev.ConvId, RequestId: ev.RequestId,
-		CallId: ev.CallId, Tool: toolName, Args: args,
+		CallId: ev.CallId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: args,
 	})
 	select {
 	case allow := <-ch:
@@ -299,6 +299,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 
 	var totalUsage Usage
 	start := time.Now()
+	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
 
 	// 累积所有轮次的正文输出(每轮独立 text 段;最终 done 发送全文拼接,
 	// 段间用 --- 分割线分隔,便于持久化与历史兼容)
@@ -309,6 +310,12 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	hasOpenThink := false
 	lastTextSeg := ""
 	hasOpenText := false
+	// 记录首个响应时刻:首个正文/思考/工具增量(首字延迟 = firstMs)
+	markFirstResp := func() {
+		if firstResp.IsZero() {
+			firstResp = time.Now()
+		}
+	}
 
 	// 循环检测:记录每轮的"工具调用指纹"(工具名+参数摘要拼接),
 	// 相同指纹出现 loopRepeatTimes 次即视为疑似循环,弹窗让用户决定。
@@ -347,6 +354,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, round,
 			// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 			func(segId, delta string) {
+				markFirstResp()
 				if segId != lastThinkSeg {
 					a.emitStream(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 					lastThinkSeg = segId
@@ -363,6 +371,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			},
 			// 正文段:段 id 变化即新段(text_begin + 首个增量)
 			func(segId, delta string) {
+				markFirstResp()
 				if segId != lastTextSeg {
 					a.emitStream(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 					lastTextSeg = segId
@@ -372,6 +381,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			},
 			// 工具名在流中一出现即显示到工具条(转圈表示执行中)
 			func(index int, name string) {
+				markFirstResp()
 				a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: mcpToolLabel(name), Round: round})
 			},
@@ -418,9 +428,14 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 					Result:      fmt.Sprintf("已修改 %d 个文件:%s", len(atts), strings.Join(attsNames(atts), "、")),
 					Attachments: atts})
 			}
+			firstMs := int64(0)
+			if !firstResp.IsZero() {
+				firstMs = firstResp.Sub(start).Milliseconds()
+			}
 			a.emitStream(StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
 				Content: content, ThinkContent: strings.Join(thinkParts, ""), Usage: &totalUsage,
+				FirstMs: firstMs,
 				TotalMs: time.Since(start).Milliseconds(),
 			})
 			return
@@ -647,9 +662,9 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 
 // streamLLMWithTools 流式调用(stream:true),通过回调实时推送思考/正文段增量,
 // 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments)。
-// 段语义:思考段与正文段严格有序(思考必在正文前,正文开始后到达的思考增量
-// 视为异常交错直接丢弃,保证界面按"思考 → 正文"顺序重建);段 id 由本函数
-// 生成(think-<round>-<n> / text-<round>),回调首个增量即代表段创建。
+// 段语义:思考段与正文段顺序忠实反映到达顺序——正常模型先出思考后出正文;
+// 若正文开始后又收到思考增量(异常交错),保留内容并新建思考段追加,不丢数据;
+// 段 id 由本函数生成(think-<round>-<n> / text-<round>),回调首个增量即代表段创建。
 // 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
 // 流结束后返回完整 content、reasoning、tool_calls 与 usage。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
