@@ -107,7 +107,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 输入区 | 模型下拉、字数+预计 token、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
 | 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.tsx` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
-**消息流渲染**(`MessageList.tsx`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。即时渲染(数据到多少界面显示多少),无限速打字机。
+**消息流渲染**(`MessageList.tsx`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**打字机播放**:数据到多少收多少(不阻塞),气泡按「该模型最近 3 条回复的平均输出速度」逐字播放,严格段序(思考播完才闭合、再播下一段,短思考不被瞬间闭合吞掉);done 后剩余内容继续播完,停止/异常立即全显。
 
 **消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.tsx` 中实现。
 
@@ -186,7 +186,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 对话特性
 
-- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 段事件逐块推送(思考段/正文段每轮独立);前端按段序即时渲染(数据到多少显示多少),实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格** / 分割线,代码块默认折叠 5 行、可全屏查看;
+- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 段事件逐块推送(思考段/正文段每轮独立);前端数据到多少收多少,气泡按「该模型最近 3 条回复平均输出速度」逐字播放(打字机节奏跟随真实输出,严格段序),实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格** / 分割线,代码块默认折叠 5 行、可全屏查看;
 - **思考过程**:可折叠思考块,流式中展开、完成后自动折叠;思考开关按模型自动映射参数(deepseek/qwen/kimi/glm 系与 o1–gpt-5 系各有对应字段,见 stream.go `thinkingParamRules`;纯推理模型如 reasoner 不注入);
 - **用量指标**:每条回复气泡下方显示 `↑输入token · ↓输出token · 缓存命中% · 速度 t/s`(速度 = 输出字符 ÷ 总时长),思考 token 单独计入;
 - **自动标题/摘要**:配置标题模型后,首条消息发出即异步生成会话标题与摘要(`GenerateMeta`);
