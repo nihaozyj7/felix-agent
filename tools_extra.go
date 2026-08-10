@@ -23,7 +23,7 @@ import (
  */
 
 // applyReplace 在 content 上应用一次精确文本替换,返回替换后的内容与替换次数。
-// 供 replace_in_file 与 multi_edit 共用:
+// 供 replace 与 multi_edit 共用:
 //   - old 为空报错;
 //   - 未找到报错(提示确认原文精确匹配);
 //   - 多处匹配且未指定 replaceAll 报错(提示传 true 或提供更长 old 唯一定位)。
@@ -170,7 +170,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "multi_edit",
-		Description: "对同一文件在一次调用内原子应用多处文本替换(按序执行,全部成功才写盘;任一失败则整个文件保持不变)。每处替换的 old 必须精确匹配原文;一处 old 出现多次时需传 replace_all:true 否则报错;new 留空表示删除该片段。适合一次改多处,省去多次 replace_in_file 往返。仅限工作区内文件。",
+		Description: "对同一文件在一次调用内原子应用多处文本替换(按序执行,全部成功才写盘;任一失败则整个文件保持不变)。每处替换的 old 必须精确匹配原文;一处 old 出现多次时需传 replace_all:true 否则报错;new 留空表示删除该片段。适合一次改多处,省去多次 replace 往返。仅限工作区内文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",

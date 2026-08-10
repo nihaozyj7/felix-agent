@@ -368,7 +368,7 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "replace_in_file",
+		Name:        "replace",
 		Description: "在文件中做精确文本替换(读取 → 替换指定片段 → 写回)。old 必须精确匹配文件中的原文;若 old 出现多次且未指定 replace_all 会报错提示;new 为空表示删除该片段。仅限当前对话工作区内的文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
@@ -403,7 +403,7 @@ func init() {
 				return "", fmt.Errorf("无法访问 %s: %v", p.Path, err)
 			}
 			if info.IsDir() {
-				return "", fmt.Errorf("%s 是目录,replace_in_file 只支持文件", p.Path)
+				return "", fmt.Errorf("%s 是目录,replace 只支持文件", p.Path)
 			}
 			if info.Size() > 2<<20 {
 				return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")

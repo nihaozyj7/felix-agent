@@ -341,7 +341,7 @@ func TestDecodeOutput(t *testing.T) {
 	}
 }
 
-// 验证 replace_in_file:精确替换、多处匹配需 replace_all、工作区外拒绝
+// 验证 replace:精确替换、多处匹配需 replace_all、工作区外拒绝
 func TestReplaceInFile(t *testing.T) {
 	ws := t.TempDir()
 	target := filepath.Join(ws, "a.txt")
@@ -349,9 +349,9 @@ func TestReplaceInFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
-	tool := findBuiltinTool("replace_in_file")
+	tool := findBuiltinTool("replace")
 	if tool == nil {
-		t.Fatal("replace_in_file tool missing")
+		t.Fatal("replace tool missing")
 	}
 
 	// 多处匹配且未传 replace_all → 拒绝

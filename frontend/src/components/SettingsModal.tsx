@@ -71,7 +71,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'ls', desc: '列出目录内容', readOnly: true },
   { name: 'read', desc: '读取文件内容(offset/limit 翻页,line_from/line_to 按行读取)', readOnly: true },
   { name: 'write_file', desc: '写入文件(整文件覆盖,限工作区内)' },
-  { name: 'replace_in_file', desc: '文件中精确替换文本片段' },
+  { name: 'replace', desc: '文件中精确替换文本片段' },
   { name: 'multi_edit', desc: '一次调用原子应用多处文本替换' },
   { name: 'delete_range', desc: '按起止行锚删除文件中的连续段落' },
   { name: 'move_file', desc: '移动/重命名工作区内文件' },
