@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Settings, TextPreview } from './types';
+import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Seg, Settings, TextPreview } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useChatStore } from './hooks/useChatStore';
 import { blocksToText } from './utils/markdown';
@@ -8,6 +8,7 @@ import { fontCss } from './utils/fonts';
 import { contextLimitFor } from './utils/context';
 import {
   applyStreamEvent,
+  buildPlayView,
   closeStreamModel,
   emptyStreamModel,
   replayEvents,
@@ -571,7 +572,8 @@ export default function App() {
     const requestId = uid();
     /* 渲染播放速率:该模型最近 3 条回复的平均输出速度(字符/秒),作为本次
      * 气泡文字逐字播放的速度(打字机节奏跟随真实输出,而非固定限速) */
-    setStreamRate(avgSpeed(model));
+    const playRate = avgSpeed(model);
+    setStreamRate(playRate);
     /* 数据层:段模型由事件驱动累积(append-only,多块收多快,不阻塞界面);
      * eventLog 保留全部事件,乱序到达(seq 倒退)时按 seq 排序全量重放,自愈重建。 */
     let smodel: ReplyStreamModel = emptyStreamModel();
@@ -579,7 +581,125 @@ export default function App() {
     let lastSeq = 0; // 已处理的最大事件序号
     let finished = false; // 已结束(不再接收新事件)
 
-    /* 应用一个段事件到模型并同步界面(数据到多少,界面显示多少,无限速打字机) */
+    /* ---- 打字机播放(严格段序,速率驱动) ----
+     * 数据层(smodel.segments)保持纯净;播放进度是渲染层视图 view:按 playRate
+     * (字符/秒)逐字推进,思考段播完才闭合、再播下一段——短思考不会被"瞬间
+     * 闭合"吞掉(数据早于播放到达,但播放节奏保证思考内容全程可见)。 */
+    const playCursor = new Map<string, number>(); // segId -> 已播字符数
+    let playRaf = 0;
+    let playLastFrame = 0;
+    let playCompleted = false; // 播放已结束(收尾或打断)
+    /* done 事件的收尾数据(播放完/打断时统一使用) */
+    let lastUsage: WailsUsage | undefined;
+    let lastFirstMs = 0;
+    let lastTotalMs = 0;
+
+    /* 构建播放视图(纯函数,见 streamModel.buildPlayView):think/text 段截断到已播
+     * 字符(未轮到不显示),播放中段 open=true,播完闭合;工具段排队显示。 */
+    const buildPlayViewLocal = () => buildPlayView(smodel.segments, playCursor);
+    const hasPending = (): boolean =>
+      smodel.segments.some(
+        (s) => (s.type === 'think' || s.type === 'text') && (playCursor.get(s.id) ?? 0) < s.text.length
+      );
+
+    /* 播放完成(仅 done 后调用):最终收尾——全量闭合视图、落 text/think/stats、
+     * 记录速度样本、标题生成与 git 提交 */
+    const onPlayComplete = () => {
+      if (playCompleted || !finished) return;
+      playCompleted = true;
+      const closed = closeStreamModel(smodel);
+      const stats: ReplyStats | undefined = lastUsage
+        ? {
+            promptTokens: lastUsage.promptTokens,
+            completionTokens: lastUsage.completionTokens,
+            cacheHitTokens: lastUsage.cacheHitTokens,
+            cacheMissTokens: lastUsage.cacheMissTokens,
+            thinkingTokens: lastUsage.reasoningTokens || 0,
+            firstMs: lastFirstMs,
+            totalMs: lastTotalMs,
+          }
+        : undefined;
+      patchMsg(convId, aiMsgId, {
+        segments: closed.segments,
+        view: undefined,
+        /* 冗余落 text/think:复制按钮与旧数据/持久化兼容 */
+        text: segmentsToFullText(closed.segments),
+        think: segmentsToThink(closed.segments),
+        streaming: false,
+        ...(stats ? { stats } : {}),
+      });
+      /* 记录本次回复输出速度(字符/秒):供下一次该模型的气泡渲染播放速率 */
+      if (lastTotalMs > 0) {
+        recordSpeed(
+          model,
+          segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length,
+          lastTotalMs
+        );
+      }
+      finishDone(); /* 标题生成 + git 提交 */
+    };
+
+    /* 播放一帧:推进当前播放段字符数,同步播放视图 */
+    const playTick = (ts: number) => {
+      playRaf = 0;
+      if (!playLastFrame) playLastFrame = ts;
+      const dt = ts - playLastFrame;
+      playLastFrame = ts;
+      let pending: Seg | null = null;
+      for (const s of smodel.segments) {
+        if (s.type !== 'think' && s.type !== 'text') continue;
+        if ((playCursor.get(s.id) ?? 0) < s.text.length) {
+          pending = s;
+          break;
+        }
+      }
+      if (pending) {
+        const cur = playCursor.get(pending.id) ?? 0;
+        const next = Math.min(cur + (playRate * dt) / 1000, pending.text.length);
+        playCursor.set(pending.id, next);
+        patchMsg(convId, aiMsgId, { segments: smodel.segments, view: buildPlayViewLocal(), streaming: true });
+        if (hasPending()) {
+          playRaf = requestAnimationFrame(playTick);
+        } else {
+          onPlayComplete();
+        }
+      } else {
+        onPlayComplete();
+      }
+    };
+
+    /* 启动播放:有未播完段则开始逐字播放;否则(done 已到且内容已播完)直接收尾 */
+    const ensurePlay = () => {
+      if (playCompleted) return;
+      if (hasPending()) {
+        if (!playRaf) {
+          playLastFrame = 0;
+          playRaf = requestAnimationFrame(playTick);
+        }
+      } else if (finished) {
+        onPlayComplete();
+      }
+    };
+
+    /* 立即收尾(停止/异常):剩余内容瞬间全显,不再逐字播放。
+     * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
+    const fastFinish = () => {
+      playCompleted = true;
+      if (playRaf) {
+        cancelAnimationFrame(playRaf);
+        playRaf = 0;
+      }
+      const closed = closeStreamModel(smodel);
+      patchMsg(convId, aiMsgId, {
+        segments: closed.segments,
+        view: undefined,
+        text: segmentsToFullText(closed.segments),
+        think: segmentsToThink(closed.segments),
+        streaming: false,
+      });
+    };
+
+    /* 应用一个段事件到模型并同步界面(数据到多少收多少,不阻塞) */
     const applyEvent = (ev: WailsStreamEvent) => {
       const seq = ev.seq ?? 0;
       eventLog.push(ev);
@@ -590,7 +710,9 @@ export default function App() {
         lastSeq = seq;
         smodel = applyStreamEvent(smodel, ev);
       }
+      /* 渲染视图由播放器推进;这里只更新数据层并保证播放器在跑 */
       patchMsg(convId, aiMsgId, { segments: smodel.segments, streaming: !smodel.done });
+      ensurePlay();
     };
 
     /* 流式结束收尾:标题生成(首条消息)与自动 git 提交(对话快照 + 工作区改动) */
@@ -654,38 +776,16 @@ export default function App() {
           unsub?.();
           stopRef.current = null;
           setStreamingActive(false);
-          /* done 事件闭合所有打开的段;界面即最终段序列。
-           * closeStreamModel 兜底:防御事件丢失导致 running 工具段残留转圈 */
-          applyEvent(ev);
-          const closed = closeStreamModel(smodel);
-          const stats: ReplyStats | undefined = ev.usage
-            ? {
-                promptTokens: ev.usage.promptTokens,
-                completionTokens: ev.usage.completionTokens,
-                cacheHitTokens: ev.usage.cacheHitTokens,
-                cacheMissTokens: ev.usage.cacheMissTokens,
-                thinkingTokens: ev.usage.reasoningTokens || 0,
-                firstMs: ev.firstMs ?? 0,
-                totalMs: ev.totalMs ?? 0,
-              }
-            : undefined;
-          patchMsg(convId, aiMsgId, {
-            segments: closed.segments,
-            /* 冗余落 text/think:复制按钮与旧数据/持久化兼容 */
-            text: segmentsToFullText(closed.segments),
-            think: segmentsToThink(closed.segments),
-            streaming: false,
-            ...(stats ? { stats } : {}),
-          });
-          /* 记录本次回复输出速度(字符/秒):供下一次该模型的气泡渲染播放速率 */
-          if (ev.totalMs) {
-            recordSpeed(
-              model,
-              segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length,
-              ev.totalMs
-            );
-          }
-          finishDone(); /* 标题生成 + git 提交 */
+          /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器逐字播完
+           * (严格段序不跳过);播放完成回调 onPlayComplete 统一收尾。
+           * 注意:不能走 applyEvent(它会 patch streaming:false 造成一帧全显闪烁),
+           * 这里直接更新模型,streaming 由播放器保持 true 直到播完。 */
+          eventLog.push(ev);
+          smodel = applyStreamEvent(smodel, ev);
+          lastUsage = ev.usage;
+          lastFirstMs = ev.firstMs ?? 0;
+          lastTotalMs = ev.totalMs ?? 0;
+          ensurePlay();
           break;
         }
         case 'error': {
@@ -694,10 +794,12 @@ export default function App() {
           stopRef.current = null;
           setStreamingActive(false);
           setToolAsk(null);
-          /* error 事件入模型(done:true),再把 running 工具段标记为中断 */
-          applyEvent(ev);
-          const closed = closeStreamModel(smodel);
-          patchMsg(convId, aiMsgId, { segments: closed.segments, streaming: false });
+          /* error 事件入模型(done:true),再把 running 工具段标记为中断;
+           * 异常结束 → 已生成内容瞬间全显(fastFinish),不再逐字播放。
+           * 不走 applyEvent:避免 patch 与播放器竞争。 */
+          eventLog.push(ev);
+          smodel = applyStreamEvent(smodel, ev);
+          fastFinish();
           toastMsg(ev.error || '模型调用失败');
           break;
         }
@@ -735,8 +837,8 @@ export default function App() {
       unsub?.();
       setToolAsk(null);
       go.main.App.StopStream(requestId);
-      const closed = closeStreamModel(smodel);
-      patchMsg(convId, aiMsgId, { segments: closed.segments, streaming: false });
+      /* 用户主动停止 → 已生成内容瞬间全显,不再逐字播放 */
+      fastFinish();
       stopRef.current = null;
       setStreamingActive(false);
     };
