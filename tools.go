@@ -472,7 +472,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;timeout 超时秒数务必按命令耗时合理设置(不传默认仅 1.2 秒,会快速超时;编译/测试等长命令必须给足,上限 1800);属于危险操作,执行前需要用户确认。background=true 时后台启动:立即返回任务 id,进程与对话并行运行(适合启动游戏控制程序/服务器等长驻进程),后续用 read_background 读输出、kill_background 终止、wait_background 等待结束,后台任务不受 timeout 限制。执行结果只返回命令输出。",
+		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;timeout 超时秒数务必按命令耗时合理设置(不传默认 30 秒;编译/测试等长命令必须给足,上限 1800);属于危险操作,执行前需要用户确认。background=true 时后台启动:立即返回任务 id,进程与对话并行运行(适合启动游戏控制程序/服务器等长驻进程),后续用 read_background 读输出、kill_background 终止、wait_background 等待结束,后台任务不受 timeout 限制。执行结果只返回命令输出。",
 		ReadOnly:    false,
 		AlwaysAsk:   true,
 		Schema: json.RawMessage(`{
@@ -481,7 +481,7 @@ func init() {
 				"command": { "type": "string", "description": "要执行的完整命令,如 \"dir\" 或 \"go test ./...\"" },
 				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
 				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
-				"timeout": { "type": "number", "description": "必传:超时秒数。按命令耗时估计,如快速命令 5、编译 120、测试 300;不传默认 1.2 秒会超时;上限 1800;background=true 时忽略" },
+				"timeout": { "type": "number", "description": "可选:超时秒数。按命令耗时估计,如快速命令 5、编译 120、测试 300;不传默认 30 秒;上限 1800;background=true 时忽略" },
 				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id,不等待执行结束" }
 			},
 			"required": ["command", "purpose", "impact"]
