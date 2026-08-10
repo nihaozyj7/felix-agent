@@ -38,6 +38,7 @@ type Usage struct {
 
 type StreamEvent struct {
 	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "context_compacted" | "done" | "error"
+	Seq          uint64 `json:"seq"`  // 事件全局序号(emitStream 统一分配,单调递增)
 	ConvId       string `json:"convId"`
 	RequestId    string `json:"requestId"`
 	Model        string `json:"model"`
@@ -50,13 +51,13 @@ type StreamEvent struct {
 	FirstMs      int64  `json:"firstMs,omitempty"`
 	TotalMs      int64  `json:"totalMs,omitempty"`
 	/* ---- agent 工具调用事件字段 ---- */
-	CallId      string             `json:"callId,omitempty"`      // 工具调用 id
-	Tool        string             `json:"tool,omitempty"`        // 工具名
-	ToolLabel   string             `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
-	Args        string             `json:"args,omitempty"`        // 工具参数(JSON 字符串)
-	Result      string             `json:"result,omitempty"`      // 工具执行结果
-	Round       int                `json:"round,omitempty"` // 工具循环轮次
-	Attachments []Attachment       `json:"attachments,omitempty"` // 工具结果附件(如 show_files / 变更文件展示)
+	CallId      string       `json:"callId,omitempty"`      // 工具调用 id
+	Tool        string       `json:"tool,omitempty"`        // 工具名
+	ToolLabel   string       `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
+	Args        string       `json:"args,omitempty"`        // 工具参数(JSON 字符串)
+	Result      string       `json:"result,omitempty"`      // 工具执行结果
+	Round       int          `json:"round,omitempty"`       // 工具循环轮次
+	Attachments []Attachment `json:"attachments,omitempty"` // 工具结果附件(如 show_files / 变更文件展示)
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
@@ -65,6 +66,12 @@ type StreamEvent struct {
 const streamEventTopic = "chat:stream"
 
 func (a *App) emitStream(ev StreamEvent) {
+	// 统一分配全局序号:任何 emit(含测试 emitHook 路径)都保证单调递增,
+	// 前端据此对事件日志排序/重放,乱序到达也能重建正确顺序
+	a.seqMu.Lock()
+	a.streamSeq++
+	ev.Seq = a.streamSeq
+	a.seqMu.Unlock()
 	if a.emitHook != nil {
 		a.emitHook(ev)
 		return
