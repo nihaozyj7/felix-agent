@@ -83,10 +83,14 @@ export interface ChatMessage {
   blocks?: Block[];
   /** 消息段模型(数据驱动:AI 回复的有序段序列;取代 text/think/steps 三字段) */
   segments?: Seg[];
+  /** 播放视图(仅流式/播放期间存在):打字机截断后的段序列,渲染优先;数据仍存 segments */
+  view?: Seg[];
   /** 用户消息纯文本 / AI 流式累积全文(旧数据兼容) */
   text?: string;
   /** 正在流式回复中 */
   streaming?: boolean;
+  /** 播放立即完成(用户停止/异常结束):剩余内容瞬间全显,不再逐字播放 */
+  playFast?: boolean;
   /** 思考内容已全部渲染完成(正文开始播放时置位,用于思考块提前折叠) */
   thinkDone?: boolean;
   /** 是否作为上下文携带给模型(默认 true,上下文管理面板可勾选) */

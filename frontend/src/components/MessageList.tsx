@@ -612,10 +612,16 @@ const MessageItem = memo(function MessageItem({
   onReanswer,
   onOpenPath,
 }: MessageItemProps) {
-  /* 段模型:优先消息自身的 segments;旧数据(text/think/steps 三字段)渲染时转换 */
+  /* 渲染段序列:播放中(streaming)优先用 App 层生成的播放视图 msg.view(截断文本 +
+   * 段展开状态);否则用数据 segments(全量);旧数据(text/think/steps)渲染时转换 */
   const segs = useMemo<Seg[]>(
-    () => (msg.segments && msg.segments.length > 0 ? msg.segments : legacyToSegments(msg)),
-    [msg.segments, msg.text, msg.think, msg.steps]
+    () =>
+      msg.view && msg.streaming
+        ? msg.view
+        : msg.segments && msg.segments.length > 0
+        ? msg.segments
+        : legacyToSegments(msg),
+    [msg.view, msg.streaming, msg.segments, msg.text, msg.think, msg.steps]
   );
   /* 工具段(参与工具条/详情);show_files 展示类单独渲染附件卡片 */
   const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
@@ -742,7 +748,8 @@ const MessageItem = memo(function MessageItem({
                 </button>
               )}
               {/* 段序列渲染:思考段 → 思考块;正文段 → markdown;工具段 → 内联工具条/附件。
-               * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。 */}
+               * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
+               * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
               {(() => {
                 /* 正文段分隔线:与持久化 segmentsToFullText 规则一致——只有「前面已存在正文段
                  * 且其间隔了工具段」的新一轮正文才加 ---(避免纯工具轮后孤立前导分隔线) */
@@ -971,17 +978,23 @@ export function MessageList({
     }
   }, [convId, messages]);
 
-  /* 流式期间持续跟随:内容增长时跟着滚到底。
+  /* 是否仍有消息在流式接收或打字机播放(done 后剩余内容播放期间也跟随滚动) */
+  const anyLive = useMemo(
+    () => streaming || messages.some((m) => m.streaming),
+    [streaming, messages]
+  );
+
+  /* 流式/播放期间持续跟随:内容增长时跟着滚到底。
    * 用 useLayoutEffect(同步于 DOM 提交之后)避免 paint 后的一帧闪烁;
    * 仅流式接收期间生效(平时无新内容,不做跟随,节省性能)。 */
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !streaming) return;
+    if (!el || !anyLive) return;
     if (followRef.current) {
       el.scrollTop = el.scrollHeight;
       setAtBottom(true);
     }
-  }, [messages]);
+  }, [messages, anyLive]);
 
   /* 新用户消息 → 打开跟随并立即滚到底。
    * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
@@ -1026,7 +1039,7 @@ export function MessageList({
     const nearBottom = el.scrollHeight - st - el.clientHeight < 40;
     setAtBottom(nearBottom);
     /* 非流式期间不维护自动跟随(节省性能) */
-    if (!streaming) return;
+    if (!anyLive) return;
     const scrollH = el.scrollHeight;
     const contentChanged = Math.abs(scrollH - lastScrollHRef.current) > 2;
     lastScrollHRef.current = scrollH;

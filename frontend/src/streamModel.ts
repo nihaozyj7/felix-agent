@@ -49,6 +49,32 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
   return { ...model, segments: [...model.segments, seg] };
 }
 
+/* ---------- 打字机播放视图 ---------- */
+
+/**
+ * 从数据段序列构建打字机播放视图:think/text 段截断到已播字符数(chars=0 的段
+ * 未轮到,不显示),播放中段 open=true(展开/光标),播完段 open=false(闭合/折叠);
+ * 工具段等它前面所有 think/text 段播完才显示(排队,不抢跑)。
+ * 严格段序由「第一个未播完段」驱动,播放顺序与段序列一致。
+ */
+export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg[] {
+  const out: Seg[] = [];
+  let beforeDone = true; // 前面所有 think/text 段是否已播完
+  for (const s of segments) {
+    if (s.type === 'think' || s.type === 'text') {
+      const len = s.text.length;
+      const chars = Math.min(cursor.get(s.id) ?? 0, len);
+      if (chars < len) beforeDone = false; // 未播完(含未轮到):后面的工具段排队
+      if (chars === 0) continue; // 未轮到,不显示
+      const playing = chars < len;
+      out.push({ ...s, text: s.text.slice(0, chars), open: playing });
+    } else if (beforeDone) {
+      out.push(s); // 工具段:前面段已播完才显示
+    }
+  }
+  return out;
+}
+
 /* ---------- 停止/收尾 ---------- */
 
 /** 闭合所有仍打开的段(用户停止时无 done 事件,前端手动收尾) */
