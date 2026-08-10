@@ -68,7 +68,7 @@ const kvToText = (kv?: Record<string, string>): string =>
 
 /* ---- 内置工具清单(设置界面开关用;readOnly 只影响权限下拉是否可用) ---- */
 const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean }[] = [
-  { name: 'ls', desc: '列出目录内容', readOnly: true },
+  { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
   { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
   { name: 'edit', desc: '写入文件(files 数组,一次写一个或多个文件,限工作区内)' },
   { name: 'replace', desc: '文件中精确替换文本片段' },

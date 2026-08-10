@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
 /* ================= 内置工具:agent 可调用的能力 =================
@@ -44,18 +46,20 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 func init() {
 	registerTool(&Tool{
 		Name:        "ls",
-		Description: "列出目录内容。返回目录下的条目(文件/文件夹)名称与大小,不递归。不显示 git 内部目录(.git)与对话数据(conversation.json)。",
+		Description: "列出目录内容(默认不递归,列当前目录的直接子项)。返回条目名称与大小;不显示 git 内部目录(.git)与对话数据(conversation.json);默认按工作区 .gitignore 过滤被排除的文件/路径。传 depth 递归:1=含一层子目录内容,N=含 N 层,负数=无限递归;大目录截断 200 项。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" }
+				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" },
+				"depth": { "type": "number", "description": "可选:递归层级。0/缺省=仅当前目录;1=含一层子目录内容;N=含 N 层;负数=无限递归" }
 			},
 			"required": []
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path string `json:"path"`
+				Path  string `json:"path"`
+				Depth int    `json:"depth"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -78,36 +82,81 @@ func init() {
 			if pathHasGitSegment(dir) {
 				return "", fmt.Errorf("%s 是 git 内部目录,不允许列出", dir)
 			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return "", err
+			/* .gitignore 匹配器:仅当列出根位于工作区内时生效(模式相对工作区根) */
+			var matcher gitignore.Matcher
+			if ws := ctxWorkspace(ctx); ws != "" && pathInWorkspace(ws, dir) {
+				if m, merr := loadGitignoreMatcher(ws); merr == nil && m != nil {
+					matcher = m
+				}
+			}
+			/* 递归层级:直接子项=第1层;depth<0 无限 */
+			depthLimit := p.Depth + 1
+			if p.Depth < 0 {
+				depthLimit = 1 << 30
 			}
 			// 大目录只回填前 200 项,避免一次回填海量行
 			const maxEntries = 200
-			names := make([]string, 0, min(len(entries), maxEntries))
+			names := make([]string, 0, maxEntries)
 			omitted := 0
 			hidden := 0
-			for _, e := range entries {
-				/* 隐藏 git 内部目录与对话数据(对话快照),避免泄露消息内容与版本库细节 */
-				if e.IsDir() && e.Name() == ".git" {
-					hidden++
-					continue
+			err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return nil // 跳过无法访问的条目
 				}
-				if !e.IsDir() && e.Name() == convSnapshotFile {
+				if path == dir {
+					return nil
+				}
+				rel, rerr := filepath.Rel(dir, path)
+				if rerr != nil {
+					return nil
+				}
+				relSlash := filepath.ToSlash(rel)
+				segCount := len(strings.Split(relSlash, "/"))
+				/* 超出递归层级:目录跳过整个子树,文件忽略 */
+				if segCount > depthLimit {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				/* 隐藏 git 内部目录与对话数据(对话快照),避免泄露消息内容与版本库细节 */
+				if d.IsDir() && d.Name() == ".git" {
 					hidden++
-					continue
+					return filepath.SkipDir
+				}
+				if !d.IsDir() && d.Name() == convSnapshotFile {
+					hidden++
+					return nil
+				}
+				/* .gitignore 过滤(路径相对工作区根) */
+				if matcher != nil {
+					wsRel := relSlash
+					if ws := ctxWorkspace(ctx); ws != "" {
+						if wr, werr := filepath.Rel(ws, path); werr == nil {
+							wsRel = filepath.ToSlash(wr)
+						}
+					}
+					if matcher.Match(strings.Split(wsRel, "/"), d.IsDir()) {
+						if d.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
 				}
 				if len(names) >= maxEntries {
 					omitted++
-					continue
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
 				}
-				info, _ := e.Info()
+				info, _ := d.Info()
 				size := int64(-1)
-				if info != nil && !e.IsDir() {
+				if info != nil && !d.IsDir() {
 					size = info.Size()
 				}
-				name := e.Name()
-				if e.IsDir() {
+				name := relSlash
+				if d.IsDir() {
 					name += "/"
 				}
 				if size >= 0 {
@@ -115,6 +164,14 @@ func init() {
 				} else {
 					names = append(names, name)
 				}
+				/* 已达最大深度:收下该目录但不进入其子树 */
+				if d.IsDir() && segCount >= depthLimit {
+					return filepath.SkipDir
+				}
+				return nil
+			})
+			if err != nil {
+				return "", err
 			}
 			sort.Strings(names)
 			note := ""
@@ -478,6 +535,27 @@ func pathHasGitSegment(dir string) bool {
 		}
 	}
 	return false
+}
+
+// loadGitignoreMatcher 读目录下的 .gitignore,构建 gitignore 匹配器。
+// 文件不存在或内容为空返回 (nil, nil);忽略空行与 # 注释行。
+func loadGitignoreMatcher(dir string) (gitignore.Matcher, error) {
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		return nil, nil
+	}
+	var patterns []gitignore.Pattern
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		patterns = append(patterns, gitignore.ParsePattern(line, nil))
+	}
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	return gitignore.NewMatcher(patterns), nil
 }
 
 // toolAppFromCtx 从工具执行上下文取 App 实例(用于读设置/注册后台任务等;
