@@ -25,19 +25,21 @@ import (
 // 供 replace 与 multi_edit 共用:
 //   - old 为空报错;
 //   - 未找到报错(提示确认原文精确匹配);
-//   - 多处匹配且未指定 replaceAll 报错(提示传 true 或提供更长 old 唯一定位)。
-func applyReplace(content, old, new string, replaceAll bool) (string, int, error) {
+//   - 多处匹配时默认只替换第一处(返回 replaced < matched);传 replaceAll 则全部替换。
+func applyReplace(content, old, new string, replaceAll bool) (out string, matched, replaced int, err error) {
 	if old == "" {
-		return "", 0, fmt.Errorf("old(要替换的原文)不能为空")
+		return "", 0, 0, fmt.Errorf("old(要替换的原文)不能为空")
 	}
-	count := strings.Count(content, old)
-	if count == 0 {
-		return "", 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配)")
+	matched = strings.Count(content, old)
+	if matched == 0 {
+		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配)")
 	}
-	if count > 1 && !replaceAll {
-		return "", 0, fmt.Errorf("找到 %d 处匹配,请传 replace_all:true 全部替换,或提供更长的 old 片段以唯一定位", count)
+	if replaceAll || matched == 1 {
+		return strings.ReplaceAll(content, old, new), matched, matched, nil
 	}
-	return strings.ReplaceAll(content, old, new), count, nil
+	// 多处匹配且未要求全部:只替换第一处
+	idx := strings.Index(content, old)
+	return content[:idx] + new + content[idx+len(old):], matched, 1, nil
 }
 
 /* ---------------- glob:按模式找文件 ---------------- */
@@ -169,7 +171,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "multi_edit",
-		Description: "对同一文件在一次调用内原子应用多处文本替换(按序执行,全部成功才写盘;任一失败则整个文件保持不变)。每处替换的 old 必须精确匹配原文;一处 old 出现多次时需传 replace_all:true 否则报错;new 留空表示删除该片段。适合一次改多处,省去多次 replace 往返。仅限工作区内文件。",
+		Description: "对同一文件在一次调用内原子应用多处文本替换(按序执行,全部成功才写盘;任一失败则整个文件保持不变)。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。适合一次改多处,省去多次 replace 往返。仅限工作区内文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -228,7 +230,7 @@ func init() {
 			content := string(data)
 			total := 0
 			for i, e := range p.Edits {
-				replaced, count, aerr := applyReplace(content, e.Old, e.New, e.ReplaceAll)
+				replaced, _, count, aerr := applyReplace(content, e.Old, e.New, e.ReplaceAll)
 				if aerr != nil {
 					return "", fmt.Errorf("第 %d 项编辑失败(%s): %v", i+1, p.Path, aerr)
 				}

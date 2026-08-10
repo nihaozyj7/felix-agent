@@ -200,16 +200,20 @@ func TestMultiEditTool(t *testing.T) {
 		t.Errorf("应报告替换 3 处,got: %s", out)
 	}
 
-	// 多处匹配且未指定 replace_all → 报错且不改文件
+	// 多处匹配且未指定 replace_all → 默认只替换第一处
 	write("x x")
-	if _, err := callTool(t, "multi_edit", ws, map[string]any{
+	out, err = callTool(t, "multi_edit", ws, map[string]any{
 		"path":  path,
 		"edits": []map[string]any{{"old": "x", "new": "y"}},
-	}); err == nil || !strings.Contains(err.Error(), "replace_all") {
-		t.Fatalf("多处匹配应提示 replace_all,got %v", err)
+	})
+	if err != nil {
+		t.Fatalf("多处匹配默认替换第一处应成功,got %v", err)
 	}
-	if got := read(); got != "x x" {
-		t.Errorf("失败后文件不应被改动,got %q", got)
+	if !strings.Contains(out, "共替换 1 处") {
+		t.Errorf("应报告替换 1 处,got: %s", out)
+	}
+	if got := read(); got != "y x" {
+		t.Errorf("默认应只替换第一处,got %q", got)
 	}
 
 	// edits 为空报错
@@ -312,3 +316,30 @@ func TestDeleteRangeTool(t *testing.T) {
 	}
 }
 
+/* ---------------- applyReplace 辅助函数 ---------------- */
+
+func TestApplyReplace(t *testing.T) {
+	// 唯一匹配
+	out, matched, n, err := applyReplace("hello world", "world", "go", false)
+	if err != nil || n != 1 || matched != 1 || out != "hello go" {
+		t.Errorf("唯一匹配失败: out=%q matched=%d n=%d err=%v", out, matched, n, err)
+	}
+	// 多处匹配默认替换第一处
+	out, matched, n, err = applyReplace("a-b-a", "a", "X", false)
+	if err != nil || n != 1 || matched != 2 || out != "X-b-a" {
+		t.Errorf("多处默认替换第一处失败: out=%q matched=%d n=%d err=%v", out, matched, n, err)
+	}
+	// 多处匹配 + replaceAll 全部替换
+	out, matched, n, err = applyReplace("a-b-a", "a", "X", true)
+	if err != nil || n != 2 || matched != 2 || out != "X-b-X" {
+		t.Errorf("多处全部替换失败: out=%q matched=%d n=%d err=%v", out, matched, n, err)
+	}
+	// old 为空报错
+	if _, _, _, err := applyReplace("abc", "", "x", false); err == nil {
+		t.Error("空 old 应报错")
+	}
+	// 未找到报错
+	if _, _, _, err := applyReplace("abc", "zzz", "x", false); err == nil {
+		t.Error("未找到应报错")
+	}
+}

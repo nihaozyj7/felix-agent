@@ -341,12 +341,14 @@ func TestDecodeOutput(t *testing.T) {
 	}
 }
 
-// 验证 replace:精确替换、多处匹配需 replace_all、工作区外拒绝
+// 验证 replace:精确替换、多处匹配默认替换第一处、replace_all 全部替换、工作区外拒绝
 func TestReplaceInFile(t *testing.T) {
 	ws := t.TempDir()
 	target := filepath.Join(ws, "a.txt")
-	if err := os.WriteFile(target, []byte("foo bar foo baz"), 0o644); err != nil {
-		t.Fatal(err)
+	write := func(s string) {
+		if err := os.WriteFile(target, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
 	tool := findBuiltinTool("replace")
@@ -354,25 +356,40 @@ func TestReplaceInFile(t *testing.T) {
 		t.Fatal("replace tool missing")
 	}
 
-	// 多处匹配且未传 replace_all → 拒绝
-	_, err := tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X"}`))
-	if err == nil || !strings.Contains(err.Error(), "replace_all") {
-		t.Fatalf("expected replace_all error, got %v", err)
-	}
-	// 传 replace_all → 全部替换
-	_, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X","replace_all":true}`))
+	// 多处匹配且未传 replace_all → 默认只替换第一处,提示共匹配数
+	write("foo bar foo baz")
+	res, err := tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X"}`))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(res, "共匹配 2 处") || !strings.Contains(res, "已替换第一处") {
+		t.Fatalf("expected first-replace hint, got %q", res)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "X bar foo baz" {
+		t.Fatalf("after default replace = %q", got)
+	}
+	// 传 replace_all → 全部替换,提示已全部替换
+	write("foo bar foo baz")
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"foo","new":"X","replace_all":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "共匹配 2 处") || !strings.Contains(res, "已全部替换") {
+		t.Fatalf("expected all-replace hint, got %q", res)
 	}
 	if got, _ := os.ReadFile(target); string(got) != "X bar X baz" {
 		t.Fatalf("after replace_all = %q", got)
 	}
 	// 唯一匹配替换
-	_, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"baz","new":"B"}`))
+	write("foo bar foo baz")
+	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","old":"baz","new":"B"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(target); string(got) != "X bar X B" {
+	if !strings.Contains(res, "已替换 1 处") {
+		t.Fatalf("expected single replace, got %q", res)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "foo bar foo B" {
 		t.Fatalf("after single replace = %q", got)
 	}
 	// 工作区外路径 → 拒绝
