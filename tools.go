@@ -15,7 +15,7 @@ import (
 /* ================= 内置工具:agent 可调用的能力 =================
  *
  * 工具分两类:
- *   - 内置工具:list_dir / read_file / write_file / grep / remember / forget / use_skill
+ *   - 内置工具:ls / read_file / write_file / grep / remember / forget / use_skill
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
  * 工作区所有权:写入类工具(write_file / remember / forget)默认只允许落在
@@ -43,7 +43,7 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 
 func init() {
 	registerTool(&Tool{
-		Name:        "list_dir",
+		Name:        "ls",
 		Description: "列出目录内容。返回目录下的条目(文件/文件夹)名称与大小,不递归。不显示 git 内部目录(.git)与对话数据(conversation.json)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
@@ -171,7 +171,7 @@ func init() {
 					return "", serr
 				}
 				if info.IsDir() {
-					return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+					return "", fmt.Errorf("%s 是目录,请用 ls 查看", p.Path)
 				}
 				if info.Size() > 2<<20 {
 					return "", fmt.Errorf("文件过大(超过 2MB),无法按行读取")
@@ -200,7 +200,7 @@ func init() {
 					return "", serr
 				}
 				if info.IsDir() {
-					return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+					return "", fmt.Errorf("%s 是目录,请用 ls 查看", p.Path)
 				}
 				if info.Size() > 2<<20 {
 					return "", fmt.Errorf("文件过大(超过 2MB),无法分段读取")
@@ -225,7 +225,7 @@ func init() {
 			if info, serr := os.Stat(full); serr != nil {
 				return "", serr
 			} else if info.IsDir() {
-				return "", fmt.Errorf("%s 是目录,请用 list_dir 查看", p.Path)
+				return "", fmt.Errorf("%s 是目录,请用 ls 查看", p.Path)
 			} else if info.Size() > limit {
 				f, ferr := os.Open(full)
 				if ferr != nil {
@@ -467,7 +467,7 @@ func init() {
 /* ---------------- 工具辅助 ---------------- */
 
 // pathHasGitSegment 判断路径是否位于 git 内部(任一路径段为 .git,
-// 如 <工作区>/.git/objects)。用于 list_dir 等工具拦截穿透读取版本库内部。
+// 如 <工作区>/.git/objects)。用于 ls 等工具拦截穿透读取版本库内部。
 func pathHasGitSegment(dir string) bool {
 	for _, seg := range strings.Split(filepath.ToSlash(dir), "/") {
 		if seg == ".git" {

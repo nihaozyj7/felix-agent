@@ -12,7 +12,7 @@ import (
  *
  * 价值分级(回填给模型的 tool 消息):
  *   - 关键结果(命令失败):完整保留或落盘 + 尾部预览(错误信息通常在尾部);
- *   - 已摘要化结果(grep / list_dir):直接全文回填(固有上限已限体积,降级反而
+ *   - 已摘要化结果(grep / ls):直接全文回填(固有上限已限体积,降级反而
  *     逼模型再去读文件);
  *   - 噪音结果(安装/构建类命令成功、或大量重复行):只回填一行状态,完整输出落盘;
  *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read_file 头部、run_command 头尾)。
@@ -141,7 +141,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		return a.previewResult(convId, toolName, args, result, headTailPreview(result, 500, 3500))
 	}
 	// 已摘要化结果:直接全文回填(固有上限已限体积)
-	if toolName == "grep" || toolName == "list_dir" {
+	if toolName == "grep" || toolName == "ls" {
 		return result, ""
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行

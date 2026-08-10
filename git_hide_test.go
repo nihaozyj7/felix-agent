@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-/* ================= list_dir 隐藏 git 与对话数据 ================= */
+/* ================= ls 隐藏 git 与对话数据 ================= */
 
-// list_dir 不显示 .git 与 conversation.json,且禁止穿透列出 .git 内部
-func TestListDirHidesGitAndConversation(t *testing.T) {
+// ls 不显示 .git 与 conversation.json,且禁止穿透列出 .git 内部
+func TestLsHidesGitAndConversation(t *testing.T) {
 	ws := t.TempDir()
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
 	// 构造工作区:普通文件 + 子目录 + .git(假装版本库)+ 对话快照
@@ -32,9 +32,9 @@ func TestListDirHidesGitAndConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tool := findBuiltinTool("list_dir")
+	tool := findBuiltinTool("ls")
 	if tool == nil {
-		t.Fatal("list_dir 缺失")
+		t.Fatal("ls 缺失")
 	}
 	res, err := tool.Handler(ctx, json.RawMessage(`{}`))
 	if err != nil {

@@ -200,8 +200,8 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if _, err := tool.Handler(context.Background(), json.RawMessage(`{"path":"x.txt","content":"x"}`)); err == nil {
 		t.Fatal("无工作区写入被接受")
 	}
-	// list_dir
-	tool = findBuiltinTool("list_dir")
+	// ls
+	tool = findBuiltinTool("ls")
 	res, err = tool.Handler(ctx, json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
@@ -450,10 +450,10 @@ func TestMCPSanitizeAndLabel(t *testing.T) {
 	if mcpToolLabel(full) != "搜索 / web_search" {
 		t.Fatalf("mcpToolLabel = %q", mcpToolLabel(full))
 	}
-	if !isMCPTool(full) || isMCPTool("list_dir") {
+	if !isMCPTool(full) || isMCPTool("ls") {
 		t.Fatal("isMCPTool 判定错误")
 	}
-	if mcpToolLabel("list_dir") != "" {
+	if mcpToolLabel("ls") != "" {
 		t.Fatal("非 MCP 工具 label 应为空")
 	}
 	// 合法名原样
