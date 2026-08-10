@@ -109,7 +109,7 @@ func TestEstimateMessagesTokens(t *testing.T) {
 		{"role": "assistant", "content": "ok", "tool_calls": []llmToolCall{{ID: "c1", Type: "function", Function: struct {
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
-		}{Name: "read_file", Arguments: strings.Repeat("a", 900)}}}}, // 900 ÷4 = 225
+		}{Name: "read", Arguments: strings.Repeat("a", 900)}}}}, // 900 ÷4 = 225
 	}
 	got = estimateMessagesTokens(withCalls)
 	if got < 220 || got > 240 {
@@ -199,10 +199,10 @@ func TestFeedResult(t *testing.T) {
 		wantPath bool
 		wantSub  string
 	}{
-		{"小结果直接回填", "read_file", `{"path":"a.txt"}`, "hello", false, false, "hello"},
-		{"大 read_file 落盘+预览", "read_file", `{"path":"big.txt"}`, big, false, true, "[结果已保存]"},
+		{"小结果直接回填", "read", `{"path":"a.txt"}`, "hello", false, false, "hello"},
+		{"大 read 落盘+预览", "read", `{"path":"big.txt"}`, big, false, true, "[结果已保存]"},
 		{"npm install 大输出判噪音", "run_command", `{"command":"npm install lodash"}`, strings.Repeat("added 1 package\n", 300), false, true, "已省略"},
-		{"失败大输出头尾预览", "read_file", `{"path":"x"}`, big, true, true, "中段已省略"},
+		{"失败大输出头尾预览", "read", `{"path":"x"}`, big, true, true, "中段已省略"},
 		{"grep 直接回填不落盘", "grep", `{"pattern":"foo"}`, strings.Repeat("a.txt:1: foo\n", 50), false, false, "a.txt:1: foo"},
 		{"run_command 常规大输出头尾预览", "run_command", `{"command":"go test ./..."}`, big, false, true, "中段已省略"},
 	}
@@ -283,7 +283,7 @@ func TestCompactFreeCropFirst(t *testing.T) {
 		{"role": "assistant", "content": "", "tool_calls": []llmToolCall{{ID: "c1", Type: "function", Function: struct {
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
-		}{Name: "read_file", Arguments: "{\"path\":\"a\"}"}}}},
+		}{Name: "read", Arguments: "{\"path\":\"a\"}"}}}},
 		{"role": "tool", "tool_call_id": "c1", "content": strings.Repeat("b", 30000)}, // ≈7500 token
 	}
 	recent := []map[string]any{

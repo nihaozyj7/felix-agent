@@ -296,7 +296,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 func TestCascadeLoopDetection(t *testing.T) {
 	isolateAppData(t)
 	round := []string{
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":""}}]}}]}`,
 		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"a.txt\"}"}}]}}]}`,
 	}
 	var rounds [][]string
