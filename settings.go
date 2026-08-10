@@ -120,8 +120,9 @@ func defaultSettings() Settings {
 // 保证用户已有的单工具权限与禁用配置在工具改名后不失效。
 // 后续工具改名时在此追加一行即可(与各 dev/tool-rename-* 分支同步)。
 var legacyToolRename = map[string]string{
-	"list_dir":  "ls",
-	"read_file": "read",
+	"list_dir":        "ls",
+	"read_file":       "read",
+	"replace_in_file": "replace",
 }
 
 // migrateLegacyToolNames 把旧工具名配置迁移到新名(在 normalizeAgentSettings 开头调用)

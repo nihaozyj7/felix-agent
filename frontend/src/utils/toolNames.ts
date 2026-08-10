@@ -4,7 +4,7 @@ const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
   write_file: '写入文件',
-  replace_in_file: '替换内容',
+  replace: '替换内容',
   multi_edit: '批量编辑',
   delete_range: '删除段落',
   move_file: '移动文件',
@@ -46,7 +46,7 @@ export function toolLabel(name: string): string {
 /** 各内置工具参数 key → 中文标签(授权窗口可读化展示) */
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)', background: '后台启动' },
-  replace_in_file: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
+  replace: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
   multi_edit: { path: '文件路径', edits: '编辑项列表' },
   delete_range: { path: '文件路径', start_anchor: '起始行锚', end_anchor: '结束行锚', inclusive: '包含锚行' },
   move_file: { source_path: '源路径', destination_path: '目标路径' },
