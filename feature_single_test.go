@@ -31,7 +31,7 @@ func TestSaveLoadSettingsRoundTrip(t *testing.T) {
 	cfg.DefaultModel = "m1"
 	cfg.Models = []string{"m1", "m2"}
 	cfg.PermissionMode = "ask"
-	cfg.ToolPermissions = map[string]string{"write_file": "ask", "bad": "yolo"}
+	cfg.ToolPermissions = map[string]string{"edit": "ask", "bad": "yolo"}
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -177,27 +177,45 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello world"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// write_file:创建嵌套目录写入
-	tool := findBuiltinTool("write_file")
+	// edit:创建嵌套目录写入(files 数组,单文件)
+	tool := findBuiltinTool("edit")
 	if tool == nil {
-		t.Fatal("write_file 缺失")
+		t.Fatal("edit 缺失")
 	}
-	res, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub/b.md","content":"# hi"}`))
+	res, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"sub/b.md","content":"# hi"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res, "sub/b.md") {
-		t.Fatalf("write res = %q", res)
+		t.Fatalf("edit res = %q", res)
 	}
 	if _, err := os.Stat(filepath.Join(ws, "sub", "b.md")); err != nil {
 		t.Fatal(err)
 	}
+	// 一次写入多文件
+	res, err = tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"m1.txt","content":"one"},{"path":"sub/m2.txt","content":"two"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "m1.txt") || !strings.Contains(res, "m2.txt") {
+		t.Fatalf("edit multi res = %q", res)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "m1.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "sub", "m2.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// 空 files 拒绝
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"files":[]}`)); err == nil {
+		t.Fatal("空 files 被接受")
+	}
 	// 词法逃逸拒绝
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"../x.txt","content":"x"}`)); err == nil {
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"../x.txt","content":"x"}]}`)); err == nil {
 		t.Fatal("工作区逃逸写入被接受")
 	}
 	// 无工作区拒绝
-	if _, err := tool.Handler(context.Background(), json.RawMessage(`{"path":"x.txt","content":"x"}`)); err == nil {
+	if _, err := tool.Handler(context.Background(), json.RawMessage(`{"files":[{"path":"x.txt","content":"x"}]}`)); err == nil {
 		t.Fatal("无工作区写入被接受")
 	}
 	// ls
@@ -361,7 +379,7 @@ func TestUseSkillTool(t *testing.T) {
 func TestPermissionDecideModes(t *testing.T) {
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
 	ro := &Tool{Name: "read", ReadOnly: true}
-	wr := &Tool{Name: "write_file"}
+	wr := &Tool{Name: "edit"}
 	// 只读工具任何模式下放行
 	for _, mode := range []string{"auto", "ask", "yolo"} {
 		if ok, _ := a.permissionDecide(ro, Settings{PermissionMode: mode}, "c"); !ok {
@@ -403,7 +421,7 @@ func TestToolAskFlow(t *testing.T) {
 	}
 	done := make(chan bool, 1)
 	go func() {
-		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-1"}, "write_file", `{"path":"x"}`)
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-1"}, "edit", `{"path":"x"}`)
 		done <- allowed
 	}()
 	waitAsk := func(callId string) *StreamEvent {
@@ -429,7 +447,7 @@ func TestToolAskFlow(t *testing.T) {
 	}
 	// 拒绝
 	go func() {
-		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "write_file", "{}")
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "edit", "{}")
 		done <- allowed
 	}()
 	if waitAsk("call-2") == nil {
