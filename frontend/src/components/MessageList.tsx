@@ -583,6 +583,8 @@ function ActButton({
 interface MessageItemProps {
   convId: string;
   msg: ChatMessage;
+  /** 流式回复的渲染播放速率(字符/秒) */
+  streamRate: number;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -598,6 +600,7 @@ interface MessageItemProps {
 const MessageItem = memo(function MessageItem({
   convId,
   msg,
+  streamRate,
   onSaveAttachment,
   onReadAttachment,
   onReadInlineHtml,
@@ -854,6 +857,8 @@ interface MessageListProps {
   messages: ChatMessage[];
   /** 当前是否有流式回复在接收(自动滚动跟随仅流式期间生效) */
   streaming: boolean;
+  /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
+  streamRate: number;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -872,6 +877,7 @@ export function MessageList({
   convId,
   messages,
   streaming,
+  streamRate,
   onSaveAttachment,
   onReadAttachment,
   onReadInlineHtml,
@@ -1070,6 +1076,7 @@ export function MessageList({
               key={m.id}
               convId={convId}
               msg={m}
+              streamRate={streamRate}
               onSaveAttachment={stable.onSaveAttachment}
               onReadAttachment={stable.onReadAttachment}
               onReadInlineHtml={stable.onReadInlineHtml}

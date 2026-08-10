@@ -17,6 +17,8 @@ interface ChatPaneProps {
   messages: ChatMessage[];
   thinking: boolean;
   streaming: boolean;
+  /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
+  streamRate: number;
   contextTokens: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
@@ -65,6 +67,7 @@ export function ChatPane(props: ChatPaneProps) {
     messages,
     thinking,
     streaming,
+    streamRate,
     contextTokens,
     sendShortcut,
     sidebarCollapsed,
@@ -133,6 +136,7 @@ export function ChatPane(props: ChatPaneProps) {
         convId={convId}
         messages={messages}
         streaming={streaming}
+        streamRate={streamRate}
         onSaveAttachment={onSaveAttachment}
         onReadAttachment={onReadAttachment}
         onReadInlineHtml={onReadInlineHtml}

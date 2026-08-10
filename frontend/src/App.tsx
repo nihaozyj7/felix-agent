@@ -16,6 +16,7 @@ import {
   segmentsToThink,
 } from './streamModel';
 import type { ReplyStreamModel } from './streamModel';
+import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
@@ -160,6 +161,8 @@ export default function App() {
   const [exeConfirmPath, setExeConfirmPath] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [streamingActive, setStreamingActive] = useState(false);
+  /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
+  const [streamRate, setStreamRate] = useState(SPEED_FALLBACK);
   const stopRef = useRef<{ stop: () => void } | null>(null);
   const timerRef = useRef<number | null>(null);
   const [contextOpen, setContextOpen] = useState(false);
@@ -566,6 +569,9 @@ export default function App() {
     }));
 
     const requestId = uid();
+    /* 渲染播放速率:该模型最近 3 条回复的平均输出速度(字符/秒),作为本次
+     * 气泡文字逐字播放的速度(打字机节奏跟随真实输出,而非固定限速) */
+    setStreamRate(avgSpeed(model));
     /* 数据层:段模型由事件驱动累积(append-only,多块收多快,不阻塞界面);
      * eventLog 保留全部事件,乱序到达(seq 倒退)时按 seq 排序全量重放,自愈重建。 */
     let smodel: ReplyStreamModel = emptyStreamModel();
@@ -671,6 +677,14 @@ export default function App() {
             streaming: false,
             ...(stats ? { stats } : {}),
           });
+          /* 记录本次回复输出速度(字符/秒):供下一次该模型的气泡渲染播放速率 */
+          if (ev.totalMs) {
+            recordSpeed(
+              model,
+              segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length,
+              ev.totalMs
+            );
+          }
           finishDone(); /* 标题生成 + git 提交 */
           break;
         }
@@ -1144,6 +1158,7 @@ export default function App() {
           messages={active ? active.messages : []}
           thinking={convThinking}
           streaming={streamingActive}
+          streamRate={streamRate}
           contextTokens={contextTokens}
           sidebarCollapsed={sidebarCollapsed}
           convDiff={convDiff}
