@@ -13,11 +13,10 @@ import (
 
 /* ================= 增强工具(参考 reasonix 工具面按轻量定位裁剪) =================
  *
- * 借鉴 reasonix 内置工具中性价比最高的四项,补充现有工具面的短板:
+ * 借鉴 reasonix 内置工具中性价比最高的三项,补充现有工具面的短板:
  *   - glob:按模式找文件(支持 ** 递归),补充 ls 不递归、摸结构要逐层翻的问题
  *   - multi_edit:一次调用内原子应用多处文本替换,全部成功才写盘,减少模型往返轮数
  *   - delete_range:按起止行锚删除连续段落,锚只需唯一匹配一行,大段内容不必进上下文
- *   - move_file:工作区内移动/重命名文件(源与目标均限工作区,防止破坏外部文件)
  *
  * 安全模型与现有工具一致:写入类目标一律经 secureWriteTarget 校验(工作区所有权)。
  */
@@ -348,81 +347,3 @@ func init() {
 	})
 }
 
-/* ---------------- move_file:工作区内移动/重命名 ---------------- */
-
-func init() {
-	registerTool(&Tool{
-		Name:        "move_file",
-		Description: "移动/重命名工作区内的文件(源与目标都必须在当前对话工作区内;目标已存在时拒绝覆盖;目标父目录自动创建)。用于整理文件:归档、改名、调整目录结构。",
-		ReadOnly:    false,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"source_path": { "type": "string", "description": "源文件路径(相对工作区或绝对路径,必须位于工作区内)" },
-				"destination_path": { "type": "string", "description": "目标路径(相对工作区或绝对路径,必须位于工作区内且不存在)" }
-			},
-			"required": ["source_path", "destination_path"]
-		}`),
-		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Source      string `json:"source_path"`
-				Destination string `json:"destination_path"`
-			}
-			if err := json.Unmarshal(args, &p); err != nil {
-				return "", err
-			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区,无法移动文件")
-			}
-			src, err := resolveInWorkspace(ctx, p.Source)
-			if err != nil {
-				return "", err
-			}
-			// 源也限制在工作区内:移动会删除源文件,绝不允许破坏工作区外文件
-			if !pathInWorkspace(ws, src) {
-				return "", fmt.Errorf("拒绝:源文件在工作区之外(移动会删除工作区外文件)")
-			}
-			info, err := os.Stat(src)
-			if err != nil {
-				return "", fmt.Errorf("无法访问源文件 %s: %v", p.Source, err)
-			}
-			if info.IsDir() {
-				return "", fmt.Errorf("move_file 目前只支持文件;移动目录请用 run_command")
-			}
-			/* 目标:相对路径锚定工作区;绝对路径原样(与写工具一致,均经校验) */
-			var dst string
-			if filepath.IsAbs(p.Destination) {
-				dst = filepath.Clean(p.Destination)
-			} else {
-				dst = filepath.Join(ws, filepath.Clean(p.Destination))
-			}
-			if err := secureWriteTarget(ws, dst); err != nil {
-				return "", err
-			}
-			if _, err := os.Lstat(dst); err == nil {
-				return "", fmt.Errorf("目标 %s 已存在,拒绝覆盖;请先删除目标或换路径", p.Destination)
-			}
-			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-				return "", err
-			}
-			if err := os.Rename(src, dst); err != nil {
-				// 跨卷等场景 rename 失败:退化为复制+删除(目标仍保证完整)
-				data, rerr := os.ReadFile(src)
-				if rerr != nil {
-					return "", fmt.Errorf("移动失败: %v", err)
-				}
-				if werr := os.WriteFile(dst, data, 0o644); werr != nil {
-					return "", fmt.Errorf("移动失败(rename 与复制均失败): %v / %v", err, werr)
-				}
-				if rerr := os.Remove(src); rerr != nil {
-					return "", fmt.Errorf("文件已复制到目标但源删除失败: %v", rerr)
-				}
-			}
-			noteChangedFile(ctx, dst)
-			relSrc, _ := filepath.Rel(ws, src)
-			relDst, _ := filepath.Rel(ws, dst)
-			return fmt.Sprintf("已移动: %s → %s", filepath.ToSlash(relSrc), filepath.ToSlash(relDst)), nil
-		},
-	})
-}

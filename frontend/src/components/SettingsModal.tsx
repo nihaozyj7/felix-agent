@@ -74,7 +74,6 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'replace', desc: '文件中精确替换文本片段' },
   { name: 'multi_edit', desc: '一次调用原子应用多处文本替换' },
   { name: 'delete_range', desc: '按起止行锚删除文件中的连续段落' },
-  { name: 'move_file', desc: '移动/重命名工作区内文件' },
   { name: 'glob', desc: '按模式递归搜索文件(支持 **)', readOnly: true },
   { name: 'grep', desc: '递归搜索文本', readOnly: true },
   { name: 'remember', desc: '记入工作区记忆(MEMORY.md)' },

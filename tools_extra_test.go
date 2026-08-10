@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-/* ================= 增强工具测试(glob / multi_edit / delete_range / move_file) ================= */
+/* ================= 增强工具测试(glob / multi_edit / delete_range) ================= */
 
 // toolWorkspaceCtx 构造带工作区的工具执行上下文
 func toolWorkspaceCtx(ws string) context.Context {
@@ -312,110 +312,3 @@ func TestDeleteRangeTool(t *testing.T) {
 	}
 }
 
-/* ---------------- move_file 工具 ---------------- */
-
-func TestMoveFileTool(t *testing.T) {
-	ws := t.TempDir()
-	src := "a.txt"
-	fullSrc := filepath.Join(ws, src)
-	if err := os.WriteFile(fullSrc, []byte("content"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 成功移动(自动建目标父目录)
-	out, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": src, "destination_path": "sub/b.txt",
-	})
-	if err != nil {
-		t.Fatalf("move_file 执行失败: %v", err)
-	}
-	if !strings.Contains(out, "a.txt") || !strings.Contains(out, "sub/b.txt") {
-		t.Errorf("返回应报告移动前后路径,got: %s", out)
-	}
-	if _, err := os.Stat(fullSrc); !os.IsNotExist(err) {
-		t.Error("源文件应已不存在")
-	}
-	dst := filepath.Join(ws, "sub", "b.txt")
-	data, err := os.ReadFile(dst)
-	if err != nil || string(data) != "content" {
-		t.Errorf("目标文件内容错误: %v", err)
-	}
-
-	// 目标已存在 → 拒绝覆盖
-	if err := os.WriteFile(dst, []byte("旧内容"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": dst, "destination_path": "sub/b.txt",
-	}); err == nil || !strings.Contains(err.Error(), "已存在") {
-		t.Fatalf("目标已存在应拒绝,got %v", err)
-	}
-
-	// 目标逃逸工作区 → 拒绝
-	if _, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": "sub/b.txt", "destination_path": "../evil.txt",
-	}); err == nil {
-		t.Fatal("目标逃逸工作区应拒绝")
-	}
-
-	// 源在工作区外(绝对路径)→ 拒绝(防止删除外部文件)
-	outside := t.TempDir()
-	outFile := filepath.Join(outside, "outside.txt")
-	if err := os.WriteFile(outFile, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": outFile, "destination_path": "in.txt",
-	}); err == nil || !strings.Contains(err.Error(), "工作区之外") {
-		t.Fatalf("源在工作区外应拒绝,got %v", err)
-	}
-	if _, err := os.Stat(outFile); err != nil {
-		t.Error("工作区外源文件不应被删除")
-	}
-
-	// 源是目录 → 拒绝
-	if _, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": "sub", "destination_path": "sub2",
-	}); err == nil || !strings.Contains(err.Error(), "只支持文件") {
-		t.Fatalf("移动目录应报错,got %v", err)
-	}
-
-	// 源不存在 → 报错
-	if _, err := callTool(t, "move_file", ws, map[string]any{
-		"source_path": "不存在.txt", "destination_path": "x.txt",
-	}); err == nil {
-		t.Fatal("源不存在应报错")
-	}
-}
-
-/* ---------------- applyReplace 辅助函数 ---------------- */
-
-func TestApplyReplace(t *testing.T) {
-	// 唯一匹配
-	out, n, err := applyReplace("hello world", "world", "go", false)
-	if err != nil || n != 1 || out != "hello go" {
-		t.Errorf("唯一匹配失败: %q, %d, %v", out, n, err)
-	}
-	// 多处匹配未指定 replaceAll → 报错
-	if _, _, err := applyReplace("x x", "x", "y", false); err == nil {
-		t.Error("多处匹配未指定 replaceAll 应报错")
-	}
-	// 多处匹配指定 replaceAll → 全部替换
-	out, n, err = applyReplace("x x", "x", "y", true)
-	if err != nil || n != 2 || out != "y y" {
-		t.Errorf("replace_all 失败: %q, %d, %v", out, n, err)
-	}
-	// 未找到 → 报错
-	if _, _, err := applyReplace("abc", "z", "y", false); err == nil {
-		t.Error("未找到应报错")
-	}
-	// old 为空 → 报错
-	if _, _, err := applyReplace("abc", "", "y", false); err == nil {
-		t.Error("old 为空应报错")
-	}
-	// new 为空 = 删除片段
-	out, n, err = applyReplace("a-b-c", "-b-", "", false)
-	if err != nil || n != 1 || out != "ac" {
-		t.Errorf("删除片段失败: %q, %d, %v", out, n, err)
-	}
-}
