@@ -405,7 +405,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "replace",
-		Description: "在文件中做精确文本替换(读取 → 替换指定片段 → 写回)。old 必须精确匹配文件中的原文;若 old 出现多次且未指定 replace_all 会报错提示;new 为空表示删除该片段。仅限当前对话工作区内的文件。",
+		Description: "在文件中做精确文本替换(读取 → 替换指定片段 → 写回)。old 必须精确匹配文件中的原文;若 old 出现多次,默认只替换第一处(返回会提示共匹配 X 处);需要全部替换时传 replace_all:true。new 为空表示删除该片段(要删除大段内容时,把目标范围原文作为 old、new 留空即可)。仅限当前对话工作区内的文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -413,7 +413,7 @@ func init() {
 				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
 				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \n)" },
 				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
-				"replace_all": { "type": "boolean", "description": "可选:是否替换所有匹配处;默认 false 只允许替换唯一一处,出现多次时必须传 true" }
+				"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
 			},
 			"required": ["path", "old"]
 		}`),
@@ -449,7 +449,7 @@ func init() {
 				return "", err
 			}
 			content := string(data)
-			replaced, count, err := applyReplace(content, p.Old, p.New, p.ReplaceAll)
+			replaced, matched, count, err := applyReplace(content, p.Old, p.New, p.ReplaceAll)
 			if err != nil {
 				return "", fmt.Errorf("%s: %v", p.Path, err)
 			}
@@ -457,7 +457,16 @@ func init() {
 				return "", err
 			}
 			noteChangedFile(ctx, full)
-			return fmt.Sprintf("已替换 %d 处:「%s」→「%s」(文件 %s)", count, truncate(p.Old, 40), truncate(p.New, 40), p.Path), nil
+			// 多处匹配时提示实际替换范围:全部替换或只替换第一处
+			note := "已替换 1 处"
+			if matched > 1 {
+				if count == matched {
+					note = fmt.Sprintf("共匹配 %d 处,已全部替换", matched)
+				} else {
+					note = fmt.Sprintf("共匹配 %d 处,已替换第一处", matched)
+				}
+			}
+			return fmt.Sprintf("%s:「%s」→「%s」(文件 %s)", note, truncate(p.Old, 40), truncate(p.New, 40), p.Path), nil
 		},
 	})
 
