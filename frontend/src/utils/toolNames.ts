@@ -2,7 +2,7 @@
 
 const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
-  read_file: '读取文件',
+  read: '读取文件',
   write_file: '写入文件',
   replace_in_file: '替换内容',
   multi_edit: '批量编辑',
@@ -52,7 +52,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   move_file: { source_path: '源路径', destination_path: '目标路径' },
   glob: { pattern: '模式', dir: '目录' },
   write_file: { path: '文件路径', content: '内容' },
-  read_file: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
+  read: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
   ls: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },
   remember: { note: '记忆内容' },

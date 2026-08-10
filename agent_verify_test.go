@@ -427,7 +427,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 			`{"choices":[{"delta":{"content":"你好"}}]}`,
 			`{"choices":[{"delta":{"content":"世界"}}]}`,
 			`{"choices":[{"delta":{"reasoning_content":"想一下"}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2","type":"function","function":{"name":"grep","arguments":""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"a.txt\"}"}}]}}]}`,
@@ -461,7 +461,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 	if len(resp.ToolCalls) != 2 {
 		t.Fatalf("want 2 tool calls, got %d", len(resp.ToolCalls))
 	}
-	if resp.ToolCalls[0].ID != "call_1" || resp.ToolCalls[0].Function.Name != "read_file" {
+	if resp.ToolCalls[0].ID != "call_1" || resp.ToolCalls[0].Function.Name != "read" {
 		t.Fatalf("tc0 = %+v", resp.ToolCalls[0])
 	}
 	if resp.ToolCalls[0].Function.Arguments != `{"path":"a.txt"}` {
@@ -477,7 +477,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 		t.Fatalf("reasoning tokens = %d, want 3", resp.Usage.ReasoningTokens)
 	}
 	// 工具名应在流中(拼完 arguments 前)即上报
-	if len(toolStarts) != 2 || toolStarts[0] != "read_file" || toolStarts[1] != "grep" {
+	if len(toolStarts) != 2 || toolStarts[0] != "read" || toolStarts[1] != "grep" {
 		t.Fatalf("toolStarts = %v", toolStarts)
 	}
 }
@@ -504,8 +504,8 @@ func TestToolPermissionOverride(t *testing.T) {
 		t.Fatalf("auto+override auto should allow, got allowed=%v why=%q", allowed, why)
 	}
 	// 只读工具忽略覆盖,直接放行
-	ro := &Tool{Name: "read_file", ReadOnly: true}
-	allowed, why = a.permissionDecide(ro, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"read_file": "ask"}}, "c4")
+	ro := &Tool{Name: "read", ReadOnly: true}
+	allowed, why = a.permissionDecide(ro, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"read": "ask"}}, "c4")
 	if !allowed || why != "" {
 		t.Fatalf("readonly should allow, got allowed=%v why=%q", allowed, why)
 	}

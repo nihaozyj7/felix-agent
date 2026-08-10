@@ -11,9 +11,9 @@ import (
 
 /* ================= 工具结果缓存:大结果落盘,上下文只回填「预览 + 文件地址」 =================
  *
- * agent 工具循环中,大结果(read_file/run_command/grep 等)不再全文回填给模型,
+ * agent 工具循环中,大结果(read/run_command/grep 等)不再全文回填给模型,
  * 而是写入工作区外的缓存目录,回填文本只含「预览 + 缓存文件绝对路径」;
- * 模型需要完整内容时用 read_file(支持 offset 翻页)自行读取。
+ * 模型需要完整内容时用 read(支持 offset 翻页)自行读取。
  *
  * 缓存目录在 `%AppData%\nyaachat\toolcache\<convId>\`(工作区外):
  *   - 不污染工作区 git 仓库(CommitWorkspace 的 git add -A 不会收录)与对话快照;

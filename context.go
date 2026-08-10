@@ -15,7 +15,7 @@ import (
  *   - 已摘要化结果(grep / ls):直接全文回填(固有上限已限体积,降级反而
  *     逼模型再去读文件);
  *   - 噪音结果(安装/构建类命令成功、或大量重复行):只回填一行状态,完整输出落盘;
- *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read_file 头部、run_command 头尾)。
+ *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read 头部、run_command 头尾)。
  * 预览的定位是「给模型足够线索判断要不要读全文」,不是代替读全文。
  *
  * 摘要压缩(窗口守卫,低频触发):上下文 token 估算超过
@@ -147,7 +147,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
 	if (toolName == "run_command" && isNoiseCommand(args) && len([]rune(result)) > noiseOutputChars) || isRepeatLineNoise(result) {
 		if path, werr := writeToolCache(convId, toolName, args, result); werr == nil {
-			return fmt.Sprintf("(输出共 %d 行 / %d 字符,已省略。完整输出已保存: %s,确需查看可用 read_file 读取。)",
+			return fmt.Sprintf("(输出共 %d 行 / %d 字符,已省略。完整输出已保存: %s,确需查看可用 read 读取。)",
 				countLines(result), len([]rune(result)), path), path
 		}
 	}
@@ -170,7 +170,7 @@ func (a *App) previewResult(convId, toolName string, args json.RawMessage, resul
 	if err != nil {
 		return preview, ""
 	}
-	return fmt.Sprintf("[结果已保存] %s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read_file 读取该路径(支持 offset 翻页)。",
+	return fmt.Sprintf("[结果已保存] %s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read 读取该路径(支持 offset 翻页)。",
 		path, len([]rune(result)), preview), path
 }
 

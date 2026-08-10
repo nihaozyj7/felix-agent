@@ -209,8 +209,8 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if !strings.Contains(res, "a.txt") || !strings.Contains(res, "sub/") {
 		t.Fatalf("list = %q", res)
 	}
-	// read_file 相对路径
-	tool = findBuiltinTool("read_file")
+	// read 相对路径
+	tool = findBuiltinTool("read")
 	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"sub/b.md"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if _, err := tool.Handler(ctx, json.RawMessage(`{"path":"sub"}`)); err == nil {
 		t.Fatal("读目录被接受")
 	}
-	// read_file 行号模式:输出带「行号: 内容」前缀(1-based),优先级高于 offset
+	// read 行号模式:输出带「行号: 内容」前缀(1-based),优先级高于 offset
 	res, err = tool.Handler(ctx, json.RawMessage(`{"path":"a.txt","offset":1,"line_from":1,"line_to":1}`))
 	if err != nil {
 		t.Fatal(err)
@@ -360,7 +360,7 @@ func TestUseSkillTool(t *testing.T) {
 
 func TestPermissionDecideModes(t *testing.T) {
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
-	ro := &Tool{Name: "read_file", ReadOnly: true}
+	ro := &Tool{Name: "read", ReadOnly: true}
 	wr := &Tool{Name: "write_file"}
 	// 只读工具任何模式下放行
 	for _, mode := range []string{"auto", "ask", "yolo"} {

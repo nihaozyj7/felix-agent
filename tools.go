@@ -15,7 +15,7 @@ import (
 /* ================= 内置工具:agent 可调用的能力 =================
  *
  * 工具分两类:
- *   - 内置工具:ls / read_file / write_file / grep / remember / forget / use_skill
+ *   - 内置工具:ls / read / write_file / grep / remember / forget / use_skill
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
  * 工作区所有权:写入类工具(write_file / remember / forget)默认只允许落在
@@ -135,7 +135,7 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "read_file",
+		Name:        "read",
 		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。可按行号区间读取(传 line_from/line_to,输出带「行号: 内容」前缀,适合精确定位代码段),或用 offset/limit 按字符偏移翻页大文件(如读取工具结果缓存);不传时小文件返回全文,超过 200KB 截断。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{

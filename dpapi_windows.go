@@ -14,7 +14,7 @@ import (
  *
  * settings.json 中的 apiKey 不再明文落盘:保存前用 DPAPI
  * (CryptProtectData,绑定当前 Windows 用户)加密后以
- * "enc:v1:<base64>" 形式写入。即使 settings.json 被 read_file
+ * "enc:v1:<base64>" 形式写入。即使 settings.json 被 read
  * 等途径读到,拿到的也只是密文,无法还原。解密仅在内存中进行。
  */
 
