@@ -3,7 +3,7 @@
 const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
-  write_file: '写入文件',
+  edit: '写入文件',
   replace: '替换内容',
   multi_edit: '批量编辑',
   delete_range: '删除段落',
@@ -51,7 +51,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   delete_range: { path: '文件路径', start_anchor: '起始行锚', end_anchor: '结束行锚', inclusive: '包含锚行' },
   move_file: { source_path: '源路径', destination_path: '目标路径' },
   glob: { pattern: '模式', dir: '目录' },
-  write_file: { path: '文件路径', content: '内容' },
+  edit: { files: '文件列表' },
   read: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
   ls: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },

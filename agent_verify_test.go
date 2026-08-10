@@ -18,7 +18,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-// 验证工作区路径安全:write_file 拒绝逃逸
+// 验证工作区路径安全:edit 拒绝逃逸
 func TestPathInWorkspace(t *testing.T) {
 	ws := `C:\ws\conv1`
 	cases := []struct {
@@ -486,20 +486,20 @@ func TestStreamLLMWithTools(t *testing.T) {
 // 设 auto 放行;只读工具忽略覆盖直接放行
 func TestToolPermissionOverride(t *testing.T) {
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
-	tool := &Tool{Name: "write_file"}
+	tool := &Tool{Name: "edit"}
 
 	// 全局 auto + 单工具 ask → 未确认拒绝(why=ask)
-	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_file": "ask"}}, "c1")
+	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"edit": "ask"}}, "c1")
 	if allowed || why != "ask" {
 		t.Fatalf("auto+override ask should ask, got allowed=%v why=%q", allowed, why)
 	}
 	// 全局 yolo + 单工具 ask → 单工具覆盖优先,仍按询问
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"write_file": "ask"}}, "c2")
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"edit": "ask"}}, "c2")
 	if allowed || why != "ask" {
 		t.Fatalf("yolo+override ask should ask, got allowed=%v why=%q", allowed, why)
 	}
 	// 全局 auto + 单工具 auto → 放行
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_file": "auto"}}, "c3")
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"edit": "auto"}}, "c3")
 	if !allowed || why != "" {
 		t.Fatalf("auto+override auto should allow, got allowed=%v why=%q", allowed, why)
 	}

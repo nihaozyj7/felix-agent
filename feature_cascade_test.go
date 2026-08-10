@@ -148,15 +148,15 @@ func (c *evCollector) waitEnded(timeout time.Duration) bool {
 
 /* ================= 级联测试 ================= */
 
-// 完整流程:创建对话工作区 → 发消息(agent 调 write_file 写文件)→ done →
+// 完整流程:创建对话工作区 → 发消息(agent 调 edit 写文件)→ done →
 // git 提交 → 修改文件 → 回退(文件与快照恢复)
 func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"content":"先写入文件"}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"notes.md\",\"content\":\"hello agent\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"notes.md\",\"content\":\"hello agent\"}]}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"完成"}}]}`,
@@ -229,8 +229,8 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	isolateAppData(t)
 	// 两个场景(允许/拒绝)各用两轮,共 4 轮
 	first := []string{
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":""}}]}}]}`,
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"secret.txt\",\"content\":\"data\"}"}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"secret.txt\",\"content\":\"data\"}]}"}}]}}]}`,
 	}
 	second := []string{
 		`{"choices":[{"delta":{"content":"已写入"}}]}`,
@@ -250,7 +250,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	if ask == nil {
 		t.Fatal("未收到 tool_ask 事件")
 	}
-	if ask.Tool != "write_file" {
+	if ask.Tool != "edit" {
 		t.Fatalf("ask.Tool = %q", ask.Tool)
 	}
 	a.AnswerToolAsk(ask.CallId, true)
@@ -338,8 +338,8 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"x.txt\",\"content\":\"x\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"x.txt\",\"content\":\"x\"}]}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"ok"}}]}`,
@@ -350,7 +350,7 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-dis"
 	a.CreateWorkspace(conv)
-	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.DisabledTools = []string{"write_file"} })
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.DisabledTools = []string{"edit"} })
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	a.StartStream(StreamRequest{Prompt: "写", ConvId: conv, RequestId: "req-dis", Model: "mock-model"})
