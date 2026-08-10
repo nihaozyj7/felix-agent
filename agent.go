@@ -449,8 +449,12 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		// 本轮有工具调用:正文段先闭合,工具占位紧跟在正文之后
 		closeTextSeg()
 
-		// 组装 assistant 消息(带 tool_calls)
+		// 组装 assistant 消息(带 tool_calls);DeepSeek 等 thinking 模型要求带 tools
+		// 的后续请求完整回传 reasoning_content,否则 API 返回 400(见官方 Thinking Mode 文档)
 		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
+		if resp.Reasoning != "" {
+			assistantMsg["reasoning_content"] = resp.Reasoning
+		}
 		tcs := make([]llmToolCall, 0, len(resp.ToolCalls))
 		for _, tc := range resp.ToolCalls {
 			tcs = append(tcs, tc)
