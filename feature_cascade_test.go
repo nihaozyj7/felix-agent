@@ -410,7 +410,7 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"remember","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"note\":\"记住:使用简体中文\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"note\":\"记住:使用简体中文\",\"scope\":\"project\"}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"已记住"}}]}`,

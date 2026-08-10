@@ -150,7 +150,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `multi_edit` | 一次调用原子应用多处替换(直接传 `[{path,edits}]` 数组,可多文件;任一失败全部不写盘;多处匹配默认替换第一处) | tools_extra.go |
-| `remember` / `forget` | 维护工作区 `MEMORY.md`(追加事实 / 按关键字删条目) | memory.go |
+| `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |
 | `kill_background` | 终止后台任务进程树(返回退出码) | background.go |

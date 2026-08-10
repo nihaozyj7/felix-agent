@@ -23,6 +23,8 @@ import (
 const (
 	agentsFile = "AGENTS.md"
 	memoryFile = "MEMORY.md"
+	// globalMemoryFile 全局记忆文件名(位于 %AppData%\nyaachat\,所有对话共享)
+	globalMemoryFile = "global_memory.md"
 )
 
 // readWorkspaceFile 读工作区内文本文件,不存在返回空串
@@ -94,50 +96,105 @@ func rewriteMemoryFile(ws, name, content string) error {
 	return os.WriteFile(filepath.Join(ws, name), []byte(content), 0o644)
 }
 
+// globalMemoryText 读全局记忆文本(%AppData%\nyaachat\global_memory.md;所有对话共享)
+func globalMemoryText() string {
+	dir, err := settingsDir()
+	if err != nil {
+		return ""
+	}
+	return readWorkspaceFile(dir, globalMemoryFile)
+}
+
+// removeMemoryLines 从目录下记忆文件删除包含关键字的所有行,返回删除条数与剩余内容。
+// 文件不存在返回「暂无记忆内容」错误;0 命中返回 (0, "", nil)。
+func removeMemoryLines(dir, name, keyword string) (removed int, remaining string, err error) {
+	path := filepath.Join(dir, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", fmt.Errorf("暂无记忆内容")
+	}
+	lines := strings.Split(string(data), "\n")
+	var kept []string
+	for _, ln := range lines {
+		if strings.Contains(ln, keyword) {
+			removed++
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	if removed == 0 {
+		return 0, "", nil
+	}
+	newContent := strings.Join(kept, "\n")
+	if err := os.WriteFile(path, []byte(newContent), 0o644); err != nil {
+		return 0, "", err
+	}
+	return removed, newContent, nil
+}
+
 /* ---------------- remember / forget 工具 ---------------- */
 
 func init() {
 	registerTool(&Tool{
 		Name:        "remember",
-		Description: "把一条持久事实追加到工作区记忆(MEMORY.md),未来每轮对话都会携带。适合记录用户偏好、项目约束、已完成的工作等。",
+		Description: "把一条持久事实追加到记忆,未来每轮对话都会携带。scope 必填:project = 写入当前对话工作区的 MEMORY.md(仅该工作区对话携带);global = 写入全局记忆(所有对话共享)。适合记录用户偏好、项目约束、已完成的工作等。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"note": { "type": "string", "description": "要记住的事实,如 \"用户偏好简体中文回复\"" }
+				"note": { "type": "string", "description": "要记住的事实,如 \"用户偏好简体中文回复\"" },
+				"scope": { "type": "string", "enum": ["project", "global"], "description": "必填:project = 当前工作区记忆;global = 全局记忆(所有对话共享)" }
 			},
-			"required": ["note"]
+			"required": ["note", "scope"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Note string `json:"note"`
+				Note  string `json:"note"`
+				Scope string `json:"scope"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			ws := ctxWorkspace(ctx)
-			out, err := appendMemoryFile(ws, memoryFile, "- "+p.Note)
-			if err != nil {
-				return "", err
+			switch p.Scope {
+			case "global":
+				dir, err := settingsDir()
+				if err != nil {
+					return "", err
+				}
+				out, err := appendMemoryFile(dir, globalMemoryFile, "- "+p.Note)
+				if err != nil {
+					return "", err
+				}
+				return "已记住(全局记忆,所有对话共享)。当前 global_memory.md:\n" + out, nil
+			case "project":
+				ws := ctxWorkspace(ctx)
+				out, err := appendMemoryFile(ws, memoryFile, "- "+p.Note)
+				if err != nil {
+					return "", err
+				}
+				return "已记住。当前 MEMORY.md:\n" + out, nil
+			default:
+				return "", fmt.Errorf("scope 必填,只能是 project 或 global")
 			}
-			return "已记住。当前 MEMORY.md:\n" + out, nil
 		},
 	})
 
 	registerTool(&Tool{
 		Name:        "forget",
-		Description: "从工作区记忆(MEMORY.md)中删除包含指定关键字的事实条目(整行删除)。",
+		Description: "从记忆(project = 当前工作区 MEMORY.md,global = 全局记忆)中删除包含指定关键字的事实条目(整行删除)。scope 必填:project 或 global。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"keyword": { "type": "string", "description": "要删除的记忆条目中的关键字,如 \"简体中文\"" }
+				"keyword": { "type": "string", "description": "要删除的记忆条目中的关键字,如 \"简体中文\"" },
+				"scope": { "type": "string", "enum": ["project", "global"], "description": "必填:project = 当前工作区记忆;global = 全局记忆" }
 			},
-			"required": ["keyword"]
+			"required": ["keyword", "scope"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
 				Keyword string `json:"keyword"`
+				Scope   string `json:"scope"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -145,33 +202,31 @@ func init() {
 			if strings.TrimSpace(p.Keyword) == "" {
 				return "", fmt.Errorf("keyword 不能为空")
 			}
-			ws := ctxWorkspace(ctx)
-			if ws == "" {
-				return "", fmt.Errorf("当前对话无工作区")
-			}
-			path := filepath.Join(ws, memoryFile)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return "", fmt.Errorf("暂无记忆内容")
-			}
-			lines := strings.Split(string(data), "\n")
-			var kept []string
-			removed := 0
-			for _, ln := range lines {
-				if strings.Contains(ln, p.Keyword) {
-					removed++
-					continue
+			var dir, name, label string
+			switch p.Scope {
+			case "project":
+				ws := ctxWorkspace(ctx)
+				if ws == "" {
+					return "", fmt.Errorf("当前对话无工作区")
 				}
-				kept = append(kept, ln)
+				dir, name, label = ws, memoryFile, "MEMORY.md"
+			case "global":
+				d, err := settingsDir()
+				if err != nil {
+					return "", err
+				}
+				dir, name, label = d, globalMemoryFile, "global_memory.md"
+			default:
+				return "", fmt.Errorf("scope 必填,只能是 project 或 global")
+			}
+			removed, remaining, err := removeMemoryLines(dir, name, p.Keyword)
+			if err != nil {
+				return "", err
 			}
 			if removed == 0 {
 				return fmt.Sprintf("未找到包含 %q 的记忆条目", p.Keyword), nil
 			}
-			newContent := strings.Join(kept, "\n")
-			if err := rewriteMemoryFile(ws, memoryFile, newContent); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("已删除 %d 条包含 %q 的记忆。剩余内容:\n%s", removed, p.Keyword, newContent), nil
+			return fmt.Sprintf("已删除 %d 条包含 %q 的记忆(%s)。剩余内容:\n%s", removed, p.Keyword, label, remaining), nil
 		},
 	})
 }

@@ -145,6 +145,12 @@ func buildAgentSystem(cfg Settings, ws string) string {
 		lang = "中文"
 	}
 	sb.WriteString("- 请始终使用「" + lang + "」回复。\n\n")
+	// 全局记忆(所有对话共享)在前,工作区记忆在后(更具体)
+	if g := globalMemoryText(); strings.TrimSpace(g) != "" {
+		sb.WriteString("## 全局记忆\n")
+		sb.WriteString(strings.TrimSpace(g))
+		sb.WriteString("\n\n")
+	}
 	if mem := workspaceMemory(ws); mem != "" {
 		sb.WriteString(mem)
 		sb.WriteString("\n\n")

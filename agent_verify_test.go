@@ -264,7 +264,7 @@ func TestForgetEmptyKeywordRejected(t *testing.T) {
 	if tool == nil {
 		t.Fatal("forget tool missing")
 	}
-	_, err := tool.Handler(context.Background(), json.RawMessage(`{"keyword":""}`))
+	_, err := tool.Handler(context.Background(), json.RawMessage(`{"keyword":"","scope":"project"}`))
 	if err == nil || !strings.Contains(err.Error(), "keyword") {
 		t.Fatalf("expected empty keyword error, got %v", err)
 	}
