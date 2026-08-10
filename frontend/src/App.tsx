@@ -4,11 +4,12 @@ import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Set
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useChatStore } from './hooks/useChatStore';
 import { blocksToText } from './utils/markdown';
-import { fontCss, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN } from './utils/fonts';
+import { fontCss } from './utils/fonts';
 import { contextLimitFor } from './utils/context';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
+import { TextPreview as TextPreviewDialog } from './components/TextPreview';
 import { StatusBar } from './components/StatusBar';
 import { Toast } from './components/Toast';
 import { ToolAskBar } from './components/ToolAskBar';
@@ -17,17 +18,15 @@ import { CloseIcon } from './components/icons';
 import type { WailsChatMessage, WailsMCPStatus, WailsStreamEvent, WailsUsage, WailsWorkspaceDiff } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
- * SettingsModal/ContextManagerModal/WorkspaceHistoryModal/TextPreviewModal 仅在
+ * SettingsModal/ContextManagerModal/WorkspaceHistoryModal 仅在
  * 打开时渲染,拆成独立 chunk 可显著减少首屏 JS 解析量。 */
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const ContextManagerModal = lazy(() => import('./components/ContextManagerModal').then((m) => ({ default: m.ContextManagerModal })));
 const WorkspaceHistoryModal = lazy(() => import('./components/WorkspaceHistoryModal').then((m) => ({ default: m.WorkspaceHistoryModal })));
-const TextPreviewModal = lazy(() => import('./components/TextPreviewModal').then((m) => ({ default: m.TextPreviewModal })));
 
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
-const SETTINGS_KEY = 'wrc-settings-v1';
 const MIN_W = 220;
 const MAX_W = 400;
 /** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms)
@@ -58,7 +57,6 @@ const DEFAULT_SETTINGS: Settings = {
   defaultModel: '',
   titleModel: '',
   models: [],
-  fontSize: 14,
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
@@ -67,13 +65,11 @@ const DEFAULT_SETTINGS: Settings = {
   sendShortcut: 'enter',
   language: '中文',
   historyLimit: 0,
-  maxRounds: 50,
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: true,
   temperature: 0.7,
   contextLimit: 'auto',
   compressThreshold: 70,
-  userProfileEnabled: true,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -87,8 +83,6 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
   if (!base.models) base.models = [];
   if (base.theme !== 'light') base.theme = 'dark';
-  if (typeof base.fontSize !== 'number' || base.fontSize < FONT_SIZE_MIN || base.fontSize > FONT_SIZE_MAX)
-    base.fontSize = FONT_SIZE_DEFAULT;
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
@@ -101,8 +95,6 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (!base.language || !base.language.trim()) base.language = '中文';
   if (base.sendShortcut !== 'ctrl' && base.sendShortcut !== 'shift') base.sendShortcut = 'enter';
   if (typeof base.historyLimit !== 'number' || base.historyLimit < 0) base.historyLimit = 0;
-  /* 单次提问工具循环轮数上限(1-1000,默认 50) */
-  if (typeof base.maxRounds !== 'number' || base.maxRounds < 1 || base.maxRounds > 1000) base.maxRounds = 50;
   if (!base.settingsShortcut || !base.settingsShortcut.code) {
     base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
   }
@@ -204,12 +196,6 @@ export default function App() {
         .catch(() => undefined)
         .finally(() => setSettingsLoaded(true));
     } else {
-      try {
-        const raw = window.localStorage.getItem(SETTINGS_KEY);
-        if (raw) setSettings(normalizeSettings(JSON.parse(raw)));
-      } catch {
-        /* ignore */
-      }
       setSettingsLoaded(true);
     }
   }, []);
@@ -379,12 +365,6 @@ export default function App() {
     const go = window.go;
     if (go?.main?.App?.SaveConfig) {
       go.main.App.SaveConfig(normalized).catch(() => toastMsg('设置保存失败'));
-    } else {
-      try {
-        window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
-      } catch {
-        /* ignore */
-      }
     }
   };
 
@@ -1428,13 +1408,14 @@ export default function App() {
           onClose={() => setHistoryOpen(false)}
           onReverted={handleReverted}
         />
-        <TextPreviewModal
-          open={!!textPreview}
-          title={textPreview?.title || ''}
-          content={textPreview?.content || ''}
-          truncated={textPreview?.truncated || false}
-          onClose={() => setTextPreview(null)}
-        />
+        {textPreview && (
+          <TextPreviewDialog
+            title={textPreview.title}
+            content={textPreview.content}
+            truncated={textPreview.truncated}
+            onClose={() => setTextPreview(null)}
+          />
+        )}
       </Suspense>
       {exeConfirmPath && (
         <div className="overlay" onClick={() => setExeConfirmPath(null)}>

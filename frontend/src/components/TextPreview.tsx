@@ -22,9 +22,13 @@ export function isTextFile(name: string): boolean {
 
 interface TextPreviewProps {
   title: string;
-  path: string;
-  /** 读取文件内容(失败返回 null) */
-  onRead: (path: string) => Promise<string | null>;
+  /** 附件场景:文件路径 + 读取回调(异步读取内容) */
+  path?: string;
+  onRead?: (path: string) => Promise<string | null>;
+  /** 气泡路径场景:内容已由后端 ReadTextPreview 读好,直接渲染(不再异步读取) */
+  content?: string;
+  /** content 模式下内容是否被截断(Go 端仅返回前 1MB) */
+  truncated?: boolean;
   onClose: () => void;
 }
 
@@ -112,28 +116,38 @@ function LinesView({ content }: { content: string }) {
   );
 }
 
-/** 文本文件预览弹层:md 渲染、其余纯文本带行号 */
-export function TextPreview({ title, path, onRead, onClose }: TextPreviewProps) {
+/** 文本文件预览弹层:md 渲染、其余纯文本带行号;支持「已读好的内容」直显模式 */
+export function TextPreview({ title, path, onRead, content, truncated, onClose }: TextPreviewProps) {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error' } | { status: 'ok'; content: string }
-  >({ status: 'loading' });
+  >(() => (content !== undefined ? { status: 'ok', content } : { status: 'loading' }));
   /* onRead 由父组件每次渲染重建,用 ref 避免触发重复读取 */
   const readRef = useRef(onRead);
   readRef.current = onRead;
 
   useEffect(() => {
+    if (content !== undefined) return; // 已有内容,直接渲染
     let cancelled = false;
     setState({ status: 'loading' });
-    readRef.current(path).then((content) => {
+    readRef.current?.(path || '').then((got) => {
       if (cancelled) return;
-      setState(content === null ? { status: 'error' } : { status: 'ok', content });
+      setState(got === null || got === undefined ? { status: 'error' } : { status: 'ok', content: got });
     }).catch(() => {
       if (!cancelled) setState({ status: 'error' });
     });
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, content]);
+
+  /* Esc 关闭 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const isMd = isMarkdownFile(title);
   const blocks = useMemo(
@@ -153,6 +167,7 @@ export function TextPreview({ title, path, onRead, onClose }: TextPreviewProps) 
           </button>
         </div>
         <div className="dialog-body text-preview-body scroll">
+          {truncated && <div className="set-hint">内容过长,仅展示部分(完整内容可用默认程序打开)</div>}
           {state.status === 'loading' && <div className="text-preview-state">加载中…</div>}
           {state.status === 'error' && <div className="text-preview-state">无法读取该文件</div>}
           {state.status === 'ok' &&

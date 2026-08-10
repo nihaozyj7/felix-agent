@@ -571,14 +571,12 @@ function Attachments({
     if (busy) return;
     setBusy(true);
     try {
-      // 优先内联预览(Go 端已把相对 css/js/图片内联进文档),失败退回原文
+      // HTML 附件统一走内联预览(Go 端把相对 css/js/图片内联为自包含文档);
+      // 失败时不再回退 ReadAttachment(避免两条读取链路并存,保留最优一条)
       const html = await onReadInlineHtml(a.path);
       if (html !== null) {
         setPreview({ name: a.name, html });
-        return;
       }
-      const plain = await onRead(a.path);
-      if (plain !== null) setPreview({ name: a.name, html: plain });
     } finally {
       setBusy(false);
     }
@@ -961,7 +959,7 @@ const MessageItem = memo(function MessageItem({
 });
 
 /* ============ 空状态 ============ */
-function EmptyState({ onChip }: { onChip: (q: string) => void }) {
+function EmptyState() {
   return (
     <div className="empty">
       <div className="empty-icon">
@@ -979,7 +977,6 @@ interface MessageListProps {
   messages: ChatMessage[];
   /** 当前是否有流式回复在接收(自动滚动跟随仅流式期间生效) */
   streaming: boolean;
-  onChip: (q: string) => void;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -998,7 +995,6 @@ export function MessageList({
   convId,
   messages,
   streaming,
-  onChip,
   onSaveAttachment,
   onReadAttachment,
   onReadInlineHtml,
@@ -1019,7 +1015,6 @@ export function MessageList({
    * 这里用 ref 保存最新回调,对外只暴露空依赖的稳定包装(调用时始终走最新实现,
    * 行为与直接透传完全一致),让非目标消息的 memo 生效。 */
   const cbRef = useRef({
-    onChip,
     onSaveAttachment,
     onReadAttachment,
     onReadInlineHtml,
@@ -1032,7 +1027,6 @@ export function MessageList({
     onOpenPath,
   });
   cbRef.current = {
-    onChip,
     onSaveAttachment,
     onReadAttachment,
     onReadInlineHtml,
@@ -1046,7 +1040,6 @@ export function MessageList({
   };
   const stable = useMemo(
     () => ({
-      onChip: (q: string) => cbRef.current.onChip(q),
       onSaveAttachment: (p: string) => cbRef.current.onSaveAttachment(p),
       onReadAttachment: (p: string) => cbRef.current.onReadAttachment(p),
       onReadInlineHtml: (p: string) => cbRef.current.onReadInlineHtml(p),
@@ -1193,7 +1186,7 @@ export function MessageList({
     <div className="messages-wrap">
       <div className="messages scroll" ref={ref} onScroll={handleScroll}>
         {messages.length === 0 ? (
-          <EmptyState onChip={stable.onChip} />
+          <EmptyState />
         ) : (
           messages.map((m) => (
             <MessageItem

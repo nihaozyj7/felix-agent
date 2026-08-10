@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types'
-import { FONT_OPTIONS } from '../utils/fonts'
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons'
 
 interface SettingsModalProps {
@@ -165,6 +164,9 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
   const [saveState, setSaveState] = useState('● 已保存')
   const saveTimer = useRef<number | null>(null)
 
+  /* 系统已安装字体(后端 ListSystemFonts 获取;为空时仅显示「跟随系统」) */
+  const [sysFonts, setSysFonts] = useState<string[]>([])
+
   /* 最新草稿镜像:供录制快捷键等回调写入时基于最新值(避免覆盖期间的其他修改) */
   const draftRef = useRef(initial)
   draftRef.current = draft
@@ -197,6 +199,11 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
       setExpandedMCP({})
       setConnState({ text: '— 未测试', ok: null })
       setSaveState('● 已保存')
+      /* 打开时拉取系统字体列表 */
+      setSysFonts([])
+      window.go?.main?.App?.ListSystemFonts?.()
+        .then((list) => setSysFonts(Array.isArray(list) ? list : []))
+        .catch(() => setSysFonts([]))
       if (initial.mcpServers.some((s) => s.enabled)) {
         onRefreshMCP().then(setMcpStatus).catch(() => undefined)
       }
@@ -658,14 +665,15 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                     <div className="setting-ctrl">
                       <select
                         className="qs-input"
-                        style={ { width: 140 } }
+                        style={ { width: 160 } }
                         value={ draft.fontFamily }
                         onChange={ (e) => set('fontFamily', e.target.value) }
                         aria-label="内容字体"
                       >
-                        { FONT_OPTIONS.map((f) => (
-                          <option key={ f.key } value={ f.key }>
-                            { f.label }
+                        <option value="system">系统默认</option>
+                        { sysFonts.map((f) => (
+                          <option key={ f } value={ f }>
+                            { f }
                           </option>
                         )) }
                       </select>
@@ -691,22 +699,6 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                         placeholder="中文"
                         aria-label="回复语言"
                       />
-                    </div>
-                  </div>
-                  <div className="setting-row">
-                    <div className="setting-label">
-                      记忆<small>让 AI 了解用户:记录你的偏好、行事准则、习惯,后续对话自动贴合</small>
-                    </div>
-                    <div className="setting-ctrl">
-                      <label className="switch" title={ draft.userProfileEnabled ? '开启:AI 会维护用户画像文件并了解你的偏好' : '关闭:AI 不再读取/记录用户画像' }>
-                        <input
-                          type="checkbox"
-                          checked={ draft.userProfileEnabled }
-                          onChange={ (e) => set('userProfileEnabled', e.target.checked) }
-                          aria-label="用户记忆"
-                        />
-                        <span></span>
-                      </label>
                     </div>
                   </div>
                   <div className="setting-row">
@@ -1063,7 +1055,7 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">
-                      压缩阈值<small>上下文占比达到该值后触发压缩(功能尚未实现,状态栏占比会警示提示)</small>
+                      压缩阈值<small>上下文占比达到该值后,继续对话将自动压缩旧消息</small>
                     </div>
                     <div className="setting-ctrl">
                       <input

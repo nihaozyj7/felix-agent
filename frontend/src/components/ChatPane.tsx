@@ -132,7 +132,6 @@ export function ChatPane(props: ChatPaneProps) {
         convId={convId}
         messages={messages}
         streaming={streaming}
-        onChip={onSend}
         onSaveAttachment={onSaveAttachment}
         onReadAttachment={onReadAttachment}
         onReadInlineHtml={onReadInlineHtml}

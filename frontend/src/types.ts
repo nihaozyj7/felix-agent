@@ -187,7 +187,6 @@ export interface Settings {
   defaultModel: string; // 默认对话模型(对话界面未显式选择时使用)
   titleModel: string; // 标题/摘要生成模型
   models: string[];
-  fontSize: number;
   theme: 'dark' | 'light';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
@@ -199,17 +198,14 @@ export interface Settings {
   language: string; // 回复语言(注入 system prompt,强制模型使用该语言回复,默认为中文)
   sendShortcut: 'enter' | 'ctrl' | 'shift'; // 发送消息快捷键
   historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
-  maxRounds: number; // 单次提问的工具循环轮数上限(默认 50,1-1000)
   settingsShortcut: ShortcutConfig; // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
   /* ---- 生成参数 ---- */
   defaultThinking: boolean; // 新建对话默认的思考模式(对话界面开关只对当前对话生效)
   temperature: number; // 温度 0-2(默认 0.7)
   /** 上下文数量(token 上限):'auto' = 按内置模型上下文支持表自动匹配,数字 = 用户自定义 */
   contextLimit: number | 'auto';
-  /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(压缩逻辑暂未实现,仅状态栏提示) */
+  /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(Go 端自动压缩旧消息) */
   compressThreshold: number;
-  /** 用户记忆开关(用户画像):AI 记录并了解用户的偏好/行事准则/习惯 */
-  userProfileEnabled: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
