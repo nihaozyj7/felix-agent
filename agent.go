@@ -300,10 +300,15 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	var totalUsage Usage
 	start := time.Now()
 
-	// 累积所有轮次的正文输出(轮次之间用 --- 分割线分隔,最终 done 发送全文,
-	// 避免工具调用后前面轮次的输出被覆盖丢失)
-	var allContent strings.Builder
-	prevHadTools := false
+	// 累积所有轮次的正文输出(每轮独立 text 段;最终 done 发送全文拼接,
+	// 段间用 --- 分割线分隔,便于持久化与历史兼容)
+	var textParts []string
+	var thinkParts []string
+	// 段状态跟踪:当前打开的 think/text 段(用于段事件边界判断)
+	lastThinkSeg := ""
+	hasOpenThink := false
+	lastTextSeg := ""
+	hasOpenText := false
 
 	// 循环检测:记录每轮的"工具调用指纹"(工具名+参数摘要拼接),
 	// 相同指纹出现 loopRepeatTimes 次即视为疑似循环,弹窗让用户决定。
@@ -319,6 +324,13 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
+		// 每轮工具调用前闭合正文段(工具占位紧跟正文,符合"不着急闭合正文"的语义)
+		closeTextSeg := func() {
+			if hasOpenText {
+				a.emitStream(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
+				hasOpenText = false
+			}
+		}
 		// 上下文预算检查:每轮调用前估算一次(毫秒级);超过阈值才触发摘要压缩(低频)
 		if est := estimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
 			if removed, covered, summary := a.compactMessages(ctx, req.ConvId, baseURL, apiKey, cfg, &messages, ctxLimit); removed > 0 {
@@ -332,26 +344,35 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 					CoveredCount: covered})
 			}
 		}
-		// 上一轮调用了工具且已有累积输出 → 本轮首次出现文本时先插入分割线
-		// (仅当本轮真的有文本时才插,避免连续工具调用轮产生多余分隔线)
-		pendingSep := prevHadTools && allContent.Len() > 0
-		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature,
-			func(delta string) {
-				if pendingSep {
-					sep := "\n\n---\n\n"
-					allContent.WriteString(sep)
-					a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, Delta: sep})
-					pendingSep = false
+		resp, err := a.streamLLMWithTools(ctx, baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, round,
+			// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
+			func(segId, delta string) {
+				if segId != lastThinkSeg {
+					a.emitStream(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+					lastThinkSeg = segId
+					hasOpenThink = true
 				}
-				allContent.WriteString(delta)
-				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, Delta: delta})
+				a.emitStream(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 			},
-			func(delta string) {
-				a.emitStream(StreamEvent{Kind: "chunk", ConvId: req.ConvId, RequestId: req.RequestId, ThinkDelta: delta})
+			// 思考段闭合:正文开始或本轮流结束
+			func(segId string) {
+				if hasOpenThink {
+					a.emitStream(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+					hasOpenThink = false
+				}
+			},
+			// 正文段:段 id 变化即新段(text_begin + 首个增量)
+			func(segId, delta string) {
+				if segId != lastTextSeg {
+					a.emitStream(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+					lastTextSeg = segId
+					hasOpenText = true
+				}
+				a.emitStream(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 			},
 			// 工具名在流中一出现即显示到工具条(转圈表示执行中)
 			func(index int, name string) {
-				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+				a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: mcpToolLabel(name), Round: round})
 			},
 		)
@@ -367,23 +388,30 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		totalUsage.CacheHitTokens += resp.Usage.CacheHitTokens
 		totalUsage.CacheMissTokens += resp.Usage.CacheMissTokens
 		totalUsage.ReasoningTokens += resp.Usage.ReasoningTokens
+		if resp.Content != "" {
+			textParts = append(textParts, resp.Content)
+		}
+		if resp.Reasoning != "" {
+			thinkParts = append(thinkParts, resp.Reasoning)
+		}
 
 		// 每轮工具调用结束(模型返回具体用量)立即上报本轮用量:前端据此实时累加
 		// 会话统计、刷新上下文占用,不必等整个 agent 循环结束(一轮可能长达数分钟)。
 		a.emitStream(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
 
-		// 无工具调用 → 完成(正文/思考增量已通过 chunk 实时推送,这里补发 done,
+		// 无工具调用 → 完成(段增量已通过段事件实时推送,这里闭合正文段后补发 done,
 		// Content 为所有轮次累积输出,含 --- 分割线)
 		if len(resp.ToolCalls) == 0 {
-			content := allContent.String()
+			closeTextSeg()
+			content := strings.Join(textParts, "\n\n---\n\n")
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
 			}
 			// 变更文件展示:本次写工具修改过的文件以 show_files 附件形式排在回复末尾
-			// (前端 MessageList 已按 show_files 步骤渲染附件;锚点取当前正文长度 → 末尾)
+			// (前端按 tool 段渲染附件,位置即段序末尾)
 			if atts := attachChangedFiles(actx); len(atts) > 0 {
 				callId := "stream-changed-files"
-				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+				a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: "show_files", Round: round})
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: "show_files",
@@ -392,12 +420,13 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			}
 			a.emitStream(StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
-				Content: content, Usage: &totalUsage,
+				Content: content, ThinkContent: strings.Join(thinkParts, ""), Usage: &totalUsage,
 				TotalMs: time.Since(start).Milliseconds(),
 			})
 			return
 		}
-		prevHadTools = true
+		// 本轮有工具调用:正文段先闭合,工具占位紧跟在正文之后
+		closeTextSeg()
 
 		// 组装 assistant 消息(带 tool_calls)
 		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
@@ -427,8 +456,8 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				tool = &Tool{Name: toolName, Description: "MCP 工具", ReadOnly: a.mcpToolReadOnly(toolName)}
 			}
 			if tool == nil {
-				// 未知工具:反馈给模型(先发 tool_call 让前端展示该步骤)
-				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+				// 未知工具:反馈给模型(先发 tool_begin 让前端展示该步骤)
+				a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "未知工具"})
@@ -439,7 +468,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			}
 			// 禁用工具检查
 			if disabled[toolName] {
-				a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+				a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
 				a.emitStream(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "工具已被禁用"})
@@ -455,10 +484,10 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				if runCommandYoloSkipConfirm(cfg, tool, argsRaw, ctxWorkspace(actx)) {
 					allowed = true
 				} else {
-					a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
+					a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 						CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 					allowed = a.requestToolAsk(ctx, StreamEvent{
-						Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
+						Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
 					}, toolName, tc.Function.Arguments)
 				}
 			}
@@ -471,9 +500,9 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 				continue
 			}
 
-			// 执行
-			a.emitStream(StreamEvent{Kind: "tool_call", ConvId: req.ConvId, RequestId: req.RequestId,
-				CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+			// 执行(tool_begin 幂等:流中已上报工具名,这里补全参数;前端合并保留 running 状态)
+			a.emitStream(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+				CallId: callId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 			// 执行。run_command 自带超时(最长 30 分钟),agent 层不额外套 300s
 			// 硬超时(否则超过 5 分钟的编译/测试命令会被提前砍掉);其余工具统一兜底。
 			toolCtx := actx
@@ -616,13 +645,17 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 	}
 }
 
-// streamLLMWithTools 流式调用(stream:true),通过回调实时推送 content / 思考增量,
-// 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments);
+// streamLLMWithTools 流式调用(stream:true),通过回调实时推送思考/正文段增量,
+// 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments)。
+// 段语义:思考段与正文段严格有序(思考必在正文前,正文开始后到达的思考增量
+// 视为异常交错直接丢弃,保证界面按"思考 → 正文"顺序重建);段 id 由本函数
+// 生成(think-<round>-<n> / text-<round>),回调首个增量即代表段创建。
 // 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
 // 流结束后返回完整 content、reasoning、tool_calls 与 usage。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking bool, temperature float64,
-	onContent, onThink func(delta string), onToolStart func(index int, name string)) (*llmResp, error) {
+	messages []map[string]any, tools []map[string]any, thinking bool, temperature float64, round int,
+	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
+	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 
 	body := map[string]any{
 		"model":    model,
@@ -679,6 +712,10 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 
 	var fullContent, fullReasoning strings.Builder
 	var usage Usage
+	// 段状态:当前打开的思考/正文段 id(段序忠实反映到达顺序,思考增量不丢弃)
+	thinkSeg := ""
+	textSeg := ""
+	thinkN := 0
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	for scanner.Scan() {
@@ -745,14 +782,29 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 			d := ch.Delta
 			if d.Content != "" {
 				fullContent.WriteString(d.Content)
-				if onContent != nil {
-					onContent(d.Content)
+				if textSeg == "" {
+					// 正文首增量:闭合思考段,创建正文段(思考必在正文前)
+					if thinkSeg != "" && onThinkEnd != nil {
+						onThinkEnd(thinkSeg)
+						thinkSeg = ""
+					}
+					textSeg = fmt.Sprintf("text-%d", round)
+				}
+				if onTextDelta != nil {
+					onTextDelta(textSeg, d.Content)
 				}
 			}
 			if d.Reasoning != "" {
+				// 思考增量始终保留:正文未开始时归入当前思考段;正文已开始
+				// (异常交错,如先出正文后补思考)则新建思考段追加,段序列忠实
+				// 反映到达顺序,不丢内容
 				fullReasoning.WriteString(d.Reasoning)
-				if onThink != nil {
-					onThink(d.Reasoning)
+				if thinkSeg == "" {
+					thinkN++
+					thinkSeg = fmt.Sprintf("think-%d-%d", round, thinkN)
+				}
+				if onThinkDelta != nil {
+					onThinkDelta(thinkSeg, d.Reasoning)
 				}
 			}
 			for _, tc := range d.ToolCalls {
@@ -777,6 +829,11 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	// 流结束:若思考段仍开着(本轮只有思考无正文),闭合它
+	if thinkSeg != "" && onThinkEnd != nil {
+		onThinkEnd(thinkSeg)
+		thinkSeg = ""
 	}
 
 	// 按 index 升序还原 tool_calls

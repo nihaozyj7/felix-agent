@@ -1,9 +1,8 @@
-
 package main
 
 import (
 	"context"
-		"fmt"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,7 +68,7 @@ func TestRunAgentFirstMessageNotSwallowed(t *testing.T) {
 	a.emitHook = func(ev StreamEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		if ev.Kind == "chunk" {
+		if ev.Kind == "text_delta" {
 			chunkText.WriteString(ev.Delta)
 		}
 		if ev.Kind == "done" {

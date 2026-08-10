@@ -443,9 +443,10 @@ func TestStreamLLMWithTools(t *testing.T) {
 
 	var gotContent, gotThink strings.Builder
 	var toolStarts []string
-	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7,
-		func(d string) { gotContent.WriteString(d) },
-		func(d string) { gotThink.WriteString(d) },
+	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+		func(segId, d string) { gotThink.WriteString(d) },
+		func(segId string) {},
+		func(segId, d string) { gotContent.WriteString(d) },
 		func(index int, name string) { toolStarts = append(toolStarts, name) },
 	)
 	if err != nil {
@@ -568,8 +569,8 @@ func TestUsageReasoningExtraction(t *testing.T) {
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
 			defer srv.Close()
-			resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7,
-				func(string) {}, func(string) {}, func(int, string) {},
+			resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+				func(string, string) {}, func(string) {}, func(string, string) {}, func(int, string) {},
 			)
 			if err != nil {
 				t.Fatal(err)

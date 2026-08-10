@@ -37,15 +37,16 @@ type Usage struct {
 }
 
 type StreamEvent struct {
-	Kind         string `json:"kind"` // "start" | "chunk" | "tool_call" | "tool_result" | "tool_ask" | "loop_detected" | "context_compacted" | "done" | "error"
-	Seq          uint64 `json:"seq"`  // 事件全局序号(emitStream 统一分配,单调递增)
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_result" | "tool_ask" | "usage" | "loop_detected" | "context_compacted" | "done" | "error"
+	Seq  uint64 `json:"seq"`  // 事件全局序号(emitStream 统一分配,单调递增)
+	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
+	SegId        string `json:"segId,omitempty"`
 	ConvId       string `json:"convId"`
 	RequestId    string `json:"requestId"`
 	Model        string `json:"model"`
-	Delta        string `json:"delta,omitempty"`        // 正文增量
-	ThinkDelta   string `json:"thinkDelta,omitempty"`   // 思考内容增量
-	Content      string `json:"content,omitempty"`      // done:完整正文
-	ThinkContent string `json:"thinkContent,omitempty"` // done:完整思考内容
+	Delta        string `json:"delta,omitempty"`        // 段增量(think_delta / text_delta)
+	Content      string `json:"content,omitempty"`      // done:全部轮次正文拼接(段间 --- 分隔)
+	ThinkContent string `json:"thinkContent,omitempty"` // done:全部轮次思考拼接
 	Error        string `json:"error,omitempty"`
 	Usage        *Usage `json:"usage,omitempty"`
 	FirstMs      int64  `json:"firstMs,omitempty"`
