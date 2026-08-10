@@ -21,7 +21,7 @@
 | 前端 | React 18 + TypeScript + Vite 5(仅 react/react-dom 两个运行时依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 15 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 14 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -35,7 +35,7 @@
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\nyaachat\toolcache\(工作区外)
 ├── tools.go            # 内置工具:ls / read / edit / grep / replace / run_command
-├── tools_extra.go      # 增强工具:glob / multi_edit / delete_range
+├── tools_extra.go      # 增强工具:glob / multi_edit
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
@@ -149,8 +149,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `replace` | 精确文本替换(多处匹配默认只替换第一处,`replace_all:true` 全部替换);限工作区内 | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
-| `multi_edit` | 一次调用原子应用多处替换,任一失败整个文件不变 | tools_extra.go |
-| `delete_range` | 按起止行锚删除连续段落(锚需唯一;`inclusive` 控制是否保留锚行) | tools_extra.go |
+| `multi_edit` | 一次调用原子应用多处替换(多处匹配默认替换第一处),任一失败整个文件不变 | tools_extra.go |
 | `remember` / `forget` | 维护工作区 `MEMORY.md`(追加事实 / 按关键字删条目) | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |

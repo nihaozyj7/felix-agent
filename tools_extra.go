@@ -13,10 +13,9 @@ import (
 
 /* ================= 增强工具(参考 reasonix 工具面按轻量定位裁剪) =================
  *
- * 借鉴 reasonix 内置工具中性价比最高的三项,补充现有工具面的短板:
+ * 借鉴 reasonix 内置工具中性价比最高的两项,补充现有工具面的短板:
  *   - glob:按模式找文件(支持 ** 递归),补充 ls 不递归、摸结构要逐层翻的问题
  *   - multi_edit:一次调用内原子应用多处文本替换,全部成功才写盘,减少模型往返轮数
- *   - delete_range:按起止行锚删除连续段落,锚只需唯一匹配一行,大段内容不必进上下文
  *
  * 安全模型与现有工具一致:写入类目标一律经 secureWriteTarget 校验(工作区所有权)。
  */
@@ -242,109 +241,6 @@ func init() {
 			}
 			noteChangedFile(ctx, full)
 			return fmt.Sprintf("已应用 %d 项编辑(共替换 %d 处),文件 %s", len(p.Edits), total, p.Path), nil
-		},
-	})
-}
-
-/* ---------------- delete_range:行锚删除 ---------------- */
-
-func init() {
-	registerTool(&Tool{
-		Name:        "delete_range",
-		Description: "删除文件中由起始/结束锚点界定的连续行段。锚点为整行精确文本,每个锚必须唯一匹配文件中的一行。默认连同锚行一起删除(inclusive=true);传 inclusive=false 则保留两个锚行、只删中间内容。适合删除大段代码/文本而无需把整段内容传入上下文。仅限工作区内文件。",
-		ReadOnly:    false,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
-				"start_anchor": { "type": "string", "description": "删除区间起始行的整行文本(必须与文件中某一行完全一致且唯一)" },
-				"end_anchor": { "type": "string", "description": "删除区间结束行的整行文本(必须与文件中某一行完全一致且唯一,须位于 start_anchor 之后)" },
-				"inclusive": { "type": "boolean", "description": "可选:是否包含两个锚行,默认 true;false 表示保留锚行只删中间" }
-			},
-			"required": ["path", "start_anchor", "end_anchor"]
-		}`),
-		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Path        string `json:"path"`
-				StartAnchor string `json:"start_anchor"`
-				EndAnchor   string `json:"end_anchor"`
-				Inclusive   *bool  `json:"inclusive"` // 指针:未传 = 默认 true(连同锚行删除)
-			}
-			if err := json.Unmarshal(args, &p); err != nil {
-				return "", err
-			}
-			full, err := resolveWritePath(ctx, p.Path)
-			if err != nil {
-				return "", err
-			}
-			if p.StartAnchor == "" || p.EndAnchor == "" {
-				return "", fmt.Errorf("start_anchor 与 end_anchor 不能为空")
-			}
-			info, err := os.Stat(full)
-			if err != nil {
-				return "", fmt.Errorf("无法访问 %s: %v", p.Path, err)
-			}
-			if info.IsDir() {
-				return "", fmt.Errorf("%s 是目录,delete_range 只支持文件", p.Path)
-			}
-			if info.Size() > 2<<20 {
-				return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
-			}
-			data, err := os.ReadFile(full)
-			if err != nil {
-				return "", err
-			}
-			lines := strings.Split(string(data), "\n")
-			total := len(lines)
-			if total > 0 && lines[total-1] == "" {
-				total-- // 文件以 \n 结尾时 split 多出空串,不算行
-			}
-			// 锚定位:整行(去行尾 \r)与锚完全一致,且必须唯一
-			sIdx, eIdx := -1, -1
-			for i := 0; i < total; i++ {
-				line := strings.TrimSuffix(lines[i], "\r")
-				if line == p.StartAnchor {
-					if sIdx != -1 {
-						return "", fmt.Errorf("start_anchor 匹配到多行,请提供更具体的行文本")
-					}
-					sIdx = i
-				}
-				if line == p.EndAnchor {
-					if eIdx != -1 {
-						return "", fmt.Errorf("end_anchor 匹配到多行,请提供更具体的行文本")
-					}
-					eIdx = i
-				}
-			}
-			if sIdx == -1 {
-				return "", fmt.Errorf("未找到 start_anchor 所在行: %q", truncate(p.StartAnchor, 40))
-			}
-			if eIdx == -1 {
-				return "", fmt.Errorf("未找到 end_anchor 所在行: %q", truncate(p.EndAnchor, 40))
-			}
-			if sIdx > eIdx {
-				return "", fmt.Errorf("start_anchor 所在行(%d)在 end_anchor(%d)之后,无法删除", sIdx+1, eIdx+1)
-			}
-			if p.Inclusive != nil && !*p.Inclusive {
-				// 保留两个锚行:只删中间
-				if sIdx+1 >= eIdx {
-					return "", fmt.Errorf("两锚行相邻,中间没有可删除的内容(或传 inclusive:true 连同锚行一起删除)")
-				}
-				sIdx++
-				eIdx--
-			}
-			removed := eIdx - sIdx + 1
-			var kept []string
-			kept = append(kept, lines[:sIdx]...)
-			kept = append(kept, lines[eIdx+1:]...)
-			newContent := strings.Join(kept, "\n")
-			if err := os.WriteFile(full, []byte(newContent), 0o644); err != nil {
-				return "", err
-			}
-			noteChangedFile(ctx, full)
-			return fmt.Sprintf("已删除第 %d-%d 行(共 %d 行);剩余 %d 行:\n- %d | %s\n- %d | %s",
-				sIdx+1, eIdx+1, removed, total-removed,
-				sIdx+1, truncate(lines[sIdx], 60), eIdx+1, truncate(lines[eIdx], 60)), nil
 		},
 	})
 }
