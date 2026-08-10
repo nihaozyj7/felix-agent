@@ -39,6 +39,40 @@ export interface ConversationUsage {
   thinkingTokens: number;
 }
 
+/** 消息段(数据驱动气泡模型:一条 AI 回复 = 有序的段序列)。
+ * think 段:思考过程(每轮独立);text 段:正文(markdown);tool 段:工具调用状态。
+ * open = 段仍在流式接收中(渲染时显示光标);tool 段位置即段序,不依赖文本锚点。 */
+export type Seg =
+  | {
+      type: 'think';
+      id: string;
+      text: string;
+      open: boolean;
+      round?: number;
+    }
+  | {
+      type: 'text';
+      id: string;
+      text: string;
+      open: boolean;
+      round?: number;
+    }
+  | {
+      type: 'tool';
+      id: string; // callId
+      tool: string;
+      label?: string;
+      args?: string;
+      status: 'running' | 'done' | 'error' | 'denied' | 'interrupted';
+      result?: string;
+      error?: string;
+      attachments?: Attachment[];
+      durMs?: number;
+      time?: string;
+      ts?: number;
+      round?: number;
+    };
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
@@ -47,7 +81,9 @@ export interface ChatMessage {
   think?: string;
   /** 富文本块数据(轻量 markdown 渲染产物;与 text 字段二选一) */
   blocks?: Block[];
-  /** 用户消息纯文本 / AI 流式累积全文 */
+  /** 消息段模型(数据驱动:AI 回复的有序段序列;取代 text/think/steps 三字段) */
+  segments?: Seg[];
+  /** 用户消息纯文本 / AI 流式累积全文(旧数据兼容) */
   text?: string;
   /** 正在流式回复中 */
   streaming?: boolean;

@@ -32,25 +32,39 @@ export interface WailsUsage {
   reasoningTokens: number;
 }
 
-/** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷 */
+/** Go 端 runtime.EventsEmit("chat:stream", ...) 的事件载荷。
+ * 段事件协议:think_begin/think_delta/think_end、text_begin/text_delta/text_end 表达
+ * 消息内容的有序段结构(每轮独立思考/正文段);tool_begin 幂等占位 + tool_result 更新;
+ * 所有事件带全局 seq(单调递增),前端据此对事件日志排序/重放。 */
 export interface WailsStreamEvent {
   kind:
     | 'start'
-    | 'chunk'
-    | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
-    | 'tool_call'
+    | 'think_begin'
+    | 'think_delta'
+    | 'think_end'
+    | 'text_begin'
+    | 'text_delta'
+    | 'text_end'
+    | 'tool_begin'
     | 'tool_result'
     | 'tool_ask'
+    | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
     | 'loop_detected'
     | 'context_compacted'
     | 'done'
     | 'error';
+  /** 事件全局序号(Go 端 emitStream 统一分配,单调递增) */
+  seq?: number;
+  /** 段 id(think/text 段:think-<round>-<n> / text-<round>) */
+  segId?: string;
   convId: string;
   requestId: string;
   model?: string;
+  /** 段增量(think_delta / text_delta) */
   delta?: string;
-  thinkDelta?: string;
+  /** done:全部轮次正文拼接(段间 --- 分隔,持久化兼容) */
   content?: string;
+  /** done:全部轮次思考拼接 */
   thinkContent?: string;
   error?: string;
   usage?: WailsUsage;
