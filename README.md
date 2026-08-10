@@ -143,7 +143,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 工具 | 说明 | 代码 |
 |---|---|---|
 | `ls` | 列出目录条目(不递归,大目录截断 200 项;隐藏 `.git` 与对话快照) | tools.go |
-| `read` | 读文件:行号区间(`line_from/line_to`)、字符偏移翻页(`offset/limit`)、超 200KB 截断 | tools.go |
+| `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件 | tools.go |
 | `edit` | 写入文件(覆盖):`files:[{path,content}]` 数组一次写一个或多个文件;自动建父目录;限工作区内 | tools.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
 | `replace` | 精确文本替换(多处匹配默认只替换第一处,`replace_all:true` 全部替换);限工作区内 | tools.go |

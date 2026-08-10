@@ -170,7 +170,7 @@ func (a *App) previewResult(convId, toolName string, args json.RawMessage, resul
 	if err != nil {
 		return preview, ""
 	}
-	return fmt.Sprintf("[结果已保存] %s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read 读取该路径(支持 offset 翻页)。",
+	return fmt.Sprintf("[结果已保存] %s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read 读取该路径(start_line/end_line 行号翻页)。",
 		path, len([]rune(result)), preview), path
 }
 

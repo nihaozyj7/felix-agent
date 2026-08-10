@@ -47,7 +47,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   multi_edit: { path: '文件路径', edits: '编辑项列表' },
   glob: { pattern: '模式', dir: '目录' },
   edit: { files: '文件列表' },
-  read: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
+  read: { path: '文件路径', start_line: '起始行号', end_line: '结束行号' },
   ls: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },
   remember: { note: '记忆内容' },
