@@ -82,3 +82,101 @@ func TestPathHasGitSegment(t *testing.T) {
 		}
 	}
 }
+/* ================= ls 递归 depth 与 .gitignore 过滤 ================= */
+
+// ls depth:缺省不递归,1=一层子目录,负数=无限递归
+func TestLsRecursiveDepth(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	mk := func(p, content string) {
+		full := filepath.Join(ws, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("a.txt", "x")
+	mk("sub/b.txt", "y")
+	mk("sub/deep/c.txt", "z")
+	tool := findBuiltinTool("ls")
+
+	// 缺省:不递归,只列直接子项
+	res, err := tool.Handler(ctx, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "a.txt") || !strings.Contains(res, "sub/") {
+		t.Fatalf("缺省应只列直接子项: %q", res)
+	}
+	if strings.Contains(res, "b.txt") {
+		t.Fatalf("缺省不应出现子目录内容: %q", res)
+	}
+	// depth=1:含一层子目录内容
+	res, err = tool.Handler(ctx, json.RawMessage(`{"depth":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "sub/b.txt") {
+		t.Fatalf("depth=1 应含 sub/b.txt: %q", res)
+	}
+	if strings.Contains(res, "deep/c.txt") {
+		t.Fatalf("depth=1 不应含 deep/c.txt: %q", res)
+	}
+	// depth=-1:无限递归
+	res, err = tool.Handler(ctx, json.RawMessage(`{"depth":-1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "sub/deep/c.txt") {
+		t.Fatalf("depth=-1 应含 deep/c.txt: %q", res)
+	}
+}
+
+// ls 默认按 .gitignore 过滤被排除的文件/路径
+func TestLsGitignoreFilter(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	mk := func(p, content string) {
+		full := filepath.Join(ws, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(".gitignore", "build/\n*.log\n")
+	mk("build/x.txt", "x")
+	mk("src/a.go", "package main")
+	mk("notes.md", "n")
+	mk("tmp/err.log", "e")
+	tool := findBuiltinTool("ls")
+
+	// 缺省不递归:被排除的直接子项不显示
+	res, err := tool.Handler(ctx, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res, "build/") {
+		t.Fatalf("build/ 应被 gitignore 过滤: %q", res)
+	}
+	if strings.Contains(res, "err.log") {
+		t.Fatalf("*.log 应被过滤: %q", res)
+	}
+	if !strings.Contains(res, "notes.md") || !strings.Contains(res, "src/") {
+		t.Fatalf("应包含未排除项: %q", res)
+	}
+	// 递归时同样过滤
+	res, err = tool.Handler(ctx, json.RawMessage(`{"depth":-1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res, "build") {
+		t.Fatalf("递归时 build 应被过滤: %q", res)
+	}
+	if !strings.Contains(res, "src/a.go") {
+		t.Fatalf("递归时应含 src/a.go: %q", res)
+	}
+}
