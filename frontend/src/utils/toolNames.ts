@@ -3,8 +3,7 @@
 const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
-  edit: '写入文件',
-  replace: '替换内容',
+  edit: '写入文件',  replace: '替换内容',
   multi_edit: '批量编辑',
   glob: '搜索文件',
   grep: '搜索文本',
@@ -46,7 +45,6 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   replace: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
   multi_edit: { path: '文件路径', edits: '编辑项列表' },
   glob: { pattern: '模式', dir: '目录' },
-  edit: { files: '文件列表' },
   read: { path: '文件路径', start_line: '起始行号', end_line: '结束行号' },
   ls: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },

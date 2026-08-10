@@ -263,38 +263,30 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "写入文件(覆盖)。接收 files 数组,一次调用可写一个或多个文件;每项含 path(文件路径)与 content(完整内容)。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建;写入单个文件也传数组,如 files:[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]。",
+		Description: "写入文件(覆盖)。参数直接传数组,一次调用可写一个或多个文件,每项为 {path, content};如 [{\"path\":\"notes/plan.md\",\"content\":\"...\"}, ...],写单个文件也传数组(仅一项)。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"files": {
-					"type": "array",
-					"items": {
-						"type": "object",
-						"properties": {
-							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
-							"content": { "type": "string", "description": "要写入的完整内容" }
-						},
-						"required": ["path", "content"]
-					},
-					"description": "待写入的文件列表,至少 1 项;按序逐个写入(先全部校验路径合法性,再逐个写盘)"
-				}
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
+					"content": { "type": "string", "description": "要写入的完整内容" }
+				},
+				"required": ["path", "content"]
 			},
-			"required": ["files"]
+			"minItems": 1
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Files []struct {
-					Path    string `json:"path"`
-					Content string `json:"content"`
-				} `json:"files"`
+			var files []struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := json.Unmarshal(args, &files); err != nil {
 				return "", err
 			}
-			if len(p.Files) == 0 {
-				return "", fmt.Errorf("files 至少需要 1 项(每项含 path 与 content)")
+			if len(files) == 0 {
+				return "", fmt.Errorf("数组至少需要 1 项(每项含 path 与 content)")
 			}
 			// 先解析并校验全部目标(工作区所有权),避免写了一半才发现路径非法
 			type target struct {
@@ -302,8 +294,8 @@ func init() {
 				full  string
 				chars int
 			}
-			targets := make([]target, 0, len(p.Files))
-			for i, f := range p.Files {
+			targets := make([]target, 0, len(files))
+			for i, f := range files {
 				if strings.TrimSpace(f.Path) == "" {
 					return "", fmt.Errorf("第 %d 项缺少 path", i+1)
 				}
@@ -319,7 +311,7 @@ func init() {
 				if err := os.MkdirAll(filepath.Dir(tg.full), 0o755); err != nil {
 					return "", fmt.Errorf("第 %d 项(%s)建目录失败: %v", i+1, tg.rel, err)
 				}
-				if err := os.WriteFile(tg.full, []byte(p.Files[i].Content), 0o644); err != nil {
+				if err := os.WriteFile(tg.full, []byte(files[i].Content), 0o644); err != nil {
 					return "", fmt.Errorf("第 %d 项(%s)写入失败: %v", i+1, tg.rel, err)
 				}
 				noteChangedFile(ctx, tg.full)
