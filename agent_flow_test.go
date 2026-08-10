@@ -25,11 +25,11 @@ func TestRunAgentFirstMessageNotSwallowed(t *testing.T) {
 		w.WriteHeader(200)
 		round++
 		if round == 1 {
-			// 第一轮:说明文字 + list_dir 工具调用
+			// 第一轮:说明文字 + ls 工具调用
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"好的，我先看一下目录","reasoning_content":""}}]}
 
 `)
-			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"list_dir","arguments":""}}]}}]}
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ls","arguments":""}}]}}]}
 
 `)
 			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\".\"}"}}]}}]}

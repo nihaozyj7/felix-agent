@@ -115,8 +115,37 @@ func defaultSettings() Settings {
 	}
 }
 
+// legacyToolRename 工具改名迁移表:旧内置工具名 → 新名。
+// 读取设置时把 ToolPermissions / DisabledTools 中的旧名替换为新名,
+// 保证用户已有的单工具权限与禁用配置在工具改名后不失效。
+// 后续工具改名时在此追加一行即可(与各 dev/tool-rename-* 分支同步)。
+var legacyToolRename = map[string]string{
+	"list_dir": "ls",
+}
+
+// migrateLegacyToolNames 把旧工具名配置迁移到新名(在 normalizeAgentSettings 开头调用)
+func migrateLegacyToolNames(cfg *Settings) {
+	if len(legacyToolRename) == 0 {
+		return
+	}
+	for k, v := range cfg.ToolPermissions {
+		if nk, ok := legacyToolRename[k]; ok {
+			delete(cfg.ToolPermissions, k)
+			if _, exists := cfg.ToolPermissions[nk]; !exists {
+				cfg.ToolPermissions[nk] = v
+			}
+		}
+	}
+	for i, n := range cfg.DisabledTools {
+		if nk, ok := legacyToolRename[n]; ok {
+			cfg.DisabledTools[i] = nk
+		}
+	}
+}
+
 // normalizeAgentSettings 规范化 agent 能力相关字段(防御旧配置/脏数据)
 func normalizeAgentSettings(cfg *Settings) {
+	migrateLegacyToolNames(cfg)
 	switch cfg.PermissionMode {
 	case "ask", "yolo":
 	default:

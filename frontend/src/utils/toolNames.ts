@@ -1,7 +1,7 @@
 /** 工具内部名 → 用户可读中文名(工具条/弹窗/确认框展示用,用户看不懂内部标识符) */
 
 const TOOL_LABELS: Record<string, string> = {
-  list_dir: '列出目录',
+  ls: '列出目录',
   read_file: '读取文件',
   write_file: '写入文件',
   replace_in_file: '替换内容',
@@ -53,7 +53,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   glob: { pattern: '模式', dir: '目录' },
   write_file: { path: '文件路径', content: '内容' },
   read_file: { path: '文件路径', line_from: '起始行号', line_to: '结束行号', offset: '字符偏移', limit: '字符数' },
-  list_dir: { path: '目录' },
+  ls: { path: '目录' },
   grep: { pattern: '关键字', dir: '目录' },
   remember: { note: '记忆内容' },
   forget: { keyword: '关键字' },

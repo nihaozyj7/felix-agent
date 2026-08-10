@@ -34,7 +34,7 @@
 ├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\nyaachat\toolcache\(工作区外)
-├── tools.go            # 内置工具:list_dir / read_file / write_file / grep / replace_in_file / run_command
+├── tools.go            # 内置工具:ls / read_file / write_file / grep / replace_in_file / run_command
 ├── tools_extra.go      # 增强工具:glob / multi_edit / delete_range / move_file
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
@@ -143,7 +143,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
-| `list_dir` | 列出目录条目(不递归,大目录截断 200 项;隐藏 `.git` 与对话快照) | tools.go |
+| `ls` | 列出目录条目(不递归,大目录截断 200 项;隐藏 `.git` 与对话快照) | tools.go |
 | `read_file` | 读文件:行号区间(`line_from/line_to`)、字符偏移翻页(`offset/limit`)、超 200KB 截断 | tools.go |
 | `write_file` | 覆盖写入(自动建父目录);限工作区内 | tools.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
@@ -176,7 +176,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 上下文管理(context.go / toolcache.go)
 
-- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`list_dir`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\nyaachat\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read_file` 自行翻页;
+- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\nyaachat\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read_file` 自行翻页;
 - **摘要压缩**(窗口守卫,低频触发):每轮调用前 token 估算(中文字符加权),超过 `上下文上限 × 压缩阈值%` 时:① 免费裁剪旧工具往返组(不调模型)→ ② 仍超预算则调标题模型把最旧完整回合压成摘要(保底保留最近 2 个回合,摘要块永不被再压缩)→ ③ 摘要失败降级直接丢弃(被移除的原始消息直接丢弃,不落盘归档);压缩进度(`compactedSummary`/`compactedCount`)由前端回传,下次请求直接复用摘要,避免重复压缩;
 - 前端提供「上下文管理」弹窗(`ContextManagerModal`):逐条勾选每条消息是否携带给模型,支持「全部携带/清空上下文」批量操作。
 
@@ -198,7 +198,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 ## 数据与安全
 
 - 数据目录:`%AppData%\nyaachat\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区 + index.json 映射)、`toolcache\`(工作区外工具结果缓存);
-- 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`list_dir` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
+- 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
 - 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
 
