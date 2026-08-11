@@ -721,6 +721,12 @@ func builtinToolSchemas() []map[string]any {
 		if err := json.Unmarshal(t.Schema, &schema); err != nil {
 			schema = map[string]any{"type": "object"}
 		}
+		// 防御:parameters 缺顶层 type 时补 object。DeepSeek V4 等对请求体做
+		// 强类型反序列化(serde),字段缺失直接 400(如 missing field type),
+		// 历史版本曾因工具 schema 漏写 type 导致带 tools 的请求必 400。
+		if _, ok := schema["type"]; !ok {
+			schema["type"] = "object"
+		}
 		out = append(out, map[string]any{
 			"type": "function",
 			"function": map[string]any{
