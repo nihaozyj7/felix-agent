@@ -152,12 +152,12 @@ func TestMultiEditTool(t *testing.T) {
 
 	// 单文件多处替换一次成功
 	write("notes.txt", "foo\nbar\nbaz\n")
-	out, err := callTool(t, "multi_edit", ws, []map[string]any{
+	out, err := callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{
 		{"path": "notes.txt", "edits": []map[string]any{
 			{"old": "foo", "new": "FOO"},
 			{"old": "bar", "new": "BAR"},
 		}},
-	})
+	}})
 	if err != nil {
 		t.Fatalf("multi_edit 执行失败: %v", err)
 	}
@@ -171,10 +171,10 @@ func TestMultiEditTool(t *testing.T) {
 	// 任一编辑失败 → 所有文件保持不变(跨文件原子性)
 	write("a.txt", "foo\n")
 	write("b.txt", "bar\n")
-	_, err = callTool(t, "multi_edit", ws, []map[string]any{
+	_, err = callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{
 		{"path": "a.txt", "edits": []map[string]any{{"old": "foo", "new": "FOO"}}},
 		{"path": "b.txt", "edits": []map[string]any{{"old": "不存在的文本", "new": "X"}}},
-	})
+	}})
 	if err == nil || !strings.Contains(err.Error(), "第 2 项") {
 		t.Fatalf("应报第 2 项编辑失败,got %v", err)
 	}
@@ -188,10 +188,10 @@ func TestMultiEditTool(t *testing.T) {
 	// 多文件一次编辑成功
 	write("a.txt", "x x")
 	write("b.txt", "hello")
-	out, err = callTool(t, "multi_edit", ws, []map[string]any{
+	out, err = callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{
 		{"path": "a.txt", "edits": []map[string]any{{"old": "x", "new": "y", "replace_all": true}}},
 		{"path": "b.txt", "edits": []map[string]any{{"old": "hello", "new": "hi"}}},
-	})
+	}})
 	if err != nil {
 		t.Fatalf("多文件 multi_edit 失败: %v", err)
 	}
@@ -207,9 +207,9 @@ func TestMultiEditTool(t *testing.T) {
 
 	// 多处匹配且未指定 replace_all → 默认只替换第一处
 	write("notes.txt", "x x")
-	out, err = callTool(t, "multi_edit", ws, []map[string]any{
+	out, err = callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{
 		{"path": "notes.txt", "edits": []map[string]any{{"old": "x", "new": "y"}}},
-	})
+	}})
 	if err != nil {
 		t.Fatalf("多处匹配默认替换第一处应成功,got %v", err)
 	}
@@ -221,12 +221,12 @@ func TestMultiEditTool(t *testing.T) {
 	}
 
 	// 空数组 / edits 为空报错
-	if _, err := callTool(t, "multi_edit", ws, []map[string]any{}); err == nil {
+	if _, err := callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{}}); err == nil {
 		t.Error("空数组应报错")
 	}
-	if _, err := callTool(t, "multi_edit", ws, []map[string]any{
+	if _, err := callTool(t, "multi_edit", ws, map[string]any{"files": []map[string]any{
 		{"path": "notes.txt", "edits": []map[string]any{}},
-	}); err == nil {
+	}}); err == nil {
 		t.Error("edits 为空应报错")
 	}
 }
