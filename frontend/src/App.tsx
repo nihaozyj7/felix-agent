@@ -46,7 +46,9 @@ const MAX_W = 400;
  *    窗口越短响应越快、越易受网络突发影响;2s 兼顾平滑与实时。
  *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
  *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。
- *  MAX_PER_FRAME:单帧渲染字符上限——高速输出时渲染分摊到多帧,不卡顿。 */
+ *  MAX_PER_FRAME:单帧渲染字符上限——高速输出时渲染分摊到多帧,不卡顿。
+ *  STREAM_END_RATE:流结束(done)后剩余内容的收尾播放速率(平滑补完,不瞬间全量)。
+ *  CATCHUP_BUDGET_MS:流结束收尾时间预算——剩余内容最长在此时间内补完。 */
 const RATE_WINDOW_MS = 2000;
 const MIN_RATE_SAMPLE_MS = 200;
 const STREAM_RATE_FALLBACK = 200;
@@ -54,6 +56,7 @@ const MAX_PER_FRAME = 120;
 const STREAM_FRAME_MS = 33;
 const MAX_STREAM_RATE = 1200;
 const STREAM_END_RATE = 800;
+const CATCHUP_BUDGET_MS = 1500;
 
 let seq = 0;
 const uid = () => `id-${Date.now()}-${seq++}`;
@@ -821,6 +824,21 @@ export default function App() {
           lastUsage = ev.usage;
           lastFirstMs = ev.firstMs ?? 0;
           lastTotalMs = ev.totalMs ?? 0;
+          /* 流结束收尾:剩余未播内容不再按实时速率慢慢拖,提升到收尾速率——
+           * max(实时速率, STREAM_END_RATE, 剩余量/时间预算),保证 done 后最长约
+           * CATCHUP_BUDGET_MS 内全部显示;剩余量少时按 STREAM_END_RATE 平滑补完
+           * (保留轻微打字机收尾,不瞬间全量跳变)。 */
+          const remain = smodel.segments.reduce(
+            (n, s) =>
+              n +
+              (s.type === 'think' || s.type === 'text'
+                ? Math.max(0, s.text.length - (playCursor.get(s.id) ?? 0))
+                : 0),
+            0
+          );
+          if (remain > 0) {
+            liveRate = Math.max(liveRate, STREAM_END_RATE, remain / (CATCHUP_BUDGET_MS / 1000));
+          }
           ensurePlay();
           break;
         }
