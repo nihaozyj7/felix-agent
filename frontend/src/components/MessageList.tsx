@@ -13,6 +13,7 @@ import { TextPreview, isTextFile } from './TextPreview';
 import { Portal } from './Portal';
 import {
   ArrowDownIcon,
+  BodyIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
@@ -20,6 +21,9 @@ import {
   ForkIcon,
   LogoIcon,
   RefreshIcon,
+  StepChevronIcon,
+  ThinkIcon,
+  ToolIcon,
   TrashIcon,
   UserIcon,
 } from './icons';
@@ -141,9 +145,63 @@ function BlockView({
   }
 }
 
-/* ============ 思考过程(灰色文字,无方框;完成后折叠) ============ */
-function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
-  /* 流式中展开,完成后自动折叠;用户可手动点击标题栏切换 */
+/* ============ 过程步骤卡片(参考 tool-call-reply-demo 的 .step) ============ */
+/** 步骤卡片通用壳:头部(图标+标题+单行摘要+meta+chevron)+可折叠内容区。
+ * open 控制展开;头部点击切换(用户可手动展开/收起)。 */
+function StepCard({
+  className,
+  label,
+  icon,
+  preview,
+  meta,
+  open,
+  onToggle,
+  children,
+}: {
+  className?: string;
+  label: string;
+  icon?: ReactNode;
+  preview?: ReactNode;
+  meta?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={`step ${className || ''} ${open ? 'open' : ''}`.trim()}>
+      <button className="step-head" aria-expanded={open} onClick={onToggle}>
+        {icon && <span className="step-icon">{icon}</span>}
+        <span className="step-label">{label}</span>
+        {preview && <span className="step-preview">{preview}</span>}
+        {meta && <span className="step-meta">{meta}</span>}
+        <StepChevronIcon className="step-chevron" />
+      </button>
+      <div className="step-body">
+        <div className="step-inner">
+          <div className="step-content">{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 单行截断(步骤卡片头部摘要) */
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+/* ============ 思考过程步骤卡片(流式中展开,播完自动折叠) ============ */
+function ThinkingStep({
+  text,
+  streaming,
+  roundInfo,
+}: {
+  text: string;
+  streaming: boolean;
+  /** 完成后 meta 显示的分段信息(如「第 1/3 段」;空则显示「已输出」) */
+  roundInfo?: string;
+}) {
+  /* 流式中展开,播完(streaming=false)自动折叠;用户可手动点击头部切换 */
   const [open, setOpen] = useState(streaming);
   const bodyRef = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => text.split('\n'), [text]);
@@ -160,18 +218,21 @@ function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
   }, [text, streaming]);
 
   return (
-    <details className={`think-bubble ${streaming ? 'streaming' : ''}`} open={open}>
-      <summary
-        className="think-bubble-head"
-        title={open ? '收起思考过程' : '展开思考过程'}
-        onClick={(e) => {
-          e.preventDefault();
-          setOpen((o) => !o);
-        }}
-      >
-        思考过程
-      </summary>
-      <div className="think-bubble-body" ref={bodyRef}>
+    <StepCard
+      className="thought"
+      label="思考过程"
+      icon={<ThinkIcon />}
+      preview={text ? truncate(text, 30) : undefined}
+      meta={
+        <>
+          <span className={`dot ${streaming ? 'running' : 'done'}`} />
+          {streaming ? '正在输出…' : roundInfo || '已输出'}
+        </>
+      }
+      open={open}
+      onToggle={() => setOpen((o) => !o)}
+    >
+      <div className="thought-text" ref={bodyRef}>
         {lines.map((line, i) => (
           <span key={i} className="think-line">
             {line}
@@ -180,7 +241,7 @@ function Thinking({ text, streaming }: { text: string; streaming: boolean }) {
           </span>
         ))}
       </div>
-    </details>
+    </StepCard>
   );
 }
 
@@ -625,6 +686,8 @@ const MessageItem = memo(function MessageItem({
   );
   /* 工具段(参与工具条/详情);show_files 展示类单独渲染附件卡片 */
   const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
+  /* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
+  const thinkSegs = useMemo(() => segs.filter((s) => s.type === 'think'), [segs]);
   const toolBarSegs = useMemo<ToolSeg[]>(
     () => toolSegs.filter((s) => s.tool !== 'show_files'),
     [toolSegs]
@@ -757,7 +820,12 @@ const MessageItem = memo(function MessageItem({
                 let toolBetween = false; // 自上一个正文段之后是否出现工具段
                 return segs.map((seg, i) => {
                   if (seg.type === 'think') {
-                    return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
+                    const idx = thinkSegs.findIndex((s) => s.id === seg.id);
+                    const roundInfo =
+                      thinkSegs.length > 1
+                        ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
+                        : undefined;
+                    return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
                   }
                   if (seg.type === 'text') {
                     const sep = hasTextBefore && toolBetween ? '\n\n---\n\n' : '';

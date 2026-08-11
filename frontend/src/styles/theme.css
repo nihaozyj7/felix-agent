@@ -2064,53 +2064,116 @@ select.qs-input {
 /* 已按需求移除渐入动画,保留占位说明 */
 /* 思考过程行级渐入 */
 /* 已按需求移除渐入动画,保留占位说明 */
-/* ============ 思考过程(灰色文字,无方框;完成后折叠) ============ */
-.think-bubble {
-  margin-bottom: 6px;
-  animation: msg-in 0.2s ease;
+/* ============ 过程步骤卡片(参考 tool-call-reply-demo 的 .step) ============ */
+.step {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--weak-card);
+  overflow: hidden;
+  transition: border-color 150ms ease;
 }
-.think-bubble-head {
+.step:hover {
+  border-color: var(--status);
+}
+.step-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  text-align: left;
+  transition: background 150ms ease;
+}
+.step-head:hover {
+  background: var(--hover-overlay);
+}
+.step-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-secondary);
+}
+.step-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex: none;
+  color: var(--text);
+}
+.step-preview {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 0;
-  font-size: 11px;
-  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.step-meta .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.step-meta .dot.running {
+  background: var(--status);
+  animation: tpulse 1s infinite ease-in-out;
+}
+.step-meta .dot.done {
+  background: var(--success);
+}
+.step-meta .dot.denied {
+  background: var(--warning);
+}
+.step-meta .dot.error {
+  background: var(--error);
+}
+.step-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
   color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
+  transition: transform 200ms ease;
 }
-.think-bubble-head::-webkit-details-marker {
-  display: none;
+.step.open .step-chevron {
+  transform: rotate(180deg);
 }
-.think-bubble-head::before {
-  content: "";
-  width: 0;
-  height: 0;
-  border-left: 4px solid var(--text-secondary);
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-  transition: transform 0.15s;
+.step-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms ease;
 }
-.think-bubble[open] .think-bubble-head::before {
-  transform: rotate(90deg);
+.step.open .step-body {
+  grid-template-rows: 1fr;
 }
-.think-bubble-head:hover {
-  color: var(--text);
+.step-inner {
+  overflow: hidden;
+  min-height: 0;
 }
-.think-bubble-body {
-  padding: 2px 0 0 12px;
-  border-left: 2px solid var(--border);
-  font-size: var(--font-size, 14px);
-  line-height: 1.6;
+.step-content {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px 12px;
+  background: var(--bg);
+}
+/* 思考 / 正文内容文本 */
+.thought-text {
+  font-size: 12.5px;
+  line-height: 1.75;
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 200px;
   overflow-y: auto;
 }
-/* 思考过程行级渐入:已按需求移除,保留占位说明 */
 /* ============ 消息操作按钮(悬停显示,紧跟时间右侧) ============ */
 .msg-actions {
   display: flex;
