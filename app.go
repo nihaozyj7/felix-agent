@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -49,10 +50,18 @@ func NewApp() *App {
 	}
 }
 
-// llmHTTPClient 返回共享的 LLM HTTP 客户端(复用连接池,懒创建)
+// llmHTTPClient 返回共享的 LLM 流式 HTTP 客户端(复用连接池,懒创建)。
+// 不设总时长超时:SSE 流式下模型可长时间思考/输出,总时长超时会在思考较久
+// 时强制断开连接(网关侧表现为"客户端断开连接");仅对连接与响应头阶段设
+// 超时(服务端迟迟不开始响应视为异常),响应开始后由 streamLLMWithTools 内
+// 的流空闲超时兜底。
 func (a *App) llmHTTPClient() *http.Client {
 	a.llmOnce.Do(func() {
-		a.llmClient = &http.Client{Timeout: agentToolTime}
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+		t.TLSHandshakeTimeout = 30 * time.Second
+		t.ResponseHeaderTimeout = 60 * time.Second
+		a.llmClient = &http.Client{Transport: t}
 	})
 	return a.llmClient
 }
