@@ -25,7 +25,7 @@ func TestStreamIdleTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+	_, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, thinkingOff, 0.7, 0,
 		func(string, string) {}, func(string) {}, func(string, string) {}, func(int, string) {})
 	if err == nil || !strings.Contains(err.Error(), "空闲超时") {
 		t.Fatalf("want idle timeout error, got %v", err)
@@ -52,7 +52,7 @@ func TestStreamKeptAliveByData(t *testing.T) {
 	defer srv.Close()
 
 	var got strings.Builder
-	_, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+	_, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, thinkingHigh, 0.7, 0,
 		func(string, string) {}, func(string) {}, func(_ string, d string) { got.WriteString(d) }, func(int, string) {})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

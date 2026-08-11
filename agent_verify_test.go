@@ -460,7 +460,7 @@ func TestStreamLLMWithTools(t *testing.T) {
 
 	var gotContent, gotThink strings.Builder
 	var toolStarts []string
-	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+	resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, thinkingHigh, 0.7, 0,
 		func(segId, d string) { gotThink.WriteString(d) },
 		func(segId string) {},
 		func(segId, d string) { gotContent.WriteString(d) },
@@ -528,35 +528,71 @@ func TestToolPermissionOverride(t *testing.T) {
 	}
 }
 
-// 验证思考参数按模型名注入:开启/关闭思考对应不同请求体参数;reasoner/未知模型不注入
+// 验证思考强度按模型名注入:各档位对应不同请求体参数;reasoner/未知模型不注入
 func TestThinkingParamFor(t *testing.T) {
-	// qwen:enable_thinking 布尔
-	if tp := thinkingParamFor("qwen3-max", true); tp["enable_thinking"] != true {
-		t.Fatalf("qwen on = %v", tp)
+	// qwen:enable_thinking 开关 + thinking_budget 强度(预算随档位递增)
+	if tp := thinkingParamFor("qwen3-max", thinkingMedium); tp["enable_thinking"] != true {
+		t.Fatalf("qwen medium = %v", tp)
+	} else if b, ok := tp["thinking_budget"].(int); !ok || b <= 0 {
+		t.Fatalf("qwen medium budget = %v", tp)
 	}
-	if tp := thinkingParamFor("qwen3-max", false); tp["enable_thinking"] != false {
+	if tp := thinkingParamFor("qwen3-max", thinkingOff); tp["enable_thinking"] != false {
 		t.Fatalf("qwen off = %v", tp)
 	}
-	// deepseek:thinking.type disabled
-	if tp := thinkingParamFor("deepseek-chat", false); tp == nil {
+	// qwen 高强度预算应高于低强度
+	lowB := thinkingParamFor("qwen3-max", thinkingLow)["thinking_budget"].(int)
+	highB := thinkingParamFor("qwen3-max", thinkingHigh)["thinking_budget"].(int)
+	if highB <= lowB {
+		t.Fatalf("qwen budget low=%d high=%d should increase", lowB, highB)
+	}
+	// deepseek v4:off → thinking.type disabled;medium → enabled + reasoning_effort high
+	if tp := thinkingParamFor("deepseek-chat", thinkingOff); tp == nil {
 		t.Fatal("deepseek should inject thinking")
 	} else if v, ok := tp["thinking"].(map[string]any); !ok || v["type"] != "disabled" {
 		t.Fatalf("deepseek off = %v", tp)
 	}
-	// o 系列:reasoning_effort
-	if tp := thinkingParamFor("o3-mini", true); tp["reasoning_effort"] != "medium" {
-		t.Fatalf("o3 on = %v", tp)
+	if tp := thinkingParamFor("deepseek-v4-pro", thinkingMedium); tp["reasoning_effort"] != "high" {
+		t.Fatalf("deepseek medium effort = %v", tp)
+	}
+	if tp := thinkingParamFor("deepseek-v4-pro", thinkingLow); tp["reasoning_effort"] != "low" {
+		t.Fatalf("deepseek low effort = %v", tp)
+	}
+	// o 系列:reasoning_effort 随档位
+	if tp := thinkingParamFor("o3-mini", thinkingMedium); tp["reasoning_effort"] != "medium" {
+		t.Fatalf("o3 medium = %v", tp)
+	}
+	if tp := thinkingParamFor("gpt-5", thinkingOff); tp["reasoning_effort"] != "none" {
+		t.Fatalf("gpt-5 off = %v", tp)
+	}
+	// Kimi K3 顶层 reasoning_effort;K2 用 thinking 开关
+	if tp := thinkingParamFor("kimi-k3", thinkingHigh); tp["reasoning_effort"] != "high" {
+		t.Fatalf("kimi-k3 high = %v", tp)
+	}
+	// kimi-k2-thinking-* 是纯推理模型(名含 thinking)→ 不注入
+	if tp := thinkingParamFor("kimi-k2-thinking-turbo", thinkingOff); tp != nil {
+		t.Fatalf("kimi-k2-thinking should be nil, got %v", tp)
+	}
+	// 普通 kimi-k2 走 thinking 开关
+	if tp := thinkingParamFor("kimi-k2", thinkingOff); tp["thinking"] != false {
+		t.Fatalf("kimi-k2 off = %v", tp)
+	}
+	// GLM / 豆包:thinking.type 开关
+	if tp := thinkingParamFor("glm-4.6", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
+		t.Fatalf("glm off = %v", tp)
+	}
+	if tp := thinkingParamFor("doubao-seed-1.6", thinkingHigh); tp["thinking"].(map[string]any)["type"] != "enabled" {
+		t.Fatalf("doubao high = %v", tp)
 	}
 	// 纯推理模型(reasoner/thinking 关键词)不支持参数关闭 → 不注入
-	if tp := thinkingParamFor("deepseek-reasoner", false); tp != nil {
+	if tp := thinkingParamFor("deepseek-reasoner", thinkingOff); tp != nil {
 		t.Fatalf("reasoner should be nil, got %v", tp)
 	}
 	// deepseek-r1 走 deepseek 规则注入(参数控制本意:按模型名匹配)
-	if tp := thinkingParamFor("deepseek-r1", false); tp == nil {
+	if tp := thinkingParamFor("deepseek-r1", thinkingOff); tp == nil {
 		t.Fatal("deepseek-r1 should inject deepseek thinking param")
 	}
 	// 未知模型不注入
-	if tp := thinkingParamFor("custom-model-x", true); tp != nil {
+	if tp := thinkingParamFor("custom-model-x", thinkingHigh); tp != nil {
 		t.Fatalf("unknown should be nil, got %v", tp)
 	}
 }
@@ -586,7 +622,7 @@ func TestUsageReasoningExtraction(t *testing.T) {
 				fmt.Fprint(w, "data: [DONE]\n\n")
 			}))
 			defer srv.Close()
-			resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, false, 0.7, 0,
+			resp, err := (&App{}).streamLLMWithTools(context.Background(), srv.URL, "k", "m", "", nil, nil, thinkingOff, 0.7, 0,
 				func(string, string) {}, func(string) {}, func(string, string) {}, func(int, string) {},
 			)
 			if err != nil {

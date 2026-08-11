@@ -913,7 +913,8 @@ export default function App() {
       model,
       convId,
       requestId,
-      thinking,
+      /* 思考强度档位(UI 暂为开关,映射 off/high;下拉框在 thinking-strength-ui 接入) */
+      thinking: thinking ? 'high' : 'off',
       maxContextTokens,
       compactedSummary: compacted?.summary || '',
       compactedCount,
