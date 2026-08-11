@@ -3116,17 +3116,14 @@ select.qs-input {
   font-weight: 400;
   opacity: 0.7;
 }
-/* 工具调用轮次组:按 round 聚合——非最后一轮折叠成条,最后一轮展开显示。
- * 折叠条显示工具名列表 + 数量 + 运行状态;点击打开详情弹窗 */
-.tool-round + .tool-round {
-  margin-top: 6px;
-}
-.tool-round-bar {
+/* 工具调用折叠入口:正文开始输出后,工具调用过程折叠成顶部一个小标签,
+ * 点击打开详情弹窗(与内联工具条点击行为一致);弱化显示不干扰答案正文 */
+.tool-collapsed-bar {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 3px 10px;
+  gap: 5px;
+  margin: 0 0 6px;
+  padding: 1px 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--weak-card);
@@ -3136,52 +3133,9 @@ select.qs-input {
   user-select: none;
   transition: color 0.15s, border-color 0.15s;
 }
-.tool-round-bar:hover {
+.tool-collapsed-bar:hover {
   color: var(--accent);
   border-color: var(--accent);
-}
-.tool-round-bar.running {
-  border-color: var(--status);
-}
-.tool-round-bar.failed {
-  border-color: var(--error);
-}
-.tool-round-bar.denied {
-  border-color: #e5a50a;
-}
-.tool-round-bar-icon {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-.tool-round-bar-names {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.tool-round-bar-count {
-  flex: 0 0 auto;
-  opacity: 0.75;
-  margin-left: 2px;
-}
-/* 工具执行中动画(折叠条与内联工具条共用) */
-.tool-spinner {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--border);
-  border-top-color: var(--status);
-  border-radius: 50%;
-  animation: tool-spin 0.8s linear infinite;
-}
-@keyframes tool-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .tool-failed {
   color: var(--error);
