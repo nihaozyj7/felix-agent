@@ -118,6 +118,38 @@ export const ChevronDownIcon = (p: P) => (
   </svg>
 );
 
+/* ============ 过程步骤卡片图标(参考 tool-call-reply-demo 的 step-icon) ============ */
+
+/** 思考过程(灯泡):步骤卡片 · 思考段头部图标 */
+export const ThinkIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    <path d="M9 18h6M10.2 21h3.6" />
+    <path d="M12 3.2a6.2 6.2 0 0 0-3.8 11.1c.7.6 1.1 1.2 1.1 2.2h5.4c0-1 .4-1.6 1.1-2.2A6.2 6.2 0 0 0 12 3.2Z" />
+  </svg>
+);
+
+/** 正文内容(文本行):步骤卡片 · 正文段头部图标 */
+export const BodyIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    <path d="M4 6.5h16M4 12h10M4 17.5h7" />
+  </svg>
+);
+
+/** 工具调用(箭头+线):步骤卡片 · 工具段/执行过程折叠块头部图标 */
+export const ToolIcon = (p: P) => (
+  <svg width="15" height="15" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    <path d="M5 7l4 4-4 4" />
+    <path d="M12 17.5h7" />
+  </svg>
+);
+
+/** 步骤卡片 chevron(展开箭头) */
+export const StepChevronIcon = (p: P) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" {...base} strokeWidth="1.8" {...p}>
+    <path d="M6 9.5l6 6 6-6" />
+  </svg>
+);
+
 /** 小号 X(清除按钮) */
 export const XSmallIcon = (p: P) => (
   <svg width="12" height="12" viewBox="0 0 24 24" {...base} strokeWidth="2" {...p}>
