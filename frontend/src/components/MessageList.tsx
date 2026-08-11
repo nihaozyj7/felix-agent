@@ -716,6 +716,10 @@ const MessageItem = memo(function MessageItem({
       return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
     }
     if (seg.type === 'text') {
+      /* 最终答案已开始(含纯文本消息/完成态):最后一段正文 = 最终答案气泡;否则为「正文内容」卡片 */
+      if (seg.id === lastTextId && finalStarted) {
+        return <FinalAnswer key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
+      }
       return <BodyStep key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
     }
     if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
