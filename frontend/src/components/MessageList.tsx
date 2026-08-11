@@ -832,7 +832,7 @@ const MessageItem = memo(function MessageItem({
              * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
              * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
              * 最终答案开始输出后:全部中间步骤合并为一个「执行过程」折叠块(默认折叠),
-             * 展示附件平铺在折叠块与最终答案之间(参考 tool-call-reply-demo 的 process-collapse)。 */}
+             * 展示附件平铺在最终答案之后(参考 tool-call-reply-demo 的 process-collapse)。 */}
             {(() => {
               if (finalStarted && midStepSegs.length > 0) {
                 return (
