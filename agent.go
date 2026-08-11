@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,8 +32,15 @@ import (
 type agentCtxKey string
 
 const (
+	// 单个工具执行上限(含 run_command 之外的 MCP/内置工具)
 	agentToolTime = 300 * time.Second
 )
+
+// agentStreamIdleTime 流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
+// 无任何数据到达视为连接卡死,主动断开。正常思考/输出 token 会持续到达
+// (如 DeepSeek reasoner 思考逐 token 流出),不会触发;该超时替代原 http.Client
+// 总时长超时(总时长从请求发出起算,思考较久会误断流)。包级变量便于测试覆盖。
+var agentStreamIdleTime = 180 * time.Second
 
 /* ---------------- 权限 ---------------- */
 
@@ -743,7 +751,35 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 	thinkN := 0
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	// 流空闲超时:从最后一次收到数据开始计时,超过 agentStreamIdleTime 无任何
+	// 数据即断开(思考停顿/连接假死不再无限挂起);正常长思考(思考 token 持续
+	// 到达)不受总时长限制。实现:后台 timer 每次读到数据重置,到期关闭响应体
+	// 中断阻塞中的读取,并标记空闲超时以便区分正常结束/用户取消。
+	var idleTimedOut atomic.Bool
+	idleTimer := time.NewTimer(agentStreamIdleTime)
+	defer idleTimer.Stop()
+	idleDone := make(chan struct{})
+	defer close(idleDone)
+	go func() {
+		select {
+		case <-idleTimer.C:
+			idleTimedOut.Store(true)
+			resp.Body.Close() // 中断 scanner.Scan()
+		case <-idleDone:
+		}
+	}()
+	feedIdleTimer := func() {
+		if !idleTimer.Stop() {
+			select {
+			case <-idleTimer.C: // 已到期:排空
+			default:
+			}
+		}
+		idleTimer.Reset(agentStreamIdleTime)
+	}
+	feedIdleTimer()
 	for scanner.Scan() {
+		feedIdleTimer() // 收到一行后重置,超时从这一刻重新计算
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -853,6 +889,9 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if idleTimedOut.Load() && ctx.Err() == nil {
+			return nil, fmt.Errorf("模型响应空闲超时(%.0fs 无数据到达)", agentStreamIdleTime.Seconds())
+		}
 		return nil, err
 	}
 	// 流结束:若思考段仍开着(本轮只有思考无正文),闭合它
