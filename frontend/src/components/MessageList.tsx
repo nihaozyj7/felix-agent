@@ -669,16 +669,24 @@ const MessageItem = memo(function MessageItem({
   );
   /* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
   const thinkSegs = useMemo(() => segs.filter((s) => s.type === 'think'), [segs]);
-  /* 最后一段正文 id:渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
-  const lastTextId = useMemo(() => {
-    let last: string | undefined;
-    for (const s of segs) if (s.type === 'text') last = s.id;
+  /* 最后一段正文(段序判定,不依赖 id——legacy 消息多个正文段共用 text-legacy id):
+   * 渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
+  const lastTextIdx = useMemo(() => {
+    let last = -1;
+    for (let i = 0; i < segs.length; i++) if (segs[i].type === 'text') last = i;
     return last;
   }, [segs]);
-  /* 中间步骤(非最后一段正文)与展示附件段;最后一段正文段 */
+  const lastTextSeg = useMemo(
+    () => (lastTextIdx >= 0 ? (segs[lastTextIdx] as Extract<Seg, { type: 'text' }>) : undefined),
+    [segs, lastTextIdx]
+  );
+  /* 中间步骤(除最后一段正文外的所有段,保持段序)与展示附件段 */
   const midSegs = useMemo(
-    () => segs.filter((s) => !(s.type === 'text' && s.id === lastTextId)),
-    [segs, lastTextId]
+    () =>
+      lastTextIdx >= 0
+        ? [...segs.slice(0, lastTextIdx), ...segs.slice(lastTextIdx + 1)]
+        : segs,
+    [segs, lastTextIdx]
   );
   const showSegs = useMemo(
     () => midSegs.filter((s) => s.type === 'tool' && s.tool === 'show_files'),
@@ -688,24 +696,24 @@ const MessageItem = memo(function MessageItem({
     () => midSegs.filter((s) => !(s.type === 'tool' && s.tool === 'show_files')),
     [midSegs]
   );
-  const lastTextSeg = useMemo(
-    () =>
-      segs.find(
-        (s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && s.id === lastTextId
-      ),
-    [segs, lastTextId]
-  );
   /* 工具调用总数(含 show_files,统计口径与演示一致) */
   const toolCount = useMemo(() => segs.filter((s) => s.type === 'tool').length, [segs]);
-  /* 是否已进入「最终答案」阶段:最后一段正文已开始播放(播放视图出现)或消息已完成。
-   * 进入后,全部中间步骤合并为一个「执行过程」折叠块,最终答案以气泡展示。 */
+  /* 是否已进入「最终答案」阶段:数据层最后一段正文已开始播放(出现在播放视图)
+   * 或消息已完成(无播放视图)。进入后,全部中间步骤合并为一个「执行过程」折叠块。
+   * 用数据层 msg.segments 定位最后一段正文 id——播放视图是截断的,多轮工具场景中
+   * 早段正文(text1)会先出现在 view,不能作为「最终答案开始」的依据。 */
   const finalStarted = useMemo(() => {
     if (!msg.view || !msg.streaming) return true;
-    return msg.view.some((s) => s.type === 'text' && s.id === lastTextId);
-  }, [msg.view, msg.streaming, lastTextId]);
+    let lastDataTextId: string | undefined;
+    for (const s of msg.segments ?? []) if (s.type === 'text') lastDataTextId = s.id;
+    if (!lastDataTextId) return false;
+    return msg.view.some((s) => s.type === 'text' && s.id === lastDataTextId);
+  }, [msg.view, msg.streaming, msg.segments]);
 
   /* 步骤渲染(平铺 / 执行过程折叠块共用):思考 → 思考卡片;正文 → 正文卡片;
-   * show_files → 附件卡片;其他工具 → 工具卡片 */
+   * show_files → 附件卡片;其他工具 → 工具卡片。
+   * key 用「类型-下标」而非 seg.id:legacy 消息多个正文段共用 text-legacy id,
+   * 同 key 会导致 React 复用实例、折叠状态互相污染。 */
   const renderStep = (seg: Seg, i: number): ReactNode => {
     if (seg.type === 'think') {
       const idx = thinkSegs.findIndex((s) => s.id === seg.id);
@@ -713,19 +721,20 @@ const MessageItem = memo(function MessageItem({
         thinkSegs.length > 1
           ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
           : undefined;
-      return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
+      return <ThinkingStep key={`think-${i}`} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
     }
     if (seg.type === 'text') {
-      /* 最终答案已开始(含纯文本消息/完成态):最后一段正文 = 最终答案气泡;否则为「正文内容」卡片 */
-      if (seg.id === lastTextId && finalStarted) {
-        return <FinalAnswer key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
+      /* 最终答案已开始(含纯文本消息/完成态):最后一段正文 = 最终答案气泡;否则为「正文内容」卡片。
+       * 用引用比较(同数组元素)判定最后一段,不依赖 id */
+      if (seg === lastTextSeg && finalStarted) {
+        return <FinalAnswer key={`text-${i}`} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
       }
-      return <BodyStep key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
+      return <BodyStep key={`text-${i}`} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
     }
     if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
       return (
         <Attachments
-          key={seg.id}
+          key={`attach-${i}`}
           batches={[
             {
               group: seg.attachments[0].group || '',
@@ -741,7 +750,7 @@ const MessageItem = memo(function MessageItem({
       );
     }
     if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-    return <ToolStep key={seg.id} seg={seg} />;
+    return <ToolStep key={`tool-${i}`} seg={seg} />;
   };
 
   const [copied, setCopied] = useState(false);
@@ -831,10 +840,11 @@ const MessageItem = memo(function MessageItem({
                     <ProcessCollapse rounds={thinkSegs.length} toolCalls={toolCount}>
                       {midStepSegs.map((s, i) => renderStep(s, i))}
                     </ProcessCollapse>
-                    {showSegs.map((s, i) => renderStep(s, i))}
                     {lastTextSeg && (
-                      <FinalAnswer key={lastTextSeg.id} seg={lastTextSeg} pk="m-final" onOpenPath={onOpenPath} />
+                      <FinalAnswer key="text-final" seg={lastTextSeg} pk="m-final" onOpenPath={onOpenPath} />
                     )}
+                    {/* 展示附件平铺在最终答案之后(先读总结再看附件,避免段序颠倒) */}
+                    {showSegs.map((s, i) => renderStep(s, i))}
                   </>
                 );
               }
