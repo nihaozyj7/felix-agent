@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>喵 ~ · 对话</title>
     <script>
-      /* 防主题闪烁:React 挂载前按上次保存的主题预设 data-theme,
+      /* 防主题闪烁:Vue 挂载前按上次保存的主题预设 data-theme,
        * 避免深/浅色切换后每次启动先闪默认色再跳变。
        * 主题镜像由 persistSettings 写入 localStorage(wrc-theme)。 */
       (function () {
@@ -18,6 +18,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
