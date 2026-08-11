@@ -263,30 +263,40 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "写入文件(覆盖)。参数直接传数组,一次调用可写一个或多个文件,每项为 {path, content};如 [{\"path\":\"notes/plan.md\",\"content\":\"...\"}, ...],写单个文件也传数组(仅一项)。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
+		Description: "写入文件(覆盖)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
-			"type": "array",
-			"items": {
-				"type": "object",
-				"properties": {
-					"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
-					"content": { "type": "string", "description": "要写入的完整内容" }
-				},
-				"required": ["path", "content"]
+			"type": "object",
+			"properties": {
+				"files": {
+					"type": "array",
+					"description": "要写入的文件列表,每项 {path, content}",
+					"items": {
+						"type": "object",
+						"properties": {
+							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
+							"content": { "type": "string", "description": "要写入的完整内容" }
+						},
+						"required": ["path", "content"]
+					},
+					"minItems": 1
+				}
 			},
-			"minItems": 1
+			"required": ["files"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var files []struct {
-				Path    string `json:"path"`
-				Content string `json:"content"`
+			var body struct {
+				Files []struct {
+					Path    string `json:"path"`
+					Content string `json:"content"`
+				} `json:"files"`
 			}
-			if err := json.Unmarshal(args, &files); err != nil {
+			if err := json.Unmarshal(args, &body); err != nil {
 				return "", err
 			}
+			files := body.Files
 			if len(files) == 0 {
-				return "", fmt.Errorf("数组至少需要 1 项(每项含 path 与 content)")
+				return "", fmt.Errorf("files 数组至少需要 1 项(每项含 path 与 content)")
 			}
 			// 先解析并校验全部目标(工作区所有权),避免写了一半才发现路径非法
 			type target struct {
