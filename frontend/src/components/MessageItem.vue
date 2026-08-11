@@ -1,0 +1,280 @@
+<script setup lang="ts">
+import { ref, computed } from 'vue';
+import type { AttachmentBatch, ChatMessage, Seg } from '../types';
+import { copyText } from '../utils/clipboard';
+import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
+import {
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  ForkIcon,
+  LogoIcon,
+  RefreshIcon,
+  TrashIcon,
+  UserIcon,
+} from './icons';
+import ThinkingStep from './ThinkingStep.vue';
+import BodyStep from './BodyStep.vue';
+import FinalAnswer from './FinalAnswer.vue';
+import ProcessCollapse from './ProcessCollapse.vue';
+import ToolStep from './ToolStep.vue';
+import Attachments from './Attachments.vue';
+import ActButton from './ActButton.vue';
+import StatsLine from './StatsLine.vue';
+
+type ToolSeg = Extract<Seg, { type: 'tool' }>;
+
+const props = defineProps<{
+  convId: string;
+  msg: ChatMessage;
+  /** 流式回复的渲染播放速率(字符/秒) */
+  streamRate: number;
+  onSaveAttachment: (path: string) => void;
+  onReadAttachment: (path: string) => Promise<string | null>;
+  onReadInlineHtml: (path: string) => Promise<string | null>;
+  onSaveFolder: (group: string, paths: string[]) => void;
+  onRegenerate: (convId: string, msgId: string) => void;
+  onFork: (convId: string, msgId: string) => void;
+  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  onDeleteMsg: (convId: string, msgId: string) => void;
+  onReanswer: (convId: string, msgId: string) => void;
+  onOpenPath: (path: string) => void;
+}>();
+
+/* 渲染段序列:播放中(streaming)优先用 App 层生成的播放视图 msg.view(截断文本 +
+ * 段展开状态);否则用数据 segments(全量);旧数据(text/think/steps)渲染时转换 */
+const segs = computed<Seg[]>(() => {
+  const msg = props.msg;
+  if (msg.view && msg.streaming) return msg.view;
+  if (msg.segments && msg.segments.length > 0) return msg.segments;
+  return legacyToSegments(msg);
+});
+
+/* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
+const thinkSegs = computed(() => segs.value.filter((s) => s.type === 'think'));
+
+/* 最后一段正文(段序判定,不依赖 id——legacy 消息多个正文段共用 text-legacy id):
+ * 渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
+const lastTextIdx = computed(() => {
+  let last = -1;
+  for (let i = 0; i < segs.value.length; i++) if (segs.value[i].type === 'text') last = i;
+  return last;
+});
+const lastTextSeg = computed(() =>
+  lastTextIdx.value >= 0 ? (segs.value[lastTextIdx.value] as Extract<Seg, { type: 'text' }>) : undefined
+);
+
+/* 中间步骤(除最后一段正文外的所有段,保持段序)与展示附件段 */
+const midSegs = computed(() =>
+  lastTextIdx.value >= 0
+    ? [...segs.value.slice(0, lastTextIdx.value), ...segs.value.slice(lastTextIdx.value + 1)]
+    : segs.value
+);
+const showSegs = computed(() => midSegs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
+const midStepSegs = computed(() => midSegs.value.filter((s) => !(s.type === 'tool' && s.tool === 'show_files')));
+
+/* 工具调用总数(含 show_files,统计口径与演示一致) */
+const toolCount = computed(() => segs.value.filter((s) => s.type === 'tool').length);
+
+/* 是否已进入「最终答案」阶段:数据层最后一段正文已开始播放(出现在播放视图)
+ * 或消息已完成(无播放视图)。进入后,全部中间步骤合并为一个「执行过程」折叠块。
+ * 用数据层 msg.segments 定位最后一段正文 id——播放视图是截断的,多轮工具场景中
+ * 早段正文(text1)会先出现在 view,不能作为「最终答案开始」的依据。 */
+const finalStarted = computed(() => {
+  const msg = props.msg;
+  if (!msg.view || !msg.streaming) return true;
+  let lastDataTextId: string | undefined;
+  for (const s of msg.segments ?? []) if (s.type === 'text') lastDataTextId = s.id;
+  if (!lastDataTextId) return false;
+  return msg.view.some((s) => s.type === 'text' && s.id === lastDataTextId);
+});
+
+/** show_files 无附件段不渲染(与 React 版 renderStep 返回 null 等价) */
+const isVisible = (s: Seg) =>
+  !(s.type === 'tool' && s.tool === 'show_files' && !(s.attachments && s.attachments.length > 0));
+
+/* ---------- 段渲染列表(React renderStep 的等价物) ---------- */
+type StepRender = { key: string; comp: unknown; props: Record<string, unknown> };
+
+/** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡 */
+function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] {
+  const out: StepRender[] = [];
+  list.forEach((s, i) => {
+    if (s.type === 'think') {
+      out.push({
+        key: `think-${i}`,
+        comp: ThinkingStep,
+        props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
+      });
+    } else if (s.type === 'text') {
+      if (isFinal(s)) {
+        out.push({
+          key: `text-${i}`,
+          comp: FinalAnswer,
+          props: { seg: s, pk: 'm-final', onOpenPath: props.onOpenPath },
+        });
+      } else {
+        out.push({
+          key: `text-${i}`,
+          comp: BodyStep,
+          props: { seg: s, pk: `m${i}`, onOpenPath: props.onOpenPath },
+        });
+      }
+    } else if (s.tool === 'show_files' && s.attachments && s.attachments.length > 0) {
+      out.push({
+        key: `attach-${i}`,
+        comp: Attachments,
+        props: {
+          batches: attachBatches(s),
+          onSave: props.onSaveAttachment,
+          onRead: props.onReadAttachment,
+          onReadInlineHtml: props.onReadInlineHtml,
+          onSaveFolder: props.onSaveFolder,
+        },
+      });
+    } else if (s.type === 'tool') {
+      out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
+    }
+  });
+  return out;
+}
+
+/* 进入最终答案阶段且有中间步骤 → 折叠块(midStepSegs)+ 最终答案 + 附件平铺;
+ * 否则按段序全量渲染(flat;最后一段正文若已开始播放则标为 final) */
+const midSteps = computed(() => buildStepList(midStepSegs.value, () => false));
+const showSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
+const flatSteps = computed(() =>
+  buildStepList(segs.value, (s) => s === lastTextSeg.value && finalStarted.value)
+);
+const inProcessCollapse = computed(() => finalStarted.value && midStepSegs.value.length > 0);
+
+const roundInfo = (seg: Extract<Seg, { type: 'think' }>): string | undefined => {
+  if (thinkSegs.value.length <= 1) return undefined;
+  const idx = thinkSegs.value.findIndex((s) => s.id === seg.id);
+  return `第 ${seg.round ?? idx + 1}/${thinkSegs.value.length} 段`;
+};
+
+const attachBatches = (seg: ToolSeg): AttachmentBatch[] => [
+  {
+    group: seg.attachments![0].group || '',
+    intro: seg.attachments![0].intro || '',
+    files: seg.attachments!,
+  },
+];
+
+/* ---------- 复制 / 编辑 ---------- */
+const copied = ref(false);
+const editing = ref(false);
+const draft = ref('');
+
+const handleCopy = () => {
+  /* 复制全文:正文段(含 --- 分隔);旧消息回退 msg.text */
+  copyText(segmentsToFullText(segs.value) || props.msg.text || '')
+    .then(() => {
+      copied.value = true;
+      window.setTimeout(() => (copied.value = false), 1500);
+    })
+    .catch(() => undefined);
+};
+
+const startEdit = () => {
+  draft.value = props.msg.text || '';
+  editing.value = true;
+};
+const saveEdit = () => {
+  props.onEditMsg(props.convId, props.msg.id, draft.value);
+  editing.value = false;
+};
+
+const totalChars = computed(() => segmentsToFullText(segs.value).length + segmentsToThink(segs.value).length);
+</script>
+
+<template>
+  <!-- 用户消息 -->
+  <div v-if="msg.role === 'user'" class="msg user" :id="`msg-${msg.id}`">
+    <div class="avatar me">
+      <UserIcon />
+    </div>
+    <div class="msg-body">
+      <div class="bubble user">{{ msg.text }}</div>
+      <div class="msg-meta">
+        <span class="msg-time">{{ msg.time }}</span>
+        <div class="msg-actions">
+          <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
+            <CheckIcon v-if="copied" />
+            <CopyIcon v-else />
+          </ActButton>
+          <ActButton title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
+            <TrashIcon />
+          </ActButton>
+          <ActButton title="重新回答" :on-click="() => onReanswer(convId, msg.id)">
+            <RefreshIcon />
+          </ActButton>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI 消息 -->
+  <div v-else class="msg" :id="`msg-${msg.id}`">
+    <div class="avatar ai">
+      <LogoIcon />
+    </div>
+    <div class="msg-body">
+      <!-- 编辑态 -->
+      <div v-if="editing" class="bubble ai">
+        <textarea class="msg-edit" :value="draft" @input="draft = ($event.target as HTMLTextAreaElement).value" spellcheck="false" />
+        <div class="msg-edit-actions">
+          <button class="btn-ghost" @click="editing = false">取消</button>
+          <button class="btn-solid" @click="saveEdit">保存</button>
+        </div>
+      </div>
+      <div v-else class="ai-col">
+        <!-- 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
+         * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
+         * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
+         * 最终答案开始输出后:全部中间步骤合并为一个「执行过程」折叠块(默认折叠),
+         * 展示附件平铺在最终答案之后(参考 tool-call-reply-demo 的 process-collapse)。 -->
+        <template v-if="inProcessCollapse">
+          <ProcessCollapse :rounds="thinkSegs.length" :tool-calls="toolCount">
+            <component v-for="st in midSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+          </ProcessCollapse>
+          <!-- 最后一段正文 → 最终答案气泡(折叠块之后,附件平铺之前) -->
+          <FinalAnswer
+            v-if="lastTextSeg"
+            :seg="lastTextSeg"
+            pk="m-final"
+            :on-open-path="onOpenPath"
+          />
+          <component v-for="st in showSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+        </template>
+        <template v-else>
+          <component v-for="st in flatSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+        </template>
+      </div>
+      <div class="msg-meta">
+        <span class="msg-time">喵 ~ · {{ msg.time }}</span>
+        <div class="msg-actions">
+          <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
+            <CheckIcon v-if="copied" />
+            <CopyIcon v-else />
+          </ActButton>
+          <ActButton title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
+            <RefreshIcon />
+          </ActButton>
+          <ActButton title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
+            <ForkIcon />
+          </ActButton>
+          <ActButton title="编辑" :on-click="startEdit">
+            <EditIcon />
+          </ActButton>
+          <ActButton title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
+            <TrashIcon />
+          </ActButton>
+        </div>
+        <span class="msg-meta-spacer"></span>
+        <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
+      </div>
+    </div>
+  </div>
+</template>

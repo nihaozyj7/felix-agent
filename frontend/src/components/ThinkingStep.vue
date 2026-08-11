@@ -1,0 +1,59 @@
+<script setup lang="ts">
+import { ref, computed, watch } from 'vue';
+import { ThinkIcon } from './icons';
+import StepCard from './StepCard.vue';
+
+const props = defineProps<{
+  text: string;
+  streaming: boolean;
+  /** 完成后 meta 显示的分段信息(如「第 1/3 段」;空则显示「已输出」) */
+  roundInfo?: string;
+}>();
+
+/** 单行截断(步骤卡片头部摘要) */
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+/* 流式中展开,播完(streaming=false)自动折叠;用户可手动点击头部切换 */
+const open = ref(props.streaming);
+watch(
+  () => props.streaming,
+  (s) => {
+    open.value = s;
+  }
+);
+
+const lines = computed(() => props.text.split('\n'));
+const bodyRef = ref<HTMLDivElement | null>(null);
+
+/* 流式中内容区自动滚动到底部 */
+watch(
+  [() => props.text, () => props.streaming],
+  () => {
+    if (props.streaming && bodyRef.value) {
+      bodyRef.value.scrollTop = bodyRef.value.scrollHeight;
+    }
+  },
+  { flush: 'post' }
+);
+</script>
+
+<template>
+  <StepCard class-name="thought" :open="open" :on-toggle="() => (open = !open)">
+    <template #icon><ThinkIcon /></template>
+    <template #label>思考过程</template>
+    <template v-if="text" #preview>{{ truncate(text, 30) }}</template>
+    <template #meta>
+      <span class="dot" :class="streaming ? 'running' : 'done'" />
+      {{ streaming ? '正在输出…' : roundInfo || '已输出' }}
+    </template>
+    <div class="thought-text" ref="bodyRef">
+      <span v-for="(line, i) in lines" :key="i" class="think-line">
+        {{ line }}
+        <span v-if="streaming && i === lines.length - 1" class="stream-cursor" />
+        <br v-if="i < lines.length - 1" />
+      </span>
+    </div>
+  </StepCard>
+</template>
