@@ -2174,6 +2174,139 @@ select.qs-input {
   max-height: 200px;
   overflow-y: auto;
 }
+/* AI 回复内容区:步骤卡片 + 最终答案气泡 纵向排列(参考 tool-call-reply-demo 的 ai-col) */
+.ai-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.final-answer {
+  position: relative;
+}
+/* 步骤卡片内 markdown 内容(中间正文段;排版与 .bubble.ai 对齐) */
+.step-markdown {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text);
+  max-height: 320px;
+  overflow-y: auto;
+}
+.step-markdown h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 13px 0 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.step-markdown h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+.step-markdown h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 11px 0 5px;
+}
+.step-markdown h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 10px 0 4px;
+}
+.step-markdown p {
+  margin: 6px 0;
+}
+.step-markdown p:last-child {
+  margin-bottom: 0;
+}
+.step-markdown ul,
+.step-markdown ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.step-markdown ul:last-child,
+.step-markdown ol:last-child {
+  margin-bottom: 0;
+}
+.step-markdown li {
+  margin: 3px 0;
+}
+.step-markdown li:last-child {
+  margin-bottom: 0;
+}
+.step-markdown strong {
+  font-weight: 600;
+}
+.step-markdown code.inline {
+  font-size: 11.5px;
+  background: var(--default);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  color: inherit;
+}
+.step-markdown blockquote {
+  border-left: 2px solid var(--status);
+  padding: 2px 12px;
+  margin: 8px 0;
+  color: var(--text-secondary);
+  background: rgba(0, 122, 204, 0.06);
+  border-radius: 0 4px 4px 0;
+}
+.step-markdown pre {
+  margin: 8px 0;
+  padding: 9px 11px;
+  background: var(--default);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  color: var(--text);
+}
+.step-markdown pre:last-child {
+  margin-bottom: 0;
+}
+.step-markdown .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.step-markdown .md-table:last-child {
+  margin-bottom: 0;
+}
+.step-markdown .md-table th,
+.step-markdown .md-table td {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+.step-markdown .md-table th {
+  background: var(--sidebar);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.step-markdown .md-table tbody tr:nth-child(even) td {
+  background: var(--weak-card);
+}
+.step-markdown a {
+  color: var(--link);
+  text-decoration: none;
+}
+.step-markdown a:hover {
+  text-decoration: underline;
+}
+.step-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
 /* ============ 消息操作按钮(悬停显示,紧跟时间右侧) ============ */
 .msg-actions {
   display: flex;
