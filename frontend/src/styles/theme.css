@@ -2307,6 +2307,74 @@ select.qs-input {
   border-top: 1px solid var(--border);
   margin: 10px 0;
 }
+/* 工具卡详情(步骤卡片展开区;参考 tool-call-reply-demo 的 tool-params/tool-result) */
+.tool-name {
+  font-size: 12px;
+  color: var(--status);
+  font-weight: 600;
+  flex: none;
+  font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+}
+/* 工具卡片头部的状态点在 step-icon 位置(覆盖默认 15px 图标尺寸) */
+.step.tool .step-icon {
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.mini-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+.tool-params,
+.tool-result {
+  margin-bottom: 9px;
+}
+.tool-params:last-child,
+.tool-result:last-child {
+  margin-bottom: 0;
+}
+.tool-params pre,
+.tool-result pre {
+  background: var(--default);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  padding: 8px 10px;
+  overflow-x: auto;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.tool-result pre.result-text {
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.tool-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.tool-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tool-file {
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--default);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
 /* ============ 消息操作按钮(悬停显示,紧跟时间右侧) ============ */
 .msg-actions {
   display: flex;
