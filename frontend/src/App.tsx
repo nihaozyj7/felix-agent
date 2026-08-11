@@ -140,7 +140,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
 
 export default function App() {
   /* ---------- 持久化状态 ---------- */
-  const { chat, setChat, restored: chatRestored } = useChatStore();
+  const { chat, setChat, restored: chatRestored, lastActiveId } = useChatStore();
   const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
   const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
   const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
@@ -288,15 +288,20 @@ export default function App() {
     });
   }, [chatRestored, setChat]);
 
-  /* 启动模式:new → 忽略上次对话,打开新对话;last → 恢复上次关闭时的对话 */
-  const startupModeAppliedRef = useRef(false);
+  /* 启动模式:new → 忽略上次对话,保持首帧的新会话(activeId=null,零闪烁);
+   * last → 恢复上次关闭时的会话。恢复决策提前到 settings 加载完成
+   * (不再等 chatRestored),且只在索引中的会话仍存在时恢复。 */
   useEffect(() => {
-    if (!settingsLoaded || !chatRestored || startupModeAppliedRef.current) return;
-    startupModeAppliedRef.current = true;
-    if (settings.startMode === 'new' && chat.activeId) {
-      setChat((c) => (c.activeId ? { ...c, activeId: null } : c));
+    if (!settingsLoaded) return;
+    if (
+      settings.startMode === 'last' &&
+      lastActiveId &&
+      !chat.activeId &&
+      conversations.some((c) => c.id === lastActiveId)
+    ) {
+      setChat((s) => ({ ...s, activeId: lastActiveId }));
     }
-  }, [settingsLoaded, chatRestored, settings.startMode, chat.activeId, setChat]);
+  }, [settingsLoaded, settings.startMode, lastActiveId, chat.activeId, conversations, setChat]);
 
   /* 清理未完成的回复定时器 */
   useEffect(() => {
