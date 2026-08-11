@@ -1,11 +1,11 @@
 # NyaaChat · 大模型对话应用
 
-基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),对话自身即 agent:工具调用循环、MCP 客户端、Skill 加载、工作区记忆、go-git 版本管理。代码注释与文档均用简体中文。
+基于 Wails v2 的桌面大模型聊天应用(Go 后端 + Vue 3 前端),对话自身即 agent:工具调用循环、MCP 客户端、Skill 加载、工作区记忆、go-git 版本管理。代码注释与文档均用简体中文。
 
 ## Project
 
 - 桌面壳:Go + WebView2(Wails v2.13,frameless 自定义标题栏),入口 `main.go`
-- 前端:`frontend/` React 18 + TypeScript + Vite,纯 CSS 变量双主题(深/浅)
+- 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite,纯 CSS 变量双主题(深/浅);入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
 - 数据持久化:`%AppData%\nyaachat\`(settings.json + workspace\<对话id>\);前端状态在 localStorage(`wrc-*` key)
 
@@ -17,7 +17,7 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.runtime/window.go,不可�
 wails build        # 发布 exe → build/bin/nyaachat.exe
 go vet ./...       # Go 静态检查
 go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
-cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
+cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 ```
 
 ## Development Workflow(新功能开发流程)
@@ -47,7 +47,7 @@ cd frontend; npm run build  # 前端 TypeScript 检查 + 生产构建
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
 - `stream.go` — SSE 流式对话(`chat:stream` 事件带全局 `seq`,段事件协议;`StartStream`/`StopStream`/`GenerateMeta`;`thinkingParamFor` 按模型注入思考参数)
-- `frontend/src/App.tsx` — 前端主状态;`components/` 各 UI 组件;`utils/markdown.ts` 轻量渲染;`wails.d.ts` 绑定类型
+- `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 各 UI 组件(单文件 SFC);`composables/` useChatStore/useLocalStorage;`utils/` markdown/inline/context 等;`wails.d.ts` 绑定类型;弹窗(SettingsModal 等)经 `defineAsyncComponent` 懒加载,组件 props 绑定用 camelCase(`:onOpenDir` 等,`defineAsyncComponent` 下 kebab-case 映射不可靠)
 
 ## Conventions
 
