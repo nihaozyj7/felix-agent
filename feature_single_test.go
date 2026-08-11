@@ -177,12 +177,12 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello world"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// edit:创建嵌套目录写入(顶层数组,单文件)
+	// edit:创建嵌套目录写入(参数对象,单文件)
 	tool := findBuiltinTool("edit")
 	if tool == nil {
 		t.Fatal("edit 缺失")
 	}
-	res, err := tool.Handler(ctx, json.RawMessage(`[{"path":"sub/b.md","content":"# hi"}]`))
+	res, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"sub/b.md","content":"# hi"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 一次写入多文件
-	res, err = tool.Handler(ctx, json.RawMessage(`[{"path":"m1.txt","content":"one"},{"path":"sub/m2.txt","content":"two"}]`))
+	res, err = tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"m1.txt","content":"one"},{"path":"sub/m2.txt","content":"two"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
