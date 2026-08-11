@@ -686,7 +686,7 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 // 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
 // 流结束后返回完整 content、reasoning、tool_calls 与 usage。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking bool, temperature float64, round int,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round int,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 
