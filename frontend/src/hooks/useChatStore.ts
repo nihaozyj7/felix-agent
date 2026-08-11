@@ -23,6 +23,8 @@ export function useChatStore() {
   const [chat, setChatRaw] = useState<ChatState>(makeSeed);
   /** 启动恢复完成(索引已读、首帧可渲染;消息可能仍在后台加载) */
   const [restored, setRestored] = useState(false);
+  /** 索引中记录的激活会话(上次关闭时):首帧不直接恢复,交由 App 按启动模式决定 */
+  const [lastActiveId, setLastActiveId] = useState<string | null>(null);
   /** convId → 上次已持久化到 Go 的对话对象引用(引用相同 = 未变化,跳过写盘) */
   const lastSavedRef = useRef<Map<string, Conversation>>(new Map());
 
@@ -42,11 +44,15 @@ export function useChatStore() {
       const base = index && Array.isArray(index.conversations) ? index : makeSeed();
       if (cancelled) return;
 
-      /* 2) 首帧消息先置空,后台从 Go 补全 */
+      /* 2) 首帧消息先置空,后台从 Go 补全。
+       * 注意:首帧 activeId 一律置 null——上次会话的恢复由 App 按启动模式
+       * (startMode=new 不恢复 / last 恢复)在 settings 加载后决定,避免
+       * "new 模式先闪现上次会话再切走"的启动闪烁。 */
       setChatRaw({
         conversations: base.conversations.map((c) => ({ ...c, messages: [] as ChatMessage[] })),
-        activeId: base.activeId,
+        activeId: null,
       });
+      setLastActiveId(base.activeId);
 
       /* 3) 后台加载所有对话消息(active 优先,其余顺序补全;失败跳过不影响首帧)。
        * 若加载时该对话已被用户抢先写入(内存有消息),不覆盖而是合并:
@@ -136,5 +142,5 @@ export function useChatStore() {
     []
   );
 
-  return { chat, setChat, restored };
+  return { chat, setChat, restored, lastActiveId };
 }
