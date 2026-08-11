@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import { CloseIcon, HistoryIcon, RefreshIcon } from './icons';
+
+interface WorkspaceCommit {
+  hash: string;
+  short: string;
+  message: string;
+  when: string;
+  files: number;
+}
+
+export interface RevertSnapshot {
+  convId: string;
+  title: string;
+  summary: string;
+  time: string;
+  messages: unknown;
+}
+
+const props = defineProps<{
+  open: boolean;
+  convId: string;
+  onClose: () => void;
+  /** 回退成功并携带对话快照时回调(前端据此恢复对话消息) */
+  onReverted: (snapshot: RevertSnapshot) => void;
+}>();
+
+const commits = ref<WorkspaceCommit[] | null>(null);
+const error = ref<string | null>(null);
+const busy = ref(false);
+const confirmHash = ref<string | null>(null);
+
+/** 工作区版本历史:对话完成自动提交,可回退到任一版本(代码 + 对话) */
+const load = async () => {
+  if (!window.go?.main?.App?.ListWorkspaceCommits) {
+    error.value = '浏览器预览模式不支持版本历史';
+    return;
+  }
+  error.value = null;
+  busy.value = true;
+  try {
+    const list = await window.go.main.App.ListWorkspaceCommits(props.convId);
+    commits.value = list;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+    commits.value = [];
+  } finally {
+    busy.value = false;
+  }
+};
+
+/* 打开或切换对话时加载提交列表(合并监听避免同 tick 并发请求)。
+ * 组件由外层 v-if 控制、仅在打开时创建,immediate 确保创建即加载。 */
+watch(
+  () => [props.open, props.convId] as const,
+  ([open]) => {
+    if (!open) return;
+    commits.value = null;
+    confirmHash.value = null;
+    void load();
+  },
+  { immediate: true }
+);
+
+/* Esc 关闭(组件仅在打开时创建,immediate 确保监听注册) */
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') props.onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  },
+  { immediate: true }
+);
+
+const doRevert = async (hash: string) => {
+  if (!window.go?.main?.App?.RevertWorkspace) return;
+  busy.value = true;
+  try {
+    const res = await window.go.main.App.RevertWorkspace(props.convId, hash);
+    if (!res.ok) {
+      error.value = res.error || '回退失败';
+      confirmHash.value = null;
+      return;
+    }
+    confirmHash.value = null;
+    props.onClose();
+    if (res.snapshot) props.onReverted(res.snapshot);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+    confirmHash.value = null;
+  } finally {
+    busy.value = false;
+  }
+};
+</script>
+
+<template>
+  <div v-if="open" class="overlay" @click="onClose">
+    <div class="dialog history-dialog" @click.stop>
+      <div class="dialog-head">
+        <span class="toolask-title">
+          <HistoryIcon /> 工作区版本历史
+        </span>
+        <button class="icon-btn" aria-label="关闭" @click="onClose">
+          <CloseIcon />
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div class="model-add-row" style="margin-bottom: 8px">
+          <button class="btn-outline" :disabled="busy" @click="() => void load()">
+            <RefreshIcon /> 刷新
+          </button>
+          <span class="set-hint">每次对话完成会自动提交一次(代码 + 对话快照)</span>
+        </div>
+        <div v-if="error" class="set-hint" style="color: var(--error); margin-bottom: 8px">{{ error }}</div>
+        <div v-if="commits === null" class="candidate-empty">{{ busy ? '加载中…' : '' }}</div>
+        <div v-else-if="commits.length === 0" class="candidate-empty">暂无提交记录(对话完成后会自动创建)</div>
+        <div v-else class="history-list scroll">
+          <div v-for="c in commits" :key="c.hash" class="history-item">
+            <div class="history-main">
+              <span class="history-hash">{{ c.short }}</span>
+              <span class="history-msg">{{ c.message }}</span>
+              <span class="history-meta">{{ c.when }} · {{ c.files }} 个文件</span>
+            </div>
+            <template v-if="confirmHash === c.hash">
+              <div class="history-confirm">
+                <span class="set-hint">回退将丢失此版本之后的文件改动与对话,确认?</span>
+                <button class="btn-outline small" @click="confirmHash = null">取消</button>
+                <button class="btn-danger small" :disabled="busy" @click="() => void doRevert(c.hash)">
+                  确认回退
+                </button>
+              </div>
+            </template>
+            <button v-else class="btn-outline small" @click="confirmHash = c.hash">
+              回退到此
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
