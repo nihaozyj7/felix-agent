@@ -3,7 +3,7 @@
  * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
  * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
  * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
@@ -42,10 +42,18 @@ import type {
 import { THINKING_LEVELS } from './types';
 import type {
   WailsChatMessage,
+  WailsMCPStatus,
   WailsStreamEvent,
   WailsUsage,
   WailsWorkspaceDiff,
 } from './wails.d';
+
+/* 弹窗组件懒加载(首屏不下载,打开时才拉取):
+ * SettingsModal/ContextManagerModal/WorkspaceHistoryModal 仅在
+ * 打开时渲染,拆成独立 chunk 可显著减少首屏 JS 解析量。 */
+const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'));
+const ContextManagerModal = defineAsyncComponent(() => import('./components/ContextManagerModal.vue'));
+const WorkspaceHistoryModal = defineAsyncComponent(() => import('./components/WorkspaceHistoryModal.vue'));
 
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
@@ -1225,6 +1233,51 @@ const openWorkspaceInExplorer = () => {
   go.main.App.OpenWorkspaceInExplorer(active.value.id).catch(() => undefined);
 };
 
+/* ---------- 设置面板的 MCP / 技能回调 ---------- */
+const refreshMCP = async (): Promise<WailsMCPStatus[]> => {
+  const go = window.go;
+  if (!go?.main?.App?.RefreshMCP) {
+    throw new Error('浏览器预览模式不支持 MCP');
+  }
+  return go.main.App.RefreshMCP();
+};
+
+const fetchModels = async (baseURL: string, apiKey: string): Promise<string[]> => {
+  const go = window.go;
+  if (!go?.main?.App?.FetchModels) {
+    throw new Error('浏览器预览模式不支持拉取模型,请运行 wails dev 后使用');
+  }
+  const res = await go.main.App.FetchModels({ baseURL, apiKey });
+  if (res.error) throw new Error(res.error);
+  return res.models;
+};
+
+const listSkills = async () => {
+  const go = window.go;
+  if (!go?.main?.App?.ListSkills) {
+    throw new Error('浏览器预览模式不支持技能');
+  }
+  return go.main.App.ListSkills();
+};
+
+const defaultSkillDir = async (): Promise<string> => {
+  const go = window.go;
+  return go?.main?.App?.DefaultSkillDir ? go.main.App.DefaultSkillDir() : '';
+};
+
+const browseFolder = async (): Promise<string | null> => {
+  const go = window.go;
+  if (!go?.main?.App?.SelectDirectory) return null;
+  const dir = await go.main.App.SelectDirectory();
+  return dir || null;
+};
+
+/** 在系统资源管理器中打开指定目录(技能目录路径点击) */
+const openSkillDir = (path: string): void => {
+  const go = window.go;
+  go?.main?.App?.OpenDirInExplorer?.(path);
+};
+
 /* ---------- 全局快捷键 ---------- */
 const onKeyB = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
@@ -1368,6 +1421,36 @@ const toggleTheme = () =>
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />
+
+  <!-- 设置 / 上下文管理 / 版本历史(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
+  <SettingsModal
+    v-if="settingsOpen"
+    :open="settingsOpen"
+    :initial="settings"
+    :onClose="() => (settingsOpen = false)"
+    :onSave="persistSettings"
+    :onFetchModels="fetchModels"
+    :onRefreshMCP="refreshMCP"
+    :onListSkills="listSkills"
+    :onDefaultSkillDir="defaultSkillDir"
+    :onBrowseFolder="browseFolder"
+    :onOpenDir="openSkillDir"
+  />
+  <ContextManagerModal
+    v-if="contextOpen"
+    :open="contextOpen"
+    :messages="active ? active.messages : []"
+    :onClose="() => (contextOpen = false)"
+    :onToggleMsg="(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)"
+    :onSetAll="(inContext) => active && setAllContext(active.id, inContext)"
+  />
+  <WorkspaceHistoryModal
+    v-if="historyOpen && !!active"
+    :open="historyOpen && !!active"
+    :convId="active ? active.id : ''"
+    :onClose="() => (historyOpen = false)"
+    :onReverted="handleReverted"
+  />
 
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog

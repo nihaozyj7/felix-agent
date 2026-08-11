@@ -1,0 +1,1388 @@
+<script setup lang="ts">
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
+import { THINKING_LEVELS } from '../types';
+import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
+
+const props = defineProps<{
+  open: boolean;
+  initial: Settings;
+  onClose: () => void;
+  onSave: (data: Settings) => void;
+  /** 拉取模型列表(包装 Go FetchModels;浏览器模式返回 Promise.reject) */
+  onFetchModels: (baseURL: string, apiKey: string) => Promise<string[]>;
+  /** MCP:刷新连接并返回状态 */
+  onRefreshMCP: () => Promise<MCPStatus[]>;
+  /** 技能:扫描列表 */
+  onListSkills: () => Promise<Skill[]>;
+  /** 技能:默认目录(始终扫描) */
+  onDefaultSkillDir: () => Promise<string>;
+  /** 选择文件夹(浏览器模式返回 null) */
+  onBrowseFolder: () => Promise<string | null>;
+  /** 技能:在系统资源管理器中打开目录 */
+  onOpenDir: (path: string) => void;
+}>();
+
+/** 设置页签(带导航图标) */
+const SET_TABS = [
+  { key: 'appearance', label: '基本' },
+  { key: 'models', label: '模型' },
+  { key: 'mcp', label: 'MCP' },
+  { key: 'skills', label: '技能' },
+  { key: 'tools', label: '工具' },
+] as const;
+type SetTabKey = (typeof SET_TABS)[number]['key'];
+
+/* ---- MCP 编辑表单草稿 ---- */
+interface MCPServerDraft {
+  name: string;
+  type: 'stdio' | 'http' | 'sse';
+  command: string;
+  args: string;
+  env: string; // KEY=VALUE 每行
+  url: string;
+  headers: string; // KEY=VALUE 每行
+}
+
+const emptyServerDraft = (): MCPServerDraft => ({
+  name: '',
+  type: 'stdio',
+  command: '',
+  args: '',
+  env: '',
+  url: '',
+  headers: '',
+});
+
+const parseKV = (text: string): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+    const i = t.indexOf('=');
+    if (i > 0) out[t.slice(0, i).trim()] = t.slice(i + 1).trim();
+  }
+  return out;
+};
+
+const kvToText = (kv?: Record<string, string>): string =>
+  kv ? Object.entries(kv).map(([k, v]) => `${k}=${v}`).join('\n') : '';
+
+/* ---- 内置工具清单(设置界面开关用;readOnly 只影响权限下拉是否可用) ---- */
+const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean }[] = [
+  { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
+  { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
+  { name: 'edit', desc: '写入文件(直接传 [{path,content}] 数组,一次写一个或多个文件,限工作区内)' },
+  { name: 'replace', desc: '文件中精确替换文本片段' },
+  { name: 'multi_edit', desc: '一次调用原子应用多处文本替换(直接传 [{path,edits}] 数组,可多文件)' },
+  { name: 'glob', desc: '按模式递归搜索文件(支持 **)', readOnly: true },
+  { name: 'grep', desc: '递归搜索文本', readOnly: true },
+  { name: 'remember', desc: '记入记忆(scope: project 工作区 / global 全局)' },
+  { name: 'forget', desc: '删除记忆条目(scope: project 工作区 / global 全局)' },
+  { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
+  { name: 'run_command', desc: '执行命令行命令(yolo 低危放行,高危仍确认;background 可后台启动)', alwaysAsk: true },
+  { name: 'read_background', desc: '读取后台任务输出与状态', readOnly: true },
+  { name: 'kill_background', desc: '终止后台任务' },
+  { name: 'wait_background', desc: '等待后台任务结束', readOnly: true },
+];
+
+/* ---- 外观选项 ---- */
+const UI_FONT_OPTIONS = [12, 13, 14, 15, 16];
+const BUBBLE_FONT_OPTIONS = [13, 14, 15, 16, 17, 18, 20];
+const HISTORY_OPTIONS: { v: number; label: string }[] = [
+  { v: 0, label: '不限制' },
+  { v: 50, label: '最近 50 条' },
+  { v: 100, label: '最近 100 条' },
+  { v: 200, label: '最近 200 条' },
+  { v: 500, label: '最近 500 条' },
+];
+
+/* ---- 上下文数量预设(生成参数;选 auto 时按内置模型上下文表匹配) ---- */
+const CTX_PRESETS: { key: string; label: string; value: number }[] = [
+  { key: '128k', label: '128K', value: 131072 },
+  { key: '256k', label: '256K', value: 262144 },
+  { key: '512k', label: '512K', value: 524288 },
+  { key: '1m', label: '1M', value: 1048576 },
+];
+const DEFAULT_SC: ShortcutConfig = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
+
+/** 快捷键键名 → 显示名 */
+function codeLabel(code: string): string {
+  const map: Record<string, string> = {
+    Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", Backquote: '`',
+    BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backslash: '\\',
+    Space: '空格', Enter: '回车', Tab: 'Tab', Backspace: '退格', Delete: 'Del', Escape: 'Esc',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  };
+  if (map[code]) return map[code];
+  const m = /^Key([A-Z])$/.exec(code);
+  if (m) return m[1];
+  const d = /^Digit([0-9])$/.exec(code);
+  if (d) return d[1];
+  if (/^F\d{1,2}$/.test(code)) return code;
+  return code;
+}
+
+/** 与内置快捷键的冲突检测 */
+function shortcutConflict(s: ShortcutConfig): string | null {
+  const ctrl = !!s.ctrl, alt = !!s.alt, shift = !!s.shift, meta = !!s.meta, code = s.code;
+  if (ctrl && !alt && !shift && !meta && code === 'KeyB') return '折叠侧栏';
+  if (ctrl && !alt && !shift && !meta && code === 'KeyN') return '新建会话';
+  if (ctrl && !alt && !shift && !meta && code === 'Comma') return '打开设置(Ctrl+,)';
+  if (code === 'Enter') return '发送消息';
+  return null;
+}
+
+/* ---------- 状态 ---------- */
+const draft = ref<Settings>(props.initial);
+const tab = ref<SetTabKey>('appearance');
+const showKey = ref(false);
+const fetching = ref(false);
+const candidates = ref<string[] | null>(null);
+const fetchError = ref<string | null>(null);
+const customModel = ref('');
+/* 连接测试状态 */
+const connState = ref<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null });
+const testing = ref(false);
+
+/* MCP tab 状态 */
+const mcpStatus = ref<MCPStatus[] | null>(null);
+const mcpDraft = ref<MCPServerDraft>(emptyServerDraft());
+const editingServer = ref<string | null>(null);
+const mcpBusy = ref(false);
+const mcpError = ref<string | null>(null);
+const mcpModalOpen = ref(false);
+
+/* 技能 tab 状态 */
+const skills = ref<Skill[]>([]);
+const defaultSkillDir = ref('');
+const newSkillDir = ref('');
+const skillError = ref<string | null>(null);
+
+/* 底部保存状态 */
+const saveState = ref('● 已保存');
+let saveTimer: number | null = null;
+
+/* 系统已安装字体(后端 ListSystemFonts 获取;为空时仅显示「跟随系统」) */
+const sysFonts = ref<string[]>([]);
+
+/* 自定义快捷键录制 */
+const recording = ref(false);
+const recText = ref<string | null>(null);
+
+/* 工具 tab:MCP 服务器展开集合(服务器名 → 是否展开) */
+const expandedMCP = ref<Record<string, boolean>>({});
+
+/* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入)。
+ * immediate:组件由外层 v-if 控制、仅在打开时创建,创建瞬间即执行重置。 */
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) return;
+    /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
+    draft.value = { ...props.initial };
+    tab.value = 'appearance';
+    showKey.value = false;
+    candidates.value = null;
+    fetchError.value = null;
+    customModel.value = '';
+    mcpStatus.value = null;
+    mcpDraft.value = emptyServerDraft();
+    editingServer.value = null;
+    mcpError.value = null;
+    skills.value = [];
+    skillError.value = null;
+    recording.value = false;
+    recText.value = null;
+    expandedMCP.value = {};
+    connState.value = { text: '— 未测试', ok: null };
+    saveState.value = '● 已保存';
+    /* 打开时拉取系统字体列表 */
+    sysFonts.value = [];
+    window.go?.main?.App?.ListSystemFonts?.()
+      .then((list) => {
+        sysFonts.value = Array.isArray(list) ? list : [];
+      })
+      .catch(() => {
+        sysFonts.value = [];
+      });
+    if (props.initial.mcpServers.some((s) => s.enabled)) {
+      props.onRefreshMCP().then((st) => { mcpStatus.value = st; }).catch(() => undefined);
+    }
+  },
+  { immediate: true }
+);
+
+/* Esc 关闭:优先关闭 MCP 编辑子弹窗(若打开),否则关闭整个设置面板 */
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (mcpModalOpen.value) {
+        mcpModalOpen.value = false;
+        return;
+      }
+      props.onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  },
+  { immediate: true }
+);
+
+/* 卸载时清理保存状态定时器 */
+onBeforeUnmount(() => {
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+});
+
+/* 录制自定义快捷键:在全局 keydown 捕获阶段处理(设置面板打开且录制中才生效)。
+ * 注意:Vue 的 watch 始终注册(不受 open 影响),没有 React hooks 顺序问题。 */
+watch(
+  () => [props.open, recording.value] as const,
+  ([open, rec]) => {
+    if (!open || !rec) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        cancelRecord();
+        return;
+      }
+      if (!e.code || /^(Control|Alt|Shift|Meta)$/.test(e.key)) return;
+      const s: ShortcutConfig = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, code: e.code };
+      /* 必须含修饰键:避免纯字母键在任何输入框打字时误触发 */
+      if (!s.ctrl && !s.alt && !s.meta) {
+        recText.value = '需包含 Ctrl / Alt / Cmd 组合键';
+        window.setTimeout(() => {
+          if (recording.value) recText.value = '按下新快捷键…';
+        }, 1200);
+        return;
+      }
+      const conflict = shortcutConflict(s);
+      if (conflict) {
+        recText.value = `与「${conflict}」冲突`;
+        window.setTimeout(() => {
+          if (recording.value) recText.value = '按下新快捷键…';
+        }, 1200);
+        return;
+      }
+      /* 基于最新草稿写入,避免覆盖录制期间用户修改的其他设置 */
+      const next = { ...draft.value, settingsShortcut: s };
+      draft.value = next;
+      props.onSave(next);
+      markSaving();
+      cancelRecord();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }
+);
+
+/** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
+const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
+  const next = { ...draft.value, [k]: v };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+/* 上下文数量控件:auto / 预设值 / 自定义(自定义时显示数字输入框) */
+const ctxMode = computed<string>(() => {
+  const l = draft.value.contextLimit;
+  if (l === 'auto') return 'auto';
+  return CTX_PRESETS.find((p) => p.value === l)?.key ?? 'custom';
+});
+const setCtxMode = (key: string) => {
+  if (key === 'auto') {
+    set('contextLimit', 'auto');
+  } else {
+    const p = CTX_PRESETS.find((x) => x.key === key);
+    set('contextLimit', p ? p.value : typeof draft.value.contextLimit === 'number' ? draft.value.contextLimit : 131072);
+  }
+};
+
+/** 底部保存状态:保存中… → ● 已保存 */
+const markSaving = () => {
+  saveState.value = '保存中…';
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveState.value = '● 已保存';
+  }, 500);
+};
+
+/* ================= 模型 tab ================= */
+
+const addModel = (m: string) => {
+  const name = m.trim();
+  if (!name || draft.value.models.includes(name)) return;
+  const models = [...draft.value.models, name];
+  let next: Settings = { ...draft.value, models };
+  if (!draft.value.defaultModel) next = { ...next, defaultModel: name };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+const removeModel = (m: string) => {
+  const models = draft.value.models.filter((x) => x !== m);
+  let next: Settings = { ...draft.value, models };
+  if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+const setDefault = (m: string) => {
+  if (draft.value.models.includes(m)) set('defaultModel', m);
+};
+
+const fetchModels = async (asTest = false) => {
+  fetching.value = true;
+  fetchError.value = null;
+  if (asTest) {
+    testing.value = true;
+    connState.value = { text: '… 连接中', ok: null };
+  }
+  try {
+    const list = await props.onFetchModels(draft.value.apiServer.trim(), draft.value.apiKey.trim());
+    candidates.value = list;
+    if (asTest) connState.value = { text: `✓ 连接成功 · ${list.length} 个模型`, ok: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    fetchError.value = msg;
+    candidates.value = null;
+    if (asTest) connState.value = { text: `✕ ${msg}`, ok: false };
+  } finally {
+    fetching.value = false;
+    testing.value = false;
+    if (asTest) {
+      if (connState.value.ok === null) connState.value = { text: '✕ 测试失败', ok: false };
+    }
+  }
+};
+
+/* ================= MCP tab ================= */
+
+const saveMCPServer = () => {
+  const rawName = mcpDraft.value.name.trim();
+  // 名称非必填:留空自动生成(server 名将作为工具名前缀,仅允许字母/数字/下划线/连字符)
+  let name = rawName;
+  if (!name) {
+    let n = 1;
+    while (draft.value.mcpServers.some((s) => s.name === `mcp-server-${n}`)) n++;
+    name = `mcp-server-${n}`;
+  } else if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+    mcpError.value = 'server 名称仅支持字母、数字、下划线、连字符(不能包含中文等字符),或留空自动生成';
+    return;
+  }
+  const args = mcpDraft.value.args.split(',').map((s) => s.trim()).filter(Boolean);
+  const server: MCPServer = {
+    name,
+    type: mcpDraft.value.type,
+    enabled: true,
+  };
+  if (mcpDraft.value.type === 'stdio') {
+    server.command = mcpDraft.value.command.trim();
+    server.args = args;
+    const env = parseKV(mcpDraft.value.env);
+    if (Object.keys(env).length) server.env = env;
+  } else {
+    server.url = mcpDraft.value.url.trim();
+    const headers = parseKV(mcpDraft.value.headers);
+    if (Object.keys(headers).length) server.headers = headers;
+  }
+  if (mcpDraft.value.type === 'stdio' && !server.command) {
+    mcpError.value = 'stdio server 需要可执行命令';
+    return;
+  }
+  if (mcpDraft.value.type !== 'stdio' && !server.url) {
+    mcpError.value = 'http/sse server 需要 URL';
+    return;
+  }
+  const exists = draft.value.mcpServers.some((s) => s.name === name && name !== editingServer.value);
+  if (exists) {
+    mcpError.value = `server "${name}" 已存在`;
+    return;
+  }
+  let servers: MCPServer[];
+  if (editingServer.value) {
+    servers = draft.value.mcpServers.map((s) => (s.name === editingServer.value ? server : s));
+  } else {
+    servers = [...draft.value.mcpServers, server];
+  }
+  const next = { ...draft.value, mcpServers: servers };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+  mcpDraft.value = emptyServerDraft();
+  editingServer.value = null;
+  mcpError.value = null;
+  mcpModalOpen.value = false;
+};
+
+const removeMCPServer = (name: string) => {
+  const next = { ...draft.value, mcpServers: draft.value.mcpServers.filter((s) => s.name !== name) };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+const toggleMCPServer = (name: string, enabled: boolean) => {
+  const next = { ...draft.value, mcpServers: draft.value.mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s)) };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+const editMCPServer = (s: MCPServer) => {
+  editingServer.value = s.name;
+  mcpError.value = null;
+  mcpModalOpen.value = true;
+  mcpDraft.value = {
+    name: s.name,
+    type: s.type,
+    command: s.command || '',
+    args: (s.args || []).join(','),
+    env: kvToText(s.env),
+    url: s.url || '',
+    headers: kvToText(s.headers),
+  };
+};
+
+const refreshMCP = async () => {
+  mcpBusy.value = true;
+  mcpError.value = null;
+  try {
+    const st = await props.onRefreshMCP();
+    mcpStatus.value = st;
+  } catch (e) {
+    mcpError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    mcpBusy.value = false;
+  }
+};
+
+const openNewMCP = () => {
+  editingServer.value = null;
+  mcpDraft.value = emptyServerDraft();
+  mcpError.value = null;
+  mcpModalOpen.value = true;
+};
+
+/* ================= 技能 tab ================= */
+
+const loadSkills = async () => {
+  try {
+    skills.value = await props.onListSkills();
+    defaultSkillDir.value = await props.onDefaultSkillDir();
+    skillError.value = null;
+  } catch (e) {
+    skillError.value = e instanceof Error ? e.message : String(e);
+  }
+};
+
+const addSkillDir = async (dir: string) => {
+  const d = dir.trim();
+  if (!d) return;
+  if (draft.value.skillDirs.includes(d)) return;
+  const next = { ...draft.value, skillDirs: [...draft.value.skillDirs, d] };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+  newSkillDir.value = '';
+  await loadSkills();
+};
+
+const removeSkillDir = async (d: string) => {
+  const next = { ...draft.value, skillDirs: draft.value.skillDirs.filter((x) => x !== d) };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+  await loadSkills();
+};
+
+const browseSkillDir = async () => {
+  const dir = await props.onBrowseFolder();
+  if (dir) await addSkillDir(dir);
+};
+
+/** 技能启用/停用:写入 disabledSkills 并重扫(Go 端按该列表过滤注入) */
+const toggleSkill = (name: string, on: boolean) => {
+  const disabled = on
+    ? draft.value.disabledSkills.filter((x) => x !== name)
+    : draft.value.disabledSkills.includes(name)
+      ? draft.value.disabledSkills
+      : [...draft.value.disabledSkills, name];
+  const next = { ...draft.value, disabledSkills: disabled };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+/* ================= 工具 tab ================= */
+
+const toggleTool = (name: string, on: boolean) => {
+  const disabled = on
+    ? draft.value.disabledTools.filter((x) => x !== name)
+    : draft.value.disabledTools.includes(name)
+      ? draft.value.disabledTools
+      : [...draft.value.disabledTools, name];
+  const next = { ...draft.value, disabledTools: disabled };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+/** 单工具权限覆盖(auto/ask;清除时回退全局) */
+const setToolPerm = (name: string, v: 'auto' | 'ask') => {
+  const perms = { ...draft.value.toolPermissions, [name]: v };
+  const next = { ...draft.value, toolPermissions: perms };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
+/* MCP 工具全名列表(已连接 server 的工具) */
+const mcpToolNames = computed<string[]>(() => (mcpStatus.value || []).flatMap((s) => s.tools.map((t) => t.name)));
+const connectedCount = computed(
+  () =>
+    draft.value.mcpServers.filter(
+      (s) => s.enabled && mcpStatus.value?.some((x) => x.name === s.name && x.status === 'connected')
+    ).length
+);
+
+/* ================= 自定义快捷键 ================= */
+
+const renderSc = (sc: ShortcutConfig): string => {
+  const parts: string[] = [];
+  if (sc.ctrl) parts.push('Ctrl');
+  if (sc.alt) parts.push('Alt');
+  if (sc.shift) parts.push('Shift');
+  if (sc.meta) parts.push('Cmd');
+  parts.push(codeLabel(sc.code));
+  return parts.join(' + ');
+};
+const scParts = computed(() => renderSc(draft.value.settingsShortcut).split(' + '));
+
+const startRecord = () => {
+  if (recording.value) return;
+  recording.value = true;
+  recText.value = '按下新快捷键…';
+};
+
+const cancelRecord = () => {
+  recording.value = false;
+  recText.value = null;
+};
+
+const sendHint = computed(
+  () =>
+    ({
+      enter: '回车发送 · Ctrl+回车、Shift+回车 换行',
+      ctrl: 'Ctrl+回车 发送 · 回车、Shift+回车 换行',
+      shift: 'Shift+回车 发送 · 回车、Ctrl+回车 换行',
+    })[draft.value.sendShortcut]
+);
+
+/* tab 图标(SVG 子节点按 key 区分) */
+const TAB_ICON_KEY: Record<SetTabKey, string> = {
+  appearance: 'M3 3h18v18H3z M3 9h18 M9 3v18',
+  models: 'M4 7h16v10H4z M8 21h8 M12 17v4',
+  mcp: 'M3 4h18v6H3z M3 14h18v6H3z',
+  skills: 'M14 3 5 14h5l-1 7 9-11h-5l1-7Z',
+  tools: 'M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z m14.5 6.5 3-3',
+};
+</script>
+
+<template>
+  <div v-if="open" class="overlay" @click="onClose">
+    <div class="dialog settings-dialog" @click.stop>
+      <div class="settings-head">
+        <span class="settings-title">
+          <span class="mono">SETTINGS</span>设置
+        </span>
+        <button class="icon-btn" aria-label="关闭设置" @click="onClose">
+          <CloseIcon />
+        </button>
+      </div>
+
+      <div class="settings-body">
+        <nav class="settings-nav" aria-label="设置页签">
+          <button
+            v-for="t in SET_TABS"
+            :key="t.key"
+            role="tab"
+            :aria-selected="tab === t.key"
+            class="nav-item"
+            :class="{ active: tab === t.key }"
+            @click="tab = t.key"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <template v-if="t.key === 'appearance'"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></template>
+              <template v-else-if="t.key === 'models'"><rect x="4" y="7" width="16" height="10" rx="2" /><path d="M8 21h8M12 17v4" /></template>
+              <template v-else-if="t.key === 'mcp'"><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></template>
+              <template v-else-if="t.key === 'skills'"><path d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" /></template>
+              <template v-else><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
+            </svg>
+            {{ t.label }}
+            <span v-if="t.key === 'mcp' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
+          </button>
+        </nav>
+
+        <div class="settings-content">
+          <!-- ===== 基本 ===== -->
+          <template v-if="tab === 'appearance'">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">01</span>
+                <span class="section-title">外观</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  主题<small>跟随你的使用习惯,即时生效</small>
+                </div>
+                <div class="setting-ctrl">
+                  <div class="seg" role="radiogroup" aria-label="主题">
+                    <button type="button" :class="{ on: draft.theme === 'dark' }" @click="set('theme', 'dark')">深色</button>
+                    <button type="button" :class="{ on: draft.theme === 'light' }" @click="set('theme', 'light')">浅色</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  界面字号<small>窗口、侧栏与设置界面</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.uiFontSize"
+                    @change="set('uiFontSize', Number(($event.target as HTMLSelectElement).value))"
+                    aria-label="界面字号"
+                  >
+                    <option v-for="n in UI_FONT_OPTIONS" :key="n" :value="n">
+                      {{ n === 13 ? '标准 · 13px' : n === 12 ? '小 · 12px' : n === 14 ? '大 · 14px' : `${n}px` }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  气泡字号<small>仅影响聊天气泡与历史列表</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.bubbleFontSize"
+                    @change="set('bubbleFontSize', Number(($event.target as HTMLSelectElement).value))"
+                    aria-label="气泡字号"
+                  >
+                    <option v-for="n in BUBBLE_FONT_OPTIONS" :key="n" :value="n">{{ n }}px</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  内容字体<small>气泡正文使用的字体</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 160px"
+                    :value="draft.fontFamily"
+                    @change="set('fontFamily', ($event.target as HTMLSelectElement).value)"
+                    aria-label="内容字体"
+                  >
+                    <option value="system">系统默认</option>
+                    <option v-for="f in sysFonts" :key="f" :value="f">{{ f }}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">02</span>
+                <span class="section-title">对话</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  回复语言<small>注入系统提示词,强制模型使用该语言回复</small>
+                </div>
+                <div class="setting-ctrl">
+                  <input
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.language ?? '中文'"
+                    @input="set('language', ($event.target as HTMLInputElement).value.trim() || '中文')"
+                    placeholder="中文"
+                    aria-label="回复语言"
+                  />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  发送消息快捷键<small class="hint">{{ sendHint }}</small>
+                </div>
+                <div class="setting-ctrl">
+                  <div class="seg" role="radiogroup" aria-label="发送消息快捷键">
+                    <button type="button" :class="{ on: draft.sendShortcut === 'enter' }" @click="set('sendShortcut', 'enter')">回车</button>
+                    <button type="button" :class="{ on: draft.sendShortcut === 'ctrl' }" @click="set('sendShortcut', 'ctrl')">Ctrl+回车</button>
+                    <button type="button" :class="{ on: draft.sendShortcut === 'shift' }" @click="set('sendShortcut', 'shift')">Shift+回车</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  历史保留<small>超过上限的会话将自动清理(不可恢复)</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.historyLimit"
+                    @change="set('historyLimit', Number(($event.target as HTMLSelectElement).value))"
+                    aria-label="历史保留条数"
+                  >
+                    <option v-if="!HISTORY_OPTIONS.some((o) => o.v === draft.historyLimit)" :value="draft.historyLimit">
+                      最近 {{ draft.historyLimit }} 条
+                    </option>
+                    <option v-for="o in HISTORY_OPTIONS" :key="o.v" :value="o.v">{{ o.label }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  启动时<small>打开新对话或恢复上次的对话</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.startMode"
+                    @change="set('startMode', ($event.target as HTMLSelectElement).value as 'new' | 'last')"
+                    aria-label="启动时打开的对话"
+                  >
+                    <option value="new">打开新对话</option>
+                    <option value="last">恢复上次的对话</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">03</span>
+                <span class="section-title">快捷键</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  自定义快捷键<small>点击右侧按键后按下新组合键 · 触发:打开/关闭设置</small>
+                </div>
+                <div class="setting-ctrl">
+                  <button
+                    type="button"
+                    class="kbd-rec"
+                    :class="{ rec: recording }"
+                    title="点击录制"
+                    aria-label="录制自定义快捷键"
+                    @click="startRecord"
+                  >
+                    <span v-if="recording && recText" class="rec-txt" :style="recText.startsWith('与') ? { color: 'var(--error)' } : undefined">{{ recText }}</span>
+                    <template v-else>
+                      <template v-for="(p, i) in scParts" :key="i">
+                        <span v-if="i" class="hint">+</span>
+                        <span class="kbd">{{ p }}</span>
+                      </template>
+                    </template>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="恢复默认(Ctrl+Alt+K)"
+                    aria-label="恢复默认快捷键"
+                    @click="() => { set('settingsShortcut', { ...DEFAULT_SC }); cancelRecord(); }"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+                      <path d="M3 12a9 9 0 1 0 2.7-6.5M3 4v4h4" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">折叠 / 展开侧栏</div>
+                <div class="setting-ctrl">
+                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">B</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">新建会话</div>
+                <div class="setting-ctrl">
+                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">N</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">打开设置</div>
+                <div class="setting-ctrl">
+                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">,</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- ===== 模型 ===== -->
+          <template v-else-if="tab === 'models'">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">01</span>
+                <span class="section-title">服务配置</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  API 地址<small>兼容 OpenAI 格式的服务端点</small>
+                </div>
+                <div class="setting-ctrl wide">
+                  <input
+                    class="qs-input"
+                    placeholder="https://api.deepseek.com/v1"
+                    :value="draft.apiServer"
+                    @input="set('apiServer', ($event.target as HTMLInputElement).value)"
+                    spellcheck="false"
+                  />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  API 密钥<small>仅保存在本机,不随对话上传</small>
+                </div>
+                <div class="setting-ctrl wide">
+                  <span class="pass-field" style="flex: 1; position: relative; display: flex; align-items: center; min-width: 0">
+                    <input
+                      class="qs-input"
+                      style="flex: 1; min-width: 0; padding-right: 30px"
+                      :type="showKey ? 'text' : 'password'"
+                      placeholder="sk-…"
+                      :value="draft.apiKey"
+                      @input="set('apiKey', ($event.target as HTMLInputElement).value)"
+                      spellcheck="false"
+                    />
+                    <button
+                      class="icon-btn"
+                      style="position: absolute; right: 2px; width: 26px; height: 26px"
+                      :title="showKey ? '隐藏密钥' : '显示密钥'"
+                      :aria-label="showKey ? '隐藏密钥' : '显示密钥'"
+                      @click="showKey = !showKey"
+                    >
+                      <EyeOffIcon v-if="showKey" />
+                      <EyeIcon v-else />
+                    </button>
+                  </span>
+                  <button
+                    class="btn-outline"
+                    :disabled="testing || !draft.apiServer.trim() || !draft.apiKey.trim()"
+                    @click="() => void fetchModels(true)"
+                  >
+                    {{ testing ? '测试中…' : '测试连接' }}
+                  </button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">连接状态</div>
+                <div class="setting-ctrl">
+                  <span
+                    class="conn-state"
+                    :style="connState.ok === true ? { color: 'var(--success)' } : connState.ok === false ? { color: 'var(--error)' } : undefined"
+                  >
+                    {{ connState.text }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">02</span>
+                <span class="section-title">模型列表</span>
+              </div>
+              <div class="section-desc">新会话默认使用下方「默认对话模型」,可在输入区随时切换。</div>
+              <div v-if="draft.models.length === 0" class="mcp-empty">暂无模型,可添加或从 URL 获取</div>
+              <div v-else class="model-chips">
+                <span
+                  v-for="m in draft.models"
+                  :key="m"
+                  class="chip"
+                  :class="{ on: m === draft.defaultModel }"
+                  :title="m === draft.defaultModel ? '默认对话模型' : '点击设为默认对话模型'"
+                  role="button"
+                  tabindex="0"
+                  @click="setDefault(m)"
+                  @keydown.enter.prevent="setDefault(m)"
+                  @keydown.space.prevent="setDefault(m)"
+                >
+                  {{ m }}
+                  <button class="rm-chip" :aria-label="`删除模型 ${m}`" @click.stop="removeModel(m)">
+                    <XSmallIcon />
+                  </button>
+                </span>
+              </div>
+              <div class="model-add-row" style="margin-top: 10px; gap: 8px">
+                <input
+                  class="qs-input grow"
+                  placeholder="自定义模型 ID"
+                  v-model="customModel"
+                  @keydown.enter.prevent="() => { addModel(customModel); customModel = ''; }"
+                  spellcheck="false"
+                />
+                <button class="btn-outline" :disabled="!customModel.trim()" @click="() => { addModel(customModel); customModel = ''; }">
+                  添加
+                </button>
+                <button class="btn-outline" :disabled="fetching || !draft.apiServer.trim() || !draft.apiKey.trim()" @click="() => void fetchModels(false)">
+                  {{ fetching ? '获取中…' : '从 URL 获取' }}
+                </button>
+              </div>
+              <div class="hint" style="margin-top: 6px">从 {{ draft.apiServer.trim() || 'API 地址' }}/models 拉取可用模型</div>
+              <div v-if="fetchError" class="hint" style="color: var(--error); margin-top: 4px">{{ fetchError }}</div>
+              <div v-if="candidates" class="candidate-box scroll" style="margin-top: 8px">
+                <div v-if="candidates.length === 0" class="candidate-empty">未获取到模型</div>
+                <button
+                  v-for="m in candidates"
+                  :key="m"
+                  class="candidate-item"
+                  :class="{ added: draft.models.includes(m) }"
+                  @click="() => { if (!draft.models.includes(m)) addModel(m); }"
+                >
+                  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ m }}</span>
+                  <span class="add">{{ draft.models.includes(m) ? '✓' : '+' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">03</span>
+                <span class="section-title">默认模型</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  默认对话模型<small>新会话使用的模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 220px" :value="draft.defaultModel" @change="setDefault(($event.target as HTMLSelectElement).value)" aria-label="默认对话模型">
+                    <option v-if="draft.models.length === 0" value="">(暂无模型,请先添加)</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  标题生成模型<small>生成对话标题与摘要,建议低成本</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 220px" :value="draft.titleModel" @change="set('titleModel', ($event.target as HTMLSelectElement).value)" aria-label="标题生成模型">
+                    <option value="">(不生成,用文本截断)</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">05</span>
+                <span class="section-title">生成参数</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  思考强度<small>新建对话默认的思考强度;对话界面的下拉框只对当前对话生效(部分模型仅支持开关,强度档位会折叠为开/关)</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 150px"
+                    :value="draft.defaultThinking"
+                    @change="set('defaultThinking', ($event.target as HTMLSelectElement).value as Settings['defaultThinking'])"
+                    aria-label="思考强度"
+                  >
+                    <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  温度<small>越低越稳定,越高越有创造力</small>
+                </div>
+                <div class="setting-ctrl">
+                  <input
+                    type="range" min="0" max="200"
+                    :value="Math.round(draft.temperature * 100)"
+                    @input="set('temperature', Number(($event.target as HTMLInputElement).value) / 100)"
+                    aria-label="温度"
+                  />
+                  <span class="slider-val">{{ draft.temperature.toFixed(1) }}</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  上下文数量<small>auto 按内置模型上下文表自动匹配;也可手动设定 token 上限(如 DeepSeek V4 支持 1M)</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 150px" :value="ctxMode" @change="setCtxMode(($event.target as HTMLSelectElement).value)" aria-label="上下文数量">
+                    <option value="auto">自动(按模型)</option>
+                    <option v-for="p in CTX_PRESETS" :key="p.key" :value="p.key">{{ p.label }}</option>
+                    <option value="custom">自定义…</option>
+                  </select>
+                  <input
+                    v-if="ctxMode === 'custom'"
+                    type="number" min="1024" step="1024"
+                    style="width: 110px"
+                    :value="typeof draft.contextLimit === 'number' ? draft.contextLimit : 131072"
+                    @input="set('contextLimit', Math.max(1024, Math.round(Number(($event.target as HTMLInputElement).value) || 1024)))"
+                    aria-label="自定义上下文 token 数"
+                  />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  压缩阈值<small>上下文占比达到该值后,继续对话将自动压缩旧消息</small>
+                </div>
+                <div class="setting-ctrl">
+                  <input
+                    type="range" min="0" max="100"
+                    :value="Math.round(draft.compressThreshold)"
+                    @input="set('compressThreshold', Number(($event.target as HTMLInputElement).value))"
+                    aria-label="压缩阈值"
+                  />
+                  <span class="slider-val">{{ Math.round(draft.compressThreshold) }}%</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- ===== MCP ===== -->
+          <div v-else-if="tab === 'mcp'" class="set-group">
+            <div class="mcp-toolbar">
+              <span class="hint">
+                已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器 · 配置存于 <span class="mono">settings.json</span>
+              </span>
+              <button class="btn-solid" @click="openNewMCP">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="13" height="13"><path d="M12 5v14M5 12h14" /></svg>
+                创建 MCP 服务器
+              </button>
+              <button class="btn-outline" :disabled="mcpBusy" @click="() => void refreshMCP()">
+                {{ mcpBusy ? '连接中…' : '刷新连接' }}
+              </button>
+            </div>
+
+            <div v-if="mcpError" class="hint" style="color: var(--error); margin: 0 0 8px">{{ mcpError }}</div>
+
+            <div class="mcp-list">
+              <div v-if="draft.mcpServers.length === 0" class="mcp-empty">
+                尚未配置 MCP server
+                <br />
+                <button class="btn-outline" @click="openNewMCP">创建第一个</button>
+              </div>
+              <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
+                <span
+                  class="mcp-status"
+                  :class="!s.enabled ? 'idle' : mcpStatus?.find((x) => x.name === s.name)?.status === 'connected' ? 'ok' : mcpStatus?.find((x) => x.name === s.name)?.status === 'error' ? 'err' : 'idle'"
+                  :title="!s.enabled ? '已停用' : mcpStatus?.find((x) => x.name === s.name)?.status === 'connected' ? `已连接 · ${mcpStatus?.find((x) => x.name === s.name)?.toolCount} 工具` : mcpStatus?.find((x) => x.name === s.name)?.status === 'error' ? '连接失败' : '未连接'"
+                ></span>
+                <div class="mcp-main">
+                  <span class="mcp-name">
+                    {{ s.name }}
+                    <span class="mcp-tag">{{ s.type }}</span>
+                  </span>
+                  <span class="mcp-sub">{{ s.type === 'stdio' ? s.command : s.url }}</span>
+                </div>
+                <div class="mcp-ops">
+                  <label class="switch" :title="s.enabled ? '点击停用' : '点击启用'">
+                    <input type="checkbox" :checked="s.enabled" @change="toggleMCPServer(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${s.name}`" />
+                    <span></span>
+                  </label>
+                  <button class="icon-btn" title="编辑" :aria-label="`编辑 ${s.name}`" @click="editMCPServer(s)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3 20l1.5-5L17 3.5Z" /></svg>
+                  </button>
+                  <button class="icon-btn" style="color: var(--text-secondary)" title="删除" :aria-label="`删除 ${s.name}`" @click="removeMCPServer(s.name)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6.5 7l1 13a1 1 0 0 0 1 .9h7a1 1 0 0 0 1-.9l1-13" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让喵喵可以调用外部工具与数据源。新增服务器后,即可在「工具」页签中启用其工具。</p>
+          </div>
+
+          <!-- ===== 技能 ===== -->
+          <div v-else-if="tab === 'skills'" class="set-group">
+            <div class="mcp-toolbar">
+              <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描。</span>
+              <button class="btn-outline" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
+                打开技能目录
+              </button>
+            </div>
+
+            <!-- 目录管理 -->
+            <div class="skill-dir-row">
+              <input
+                class="qs-input grow"
+                placeholder="技能目录路径"
+                v-model="newSkillDir"
+                @keydown.enter.prevent="() => void addSkillDir(newSkillDir)"
+                spellcheck="false"
+              />
+              <button class="btn-outline" @click="browseSkillDir">浏览</button>
+              <button class="btn-outline" :disabled="!newSkillDir.trim()" @click="() => void addSkillDir(newSkillDir)">添加</button>
+              <button class="btn-outline" @click="() => void loadSkills()">扫描</button>
+            </div>
+            <div class="skill-dirs" style="margin-top: 8px">
+              <div v-if="defaultSkillDir" class="agent-item">
+                <span
+                  class="agent-desc grow skill-path open"
+                  :title="`打开文件夹:${defaultSkillDir}`"
+                  role="button"
+                  tabindex="0"
+                  @click="onOpenDir(defaultSkillDir)"
+                  @keydown.enter.prevent="onOpenDir(defaultSkillDir)"
+                  @keydown.space.prevent="onOpenDir(defaultSkillDir)"
+                >{{ defaultSkillDir }}</span>
+                <span class="skill-source-badge default">默认</span>
+              </div>
+              <div v-if="draft.skillDirs.length === 0" class="hint" style="margin-top: 6px">未添加用户技能目录(可选)</div>
+              <div v-for="d in draft.skillDirs" :key="d" class="agent-item">
+                <span
+                  class="agent-desc grow skill-path open"
+                  :title="`打开文件夹:${d}`"
+                  role="button"
+                  tabindex="0"
+                  @click="onOpenDir(d)"
+                  @keydown.enter.prevent="onOpenDir(d)"
+                  @keydown.space.prevent="onOpenDir(d)"
+                >{{ d }}</span>
+                <span class="skill-source-badge user">用户</span>
+                <button class="icon-btn" title="移除目录" :aria-label="`移除 ${d}`" @click="() => void removeSkillDir(d)">
+                  <XSmallIcon />
+                </button>
+              </div>
+            </div>
+            <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
+
+            <!-- 技能列表(行卡片 + 开关) -->
+            <div v-if="(skills || []).length === 0" class="mcp-empty" style="margin-top: 12px">未扫描到技能</div>
+            <div v-else style="margin-top: 14px">
+              <div v-for="s in skills" :key="s.name" class="skill-row">
+                <span class="skill-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path v-if="s.source === 'workspace'" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                    <path v-else d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" />
+                  </svg>
+                </span>
+                <div class="skill-main">
+                  <span class="skill-name">{{ s.name }}</span>
+                  <span class="skill-desc">{{ s.description || '(无描述)' }}</span>
+                </div>
+                <span class="group-tag" :class="s.source === 'default' ? 'builtin' : ''">
+                  {{ s.source === 'workspace' ? '工作区' : s.source === 'default' ? '内置' : '用户' }}
+                </span>
+                <label class="switch" :title="!draft.disabledSkills.includes(s.name) ? '点击停用' : '点击启用'">
+                  <input type="checkbox" :checked="!draft.disabledSkills.includes(s.name)" @change="toggleSkill(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用技能 ${s.name}`" />
+                  <span></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== 工具 ===== -->
+          <template v-else-if="tab === 'tools'">
+            <div class="section-desc" style="margin-bottom: 8px">控制喵喵可以调用的工具,以及每次调用时的授权方式。</div>
+
+            <!-- 01 统一审批 -->
+            <div class="approval-row">
+              <div class="approval-main">
+                <span class="approval-name">统一审批 <span class="group-tag builtin">全局默认</span></span>
+                <span class="approval-desc">决定工具调用的默认授权方式;下方单个工具可单独覆盖。</span>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="统一审批模式">
+                <button type="button" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">询问</button>
+                <button type="button" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">自动</button>
+                <button type="button" :class="{ on: draft.permissionMode === 'yolo' }" @click="set('permissionMode', 'yolo')">YOLO</button>
+              </div>
+            </div>
+
+            <!-- 02 内置工具 -->
+            <div class="group-head">
+              <span class="section-no">02</span>
+              <span class="group-title">内置工具</span>
+              <span class="group-note">每个工具可设「自动允许 / 询问」</span>
+            </div>
+            <div v-for="t in BUILTIN_TOOLS" :key="t.name" class="tool-row">
+              <span class="tool-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" />
+                </svg>
+              </span>
+              <div class="tool-main">
+                <span class="tool-name">{{ t.name }}</span>
+                <span class="tool-desc">{{ t.desc }}</span>
+              </div>
+              <select
+                class="qs-input perm"
+                :value="t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
+                :disabled="!!t.readOnly || !!t.alwaysAsk"
+                :title="t.readOnly ? '只读工具默认放行' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
+                :aria-label="`${t.name} 权限`"
+                @change="setToolPerm(t.name, ($event.target as HTMLSelectElement).value as 'auto' | 'ask')"
+              >
+                <option value="auto">自动允许</option>
+                <option value="ask">询问</option>
+              </select>
+              <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
+                <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
+                <span></span>
+              </label>
+            </div>
+
+            <!-- 03 MCP 工具 -->
+            <div class="group-head">
+              <span class="section-no">03</span>
+              <span class="group-title">MCP 工具</span>
+              <span class="group-note">仅开关;展开可单独管理其中工具</span>
+            </div>
+            <div v-if="!mcpStatus || mcpStatus.length === 0" class="hint" style="margin-top: 6px">
+              暂无已连接的 MCP 服务器(在「MCP」页签配置并连接后出现)
+            </div>
+            <div v-for="server in mcpStatus || []" :key="server.name" class="mcp-tool-server">
+              <div
+                class="mcp-server-head"
+                :class="{ open: expandedMCP[server.name] }"
+                role="button"
+                tabindex="0"
+                :aria-expanded="!!expandedMCP[server.name]"
+                @click="(e: MouseEvent) => { if ((e.target as HTMLElement).closest('label.switch')) return; expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }; }"
+                @keydown.enter.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
+                @keydown.space.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
+              >
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
+                <span class="mcp-status" :class="server.status === 'connected' ? 'ok' : server.status === 'error' ? 'err' : 'idle'"></span>
+                <div class="mcp-main">
+                  <span class="mcp-name">
+                    {{ server.name }}
+                    <span class="mcp-tag">{{ server.type }}</span>
+                  </span>
+                  <span class="mcp-sub">{{ server.toolCount }} 个工具</span>
+                </div>
+                <label class="switch" :title="draft.mcpServers.find((s) => s.name === server.name)?.enabled ? '点击停用' : '点击启用'">
+                  <input
+                    type="checkbox"
+                    :checked="draft.mcpServers.find((s) => s.name === server.name)?.enabled ?? false"
+                    @change="toggleMCPServer(server.name, ($event.target as HTMLInputElement).checked)"
+                    :aria-label="`启用 ${server.name}`"
+                  />
+                  <span></span>
+                </label>
+              </div>
+              <div class="mcp-tools">
+                <div v-for="tool in server.tools" :key="tool.name" class="mcp-tool-item" :class="{ on: !draft.disabledTools.includes(tool.name) }">
+                  <div class="tool-row-top">
+                    <span class="mcp-tool-dot"></span>
+                    <span class="mcp-tool-name" :title="tool.name">{{ tool.rawName }}</span>
+                    <label class="switch" :title="!draft.disabledTools.includes(tool.name) ? '点击停用' : '点击启用'">
+                      <input type="checkbox" :checked="!draft.disabledTools.includes(tool.name)" @change="toggleTool(tool.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${tool.name}`" />
+                      <span></span>
+                    </label>
+                  </div>
+                  <div v-if="tool.description" class="mcp-tool-desc">{{ tool.description }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-if="mcpToolNames.length > 0" class="hint" style="margin-top: 8px">
+              共 {{ mcpToolNames.length }} 个 MCP 工具(名称与「工具」页签一致,禁用后模型不可见)
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div class="settings-foot">
+        <span class="hint" id="settings-save-state">{{ saveState }}</span>
+      </div>
+    </div>
+
+    <!-- 创建 / 编辑 MCP 服务器弹窗 -->
+    <div v-if="mcpModalOpen" class="overlay" style="z-index: 95" @click="mcpModalOpen = false">
+      <div class="dialog mcp-dialog" @click.stop>
+        <div class="dlg-head">
+          <span class="dlg-title">
+            <span class="mono">{{ editingServer ? 'EDIT MCP' : 'NEW MCP' }}</span>
+            {{ editingServer ? '编辑 MCP server' : '创建 MCP server' }}
+          </span>
+          <button class="icon-btn" aria-label="关闭" @click="mcpModalOpen = false">
+            <XSmallIcon />
+          </button>
+        </div>
+        <div class="dlg-body">
+          <div class="dlg-section">
+            <div class="dlg-label"><span class="section-no">01</span>基础信息</div>
+            <label class="dlg-label sub">服务器名称(留空自动生成;仅限字母数字 _ -)</label>
+            <input class="qs-input w100" type="text" placeholder="例如:searxng" v-model="mcpDraft.name" spellcheck="false" />
+          </div>
+          <div class="dlg-section">
+            <div class="dlg-label"><span class="section-no">02</span>传输类型</div>
+            <div class="transport-group">
+              <button
+                v-for="t in ['stdio', 'http', 'sse'] as const"
+                :key="t"
+                class="chip"
+                :class="{ on: mcpDraft.type === t }"
+                @click="mcpDraft.type = t"
+              >
+                {{ t }}
+              </button>
+            </div>
+            <div style="margin-top: 8px">
+              <template v-if="mcpDraft.type === 'stdio'">
+                <label class="dlg-label sub">启动命令</label>
+                <input class="qs-input w100 mono" type="text" placeholder="node C:\searxng-mcp\server.js" v-model="mcpDraft.command" spellcheck="false" />
+                <div style="margin-top: 8px">
+                  <label class="dlg-label sub">启动参数<span class="hint">逗号分隔,可留空</span></label>
+                  <input class="qs-input w100 mono" type="text" placeholder="-y,@modelcontextprotocol/server-filesystem" v-model="mcpDraft.args" spellcheck="false" />
+                </div>
+              </template>
+              <template v-else>
+                <label class="dlg-label sub">{{ mcpDraft.type === 'http' ? '端点 URL' : 'SSE 端点 URL' }}</label>
+                <input class="qs-input w100 mono" type="text" placeholder="https://example.com/mcp" v-model="mcpDraft.url" spellcheck="false" />
+              </template>
+            </div>
+          </div>
+          <div class="dlg-section">
+            <details class="adv">
+              <summary>高级选项</summary>
+              <div class="adv-body">
+                <template v-if="mcpDraft.type === 'stdio'">
+                  <div>
+                    <div class="dlg-label sub">环境变量</div>
+                    <textarea class="qs-input w100 mono" rows="3" placeholder="每行 KEY=VALUE" v-model="mcpDraft.env" spellcheck="false" />
+                  </div>
+                </template>
+                <template v-else>
+                  <div>
+                    <div class="dlg-label sub">请求头</div>
+                    <textarea class="qs-input w100 mono" rows="3" placeholder="每行 KEY=VALUE,如 Authorization=Bearer xxx" v-model="mcpDraft.headers" spellcheck="false" />
+                  </div>
+                </template>
+              </div>
+            </details>
+          </div>
+          <div v-if="mcpError" class="hint" style="color: var(--error); margin-bottom: 8px">{{ mcpError }}</div>
+        </div>
+        <div class="dlg-foot">
+          <button class="btn-ghost" @click="mcpModalOpen = false">取消</button>
+          <button class="btn-solid" @click="saveMCPServer">
+            {{ editingServer ? '保存修改' : '创建并连接' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
