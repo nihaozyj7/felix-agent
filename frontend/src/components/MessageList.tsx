@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Attachment, AttachmentBatch, Block, ChatMessage, ReplyStats, Seg } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
@@ -6,16 +6,14 @@ import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
 import { toolLabel } from '../utils/toolNames';
 import { stripToolTokens } from '../utils/toolTokens';
-import { isToolSeg, legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
+import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { CodeBlock } from './CodeBlock';
 import { HtmlPreview } from './HtmlPreview';
 import { TextPreview, isTextFile } from './TextPreview';
-import { Portal } from './Portal';
 import {
   ArrowDownIcon,
   BodyIcon,
   CheckIcon,
-  CloseIcon,
   CopyIcon,
   EditIcon,
   ForkIcon,
@@ -159,7 +157,7 @@ function StepCard({
   children,
 }: {
   className?: string;
-  label: string;
+  label: ReactNode;
   icon?: ReactNode;
   preview?: ReactNode;
   meta?: ReactNode;
@@ -384,210 +382,79 @@ function renderSegments(
   return parts;
 }
 
-/** 内联工具条:跟随在段序列中,不单独占行;点击打开详情并定位到该工具。
- * 点击具体工具标签 → 详情定位并展开该工具;点击条的其他空白处 → 定位到第一个。
- * 只显示工具名,不再展示参数摘要与用时等额外信息;运行中/失败/已拒绝/已中断各有状态样式。
- * memo + areEqual(引用比较):段元素来自 msg.segments(引用随 setChat 稳定),
- * 流式输出期间父级每帧重渲染时元素引用不变 → 跳过工具条重渲染。 */
-const ToolStepsInline = memo(
-  function ToolStepsInline({
-    steps,
-    onOpen,
-  }: {
-    steps: ToolSeg[];
-    onOpen: (id: string) => void;
-  }) {
-    const running = steps.some((s) => s.status === 'running');
-    const failed = steps.some((s) => s.status === 'error');
-    const denied = steps.some((s) => s.status === 'denied');
-    const done = !running && !failed && !denied;
-    /* 连续的相同工具合并为一组显示(如 列出目录 → 列出目录 显示为 列出目录x2) */
-    const groups: { name: string; steps: ToolSeg[] }[] = [];
-    for (const s of steps) {
-      const name = s.label || toolLabel(s.tool);
-      const last = groups[groups.length - 1];
-      if (last && last.name === name) last.steps.push(s);
-      else groups.push({ name, steps: [s] });
-    }
-    return (
-      <span
-        className={`tool-steps-inline${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}${done ? ' done' : ''}`}
-        onClick={() => onOpen(steps[0]?.id)}
-        title={running ? '工具执行中,点击查看详情' : '工具调用,点击查看详情'}
-      >
-        {groups.map((g, gi) => {
-          const gRunning = g.steps.some((s) => s.status === 'running');
-          const gFailed = g.steps.some((s) => s.status === 'error');
-          const gDenied = g.steps.some((s) => s.status === 'denied');
-          /* 定位目标:优先组内失败/拒绝的步骤,便于点击直达问题处;否则第一个 */
-          const focus = g.steps.find((s) => s.status === 'error' || s.status === 'denied') || g.steps[0];
-          return (
-            <span key={focus.id}>
-              {gi > 0 && <span className="tool-sep"> → </span>}
-              <span
-                className={`tool-label ${gRunning ? 'tool-running' : gFailed ? 'tool-failed' : gDenied ? 'tool-denied' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpen(focus.id);
-                }}
-                title={
-                  gRunning
-                    ? '工具执行中,点击查看详情'
-                    : g.steps.length > 1
-                    ? `连续调用 ${g.steps.length} 次,点击查看详情`
-                    : '点击查看该工具详情'
-                }
-              >
-                {g.name}
-                {g.steps.length > 1 && <span className="tool-count">x{g.steps.length}</span>}
-              </span>
-            </span>
-          );
-        })}
-        {running && <span className="tool-steps-inline-state">…</span>}
-      </span>
-    );
-  },
-  /* 引用比较:steps 数组本身每次新建,但元素来自 stepById 且引用稳定;
-   * onOpen 已由父级 useCallback 稳定化,引用相等即可 */
-  (prev, next) =>
-    prev.onOpen === next.onOpen &&
-    prev.steps.length === next.steps.length &&
-    prev.steps.every((s, i) => s === next.steps[i])
-);
-
 /** 工具调用用时格式化 */
 function fmtDur(s: ToolSeg): string {
   if (typeof s.durMs !== 'number') return '—';
   return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
 }
 
-/** 工具调用详情弹出层:纵向时间线。
- * 每个项目展示:工具名称 / 起始时间 / 调用用时,以及单行「工具输入」「工具输出」摘要;
- * 点击项目展开完整输入输出与附件。
- * focusId:打开时定位(滚动)到该工具并自动展开,只滚动对话框内部列表,不带动外层聊天滚动。 */
-function ToolStepsDialog({ steps, focusId, onClose }: { steps: ToolSeg[]; focusId?: string | null; onClose: () => void }) {
-  const nameOf = (s: ToolSeg) => s.label || toolLabel(s.tool);
-  const [openId, setOpenId] = useState<string | null>(focusId ?? null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const itemRefs = useRef<Map<string, HTMLElement>>(new Map());
-  /* 挂载时把当前点击的工具滚动到列表可视区(顶部留一点间距) */
-  useEffect(() => {
-    if (!focusId || !bodyRef.current) return;
-    const el = itemRefs.current.get(focusId);
-    const box = bodyRef.current;
-    if (!el || !box) return;
-    const elRect = el.getBoundingClientRect();
-    const boxRect = box.getBoundingClientRect();
-    box.scrollTop = box.scrollTop + elRect.top - boxRect.top - 12;
-  }, [focusId]);
-  /* 多行内容压成一行摘要 */
-  const oneLine = (t?: string) => (t || '').replace(/\s+/g, ' ').trim();
-  const stateText = (s: ToolSeg) =>
-    s.status === 'running'
+/** 工具调用步骤卡片:默认折叠,点击头部展开参数/结果(参考 tool-call-reply-demo 的 .step.tool)。
+ * 头部:状态点 + 工具名 + 参数单行摘要 + 状态文字(运行中…/完成 · X.Xs/已拒绝/失败/已中断)+ chevron。 */
+function ToolStep({ seg }: { seg: ToolSeg }) {
+  const name = seg.label || toolLabel(seg.tool);
+  /* 默认折叠(展开看参数/结果);运行中保持头部展示状态 */
+  const [open, setOpen] = useState(false);
+  const stateText =
+    seg.status === 'running'
       ? '运行中…'
-      : s.status === 'done'
-      ? '完成'
-      : s.status === 'denied'
+      : seg.status === 'done'
+      ? `完成 · ${fmtDur(seg)}`
+      : seg.status === 'denied'
       ? '已拒绝'
-      : s.status === 'interrupted'
+      : seg.status === 'interrupted'
       ? '已中断'
       : '失败';
+  const dotClass =
+    seg.status === 'running'
+      ? 'running'
+      : seg.status === 'done'
+      ? 'done'
+      : seg.status === 'denied'
+      ? 'denied'
+      : 'error';
+  const showArgs = !!seg.args && seg.args !== '{}';
+  const showResult = !!seg.result;
+  const showFiles = !!seg.attachments && seg.attachments.length > 0;
   return (
-    <Portal>
-      <div className="overlay" onClick={onClose}>
-        <div className="dialog toolsteps-dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="dialog-head">
-          <span className="toolask-title">工具调用详情</span>
-          <button className="icon-btn" aria-label="关闭" onClick={onClose}>
-            <CloseIcon />
-          </button>
+    <StepCard
+      className="tool"
+      label={<code className="tool-name">{name}</code>}
+      icon={<span className={`dot status-dot ${dotClass}`} />}
+      preview={seg.args ? truncate(seg.args.replace(/\s+/g, ' ').trim(), 40) : undefined}
+      meta={stateText}
+      open={open}
+      onToggle={() => setOpen((o) => !o)}
+    >
+      {showArgs && (
+        <div className="tool-params">
+          <div className="mini-label">参数</div>
+          <pre>
+            <code>{seg.args}</code>
+          </pre>
         </div>
-        <div className="dialog-body toolsteps-list scroll" ref={bodyRef}>
-          <ol className="tool-timeline">
-            {steps.map((s) => {
-              const open = openId === s.id;
-              const showArgs = !!s.args && s.args !== '{}';
-              const showResult = !!s.result;
-              return (
-                <li
-                  key={s.id}
-                  ref={(el) => {
-                    if (el) itemRefs.current.set(s.id, el);
-                    else itemRefs.current.delete(s.id);
-                  }}
-                  className={`tl-item ${s.status}${open ? ' open' : ''}`}
-                >
-                  <span className={`tl-dot ${s.status}`} />
-                  <div
-                    className="tl-card"
-                    onClick={() => setOpenId(open ? null : s.id)}
-                    title={open ? '收起详情' : '点击查看完整输入输出'}
-                  >
-                    <div className="tl-head">
-                      <span className="tl-name">{nameOf(s)}</span>
-                      <span className="tl-time">起始 {s.time || '—'}</span>
-                      <span className="tl-dur">用时 {fmtDur(s)}</span>
-                      <span className={`tl-state ${s.status}`}>{stateText(s)}</span>
-                    </div>
-                    {open ? (
-                      /* 展开区点击不触发卡片收起(避免查看/选择内容时误操作) */
-                      <div className="tl-detail" onClick={(e) => e.stopPropagation()}>
-                        {showArgs && (
-                          <>
-                            <div className="tl-detail-label">工具输入</div>
-                            <pre className="tool-step-args">{s.args}</pre>
-                          </>
-                        )}
-                        {showResult && (
-                          <>
-                            <div className="tl-detail-label">工具输出</div>
-                            <pre className="tool-step-result">{s.result}</pre>
-                          </>
-                        )}
-                        {s.attachments && s.attachments.length > 0 && (
-                          <>
-                            <div className="tl-detail-label">附件</div>
-                            <div className="tool-step-files">
-                              {s.attachments.map((a) => (
-                                <span key={a.path} className="tool-step-file" title={a.path}>
-                                  📎 {a.name} ({fmtSize(a.size)})
-                                </span>
-                              ))}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <>
-                        {showArgs && (
-                          <div className="tl-row">
-                            <span className="tl-row-label">输入</span>
-                            <span className="tl-row-text">{oneLine(s.args)}</span>
-                          </div>
-                        )}
-                        {showResult && (
-                          <div className="tl-row">
-                            <span className="tl-row-label">输出</span>
-                            <span className="tl-row-text">{oneLine(s.result)}</span>
-                          </div>
-                        )}
-                        {!showArgs && !showResult && (
-                          <div className="tl-row empty">
-                            {s.status === 'running' ? '正在执行…' : '无输入输出'}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+      )}
+      {showResult && (
+        <div className="tool-result">
+          <div className="mini-label">结果</div>
+          <pre className="result-text">{seg.result}</pre>
         </div>
-      </div>
-      </div>
-    </Portal>
+      )}
+      {showFiles && (
+        <div className="tool-result">
+          <div className="mini-label">附件</div>
+          <div className="tool-files">
+            {seg.attachments!.map((a) => (
+              <span key={a.path} className="tool-file" title={a.path}>
+                📎 {a.name} ({fmtSize(a.size)})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {!showArgs && !showResult && !showFiles && (
+        <div className="tool-empty">{seg.status === 'running' ? '正在执行…' : '无输入输出'}</div>
+      )}
+    </StepCard>
   );
 }
 
@@ -767,8 +634,6 @@ const MessageItem = memo(function MessageItem({
         : legacyToSegments(msg),
     [msg.view, msg.streaming, msg.segments, msg.text, msg.think, msg.steps]
   );
-  /* 工具段(参与工具条/详情);show_files 展示类单独渲染附件卡片 */
-  const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
   /* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
   const thinkSegs = useMemo(() => segs.filter((s) => s.type === 'think'), [segs]);
   /* 最后一段正文 id:渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
@@ -777,36 +642,6 @@ const MessageItem = memo(function MessageItem({
     for (const s of segs) if (s.type === 'text') last = s.id;
     return last;
   }, [segs]);
-  const toolBarSegs = useMemo<ToolSeg[]>(
-    () => toolSegs.filter((s) => s.tool !== 'show_files'),
-    [toolSegs]
-  );
-
-  /* 工具调用折叠:所有工具段已进入终态(无执行中),且最后一个工具段之后还有正文段
-   * (工具调用后模型已开始输出答案)——此时把段流中的工具条折叠成消息上方一个
-   * 「工具调用 xN」入口,让答案正文不被中间过程干扰。流式中若有新的工具段
-   * (running)则自动恢复内联显示。 */
-  const toolsCollapsed = useMemo(() => {
-    if (toolBarSegs.length === 0) return false;
-    if (toolBarSegs.some((s) => s.status === 'running')) return false;
-    let lastToolIdx = -1;
-    for (let i = 0; i < segs.length; i++) {
-      const s = segs[i];
-      if (s.type === 'tool' && s.tool !== 'show_files') lastToolIdx = i;
-    }
-    if (lastToolIdx < 0) return false;
-    return segs.slice(lastToolIdx + 1).some((s) => s.type === 'text');
-  }, [segs, toolBarSegs]);
-
-  /* 内联工具条点击 → 详情弹出层:记录当前点击的工具 id,打开时定位到它。
-   * useCallback 稳定引用:ToolStepsInline 是 memo 组件,引用不稳定会让 memo 失效,
-   * 流式输出期间父级每帧重渲染时工具条也跟着重渲染。 */
-  const [toolOpen, setToolOpen] = useState(false);
-  const [toolFocusId, setToolFocusId] = useState<string | null>(null);
-  const handleToolClick = useCallback((id: string) => {
-    setToolFocusId(id);
-    setToolOpen(true);
-  }, []);
 
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -883,23 +718,8 @@ const MessageItem = memo(function MessageItem({
           </div>
         ) : (
           <div className="ai-col">
-            {/* 折叠入口:工具调用已全部结束且正文已越过最后一个工具,正文流中不再内联工具条 */}
-            {toolsCollapsed && toolBarSegs.length > 0 && (
-              <button
-                className="tool-collapsed-bar"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  /* 打开详情弹窗并定位到第一个工具 */
-                  setToolFocusId(toolBarSegs[0].id);
-                  setToolOpen(true);
-                }}
-                title={`${toolBarSegs.length} 次工具调用,点击查看详情`}
-              >
-                ⚙ 工具调用 x{toolBarSegs.length}
-              </button>
-            )}
             {/* 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
-             * 工具段 → 内联工具条/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
+             * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
              * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
             {(() =>
               segs.map((seg, i) => {
@@ -939,12 +759,8 @@ const MessageItem = memo(function MessageItem({
                   );
                 }
                 if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-                if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
-                return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
+                return <ToolStep key={seg.id} seg={seg} />;
               }))()}
-            {toolOpen && toolSegs.length > 0 && (
-              <ToolStepsDialog steps={toolSegs} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
-            )}
           </div>
         )}
         <div className="msg-meta">
