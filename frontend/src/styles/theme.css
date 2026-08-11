@@ -1016,6 +1016,24 @@ kbd {
   background: var(--hover-overlay);
   color: var(--text);
 }
+/* 思考强度下拉框(替换原 checkbox 开关;样式对齐 qs-input 但更紧凑) */
+.thinking-select {
+  height: 24px;
+  max-width: 100px;
+  background: var(--default);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 20px 0 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.thinking-select:focus {
+  outline: none;
+  border-color: var(--status);
+}
 .thinking-switch input {
   position: absolute;
   opacity: 0;
