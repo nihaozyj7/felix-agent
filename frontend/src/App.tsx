@@ -1105,9 +1105,17 @@ export default function App() {
     toastMsg(`已切换到 ${name || '默认模型'}`);
   };
   const changeThinking = (on: boolean) => {
-    /* 只对当前对话生效:写入对话自身的 thinking,不影响其他对话与「新对话默认」 */
-    if (!active) return;
-    patchConv(active.id, { thinking: on });
+    /* 只对当前对话生效:写入对话自身的 thinking,不影响其他对话与「新对话默认」。
+     * 启动默认新会话尚未真正创建(activeId=null)时,先创建会话再写入,
+     * 保证新会话的思考开关可正常切换。 */
+    let convId = activeId;
+    if (!convId || !conversations.some((c) => c.id === convId)) {
+      const id = uid();
+      convId = id;
+      setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
+      ensureConvWorkspace(id);
+    }
+    patchConv(convId, { thinking: on });
     toastMsg(on ? '该对话思考模式已开启' : '该对话思考模式已关闭');
   };
 
