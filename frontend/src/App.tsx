@@ -45,7 +45,8 @@ const MAX_W = 400;
  *  RATE_WINDOW_MS:实时速率滑动窗口(ms)——窗口内平均到达速率即播放速率,
  *    窗口越短响应越快、越易受网络突发影响;2s 兼顾平滑与实时。
  *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
- *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。 */
+ *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。
+ *  MAX_PER_FRAME:单帧渲染字符上限——高速输出时渲染分摊到多帧,不卡顿。 */
 const RATE_WINDOW_MS = 2000;
 const MIN_RATE_SAMPLE_MS = 200;
 const STREAM_RATE_FALLBACK = 200;
@@ -682,7 +683,10 @@ export default function App() {
       }
       if (pending) {
         const cur = playCursor.get(pending.id) ?? 0;
-        const next = Math.min(cur + (liveRate * dt) / 1000, pending.text.length);
+        /* 单帧渲染上限:实时速率再高,每帧最多推进 MAX_PER_FRAME 字符,把大块
+         * 渲染分摊到多帧,避免高速输出(大 chunk 涌入)时一帧渲染过多卡顿 */
+        const step = Math.min((liveRate * dt) / 1000, MAX_PER_FRAME);
+        const next = Math.min(cur + step, pending.text.length);
         playCursor.set(pending.id, next);
         patchMsg(convId, aiMsgId, { segments: smodel.segments, view: buildPlayViewLocal(), streaming: true });
         if (hasPending()) {
