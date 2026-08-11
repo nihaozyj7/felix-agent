@@ -245,6 +245,89 @@ function ThinkingStep({
   );
 }
 
+/* ============ 正文内容步骤卡片(中间输出;流式中展开,播完自动折叠) ============ */
+function BodyStep({
+  seg,
+  pk,
+  onOpenPath,
+}: {
+  seg: Extract<Seg, { type: 'text' }>;
+  pk: string;
+  onOpenPath: (path: string) => void;
+}) {
+  const { open } = seg;
+  const streaming = open;
+  /* 流式中展开,播完(streaming=false)自动折叠;用户可手动点击头部切换 */
+  const [openState, setOpenState] = useState(streaming);
+  useEffect(() => {
+    setOpenState(streaming);
+  }, [streaming]);
+  const blocks = useMemo(() => markdownToBlocks(seg.text), [seg.text]);
+  return (
+    <StepCard
+      className="body-step"
+      label="正文内容"
+      icon={<BodyIcon />}
+      preview={seg.text ? truncate(seg.text, 30) : undefined}
+      meta={
+        <>
+          <span className={`dot ${streaming ? 'running' : 'done'}`} />
+          {streaming ? '正在输出…' : '已输出'}
+        </>
+      }
+      open={openState}
+      onToggle={() => setOpenState((o) => !o)}
+    >
+      <div className="step-markdown">
+        {blocks.map((b, bi) => (
+          <BlockView
+            key={bi}
+            block={b}
+            pk={`${pk}-${bi}`}
+            streaming={streaming}
+            cursorAtEnd={streaming && bi === blocks.length - 1}
+            onOpenPath={onOpenPath}
+          />
+        ))}
+        {streaming && blocks.length === 0 && <span className="stream-cursor" />}
+      </div>
+    </StepCard>
+  );
+}
+
+/* ============ 最终答案气泡(最后一段正文;始终展开,不做卡片) ============ */
+function FinalAnswer({
+  seg,
+  pk,
+  onOpenPath,
+}: {
+  seg: Extract<Seg, { type: 'text' }>;
+  pk: string;
+  onOpenPath: (path: string) => void;
+}) {
+  const { open } = seg;
+  const streaming = open;
+  const blocks = useMemo(() => markdownToBlocks(seg.text), [seg.text]);
+  return (
+    <div className="final-answer">
+      {/* 复用 .bubble.ai 样式:weak-card 背景 + 宽松内边距与行高 */}
+      <div className="bubble ai">
+        {blocks.map((b, bi) => (
+          <BlockView
+            key={bi}
+            block={b}
+            pk={`${pk}-${bi}`}
+            streaming={streaming}
+            cursorAtEnd={streaming && bi === blocks.length - 1}
+            onOpenPath={onOpenPath}
+          />
+        ))}
+        {streaming && blocks.length === 0 && <span className="stream-cursor" />}
+      </div>
+    </div>
+  );
+}
+
 /* ============ 用量指标(气泡外,时间戳行右侧) ============ */
 function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: number }) {
   const totalCache = stats.cacheHitTokens + stats.cacheMissTokens;
@@ -688,6 +771,12 @@ const MessageItem = memo(function MessageItem({
   const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
   /* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
   const thinkSegs = useMemo(() => segs.filter((s) => s.type === 'think'), [segs]);
+  /* 最后一段正文 id:渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
+  const lastTextId = useMemo(() => {
+    let last: string | undefined;
+    for (const s of segs) if (s.type === 'text') last = s.id;
+    return last;
+  }, [segs]);
   const toolBarSegs = useMemo<ToolSeg[]>(
     () => toolSegs.filter((s) => s.tool !== 'show_files'),
     [toolSegs]
@@ -775,112 +864,89 @@ const MessageItem = memo(function MessageItem({
         <LogoIcon />
       </div>
       <div className="msg-body">
-        <div className={`bubble ai ${msg.streaming ? 'streaming' : ''}`}>
-          {editing ? (
-            <>
-              <textarea
-                className="msg-edit"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                spellCheck={false}
-              />
-              <div className="msg-edit-actions">
-                <button className="btn-ghost" onClick={() => setEditing(false)}>
-                  取消
-                </button>
-                <button className="btn-solid" onClick={saveEdit}>
-                  保存
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* 折叠入口:工具调用已全部结束且正文已越过最后一个工具,正文流中不再内联工具条 */}
-              {toolsCollapsed && toolBarSegs.length > 0 && (
-                <button
-                  className="tool-collapsed-bar"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    /* 打开详情弹窗并定位到第一个工具 */
-                    setToolFocusId(toolBarSegs[0].id);
-                    setToolOpen(true);
-                  }}
-                  title={`${toolBarSegs.length} 次工具调用,点击查看详情`}
-                >
-                  ⚙ 工具调用 x{toolBarSegs.length}
-                </button>
-              )}
-              {/* 段序列渲染:思考段 → 思考块;正文段 → markdown;工具段 → 内联工具条/附件。
-               * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
-               * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
-              {(() => {
-                /* 正文段分隔线:与持久化 segmentsToFullText 规则一致——只有「前面已存在正文段
-                 * 且其间隔了工具段」的新一轮正文才加 ---(避免纯工具轮后孤立前导分隔线) */
-                let hasTextBefore = false; // 已出现过正文段
-                let toolBetween = false; // 自上一个正文段之后是否出现工具段
-                return segs.map((seg, i) => {
-                  if (seg.type === 'think') {
-                    const idx = thinkSegs.findIndex((s) => s.id === seg.id);
-                    const roundInfo =
-                      thinkSegs.length > 1
-                        ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
-                        : undefined;
-                    return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
+        {editing ? (
+          <div className="bubble ai">
+            <textarea
+              className="msg-edit"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              spellCheck={false}
+            />
+            <div className="msg-edit-actions">
+              <button className="btn-ghost" onClick={() => setEditing(false)}>
+                取消
+              </button>
+              <button className="btn-solid" onClick={saveEdit}>
+                保存
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="ai-col">
+            {/* 折叠入口:工具调用已全部结束且正文已越过最后一个工具,正文流中不再内联工具条 */}
+            {toolsCollapsed && toolBarSegs.length > 0 && (
+              <button
+                className="tool-collapsed-bar"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  /* 打开详情弹窗并定位到第一个工具 */
+                  setToolFocusId(toolBarSegs[0].id);
+                  setToolOpen(true);
+                }}
+                title={`${toolBarSegs.length} 次工具调用,点击查看详情`}
+              >
+                ⚙ 工具调用 x{toolBarSegs.length}
+              </button>
+            )}
+            {/* 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
+             * 工具段 → 内联工具条/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
+             * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
+            {(() =>
+              segs.map((seg, i) => {
+                if (seg.type === 'think') {
+                  const idx = thinkSegs.findIndex((s) => s.id === seg.id);
+                  const roundInfo =
+                    thinkSegs.length > 1
+                      ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
+                      : undefined;
+                  return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
+                }
+                if (seg.type === 'text') {
+                  /* 最后一段正文 = 最终答案气泡(始终展开,不做卡片);之前正文段 = 「正文内容」卡片 */
+                  if (seg.id === lastTextId) {
+                    return <FinalAnswer key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
                   }
-                  if (seg.type === 'text') {
-                    const sep = hasTextBefore && toolBetween ? '\n\n---\n\n' : '';
-                    const text = sep + seg.text;
-                    const blocks = text ? markdownToBlocks(text) : [];
-                    hasTextBefore = true;
-                    toolBetween = false;
-                    return (
-                      <div key={seg.id}>
-                        {blocks.map((b, bi) => (
-                          <BlockView
-                            key={bi}
-                            block={b}
-                            pk={`m${i}-${bi}`}
-                            streaming={seg.open}
-                            cursorAtEnd={seg.open && bi === blocks.length - 1}
-                            onOpenPath={onOpenPath}
-                          />
-                        ))}
-                        {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
-                      </div>
-                    );
-                  }
-                  /* tool 段:记录"自上一正文段后出现工具",正文段渲染时据此决定是否加分隔线 */
-                  toolBetween = true;
-                  if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
-                    /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
-                    return (
-                      <Attachments
-                        key={seg.id}
-                        batches={[
-                          {
-                            group: seg.attachments[0].group || '',
-                            intro: seg.attachments[0].intro || '',
-                            files: seg.attachments,
-                          },
-                        ]}
-                        onSave={onSaveAttachment}
-                        onRead={onReadAttachment}
-                        onReadInlineHtml={onReadInlineHtml}
-                        onSaveFolder={onSaveFolder}
-                      />
-                    );
-                  }
-                  if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-                  if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
-                  return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
-                });
-              })()}
-              {toolOpen && toolSegs.length > 0 && (
-                <ToolStepsDialog steps={toolSegs} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
-              )}
-            </>
-          )}
-        </div>
+                  return <BodyStep key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
+                }
+                /* tool 段 */
+                if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
+                  /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
+                  return (
+                    <Attachments
+                      key={seg.id}
+                      batches={[
+                        {
+                          group: seg.attachments[0].group || '',
+                          intro: seg.attachments[0].intro || '',
+                          files: seg.attachments,
+                        },
+                      ]}
+                      onSave={onSaveAttachment}
+                      onRead={onReadAttachment}
+                      onReadInlineHtml={onReadInlineHtml}
+                      onSaveFolder={onSaveFolder}
+                    />
+                  );
+                }
+                if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
+                if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
+                return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
+              }))()}
+            {toolOpen && toolSegs.length > 0 && (
+              <ToolStepsDialog steps={toolSegs} focusId={toolFocusId} onClose={() => setToolOpen(false)} />
+            )}
+          </div>
+        )}
         <div className="msg-meta">
           <span className="msg-time">喵 ~ · {msg.time}</span>
           <div className="msg-actions">
