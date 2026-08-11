@@ -326,6 +326,39 @@ function FinalAnswer({
   );
 }
 
+/* ============ 执行过程折叠块(最终答案开始时把全部中间步骤合并,默认折叠) ============ */
+function ProcessCollapse({
+  rounds,
+  toolCalls,
+  children,
+}: {
+  /** 回合数(思考段数) */
+  rounds: number;
+  /** 工具调用总数 */
+  toolCalls: number;
+  /** 中间步骤卡片(思考/正文/工具) */
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <StepCard
+      className="process-collapse"
+      label="执行过程"
+      icon={<ToolIcon />}
+      preview={
+        <>
+          共 <b>{rounds}</b> 回合 · <b>{toolCalls}</b> 次工具调用
+        </>
+      }
+      meta={open ? '点击收起' : '点击展开查看'}
+      open={open}
+      onToggle={() => setOpen((o) => !o)}
+    >
+      <div className="process-steps">{children}</div>
+    </StepCard>
+  );
+}
+
 /* ============ 用量指标(气泡外,时间戳行右侧) ============ */
 function StatsLine({ stats, totalChars }: { stats: ReplyStats; totalChars: number }) {
   const totalCache = stats.cacheHitTokens + stats.cacheMissTokens;
@@ -642,6 +675,70 @@ const MessageItem = memo(function MessageItem({
     for (const s of segs) if (s.type === 'text') last = s.id;
     return last;
   }, [segs]);
+  /* 中间步骤(非最后一段正文)与展示附件段;最后一段正文段 */
+  const midSegs = useMemo(
+    () => segs.filter((s) => !(s.type === 'text' && s.id === lastTextId)),
+    [segs, lastTextId]
+  );
+  const showSegs = useMemo(
+    () => midSegs.filter((s) => s.type === 'tool' && s.tool === 'show_files'),
+    [midSegs]
+  );
+  const midStepSegs = useMemo(
+    () => midSegs.filter((s) => !(s.type === 'tool' && s.tool === 'show_files')),
+    [midSegs]
+  );
+  const lastTextSeg = useMemo(
+    () =>
+      segs.find(
+        (s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && s.id === lastTextId
+      ),
+    [segs, lastTextId]
+  );
+  /* 工具调用总数(含 show_files,统计口径与演示一致) */
+  const toolCount = useMemo(() => segs.filter((s) => s.type === 'tool').length, [segs]);
+  /* 是否已进入「最终答案」阶段:最后一段正文已开始播放(播放视图出现)或消息已完成。
+   * 进入后,全部中间步骤合并为一个「执行过程」折叠块,最终答案以气泡展示。 */
+  const finalStarted = useMemo(() => {
+    if (!msg.view || !msg.streaming) return true;
+    return msg.view.some((s) => s.type === 'text' && s.id === lastTextId);
+  }, [msg.view, msg.streaming, lastTextId]);
+
+  /* 步骤渲染(平铺 / 执行过程折叠块共用):思考 → 思考卡片;正文 → 正文卡片;
+   * show_files → 附件卡片;其他工具 → 工具卡片 */
+  const renderStep = (seg: Seg, i: number): ReactNode => {
+    if (seg.type === 'think') {
+      const idx = thinkSegs.findIndex((s) => s.id === seg.id);
+      const roundInfo =
+        thinkSegs.length > 1
+          ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
+          : undefined;
+      return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
+    }
+    if (seg.type === 'text') {
+      return <BodyStep key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
+    }
+    if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
+      return (
+        <Attachments
+          key={seg.id}
+          batches={[
+            {
+              group: seg.attachments[0].group || '',
+              intro: seg.attachments[0].intro || '',
+              files: seg.attachments,
+            },
+          ]}
+          onSave={onSaveAttachment}
+          onRead={onReadAttachment}
+          onReadInlineHtml={onReadInlineHtml}
+          onSaveFolder={onSaveFolder}
+        />
+      );
+    }
+    if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
+    return <ToolStep key={seg.id} seg={seg} />;
+  };
 
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -720,47 +817,25 @@ const MessageItem = memo(function MessageItem({
           <div className="ai-col">
             {/* 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
              * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
-             * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
-            {(() =>
-              segs.map((seg, i) => {
-                if (seg.type === 'think') {
-                  const idx = thinkSegs.findIndex((s) => s.id === seg.id);
-                  const roundInfo =
-                    thinkSegs.length > 1
-                      ? `第 ${seg.round ?? idx + 1}/${thinkSegs.length} 段`
-                      : undefined;
-                  return <ThinkingStep key={seg.id} text={seg.text} streaming={seg.open} roundInfo={roundInfo} />;
-                }
-                if (seg.type === 'text') {
-                  /* 最后一段正文 = 最终答案气泡(始终展开,不做卡片);之前正文段 = 「正文内容」卡片 */
-                  if (seg.id === lastTextId) {
-                    return <FinalAnswer key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
-                  }
-                  return <BodyStep key={seg.id} seg={seg} pk={`m${i}`} onOpenPath={onOpenPath} />;
-                }
-                /* tool 段 */
-                if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
-                  /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
-                  return (
-                    <Attachments
-                      key={seg.id}
-                      batches={[
-                        {
-                          group: seg.attachments[0].group || '',
-                          intro: seg.attachments[0].intro || '',
-                          files: seg.attachments,
-                        },
-                      ]}
-                      onSave={onSaveAttachment}
-                      onRead={onReadAttachment}
-                      onReadInlineHtml={onReadInlineHtml}
-                      onSaveFolder={onSaveFolder}
-                    />
-                  );
-                }
-                if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-                return <ToolStep key={seg.id} seg={seg} />;
-              }))()}
+             * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
+             * 最终答案开始输出后:全部中间步骤合并为一个「执行过程」折叠块(默认折叠),
+             * 展示附件平铺在折叠块与最终答案之间(参考 tool-call-reply-demo 的 process-collapse)。 */}
+            {(() => {
+              if (finalStarted && midStepSegs.length > 0) {
+                return (
+                  <>
+                    <ProcessCollapse rounds={thinkSegs.length} toolCalls={toolCount}>
+                      {midStepSegs.map((s, i) => renderStep(s, i))}
+                    </ProcessCollapse>
+                    {showSegs.map((s, i) => renderStep(s, i))}
+                    {lastTextSeg && (
+                      <FinalAnswer key={lastTextSeg.id} seg={lastTextSeg} pk="m-final" onOpenPath={onOpenPath} />
+                    )}
+                  </>
+                );
+              }
+              return segs.map((s, i) => renderStep(s, i));
+            })()}
           </div>
         )}
         <div className="msg-meta">
