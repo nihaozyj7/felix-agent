@@ -41,10 +41,13 @@ const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const MIN_W = 220;
 const MAX_W = 400;
-/** 流式渲染:速率统计窗口(ms)、无数据时的兜底速率、单帧字符上限、帧间隔(ms)
- *  MAX_STREAM_RATE:渲染速率钳制上限(防止大 chunk 涌入时瞬间吐字)
- *  STREAM_END_RATE:回复结束后的收尾追平速率(平滑补完剩余内容,不瞬间全量) */
-const RATE_WINDOW_MS = 5000;
+/** 流式渲染速率:播放节奏实时跟随本次流式输出的到达速率(字符/秒)
+ *  RATE_WINDOW_MS:实时速率滑动窗口(ms)——窗口内平均到达速率即播放速率,
+ *    窗口越短响应越快、越易受网络突发影响;2s 兼顾平滑与实时。
+ *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
+ *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。 */
+const RATE_WINDOW_MS = 2000;
+const MIN_RATE_SAMPLE_MS = 200;
 const STREAM_RATE_FALLBACK = 200;
 const MAX_PER_FRAME = 120;
 const STREAM_FRAME_MS = 33;
@@ -570,10 +573,34 @@ export default function App() {
     }));
 
     const requestId = uid();
-    /* 渲染播放速率:该模型最近 3 条回复的平均输出速度(字符/秒),作为本次
-     * 气泡文字逐字播放的速度(打字机节奏跟随真实输出,而非固定限速) */
+    /* 渲染播放速率:初始取该模型最近 3 条回复的平均输出速度(字符/秒),仅作
+     * 首个实时样本到达前的兜底;流开始后由 liveRate 实时测量接管。 */
     const playRate = avgSpeed(model);
     setStreamRate(playRate);
+    /* ---- 实时速率测量:播放节奏跟随本次流式输出的真实到达速率 ----
+     * 数据到达速率 ≈ 模型真实生成速度(经网络传输)。按 RATE_WINDOW_MS 滑动窗口
+     * 统计 think/text 增量字符的到达速率,playTick 每帧按 liveRate 推进——
+     * 显示与生成基本同步,不再被历史平均速率拖慢(历史平均可能远低于本次)。 */
+    let liveRate = playRate;
+    let rateChars = 0; // 已计入速率采样的字符总数(think+text)
+    let ratePoints: Array<{ t: number; chars: number }> = [];
+    const onRateSample = (deltaLen: number) => {
+      if (deltaLen <= 0) return;
+      rateChars += deltaLen;
+      const now = performance.now();
+      ratePoints.push({ t: now, chars: rateChars });
+      const cutoff = now - RATE_WINDOW_MS;
+      while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
+      if (ratePoints.length >= 2) {
+        const first = ratePoints[0];
+        const last = ratePoints[ratePoints.length - 1];
+        const dt = (last.t - first.t) / 1000;
+        if (dt >= MIN_RATE_SAMPLE_MS / 1000) {
+          const r = (last.chars - first.chars) / dt;
+          if (r >= 1) liveRate = Math.min(r, MAX_STREAM_RATE);
+        }
+      }
+    };
     /* 数据层:段模型由事件驱动累积(append-only,多块收多快,不阻塞界面);
      * eventLog 保留全部事件,乱序到达(seq 倒退)时按 seq 排序全量重放,自愈重建。 */
     let smodel: ReplyStreamModel = emptyStreamModel();
@@ -655,7 +682,7 @@ export default function App() {
       }
       if (pending) {
         const cur = playCursor.get(pending.id) ?? 0;
-        const next = Math.min(cur + (playRate * dt) / 1000, pending.text.length);
+        const next = Math.min(cur + (liveRate * dt) / 1000, pending.text.length);
         playCursor.set(pending.id, next);
         patchMsg(convId, aiMsgId, { segments: smodel.segments, view: buildPlayViewLocal(), streaming: true });
         if (hasPending()) {
@@ -753,6 +780,11 @@ export default function App() {
 
     const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
       if (finished || ev.requestId !== requestId) return;
+      /* 实时速率采样:think/text 增量按实际到达统计(不放在 applyEvent 内,
+       * 避免乱序重放时对同一 delta 重复计数) */
+      if ((ev.kind === 'think_delta' || ev.kind === 'text_delta') && ev.delta) {
+        onRateSample(ev.delta.length);
+      }
       switch (ev.kind) {
         case 'think_begin':
         case 'think_delta':
