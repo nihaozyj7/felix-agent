@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Seg, Settings, TextPreview } from './types';
+import type { AgentStep, ChatMessage, Conversation, PathInspect, ReplyStats, Seg, Settings, TextPreview, ThinkingLevel } from './types';
+import { THINKING_LEVELS } from './types';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useChatStore } from './hooks/useChatStore';
 import { blocksToText } from './utils/markdown';
@@ -70,6 +71,14 @@ function short(text: string, n: number): string {
   return text.length > n ? text.slice(0, n) + '…' : text;
 }
 
+/** 归一化对话思考强度:兼容旧数据(boolean:true→medium, false→off);非法值 → undefined(跟随设置默认) */
+function normalizeThinking(v: unknown): ThinkingLevel | undefined {
+  if (v === true) return 'medium';
+  if (v === false) return 'off';
+  if (v === 'off' || v === 'low' || v === 'medium' || v === 'high') return v;
+  return undefined;
+}
+
 const DEFAULT_SETTINGS: Settings = {
   apiServer: 'https://api.deepseek.com/v1',
   apiKey: '',
@@ -85,7 +94,7 @@ const DEFAULT_SETTINGS: Settings = {
   language: '中文',
   historyLimit: 0,
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
-  defaultThinking: true,
+  defaultThinking: 'medium' as ThinkingLevel,
   temperature: 0.7,
   contextLimit: 'auto',
   compressThreshold: 70,
@@ -117,8 +126,13 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (!base.settingsShortcut || !base.settingsShortcut.code) {
     base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
   }
-  /* 生成参数 */
-  if (typeof base.defaultThinking !== 'boolean') base.defaultThinking = true;
+  /* 生成参数:思考强度(兼容旧布尔值:true→medium, false→off) */
+  {
+    const dt = base.defaultThinking as unknown;
+    if (dt === true) base.defaultThinking = 'medium';
+    else if (dt === false) base.defaultThinking = 'off';
+    else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
+  }
   if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
   /* 上下文数量:'auto' 或 ≥1024 的数字 */
   if (base.contextLimit !== 'auto' && (typeof base.contextLimit !== 'number' || base.contextLimit < 1024)) {
@@ -188,8 +202,10 @@ export default function App() {
   const { conversations, activeId } = chat;
   const active = conversations.find((c) => c.id === activeId) || null;
 
-  /** 当前对话的思考模式:对话未手动设置过时,跟随设置中的「新对话默认思考」 */
-  const convThinking = active ? (active.thinking !== undefined ? active.thinking : settings.defaultThinking) : settings.defaultThinking;
+  /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
+  const convThinking: ThinkingLevel = active
+    ? normalizeThinking(active.thinking) ?? settings.defaultThinking
+    : settings.defaultThinking;
 
   /* 模型下拉选项 = 设置中的模型列表 */
   const modelOptions = settings.models;
@@ -543,9 +559,9 @@ export default function App() {
       toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
       return;
     }
-    /* 当前对话的思考模式:对话未手动设置过时跟随「新对话默认思考」 */
-    const convTh = conversations.find((c) => c.id === convId)?.thinking;
-    const thinking = convTh !== undefined ? convTh : settings.defaultThinking;
+    /* 当前对话的思考强度:对话未手动设置过时跟随「新对话默认思考强度」 */
+    const convTh = normalizeThinking(conversations.find((c) => c.id === convId)?.thinking);
+    const thinking = convTh ?? settings.defaultThinking;
 
     if (appendUser) {
       const userMsg: ChatMessage = { id: uid(), role: 'user', time: nowTime(), text: prompt };
@@ -913,8 +929,7 @@ export default function App() {
       model,
       convId,
       requestId,
-      /* 思考强度档位(UI 暂为开关,映射 off/high;下拉框在 thinking-strength-ui 接入) */
-      thinking: thinking ? 'high' : 'off',
+      thinking,
       maxContextTokens,
       compactedSummary: compacted?.summary || '',
       compactedCount,
@@ -1105,10 +1120,10 @@ export default function App() {
     setModel(name);
     toastMsg(`已切换到 ${name || '默认模型'}`);
   };
-  const changeThinking = (on: boolean) => {
-    /* 只对当前对话生效:写入对话自身的 thinking,不影响其他对话与「新对话默认」。
+  const changeThinking = (level: ThinkingLevel) => {
+    /* 只对当前对话生效:写入对话自身的思考强度,不影响其他对话与「新对话默认」。
      * 启动默认新会话尚未真正创建(activeId=null)时,先创建会话再写入,
-     * 保证新会话的思考开关可正常切换。 */
+     * 保证新会话的思考强度下拉框可正常切换。 */
     let convId = activeId;
     if (!convId || !conversations.some((c) => c.id === convId)) {
       const id = uid();
@@ -1116,8 +1131,9 @@ export default function App() {
       setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
       ensureConvWorkspace(id);
     }
-    patchConv(convId, { thinking: on });
-    toastMsg(on ? '该对话思考模式已开启' : '该对话思考模式已关闭');
+    patchConv(convId, { thinking: level });
+    const label = THINKING_LEVELS.find((o) => o.value === level)?.label || level;
+    toastMsg(`该对话思考强度已设为:${label}`);
   };
 
   /* ---------- 工具权限确认(ask 模式) ---------- */

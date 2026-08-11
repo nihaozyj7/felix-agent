@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { THINKING_LEVELS, type ThinkingLevel } from '../types'
 import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon } from './icons'
 
 /** token 预估:每字折算系数 */
@@ -8,14 +9,14 @@ const TOKEN_PER_CHAR = 0.9
 interface ComposerProps {
   model: string
   modelOptions: string[]
-  thinking: boolean
+  thinking: ThinkingLevel
   streaming: boolean
   /** 最近一次模型返回的上下文 token 数(用于输入框 token 预估) */
   contextTokens: number
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift'
   onModelChange: (name: string) => void
-  onThinkingChange: (on: boolean) => void
+  onThinkingChange: (level: ThinkingLevel) => void
   onOpenContext: () => void
   /** 对话导航浮层开关 */
   onToggleNav: () => void
@@ -127,15 +128,17 @@ export function Composer({
           <ContextIcon />
           上下文管理
         </button>
-        <label className="thinking-switch" title="只对当前对话生效:开启后该对话请求模型进行深度思考(是否展示思考内容由回复中是否存在思考过程决定)">
-          <input
-            type="checkbox"
-            checked={ thinking }
-            onChange={ (e) => onThinkingChange(e.target.checked) }
-            aria-label="思考模式"
-          />
-          <span className="sw-track"></span>
-          <span>思考模式</span>
+        <label className="thinking-switch" title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)">
+          <select
+            className="thinking-select"
+            value={ thinking }
+            onChange={ (e) => onThinkingChange(e.target.value as ThinkingLevel) }
+            aria-label="思考强度"
+          >
+            { THINKING_LEVELS.map((o) => (
+              <option key={ o.value } value={ o.value }>{ o.label }</option>
+            )) }
+          </select>
         </label>
       </div>
       <div className="composer">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types'
+import { THINKING_LEVELS } from '../types'
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons'
 
 interface SettingsModalProps {
@@ -1007,12 +1008,21 @@ export function SettingsModal({ open, initial, onClose, onSave, onFetchModels, o
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">
-                      深度思考<small>新建对话默认的思考模式;对话界面的思考开关只对当前对话生效</small>
+                      思考强度<small>新建对话默认的思考强度;对话界面的下拉框只对当前对话生效(部分模型仅支持开关,强度档位会折叠为开/关)</small>
                     </div>
-                    <label className="switch" title="新对话默认是否开启深度思考">
-                      <input type="checkbox" checked={ draft.defaultThinking } onChange={ (e) => set('defaultThinking', e.target.checked) } aria-label="深度思考" />
-                      <span></span>
-                    </label>
+                    <div className="setting-ctrl">
+                      <select
+                        className="qs-input"
+                        style={ { width: 150 } }
+                        value={ draft.defaultThinking }
+                        onChange={ (e) => set('defaultThinking', e.target.value as Settings['defaultThinking']) }
+                        aria-label="思考强度"
+                      >
+                        { THINKING_LEVELS.map((o) => (
+                          <option key={ o.value } value={ o.value }>{ o.label }</option>
+                        )) }
+                      </select>
+                    </div>
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">

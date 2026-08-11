@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, ThinkingLevel } from '../types';
 import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import { ChatBubbleIcon, FolderIcon, HistoryIcon, NavIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TrashIcon } from './icons';
@@ -15,7 +15,7 @@ interface ChatPaneProps {
   model: string;
   modelOptions: string[];
   messages: ChatMessage[];
-  thinking: boolean;
+  thinking: ThinkingLevel;
   streaming: boolean;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
@@ -30,7 +30,7 @@ interface ChatPaneProps {
   onClear: () => void;
   onNew: () => void;
   onModelChange: (name: string) => void;
-  onThinkingChange: (on: boolean) => void;
+  onThinkingChange: (level: ThinkingLevel) => void;
   onOpenContext: () => void;
   onSend: (text: string) => void;
   onStop: () => void;

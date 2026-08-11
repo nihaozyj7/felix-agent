@@ -1,6 +1,16 @@
+/** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
+export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+
+/** 思考强度下拉选项(顺序即展示顺序;label 供下拉框与提示使用) */
+export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: string }> = [
+  { value: 'off', label: '关闭思考' },
+  { value: 'low', label: '低强度' },
+  { value: 'medium', label: '中强度' },
+  { value: 'high', label: '高强度' },
+];
+
 /** 消息内容块(渲染块:p/ul/quote/code/h1-h4/hr/table) */
-export type Block = (
-  | { type: 'p'; text: string }
+export type Block = (  | { type: 'p'; text: string }
   | { type: 'h1'; text: string }
   | { type: 'h2'; text: string }
   | { type: 'h3'; text: string }
@@ -208,8 +218,8 @@ export interface Conversation {
   messages: ChatMessage[];
   /** 对话工作区路径(Go 端登记,状态栏显示;空 = 尚未创建默认工作区) */
   workspace?: string;
-  /** 当前对话的思考模式(undefined = 跟随设置中的「新建对话默认思考」) */
-  thinking?: boolean;
+  /** 当前对话的思考强度(undefined = 跟随设置中的「新建对话默认思考强度」) */
+  thinking?: ThinkingLevel;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。
@@ -240,7 +250,7 @@ export interface Settings {
   historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
   settingsShortcut: ShortcutConfig; // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
   /* ---- 生成参数 ---- */
-  defaultThinking: boolean; // 新建对话默认的思考模式(对话界面开关只对当前对话生效)
+  defaultThinking: ThinkingLevel; // 新建对话默认的思考强度(对话界面下拉框只对当前对话生效)
   temperature: number; // 温度 0-2(默认 0.7)
   /** 上下文数量(token 上限):'auto' = 按内置模型上下文支持表自动匹配,数字 = 用户自定义 */
   contextLimit: number | 'auto';
