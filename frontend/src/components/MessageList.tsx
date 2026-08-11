@@ -6,7 +6,7 @@ import { renderInline } from '../utils/inline';
 import { copyText } from '../utils/clipboard';
 import { toolLabel } from '../utils/toolNames';
 import { stripToolTokens } from '../utils/toolTokens';
-import { isToolSeg, legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
+import { groupSegsByRound, isToolSeg, legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { CodeBlock } from './CodeBlock';
 import { HtmlPreview } from './HtmlPreview';
 import { TextPreview, isTextFile } from './TextPreview';
@@ -318,6 +318,56 @@ function fmtDur(s: ToolSeg): string {
   return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
 }
 
+/** 轮次折叠条:显示一轮的工具名列表 + 数量 + 运行状态,点击打开该轮详情弹窗。
+ * 折叠态是「非最后一轮」的默认形态——下一轮内容到达即折叠上一轮,最终回复
+ * 开始后上方所有工具组折叠;并行工具未执行完时折叠条保留运行动画。 */
+function RoundToolBar({ steps, onOpen }: { steps: ToolSeg[]; onOpen: (id: string) => void }) {
+  const running = steps.some((s) => s.status === 'running');
+  const failed = steps.some((s) => s.status === 'error');
+  const denied = steps.some((s) => s.status === 'denied');
+  /* 连续同名工具合并(列出目录, 列出目录 → 列出目录x2),状态取组内最"重"者 */
+  const groups: { name: string; n: number; status: ToolSeg['status']; focusId: string }[] = [];
+  for (const s of steps) {
+    const name = s.label || toolLabel(s.tool);
+    const last = groups[groups.length - 1];
+    if (last && last.name === name) {
+      last.n += 1;
+      if (s.status === 'error') last.status = 'error';
+      else if (s.status === 'running' && last.status !== 'error') last.status = 'running';
+    } else {
+      groups.push({ name, n: 1, status: s.status, focusId: s.id });
+    }
+  }
+  /* 点击定位:优先组内失败/拒绝的工具,便于直达问题处;否则第一个 */
+  const focus =
+    steps.find((s) => s.status === 'error' || s.status === 'denied')?.id || groups[0]?.focusId || steps[0]?.id;
+  return (
+    <button
+      className={`tool-round-bar${running ? ' running' : ''}${failed ? ' failed' : ''}${denied ? ' denied' : ''}`}
+      onClick={() => onOpen(focus)}
+      title={running ? '工具执行中,点击查看详情' : '本轮工具调用,点击查看详情'}
+    >
+      <span className="tool-round-bar-icon">{running ? <span className="tool-spinner" /> : '⚙'}</span>
+      <span className="tool-round-bar-names">
+        {groups.map((g, i) => (
+          <span key={g.focusId}>
+            {i > 0 && <span className="tool-sep">, </span>}
+            <span
+              className={`tool-label ${
+                g.status === 'running' ? 'tool-running' : g.status === 'error' ? 'tool-failed' : g.status === 'denied' ? 'tool-denied' : ''
+              }`}
+            >
+              {g.name}
+              {g.n > 1 && <span className="tool-count">x{g.n}</span>}
+            </span>
+          </span>
+        ))}
+      </span>
+      <span className="tool-round-bar-count">工具 x{steps.length}</span>
+    </button>
+  );
+}
+
 /** 工具调用详情弹出层:纵向时间线。
  * 每个项目展示:工具名称 / 起始时间 / 调用用时,以及单行「工具输入」「工具输出」摘要;
  * 点击项目展开完整输入输出与附件。
@@ -625,26 +675,6 @@ const MessageItem = memo(function MessageItem({
   );
   /* 工具段(参与工具条/详情);show_files 展示类单独渲染附件卡片 */
   const toolSegs = useMemo<ToolSeg[]>(() => segs.filter(isToolSeg), [segs]);
-  const toolBarSegs = useMemo<ToolSeg[]>(
-    () => toolSegs.filter((s) => s.tool !== 'show_files'),
-    [toolSegs]
-  );
-
-  /* 工具调用折叠:所有工具段已进入终态(无执行中),且最后一个工具段之后还有正文段
-   * (工具调用后模型已开始输出答案)——此时把段流中的工具条折叠成消息上方一个
-   * 「工具调用 xN」入口,让答案正文不被中间过程干扰。流式中若有新的工具段
-   * (running)则自动恢复内联显示。 */
-  const toolsCollapsed = useMemo(() => {
-    if (toolBarSegs.length === 0) return false;
-    if (toolBarSegs.some((s) => s.status === 'running')) return false;
-    let lastToolIdx = -1;
-    for (let i = 0; i < segs.length; i++) {
-      const s = segs[i];
-      if (s.type === 'tool' && s.tool !== 'show_files') lastToolIdx = i;
-    }
-    if (lastToolIdx < 0) return false;
-    return segs.slice(lastToolIdx + 1).some((s) => s.type === 'text');
-  }, [segs, toolBarSegs]);
 
   /* 内联工具条点击 → 详情弹出层:记录当前点击的工具 id,打开时定位到它。
    * useCallback 稳定引用:ToolStepsInline 是 memo 组件,引用不稳定会让 memo 失效,
@@ -732,67 +762,29 @@ const MessageItem = memo(function MessageItem({
             </>
           ) : (
             <>
-              {/* 折叠入口:工具调用已全部结束且正文已越过最后一个工具,正文流中不再内联工具条 */}
-              {toolsCollapsed && toolBarSegs.length > 0 && (
-                <button
-                  className="tool-collapsed-bar"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    /* 打开详情弹窗并定位到第一个工具 */
-                    setToolFocusId(toolBarSegs[0].id);
-                    setToolOpen(true);
-                  }}
-                  title={`${toolBarSegs.length} 次工具调用,点击查看详情`}
-                >
-                  ⚙ 工具调用 x{toolBarSegs.length}
-                </button>
-              )}
-              {/* 段序列渲染:思考段 → 思考块;正文段 → markdown;工具段 → 内联工具条/附件。
-               * 顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
+              {/* 段序列按轮次分组渲染:思考段 → 思考块;正文段 → markdown;工具段 → 轮次折叠条/内联工具条。
+               * 非最后一轮折叠成条(工具名 + 数量 + 状态),最后一轮展开显示思考/正文/工具;
+               * 下一轮内容到达 → 上一轮自动折叠,最终回复开始后上方所有工具组折叠。
                * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。 */}
               {(() => {
-                /* 正文段分隔线:与持久化 segmentsToFullText 规则一致——只有「前面已存在正文段
-                 * 且其间隔了工具段」的新一轮正文才加 ---(避免纯工具轮后孤立前导分隔线) */
-                let hasTextBefore = false; // 已出现过正文段
-                let toolBetween = false; // 自上一个正文段之后是否出现工具段
-                return segs.map((seg, i) => {
-                  if (seg.type === 'think') {
-                    return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
-                  }
-                  if (seg.type === 'text') {
-                    const sep = hasTextBefore && toolBetween ? '\n\n---\n\n' : '';
-                    const text = sep + seg.text;
-                    const blocks = text ? markdownToBlocks(text) : [];
-                    hasTextBefore = true;
-                    toolBetween = false;
-                    return (
-                      <div key={seg.id}>
-                        {blocks.map((b, bi) => (
-                          <BlockView
-                            key={bi}
-                            block={b}
-                            pk={`m${i}-${bi}`}
-                            streaming={seg.open}
-                            cursorAtEnd={seg.open && bi === blocks.length - 1}
-                            onOpenPath={onOpenPath}
-                          />
-                        ))}
-                        {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
-                      </div>
-                    );
-                  }
-                  /* tool 段:记录"自上一正文段后出现工具",正文段渲染时据此决定是否加分隔线 */
-                  toolBetween = true;
-                  if (seg.tool === 'show_files' && seg.attachments && seg.attachments.length > 0) {
-                    /* 展示附件:一批文件一张卡片(show_files 调用本身不显示工具条) */
-                    return (
+                const groups = groupSegsByRound(segs);
+                const lastIdx = groups.length - 1;
+                return groups.map((g, gi) => {
+                  const isLast = gi === lastIdx;
+                  /* show_files 展示类附件:任何轮次都直接渲染(不随折叠条收起) */
+                  const showFiles = g.segs.filter(
+                    (s): s is ToolSeg =>
+                      s.type === 'tool' && s.tool === 'show_files' && !!s.attachments && s.attachments.length > 0
+                  );
+                  const renderShowFiles = () =>
+                    showFiles.map((s) => (
                       <Attachments
-                        key={seg.id}
+                        key={s.id}
                         batches={[
                           {
-                            group: seg.attachments[0].group || '',
-                            intro: seg.attachments[0].intro || '',
-                            files: seg.attachments,
+                            group: s.attachments![0].group || '',
+                            intro: s.attachments![0].intro || '',
+                            files: s.attachments!,
                           },
                         ]}
                         onSave={onSaveAttachment}
@@ -800,11 +792,75 @@ const MessageItem = memo(function MessageItem({
                         onReadInlineHtml={onReadInlineHtml}
                         onSaveFolder={onSaveFolder}
                       />
+                    ));
+                  /* 非最后一轮且有工具 → 折叠条(该轮思考/正文折叠进条,附件仍显示) */
+                  if (!isLast && g.tools.length > 0) {
+                    return (
+                      <div key={`rg-${gi}`} className="tool-round collapsed">
+                        {renderShowFiles()}
+                        <RoundToolBar steps={g.tools} onOpen={handleToolClick} />
+                      </div>
                     );
                   }
-                  if (seg.tool === 'show_files') return null; // 无附件的 show_files 调用不显示
-                  if (toolsCollapsed) return null; // 折叠态:工具条从段流中移除,统一走顶部入口
-                  return <ToolStepsInline key={seg.id} steps={[seg]} onOpen={handleToolClick} />;
+                  /* 展开态(最后一轮):思考/正文/附件按段序渲染,工具条集中在组末 */
+                  let hasTextBefore = false; // 组内已出现过正文段
+                  let toolBetween = false; // 自上一个正文段之后是否出现工具段
+                  return (
+                    <div key={`rg-${gi}`} className={`tool-round${isLast ? ' last' : ''}`}>
+                      {g.segs.map((seg, i) => {
+                        if (seg.type === 'think') {
+                          return <Thinking key={seg.id} text={seg.text} streaming={seg.open} />;
+                        }
+                        if (seg.type === 'text') {
+                          const sep = hasTextBefore && toolBetween ? '\n\n---\n\n' : '';
+                          const text = sep + seg.text;
+                          const blocks = text ? markdownToBlocks(text) : [];
+                          hasTextBefore = true;
+                          toolBetween = false;
+                          return (
+                            <div key={seg.id}>
+                              {blocks.map((b, bi) => (
+                                <BlockView
+                                  key={bi}
+                                  block={b}
+                                  pk={`g${gi}-${i}-${bi}`}
+                                  streaming={seg.open}
+                                  cursorAtEnd={seg.open && bi === blocks.length - 1}
+                                  onOpenPath={onOpenPath}
+                                />
+                              ))}
+                              {seg.open && blocks.length === 0 && <span className="stream-cursor" />}
+                            </div>
+                          );
+                        }
+                        /* tool 段:show_files 附件内联渲染;普通工具集中在组末工具条 */
+                        toolBetween = true;
+                        if (seg.tool === 'show_files') {
+                          if (seg.attachments && seg.attachments.length > 0) {
+                            return (
+                              <Attachments
+                                key={seg.id}
+                                batches={[
+                                  {
+                                    group: seg.attachments[0].group || '',
+                                    intro: seg.attachments[0].intro || '',
+                                    files: seg.attachments,
+                                  },
+                                ]}
+                                onSave={onSaveAttachment}
+                                onRead={onReadAttachment}
+                                onReadInlineHtml={onReadInlineHtml}
+                                onSaveFolder={onSaveFolder}
+                              />
+                            );
+                          }
+                          return null;
+                        }
+                        return null; // 普通工具段占位(组末统一 ToolStepsInline)
+                      })}
+                      {g.tools.length > 0 && <ToolStepsInline steps={g.tools} onOpen={handleToolClick} />}
+                    </div>
+                  );
                 });
               })()}
               {toolOpen && toolSegs.length > 0 && (

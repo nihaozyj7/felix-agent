@@ -378,3 +378,38 @@ function nowTime(): string {
 export function isToolSeg(s: Seg): s is Extract<Seg, { type: 'tool' }> {
   return s.type === 'tool';
 }
+
+/* ---------- 轮次分组(工具调用按 round 聚合显示) ---------- */
+
+/** 一轮的内容组:同一 round 的连续段(思考/正文/工具),按段序保持 */
+export interface RoundGroup {
+  /** 轮次号(旧数据无 round 字段统一归 0) */
+  round: number;
+  segs: Seg[];
+  /** 本轮参与折叠条统计的工具段(排除 show_files 展示类) */
+  tools: Array<Extract<Seg, { type: 'tool' }>>;
+}
+
+/**
+ * 把段序列按 round 边界聚合成轮次组:同 round 且连续的段归一组,
+ * round 变化即切新组(一轮的思考/正文/工具在段序中连续,故边界即轮次)。
+ * 旧数据(段无 round)统一归入 round 0。
+ */
+export function groupSegsByRound(segs: Seg[]): RoundGroup[] {
+  const groups: RoundGroup[] = [];
+  for (const s of segs) {
+    const r = s.round ?? 0;
+    const last = groups[groups.length - 1];
+    if (last && last.round === r) {
+      last.segs.push(s);
+      if (s.type === 'tool' && s.tool !== 'show_files') last.tools.push(s);
+    } else {
+      groups.push({
+        round: r,
+        segs: [s],
+        tools: s.type === 'tool' && s.tool !== 'show_files' ? [s] : [],
+      });
+    }
+  }
+  return groups;
+}
