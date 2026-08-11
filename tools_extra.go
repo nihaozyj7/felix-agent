@@ -170,46 +170,56 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "multi_edit",
-		Description: "对多个文件在一次调用内原子应用文本替换。参数直接传数组,每项为 {path, edits:[{old,new,replace_all}]};先在内存中对所有文件应用全部替换(任一失败则整个调用不写盘、所有文件保持原样),全部成功才逐个写盘。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。适合一次改多处/多文件,省去多次 replace 往返。仅限工作区内文件。",
+		Description: "对多个文件在一次调用内原子应用文本替换。参数传对象 {files: [...]},files 为要处理的文件列表,每项 {path, edits:[{old,new,replace_all}]};先在内存中对所有文件应用全部替换(任一失败则整个调用不写盘、所有文件保持原样),全部成功才逐个写盘。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。适合一次改多处/多文件,省去多次 replace 往返。仅限工作区内文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
-			"type": "array",
-			"items": {
-				"type": "object",
-				"properties": {
-					"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
-					"edits": {
-						"type": "array",
-						"items": {
-							"type": "object",
-							"properties": {
-								"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
-								"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
-								"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
-							},
-							"required": ["old"]
+			"type": "object",
+			"properties": {
+				"files": {
+					"type": "array",
+					"description": "要处理的文件列表,每项 {path, edits: [{old, new, replace_all}]}",
+					"items": {
+						"type": "object",
+						"properties": {
+							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
+							"edits": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
+										"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
+										"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
+									},
+									"required": ["old"]
+								},
+								"description": "该文件的按序替换列表,至少 1 项"
+							}
 						},
-						"description": "该文件的按序替换列表,至少 1 项"
-					}
-				},
-				"required": ["path", "edits"]
+						"required": ["path", "edits"]
+					},
+					"minItems": 1
+				}
 			},
-			"minItems": 1
+			"required": ["files"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var jobs []struct {
-				Path  string `json:"path"`
-				Edits []struct {
-					Old        string `json:"old"`
-					New        string `json:"new"`
-					ReplaceAll bool   `json:"replace_all"`
-				} `json:"edits"`
+			var body struct {
+				Files []struct {
+					Path  string `json:"path"`
+					Edits []struct {
+						Old        string `json:"old"`
+						New        string `json:"new"`
+						ReplaceAll bool   `json:"replace_all"`
+					} `json:"edits"`
+				} `json:"files"`
 			}
-			if err := json.Unmarshal(args, &jobs); err != nil {
+			if err := json.Unmarshal(args, &body); err != nil {
 				return "", err
 			}
+			jobs := body.Files
 			if len(jobs) == 0 {
-				return "", fmt.Errorf("数组至少需要 1 项(每项含 path 与 edits)")
+				return "", fmt.Errorf("files 数组至少需要 1 项(每项含 path 与 edits)")
 			}
 			// 第一遍:解析路径、读取文件,在内存副本上应用全部替换;
 			// 任一失败即返回,所有文件保持原样(跨文件原子性)。
