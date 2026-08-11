@@ -1,0 +1,159 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import type { ChatMessage, ThinkingLevel } from '../types';
+import type { WailsWorkspaceDiff } from '../wails.d';
+import { segmentsToText } from '../streamModel';
+import {
+  ChatBubbleIcon,
+  FolderIcon,
+  HistoryIcon,
+  NavIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  TrashIcon,
+} from './icons';
+import MessageList from './MessageList.vue';
+import FileChangesCard from './FileChangesCard.vue';
+import Composer from './Composer.vue';
+import ToolAskBar from './ToolAskBar.vue';
+import type { ToolAsk } from './ToolAskBar.vue';
+
+const props = defineProps<{
+  convId: string;
+  title: string;
+  model: string;
+  modelOptions: string[];
+  messages: ChatMessage[];
+  thinking: ThinkingLevel;
+  streaming: boolean;
+  /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
+  streamRate: number;
+  contextTokens: number;
+  /** 发送消息快捷键模式(透传给输入区) */
+  sendShortcut: 'enter' | 'ctrl' | 'shift';
+  /** 左侧历史记录面板是否折叠 */
+  sidebarCollapsed: boolean;
+  /** 对话结束自动 diff(仅本轮展示;convId 与当前对话匹配时渲染在消息流末尾) */
+  convDiff?: { convId: string; diff: WailsWorkspaceDiff } | null;
+  onToggleSidebar: () => void;
+  onClear: () => void;
+  onNew: () => void;
+  onModelChange: (name: string) => void;
+  onThinkingChange: (level: ThinkingLevel) => void;
+  onOpenContext: () => void;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onAttach: () => void;
+  /** 打开文件夹(分叉对话并设为工作区) */
+  onOpenFolder: () => void;
+  /** 打开版本历史(回退对话与代码) */
+  onHistory: () => void;
+  /** 保存展示附件到用户选择位置 */
+  onSaveAttachment: (path: string) => void;
+  /** 读取附件内容(HTML 预览) */
+  onReadAttachment: (path: string) => Promise<string | null>;
+  /** 获取附件 HTML 本地预览 URL(相对资源可加载) */
+  onReadInlineHtml: (path: string) => Promise<string | null>;
+  /** 整批附件另存为一个文件夹 */
+  onSaveFolder: (group: string, paths: string[]) => void;
+  /** 工具授权请求(输入框上方悬浮条) */
+  toolAsk: ToolAsk | null;
+  onAnswerToolAsk: (callId: string, allow: boolean) => void;
+  onRegenerate: (convId: string, msgId: string) => void;
+  onFork: (convId: string, msgId: string) => void;
+  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  onDeleteMsg: (convId: string, msgId: string) => void;
+  onReanswer: (convId: string, msgId: string) => void;
+  onOpenPath: (path: string) => void;
+}>();
+
+/* 对话导航浮层开关 */
+const navOpen = ref(false);
+
+/** 跳转到指定消息并关闭导航(平滑滚动由 CSS scroll-behavior 提供) */
+const jumpToMsg = (id: string) => {
+  navOpen.value = false;
+  document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+</script>
+
+<template>
+  <main class="chat">
+    <div class="chat-head">
+      <button
+        class="icon-btn"
+        :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
+        :aria-label="sidebarCollapsed ? '展开历史记录' : '折叠历史记录'"
+        @click="onToggleSidebar"
+      >
+        <PanelLeftOpenIcon v-if="sidebarCollapsed" />
+        <PanelLeftCloseIcon v-else />
+      </button>
+      <span class="chat-title">{{ title }}</span>
+      <div class="chat-head-spacer"></div>
+      <button class="icon-btn" title="打开文件夹(分叉对话,设为工作区)" aria-label="打开文件夹" @click="onOpenFolder">
+        <FolderIcon />
+      </button>
+      <button class="icon-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
+        <HistoryIcon />
+      </button>
+      <button class="icon-btn" title="清空对话" aria-label="清空对话" @click="onClear">
+        <TrashIcon />
+      </button>
+      <button class="icon-btn" title="新建对话" aria-label="新建对话" @click="onNew">
+        <ChatBubbleIcon />
+      </button>
+    </div>
+    <MessageList
+      :conv-id="convId"
+      :messages="messages"
+      :streaming="streaming"
+      :stream-rate="streamRate"
+      :on-save-attachment="onSaveAttachment"
+      :on-read-attachment="onReadAttachment"
+      :on-read-inline-html="onReadInlineHtml"
+      :on-save-folder="onSaveFolder"
+      :on-regenerate="onRegenerate"
+      :on-fork="onFork"
+      :on-edit-msg="onEditMsg"
+      :on-delete-msg="onDeleteMsg"
+      :on-reanswer="onReanswer"
+      :on-open-path="onOpenPath"
+    >
+      <template v-if="convDiff && convDiff.convId === convId" #footer>
+        <FileChangesCard :diff="convDiff.diff" />
+      </template>
+    </MessageList>
+    <template v-if="navOpen">
+      <div class="msg-nav-backdrop" @click="navOpen = false" />
+      <div class="msg-nav">
+        <div class="msg-nav-head">对话记录({{ messages.length }})</div>
+        <div class="msg-nav-list scroll">
+          <div v-if="messages.length === 0" class="msg-nav-empty">暂无消息</div>
+          <button v-for="m in messages" :key="m.id" class="msg-nav-item" @click="jumpToMsg(m.id)">
+            <span class="msg-nav-role" :class="m.role">{{ m.role === 'user' ? '我' : 'AI' }}</span>
+            <span class="msg-nav-text">
+              {{ m.role === 'user' ? m.text || '(空)' : segmentsToText(m.segments) || m.text || '(空回复)' }}
+            </span>
+          </button>
+        </div>
+      </div>
+    </template>
+    <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
+    <Composer
+      :model="model"
+      :model-options="modelOptions"
+      :thinking="thinking"
+      :streaming="streaming"
+      :context-tokens="contextTokens"
+      :send-shortcut="sendShortcut"
+      :on-model-change="onModelChange"
+      :on-thinking-change="onThinkingChange"
+      :on-open-context="onOpenContext"
+      :on-toggle-nav="() => (navOpen = !navOpen)"
+      :on-send="onSend"
+      :on-stop="onStop"
+      :on-attach="onAttach"
+    />
+  </main>
+</template>
