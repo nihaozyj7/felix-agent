@@ -64,10 +64,13 @@ export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg
     if (s.type === 'think' || s.type === 'text') {
       const len = s.text.length;
       const chars = Math.min(cursor.get(s.id) ?? 0, len);
-      if (chars < len) beforeDone = false; // 未播完(含未轮到):后面的工具段排队
+      /* 段仍在流式接收(think_end/text_end 未到,数据层 open=true)时,即使播放
+       * 已追上当前文本也视为"未完成":保持展开且后续段继续排队——避免模型
+       * 思考停顿/网络卡顿时已显示内容播完即折叠、新增量到达又展开的闪烁 */
+      if (chars < len || s.open) beforeDone = false; // 未播完(含未轮到)或仍在接收
       if (chars === 0) continue; // 未轮到,不显示
       const playing = chars < len;
-      out.push({ ...s, text: s.text.slice(0, chars), open: playing });
+      out.push({ ...s, text: s.text.slice(0, chars), open: playing || s.open });
     } else if (beforeDone) {
       out.push(s); // 工具段:前面段已播完才显示
     }
