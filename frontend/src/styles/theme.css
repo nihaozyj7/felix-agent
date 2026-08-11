@@ -2375,6 +2375,20 @@ select.qs-input {
   border-radius: 4px;
   white-space: nowrap;
 }
+/* ---------- 过程整体折叠(最终回复时全部中间步骤合并为一个折叠块) ---------- */
+.process-collapse .step-preview {
+  font-weight: 600;
+  color: var(--text);
+}
+.process-collapse .step-preview b {
+  color: var(--status);
+  font-weight: 600;
+}
+.process-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 /* ============ 消息操作按钮(悬停显示,紧跟时间右侧) ============ */
 .msg-actions {
   display: flex;
