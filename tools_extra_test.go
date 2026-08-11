@@ -231,3 +231,28 @@ func TestMultiEditTool(t *testing.T) {
 	}
 }
 
+// 防御回归:所有内置工具 parameters 必须有顶层 type。DeepSeek V4 对请求体做
+// 强类型反序列化(serde),缺字段直接 400(如 missing field type);历史版本
+// 曾因部分工具 schema 漏写 type 导致带 tools 的请求必 400。
+func TestBuiltinToolSchemasHaveType(t *testing.T) {
+	schemas := builtinToolSchemas()
+	if len(schemas) == 0 {
+		t.Fatal("builtinToolSchemas 返回空")
+	}
+	for _, tool := range schemas {
+		fn, ok := tool["function"].(map[string]any)
+		if !ok {
+			t.Fatalf("工具缺少 function 对象: %v", tool)
+		}
+		name, _ := fn["name"].(string)
+		params, ok := fn["parameters"].(map[string]any)
+		if !ok {
+			t.Errorf("工具 %s 的 parameters 不是对象", name)
+			continue
+		}
+		if ptype, _ := params["type"].(string); ptype == "" {
+			t.Errorf("工具 %s 的 parameters 缺少顶层 type: %v", name, params)
+		}
+	}
+}
+
