@@ -1,0 +1,4 @@
+/* Tailwind CSS v4 入口:主题令牌(@theme)+ 组件类(@layer components)
+ * 双主题 CSS 变量定义保留在 theme.css(:root / [data-theme])
+ * 该入口先于 theme.css 引入,theme.css 中的旧规则在迁移过程中逐步删除 */
+@import 'tailwindcss';
