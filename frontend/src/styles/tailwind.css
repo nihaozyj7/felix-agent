@@ -2,3 +2,39 @@
  * 双主题 CSS 变量定义保留在 theme.css(:root / [data-theme])
  * 该入口先于 theme.css 引入,theme.css 中的旧规则在迁移过程中逐步删除 */
 @import 'tailwindcss';
+
+/* 双主题设计令牌:通过 @theme inline 直接引用 theme.css 中的 CSS 变量,
+ * 生成的原子类(bg-bg / text-text / border-border 等)会随 data-theme 切换自动变色;
+ * VSCode Tailwind CSS IntelliSense 插件可识别这些令牌并提供补全/悬停 */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-button-hover: var(--text-button-hover);
+  --color-status: var(--status);
+  --color-button-hover: var(--button-hover);
+  --color-default: var(--default);
+  --color-accent: var(--accent);
+  --color-active-border: var(--active-border);
+  --color-active-bg: var(--active-bg);
+  --color-active-bg-hover: var(--active-bg-hover);
+  --color-link: var(--link);
+  --color-error: var(--error);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-hover-overlay: var(--hover-overlay);
+  --color-hover-overlay-strong: var(--hover-overlay-strong);
+  --color-scrollbar-thumb: var(--scrollbar-thumb);
+  --color-scrollbar-thumb-hover: var(--scrollbar-thumb-hover);
+  --color-scrollbar-track: var(--scrollbar-track);
+  --color-weak-card: var(--weak-card);
+  --color-msg-time: var(--msg-time);
+  --color-stat-in: var(--stat-in);
+  --color-stat-out: var(--stat-out);
+  --color-progress-track: var(--progress-track);
+  --color-tick: var(--tick);
+}
+
