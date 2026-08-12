@@ -234,6 +234,47 @@
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-[3px] text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
+
+  /* ---- 聊天气泡(.bubble 字号/字体由 theme.css 设置面板机制控制) ---- */
+  .bubble {
+    @apply rounded-lg px-3 py-2.5 text-sm leading-normal break-words;
+  }
+  .bubble.user {
+    @apply bg-status text-white;
+    border-bottom-right-radius: 4px;
+  }
+  .bubble.ai {
+    @apply bg-weak-card border border-transparent;
+    border-bottom-left-radius: 4px;
+    padding: 13px 16px;
+    line-height: 1.75;
+  }
+  /* 气泡内 markdown 排版(渲染出的 HTML 内容,依赖后代选择器) */
+  .bubble p { @apply m-0 mb-2; }
+  .bubble p:last-child { @apply mb-0; }
+  .bubble ul { @apply m-0 mb-2 pl-[18px]; }
+  .bubble ul:last-child { @apply mb-0; }
+  .bubble li { @apply mb-1; }
+  .bubble li:last-child { @apply mb-0; }
+  .bubble blockquote {
+    @apply my-2 px-2.5 py-1.5 text-text bg-weak-card;
+    border-left: 2px solid var(--border);
+    border-radius: 0 4px 4px 0;
+  }
+  .bubble code.inline {
+    @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
+  }
+  .bubble pre {
+    @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
+  }
+  .bubble pre:last-child { @apply mb-0; }
+  .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
+  .md-table:last-child { @apply mb-0; }
+  .md-table th,
+  .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
+  .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
+  .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
+  .bubble .md-table code.inline { @apply bg-weak-card; }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */
@@ -249,6 +290,11 @@
 @keyframes tpulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.25; }
+}
+/* 消息进入动画(MessageItem 消息容器引用) */
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 

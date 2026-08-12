@@ -8,7 +8,13 @@ defineProps<{
 </script>
 
 <template>
-  <button class="msg-act" :class="{ danger }" :title="title" :aria-label="title" @click.stop="onClick">
+  <button
+    class="w-[22px] h-[22px] rounded flex items-center justify-center text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
+    :class="danger ? 'hover:bg-[rgba(255,0,0,0.12)] hover:text-error' : ''"
+    :title="title"
+    :aria-label="title"
+    @click.stop="onClick"
+  >
     <slot />
   </button>
 </template>
