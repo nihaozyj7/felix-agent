@@ -13,21 +13,21 @@ const dtSec = computed(() => props.stats.totalMs / 1000);
 </script>
 
 <template>
-  <span class="msg-stats">
-    <span class="stat-in">↑</span>{{ stats.promptTokens }} tok
-    <span class="stat-sep"> · </span>
-    <span class="stat-out">↓</span>{{ stats.completionTokens }} tok
+  <span class="text-[10px] tracking-[0.02em] text-text-secondary select-none whitespace-nowrap overflow-hidden text-ellipsis">
+    <span class="text-stat-in font-semibold">↑</span>{{ stats.promptTokens }} tok
+    <span class="text-text-secondary"> · </span>
+    <span class="text-stat-out font-semibold">↓</span>{{ stats.completionTokens }} tok
     <template v-if="totalCache > 0">
-      <span class="stat-sep"> · </span>
+      <span class="text-text-secondary"> · </span>
       <span>缓存 {{ Math.round((stats.cacheHitTokens / totalCache) * 100) }}%</span>
     </template>
     <!-- 速度 = (思考文字 + 正文文字) ÷ 总时长(请求开始到结束,含思考时间) -->
     <template v-if="totalChars > 0 && dtSec > 0">
-      <span class="stat-sep"> · </span>
+      <span class="text-text-secondary"> · </span>
       <span>{{ (totalChars / dtSec).toFixed(1) }} t/s</span>
     </template>
     <!-- 回复耗时:从用户发送消息到消息结束 -->
-    <span class="stat-sep"> · </span>
+    <span class="text-text-secondary"> · </span>
     <span>耗时 {{ dtSec.toFixed(1) }}s</span>
   </span>
 </template>
