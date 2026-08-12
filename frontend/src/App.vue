@@ -1357,7 +1357,7 @@ const toggleTheme = () =>
 
 <template>
   <TopBar :theme="settings.theme" :on-toggle-theme="toggleTheme" :on-settings="() => (settingsOpen = true)" />
-  <div class="shell">
+  <div class="flex-1 flex min-h-0">
     <template v-if="!sidebarCollapsed">
       <Sidebar
         :conversations="conversations"
@@ -1369,7 +1369,12 @@ const toggleTheme = () =>
         :on-new="newConv"
         :on-delete="deleteConv"
       />
-      <div class="divider" :class="{ dragging }" @pointerdown="startResize" title="拖拽调整宽度"></div>
+      <div
+        class="w-[5px] flex-none cursor-col-resize bg-border relative z-[5] transition-colors hover:bg-status"
+        :class="{ 'bg-status': dragging }"
+        @pointerdown="startResize"
+        title="拖拽调整宽度"
+      ></div>
     </template>
     <ChatPane
       :conv-id="active ? active.id : ''"

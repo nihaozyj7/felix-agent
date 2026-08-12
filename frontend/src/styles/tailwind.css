@@ -36,6 +36,8 @@
   --color-stat-out: var(--stat-out);
   --color-progress-track: var(--progress-track);
   --color-tick: var(--tick);
+  /* 气泡/会话列表字体:跟随设置面板所选字体(--font-family) */
+  --font-bubble: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
 }
 
 /* ============ 可复用组件类(从 theme.css 提取,用 @apply 原子化) ============
@@ -219,6 +221,19 @@
 
   /* ---- 通用 ---- */
   .grow { @apply flex-1 min-w-0; }
+
+  /* ---- 图标按钮(顶栏/弹窗头部通用) ---- */
+  .icon-btn {
+    @apply w-8 h-8 rounded flex items-center justify-center text-text;
+    transition: background-color 0.15s;
+  }
+  .icon-btn:hover { @apply bg-hover-overlay; }
+
+  /* ---- 状态栏条目(左区可点/右区纯展示;图标 hover 变亮) ---- */
+  .sb-btn {
+    @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-[3px] text-text-secondary text-[11px] whitespace-nowrap relative;
+  }
+  .sb-btn:hover .icon { color: var(--text); }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */
@@ -229,6 +244,11 @@
 @keyframes dialog-in {
   from { opacity: 0; transform: translateY(8px) scale(0.99); }
   to { opacity: 1; transform: none; }
+}
+/* 状态栏压缩脉冲点(由 .pulse-dot 引用) */
+@keyframes tpulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 

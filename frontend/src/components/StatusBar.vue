@@ -63,11 +63,11 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
 </script>
 
 <template>
-  <footer class="statusbar">
+  <footer class="h-[33px] p-[5px] flex-none flex items-center gap-1 bg-sidebar border-t border-border text-[11px] text-text-secondary select-none relative z-30">
     <!-- 左区:工作区路径 -->
-    <div class="sb-left">
+    <div class="flex items-center gap-1 min-w-0">
       <button
-        class="sb-item sb-path"
+        class="sb-btn max-w-[min(300px,26vw)] overflow-hidden text-ellipsis cursor-pointer disabled:cursor-default hover:bg-[var(--text-secondary)] max-[760px]:hidden"
         :title="workspace ? `打开工作区: ${workspace}` : '尚未创建工作区'"
         :disabled="!workspace"
         @click="onOpenWorkspace"
@@ -78,24 +78,24 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
     </div>
 
     <!-- 右区:用量信息(纯状态显示,不可点击) -->
-    <div class="sb-right">
+    <div class="flex items-center gap-1 ml-auto min-w-0">
       <!-- 消息数 -->
       <span
-        class="sb-item sb-static"
+        class="sb-btn cursor-default"
         :title="hasConversation ? `当前对话共 ${messageCount} 条消息 · ${group}` : '尚未创建对话'"
       >
         <ChatBubbleIcon />
         <span class="num mono">{{ messageCount }}</span>
-        <span class="lbl">消息</span>
+        <span class="tracking-[0.02em] max-[760px]:hidden">消息</span>
       </span>
 
       <template v-if="pct !== null">
-        <span class="sb-sep" />
+        <span class="w-px h-[13px] bg-border flex-none mx-1" />
 
         <!-- 上下文占用 + 阈值(三态:正常/接近阈值/超限) -->
         <span
-          class="sb-item sb-static sb-ctx"
-          :class="ctxState === 'ok' ? '' : ctxState"
+          class="sb-btn cursor-default"
+          :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''"
           :title="
             ctxState === 'over'
               ? `上下文占用已达压缩阈值 ${compressThreshold}%,继续对话将自动压缩旧消息`
@@ -105,23 +105,30 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
           "
         >
           <ContextGaugeIcon />
-          <span class="num mono">{{ Math.round(pct) }}%</span>
-          <span class="ctx-bar">
-            <span class="ctx-fill" :style="{ width: `${Math.round(pct)}%` }" />
-            <span class="ctx-tick" :style="{ left: `${compressThreshold}%` }" />
+          <span class="num mono" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
+          <span class="relative w-16 h-1.5 rounded-[3px] bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
+            <span
+              class="absolute left-0 top-0 bottom-0 rounded-[3px] transition-[width,background-color] duration-300"
+              :class="ctxState === 'over' ? 'bg-error' : ctxState === 'warn' ? 'bg-warning' : 'bg-status'"
+              :style="{ width: `${Math.round(pct)}%` }"
+            />
+            <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-[1px]" :style="{ left: `${compressThreshold}%` }" />
           </span>
-          <span class="num mono ctx-thr">{{ Math.round(compressThreshold) }}%</span>
-          <span class="pulse-dot" />
+          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2">{{ Math.round(compressThreshold) }}%</span>
+          <span
+            class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite]"
+            :class="ctxState === 'over' ? 'block' : 'hidden'"
+          />
         </span>
       </template>
 
       <template v-if="showTokens">
-        <span class="sb-sep" />
+        <span class="w-px h-[13px] bg-border flex-none mx-1" />
 
         <!-- 缓存命中率(在总用量左侧):命中输入 token ÷ 累计输入 token -->
         <span
           v-if="cachePct !== null"
-          class="sb-item sb-static"
+          class="sb-btn cursor-default"
           :title="
             `缓存命中率 ${Math.round(cachePct)}%` +
             `\n命中 ${fmtTokens(usage!.cacheHitTokens)} / 输入 ${fmtTokens(usage!.inputTokens)}`
@@ -129,13 +136,13 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
         >
           <ContextIcon />
           <span class="num mono">{{ Math.round(cachePct) }}%</span>
-          <span class="lbl">缓存命中</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden">缓存命中</span>
         </span>
 
-        <span class="sb-sep" />
+        <span class="w-px h-[13px] bg-border flex-none mx-1 max-[560px]:hidden" />
         <!-- token 总消耗 -->
         <span
-          class="sb-item sb-static"
+          class="sb-btn cursor-default"
           :title="
             `模型累计消耗 ${totalTokens.toLocaleString('en-US')} tokens` +
             `\n输入 ${used.toLocaleString('en-US')}` +
@@ -148,14 +155,15 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
         >
           <TokenIcon />
           <span class="num mono">{{ fmtTokens(totalTokens) }}</span>
-          <span class="lbl">tokens</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden">tokens</span>
         </span>
       </template>
 
       <!-- 压缩提示(达到阈值时出现,仅提示不可点击) -->
       <span
         v-if="ctxState === 'over'"
-        class="compress-btn visible"
+        class="h-[17px] px-2.5 rounded-[3px] bg-status text-white text-[11px] font-semibold items-center gap-1 tracking-[0.02em]"
+        :class="ctxState === 'over' ? 'flex' : 'hidden'"
         title="上下文占用已达阈值,继续对话将自动压缩旧消息"
       >
         <CompressIcon />
