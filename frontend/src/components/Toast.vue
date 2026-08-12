@@ -30,7 +30,11 @@ watch(
 </script>
 
 <template>
-  <div v-if="state" class="toast" :class="{ out: state.leaving }">
+  <div
+    v-if="state"
+    class="fixed top-[52px] right-4 z-[100] bg-bg border border-border rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.35)] px-3.5 py-2.5 text-[13px] flex items-center gap-2 animate-[toast-in_0.25s_ease]"
+    :class="state.leaving ? 'opacity-0 transition-opacity duration-200' : ''"
+  >
     <CheckIcon style="color: var(--success)" />
     <span>{{ state.text }}</span>
   </div>
