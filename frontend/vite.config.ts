@@ -8,6 +8,9 @@ export default defineConfig({
   base: './',
   build: {
     outDir: 'dist',
+    /* lightningcss 对含 color-mix + @layer 的产物压缩存在解析 bug
+     * (误报 Unknown at rule: @keyframes),改用 esbuild 压缩 CSS */
+    cssMinify: 'esbuild',
   },
   server: {
     port: 5173,

@@ -275,6 +275,210 @@
   .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
   .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
   .bubble .md-table code.inline { @apply bg-weak-card; }
+
+  /* ---- 步骤卡片通用壳(StepCard:展开动画/hover/chevron 旋转) ---- */
+  .step {
+    @apply border border-border rounded-lg bg-weak-card overflow-hidden;
+    transition: border-color 150ms ease;
+  }
+  .step:hover { border-color: var(--status); }
+  .step-head {
+    @apply w-full flex items-center gap-2 px-2.5 py-1.5 text-left;
+    transition: background 150ms ease;
+  }
+  .step-head:hover { @apply bg-hover-overlay; }
+  .step-icon { @apply w-[15px] h-[15px] flex-none text-text-secondary; }
+  .step-label { @apply text-xs font-semibold tracking-[0.02em] flex-none text-text; }
+  .step-preview {
+    @apply flex-1 min-w-0 text-xs text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis;
+  }
+  .step-meta { @apply flex-none text-[11px] text-text-secondary inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .step-meta .dot { @apply w-[7px] h-[7px] rounded-full flex-none; }
+  .step-meta .dot.running { background: var(--status); animation: tpulse 1s infinite ease-in-out; }
+  .step-meta .dot.done { background: var(--success); }
+  .step-meta .dot.denied { background: var(--warning); }
+  .step-meta .dot.error { background: var(--error); }
+  .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; transition: transform 200ms ease; }
+  .step.open .step-chevron { transform: rotate(180deg); }
+  .step-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 240ms ease;
+  }
+  .step.open .step-body { grid-template-rows: 1fr; }
+  .step-inner { @apply overflow-hidden min-h-0; }
+  .step-content { @apply border-t border-border px-3 pt-2.5 pb-3 bg-bg; }
+  .thought-text {
+    @apply text-[12.5px] leading-[1.75] text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto;
+  }
+  .process-steps { @apply flex flex-col gap-1.5; }
+  /* 过程整体折叠块:头部摘要加粗 */
+  .process-collapse .step-preview { @apply font-semibold text-text; }
+  .process-collapse .step-preview b { @apply text-status font-semibold; }
+
+  /* ---- 步骤卡片内 markdown 排版(BodyStep/MdBlocks 渲染内容) ---- */
+  .step-markdown { @apply text-sm leading-[1.75] text-text max-h-[320px] overflow-y-auto; }
+  .step-markdown h2 {
+    @apply text-[15px] font-semibold tracking-[0.01em] mt-3 mb-1.5 pt-2.5;
+    border-top: 1px solid var(--border);
+  }
+  .step-markdown h2:first-child { @apply mt-0 pt-0; border-top: none; }
+  .step-markdown h3 { @apply text-sm font-semibold mt-[11px] mb-1; }
+  .step-markdown h4 { @apply text-[13px] font-semibold mt-2.5 mb-1; }
+  .step-markdown p { @apply my-1.5; }
+  .step-markdown p:last-child { @apply mb-0; }
+  .step-markdown ul,
+  .step-markdown ol { @apply my-1.5 pl-5; }
+  .step-markdown ul:last-child,
+  .step-markdown ol:last-child { @apply mb-0; }
+  .step-markdown li { @apply my-[3px]; }
+  .step-markdown li:last-child { @apply mb-0; }
+  .step-markdown strong { @apply font-semibold; }
+  .step-markdown code.inline {
+    @apply text-[11.5px] bg-default border border-border rounded-[3px] px-1.5 py-px;
+    color: inherit;
+  }
+  .step-markdown blockquote {
+    @apply px-3 py-0.5 my-2 text-text-secondary;
+    border-left: 2px solid var(--status);
+    background: rgba(0, 122, 204, 0.06);
+    border-radius: 0 4px 4px 0;
+  }
+  .step-markdown pre {
+    @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
+  }
+  .step-markdown pre:last-child { @apply mb-0; }
+  .step-markdown .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
+  .step-markdown .md-table:last-child { @apply mb-0; }
+  .step-markdown .md-table th,
+  .step-markdown .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
+  .step-markdown .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
+  .step-markdown .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
+  .step-markdown a { color: var(--link); text-decoration: none; }
+  .step-markdown a:hover { text-decoration: underline; }
+  .step-markdown hr { @apply border-none my-2.5; border-top: 1px solid var(--border); }
+
+  /* ---- 工具步骤卡(ToolStep:名称/参数/结果/附件) ---- */
+  .tool-name {
+    @apply text-xs text-status font-semibold flex-none;
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
+  .step.tool .step-icon { @apply w-auto h-auto inline-flex items-center; }
+  .mini-label { @apply text-[10px] font-semibold tracking-[0.1em] text-text-secondary mb-1.5; }
+  .tool-params,
+  .tool-result { @apply mb-2.5; }
+  .tool-params:last-child,
+  .tool-result:last-child { @apply mb-0; }
+  .tool-params pre,
+  .tool-result pre {
+    @apply bg-default border border-border rounded px-2.5 py-2 text-[11.5px] leading-[1.7] overflow-x-auto text-text whitespace-pre-wrap break-all max-h-[240px] overflow-y-auto;
+  }
+  .tool-result pre.result-text { @apply whitespace-pre-wrap break-words; }
+  .tool-empty { @apply text-xs text-text-secondary; }
+  .tool-files { @apply flex flex-wrap gap-1.5; }
+  .tool-file {
+    @apply text-[11.5px] text-text bg-default border border-border px-2 py-0.5 rounded whitespace-nowrap;
+  }
+
+  /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
+  .codeblock {
+    @apply my-2 border border-border rounded-md bg-default overflow-hidden;
+  }
+  .code-head {
+    @apply flex items-center gap-2 px-2.5 py-1 border-b border-border bg-sidebar text-[11px] tracking-[0.02em] text-text-secondary select-none;
+  }
+  .code-lang { @apply text-status font-semibold; }
+  .code-head-spacer { @apply flex-1; }
+  .code-copy {
+    @apply inline-flex items-center h-[22px] px-2 border border-border rounded text-[11px] tracking-[0.02em] text-text-secondary bg-default;
+    transition: all 0.15s;
+  }
+  .code-copy:hover { border-color: var(--status); color: var(--status); }
+  .code-copy.copied { border-color: var(--success); color: var(--success); }
+  .code-body { @apply relative bg-default py-1.5; }
+  .code-scroll {
+    @apply max-h-[96px] overflow-y-auto text-xs leading-[1.6];
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
+  .code-body.collapsible { @apply cursor-pointer; }
+  .code-body.collapsible .code-guide {
+    @apply absolute inset-0 flex items-center justify-center bg-[rgba(0,0,0,0.4)] text-white text-xs tracking-[0.02em] opacity-0 pointer-events-none;
+    transition: opacity 0.15s;
+  }
+  .code-body.collapsible:hover .code-guide { @apply opacity-100; }
+  .code-body.collapsible:hover .code-line { @apply opacity-45; }
+  .code-viewer { @apply w-[800px] max-w-[92vw]; }
+  .code-viewer-body .code-line .lc { @apply whitespace-pre-wrap break-all overflow-x-visible; }
+  .code-viewer-body {
+    @apply flex-1 min-h-0 overflow-auto bg-default px-0 py-2.5 text-xs leading-[1.6];
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
+  .code-line { @apply flex; }
+  .code-line .ln {
+    @apply flex-none w-[46px] text-right pr-3 text-text-secondary select-none;
+    border-right: 1px solid var(--border);
+    margin-right: 12px;
+  }
+  .code-line .lc { @apply whitespace-pre text-text min-w-0 overflow-x-auto; }
+
+  /* ---- 展示附件(Attachments:文件夹卡片/单文件) ---- */
+  .msg-attachments { @apply flex flex-col gap-2 my-3 mb-1; }
+  .attach-group-card {
+    @apply border border-border rounded-[10px] overflow-hidden;
+    background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  }
+  .attach-group-head { @apply flex flex-col gap-[3px] px-3 pt-2.5 pb-2 border-b border-border; }
+  .attach-group-title { @apply text-[13.5px] font-semibold text-text; }
+  .attach-group-intro { @apply text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
+  .attach-group-files { @apply flex flex-col; }
+  .attach-file-row { @apply flex items-center gap-2 px-3 py-2; border-bottom: 1px dashed var(--border); }
+  .attach-file-row:last-child { border-bottom: none; }
+  .attach-file-name { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] text-text; }
+  .attach-file-size { @apply flex-none text-[11px] text-text-secondary whitespace-nowrap; }
+  .attach-file-ops { @apply flex-none flex items-center gap-1.5; }
+  .attach-group-foot { @apply flex items-center gap-2 px-3 py-2.5 border-t border-border; }
+  .attach-group-count { @apply text-[11px] text-text-secondary; }
+  .attach-single-intro { @apply px-3 pt-2.5 pb-1 text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
+
+  /* ---- 对话结束 diff 卡片(FileChangesCard) ---- */
+  .file-changes-card {
+    @apply my-3 mx-2 mb-1 border border-border rounded-[10px] overflow-hidden;
+    background: var(--bg-soft, rgba(128, 128, 128, 0.06));
+  }
+  .file-changes-head {
+    @apply flex items-center gap-2 w-full px-3 py-2.5 text-[13.5px] font-semibold text-text text-left cursor-pointer;
+    background: none;
+    border: none;
+  }
+  .file-changes-head:hover { background: rgba(128, 128, 128, 0.08); }
+  .fc-chevron { @apply inline-block text-[11px] text-text-secondary; transition: transform 0.15s ease; }
+  .fc-chevron.open { transform: rotate(90deg); }
+  .fc-head-count { @apply ml-auto text-[11.5px] font-normal text-text-secondary; }
+  .file-changes-body { @apply border-t border-border; }
+  .fc-file { border-bottom: 1px solid var(--border); }
+  .fc-file:last-child { border-bottom: none; }
+  .fc-file-row {
+    @apply flex items-center gap-2 w-full px-3 py-2 text-[12.5px] text-text text-left cursor-pointer;
+    background: none;
+    border: none;
+  }
+  .fc-file-row:hover { background: rgba(128, 128, 128, 0.08); }
+  .fc-path { @apply break-all; font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
+  .fc-stats { @apply ml-auto flex gap-1.5 text-[11.5px] font-semibold; }
+  .fc-add { @apply text-success; }
+  .fc-del { @apply text-error; }
+  .fc-diff {
+    @apply m-0 px-3 py-2 bg-default overflow-x-auto text-xs leading-[1.55];
+    border-top: 1px solid var(--border);
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
+  .fc-diff-line { @apply whitespace-pre; }
+  .fc-diff-add { @apply text-success; }
+  .fc-diff-del { @apply text-error; }
+  .fc-diff-hunk { @apply text-accent font-semibold; }
+  .fc-diff-meta { @apply text-text-secondary; }
+  .fc-diff-truncated,
+  .fc-diff-empty { @apply py-1.5 pb-0.5 text-[11.5px] text-text-secondary; }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */
