@@ -528,6 +528,8 @@
   .md-body .md-table th,
   .md-body .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
   .md-body .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
+  /* 最终答案气泡容器(定位上下文) */
+  .final-answer { @apply relative; }
 
   /* ---- 设置 v2:弹窗骨架 / 图标导航 / 分区 ---- */
   .dialog.settings-dialog {

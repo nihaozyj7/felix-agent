@@ -1468,7 +1468,7 @@ const toggleTheme = () =>
 
   <!-- 气泡路径点击:exe 二次确认 -->
   <div v-if="exeConfirmPath" class="overlay" @click="exeConfirmPath = null">
-    <div class="dialog exe-confirm-dialog" @click.stop>
+    <div class="dialog w-[420px]" @click.stop>
       <div class="dialog-head">
         <span>确认运行可执行程序</span>
         <button class="icon-btn" aria-label="关闭" @click="exeConfirmPath = null">
@@ -1477,8 +1477,8 @@ const toggleTheme = () =>
       </div>
       <div class="dialog-body">
         <p class="set-hint">点击的路径是可执行程序,运行前请确认其来源可信:</p>
-        <code class="exe-confirm-path">{{ exeConfirmPath }}</code>
-        <div class="exe-confirm-actions">
+        <code class="block my-2.5 px-2.5 py-2 font-mono text-[12.5px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-md">{{ exeConfirmPath }}</code>
+        <div class="flex justify-end gap-2">
           <button class="btn-outline" @click="exeConfirmPath = null">取消</button>
           <button class="btn-solid" @click="() => void confirmRunExe()">确认运行</button>
         </div>
