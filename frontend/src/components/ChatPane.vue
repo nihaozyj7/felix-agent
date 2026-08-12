@@ -78,8 +78,8 @@ const jumpToMsg = (id: string) => {
 </script>
 
 <template>
-  <main class="chat">
-    <div class="chat-head">
+  <main class="flex-1 min-w-0 flex flex-col bg-bg min-h-0 relative">
+    <div class="flex-none flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
       <button
         class="icon-btn"
         :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
@@ -89,8 +89,8 @@ const jumpToMsg = (id: string) => {
         <PanelLeftOpenIcon v-if="sidebarCollapsed" />
         <PanelLeftCloseIcon v-else />
       </button>
-      <span class="chat-title">{{ title }}</span>
-      <div class="chat-head-spacer"></div>
+      <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis">{{ title }}</span>
+      <div class="flex-1"></div>
       <button class="icon-btn" title="打开文件夹(分叉对话,设为工作区)" aria-label="打开文件夹" @click="onOpenFolder">
         <FolderIcon />
       </button>
@@ -125,14 +125,22 @@ const jumpToMsg = (id: string) => {
       </template>
     </MessageList>
     <template v-if="navOpen">
-      <div class="msg-nav-backdrop" @click="navOpen = false" />
-      <div class="msg-nav">
-        <div class="msg-nav-head">对话记录({{ messages.length }})</div>
-        <div class="msg-nav-list scroll">
-          <div v-if="messages.length === 0" class="msg-nav-empty">暂无消息</div>
-          <button v-for="m in messages" :key="m.id" class="msg-nav-item" @click="jumpToMsg(m.id)">
-            <span class="msg-nav-role" :class="m.role">{{ m.role === 'user' ? '我' : 'AI' }}</span>
-            <span class="msg-nav-text">
+      <div class="fixed left-0 right-0 bottom-0 z-25" style="top: var(--titlebar-h, 44px)" @click="navOpen = false" />
+      <div class="absolute right-3 bottom-[132px] w-[340px] max-h-[320px] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] z-30 overflow-hidden">
+        <div class="flex-none px-3 py-2 text-xs font-semibold text-text-secondary border-b border-border">对话记录({{ messages.length }})</div>
+        <div class="flex-1 min-h-0 overflow-y-auto p-1 scroll">
+          <div v-if="messages.length === 0" class="px-3 py-[18px] text-center text-[13px] text-text-secondary">暂无消息</div>
+          <button
+            v-for="m in messages"
+            :key="m.id"
+            class="flex items-start gap-2 w-full text-left px-2 py-1.5 rounded hover:bg-hover-overlay"
+            @click="jumpToMsg(m.id)"
+          >
+            <span
+              class="flex-none mt-px text-[10px] leading-4 rounded px-1.5"
+              :class="m.role === 'user' ? 'text-status bg-[rgba(0,122,204,0.15)]' : 'text-success bg-[rgba(30,142,90,0.15)]'"
+            >{{ m.role === 'user' ? '我' : 'AI' }}</span>
+            <span class="text-xs leading-normal text-text line-clamp-2 break-words">
               {{ m.role === 'user' ? m.text || '(空)' : segmentsToText(m.segments) || m.text || '(空回复)' }}
             </span>
           </button>

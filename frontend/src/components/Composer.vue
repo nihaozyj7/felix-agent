@@ -76,11 +76,11 @@ const onKeyDown = (e: KeyboardEvent) => {
 </script>
 
 <template>
-  <div class="composer-wrap">
-    <div class="composer-tools">
-      <span class="model-wrap">
+  <div class="flex-none px-[18px] pt-2.5 pb-3.5 border-t border-border">
+    <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
+      <span class="relative inline-flex items-center">
         <select
-          class="model-select"
+          class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded py-[3px] pl-2 pr-[22px] cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-[1.5px] focus-visible:outline-status"
           :value="model"
           @change="onModelChange(($event.target as HTMLSelectElement).value)"
           aria-label="选择模型"
@@ -92,14 +92,14 @@ const onKeyDown = (e: KeyboardEvent) => {
             {{ m }}
           </option>
         </select>
-        <ChevronDownIcon />
+        <ChevronDownIcon class="absolute right-[7px] top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
       </span>
-      <span class="composer-meta" title="按下回车后,预计会消耗的token数量,不包括工具调用。">
+      <span class="text-[11px] tracking-[0.02em] text-text-secondary whitespace-nowrap" title="按下回车后,预计会消耗的token数量,不包括工具调用。">
         {{ trimmed.length > 0 ? `${trimmed.length} 字 · ` : '' }}本次预计 {{ estTokens }} token
       </span>
-      <div class="spacer"></div>
+      <div class="flex-1"></div>
       <button
-        class="clear-ctx-btn"
+        class="inline-flex items-center gap-1 h-6 px-[7px] rounded text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
         title="查看对话记录,点击跳转到对应消息"
         aria-label="对话导航"
         @click="onToggleNav"
@@ -108,7 +108,7 @@ const onKeyDown = (e: KeyboardEvent) => {
         对话导航
       </button>
       <button
-        class="clear-ctx-btn"
+        class="inline-flex items-center gap-1 h-6 px-[7px] rounded text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
         title="管理发送给模型的上下文"
         aria-label="上下文管理"
         @click="onOpenContext"
@@ -117,11 +117,11 @@ const onKeyDown = (e: KeyboardEvent) => {
         上下文管理
       </button>
       <label
-        class="thinking-switch"
+        class="inline-flex items-center gap-1.5 h-6 px-[7px] rounded cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
         title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)"
       >
         <select
-          class="thinking-select"
+          class="h-6 max-w-[100px] bg-default border border-border rounded pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none focus:border-status"
           :value="thinking"
           @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
           aria-label="思考强度"
@@ -130,24 +130,28 @@ const onKeyDown = (e: KeyboardEvent) => {
         </select>
       </label>
     </div>
-    <div class="composer">
-      <button class="attach-btn" title="附加文件" aria-label="附加文件" @click="onAttach">
+    <div class="flex items-end gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
+      <button class="flex-none w-7 h-7 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
         <AttachIcon />
       </button>
-      <div class="composer-input-wrap">
+      <div class="relative flex-1 min-w-0 flex">
         <textarea
           ref="taRef"
           rows="1"
           placeholder="和喵喵聊聊想法,或粘贴一段文字让它帮你润色…"
+          class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-[228px] overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary"
           :value="text"
           @input="text = ($event.target as HTMLTextAreaElement).value"
           @keydown="onKeyDown"
         />
-        <span class="composer-inner-hint" :class="{ hidden: text }">{{ sendHintText }}</span>
+        <span
+          class="absolute right-1.5 bottom-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity"
+          :class="text ? 'opacity-0' : 'opacity-100'"
+        >{{ sendHintText }}</span>
       </div>
       <button
-        class="send-btn"
-        :class="{ stop: streaming }"
+        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        :class="streaming ? 'bg-error' : ''"
         :aria-label="streaming ? '停止生成' : '发送消息'"
         :title="streaming ? '停止生成' : '发送'"
         :disabled="!streaming && !trimmed"

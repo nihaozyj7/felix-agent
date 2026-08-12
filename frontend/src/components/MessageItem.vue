@@ -191,15 +191,15 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="msg user" :id="`msg-${msg.id}`">
-    <div class="avatar me">
+  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full [content-visibility:auto] [contain-intrinsic-size:auto_120px] animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`">
+    <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
       <UserIcon />
     </div>
-    <div class="msg-body">
+    <div class="max-w-[78%] min-w-0 flex flex-col gap-1 items-end">
       <div class="bubble user">{{ msg.text }}</div>
-      <div class="msg-meta">
-        <span class="msg-time">{{ msg.time }}</span>
-        <div class="msg-actions">
+      <div class="flex items-center gap-2 px-1 self-start">
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">{{ msg.time }}</span>
+        <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />
             <CopyIcon v-else />
@@ -216,20 +216,25 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
   </div>
 
   <!-- AI 消息 -->
-  <div v-else class="msg" :id="`msg-${msg.id}`">
-    <div class="avatar ai">
+  <div v-else class="group flex gap-2.5 max-w-full [content-visibility:auto] [contain-intrinsic-size:auto_120px] animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`">
+    <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-default border border-border text-text-secondary">
       <LogoIcon />
     </div>
-    <div class="msg-body">
+    <div class="max-w-[78%] min-w-0 flex flex-col gap-1">
       <!-- 编辑态 -->
       <div v-if="editing" class="bubble ai">
-        <textarea class="msg-edit" :value="draft" @input="draft = ($event.target as HTMLTextAreaElement).value" spellcheck="false" />
-        <div class="msg-edit-actions">
+        <textarea
+          class="w-full min-h-[60px] resize-y bg-default border border-status rounded-md px-2.5 py-2 text-sm leading-normal text-text outline-none"
+          :value="draft"
+          @input="draft = ($event.target as HTMLTextAreaElement).value"
+          spellcheck="false"
+        />
+        <div class="flex gap-1.5 mt-1.5 justify-end">
           <button class="btn-ghost" @click="editing = false">取消</button>
           <button class="btn-solid" @click="saveEdit">保存</button>
         </div>
       </div>
-      <div v-else class="ai-col">
+      <div v-else class="flex flex-col gap-1.5 min-w-0">
         <!-- 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
          * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
          * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
@@ -252,9 +257,9 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           <component v-for="st in flatSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
         </template>
       </div>
-      <div class="msg-meta">
-        <span class="msg-time">喵 ~ · {{ msg.time }}</span>
-        <div class="msg-actions">
+      <div class="flex items-center gap-2 px-1">
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">喵 ~ · {{ msg.time }}</span>
+        <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />
             <CopyIcon v-else />
@@ -272,7 +277,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             <TrashIcon />
           </ActButton>
         </div>
-        <span class="msg-meta-spacer"></span>
+        <div class="flex-1"></div>
         <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
       </div>
     </div>

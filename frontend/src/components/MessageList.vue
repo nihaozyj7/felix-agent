@@ -170,14 +170,14 @@ watch(
 </script>
 
 <template>
-  <div class="messages-wrap">
-    <div class="messages scroll" ref="containerRef" @scroll="handleScroll">
-      <div v-if="messages.length === 0" class="empty">
-        <div class="empty-icon">
+  <div class="relative flex-1 min-h-0 flex flex-col">
+    <div class="flex-1 overflow-y-auto px-[22px] pt-[18px] pb-2.5 flex flex-col gap-4 scroll" ref="containerRef" @scroll="handleScroll">
+      <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
+        <div class="w-[52px] h-[52px] rounded-lg bg-weak-card text-text-secondary flex items-center justify-center mb-1">
           <LogoIcon width="24" height="24" />
         </div>
-        <div class="empty-title">开始一段新的对话</div>
-        <div class="empty-desc">和喵喵助手聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
+        <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
+        <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和喵喵助手聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
       </div>
       <MessageItem
         v-for="m in messages"
@@ -201,7 +201,7 @@ watch(
     </div>
     <button
       v-if="messages.length > 0 && !atBottom"
-      class="scroll-bottom-btn"
+      class="absolute left-1/2 -translate-x-1/2 bottom-3.5 w-[42px] h-[42px] rounded-full bg-status text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.35)] z-20 transition-[background-color,scale] hover:bg-[#2b8fd6] hover:scale-[1.06]"
       title="滚动到底部"
       aria-label="滚动到底部"
       @click="scrollToBottom"
