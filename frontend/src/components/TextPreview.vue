@@ -71,18 +71,18 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
 <template>
   <Portal>
     <div class="overlay" @click="onClose">
-      <div class="dialog text-preview" @click.stop>
+      <div class="dialog" style="width: min(860px, 92vw); max-height: 84vh" @click.stop>
         <div class="dialog-head">
-          <span class="text-preview-title">📄 {{ title }}</span>
-          <div class="spacer"></div>
+          <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">📄 {{ title }}</span>
+          <div class="flex-1"></div>
           <button class="icon-btn" aria-label="关闭预览" @click="onClose">
             <CloseIcon />
           </button>
         </div>
-        <div class="dialog-body text-preview-body scroll">
+        <div class="dialog-body text-preview-body scroll" style="padding: 0">
           <div v-if="truncated" class="set-hint">内容过长,仅展示部分(完整内容可用默认程序打开)</div>
-          <div v-if="state.status === 'loading'" class="text-preview-state">加载中…</div>
-          <div v-else-if="state.status === 'error'" class="text-preview-state">无法读取该文件</div>
+          <div v-if="state.status === 'loading'" class="px-5 py-12 text-center text-[13px] text-text-secondary">加载中…</div>
+          <div v-else-if="state.status === 'error'" class="px-5 py-12 text-center text-[13px] text-text-secondary">无法读取该文件</div>
           <template v-else-if="state.status === 'ok'">
             <template v-if="isMd && blocks">
               <div class="md-body">
@@ -135,12 +135,16 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
                 </template>
               </div>
             </template>
-            <div v-else class="text-preview-lines">
-              <div v-for="(line, i) in state.content.split('\n').slice(0, 20000)" :key="i" class="preview-line">
-                <span class="preview-line-no">{{ i + 1 }}</span>
-                <span class="preview-line-text">{{ line || ' ' }}</span>
+            <div v-else class="font-mono text-[12.5px] leading-normal py-2">
+              <div
+                v-for="(line, i) in state.content.split('\n').slice(0, 20000)"
+                :key="i"
+                class="flex items-baseline px-3.5 hover:bg-[var(--bg-soft,rgba(128,128,128,0.06))]"
+              >
+                <span class="flex-none w-[3.6em] text-right pr-3 mr-3 select-none text-text-secondary" style="border-right: 1px solid var(--border)">{{ i + 1 }}</span>
+                <span class="flex-1 min-w-0 whitespace-pre-wrap break-all text-text">{{ line || ' ' }}</span>
               </div>
-              <div v-if="state.content.split('\n').length > 20000" class="preview-line-truncated">
+              <div v-if="state.content.split('\n').length > 20000" class="px-3.5 py-2.5 text-xs text-text-secondary text-center">
                 … 内容过长,仅显示前 20000 行
               </div>
             </div>

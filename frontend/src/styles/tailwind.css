@@ -479,6 +479,55 @@
   .fc-diff-meta { @apply text-text-secondary; }
   .fc-diff-truncated,
   .fc-diff-empty { @apply py-1.5 pb-0.5 text-[11.5px] text-text-secondary; }
+
+  /* ---- 通用弹性撑开(把后续元素推到行尾) ---- */
+  .spacer { @apply flex-1; }
+
+  /* ---- 文本预览 markdown 渲染区(TextPreview 弹层内,不依赖 .bubble 作用域) ---- */
+  .md-body { @apply px-[18px] py-3.5 text-sm leading-[1.7] text-text; }
+  .md-body .md-block { @apply m-0 mb-2.5; }
+  .md-body p:last-child,
+  .md-body ul:last-child,
+  .md-body blockquote:last-child,
+  .md-body .md-table:last-child { @apply mb-0; }
+  .md-body h1,
+  .md-body h2,
+  .md-body h3,
+  .md-body h4 { @apply mt-3.5 mb-1.5 font-bold leading-[1.4]; }
+  .md-body h1:first-child,
+  .md-body h2:first-child,
+  .md-body h3:first-child,
+  .md-body h4:first-child { @apply mt-0; }
+  .md-body h1 { @apply text-[20px] pb-1 border-b border-border; }
+  .md-body h2 { @apply text-[17px]; }
+  .md-body h3 { @apply text-[15px]; }
+  .md-body h4 { @apply text-sm; }
+  .md-body hr { @apply border-none my-3; border-top: 1px solid var(--border); }
+  .md-body ul { @apply pl-[22px] mb-2.5; }
+  .md-body li { @apply my-0.5; }
+  .md-body blockquote {
+    @apply py-0.5 pl-3 text-text-secondary;
+    border-left: 3px solid var(--border);
+  }
+  .md-body a { color: var(--link); text-decoration: none; }
+  .md-body a:hover { text-decoration: underline; }
+  .md-body a.path-link {
+    @apply text-text cursor-pointer rounded-[2px];
+    text-decoration: none;
+    border-bottom: 1px dashed var(--text-tertiary, var(--border));
+  }
+  .md-body a.path-link:hover {
+    color: var(--link);
+    border-bottom-color: var(--link);
+    background: var(--bg-soft, rgba(128, 128, 128, 0.08));
+  }
+  .md-body code.inline {
+    @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
+  }
+  .md-body .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
+  .md-body .md-table th,
+  .md-body .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
+  .md-body .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */
@@ -498,6 +547,16 @@
 /* 消息进入动画(MessageItem 消息容器引用) */
 @keyframes msg-in {
   from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+/* Toast 滑入(Toast.vue 引用) */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+/* 工具授权悬浮条滑入(ToolAskBar 引用) */
+@keyframes toolask-slide {
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 

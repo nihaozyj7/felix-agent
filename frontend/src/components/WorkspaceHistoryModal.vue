@@ -101,9 +101,9 @@ const doRevert = async (hash: string) => {
 
 <template>
   <div v-if="open" class="overlay" @click="onClose">
-    <div class="dialog history-dialog" @click.stop>
+    <div class="dialog w-[560px] max-w-[92vw]" @click.stop>
       <div class="dialog-head">
-        <span class="toolask-title">
+        <span class="flex items-center gap-1.5 text-[13px] text-text">
           <HistoryIcon /> 工作区版本历史
         </span>
         <button class="icon-btn" aria-label="关闭" @click="onClose">
@@ -111,7 +111,7 @@ const doRevert = async (hash: string) => {
         </button>
       </div>
       <div class="dialog-body">
-        <div class="model-add-row" style="margin-bottom: 8px">
+        <div class="flex gap-2 mt-2" style="margin-bottom: 8px">
           <button class="btn-outline" :disabled="busy" @click="() => void load()">
             <RefreshIcon /> 刷新
           </button>
@@ -120,23 +120,23 @@ const doRevert = async (hash: string) => {
         <div v-if="error" class="set-hint" style="color: var(--error); margin-bottom: 8px">{{ error }}</div>
         <div v-if="commits === null" class="candidate-empty">{{ busy ? '加载中…' : '' }}</div>
         <div v-else-if="commits.length === 0" class="candidate-empty">暂无提交记录(对话完成后会自动创建)</div>
-        <div v-else class="history-list scroll">
-          <div v-for="c in commits" :key="c.hash" class="history-item">
-            <div class="history-main">
-              <span class="history-hash">{{ c.short }}</span>
-              <span class="history-msg">{{ c.message }}</span>
-              <span class="history-meta">{{ c.when }} · {{ c.files }} 个文件</span>
+        <div v-else class="flex flex-col gap-1.5 max-h-[46vh] overflow-auto scroll">
+          <div v-for="c in commits" :key="c.hash" class="border border-border rounded-md px-2.5 py-2 flex flex-col gap-1.5">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="font-mono text-[11px] text-accent flex-none">{{ c.short }}</span>
+              <span class="text-[12.5px] text-text overflow-hidden text-ellipsis whitespace-nowrap flex-1 min-w-0">{{ c.message }}</span>
+              <span class="text-[11px] text-text-secondary flex-none">{{ c.when }} · {{ c.files }} 个文件</span>
             </div>
             <template v-if="confirmHash === c.hash">
-              <div class="history-confirm">
+              <div class="flex items-center gap-2 pt-1.5" style="border-top: 1px dashed var(--border)">
                 <span class="set-hint">回退将丢失此版本之后的文件改动与对话,确认?</span>
-                <button class="btn-outline small" @click="confirmHash = null">取消</button>
+                <button class="btn-outline small ml-auto" @click="confirmHash = null">取消</button>
                 <button class="btn-danger small" :disabled="busy" @click="() => void doRevert(c.hash)">
                   确认回退
                 </button>
               </div>
             </template>
-            <button v-else class="btn-outline small" @click="confirmHash = c.hash">
+            <button v-else class="btn-outline small self-end" @click="confirmHash = c.hash">
               回退到此
             </button>
           </div>

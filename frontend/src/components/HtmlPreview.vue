@@ -79,17 +79,17 @@ const doc = computed(() => (props.html !== undefined ? injectStorageShim(props.h
 
 <template>
   <Portal>
-    <div class="overlay html-preview-overlay" @click="onClose">
-      <div class="html-preview" @click.stop>
-        <div class="html-preview-head">
+    <div class="overlay z-[100]" @click="onClose">
+      <div class="fixed flex flex-col bg-white border border-border rounded-lg shadow-[0_8px_32px_rgba(0,0,0,0.45)] overflow-hidden" style="top: calc(var(--titlebar-h, 44px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
+        <div class="flex-none flex items-center justify-between gap-2 h-11 px-2 pl-3.5 bg-bg border-b border-border text-sm font-semibold">
           <span>{{ title }}</span>
-          <div class="spacer"></div>
+          <div class="flex-1"></div>
           <button class="icon-btn" aria-label="关闭预览" @click="onClose">
             <CloseIcon />
           </button>
         </div>
         <iframe
-          class="html-preview-frame"
+          class="flex-1 w-full border-none bg-white"
           sandbox="allow-scripts allow-modals allow-downloads allow-forms"
           :src="src"
           :srcdoc="src ? undefined : doc"
