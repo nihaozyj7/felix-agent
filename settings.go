@@ -255,6 +255,7 @@ func (a *App) loadSettings() Settings {
 			cfg.APIKey = ""
 		}
 	}
+	cfg.Models = normalizeModels(cfg.Models)
 	if len(cfg.Models) == 0 {
 		cfg.Models = defaultSettings().Models
 	}
@@ -269,6 +270,23 @@ func (a *App) loadSettings() Settings {
 	return cfg
 }
 
+// normalizeModels 过滤模型列表:去除空白项并去重(保序)。
+// 空字符串/纯空白模型名会让前端下拉框渲染出空白选项,点击后仅回退默认模型
+// 却无法移除,故在读取与保存设置时统一清理。
+func normalizeModels(models []string) []string {
+	seen := make(map[string]bool, len(models))
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	return out
+}
+
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
 	return a.loadSettings()
@@ -280,6 +298,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if err != nil {
 		return err
 	}
+	cfg.Models = normalizeModels(cfg.Models)
 	if len(cfg.Models) == 0 {
 		cfg.Models = []string{}
 	}

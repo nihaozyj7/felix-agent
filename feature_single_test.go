@@ -73,6 +73,31 @@ func TestSaveConfigDropsUnknownDefaultModel(t *testing.T) {
 	}
 }
 
+// 模型列表中的空字符串/纯空白项与重复项 → 保存与读取时统一过滤
+func TestSaveLoadSettingsFiltersEmptyModels(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	cfg := defaultSettings()
+	cfg.DefaultModel = "m1"
+	cfg.Models = []string{"", "  ", "m1", "m2", "m1", " m3 "}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := a.loadSettings()
+	want := []string{"m1", "m2", "m3"}
+	if len(got.Models) != len(want) {
+		t.Fatalf("models = %v, want %v", got.Models, want)
+	}
+	for i, m := range want {
+		if got.Models[i] != m {
+			t.Fatalf("models[%d] = %q, want %q", i, got.Models[i], m)
+		}
+	}
+	if got.DefaultModel != "m1" {
+		t.Fatalf("default model = %q, want %q", got.DefaultModel, "m1")
+	}
+}
+
 /* ---------------- 模型解析 ---------------- */
 
 func TestResolveModel(t *testing.T) {
