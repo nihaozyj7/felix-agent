@@ -177,7 +177,7 @@ watch(
           <LogoIcon width="24" height="24" />
         </div>
         <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
-        <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和喵喵助手聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
+        <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Bee 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
       </div>
       <MessageItem
         v-for="m in messages"

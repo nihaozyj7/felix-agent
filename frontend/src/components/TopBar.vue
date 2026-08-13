@@ -24,8 +24,8 @@ const close = () => window.runtime?.Quit();
       <div class="w-[26px] h-[26px] rounded bg-status text-white flex items-center justify-center">
         <LogoIcon />
       </div>
-      <span class="text-[13px] font-semibold tracking-[0.01em]">NyaaChat</span>
-      <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">喵喵聊天</span>
+      <span class="text-[13px] font-semibold tracking-[0.01em]">Bee</span>
+      <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">小蜜蜂助手</span>
     </div>
     <div class="flex-1"></div>
     <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
