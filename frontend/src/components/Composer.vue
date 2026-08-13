@@ -31,12 +31,13 @@ const taRef = ref<HTMLTextAreaElement | null>(null);
 const trimmed = computed(() => text.value.trim());
 const estTokens = computed(() => props.contextTokens + Math.round(trimmed.value.length * TOKEN_PER_CHAR));
 
-/* 自动增高:上限 228px(10 行),与 CSS max-height 保持一致 */
+/* 自动增高:默认两行(rows=2),内容更高时随内容增长,上限 228px(10 行),与 CSS max-height 保持一致 */
 watch(text, () => {
   const ta = taRef.value;
   if (!ta) return;
   ta.style.height = 'auto';
-  ta.style.height = Math.min(ta.scrollHeight, 228) + 'px';
+  // 以 rows 决定的高度(两行)为下限,避免内容不足两行时被 scrollHeight 缩回一行
+  ta.style.height = Math.max(ta.clientHeight, Math.min(ta.scrollHeight, 228)) + 'px';
 });
 
 /* 打开应用时自动聚焦输入框 */
@@ -137,7 +138,7 @@ const onKeyDown = (e: KeyboardEvent) => {
       <div class="relative flex-1 min-w-0 flex">
         <textarea
           ref="taRef"
-          rows="1"
+          rows="2"
           placeholder="和 Bee 聊聊想法,或粘贴一段文字让它帮你润色…"
           class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-[228px] overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary"
           :value="text"
