@@ -6,6 +6,17 @@ import (
 	"net/http"
 )
 
+// BgTask 后台任务(run_command background:true 启动的进程)的抽象视图。
+// 宿主提供具体实现,工具 handler 经此读取输出/状态/退出信息。
+type BgTask interface {
+	Command() string
+	StatusText() string
+	ReadOutput(offset int) (text string, newOffset int)
+	ExitInfo() (exited bool, exitCode int)
+	Pid() int
+	Done() <-chan struct{}
+}
+
 // Host 是 agent 引擎依赖的宿主契约。宿主(应用)实现该接口,提供事件发射、
 // 工具执行、上下文压缩、用户确认、记忆注入等外部能力,使引擎逻辑与具体
 // 应用解耦、可独立复用与测试。
@@ -47,4 +58,11 @@ type Host interface {
 	CommandYoloSkip(cfg Config, tool *Tool, args json.RawMessage, ws string) bool
 	// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。
 	ToolLabel(name string) string
+
+	// RegisterBgTask 注册后台任务(工具 handler 经此登记 run_command background 任务)。
+	RegisterBgTask(task BgTask)
+	// GetBgTask 按 id 取后台任务(按对话隔离校验由宿主实现)。
+	GetBgTask(ctx context.Context, id string) (BgTask, error)
+	// LoadSkill 加载指定技能的完整指引正文;未找到返回错误。
+	LoadSkill(ctx context.Context, name, ws string) (string, error)
 }

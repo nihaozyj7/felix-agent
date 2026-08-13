@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -143,4 +144,31 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}
 	ws, _ := workspaceFor(req.ConvId)
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
+}
+
+// RegisterBgTask 注册后台任务(工具 handler 经此登记 run_command background 任务)。
+func (a *App) RegisterBgTask(task agent.BgTask) {
+	if t, ok := task.(*bgTask); ok {
+		a.registerBgTask(t)
+	}
+}
+
+// GetBgTask 按 id 取后台任务(按对话隔离校验)。
+func (a *App) GetBgTask(ctx context.Context, id string) (agent.BgTask, error) {
+	return a.getBgTask(ctx, id)
+}
+
+// LoadSkill 加载指定技能的完整指引正文;未找到返回错误。
+func (a *App) LoadSkill(ctx context.Context, name, ws string) (string, error) {
+	cfg := a.loadSettings()
+	for _, s := range scanSkills(cfg, ws) {
+		if s.Name == name {
+			body := loadSkillBody(s.Path)
+			if body == "" {
+				return "", fmt.Errorf("技能 %s 正文为空", name)
+			}
+			return body, nil
+		}
+	}
+	return "", fmt.Errorf("未找到技能 %q,可用的技能见 system prompt 索引", name)
 }

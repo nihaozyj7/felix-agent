@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"bee/agent"
 )
 
 /* ================= 增强工具(参考 reasonix 工具面按轻量定位裁剪) =================
@@ -306,15 +308,15 @@ func init() {
 			if _, err := parseAskForm(args); err != nil {
 				return "", err
 			}
-			a := toolAppFromCtx(ctx)
-			convId, _ := ctx.Value(agentCtxKey("convId")).(string)
-			callId, _ := ctx.Value(agentCtxKey("callId")).(string)
-			requestId, _ := ctx.Value(agentCtxKey("requestId")).(string)
+			host := agent.HostFrom(ctx)
+			convId := agent.ConvId(ctx)
+			callId := agent.CallId(ctx)
+			requestId := agent.RequestId(ctx)
 			if callId == "" {
 				return "", fmt.Errorf("ask_user 缺少工具调用上下文(callId)")
 			}
 			// 发表单事件并阻塞等待用户提交
-			return a.requestForm(ctx, convId, requestId, callId, string(args))
+			return host.AskForm(ctx, convId, requestId, callId, string(args))
 		},
 	})
 }

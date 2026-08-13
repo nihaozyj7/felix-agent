@@ -486,15 +486,6 @@ func loadGitignoreMatcher(dir string) (gitignore.Matcher, error) {
 	return gitignore.NewMatcher(patterns), nil
 }
 
-// toolAppFromCtx 从工具执行上下文取 App 实例(用于读设置/注册后台任务等;
-// 取不到返回零值 App,保证工具层不崩溃)
-func toolAppFromCtx(ctx context.Context) *App {
-	if a, ok := ctx.Value(agentCtxKey("app")).(*App); ok && a != nil {
-		return a
-	}
-	return &App{}
-}
-
 // formatLines 把文件内容按行号区间格式化输出:每行带「行号: 内容」前缀(1-based,与 grep 一致)。
 // 空行保留(行号精确对应);Windows \r\n 的 \r 去掉;输出超 20K 字符截断,提示可继续用 start_line 翻页。
 func formatLines(data []byte, from, to int) (string, error) {

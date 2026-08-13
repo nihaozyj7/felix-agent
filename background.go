@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bee/agent"
 )
 
 /* ================= 后台任务:run_command background:true =================
@@ -147,6 +149,30 @@ func (t *bgTask) statusText() string {
 	return fmt.Sprintf("运行中(pid=%d,已运行 %s)", t.pid, time.Since(t.started).Round(time.Second))
 }
 
+/* ---------------- BgTask 接口实现(agent.BgTask) ---------------- */
+
+// Command 原始命令。
+func (t *bgTask) Command() string { return t.command }
+
+// StatusText 任务状态展示文本。
+func (t *bgTask) StatusText() string { return t.statusText() }
+
+// ReadOutput 读取输出(offset 续读),返回文本与最新 offset。
+func (t *bgTask) ReadOutput(offset int) (string, int) { return t.output.Slice(offset), t.output.Len() }
+
+// ExitInfo 是否已退出与退出码。
+func (t *bgTask) ExitInfo() (bool, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.exited, t.exitCode
+}
+
+// Pid 进程 id。
+func (t *bgTask) Pid() int { return t.pid }
+
+// Done 进程退出时关闭。
+func (t *bgTask) Done() <-chan struct{} { return t.done }
+
 // ctxConvId 从 agent 上下文取对话 id
 func ctxConvId(ctx context.Context) string {
 	if v, ok := ctx.Value(agentCtxKey("convId")).(string); ok {
@@ -253,8 +279,8 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 	t.pid = cmd.Process.Pid
 	t.started = time.Now()
 
-	app := toolAppFromCtx(ctx)
-	app.registerBgTask(t)
+	host := agent.HostFrom(ctx)
+	host.RegisterBgTask(t)
 
 	// 等待退出:收尾输出 → 清理临时脚本 → 标记退出 → 关 done
 	go func() {
@@ -305,12 +331,12 @@ func init() {
 			if strings.TrimSpace(p.TaskID) == "" {
 				return "", fmt.Errorf("task_id 不能为空")
 			}
-			app := toolAppFromCtx(ctx)
-			t, err := app.getBgTask(ctx, p.TaskID)
+			host := agent.HostFrom(ctx)
+			t, err := host.GetBgTask(ctx, p.TaskID)
 			if err != nil {
 				return "", err
 			}
-			text := t.output.Slice(p.Offset)
+			text, newOffset := t.ReadOutput(p.Offset)
 			if strings.TrimSpace(p.Filter) != "" {
 				re, rerr := regexp.Compile(p.Filter)
 				if rerr != nil {
@@ -328,9 +354,8 @@ func init() {
 			if start < 0 {
 				start = 0
 			}
-			newOffset := t.output.Len()
 			var sb strings.Builder
-			fmt.Fprintf(&sb, "任务 %s 状态: %s\n命令: %s\n--- 输出(offset %d-%d) ---\n", t.id, t.statusText(), t.command, start, newOffset)
+			fmt.Fprintf(&sb, "任务 %s 状态: %s\n命令: %s\n--- 输出(offset %d-%d) ---\n", p.TaskID, t.StatusText(), t.Command(), start, newOffset)
 			if strings.TrimSpace(text) == "" {
 				sb.WriteString("(暂无新输出)")
 			} else {
@@ -365,24 +390,23 @@ func init() {
 			if strings.TrimSpace(p.TaskID) == "" {
 				return "", fmt.Errorf("task_id 不能为空")
 			}
-			app := toolAppFromCtx(ctx)
-			t, err := app.getBgTask(ctx, p.TaskID)
+			host := agent.HostFrom(ctx)
+			t, err := host.GetBgTask(ctx, p.TaskID)
 			if err != nil {
 				return "", err
 			}
-			t.mu.Lock()
-			exited := t.exited
-			exitCode := t.exitCode
-			t.mu.Unlock()
+			exited, exitCode := t.ExitInfo()
 			if exited {
-				return fmt.Sprintf("任务 %s 已退出(退出码 %d),无需终止。输出仍可用 read_background 读取。", t.id, exitCode), nil
+				return fmt.Sprintf("任务 %s 已退出(退出码 %d),无需终止。输出仍可用 read_background 读取。", p.TaskID, exitCode), nil
 			}
-			killProcessTree(t.pid)
+			pid := t.Pid()
+			killProcessTree(pid)
 			select {
-			case <-t.done:
-				return fmt.Sprintf("已终止任务 %s(pid=%d,退出码 %d)", t.id, t.pid, t.exitCode), nil
+			case <-t.Done():
+				_, exitCode = t.ExitInfo()
+				return fmt.Sprintf("已终止任务 %s(pid=%d,退出码 %d)", p.TaskID, pid, exitCode), nil
 			case <-time.After(3 * time.Second):
-				return "", fmt.Errorf("终止信号已发送,但进程(pid=%d)未在 3 秒内退出", t.pid)
+				return "", fmt.Errorf("终止信号已发送,但进程(pid=%d)未在 3 秒内退出", pid)
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
@@ -412,8 +436,8 @@ func init() {
 			if strings.TrimSpace(p.TaskID) == "" {
 				return "", fmt.Errorf("task_id 不能为空")
 			}
-			app := toolAppFromCtx(ctx)
-			t, err := app.getBgTask(ctx, p.TaskID)
+			host := agent.HostFrom(ctx)
+			t, err := host.GetBgTask(ctx, p.TaskID)
 			if err != nil {
 				return "", err
 			}
@@ -426,12 +450,14 @@ func init() {
 				timeout = d
 			}
 			select {
-			case <-t.done:
+			case <-t.Done():
+				_, exitCode := t.ExitInfo()
+				output, _ := t.ReadOutput(0)
 				return fmt.Sprintf("任务 %s 已结束(退出码 %d)\n命令: %s\n--- 全部输出 ---\n%s",
-					t.id, t.exitCode, t.command, strings.TrimSpace(t.output.Slice(0))), nil
+					p.TaskID, exitCode, t.Command(), strings.TrimSpace(output)), nil
 			case <-time.After(timeout):
 				return fmt.Sprintf("等待超时(%.0fs),任务仍在%s。可再次 wait_background 或 read_background 查看进展。",
-					timeout.Seconds(), t.statusText()), nil
+					timeout.Seconds(), t.StatusText()), nil
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
