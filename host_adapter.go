@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"bee/agent"
+)
+
+// 编译期断言:*App 实现 agent.Host(依赖倒置边界,后续引擎经此调用宿主能力)。
+var _ agent.Host = (*App)(nil)
+
+/* ================= Host 适配层 =================
+ * 把 agent 引擎所需的宿主能力接口映射到 App 现有实现。引擎逻辑迁移完成后,
+ * runAgent 将改经 agent.Engine 调用这些方法;当前仅就位,不改变运行路径。
+ */
+
+// Emit 推送流式事件。
+func (a *App) Emit(ev agent.StreamEvent) { a.emitStream(ev) }
+
+// AskTool 请求用户确认一次工具调用。
+func (a *App) AskTool(ctx context.Context, ev agent.StreamEvent, toolName, args string) bool {
+	return a.requestToolAsk(ctx, ev, toolName, args)
+}
+
+// AskLoop 疑似循环时询问用户是否继续。
+func (a *App) AskLoop(ctx context.Context, req agent.StreamRequest, detail string) bool {
+	return a.requestLoopAsk(ctx, req, detail)
+}
+
+// AskForm 请求用户填写表单(ask_user)。
+func (a *App) AskForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error) {
+	return a.requestForm(ctx, convId, requestId, callId, formJSON)
+}
+
+// ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
+func (a *App) ToolSchemas(disabled map[string]bool) []map[string]any {
+	tools := make([]map[string]any, 0)
+	for _, t := range builtinToolSchemas() {
+		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
+			continue
+		}
+		tools = append(tools, t)
+	}
+	for _, t := range a.mcpToolSchemas() {
+		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
+			continue
+		}
+		tools = append(tools, t)
+	}
+	return tools
+}
+
+// FindTool 按名查找工具(内置或 MCP)。
+func (a *App) FindTool(name string) (*agent.Tool, bool) {
+	if t := findBuiltinTool(name); t != nil {
+		return t, true
+	}
+	if isMCPTool(name) {
+		return &agent.Tool{Name: name, ReadOnly: a.mcpToolReadOnly(name)}, true
+	}
+	return nil, false
+}
+
+// ExecuteTool 执行一个工具(内置或 MCP)。
+func (a *App) ExecuteTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	return a.executeTool(ctx, name, args)
+}
+
+// Compact 上下文压缩(价值分级 + 摘要)。
+func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (int, int, string) {
+	return a.compactMessages(ctx, convId, baseURL, apiKey, a.loadSettings(), messages, ctxLimit)
+}
+
+// FeedResult 决定工具结果回填给模型的文本。
+func (a *App) FeedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
+	return a.feedResult(convId, toolName, args, result, err)
+}
+
+// SystemContext 返回注入 system prompt 的记忆与 skill 索引文本。
+func (a *App) SystemContext(ws string) string {
+	cfg := a.loadSettings()
+	var sb strings.Builder
+	if g := globalMemoryText(); strings.TrimSpace(g) != "" {
+		sb.WriteString("## 全局记忆\n")
+		sb.WriteString(strings.TrimSpace(g))
+		sb.WriteString("\n\n")
+	}
+	if mem := workspaceMemory(ws); mem != "" {
+		sb.WriteString(mem)
+		sb.WriteString("\n\n")
+	}
+	if idx := skillIndexText(cfg, ws); idx != "" {
+		sb.WriteString(idx)
+		sb.WriteString("\n")
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// HTTPClient 返回用于 LLM 流式调用的 HTTP 客户端。
+func (a *App) HTTPClient() *http.Client { return a.llmHTTPClient() }
+
+// agentConfig 从完整设置提取引擎所需的精简配置。
+func (s Settings) agentConfig() agent.Config {
+	return agent.Config{
+		Language:          s.Language,
+		Temperature:       s.Temperature,
+		CompressThreshold: s.CompressThreshold,
+		PermissionMode:    s.PermissionMode,
+		ToolPermissions:   s.ToolPermissions,
+		DisabledTools:     s.DisabledTools,
+	}
+}

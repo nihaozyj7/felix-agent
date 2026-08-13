@@ -1,0 +1,43 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+)
+
+// Host 是 agent 引擎依赖的宿主契约。宿主(应用)实现该接口,提供事件发射、
+// 工具执行、上下文压缩、用户确认、记忆注入等外部能力,使引擎逻辑与具体
+// 应用解耦、可独立复用与测试。
+//
+// 内置工具、MCP、工作区、记忆、skill 等具体实现全部由宿主负责,引擎只
+// 通过本接口调用它们,不感知实现细节。
+type Host interface {
+	// Emit 推送一个流式事件。
+	Emit(ev StreamEvent)
+
+	// AskTool 请求用户确认一次工具调用;返回是否允许。
+	AskTool(ctx context.Context, ev StreamEvent, toolName, args string) bool
+	// AskLoop 检测到疑似循环时询问用户是否继续;返回是否继续。
+	AskLoop(ctx context.Context, req StreamRequest, detail string) bool
+	// AskForm 请求用户填写表单(ask_user);返回可读化回答文本。
+	AskForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error)
+
+	// ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
+	ToolSchemas(disabled map[string]bool) []map[string]any
+	// FindTool 按名查找工具(内置或 MCP);未找到返回 false。
+	FindTool(name string) (*Tool, bool)
+	// ExecuteTool 执行一个工具(内置或 MCP)。
+	ExecuteTool(ctx context.Context, name string, args json.RawMessage) (string, error)
+
+	// Compact 上下文压缩(价值分级 + 摘要);返回被移除条数与覆盖的前端历史条数。
+	Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (removed, coveredFront int, summary string)
+	// FeedResult 决定工具结果回填给模型的文本(价值分级 + 落盘 + 预览)。
+	FeedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string)
+
+	// SystemContext 返回注入 system prompt 的记忆与 skill 索引文本。
+	SystemContext(ws string) string
+
+	// HTTPClient 返回用于 LLM 流式调用的 HTTP 客户端(连接池复用)。
+	HTTPClient() *http.Client
+}

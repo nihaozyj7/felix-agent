@@ -1,0 +1,19 @@
+package agent
+
+// Config 是 agent 引擎所需的精简配置子集(与宿主完整设置解耦)。
+// 引擎只依赖这些字段,便于脱离具体应用复用;宿主在启动对话时
+// 从自身设置中提取后传入 Engine.Run。
+type Config struct {
+	// Language 回复语言(注入 system prompt 强制模型使用该语言回复)。
+	Language string
+	// Temperature 生成温度(仅当显式调整时才注入请求,见引擎流式调用)。
+	Temperature float64
+	// CompressThreshold 上下文压缩阈值(%),占比达到后触发压缩。
+	CompressThreshold float64
+	// PermissionMode 工具权限模式:"auto" | "ask" | "yolo"。
+	PermissionMode string
+	// ToolPermissions 单工具权限覆盖:工具名 → "auto" | "ask"。
+	ToolPermissions map[string]string
+	// DisabledTools 禁用的工具名列表(内置名或 mcp__server__tool 全名)。
+	DisabledTools []string
+}
