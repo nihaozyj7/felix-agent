@@ -194,6 +194,37 @@ func TestWorkspaceCreateGetDelete(t *testing.T) {
 	}
 }
 
+// 复用工作区:新对话共享同一工作区,删除一方不误删共享文件夹
+func TestReuseWorkspace(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	from := a.CreateWorkspace("conv-a")
+	if from == "" {
+		t.Fatal("创建失败")
+	}
+	// 复用:conv-b 指向 conv-a 的同一工作区
+	if got := a.ReuseWorkspace("conv-b", "conv-a"); got != from {
+		t.Fatalf("ReuseWorkspace = %q, want %q", got, from)
+	}
+	if a.GetWorkspace("conv-b") != from {
+		t.Fatal("复用后 GetWorkspace 不一致")
+	}
+	// 非法 toConvId 拒绝(防路径逃逸)
+	if a.ReuseWorkspace("../evil", "conv-a") != "" {
+		t.Fatal("非法 toConvId 被接受")
+	}
+	// 删除原对话 conv-a:文件夹仍被 conv-b 共享,不应删除
+	a.DeleteWorkspace("conv-a")
+	if _, err := os.Stat(from); err != nil {
+		t.Fatal("共享工作区被误删")
+	}
+	// 删除最后一个复用者 conv-b:文件夹删除
+	a.DeleteWorkspace("conv-b")
+	if _, err := os.Stat(from); !os.IsNotExist(err) {
+		t.Fatal("最后一个复用者删除后文件夹应被删除")
+	}
+}
+
 /* ---------------- 内置工具直测 ---------------- */
 
 func TestListDirReadWriteFileGrepTools(t *testing.T) {

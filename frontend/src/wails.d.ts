@@ -196,6 +196,8 @@ declare global {
           CreateWorkspace: (convId: string) => Promise<string>;
           GetWorkspace: (convId: string) => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;
+          /** 复用 fromConvId 的工作区给 toConvId(新对话共享同一工作区) */
+          ReuseWorkspace: (toConvId: string, fromConvId: string) => Promise<string>;
           OpenWorkspaceFolder: () => Promise<WailsWorkspaceOpenResult>;
           SelectDirectory: () => Promise<string>;
           /** 在系统资源管理器中打开对话工作区 */

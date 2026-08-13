@@ -6,6 +6,7 @@ import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
   FolderIcon,
+  FolderPlusIcon,
   HistoryIcon,
   NavIcon,
   PanelLeftCloseIcon,
@@ -38,6 +39,8 @@ const props = defineProps<{
   onToggleSidebar: () => void;
   onClear: () => void;
   onNew: () => void;
+  /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
+  onNewInWorkspace: () => void;
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   onOpenContext: () => void;
@@ -93,6 +96,9 @@ const jumpToMsg = (id: string) => {
       <div class="flex-1"></div>
       <button class="icon-btn" title="打开文件夹(新工作区与新对话)" aria-label="打开文件夹" @click="onOpenFolder">
         <FolderIcon />
+      </button>
+      <button class="icon-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
+        <FolderPlusIcon />
       </button>
       <button class="icon-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
         <HistoryIcon />
