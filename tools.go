@@ -19,10 +19,10 @@ import (
 /* ================= 内置工具:agent 可调用的能力 =================
  *
  * 工具分两类:
- *   - 内置工具:ls / read / write_files / grep / remember / forget / use_skill
+ *   - 内置工具:ls / read / write / grep / remember / forget / use_skill
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
- * 工作区所有权:写入类工具(write_files / edit_files)默认只允许落在
+ * 工作区所有权:写入类工具(write / edit)默认只允许落在
  * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
@@ -255,75 +255,40 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "write_files",
-		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit_files)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。注意:path 必须写在 files 数组的每一项内部(与 content 同级),绝不能放到顶层对象。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
+		Name:        "write",
+		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit)。参数传 {path, content}。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。需要一次写多个文件时,在一次回复里并行发起多个 write 调用即可。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"files": {
-					"type": "array",
-					"description": "要写入的文件列表,每项 {path, content}",
-					"items": {
-						"type": "object",
-						"properties": {
-							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径。必须写在 files 数组的每一项内部,不能放在顶层" },
-							"content": { "type": "string", "description": "要写入的完整内容" }
-						},
-						"required": ["path", "content"]
-					},
-					"minItems": 1
-				}
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
+				"content": { "type": "string", "description": "要写入的完整内容" }
 			},
-			"required": ["files"]
+			"required": ["path", "content"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var body struct {
-				Files []struct {
-					Path    string `json:"path"`
-					Content string `json:"content"`
-				} `json:"files"`
+			var p struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
 			}
-			if err := json.Unmarshal(args, &body); err != nil {
+			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
-			files := body.Files
-			if len(files) == 0 {
-				return "", fmt.Errorf("files 数组至少需要 1 项(每项含 path 与 content)")
+			if strings.TrimSpace(p.Path) == "" {
+				return "", fmt.Errorf("path 不能为空")
 			}
-			// 先解析并校验全部目标(工作区所有权),避免写了一半才发现路径非法
-			type target struct {
-				rel   string
-				full  string
-				chars int
+			full, err := resolveWritePath(ctx, p.Path)
+			if err != nil {
+				return "", err
 			}
-			targets := make([]target, 0, len(files))
-			for i, f := range files {
-				if strings.TrimSpace(f.Path) == "" {
-					return "", fmt.Errorf("第 %d 项缺少 path", i+1)
-				}
-				full, err := resolveWritePath(ctx, f.Path)
-				if err != nil {
-					return "", fmt.Errorf("第 %d 项(%s): %v", i+1, f.Path, err)
-				}
-				targets = append(targets, target{rel: f.Path, full: full, chars: len([]rune(f.Content))})
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				return "", fmt.Errorf("建目录失败: %v", err)
 			}
-			// 逐个写入
-			var sb strings.Builder
-			for i, tg := range targets {
-				if err := os.MkdirAll(filepath.Dir(tg.full), 0o755); err != nil {
-					return "", fmt.Errorf("第 %d 项(%s)建目录失败: %v", i+1, tg.rel, err)
-				}
-				if err := os.WriteFile(tg.full, []byte(files[i].Content), 0o644); err != nil {
-					return "", fmt.Errorf("第 %d 项(%s)写入失败: %v", i+1, tg.rel, err)
-				}
-				noteChangedFile(ctx, tg.full)
-				if i > 0 {
-					sb.WriteString("\n")
-				}
-				fmt.Fprintf(&sb, "已写入 %s(%d 字符)", tg.rel, tg.chars)
+			if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
+				return "", fmt.Errorf("写入失败: %v", err)
 			}
-			return sb.String(), nil
+			noteChangedFile(ctx, full)
+			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
 		},
 	})
 

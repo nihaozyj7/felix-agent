@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-/* ================= 增强工具测试(glob / edit_files) ================= */
+/* ================= 增强工具测试(glob / edit) ================= */
 
 // toolWorkspaceCtx 构造带工作区的工具执行上下文
 func toolWorkspaceCtx(ws string) context.Context {
@@ -132,9 +132,9 @@ func TestGlobTool(t *testing.T) {
 	}
 }
 
-/* ---------------- edit_files 工具 ---------------- */
+/* ---------------- edit 工具 ---------------- */
 
-func TestMultiEditTool(t *testing.T) {
+func TestEditTool(t *testing.T) {
 	ws := t.TempDir()
 	full := func(p string) string { return filepath.Join(ws, p) }
 	write := func(p, content string) {
@@ -150,88 +150,58 @@ func TestMultiEditTool(t *testing.T) {
 		return string(data)
 	}
 
-	// 同一 path 重复出现 → 多条编辑顺序应用
+	// 基本替换:old → new
 	write("notes.txt", "foo\nbar\nbaz\n")
-	out, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "notes.txt", "old": "foo", "new": "FOO"},
-		{"path": "notes.txt", "old": "bar", "new": "BAR"},
-	}})
+	out, err := callTool(t, "edit", ws, map[string]any{"path": "notes.txt", "old": "foo", "new": "FOO"})
 	if err != nil {
-		t.Fatalf("edit_files 执行失败: %v", err)
+		t.Fatalf("edit 执行失败: %v", err)
 	}
-	if !strings.Contains(out, "2 项编辑") {
-		t.Errorf("返回应提到 2 项编辑,got: %s", out)
+	if !strings.Contains(out, "已替换 1 处") {
+		t.Errorf("应报告替换 1 处,got: %s", out)
 	}
-	if got := read("notes.txt"); got != "FOO\nBAR\nbaz\n" {
+	if got := read("notes.txt"); got != "FOO\nbar\nbaz\n" {
 		t.Errorf("替换结果错误:\n%q", got)
 	}
 
-	// 任一编辑失败 → 所有文件保持不变(原子性)
-	write("a.txt", "foo\n")
-	write("b.txt", "bar\n")
-	_, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "a.txt", "old": "foo", "new": "FOO"},
-		{"path": "b.txt", "old": "不存在的文本", "new": "X"},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "第 2 项") {
-		t.Fatalf("应报第 2 项编辑失败,got %v", err)
-	}
-	if got := read("a.txt"); got != "foo\n" {
-		t.Errorf("原子性:第 1 个文件不应被写盘,got %q", got)
-	}
-	if got := read("b.txt"); got != "bar\n" {
-		t.Errorf("第 2 个文件不应被改动,got %q", got)
-	}
-
-	// 多文件一次编辑成功
+	// replace_all:true 全部替换
 	write("a.txt", "x x")
-	write("b.txt", "hello")
-	out, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "a.txt", "old": "x", "new": "y", "replace_all": true},
-		{"path": "b.txt", "old": "hello", "new": "hi"},
-	}})
-	if err != nil {
-		t.Fatalf("多文件 edit_files 失败: %v", err)
-	}
-	if !strings.Contains(out, "a.txt") || !strings.Contains(out, "b.txt") {
-		t.Errorf("返回应提及两个文件,got: %s", out)
+	if _, err := callTool(t, "edit", ws, map[string]any{"path": "a.txt", "old": "x", "new": "y", "replace_all": true}); err != nil {
+		t.Fatalf("replace_all 执行失败: %v", err)
 	}
 	if got := read("a.txt"); got != "y y" {
-		t.Errorf("a.txt 应全部替换,got %q", got)
-	}
-	if got := read("b.txt"); got != "hi" {
-		t.Errorf("b.txt 替换错误,got %q", got)
+		t.Errorf("replace_all 应全部替换,got %q", got)
 	}
 
 	// 多处匹配且未指定 replace_all → 默认只替换第一处
 	write("notes.txt", "x x")
-	out, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "notes.txt", "old": "x", "new": "y"},
-	}})
+	out, err = callTool(t, "edit", ws, map[string]any{"path": "notes.txt", "old": "x", "new": "y"})
 	if err != nil {
 		t.Fatalf("多处匹配默认替换第一处应成功,got %v", err)
 	}
-	if !strings.Contains(out, "共替换 1 处") {
+	if !strings.Contains(out, "已替换 1 处") {
 		t.Errorf("应报告替换 1 处,got: %s", out)
 	}
 	if got := read("notes.txt"); got != "y x" {
 		t.Errorf("默认应只替换第一处,got %q", got)
 	}
 
-	// 空数组 / 缺 old 报错
-	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{}}); err == nil {
-		t.Error("空数组应报错")
+	// old 未找到报错
+	write("a.txt", "foo\n")
+	if _, err := callTool(t, "edit", ws, map[string]any{"path": "a.txt", "old": "不存在的文本", "new": "X"}); err == nil {
+		t.Error("old 未找到应报错")
 	}
-	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "notes.txt"},
-	}}); err == nil {
+
+	// 缺 old / 缺 path 报错
+	write("notes.txt", "x")
+	if _, err := callTool(t, "edit", ws, map[string]any{"path": "notes.txt"}); err == nil {
 		t.Error("缺 old 应报错")
+	}
+	if _, err := callTool(t, "edit", ws, map[string]any{"old": "x", "new": "y"}); err == nil {
+		t.Error("缺 path 应报错")
 	}
 
 	// 工作区外路径 → 拒绝
-	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
-		{"path": "../evil.txt", "old": "x", "new": "y"},
-	}}); err == nil || !strings.Contains(err.Error(), "工作区") {
+	if _, err := callTool(t, "edit", ws, map[string]any{"path": "../evil.txt", "old": "x", "new": "y"}); err == nil || !strings.Contains(err.Error(), "工作区") {
 		t.Fatalf("expected workspace error, got %v", err)
 	}
 }

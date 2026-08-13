@@ -47,7 +47,7 @@ func TestToolRoundFingerprint(t *testing.T) {
 
 func TestDecidePermission(t *testing.T) {
 	ro := &Tool{Name: "read", ReadOnly: true}
-	wr := &Tool{Name: "write_files", ReadOnly: false}
+	wr := &Tool{Name: "write", ReadOnly: false}
 	danger := &Tool{Name: "run_command", ReadOnly: false, AlwaysAsk: true}
 
 	// 只读工具:任意模式直接放行(含单工具 ask 覆盖)
@@ -65,7 +65,7 @@ func TestDecidePermission(t *testing.T) {
 		t.Errorf("ask 模式未确认应拒绝, got ok=%v why=%q", ok, why)
 	}
 	// 单工具 ask 覆盖:优先于全局 yolo
-	if ok, why := DecidePermission(wr, Config{PermissionMode: "yolo", ToolPermissions: map[string]string{"write_files": "ask"}}, false); ok || why != "ask" {
+	if ok, why := DecidePermission(wr, Config{PermissionMode: "yolo", ToolPermissions: map[string]string{"write": "ask"}}, false); ok || why != "ask" {
 		t.Errorf("单工具 ask 覆盖应优先, got ok=%v why=%q", ok, why)
 	}
 	// AlwaysAsk:未确认拒绝(why=always),已确认放行
