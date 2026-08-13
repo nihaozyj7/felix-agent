@@ -146,7 +146,7 @@ const onKeyDown = (e: KeyboardEvent) => {
           @keydown="onKeyDown"
         />
         <span
-          class="absolute right-1.5 bottom-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity"
+          class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity"
           :class="text ? 'opacity-0' : 'opacity-100'"
         >{{ sendHintText }}</span>
       </div>
