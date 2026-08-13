@@ -816,7 +816,7 @@ func TestRunAgentNilAppCtx(t *testing.T) {
 	}))
 	defer srv.Close()
 	// 不设置 ctx(保持 nil)
-	a := &App{streams: map[string]context.CancelFunc{}, toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
+	a := &App{toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
 	conv := "conv-nil-ctx"
 	a.CreateWorkspace(conv)
 	writeAppConfig(t, a, srv.URL, nil)

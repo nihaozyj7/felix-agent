@@ -40,7 +40,6 @@ func newTestApp(t *testing.T) *App {
 	t.Helper()
 	return &App{
 		ctx:        context.Background(),
-		streams:    map[string]context.CancelFunc{},
 		toolAskMap: map[string]*toolAskEntry{},
 		loopAskMap: map[string]chan bool{},
 		mcp:        newMCPManager(),
@@ -636,13 +635,10 @@ func TestStopStreamCancelsAgent(t *testing.T) {
 	<-started
 	time.Sleep(100 * time.Millisecond)
 	a.StopStream("req-stop")
-	// 等 runAgent 退出(streams 表清理)
+	// 等 runAgent 退出(engine streams 表清理)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		a.mu.Lock()
-		_, running := a.streams["req-stop"]
-		a.mu.Unlock()
-		if !running {
+		if !a.engine.Active("req-stop") {
 			break
 		}
 		if time.Now().After(deadline) {

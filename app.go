@@ -18,9 +18,6 @@ import (
 
 type App struct {
 	ctx context.Context
-	mu  sync.Mutex
-	// 流式请求取消表:requestId -> cancel
-	streams map[string]context.CancelFunc
 	// MCP 服务器管理
 	mcp *mcpManager
 	// agent 引擎(工具调用循环)
@@ -49,7 +46,6 @@ type App struct {
 
 func NewApp() *App {
 	a := &App{
-		streams:    map[string]context.CancelFunc{},
 		mcp:        newMCPManager(),
 		toolAskMap: map[string]*toolAskEntry{},
 		loopAskMap: map[string]chan bool{},

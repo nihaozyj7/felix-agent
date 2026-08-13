@@ -35,3 +35,11 @@ func (e *Engine) Stop(requestId string) {
 		cancel()
 	}
 }
+
+// Active 返回指定请求的流是否仍在运行(测试/观测用)。
+func (e *Engine) Active(requestId string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.streams[requestId]
+	return ok
+}

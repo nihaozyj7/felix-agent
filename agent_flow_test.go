@@ -63,7 +63,7 @@ func TestRunAgentFirstMessageNotSwallowed(t *testing.T) {
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(dir+"\\settings.json", []byte(cfg), 0o644)
 
-	a := &App{ctx: context.Background(), streams: map[string]context.CancelFunc{}, toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
+	a := &App{ctx: context.Background(), toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
 	var mu sync.Mutex
 	var doneEv *StreamEvent
 	var chunkText strings.Builder
@@ -137,7 +137,7 @@ func TestRunAgentEchoesReasoningContent(t *testing.T) {
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.WriteFile(dir+"\\settings.json", []byte(cfg), 0o644)
 
-	a := &App{ctx: context.Background(), streams: map[string]context.CancelFunc{}, toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
+	a := &App{ctx: context.Background(), toolAskMap: map[string]*toolAskEntry{}, loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
 	a.emitHook = func(StreamEvent) {}
 	a.runAgent(StreamRequest{Prompt: "看下目录", ConvId: "test-conv", RequestId: "req-1", History: nil, Model: "mock-model"}, Settings{APIServer: srv.URL, APIKey: "test-key", DefaultModel: "mock-model", Models: []string{"mock-model"}, PermissionMode: "auto"}, srv.URL, "test-key", "mock-model")
 
