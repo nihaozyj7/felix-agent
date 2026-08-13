@@ -110,6 +110,14 @@
   select {
     font-family: inherit;
   }
+  /* 键盘导航聚焦轮廓:放进 base 层,让各组件可用 outline-none 等原子类覆盖;
+   * 否则 unlayered 的 :focus-visible 会盖掉输入框的 outline-none,
+   * 导致消息输入框聚焦时内部出现多余的焦点框 */
+  :focus-visible {
+    outline: 1.5px solid var(--status);
+    outline-offset: 1px;
+    border-radius: 3px;
+  }
 }
 ::-webkit-scrollbar {
   width: 4px;
@@ -128,11 +136,6 @@
 }
 .scroll::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
-}
-:focus-visible {
-  outline: 1.5px solid var(--status);
-  outline-offset: 1px;
-  border-radius: 3px;
 }
 /* 顶栏(.topbar/.brand/.icon-btn 等)、主体布局(.shell)已迁移到各组件模板原子类 + tailwind.css(@layer components) */
 /* ============ 左侧会话栏 ============ */
