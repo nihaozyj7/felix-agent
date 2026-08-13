@@ -1,9 +1,9 @@
 {
-  "name": "nyaachat",
+  "name": "bee",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "NyaaChat · 大模型对话应用(Vue 3 实现)",
+  "description": "Bee · 简洁专业稍显可爱的小蜜蜂对话助手(Vue 3 实现)",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",

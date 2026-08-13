@@ -1111,7 +1111,7 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                 </div>
               </div>
             </div>
-            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让喵喵可以调用外部工具与数据源。新增服务器后,即可在「工具」页签中启用其工具。</p>
+            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Bee 可以调用外部工具与数据源。新增服务器后,即可在「工具」页签中启用其工具。</p>
           </div>
 
           <!-- ===== 技能 ===== -->
@@ -1196,7 +1196,7 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
 
           <!-- ===== 工具 ===== -->
           <template v-else-if="tab === 'tools'">
-            <div class="section-desc" style="margin-bottom: 8px">控制喵喵可以调用的工具,以及每次调用时的授权方式。</div>
+            <div class="section-desc" style="margin-bottom: 8px">控制 Bee 可以调用的工具,以及每次调用时的授权方式。</div>
 
             <!-- 01 统一审批 -->
             <div class="approval-row">

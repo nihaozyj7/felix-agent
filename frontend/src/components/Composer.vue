@@ -138,7 +138,7 @@ const onKeyDown = (e: KeyboardEvent) => {
         <textarea
           ref="taRef"
           rows="1"
-          placeholder="和喵喵聊聊想法,或粘贴一段文字让它帮你润色…"
+          placeholder="和 Bee 聊聊想法,或粘贴一段文字让它帮你润色…"
           class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-[228px] overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary"
           :value="text"
           @input="text = ($event.target as HTMLTextAreaElement).value"
