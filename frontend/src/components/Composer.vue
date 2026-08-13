@@ -151,7 +151,7 @@ const onKeyDown = (e: KeyboardEvent) => {
         >{{ sendHintText }}</span>
       </div>
       <button
-        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
         :class="streaming ? 'bg-error' : ''"
         :aria-label="streaming ? '停止生成' : '发送消息'"
         :title="streaming ? '停止生成' : '发送'"
