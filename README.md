@@ -34,7 +34,7 @@
 ├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\bee\toolcache\(工作区外)
-├── tools.go            # 内置工具:ls / read / write / grep / replace / run_command
+├── tools.go            # 内置工具:ls / read / write / grep / run_command
 ├── tools_extra.go      # 增强工具:glob / multi_edit
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
@@ -146,7 +146,6 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件 | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):直接传 `[{path,content}]` 数组一次写一个或多个文件;自动建父目录;限工作区内 | tools.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
-| `replace` | 精确文本替换(多处匹配默认只替换第一处,`replace_all:true` 全部替换);限工作区内 | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `multi_edit` | 精确文本替换:直接传 `{args:[{path,old,new,replace_all}]}` 按序执行(同一 path 可重复出现);任一失败全部不写盘;多处匹配默认替换第一处 | tools_extra.go |

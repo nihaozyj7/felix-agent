@@ -21,7 +21,7 @@ import (
  */
 
 // applyReplace 在 content 上应用一次精确文本替换,返回替换后的内容与替换次数。
-// 供 replace 与 multi_edit 共用:
+// 供 multi_edit 使用:
 //   - old 为空报错;
 //   - 未找到报错(提示确认原文精确匹配);
 //   - 多处匹配时默认只替换第一处(返回 replaced < matched);传 replaceAll 则全部替换。
