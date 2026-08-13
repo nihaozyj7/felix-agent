@@ -640,7 +640,18 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  主题<small>跟随你的使用习惯,即时生效</small>
+                  主题样式<small>专业 = 扁平配色;活力 = 苹果拟态玻璃</small>
+                </div>
+                <div class="setting-ctrl">
+                  <div class="seg" role="radiogroup" aria-label="主题样式">
+                    <button type="button" :class="{ on: draft.themeStyle === 'professional' }" @click="set('themeStyle', 'professional')">专业</button>
+                    <button type="button" :class="{ on: draft.themeStyle === 'vibrant' }" @click="set('themeStyle', 'vibrant')">活力</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  主题<small>深浅模式,两种样式均生效</small>
                 </div>
                 <div class="setting-ctrl">
                   <div class="seg" role="radiogroup" aria-label="主题">
