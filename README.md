@@ -149,7 +149,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `replace` | 精确文本替换(多处匹配默认只替换第一处,`replace_all:true` 全部替换);限工作区内 | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
-| `multi_edit` | 一次调用原子应用多处替换(直接传 `[{path,edits}]` 数组,可多文件;任一失败全部不写盘;多处匹配默认替换第一处) | tools_extra.go |
+| `multi_edit` | 精确文本替换:直接传 `{args:[{path,old,new,replace_all}]}` 按序执行(同一 path 可重复出现);任一失败全部不写盘;多处匹配默认替换第一处 | tools_extra.go |
 | `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |

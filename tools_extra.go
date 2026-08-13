@@ -170,114 +170,104 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "multi_edit",
-		Description: "对多个文件在一次调用内原子应用文本替换。参数传对象 {files: [...]},files 为要处理的文件列表,每项 {path, edits:[{old,new,replace_all}]};先在内存中对所有文件应用全部替换(任一失败则整个调用不写盘、所有文件保持原样),全部成功才逐个写盘。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。适合一次改多处/多文件,省去多次 replace 往返。仅限工作区内文件。",
+		Description: "对文件做精确文本替换,可一次改多处/多文件并保证原子性。参数传对象 {args: [...]},args 为按顺序执行的替换列表,每项 {path, old, new, replace_all};同一 path 可重复出现(多条编辑按顺序依次应用到同一文件)。先在内存中对所有文件应用全部替换(任一失败则整个调用不写盘、所有文件保持原样),全部成功才逐个写盘。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。仅限工作区内文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"files": {
+				"args": {
 					"type": "array",
-					"description": "要处理的文件列表,每项 {path, edits: [{old, new, replace_all}]}",
+					"description": "按顺序执行的替换列表,每项 {path, old, new, replace_all}",
 					"items": {
 						"type": "object",
 						"properties": {
-							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
-							"edits": {
-								"type": "array",
-								"items": {
-									"type": "object",
-									"properties": {
-										"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
-										"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
-										"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
-									},
-									"required": ["old"]
-								},
-								"description": "该文件的按序替换列表,至少 1 项"
-							}
+							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径;同一路径可重复出现表示依次应用多条编辑" },
+							"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
+							"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
+							"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
 						},
-						"required": ["path", "edits"]
+						"required": ["path", "old"]
 					},
 					"minItems": 1
 				}
 			},
-			"required": ["files"]
+			"required": ["args"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var body struct {
-				Files []struct {
-					Path  string `json:"path"`
-					Edits []struct {
-						Old        string `json:"old"`
-						New        string `json:"new"`
-						ReplaceAll bool   `json:"replace_all"`
-					} `json:"edits"`
-				} `json:"files"`
+				Args []struct {
+					Path       string `json:"path"`
+					Old        string `json:"old"`
+					New        string `json:"new"`
+					ReplaceAll bool   `json:"replace_all"`
+				} `json:"args"`
 			}
 			if err := json.Unmarshal(args, &body); err != nil {
 				return "", err
 			}
-			jobs := body.Files
-			if len(jobs) == 0 {
-				return "", fmt.Errorf("files 数组至少需要 1 项(每项含 path 与 edits)")
+			edits := body.Args
+			if len(edits) == 0 {
+				return "", fmt.Errorf("args 数组至少需要 1 项(每项含 path 与 old)")
 			}
-			// 第一遍:解析路径、读取文件,在内存副本上应用全部替换;
-			// 任一失败即返回,所有文件保持原样(跨文件原子性)。
+			// 第一遍:按顺序解析路径、读取文件,在内存副本上依次应用全部替换;
+			// 同一 path 的多条编辑复用同一副本顺序应用;任一失败即返回,所有文件保持原样(原子性)。
 			type prepared struct {
 				rel     string
 				full    string
 				content string
-				total   int
+				count   int // 应用到该文件的编辑条数
+				total   int // 该文件累计替换处数
 			}
-			all := make([]prepared, 0, len(jobs))
-			for i, j := range jobs {
-				if strings.TrimSpace(j.Path) == "" {
+			order := make([]string, 0)         // 首次出现的 full 路径顺序
+			bufs := make(map[string]*prepared) // full 路径 → 内存副本
+			for i, e := range edits {
+				if strings.TrimSpace(e.Path) == "" {
 					return "", fmt.Errorf("第 %d 项缺少 path", i+1)
 				}
-				if len(j.Edits) == 0 {
-					return "", fmt.Errorf("第 %d 项(%s)edits 至少需要 1 项", i+1, j.Path)
-				}
-				full, err := resolveWritePath(ctx, j.Path)
+				full, err := resolveWritePath(ctx, e.Path)
 				if err != nil {
-					return "", fmt.Errorf("第 %d 项(%s): %v", i+1, j.Path, err)
+					return "", fmt.Errorf("第 %d 项(%s): %v", i+1, e.Path, err)
 				}
-				info, err := os.Stat(full)
-				if err != nil {
-					return "", fmt.Errorf("无法访问 %s: %v", j.Path, err)
-				}
-				if info.IsDir() {
-					return "", fmt.Errorf("%s 是目录,multi_edit 只支持文件", j.Path)
-				}
-				if info.Size() > 2<<20 {
-					return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
-				}
-				data, err := os.ReadFile(full)
-				if err != nil {
-					return "", err
-				}
-				content := string(data)
-				total := 0
-				for k, e := range j.Edits {
-					replaced, _, count, aerr := applyReplace(content, e.Old, e.New, e.ReplaceAll)
-					if aerr != nil {
-						return "", fmt.Errorf("第 %d 项(%s)第 %d 条编辑失败: %v", i+1, j.Path, k+1, aerr)
+				pb, ok := bufs[full]
+				if !ok {
+					info, err := os.Stat(full)
+					if err != nil {
+						return "", fmt.Errorf("无法访问 %s: %v", e.Path, err)
 					}
-					content = replaced
-					total += count
+					if info.IsDir() {
+						return "", fmt.Errorf("%s 是目录,multi_edit 只支持文件", e.Path)
+					}
+					if info.Size() > 2<<20 {
+						return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
+					}
+					data, err := os.ReadFile(full)
+					if err != nil {
+						return "", err
+					}
+					pb = &prepared{rel: e.Path, full: full, content: string(data)}
+					bufs[full] = pb
+					order = append(order, full)
 				}
-				all = append(all, prepared{rel: j.Path, full: full, content: content, total: total})
+				replaced, _, count, aerr := applyReplace(pb.content, e.Old, e.New, e.ReplaceAll)
+				if aerr != nil {
+					return "", fmt.Errorf("第 %d 项(%s): %v", i+1, e.Path, aerr)
+				}
+				pb.content = replaced
+				pb.count++
+				pb.total += count
 			}
 			// 第二遍:全部校验通过后逐个写盘
 			var sb strings.Builder
-			for i, pj := range all {
-				if err := os.WriteFile(pj.full, []byte(pj.content), 0o644); err != nil {
-					return "", fmt.Errorf("第 %d 项(%s)写入失败: %v", i+1, pj.rel, err)
+			for i, full := range order {
+				pb := bufs[full]
+				if err := os.WriteFile(pb.full, []byte(pb.content), 0o644); err != nil {
+					return "", fmt.Errorf("%s 写入失败: %v", pb.rel, err)
 				}
-				noteChangedFile(ctx, pj.full)
+				noteChangedFile(ctx, pb.full)
 				if i > 0 {
 					sb.WriteString("\n")
 				}
-				fmt.Fprintf(&sb, "%s: 已应用 %d 项编辑(共替换 %d 处)", pj.rel, len(jobs[i].Edits), pj.total)
+				fmt.Fprintf(&sb, "%s: 已应用 %d 项编辑(共替换 %d 处)", pb.rel, pb.count, pb.total)
 			}
 			return sb.String(), nil
 		},
