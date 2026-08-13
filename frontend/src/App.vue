@@ -3,13 +3,14 @@
  * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
  * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
  * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
-import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
 import StatusBar from './components/StatusBar.vue';
 import Toast from './components/Toast.vue';
 import TextPreviewDialog from './components/TextPreview.vue';
+import SearchOverlay, { type SearchHit } from './components/SearchOverlay.vue';
 import { CloseIcon } from './components/icons';
 import type { ToolAsk } from './components/ToolAskBar.vue';
 import { useChatStore } from './composables/useChatStore';
@@ -213,6 +214,11 @@ const toolAsk = ref<ToolAsk | null>(null);
 const historyOpen = ref(false);
 /* 对话结束自动 diff(仅本轮展示,不持久化;新一轮开始时清空) */
 const convDiff = ref<{ convId: string; diff: WailsWorkspaceDiff } | null>(null);
+
+/* 搜索悬浮层(从 TopBar 搜索按钮呼出) */
+const searchOpen = ref(false);
+const searchQuery = ref('');
+const searchScope = ref<'current' | 'all'>('current');
 
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
@@ -428,6 +434,44 @@ const persistSettings = (data: Settings) => {
 
 /* ---------- 会话操作 ---------- */
 const selectConv = (id: string) => setChat((s) => ({ ...s, activeId: id }));
+
+/* ---------- 搜索(悬浮层) ---------- */
+/** 按关键词搜索消息内容:scope=current 只搜当前对话,all 搜全部对话 */
+const searchHits = computed<SearchHit[]>(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return [];
+  const convs = searchScope.value === 'current' ? (active.value ? [active.value] : []) : conversations.value;
+  const hits: SearchHit[] = [];
+  for (const c of convs) {
+    for (const m of c.messages) {
+      const text = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
+      if (!text) continue;
+      const idx = text.toLowerCase().indexOf(q);
+      if (idx < 0) continue;
+      const start = Math.max(0, idx - 40);
+      const end = Math.min(text.length, idx + q.length + 40);
+      hits.push({
+        convId: c.id,
+        convTitle: c.title,
+        msgId: m.id,
+        role: m.role,
+        before: (start > 0 ? '…' : '') + text.slice(start, idx),
+        match: text.slice(idx, idx + q.length),
+        after: text.slice(idx + q.length, end) + (end < text.length ? '…' : ''),
+      });
+    }
+  }
+  return hits;
+});
+
+/** 点击搜索结果:关闭悬浮层,切到对应对话并滚动到该消息 */
+const jumpToSearchHit = (hit: SearchHit) => {
+  searchOpen.value = false;
+  if (hit.convId !== activeId.value) selectConv(hit.convId);
+  nextTick(() => {
+    document.getElementById(`msg-${hit.msgId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+};
 
 /** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\nyaachat\workspace\<id>),回填路径 */
 const ensureConvWorkspace = (convId: string) => {
@@ -1371,7 +1415,22 @@ const toggleTheme = () =>
 </script>
 
 <template>
-  <TopBar :theme="settings.theme" :on-toggle-theme="toggleTheme" :on-settings="() => (settingsOpen = true)" />
+  <TopBar
+    :theme="settings.theme"
+    :on-toggle-theme="toggleTheme"
+    :on-settings="() => (settingsOpen = true)"
+    :on-search="() => (searchOpen = true)"
+  />
+  <SearchOverlay
+    v-if="searchOpen"
+    :query="searchQuery"
+    :scope="searchScope"
+    :hits="searchHits"
+    :on-query="(q: string) => (searchQuery = q)"
+    :on-scope="(s: 'current' | 'all') => (searchScope = s)"
+    :on-select="jumpToSearchHit"
+    :on-close="() => (searchOpen = false)"
+  />
   <div class="flex-1 flex min-h-0">
     <template v-if="!sidebarCollapsed">
       <Sidebar
