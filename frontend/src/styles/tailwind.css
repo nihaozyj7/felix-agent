@@ -384,6 +384,25 @@
   .tool-file {
     @apply text-[11.5px] text-text bg-default border border-border px-2 py-0.5 rounded whitespace-nowrap;
   }
+  /* ---- 工具组(ToolGroup:同回合模型并行的多次调用合并展示) ---- */
+  .tool-group.running .step-icon {
+    animation: tpulse 1s infinite ease-in-out;
+  }
+  .tool-group-item {
+    @apply mb-2.5 pb-2.5 border-b border-border/50;
+  }
+  .tool-group-item.is-last {
+    @apply mb-0 pb-0 border-b-0;
+  }
+  .tool-group-item-head {
+    @apply flex items-center gap-2 mb-1.5;
+  }
+  .tool-group-item-head .tool-name {
+    @apply text-[12px];
+  }
+  .tool-group-state {
+    @apply text-[11px] text-text-secondary whitespace-nowrap;
+  }
 
   /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
   .codeblock {
