@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
 import { THINKING_LEVELS, type ThinkingLevel } from '../types';
-import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon } from './icons';
+import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -79,12 +79,12 @@ const onKeyDown = (e: KeyboardEvent) => {
 <template>
   <div class="flex-none px-[18px] pt-2.5 pb-3.5 border-t border-border">
     <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
-      <button class="flex-none w-6 h-6 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
+      <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
         <AttachIcon />
       </button>
       <span class="relative inline-flex items-center">
         <select
-          class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded py-[3px] pl-2 pr-[22px] cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-[1.5px] focus-visible:outline-status"
+          class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-[22px] cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-[1.5px] focus-visible:outline-status"
           :value="model"
           @change="onModelChange(($event.target as HTMLSelectElement).value)"
           aria-label="选择模型"
@@ -98,12 +98,12 @@ const onKeyDown = (e: KeyboardEvent) => {
         </select>
         <ChevronDownIcon class="absolute right-[7px] top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
       </span>
-      <span class="text-[11px] tracking-[0.02em] text-text-secondary whitespace-nowrap" title="按下回车后,预计会消耗的token数量,不包括工具调用。">
+      <span class="inline-flex items-center h-6 px-[7px] rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary whitespace-nowrap" title="按下回车后,预计会消耗的token数量,不包括工具调用。">
         {{ trimmed.length > 0 ? `${trimmed.length} 字 · ` : '' }}本次预计 {{ estTokens }} token
       </span>
       <div class="flex-1"></div>
       <button
-        class="inline-flex items-center gap-1 h-6 px-[7px] rounded text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
+        class="inline-flex items-center gap-1 h-6 px-[7px] rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
         title="查看对话记录,点击跳转到对应消息"
         aria-label="对话导航"
         @click="onToggleNav"
@@ -112,7 +112,7 @@ const onKeyDown = (e: KeyboardEvent) => {
         对话导航
       </button>
       <button
-        class="inline-flex items-center gap-1 h-6 px-[7px] rounded text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
+        class="inline-flex items-center gap-1 h-6 px-[7px] rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover"
         title="管理发送给模型的上下文"
         aria-label="上下文管理"
         @click="onOpenContext"
@@ -121,11 +121,12 @@ const onKeyDown = (e: KeyboardEvent) => {
         上下文管理
       </button>
       <label
-        class="inline-flex items-center gap-1.5 h-6 px-[7px] rounded cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
+        class="inline-flex items-center gap-1.5 h-6 px-[7px] rounded border border-border cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
         title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)"
       >
+        <ThinkIcon class="flex-none text-text-secondary" />
         <select
-          class="h-6 max-w-[100px] bg-default border border-border rounded pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none focus:border-status"
+          class="h-6 max-w-[100px] bg-transparent border-none pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none"
           :value="thinking"
           @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
           aria-label="思考强度"
