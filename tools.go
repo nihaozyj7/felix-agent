@@ -17,10 +17,10 @@ import (
 /* ================= 内置工具:agent 可调用的能力 =================
  *
  * 工具分两类:
- *   - 内置工具:ls / read / write / grep / remember / forget / use_skill
+ *   - 内置工具:ls / read / write_files / grep / remember / forget / use_skill
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
- * 工作区所有权:写入类工具(write / multi_edit)默认只允许落在
+ * 工作区所有权:写入类工具(write_files / edit_files)默认只允许落在
  * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
@@ -262,8 +262,8 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "write",
-		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 multi_edit)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
+		Name:        "write_files",
+		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit_files)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。注意:path 必须写在 files 数组的每一项内部(与 content 同级),绝不能放到顶层对象。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -274,7 +274,7 @@ func init() {
 					"items": {
 						"type": "object",
 						"properties": {
-							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
+							"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径。必须写在 files 数组的每一项内部,不能放在顶层" },
 							"content": { "type": "string", "description": "要写入的完整内容" }
 						},
 						"required": ["path", "content"]

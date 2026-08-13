@@ -15,13 +15,13 @@ import (
  *
  * 借鉴 reasonix 内置工具中性价比最高的两项,补充现有工具面的短板:
  *   - glob:按模式找文件(支持 ** 递归),补充 ls 不递归、摸结构要逐层翻的问题
- *   - multi_edit:一次调用内原子应用多处文本替换,全部成功才写盘,减少模型往返轮数
+ *   - edit_files:一次调用内原子应用多处文本替换,全部成功才写盘,减少模型往返轮数
  *
  * 安全模型与现有工具一致:写入类目标一律经 secureWriteTarget 校验(工作区所有权)。
  */
 
 // applyReplace 在 content 上应用一次精确文本替换,返回替换后的内容与替换次数。
-// 供 multi_edit 使用:
+// 供 edit_files 使用:
 //   - old 为空报错;
 //   - 未找到报错(提示确认原文精确匹配);
 //   - 多处匹配时默认只替换第一处(返回 replaced < matched);传 replaceAll 则全部替换。
@@ -165,11 +165,11 @@ func globMatch(pattern, name string) bool {
 	return rec(0, 0)
 }
 
-/* ---------------- multi_edit:原子多编辑 ---------------- */
+/* ---------------- edit_files:原子多编辑 ---------------- */
 
 func init() {
 	registerTool(&Tool{
-		Name:        "multi_edit",
+		Name:        "edit_files",
 		Description: "对文件做精确文本替换,可一次改多处/多文件并保证原子性。参数传对象 {args: [...]},args 为按顺序执行的替换列表,每项 {path, old, new, replace_all};同一 path 可重复出现(多条编辑按顺序依次应用到同一文件)。先在内存中对所有文件应用全部替换(任一失败则整个调用不写盘、所有文件保持原样),全部成功才逐个写盘。每处替换的 old 必须精确匹配原文;一处 old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。仅限工作区内文件。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
@@ -235,7 +235,7 @@ func init() {
 						return "", fmt.Errorf("无法访问 %s: %v", e.Path, err)
 					}
 					if info.IsDir() {
-						return "", fmt.Errorf("%s 是目录,multi_edit 只支持文件", e.Path)
+						return "", fmt.Errorf("%s 是目录,edit_files 只支持文件", e.Path)
 					}
 					if info.Size() > 2<<20 {
 						return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")

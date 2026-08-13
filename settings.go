@@ -122,10 +122,12 @@ func defaultSettings() Settings {
 var legacyToolRename = map[string]string{
 	"list_dir":        "ls",
 	"read_file":       "read",
-	"replace_in_file": "multi_edit",
-	"write_file":      "write",
-	"edit":            "write",
-	"replace":         "multi_edit",
+	"replace_in_file": "edit_files",
+	"write_file":      "write_files",
+	"edit":            "write_files",
+	"replace":         "edit_files",
+	"write":           "write_files",
+	"multi_edit":      "edit_files",
 }
 
 // migrateLegacyToolNames 把旧工具名配置迁移到新名(在 normalizeAgentSettings 开头调用)

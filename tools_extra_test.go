@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-/* ================= 增强工具测试(glob / multi_edit) ================= */
+/* ================= 增强工具测试(glob / edit_files) ================= */
 
 // toolWorkspaceCtx 构造带工作区的工具执行上下文
 func toolWorkspaceCtx(ws string) context.Context {
@@ -132,7 +132,7 @@ func TestGlobTool(t *testing.T) {
 	}
 }
 
-/* ---------------- multi_edit 工具 ---------------- */
+/* ---------------- edit_files 工具 ---------------- */
 
 func TestMultiEditTool(t *testing.T) {
 	ws := t.TempDir()
@@ -152,12 +152,12 @@ func TestMultiEditTool(t *testing.T) {
 
 	// 同一 path 重复出现 → 多条编辑顺序应用
 	write("notes.txt", "foo\nbar\nbaz\n")
-	out, err := callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	out, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "notes.txt", "old": "foo", "new": "FOO"},
 		{"path": "notes.txt", "old": "bar", "new": "BAR"},
 	}})
 	if err != nil {
-		t.Fatalf("multi_edit 执行失败: %v", err)
+		t.Fatalf("edit_files 执行失败: %v", err)
 	}
 	if !strings.Contains(out, "2 项编辑") {
 		t.Errorf("返回应提到 2 项编辑,got: %s", out)
@@ -169,7 +169,7 @@ func TestMultiEditTool(t *testing.T) {
 	// 任一编辑失败 → 所有文件保持不变(原子性)
 	write("a.txt", "foo\n")
 	write("b.txt", "bar\n")
-	_, err = callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	_, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "a.txt", "old": "foo", "new": "FOO"},
 		{"path": "b.txt", "old": "不存在的文本", "new": "X"},
 	}})
@@ -186,12 +186,12 @@ func TestMultiEditTool(t *testing.T) {
 	// 多文件一次编辑成功
 	write("a.txt", "x x")
 	write("b.txt", "hello")
-	out, err = callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	out, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "a.txt", "old": "x", "new": "y", "replace_all": true},
 		{"path": "b.txt", "old": "hello", "new": "hi"},
 	}})
 	if err != nil {
-		t.Fatalf("多文件 multi_edit 失败: %v", err)
+		t.Fatalf("多文件 edit_files 失败: %v", err)
 	}
 	if !strings.Contains(out, "a.txt") || !strings.Contains(out, "b.txt") {
 		t.Errorf("返回应提及两个文件,got: %s", out)
@@ -205,7 +205,7 @@ func TestMultiEditTool(t *testing.T) {
 
 	// 多处匹配且未指定 replace_all → 默认只替换第一处
 	write("notes.txt", "x x")
-	out, err = callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	out, err = callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "notes.txt", "old": "x", "new": "y"},
 	}})
 	if err != nil {
@@ -219,17 +219,17 @@ func TestMultiEditTool(t *testing.T) {
 	}
 
 	// 空数组 / 缺 old 报错
-	if _, err := callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{}}); err == nil {
+	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{}}); err == nil {
 		t.Error("空数组应报错")
 	}
-	if _, err := callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "notes.txt"},
 	}}); err == nil {
 		t.Error("缺 old 应报错")
 	}
 
 	// 工作区外路径 → 拒绝
-	if _, err := callTool(t, "multi_edit", ws, map[string]any{"args": []map[string]any{
+	if _, err := callTool(t, "edit_files", ws, map[string]any{"args": []map[string]any{
 		{"path": "../evil.txt", "old": "x", "new": "y"},
 	}}); err == nil || !strings.Contains(err.Error(), "工作区") {
 		t.Fatalf("expected workspace error, got %v", err)

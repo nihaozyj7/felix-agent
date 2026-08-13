@@ -155,7 +155,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"content":"先写入文件"}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_files","arguments":""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"notes.md\",\"content\":\"hello agent\"}]}"}}]}}]}`,
 		},
 		{
@@ -229,7 +229,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	isolateAppData(t)
 	// 两个场景(允许/拒绝)各用两轮,共 4 轮
 	first := []string{
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":""}}]}}]}`,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_files","arguments":""}}]}}]}`,
 		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"files\":[{\"path\":\"secret.txt\",\"content\":\"data\"}]}"}}]}}]}`,
 	}
 	second := []string{
@@ -250,7 +250,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	if ask == nil {
 		t.Fatal("未收到 tool_ask 事件")
 	}
-	if ask.Tool != "write" {
+	if ask.Tool != "write_files" {
 		t.Fatalf("ask.Tool = %q", ask.Tool)
 	}
 	a.AnswerToolAsk(ask.CallId, true)
@@ -338,7 +338,7 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_files","arguments":""}}]}}]}`,
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"[{\"path\":\"x.txt\",\"content\":\"x\"}]"}}]}}]}`,
 		},
 		{
@@ -350,7 +350,7 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-dis"
 	a.CreateWorkspace(conv)
-	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.DisabledTools = []string{"write"} })
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.DisabledTools = []string{"write_files"} })
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	a.StartStream(StreamRequest{Prompt: "写", ConvId: conv, RequestId: "req-dis", Model: "mock-model"})
