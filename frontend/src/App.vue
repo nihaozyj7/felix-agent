@@ -128,6 +128,8 @@ const DEFAULT_SETTINGS: Settings = {
 function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
   if (!base.models) base.models = [];
+  /* 过滤空/空白模型名:历史数据或异常写入可能残留空字符串,导致下拉框出现空白选项 */
+  base.models = base.models.filter((m) => typeof m === 'string' && m.trim() !== '');
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
@@ -222,8 +224,8 @@ const convThinking = computed<ThinkingLevel>(() =>
   active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking
 );
 
-/* 模型下拉选项 = 设置中的模型列表 */
-const modelOptions = computed(() => settings.value.models);
+/* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项) */
+const modelOptions = computed(() => settings.value.models.filter((m) => m && m.trim()));
 
 /* 输入框 token 预估的「当前上下文」基数:与状态栏 sb-ctx 同源 —— 取最近一次
  * 请求的实际输入 token(lastInputTokens),旧数据缺失时回退到累计输入,
