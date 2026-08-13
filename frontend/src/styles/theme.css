@@ -1,6 +1,7 @@
 /* ============ 主题变量(设计规范 §2) ============ */
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --titlebar-h: 44px;
   /* 自定义标题栏高度:全屏遮罩从标题栏下方开始,不遮挡窗口控制按钮 */
   --bg: #1E1E1E;
@@ -36,6 +37,7 @@
   --tick: rgba(255, 255, 255, 0.75);
 }
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #FFFFFF;
   --sidebar: #F3F3F3;
   --border: #D4D4D4;
