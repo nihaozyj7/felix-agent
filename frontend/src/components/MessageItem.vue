@@ -14,8 +14,8 @@ import {
   UserIcon,
 } from './icons';
 import ThinkingStep from './ThinkingStep.vue';
-import BodyStep from './BodyStep.vue';
 import FinalAnswer from './FinalAnswer.vue';
+import RoundOutput from './RoundOutput.vue';
 import ProcessCollapse from './ProcessCollapse.vue';
 import ToolStep from './ToolStep.vue';
 import Attachments from './Attachments.vue';
@@ -50,11 +50,11 @@ const segs = computed<Seg[]>(() => {
   return legacyToSegments(msg);
 });
 
-/* 思考段(思考卡片 meta 显示「第 X/N 段」分段信息) */
+/* 思考段(输出块 meta 显示「第 X/N 段」分段信息) */
 const thinkSegs = computed(() => segs.value.filter((s) => s.type === 'think'));
 
 /* 最后一段正文(段序判定,不依赖 id——legacy 消息多个正文段共用 text-legacy id):
- * 渲染为最终答案气泡;之前的正文段为「正文内容」卡片 */
+ * 渲染为最终答案气泡;之前的正文段为「输出」卡片 */
 const lastTextIdx = computed(() => {
   let last = -1;
   for (let i = 0; i < segs.value.length; i++) if (segs.value[i].type === 'text') last = i;
@@ -64,12 +64,23 @@ const lastTextSeg = computed(() =>
   lastTextIdx.value >= 0 ? (segs.value[lastTextIdx.value] as Extract<Seg, { type: 'text' }>) : undefined
 );
 
-/* 中间步骤(除最后一段正文外的所有段,保持段序)与展示附件段 */
-const midSegs = computed(() =>
-  lastTextIdx.value >= 0
-    ? [...segs.value.slice(0, lastTextIdx.value), ...segs.value.slice(lastTextIdx.value + 1)]
-    : segs.value
-);
+/* 最终答案回合的思考段:最后一段正文前紧邻的 think 段(与最终答案合并渲染) */
+const finalThinkSeg = computed(() => {
+  const idx = lastTextIdx.value;
+  if (idx <= 0) return undefined;
+  const prev = segs.value[idx - 1];
+  return prev && prev.type === 'think' ? (prev as Extract<Seg, { type: 'think' }>) : undefined;
+});
+
+/* 中间步骤:除最后一段正文与其前紧邻的思考段外的所有段(保持段序);展示附件段 */
+const midSegs = computed(() => {
+  const idx = lastTextIdx.value;
+  if (idx < 0) return segs.value;
+  const exclude = new Set<number>([idx]);
+  const prev = segs.value[idx - 1];
+  if (prev && prev.type === 'think') exclude.add(idx - 1);
+  return segs.value.filter((_, i) => !exclude.has(i));
+});
 const showSegs = computed(() => midSegs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
 const midStepSegs = computed(() => midSegs.value.filter((s) => !(s.type === 'tool' && s.tool === 'show_files')));
 
@@ -110,27 +121,48 @@ const isVisible = (s: Seg) =>
 /* ---------- 段渲染列表(React renderStep 的等价物) ---------- */
 type StepRender = { key: string; comp: unknown; props: Record<string, unknown> };
 
-/** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡 */
+/** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡。
+ * 相邻的 think + text 合并为一个「输出块」(思考灰色 + 正文);孤立段单独渲染。 */
 function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] {
   const out: StepRender[] = [];
-  list.forEach((s, i) => {
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
     if (s.type === 'think') {
-      out.push({
-        key: `think-${i}`,
-        comp: ThinkingStep,
-        props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
-      });
+      const next = list[i + 1];
+      if (next && next.type === 'text') {
+        // 思考 + 正文 合并
+        if (isFinal(next)) {
+          out.push({
+            key: `final-${i}`,
+            comp: FinalAnswer,
+            props: { think: s, seg: next, pk: 'm-final', onOpenPath: props.onOpenPath },
+          });
+        } else {
+          out.push({
+            key: `out-${i}`,
+            comp: RoundOutput,
+            props: { think: s, seg: next, pk: `m${i}`, onOpenPath: props.onOpenPath },
+          });
+        }
+        i++; // 跳过已合并的正文段
+      } else {
+        out.push({
+          key: `think-${i}`,
+          comp: ThinkingStep,
+          props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
+        });
+      }
     } else if (s.type === 'text') {
       if (isFinal(s)) {
         out.push({
-          key: `text-${i}`,
+          key: `final-${i}`,
           comp: FinalAnswer,
           props: { seg: s, pk: 'm-final', onOpenPath: props.onOpenPath },
         });
       } else {
         out.push({
-          key: `text-${i}`,
-          comp: BodyStep,
+          key: `out-${i}`,
+          comp: RoundOutput,
           props: { seg: s, pk: `m${i}`, onOpenPath: props.onOpenPath },
         });
       }
@@ -149,7 +181,7 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] 
     } else if (s.type === 'tool') {
       out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
     }
-  });
+  }
   return out;
 }
 
@@ -261,6 +293,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           <!-- 最后一段正文 → 最终答案气泡(折叠块之后,附件平铺之前) -->
           <FinalAnswer
             v-if="lastTextSeg"
+            :think="finalThinkSeg"
             :seg="lastTextSeg"
             pk="m-final"
             :on-open-path="onOpenPath"

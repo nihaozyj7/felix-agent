@@ -311,6 +311,11 @@
   .thought-text {
     @apply text-[12.5px] leading-[1.75] text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto;
   }
+  /* 输出块/最终答案内思考区(灰色)与正文区的分隔 */
+  .round-think,
+  .final-think {
+    @apply mb-2 pb-2 border-b border-border;
+  }
   .process-steps { @apply flex flex-col gap-1.5; }
   /* 过程整体折叠块:头部摘要加粗 */
   .process-collapse .step-preview { @apply font-semibold text-text; }
