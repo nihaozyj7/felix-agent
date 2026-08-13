@@ -23,7 +23,7 @@ import (
 const (
 	agentsFile = "AGENTS.md"
 	memoryFile = "MEMORY.md"
-	// globalMemoryFile 全局记忆文件名(位于 %AppData%\nyaachat\,所有对话共享)
+	// globalMemoryFile 全局记忆文件名(位于 %AppData%\bee\,所有对话共享)
 	globalMemoryFile = "global_memory.md"
 )
 
@@ -96,7 +96,7 @@ func rewriteMemoryFile(ws, name, content string) error {
 	return os.WriteFile(filepath.Join(ws, name), []byte(content), 0o644)
 }
 
-// globalMemoryText 读全局记忆文本(%AppData%\nyaachat\global_memory.md;所有对话共享)
+// globalMemoryText 读全局记忆文本(%AppData%\bee\global_memory.md;所有对话共享)
 func globalMemoryText() string {
 	dir, err := settingsDir()
 	if err != nil {

@@ -1,4 +1,4 @@
-# NyaaChat · 大模型对话应用
+# Bee · 大模型对话应用
 
 基于 Wails v2 的桌面大模型聊天应用(Go 后端 + Vue 3 前端),对话自身即 agent:工具调用循环、MCP 客户端、Skill 加载、工作区记忆、go-git 版本管理。代码注释与文档均用简体中文。
 
@@ -7,14 +7,14 @@
 - 桌面壳:Go + WebView2(Wails v2.13,frameless 自定义标题栏),入口 `main.go`
 - 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite,纯 CSS 变量双主题(深/浅);入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
-- 数据持久化:`%AppData%\nyaachat\`(settings.json + workspace\<对话id>\);前端状态在 localStorage(`wrc-*` key)
+- 数据持久化:`%AppData%\bee\`(settings.json + workspace\<对话id>\);前端状态在 localStorage(`wrc-*` key)
 
 ## Commands
 
 ```powershell
 wails dev          # 开发模式,热重载(需 Wails CLI;仅桌面窗口)
 cd frontend; npm run dev    # 仅预览 UI(无 window.runtime/window.go,不可对话)
-wails build        # 发布 exe → build/bin/nyaachat.exe
+wails build        # 发布 exe → build/bin/bee.exe
 go vet ./...       # Go 静态检查
 go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
 cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建

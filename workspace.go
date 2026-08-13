@@ -19,7 +19,7 @@ import (
 
 /* ================= 工作区:对话拥有独立的磁盘文件夹 =================
  *
- * 每个对话有一个 id,在 `%AppData%\nyaachat\workspace\<convId>\` 下拥有
+ * 每个对话有一个 id,在 `%AppData%\bee\workspace\<convId>\` 下拥有
  * 一个专属文件夹(默认工作区)。当前对话的 agent 对该文件夹拥有所有权:
  * 写入类工具默认只能落在当前对话的工作区内。
  *
@@ -41,14 +41,14 @@ func appDataDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, "nyaachat")
+	dir = filepath.Join(dir, "bee")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	return dir, nil
 }
 
-// workspaceRoot 返回全部对话工作区的根目录 %AppData%\nyaachat\workspace
+// workspaceRoot 返回全部对话工作区的根目录 %AppData%\bee\workspace
 func workspaceRoot() (string, error) {
 	base, err := appDataDir()
 	if err != nil {
