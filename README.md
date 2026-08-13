@@ -34,8 +34,8 @@
 ├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\bee\toolcache\(工作区外)
-├── tools.go            # 内置工具:ls / read / write_files / grep / run_command
-├── tools_extra.go      # 增强工具:glob / edit_files
+├── tools.go            # 内置工具:ls / read / write / grep / run_command
+├── tools_extra.go      # 增强工具:glob / edit
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
@@ -144,11 +144,11 @@ npm run dev        # 浏览器打开 http://localhost:5173
 |---|---|---|
 | `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;大目录截断 200 项) | tools.go |
 | `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件 | tools.go |
-| `write_files` | 整体写入文件(覆盖原内容,非局部编辑):直接传 `[{path,content}]` 数组一次写一个或多个文件;自动建父目录;限工作区内 | tools.go |
+| `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;写多文件可并行发起多个 `write` | tools.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
-| `edit_files` | 精确文本替换:直接传 `{args:[{path,old,new,replace_all}]}` 按序执行(同一 path 可重复出现);任一失败全部不写盘;多处匹配默认替换第一处 | tools_extra.go |
+| `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);改多处以并行发起多个 `edit` | tools_extra.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;调用后暂停等待用户填写提交 | tools_extra.go |
 | `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
