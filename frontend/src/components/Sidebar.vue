@@ -27,20 +27,20 @@ const groups = computed(() =>
   <aside class="w-[280px] flex-none bg-sidebar flex flex-col min-h-0" :style="style">
     <div class="px-2.5 pt-2.5 pb-1.5 flex gap-2">
       <button
-        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
         aria-label="打开文件夹"
         @click="onOpenFolder"
       >
-        <FolderIcon />
-        打开文件夹
+        <FolderIcon class="shrink-0" />
+        <span>打开文件夹</span>
       </button>
       <button
-        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         @click="onNew"
       >
-        <ChatBubbleIcon />
-        新对话
+        <ChatBubbleIcon class="shrink-0" />
+        <span>新对话</span>
       </button>
     </div>
     <nav class="flex-1 overflow-y-auto px-1.5 pb-2.5 min-h-0 scroll">
