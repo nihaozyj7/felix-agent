@@ -190,7 +190,7 @@ func TestRunCommandYoloSkipConfirm(t *testing.T) {
 	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, tool, badArgs, ws) {
 		t.Fatal("参数缺失应按高危处理,不应放行")
 	}
-	if other := findBuiltinTool("edit"); other != nil {
+	if other := findBuiltinTool("write"); other != nil {
 		if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, other, lowArgs, ws) {
 			t.Fatal("非 run_command 工具不受命令风险影响")
 		}
