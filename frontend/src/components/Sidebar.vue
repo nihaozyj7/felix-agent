@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation } from '../types';
 import { GROUP_ORDER } from '../types';
-import { FolderIcon, PlusIcon, XSmallIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, XSmallIcon } from './icons';
 
 const props = defineProps<{
   conversations: Conversation[];
@@ -28,18 +28,19 @@ const groups = computed(() =>
     <div class="px-2.5 pt-2.5 pb-1.5 flex gap-2">
       <button
         class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] text-text transition-colors hover:bg-hover-overlay hover:border-status"
-        @click="onNew"
-      >
-        <PlusIcon />
-        新建对话
-      </button>
-      <button
-        class="flex-none w-8 h-8 rounded border border-border flex items-center justify-center text-text-secondary transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
         aria-label="打开文件夹"
         @click="onOpenFolder"
       >
         <FolderIcon />
+        打开文件夹
+      </button>
+      <button
+        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        @click="onNew"
+      >
+        <ChatBubbleIcon />
+        新对话
       </button>
     </div>
     <nav class="flex-1 overflow-y-auto px-1.5 pb-2.5 min-h-0 scroll">
