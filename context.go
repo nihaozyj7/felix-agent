@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"bee/agent"
 )
 
 /* ================= 上下文管理:工具结果价值分级 + 摘要压缩 =================
@@ -34,16 +36,12 @@ const (
 	// runCmdPreviewHead / runCmdPreviewTail run_command 预览:结论在尾部,头 500 + 尾 2500
 	runCmdPreviewHead = 500
 	runCmdPreviewTail = 2500
-	// defaultContextTokens Go 端兜底上下文上限(前端解析 auto 后传入,此处仅防未传)
-	defaultContextTokens = 131072
 	// weakLoopRepeatTimes 连续多少轮调用相同工具名列表判为疑似循环(参数可能变化,指纹检测逃逸的补充)
 	weakLoopRepeatTimes = 8
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
 	compactKeepTurns = 2
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
 	compactTargetRatio = 0.6
-	// summaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩
-	summaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -176,52 +174,6 @@ func (a *App) previewResult(convId, toolName string, args json.RawMessage, resul
 
 /* ---------------- 摘要压缩 ---------------- */
 
-// estimateTextTokens 按字符加权估算文本 token:
-// 非 ASCII(中文等,1 字≈1 token)每字计 1;ASCII(约 4 字符≈1 token)按 ÷4 截断。
-// 本应用以中文对话为主,中文场景整体偏保守(估高),利于压缩阈值不误判;
-// 纯 ASCII 短文本可能低估(如 3 字符算 0),但粗估只用于相对量级判断,可接受。
-func estimateTextTokens(s string) int {
-	cjk, ascii := 0, 0
-	for _, r := range s {
-		if r > 0x7f {
-			cjk++
-		} else {
-			ascii++
-		}
-	}
-	return cjk + ascii/4
-}
-
-// estimateMessagesTokens 粗估消息 token:文本按字符加权(见 estimateTextTokens),
-// tool_calls 的参数 JSON 一并计入。
-func estimateMessagesTokens(messages []map[string]any) int {
-	total := 0
-	for _, m := range messages {
-		if c, ok := m["content"].(string); ok {
-			total += estimateTextTokens(c)
-		}
-		if tcRaw, ok := m["tool_calls"]; ok {
-			switch arr := tcRaw.(type) {
-			case []llmToolCall:
-				for _, tc := range arr {
-					total += estimateTextTokens(tc.Function.Arguments)
-				}
-			case []any: // 防御:其他来源([]any 构建的 tool_calls)回退通用解析,避免静默低估
-				for _, item := range arr {
-					if mm, ok3 := item.(map[string]any); ok3 {
-						if fn, ok4 := mm["function"].(map[string]any); ok4 {
-							if args, ok5 := fn["arguments"].(string); ok5 {
-								total += estimateTextTokens(args)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	return total
-}
-
 // splitMessageTurns 把消息序列切成「用户回合」块:每条 user 消息与其后的
 // assistant/tool 消息组成一块(assistant 的 tool_calls 与对应 tool 结果天然成对)。
 func splitMessageTurns(messages []map[string]any) [][]map[string]any {
@@ -248,7 +200,7 @@ func isSummaryMessage(m map[string]any) bool {
 		return false
 	}
 	c, _ := m["content"].(string)
-	return strings.HasPrefix(c, summaryMsgPrefix)
+	return strings.HasPrefix(c, agent.SummaryMsgPrefix)
 }
 
 // countFrontMessages 统计消息块中「前端历史条数」:user + 纯文本 assistant。
@@ -299,29 +251,6 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 	return kept, dropped
 }
 
-// mergeAdjacentUsers 合并相邻的 user 消息(免费裁剪可能把回合裁到只剩 user、
-// 前端 inContext 过滤导致连续 user、摘要块与首条未覆盖 user 相邻等),
-// 保证发给模型的序列 user/assistant 交替,避免部分 API 拒绝连续 user。
-// 摘要块合并后仍以 summaryMsgPrefix 开头,isSummaryMessage 保护不失效。
-func mergeAdjacentUsers(msgs []map[string]any) []map[string]any {
-	out := make([]map[string]any, 0, len(msgs))
-	for _, m := range msgs {
-		if len(out) > 0 {
-			last := out[len(out)-1]
-			if lr, _ := last["role"].(string); lr == "user" {
-				if cr, _ := m["role"].(string); cr == "user" {
-					lc, _ := last["content"].(string)
-					cc, _ := m["content"].(string)
-					last["content"] = lc + "\n\n" + cc
-					continue
-				}
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
 // compactMessages 分层压缩最旧回合,直到剩余估算 ≤ limit × 60%:
 //
 //	① 免费裁剪旧工具往返组(不调模型;对应 reasonix snip/prune 层);
@@ -337,7 +266,7 @@ func mergeAdjacentUsers(msgs []map[string]any) []map[string]any {
 //	summary 生成的摘要(空 = 未生成/未触发)。
 func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey string, cfg Settings, messages *[]map[string]any, ctxLimit int) (removed, coveredFront int, summary string) {
 	if ctxLimit <= 0 {
-		ctxLimit = defaultContextTokens
+		ctxLimit = agent.DefaultContextTokens
 	}
 	target := int(float64(ctxLimit) * compactTargetRatio)
 	msgs := *messages
@@ -356,7 +285,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	var removedMsgs []map[string]any
 	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
 	var compactedBlocks []map[string]any
-	remain := estimateMessagesTokens(msgs)
+	remain := agent.EstimateMessagesTokens(msgs)
 
 	// 阶段①:免费裁剪旧 tool 往返组(成对删除,序列保持合法,不调模型)
 	for i := 0; i < len(removable)-compactKeepTurns; i++ {
@@ -370,7 +299,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		if len(dropped) == 0 {
 			continue
 		}
-		remain -= estimateMessagesTokens(dropped)
+		remain -= agent.EstimateMessagesTokens(dropped)
 		removedMsgs = append(removedMsgs, dropped...)
 		removable[i] = kept
 	}
@@ -381,7 +310,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		if remain <= target {
 			break
 		}
-		remain -= estimateMessagesTokens(removable[i])
+		remain -= agent.EstimateMessagesTokens(removable[i])
 		removedMsgs = append(removedMsgs, removable[i]...)
 		compactedBlocks = append(compactedBlocks, removable[i]...)
 		toRemove = i + 1
@@ -416,7 +345,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		}
 		merged = append(merged, t...)
 	}
-	*messages = mergeAdjacentUsers(merged)
+	*messages = agent.MergeAdjacentUsers(merged)
 	return len(removedMsgs), coveredFront, summary
 }
 

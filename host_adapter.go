@@ -113,3 +113,9 @@ func (s Settings) agentConfig() agent.Config {
 		DisabledTools:     s.DisabledTools,
 	}
 }
+
+// buildAgentSystem 构建 agent 模式 system prompt(宿主侧入口:从完整设置 + 工作区)。
+// 引擎侧已迁移至 agent.BuildAgentSystem;此处保留宿主便利包装,供集成测试与旧调用使用。
+func buildAgentSystem(cfg Settings, ws string) string {
+	return agent.BuildAgentSystem(cfg.agentConfig(), ws, &App{})
+}

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"bee/agent"
 )
 
 /* ================= 上下文管理测试:价值分级回填 + 摘要压缩 ================= */
@@ -90,7 +92,7 @@ func TestEstimateMessagesTokens(t *testing.T) {
 		{"role": "user", "content": strings.Repeat("a", 3000)},
 		{"role": "assistant", "content": "ok"}, // 3 字符 ÷4 = 0
 	}
-	got := estimateMessagesTokens(messages)
+	got := agent.EstimateMessagesTokens(messages)
 	if got < 740 || got > 760 {
 		t.Errorf("ASCII 估算 = %d, want ≈750", got)
 	}
@@ -98,10 +100,10 @@ func TestEstimateMessagesTokens(t *testing.T) {
 	zh := []map[string]any{
 		{"role": "user", "content": strings.Repeat("中", 2000)},
 	}
-	if got := estimateMessagesTokens(zh); got != 2000 {
+	if got := agent.EstimateMessagesTokens(zh); got != 2000 {
 		t.Errorf("中文估算 = %d, want 2000", got)
 	}
-	if estimateMessagesTokens(nil) != 0 {
+	if agent.EstimateMessagesTokens(nil) != 0 {
 		t.Errorf("空消息应返回 0")
 	}
 	// tool_calls 参数必须计入(类型断言回归:此前局部 []tcForMsg 断言 []any 永远失败被低估)
@@ -111,7 +113,7 @@ func TestEstimateMessagesTokens(t *testing.T) {
 			Arguments string `json:"arguments"`
 		}{Name: "read", Arguments: strings.Repeat("a", 900)}}}}, // 900 ÷4 = 225
 	}
-	got = estimateMessagesTokens(withCalls)
+	got = agent.EstimateMessagesTokens(withCalls)
 	if got < 220 || got > 240 {
 		t.Errorf("带 tool_calls 的估算 = %d, want ≈225(工具参数被计入)", got)
 	}
@@ -123,7 +125,7 @@ func TestEstimateMessagesTokens(t *testing.T) {
 			}},
 		}},
 	}
-	if got := estimateMessagesTokens(anyCalls); got < 195 || got > 215 {
+	if got := agent.EstimateMessagesTokens(anyCalls); got < 195 || got > 215 {
 		t.Errorf("[]any 来源 tool_calls 估算 = %d, want ≈200", got)
 	}
 }
@@ -315,7 +317,7 @@ func TestCompactFreeCropFirst(t *testing.T) {
 	}
 }
 
-// 摘要块(首条以 summaryMsgPrefix 开头)永不被再次压缩
+// 摘要块(首条以 agent.SummaryMsgPrefix 开头)永不被再次压缩
 func TestCompactSkipsSummaryBlock(t *testing.T) {
 	old := os.Getenv("APPDATA")
 	os.Setenv("APPDATA", t.TempDir())
@@ -325,7 +327,7 @@ func TestCompactSkipsSummaryBlock(t *testing.T) {
 	convId := "ct-summary-block"
 
 	summaryBlock := []map[string]any{
-		{"role": "user", "content": summaryMsgPrefix + "\n早期决策摘要"},
+		{"role": "user", "content": agent.SummaryMsgPrefix + "\n早期决策摘要"},
 	}
 	bigTurn := []map[string]any{
 		{"role": "user", "content": strings.Repeat("a", 20000)},
@@ -342,7 +344,7 @@ func TestCompactSkipsSummaryBlock(t *testing.T) {
 	if removed != 2 || covered != 2 {
 		t.Errorf("应压缩 bigTurn(removed=2, covered=2), got removed=%d covered=%d", removed, covered)
 	}
-	if !strings.HasPrefix(messages[0]["content"].(string), summaryMsgPrefix) {
+	if !strings.HasPrefix(messages[0]["content"].(string), agent.SummaryMsgPrefix) {
 		t.Errorf("摘要块应保留在首位, got %v", messages[0]["content"])
 	}
 }
@@ -383,7 +385,7 @@ func TestBuildAgentMessages(t *testing.T) {
 		{Role: "assistant", Content: "a2"},
 	}
 	// 无摘要:全量历史 + prompt(交替序列,5 条)
-	msgs := buildAgentMessages(history, "", 0, "q3")
+	msgs := agent.BuildAgentMessages(history, "", 0, "q3")
 	if len(msgs) != 5 {
 		t.Fatalf("无摘要时消息数 = %d, want 5(4 历史 + prompt)", len(msgs))
 	}
@@ -392,7 +394,7 @@ func TestBuildAgentMessages(t *testing.T) {
 	}
 	assertAlternating(msgs)
 	// 摘要复用:前 2 条被覆盖,摘要块与 q2 合并(前缀保护不失效),再 + a2 + prompt
-	msgs2 := buildAgentMessages(history, "早期摘要", 2, "q3")
+	msgs2 := agent.BuildAgentMessages(history, "早期摘要", 2, "q3")
 	if len(msgs2) != 3 {
 		t.Fatalf("摘要复用时消息数 = %d, want 3(摘要+q2 合并块 + a2 + prompt)", len(msgs2))
 	}
@@ -410,7 +412,7 @@ func TestBuildAgentMessages(t *testing.T) {
 	}
 	assertAlternating(msgs2)
 	// count ≥ 历史长度:摘要块与 prompt 合并为单条(前缀仍在)
-	msgs3 := buildAgentMessages(history, "早期摘要", 10, "q3")
+	msgs3 := agent.BuildAgentMessages(history, "早期摘要", 10, "q3")
 	if len(msgs3) != 1 {
 		t.Fatalf("count 超长时消息数 = %d, want 1(摘要+prompt 合并)", len(msgs3))
 	}
@@ -421,7 +423,7 @@ func TestBuildAgentMessages(t *testing.T) {
 		t.Errorf("合并块应含 prompt 文本")
 	}
 	// 空消息跳过 + 连续 user(含摘要块)全部合并为单条
-	msgs4 := buildAgentMessages([]ChatMsg{
+	msgs4 := agent.BuildAgentMessages([]ChatMsg{
 		{Role: "assistant", Content: ""}, // 空消息跳过
 		{Role: "user", Content: "q1"},
 		{Role: "user", Content: "q2"},
