@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
@@ -62,10 +63,13 @@ const previewText = computed(() =>
 
 <template>
   <StepCard class-name="tool" :open="open" :on-toggle="() => (open = !open)">
-    <template #icon><span class="dot status-dot" :class="dotClass" /></template>
+    <template #icon><ToolIcon /></template>
     <template #label><code class="tool-name">{{ name }}</code></template>
     <template v-if="previewText" #preview>{{ previewText }}</template>
-    <template #meta>{{ stateText }}</template>
+    <template #meta>
+      <span class="dot status-dot" :class="dotClass" />
+      {{ stateText }}
+    </template>
     <template v-if="showArgs">
       <div class="tool-params">
         <div class="mini-label">参数</div>
