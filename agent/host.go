@@ -40,4 +40,11 @@ type Host interface {
 
 	// HTTPClient 返回用于 LLM 流式调用的 HTTP 客户端(连接池复用)。
 	HTTPClient() *http.Client
+
+	// ToolAskConfirmed 返回指定工具调用 id 是否已被用户确认(单工具 ask 覆盖时复查)。
+	ToolAskConfirmed(callId string) bool
+	// CommandYoloSkip 判断 run_command 在 yolo 模式下是否可直接放行(命令级风险)。
+	CommandYoloSkip(cfg Config, tool *Tool, args json.RawMessage, ws string) bool
+	// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。
+	ToolLabel(name string) string
 }

@@ -119,3 +119,28 @@ func (s Settings) agentConfig() agent.Config {
 func buildAgentSystem(cfg Settings, ws string) string {
 	return agent.BuildAgentSystem(cfg.agentConfig(), ws, &App{})
 }
+
+// ToolAskConfirmed 返回指定工具调用 id 是否已被用户确认。
+func (a *App) ToolAskConfirmed(callId string) bool { return a.toolAskConfirmed(callId) }
+
+// CommandYoloSkip 判断 run_command 在 yolo 模式下是否可直接放行(命令级风险)。
+func (a *App) CommandYoloSkip(cfg agent.Config, tool *agent.Tool, args json.RawMessage, ws string) bool {
+	if tool.Name != "run_command" || cfg.PermissionMode != "yolo" {
+		return false
+	}
+	return classifyCommandArgs(args, ws) == CommandRiskLow
+}
+
+// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。
+func (a *App) ToolLabel(name string) string { return mcpToolLabel(name) }
+
+// runAgent 执行一轮 agent 对话(委托 agent.Engine.Run;保留宿主侧入口,便于测试与兼容)。
+// 测试手工构造 App 时 engine 可能未初始化,此处懒创建。
+func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model string) {
+	if a.engine == nil {
+		a.engine = agent.NewEngine(a)
+		a.engine.SetBaseContext(a.ctx)
+	}
+	ws, _ := workspaceFor(req.ConvId)
+	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
+}

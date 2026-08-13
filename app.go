@@ -23,6 +23,8 @@ type App struct {
 	streams map[string]context.CancelFunc
 	// MCP 服务器管理
 	mcp *mcpManager
+	// agent 引擎(工具调用循环)
+	engine *agent.Engine
 	// 工具调用确认(ask 模式):callId -> 等待中的确认
 	toolAskMu  sync.Mutex
 	toolAskMap map[string]*toolAskEntry
@@ -46,7 +48,7 @@ type App struct {
 }
 
 func NewApp() *App {
-	return &App{
+	a := &App{
 		streams:    map[string]context.CancelFunc{},
 		mcp:        newMCPManager(),
 		toolAskMap: map[string]*toolAskEntry{},
@@ -54,6 +56,8 @@ func NewApp() *App {
 		formMap:    map[string]*formEntry{},
 		bgTasks:    map[string]*bgTask{},
 	}
+	a.engine = agent.NewEngine(a)
+	return a
 }
 
 // llmHTTPClient 返回共享的 LLM 流式 HTTP 客户端(复用连接池,懒创建)。
@@ -74,6 +78,7 @@ func (a *App) llmHTTPClient() *http.Client {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.engine.SetBaseContext(ctx)
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃

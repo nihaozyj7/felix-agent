@@ -55,7 +55,9 @@ func TestIsRepeatLineNoise(t *testing.T) {
 		{"250 行全不同", func() string {
 			var sb strings.Builder
 			for i := 0; i < 250; i++ {
-				sb.WriteString("line-" + strconv.Itoa(i) + "\n")
+				sb.WriteString("line-")
+				sb.WriteString(strconv.Itoa(i))
+				sb.WriteString("\n")
 			}
 			return sb.String()
 		}(), false},
@@ -155,29 +157,6 @@ func TestSplitMessageTurns(t *testing.T) {
 	}
 	if !hasTool {
 		t.Errorf("tool 消息应归属其 assistant 所在的回合")
-	}
-}
-
-func TestSameToolNames(t *testing.T) {
-	if !sameToolNames([]string{"a", "b"}, []string{"a", "b"}) {
-		t.Errorf("相同列表应相等")
-	}
-	if sameToolNames([]string{"a", "b"}, []string{"b", "a"}) {
-		t.Errorf("顺序不同应不等")
-	}
-	if sameToolNames([]string{"a"}, []string{"a", "b"}) {
-		t.Errorf("长度不同应不等")
-	}
-}
-
-func TestToolNamesOf(t *testing.T) {
-	calls := []llmToolCall{{Function: struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	}{Name: "a", Arguments: "{}"}}}
-	names := toolNamesOf(calls)
-	if len(names) != 1 || names[0] != "a" {
-		t.Errorf("toolNamesOf = %v", names)
 	}
 }
 
