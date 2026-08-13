@@ -31,6 +31,11 @@ type agentCtxKey = agent.CtxKey
 // 总时长超时(总时长从请求发出起算,思考较久会误断流)。包级变量便于测试覆盖。
 var agentStreamIdleTime = 180 * time.Second
 
+// userAnswerTimeout 等待用户回答(工具授权确认 / ask_user 表单 / 循环检测确认)的超时。
+// 用户可能离开一段时间后再回来操作,过短会导致提交时已被判定为拒绝/失败;
+// 设为 1 小时,给足用户阅读与填写的时间。
+const userAnswerTimeout = 1 * time.Hour
+
 /* ---------------- 权限 ---------------- */
 
 // permissionDecide 权限决策(委托 agent.DecidePermission,保留宿主侧方法便于测试与兼容)。
@@ -76,7 +81,7 @@ func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName strin
 		return allow
 	case <-ctx.Done():
 		return false
-	case <-time.After(10 * time.Minute):
+	case <-time.After(userAnswerTimeout):
 		return false
 	}
 }
@@ -121,7 +126,7 @@ func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJS
 		return answers, nil
 	case <-ctx.Done():
 		return "", fmt.Errorf("用户取消了表单填写")
-	case <-time.After(10 * time.Minute):
+	case <-time.After(userAnswerTimeout):
 		return "", fmt.Errorf("用户未在限定时间内填写表单")
 	}
 }
@@ -190,7 +195,7 @@ func (a *App) requestLoopAsk(ctx context.Context, req StreamRequest, detail stri
 		return cont
 	case <-ctx.Done():
 		return false
-	case <-time.After(10 * time.Minute):
+	case <-time.After(userAnswerTimeout):
 		return false
 	}
 }
