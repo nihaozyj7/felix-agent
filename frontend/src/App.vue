@@ -219,9 +219,10 @@ const streamStops = new Map<string, () => void>();
 const streamingConvIds = ref<Set<string>>(new Set());
 const contextOpen = ref(false);
 
-/* agent:工具权限确认 / 版本历史 */
-const toolAsk = ref<ToolAsk | null>(null);
-const formAsk = ref<FormAsk | null>(null);
+/* agent:工具权限确认 / ask_user 表单——按对话隔离(并发下多个对话可各自等待确认)。
+ * key 为 convId;同一对话同一时刻至多一个 pending 确认(Go 端串行阻塞等待)。 */
+const toolAsks = ref<Record<string, ToolAsk>>({});
+const formAsks = ref<Record<string, FormAsk>>({});
 const historyOpen = ref(false);
 /* 对话结束自动 diff(仅本轮展示,不持久化;新一轮开始时清空) */
 const convDiff = ref<{ convId: string; diff: WailsWorkspaceDiff } | null>(null);
@@ -239,6 +240,14 @@ const active = computed(() => conversations.value.find((c) => c.id === activeId.
  * 按对话隔离:切到别的对话即反映该对话的接收状态,互不影响。 */
 const activeConvStreaming = computed(
   () => !!activeId.value && streamingConvIds.value.has(activeId.value)
+);
+
+/** 当前激活对话的待确认工具调用/表单(仅该对话显示,避免并发串对话) */
+const activeToolAsk = computed<ToolAsk | null>(() =>
+  activeId.value ? toolAsks.value[activeId.value] ?? null : null
+);
+const activeFormAsk = computed<FormAsk | null>(() =>
+  activeId.value ? formAsks.value[activeId.value] ?? null : null
 );
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
@@ -468,6 +477,41 @@ const markConvStreaming = (convId: string, on: boolean) => {
   if (on) next.add(convId);
   else next.delete(convId);
   streamingConvIds.value = next;
+};
+
+/** 按 callId 移除某对话的待确认工具调用(用户已确认/拒绝) */
+const removeToolAskByCallId = (callId: string) => {
+  for (const [cid, ask] of Object.entries(toolAsks.value)) {
+    if (ask.callId === callId) {
+      const next = { ...toolAsks.value };
+      delete next[cid];
+      toolAsks.value = next;
+      return;
+    }
+  }
+};
+
+/** 按 callId 移除某对话的待确认表单(已提交/取消) */
+const removeFormAskByCallId = (callId: string) => {
+  for (const [cid, ask] of Object.entries(formAsks.value)) {
+    if (ask.callId === callId) {
+      const next = { ...formAsks.value };
+      delete next[cid];
+      formAsks.value = next;
+      return;
+    }
+  }
+};
+
+/** 清除指定对话的待确认工具调用与表单(流式停止/异常结束时调用) */
+const clearConvAsks = (convId: string) => {
+  if (!toolAsks.value[convId] && !formAsks.value[convId]) return;
+  const t = { ...toolAsks.value };
+  delete t[convId];
+  toolAsks.value = t;
+  const f = { ...formAsks.value };
+  delete f[convId];
+  formAsks.value = f;
 };
 
 /* ---------- 搜索(悬浮层) ---------- */
@@ -1037,7 +1081,7 @@ const sendPrompt = (
         unsub?.();
         streamStops.delete(convId);
         markConvStreaming(convId, false);
-        toolAsk.value = null;
+        clearConvAsks(convId);
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显(fastFinish),不再逐字播放。
          * 不走 applyEvent:避免 patch 与播放器竞争。 */
@@ -1048,8 +1092,13 @@ const sendPrompt = (
         break;
       }
       case 'tool_ask':
-        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
-        toolAsk.value = { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' };
+        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储 */
+        if (ev.convId) {
+          toolAsks.value = {
+            ...toolAsks.value,
+            [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' },
+          };
+        }
         break;
       case 'tool_form':
         /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
@@ -1062,11 +1111,16 @@ const sendPrompt = (
             window.go?.main?.App?.AnswerForm(ev.callId || '', '').catch(() => undefined);
             break;
           }
-          formAsk.value = {
-            callId: ev.callId || '',
-            title: parsed.title,
-            questions: parsed.questions || [],
-          };
+          if (ev.convId) {
+            formAsks.value = {
+              ...formAsks.value,
+              [ev.convId]: {
+                callId: ev.callId || '',
+                title: parsed.title,
+                questions: parsed.questions || [],
+              },
+            };
+          }
         }
         break;
       case 'loop_detected':
@@ -1099,7 +1153,7 @@ const sendPrompt = (
     if (finished) return;
     finished = true;
     unsub?.();
-    toolAsk.value = null;
+    clearConvAsks(convId);
     go.main.App.StopStream(requestId);
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐字播放 */
     fastFinish();
@@ -1307,17 +1361,17 @@ const changeThinking = (level: ThinkingLevel) => {
 
 /* ---------- 工具权限确认(ask 模式) ---------- */
 const answerToolAsk = (callId: string, allow: boolean) => {
-  toolAsk.value = null;
+  removeToolAskByCallId(callId);
   window.go?.main?.App?.AnswerToolAsk(callId, allow).catch(() => undefined);
 };
 
 /* ---------- 表单提问(ask_user) ---------- */
 const answerForm = (callId: string, answers: string) => {
-  formAsk.value = null;
+  removeFormAskByCallId(callId);
   window.go?.main?.App?.AnswerForm(callId, answers).catch(() => undefined);
 };
 const cancelForm = (callId: string) => {
-  formAsk.value = null;
+  removeFormAskByCallId(callId);
   window.go?.main?.App?.AnswerForm(callId, '').catch(() => undefined);
 };
 
@@ -1571,9 +1625,9 @@ const toggleTheme = () =>
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"
       :on-save-folder="(group: string, paths: string[]) => void saveBatchFolder(group, paths)"
-      :tool-ask="toolAsk"
+      :tool-ask="activeToolAsk"
       :on-answer-tool-ask="answerToolAsk"
-      :form-ask="formAsk"
+      :form-ask="activeFormAsk"
       :on-answer-form="answerForm"
       :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"
