@@ -54,7 +54,7 @@ type Settings struct {
 	HistoryLimit     int             `json:"historyLimit"`     // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
 	SettingsShortcut *ShortcutConfig `json:"settingsShortcut"` // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
 	/* ---- 生成参数 ---- */
-	DefaultThinking bool    `json:"defaultThinking"` // 新建对话默认的思考模式(对话内开关只对当前对话生效)
+	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
 	// 上下文数量(token 上限):"auto" = 按内置模型上下文表自动匹配,数字 = 用户自定义
 	ContextLimit any `json:"contextLimit"`
@@ -99,7 +99,7 @@ func defaultSettings() Settings {
 		SettingsShortcut: &ShortcutConfig{
 			Ctrl: true, Alt: true, Shift: false, Meta: false, Code: "KeyK",
 		},
-		DefaultThinking: true,
+		DefaultThinking: "medium",
 		Temperature:     defaultTemperature,
 		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 70%
 		ContextLimit:       "auto",
@@ -219,6 +219,12 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.Temperature < 0 || cfg.Temperature > 2 {
 		cfg.Temperature = defaultTemperature
+	}
+	// 默认思考强度:仅接受 off/low/medium/high 四档,其余(含旧 bool 值残留)回退 medium
+	switch cfg.DefaultThinking {
+	case "off", "low", "medium", "high":
+	default:
+		cfg.DefaultThinking = "medium"
 	}
 	// 上下文数量:"auto" 或 ≥1024 的数字;其余置回 auto
 	switch v := cfg.ContextLimit.(type) {
