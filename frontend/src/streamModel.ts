@@ -55,17 +55,25 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
  * 从数据段序列构建打字机播放视图:think/text 段截断到已播字符数(chars=0 的段
  * 未轮到,不显示),播放中段 open=true(展开/光标),播完段 open=false(闭合/折叠);
  * 工具段不等前面正文播完——tool_begin(数据层 running)即显示转圈,紧跟段序。
- * 严格段序由「第一个未播完段」驱动,播放顺序与段序列一致。
+ * 某回合一旦出现工具调用,该回合的输出块(think/text)即闭合(工具开始时收起前面
+ * 正在播的思考/正文),不再保持展开;最终答案回合(无工具)则正常逐字播放。
  */
 export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg[] {
+  // 统计哪些回合有工具调用
+  const roundsWithTool = new Set<number>();
+  for (const s of segments) {
+    if (s.type === 'tool' && s.round !== undefined) roundsWithTool.add(s.round);
+  }
   const out: Seg[] = [];
   for (const s of segments) {
     if (s.type === 'think' || s.type === 'text') {
       const len = s.text.length;
       const chars = Math.min(cursor.get(s.id) ?? 0, len);
-      if (chars === 0) continue; // 未轮到,不显示
+      if (chars === 0) continue;
       const playing = chars < len;
-      out.push({ ...s, text: s.text.slice(0, chars), open: playing || s.open });
+      // 该回合有工具调用 → 闭合(工具开始即收起输出块)
+      const closed = s.round !== undefined && roundsWithTool.has(s.round);
+      out.push({ ...s, text: s.text.slice(0, chars), open: closed ? false : playing || s.open });
     } else {
       out.push(s); // 工具段:tool_begin 即显示(转圈),不排队等正文播完
     }
