@@ -208,11 +208,15 @@ const toast = ref<string | null>(null);
 const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
 const exeConfirmPath = ref<string | null>(null);
 const dragging = ref(false);
-const streamingActive = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
-/* 当前活动的流式请求(停止用);非响应式普通变量 */
-const streamCtrl = { stop: null as (() => void) | null };
+/* 各对话进行中的流式请求停止句柄(convId → stop)。并发支持:不同对话可同时流式,
+ * 互不干扰;同一对话同一时刻只保留一个(新请求会先停旧的)。非响应式,仅在停止时读取。 */
+const streamStops = new Map<string, () => void>();
+/* 正在接收流式的对话 id 集合(响应式;done/error/stop 时移除)。
+ * 与消息的 streaming 字段(接收+播放)不同,这里只表达「接收中」,
+ * 与原 streamingActive 语义一致,供停止按钮/输入区按对话切换。 */
+const streamingConvIds = ref<Set<string>>(new Set());
 const contextOpen = ref(false);
 
 /* agent:工具权限确认 / 版本历史 */
@@ -230,6 +234,12 @@ const searchScope = ref<'current' | 'all'>('current');
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
 const active = computed(() => conversations.value.find((c) => c.id === activeId.value) || null);
+
+/** 当前激活对话是否正在接收流式回复(停止按钮/输入区据此切换为「停止」)。
+ * 按对话隔离:切到别的对话即反映该对话的接收状态,互不影响。 */
+const activeConvStreaming = computed(
+  () => !!activeId.value && streamingConvIds.value.has(activeId.value)
+);
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
 const convThinking = computed<ThinkingLevel>(() =>
@@ -446,6 +456,20 @@ const persistSettings = (data: Settings) => {
 /* ---------- 会话操作 ---------- */
 const selectConv = (id: string) => setChat((s) => ({ ...s, activeId: id }));
 
+/** 停止指定对话的进行中流式(仅该对话;doStop 内部会从 streamStops 移除并收尾)。
+ * 并发支持的关键:跨对话的流式不受影响。 */
+const stopConvStream = (convId: string) => {
+  streamStops.get(convId)?.();
+};
+
+/** 更新「正在接收流式」的对话集合(响应式替换,保证 computed 触发) */
+const markConvStreaming = (convId: string, on: boolean) => {
+  const next = new Set(streamingConvIds.value);
+  if (on) next.add(convId);
+  else next.delete(convId);
+  streamingConvIds.value = next;
+};
+
 /* ---------- 搜索(悬浮层) ---------- */
 /** 按关键词搜索消息内容:scope=current 只搜当前对话,all 搜全部对话 */
 const searchHits = computed<SearchHit[]>(() => {
@@ -535,6 +559,8 @@ const newConvInWorkspace = () => {
 };
 
 const deleteConv = (id: string) => {
+  /* 并发支持:删除正在流式的对话前先停掉其请求,避免后台继续执行 + 句柄泄漏 */
+  stopConvStream(id);
   setChat((s) => {
     const rest = s.conversations.filter((c) => c.id !== id);
     const nextActive = s.activeId === id ? (rest.length ? rest[0].id : null) : s.activeId;
@@ -977,8 +1003,8 @@ const sendPrompt = (
       case 'done': {
         finished = true; // 停止接收新事件
         unsub?.();
-        streamCtrl.stop = null;
-        streamingActive.value = false;
+        streamStops.delete(convId);
+        markConvStreaming(convId, false);
         /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器逐字播完
          * (严格段序不跳过);播放完成回调 onPlayComplete 统一收尾。
          * 注意:不能走 applyEvent(它会 patch streaming:false 造成一帧全显闪烁),
@@ -1009,8 +1035,8 @@ const sendPrompt = (
       case 'error': {
         finished = true;
         unsub?.();
-        streamCtrl.stop = null;
-        streamingActive.value = false;
+        streamStops.delete(convId);
+        markConvStreaming(convId, false);
         toolAsk.value = null;
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显(fastFinish),不再逐字播放。
@@ -1077,11 +1103,11 @@ const sendPrompt = (
     go.main.App.StopStream(requestId);
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐字播放 */
     fastFinish();
-    streamCtrl.stop = null;
-    streamingActive.value = false;
+    streamStops.delete(convId);
+    markConvStreaming(convId, false);
   };
-  streamCtrl.stop = doStop;
-  streamingActive.value = true;
+  streamStops.set(convId, doStop);
+  markConvStreaming(convId, true);
 
   /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
    * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
@@ -1107,9 +1133,6 @@ const sendMessage = (raw: string) => {
   /* 新一轮开始:清掉上一轮末尾的变更 diff(仅本轮展示) */
   convDiff.value = null;
 
-  /* 若上一轮还在生成,先停止它(避免多路并发混淆) */
-  streamCtrl.stop?.();
-
   let convId = activeId.value;
   if (!convId || !conversations.value.some((c) => c.id === convId)) {
     const id = uid();
@@ -1118,6 +1141,10 @@ const sendMessage = (raw: string) => {
     setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
     ensureConvWorkspace(id);
   }
+
+  /* 同一对话内:若上一轮还在生成,先停止它(避免同对话两条流式混淆);
+   * 跨对话互不影响——其它对话的流式继续在后台执行。 */
+  stopConvStream(convId);
 
   const prev = conversations.value.find((c) => c.id === convId);
   /* A1:早期对话已被压缩为摘要时直接复用——前端全量传历史 + compactedCount,
@@ -1134,7 +1161,7 @@ const sendMessage = (raw: string) => {
 
 /** AI 消息:重新生成(删除该回复及其后,用其前一条用户消息重新请求) */
 const regenerate = (convId: string, aiMsgId: string) => {
-  streamCtrl.stop?.();
+  stopConvStream(convId);
   const conv = conversations.value.find((c) => c.id === convId);
   if (!conv) return;
   const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
@@ -1159,7 +1186,7 @@ const regenerate = (convId: string, aiMsgId: string) => {
 
 /** 用户消息:重新回答(保留该用户消息,删除其后回复,重新请求) */
 const reanswer = (convId: string, userMsgId: string) => {
-  streamCtrl.stop?.();
+  stopConvStream(convId);
   const conv = conversations.value.find((c) => c.id === convId);
   if (!conv) return;
   const idx = conv.messages.findIndex((m) => m.id === userMsgId);
@@ -1523,7 +1550,7 @@ const toggleTheme = () =>
       :model-options="modelOptions"
       :messages="active ? active.messages : []"
       :thinking="convThinking"
-      :streaming="streamingActive"
+      :streaming="activeConvStreaming"
       :stream-rate="streamRate"
       :context-tokens="contextTokens"
       :sidebar-collapsed="sidebarCollapsed"
@@ -1537,7 +1564,7 @@ const toggleTheme = () =>
       :on-thinking-change="changeThinking"
       :on-open-context="() => (contextOpen = true)"
       :on-send="sendMessage"
-      :on-stop="() => streamCtrl.stop?.()"
+      :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :on-attach="() => toastMsg('选择文件的功能即将上线')"
       :on-history="() => (historyOpen = true)"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
