@@ -72,7 +72,7 @@ const kvToText = (kv?: Record<string, string>): string =>
 const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean }[] = [
   { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
   { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
-  { name: 'edit', desc: '写入文件(直接传 [{path,content}] 数组,一次写一个或多个文件,限工作区内)' },
+  { name: 'write', desc: '写入文件(直接传 [{path,content}] 数组,一次写一个或多个文件,限工作区内)' },
   { name: 'replace', desc: '文件中精确替换文本片段' },
   { name: 'multi_edit', desc: '一次调用原子应用多处文本替换(直接传 [{path,edits}] 数组,可多文件)' },
   { name: 'glob', desc: '按模式递归搜索文件(支持 **)', readOnly: true },

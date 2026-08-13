@@ -3,7 +3,7 @@
 const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
-  edit: '写入文件',  replace: '替换内容',
+  write: '写入文件',  replace: '替换内容',
   multi_edit: '批量编辑',
   glob: '搜索文件',  grep: '搜索文本',
   remember: '记住',
