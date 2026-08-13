@@ -1,6 +1,6 @@
-# NyaaChat · 大模型对话应用
+# Bee · 大模型对话应用
 
-基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),界面昵称保留「喵 ~」。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆、上下文压缩与 go-git 版本管理,所有对话开箱即具自主执行能力。
+基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),界面昵称保留「Bee」。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆、上下文压缩与 go-git 版本管理,所有对话开箱即具自主执行能力。
 
 ## 功能亮点
 
@@ -33,7 +33,7 @@
 ├── agent.go            # Agent 引擎:工具循环(不设轮数上限,循环检测兜底)、权限判定、ask 确认流
 ├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
-├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\nyaachat\toolcache\(工作区外)
+├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\bee\toolcache\(工作区外)
 ├── tools.go            # 内置工具:ls / read / edit / grep / replace / run_command
 ├── tools_extra.go      # 增强工具:glob / multi_edit
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
@@ -75,7 +75,7 @@ wails dev
 **构建发布 exe**:
 
 ```powershell
-wails build        # 产物:build/bin/nyaachat.exe(内嵌前端资源)
+wails build        # 产物:build/bin/bee.exe(内嵌前端资源)
 ```
 
 **纯浏览器预览前端**(无桌面窗口、无 `window.runtime`/`window.go`,**仅预览 UI,不可对话**):
@@ -88,7 +88,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 接入真实大模型
 
-**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\nyaachat\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
+**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\bee\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
 
 未配置 API Key 时对话直接报错提示,不提供模拟回复。
 
@@ -98,7 +98,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
-| 顶栏 | 品牌「NyaaChat 喵喵聊天」、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.tsx` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
+| 顶栏 | 品牌「Bee 小蜜蜂助手」、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.tsx` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除;拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
 | 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(思考块/内联工具条/附件/操作按钮/用量指标)、代码块、编辑模式、滚动跟随 | `MessageList.tsx`、`CodeBlock.tsx` | 流式事件渲染(见下) |
@@ -117,7 +117,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **基本**:主题(深/浅)、界面字号、气泡字号(仅聊天气泡与历史列表)、内容字体(后端获取系统已安装字体)、回复语言(注入 system prompt 强制模型使用)、发送快捷键(Enter/Ctrl+Enter/Shift+Enter)、历史保留条数(超限自动清理最旧会话)、自定义设置快捷键(默认 Ctrl+Alt+K,键盘录制);
 - **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / 上下文数量(`auto` 按内置模型表自动匹配,或 128K–1M 自定义)/ 压缩阈值(默认 70%);
 - **MCP**:管理外部能力服务器(添加/编辑/启用/删除/刷新连接)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名);
-- **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\nyaachat\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供;
+- **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\bee\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供;
 - **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 17 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema。
 
 ## Agent 能力(工作区 / 工具 / MCP / Skill / 记忆 / 上下文 / 版本)
@@ -126,7 +126,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工作区
 
-每个对话在 `%AppData%\nyaachat\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时同步删除其**自动工作区**文件夹及 toolcache 缓存;用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时同步删除其**自动工作区**文件夹及 toolcache 缓存;用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
 ### 工具调用循环(agent.go)
 
@@ -172,7 +172,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 上下文管理(context.go / toolcache.go)
 
-- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\nyaachat\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read` 自行翻页;
+- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\bee\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read` 自行翻页;
 - **摘要压缩**(窗口守卫,低频触发):每轮调用前 token 估算(中文字符加权),超过 `上下文上限 × 压缩阈值%` 时:① 免费裁剪旧工具往返组(不调模型)→ ② 仍超预算则调标题模型把最旧完整回合压成摘要(保底保留最近 2 个回合,摘要块永不被再压缩)→ ③ 摘要失败降级直接丢弃(被移除的原始消息直接丢弃,不落盘归档);压缩进度(`compactedSummary`/`compactedCount`)由前端回传,下次请求直接复用摘要,避免重复压缩;
 - 前端提供「上下文管理」弹窗(`ContextManagerModal`):逐条勾选每条消息是否携带给模型,支持「全部携带/清空上下文」批量操作。
 
@@ -193,7 +193,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 数据与安全
 
-- 数据目录:`%AppData%\nyaachat\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区 + index.json 映射)、`toolcache\`(工作区外工具结果缓存);
+- 数据目录:`%AppData%\bee\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区 + index.json 映射)、`toolcache\`(工作区外工具结果缓存);
 - 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
 - 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。

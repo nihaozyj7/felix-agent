@@ -1,4 +1,4 @@
-module nyaachat
+module bee
 
 go 1.25.5
 

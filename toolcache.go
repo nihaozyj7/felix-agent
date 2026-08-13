@@ -15,7 +15,7 @@ import (
  * 而是写入工作区外的缓存目录,回填文本只含「预览 + 缓存文件绝对路径」;
  * 模型需要完整内容时用 read(start_line/end_line 行号翻页)自行读取。
  *
- * 缓存目录在 `%AppData%\nyaachat\toolcache\<convId>\`(工作区外):
+ * 缓存目录在 `%AppData%\bee\toolcache\<convId>\`(工作区外):
  *   - 不污染工作区 git 仓库(CommitWorkspace 的 git add -A 不会收录)与对话快照;
  *   - 随对话删除一并清理;
  *   - 文件按「工具名-参数hash」命名:同一工具同一参数命中同一文件,天然去重。

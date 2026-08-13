@@ -20,8 +20,8 @@ const props = defineProps<{
  * 关闭预览即丢弃(不跨会话持久化)。
  */
 const STORAGE_SHIM = `(function(){
-  if (window.__nyaachatPreviewShim) return;
-  window.__nyaachatPreviewShim = true;
+  if (window.__beePreviewShim) return;
+  window.__beePreviewShim = true;
   var m = {};
   var store = {
     getItem: function(k){ return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },

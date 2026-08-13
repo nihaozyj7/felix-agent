@@ -473,7 +473,7 @@ const jumpToSearchHit = (hit: SearchHit) => {
   });
 };
 
-/** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\nyaachat\workspace\<id>),回填路径 */
+/** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\bee\workspace\<id>),回填路径 */
 const ensureConvWorkspace = (convId: string) => {
   const go = window.go;
   if (!go?.main?.App?.CreateWorkspace) return;
