@@ -79,6 +79,9 @@ const onKeyDown = (e: KeyboardEvent) => {
 <template>
   <div class="flex-none px-[18px] pt-2.5 pb-3.5 border-t border-border">
     <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
+      <button class="flex-none w-6 h-6 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
+        <AttachIcon />
+      </button>
       <span class="relative inline-flex items-center">
         <select
           class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded py-[3px] pl-2 pr-[22px] cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-[1.5px] focus-visible:outline-status"
@@ -130,11 +133,19 @@ const onKeyDown = (e: KeyboardEvent) => {
           <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
       </label>
-    </div>
-    <div class="flex items-end gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
-      <button class="flex-none w-7 h-7 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
-        <AttachIcon />
+      <button
+        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        :class="streaming ? 'bg-error' : ''"
+        :aria-label="streaming ? '停止生成' : '发送消息'"
+        :title="streaming ? '停止生成' : '发送'"
+        :disabled="!streaming && !trimmed"
+        @click="streaming ? onStop() : submit()"
+      >
+        <StopIcon v-if="streaming" />
+        <SendIcon v-else />
       </button>
+    </div>
+    <div class="bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
       <div class="relative flex-1 min-w-0 flex">
         <textarea
           ref="taRef"
@@ -150,17 +161,6 @@ const onKeyDown = (e: KeyboardEvent) => {
           :class="text ? 'opacity-0' : 'opacity-100'"
         >{{ sendHintText }}</span>
       </div>
-      <button
-        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-        :class="streaming ? 'bg-error' : ''"
-        :aria-label="streaming ? '停止生成' : '发送消息'"
-        :title="streaming ? '停止生成' : '发送'"
-        :disabled="!streaming && !trimmed"
-        @click="streaming ? onStop() : submit()"
-      >
-        <StopIcon v-if="streaming" />
-        <SendIcon v-else />
-      </button>
     </div>
   </div>
 </template>
