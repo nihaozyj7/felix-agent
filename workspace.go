@@ -23,7 +23,7 @@ import (
  * 一个专属文件夹(默认工作区)。当前对话的 agent 对该文件夹拥有所有权:
  * 写入类工具默认只能落在当前对话的工作区内。
  *
- * 用户也可手动打开一个文件夹 → 自动分叉一个新对话,并把该文件夹设为
+ * 用户也可手动打开一个文件夹 → 打开一个新文件夹并创建新对话,把该文件夹设为
  * 新对话的工作区。映射表持久化在 workspace/index.json。
  */
 
@@ -376,7 +376,7 @@ func (a *App) OpenDirInExplorer(path string) bool {
 	return true
 }
 
-// WorkspaceOpenResult 打开文件夹分叉对话的返回
+// WorkspaceOpenResult 打开文件夹创建新对话的返回
 type WorkspaceOpenResult struct {
 	ConvId string `json:"convId"`
 	Path   string `json:"path"`
@@ -398,11 +398,11 @@ func (a *App) SelectDirectory() string {
 	return abs
 }
 
-// OpenWorkspaceFolder 弹出文件夹选择框;用户选择后自动分叉一个新对话,
+// OpenWorkspaceFolder 弹出文件夹选择框;用户选择后创建一个新对话,
 // 并把所选文件夹设为新对话的工作区(返回新对话 id 与路径)。
 func (a *App) OpenWorkspaceFolder() WorkspaceOpenResult {
 	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "选择工作区文件夹(将分叉为新对话)",
+		Title: "选择文件夹作为新对话的工作区",
 	})
 	if err != nil {
 		return WorkspaceOpenResult{Error: "选择文件夹失败:" + err.Error()}

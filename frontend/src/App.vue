@@ -481,7 +481,7 @@ const patchConv = (id: string, patch: Partial<Conversation>) => {
   }));
 };
 
-/** 打开文件夹:选择目录 → 自动分叉一个新对话,工作区设为该文件夹 */
+/** 打开文件夹:选择目录 → 创建新工作区与新对话(全新对话,不复用旧对话内容) */
 const openFolder = async () => {
   const go = window.go;
   if (!go?.main?.App?.OpenWorkspaceFolder) {
@@ -496,7 +496,7 @@ const openFolder = async () => {
   const conv = makeConv(res.convId, { workspace: res.path });
   setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: res.convId }));
   search.value = '';
-  toastMsg('已打开文件夹,分叉为新对话');
+  toastMsg('已打开文件夹,创建了新对话');
 };
 
 const clearActive = () => {
