@@ -261,6 +261,25 @@ body {
     opacity: 0;
   }
 }
+/* 呼吸小球(空状态:AI 尚未输出任何内容时的等待圆点,缩放 + 透明度) */
+.wait-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status);
+  animation: dot-breathe 1.2s ease-in-out infinite;
+}
+@keyframes dot-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.55);
+  }
+}
 /* 流式中的气泡边框呼吸 */
 .bubble.ai.streaming {
   border-color: rgba(0, 122, 204, 0.35);
