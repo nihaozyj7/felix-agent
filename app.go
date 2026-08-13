@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bee/agent"
 )
 
 type App struct {
@@ -97,10 +99,8 @@ func (a *App) startup(ctx context.Context) {
 
 /* ================= 大模型对话 ================= */
 
-type ChatMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
+// ChatMsg 对话消息(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+type ChatMsg = agent.ChatMsg
 
 type ChatRequest struct {
 	Prompt  string    `json:"prompt"`
