@@ -445,20 +445,20 @@ func TestStreamLLMWithTools(t *testing.T) {
 // 设 auto 放行;只读工具忽略覆盖直接放行
 func TestToolPermissionOverride(t *testing.T) {
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
-	tool := &Tool{Name: "write_files"}
+	tool := &Tool{Name: "write"}
 
 	// 全局 auto + 单工具 ask → 未确认拒绝(why=ask)
-	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_files": "ask"}}, "c1")
+	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write": "ask"}}, "c1")
 	if allowed || why != "ask" {
 		t.Fatalf("auto+override ask should ask, got allowed=%v why=%q", allowed, why)
 	}
 	// 全局 yolo + 单工具 ask → 单工具覆盖优先,仍按询问
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"write_files": "ask"}}, "c2")
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"write": "ask"}}, "c2")
 	if allowed || why != "ask" {
 		t.Fatalf("yolo+override ask should ask, got allowed=%v why=%q", allowed, why)
 	}
 	// 全局 auto + 单工具 auto → 放行
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write_files": "auto"}}, "c3")
+	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write": "auto"}}, "c3")
 	if !allowed || why != "" {
 		t.Fatalf("auto+override auto should allow, got allowed=%v why=%q", allowed, why)
 	}

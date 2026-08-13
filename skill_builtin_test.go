@@ -24,8 +24,8 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "use_skill") {
 		t.Errorf("description 缺少 use_skill 触发词")
 	}
-	if !strings.Contains(content, "edit_files") {
-		t.Errorf("正文缺少工作流关键工具 edit_files")
+	if !strings.Contains(content, "优先用 edit") {
+		t.Errorf("正文缺少工作流关键工具 edit")
 	}
 	if !strings.Contains(content, "go test ./...") {
 		t.Errorf("正文缺少验证示例 go test ./...")
