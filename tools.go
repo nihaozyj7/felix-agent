@@ -20,7 +20,7 @@ import (
  *   - 内置工具:ls / read / write / grep / remember / forget / use_skill
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
- * 工作区所有权:写入类工具(write / replace / multi_edit)默认只允许落在
+ * 工作区所有权:写入类工具(write / multi_edit)默认只允许落在
  * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
@@ -263,7 +263,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write",
-		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 replace / multi_edit)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
+		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 multi_edit)。参数传对象 {files: [...]},files 为要写入的文件列表,每项 {path, content};如 {\"files\":[{\"path\":\"notes/plan.md\",\"content\":\"...\"}]},可一次写多个文件。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -417,73 +417,6 @@ func init() {
 				return "未找到匹配", nil
 			}
 			return fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n")), nil
-		},
-	})
-
-	registerTool(&Tool{
-		Name:        "replace",
-		Description: "在文件中做精确文本替换(读取 → 替换指定片段 → 写回)。old 必须精确匹配文件中的原文;若 old 出现多次,默认只替换第一处(返回会提示共匹配 X 处);需要全部替换时传 replace_all:true。new 为空表示删除该片段(要删除大段内容时,把目标范围原文作为 old、new 留空即可)。仅限当前对话工作区内的文件。",
-		ReadOnly:    false,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
-				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \n)" },
-				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
-				"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
-			},
-			"required": ["path", "old"]
-		}`),
-		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Path       string `json:"path"`
-				Old        string `json:"old"`
-				New        string `json:"new"`
-				ReplaceAll bool   `json:"replace_all"`
-			}
-			if err := json.Unmarshal(args, &p); err != nil {
-				return "", err
-			}
-			full, err := resolveWritePath(ctx, p.Path)
-			if err != nil {
-				return "", err
-			}
-			if p.Old == "" {
-				return "", fmt.Errorf("old(要替换的原文)不能为空")
-			}
-			info, err := os.Stat(full)
-			if err != nil {
-				return "", fmt.Errorf("无法访问 %s: %v", p.Path, err)
-			}
-			if info.IsDir() {
-				return "", fmt.Errorf("%s 是目录,replace 只支持文件", p.Path)
-			}
-			if info.Size() > 2<<20 {
-				return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
-			}
-			data, err := os.ReadFile(full)
-			if err != nil {
-				return "", err
-			}
-			content := string(data)
-			replaced, matched, count, err := applyReplace(content, p.Old, p.New, p.ReplaceAll)
-			if err != nil {
-				return "", fmt.Errorf("%s: %v", p.Path, err)
-			}
-			if err := os.WriteFile(full, []byte(replaced), 0o644); err != nil {
-				return "", err
-			}
-			noteChangedFile(ctx, full)
-			// 多处匹配时提示实际替换范围:全部替换或只替换第一处
-			note := "已替换 1 处"
-			if matched > 1 {
-				if count == matched {
-					note = fmt.Sprintf("共匹配 %d 处,已全部替换", matched)
-				} else {
-					note = fmt.Sprintf("共匹配 %d 处,已替换第一处", matched)
-				}
-			}
-			return fmt.Sprintf("%s:「%s」→「%s」(文件 %s)", note, truncate(p.Old, 40), truncate(p.New, 40), p.Path), nil
 		},
 	})
 

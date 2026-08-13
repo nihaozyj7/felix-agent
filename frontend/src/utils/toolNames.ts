@@ -3,7 +3,7 @@
 const TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
-  write: '写入文件',  replace: '替换内容',
+  write: '写入文件',
   multi_edit: '批量编辑',
   glob: '搜索文件',  grep: '搜索文本',
   remember: '记住',
@@ -41,7 +41,6 @@ export function toolLabel(name: string): string {
 /** 各内置工具参数 key → 中文标签(授权窗口可读化展示) */
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)', background: '后台启动' },
-  replace: { path: '文件路径', old: '原文本', new: '新文本', replace_all: '全部替换' },
   multi_edit: { args: '编辑列表' },
   glob: { pattern: '模式', dir: '目录' },
   read: { path: '文件路径', start_line: '起始行号', end_line: '结束行号' },
