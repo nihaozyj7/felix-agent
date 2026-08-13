@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"bee/agent"
 )
 
 /* ================= Agent 引擎:模型工具调用循环 =================
@@ -184,78 +186,10 @@ func (a *App) AnswerForm(callId string, answers string) {
 
 /* ---------------- 上下文构建 ---------------- */
 
-// buildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
-// 对话自身即 agent:无独立 agent 定义,工具开关只影响工具 schema 暴露。
-func buildAgentSystem(cfg Settings, ws string) string {
-	var sb strings.Builder
-	sb.WriteString("你是 Bee，一只忙碌又专业的小蜜蜂对话助手！\n")
-	if ws != "" {
-		sb.WriteString("- 当前工作区: " + ws + "\n")
-		sb.WriteString("- 你拥有工作区的所有权限，请记得在文件更新后把他们展示出来！\n")
-	}
-	lang := strings.TrimSpace(cfg.Language)
-	if lang == "" {
-		lang = "中文"
-	}
-	sb.WriteString("- 请始终使用「" + lang + "」回复。\n\n")
-	// 全局记忆(所有对话共享)在前,工作区记忆在后(更具体)
-	if g := globalMemoryText(); strings.TrimSpace(g) != "" {
-		sb.WriteString("## 全局记忆\n")
-		sb.WriteString(strings.TrimSpace(g))
-		sb.WriteString("\n\n")
-	}
-	if mem := workspaceMemory(ws); mem != "" {
-		sb.WriteString(mem)
-		sb.WriteString("\n\n")
-	}
-	if idx := skillIndexText(cfg, ws); idx != "" {
-		sb.WriteString(idx)
-		sb.WriteString("\n")
-	}
-	return strings.TrimSpace(sb.String())
-}
-
-// buildAgentMessages 组装 agent 请求消息序列:
-// [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
-// 末尾整体合并相邻 user 消息(摘要块与首条历史 user、连续 user 等),
-// 保证发给模型的序列 user/assistant 交替。
-// 截断只在这里做一次(前端全量传 history + compactedCount,不得再在前端 slice,
-// 否则双重截断会多丢 compactedCount 条历史);空消息跳过。
-func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string) []map[string]any {
-	if compactedCount > 0 {
-		if compactedCount >= len(history) {
-			history = nil
-		} else {
-			history = history[compactedCount:]
-		}
-	}
-	messages := make([]map[string]any, 0, len(history)+4)
-	if strings.TrimSpace(compactedSummary) != "" {
-		messages = append(messages, map[string]any{"role": "user", "content": summaryMsgPrefix + "\n" + compactedSummary})
-	}
-	for _, m := range history {
-		if m.Role != "user" && m.Role != "assistant" {
-			continue
-		}
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
-	}
-	messages = append(messages, map[string]any{"role": "user", "content": prompt})
-	return mergeAdjacentUsers(messages)
-}
-
 /* ---------------- 非流式带工具调用 ---------------- */
 
-type llmToolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
+// llmToolCall 模型工具调用(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+type llmToolCall = agent.ToolCall
 
 type llmResp struct {
 	Content   string        `json:"content"`
@@ -334,7 +268,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}()
 
 	// 上下文
-	system := buildAgentSystem(cfg, ws)
+	system := agent.BuildAgentSystem(cfg.agentConfig(), ws, a)
 	actx := context.WithValue(ctx, agentCtxKey("workspace"), ws)
 	actx = context.WithValue(actx, agentCtxKey("app"), a)
 	actx = context.WithValue(actx, agentCtxKey("convId"), req.ConvId)
@@ -344,7 +278,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// 用摘要替换已覆盖的前段历史,避免每轮重复压缩同样的旧内容(A1)。
 	// 注意:截断只在这里做一次(前端全量传 history + compactedCount,见
 	// buildAgentMessages),两端不能重复 slice,否则会多丢 compactedCount 条历史。
-	messages := buildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt)
+	messages := agent.BuildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt)
 
 	// 工具调用轮数不设上限(由模型自行决定何时结束),疑似死循环由循环检测兜底:
 	// 相同「工具名+参数指纹」出现 loopRepeatTimes 次、或连续多轮调用相同工具名
@@ -353,7 +287,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// 上下文预算:前端解析模型上下文窗口(auto 按模型表匹配)后传入;0 = 兜底默认
 	ctxLimit := req.MaxContextTokens
 	if ctxLimit <= 0 {
-		ctxLimit = defaultContextTokens
+		ctxLimit = agent.DefaultContextTokens
 	}
 
 	var totalUsage Usage
@@ -398,7 +332,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			}
 		}
 		// 上下文预算检查:每轮调用前估算一次(毫秒级);超过阈值才触发摘要压缩(低频)
-		if est := estimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
+		if est := agent.EstimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
 			if removed, covered, summary := a.compactMessages(ctx, req.ConvId, baseURL, apiKey, cfg, &messages, ctxLimit); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
