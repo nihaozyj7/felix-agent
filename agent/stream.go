@@ -1,0 +1,398 @@
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+/* ---------------- 思考模式参数 ---------------- */
+
+// 思考强度档位(前端下拉选择):off 关闭 / low / medium / high
+const (
+	ThinkingOff    = "off"
+	ThinkingLow    = "low"
+	ThinkingMedium = "medium"
+	ThinkingHigh   = "high"
+)
+
+// thinkingStrengthRules 按模型家族匹配「思考强度 → 请求参数」注入规则。
+// 各家实现(2026-08 调研):
+//   - OpenAI o1/o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考,low/medium/high 强度)
+//   - DeepSeek v4(-pro/-flash):thinking.type 开关 + reasoning_effort 强度
+//     (官方取值 low/high/xhigh/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
+//   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)
+//   - Kimi K3:顶层 reasoning_effort(low/medium/high;off 无法确认 none 支持,不注入)
+//   - Kimi K2 及旧版:thinking 开关(无强度档)
+//   - GLM / 智谱:thinking.type 开关(无强度档)
+//   - 豆包 doubao:thinking.type 开关(enabled/disabled/auto,无强度档)
+//   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
+var thinkingStrengthRules = []struct {
+	Keys   []string
+	Params func(level string) map[string]any
+}{
+	// OpenAI 推理系列:reasoning_effort(none 关闭思考)
+	{Keys: []string{"o1", "o3", "o4", "gpt-5", "codex"}, Params: func(level string) map[string]any {
+		effort := "high"
+		switch level {
+		case ThinkingOff:
+			effort = "none"
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingMedium:
+			effort = "medium"
+		}
+		return map[string]any{"reasoning_effort": effort}
+	}},
+	// DeepSeek v4:thinking.type + reasoning_effort(medium → high,v4 无 medium 档)
+	{Keys: []string{"deepseek"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		effort := "high"
+		if level == ThinkingLow {
+			effort = "low"
+		}
+		return map[string]any{
+			"thinking":         map[string]any{"type": "enabled"},
+			"reasoning_effort": effort,
+		}
+	}},
+	// 通义千问混合思考:enable_thinking + thinking_budget(思考预算,越强预算越高)
+	{Keys: []string{"qwen"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"enable_thinking": false}
+		}
+		budget := map[string]int{ThinkingLow: 1024, ThinkingMedium: 4096, ThinkingHigh: 8192}
+		b := budget[ThinkingMedium]
+		if v, ok := budget[level]; ok {
+			b = v
+		}
+		return map[string]any{"enable_thinking": true, "thinking_budget": b}
+	}},
+	// Kimi K3:顶层 reasoning_effort(off 无法确认 none 支持,不注入仍由模型决定)
+	{Keys: []string{"kimi-k3", "moonshot-k3"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return nil
+		}
+		effort := "medium"
+		switch level {
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingHigh:
+			effort = "high"
+		}
+		return map[string]any{"reasoning_effort": effort}
+	}},
+	// Kimi K2 及旧版:thinking 开关(无强度档)
+	{Keys: []string{"kimi", "moonshot"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": false}
+		}
+		return map[string]any{"thinking": true}
+	}},
+	// GLM / 智谱:thinking.type 开关(无强度档)
+	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
+	}},
+	// 豆包 doubao:thinking.type 开关(无强度档;auto 档暂不暴露)
+	{Keys: []string{"doubao", "byteplus", "seed"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
+	}},
+}
+
+// ThinkingParamFor 按模型名与思考强度返回注入参数;纯推理模型
+// (模型名含 reasoner/thinking)无法关闭/调强度,返回 nil 不注入。
+// 未匹配任何规则家族(含自定义网关直通模型)同样不注入,交由服务端默认。
+func ThinkingParamFor(model, level string) map[string]any {
+	m := strings.ToLower(model)
+	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
+		return nil
+	}
+	for _, rule := range thinkingStrengthRules {
+		for _, k := range rule.Keys {
+			if strings.Contains(m, k) {
+				return rule.Params(level)
+			}
+		}
+	}
+	return nil
+}
+
+/* ---------------- 流式带工具调用 ---------------- */
+
+// DefaultTemperature 温度默认值:与多数模型默认一致;仅当显式调整(≠默认)时
+// 才注入请求,避免推理模型/第三方网关拒绝 temperature 参数(400)。
+const DefaultTemperature = 0.7
+
+// Resp 一次流式模型调用的解析结果。
+type Resp struct {
+	Content   string     `json:"content"`
+	Reasoning string     `json:"reasoning"`
+	ToolCalls []ToolCall `json:"toolCalls"`
+	Usage     Usage      `json:"usage"`
+}
+
+// StreamLLM 流式调用(stream:true),通过回调实时推送思考/正文段增量,
+// 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments)。
+// 段语义:思考段与正文段顺序忠实反映到达顺序;段 id 由本函数生成
+// (think-<round>-<n> / text-<round>),回调首个增量即代表段创建。
+// 工具名在流中首次出现时即通过 onToolStart 上报。
+// idleTimeout 为流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
+// 无任何数据到达视为连接卡死,主动断开(替代总时长超时,长思考不断流)。
+func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model, system string,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round int,
+	idleTimeout time.Duration,
+	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
+	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*Resp, error) {
+
+	body := map[string]any{
+		"model":    model,
+		"messages": messages,
+		"stream":   true,
+	}
+	if strings.TrimSpace(system) != "" {
+		body["messages"] = append([]map[string]any{{"role": "system", "content": system}}, messages...)
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+		body["tool_choice"] = "auto"
+	}
+	// 输出上限不设硬性限制:由模型按内容自行决定输出长度
+	// (不再注入 max_tokens / max_completion_tokens)
+	/* 温度:仅当用户显式调整(≠默认)时才注入,保持默认行为与升级前一致
+	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
+	if temperature >= 0 && temperature != DefaultTemperature {
+		body["temperature"] = temperature
+	}
+	if tp := ThinkingParamFor(model, thinking); tp != nil {
+		for k, v := range tp {
+			body[k] = v
+		}
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
+	}
+
+	// tool_calls 增量累积:index -> 累积器
+	type tcAcc struct {
+		ID, Name, Args string
+	}
+	tcMap := map[int]*tcAcc{}
+
+	var fullContent, fullReasoning strings.Builder
+	var usage Usage
+	// 段状态:当前打开的思考/正文段 id(段序忠实反映到达顺序,思考增量不丢弃)
+	thinkSeg := ""
+	textSeg := ""
+	thinkN := 0
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	// 流空闲超时:从最后一次收到数据开始计时,超过 idleTimeout 无任何数据
+	// 即断开;正常长思考(思考 token 持续到达)不受总时长限制。
+	var idleTimedOut atomic.Bool
+	idleTimer := time.NewTimer(idleTimeout)
+	defer idleTimer.Stop()
+	idleDone := make(chan struct{})
+	defer close(idleDone)
+	go func() {
+		select {
+		case <-idleTimer.C:
+			idleTimedOut.Store(true)
+			resp.Body.Close() // 中断 scanner.Scan()
+		case <-idleDone:
+		}
+	}()
+	feedIdleTimer := func() {
+		if !idleTimer.Stop() {
+			select {
+			case <-idleTimer.C: // 已到期:排空
+			default:
+			}
+		}
+		idleTimer.Reset(idleTimeout)
+	}
+	feedIdleTimer()
+	for scanner.Scan() {
+		feedIdleTimer() // 收到一行后重置,超时从这一刻重新计算
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning_content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Usage *struct {
+				PromptTokens            int `json:"prompt_tokens"`
+				CompletionTokens        int `json:"completion_tokens"`
+				PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
+				PromptCacheMissTokens   int `json:"prompt_cache_miss_tokens"`
+				CacheHitTokens          int `json:"cache_hit_tokens"`
+				CacheMissTokens         int `json:"cache_miss_tokens"`
+				ReasoningTokens         int `json:"reasoning_tokens"`
+				CompletionTokensDetails *struct {
+					ReasoningTokens int `json:"reasoning_tokens"`
+				} `json:"completion_tokens_details"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if chunk.Usage != nil {
+			hit, miss := chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens
+			if hit == 0 && miss == 0 {
+				hit, miss = chunk.Usage.CacheHitTokens, chunk.Usage.CacheMissTokens
+			}
+			reasoning := chunk.Usage.ReasoningTokens
+			if reasoning == 0 && chunk.Usage.CompletionTokensDetails != nil {
+				reasoning = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+			}
+			usage = Usage{
+				PromptTokens:     chunk.Usage.PromptTokens,
+				CompletionTokens: chunk.Usage.CompletionTokens,
+				CacheHitTokens:   hit,
+				CacheMissTokens:  miss,
+				ReasoningTokens:  reasoning,
+			}
+		}
+		for _, ch := range chunk.Choices {
+			d := ch.Delta
+			if d.Content != "" {
+				fullContent.WriteString(d.Content)
+				if textSeg == "" {
+					// 正文首增量:闭合思考段,创建正文段(思考必在正文前)
+					if thinkSeg != "" && onThinkEnd != nil {
+						onThinkEnd(thinkSeg)
+						thinkSeg = ""
+					}
+					textSeg = fmt.Sprintf("text-%d", round)
+				}
+				if onTextDelta != nil {
+					onTextDelta(textSeg, d.Content)
+				}
+			}
+			if d.Reasoning != "" {
+				// 思考增量始终保留:正文未开始时归入当前思考段;正文已开始
+				// (异常交错)则新建思考段追加,段序列忠实反映到达顺序,不丢内容
+				fullReasoning.WriteString(d.Reasoning)
+				if thinkSeg == "" {
+					thinkN++
+					thinkSeg = fmt.Sprintf("think-%d-%d", round, thinkN)
+				}
+				if onThinkDelta != nil {
+					onThinkDelta(thinkSeg, d.Reasoning)
+				}
+			}
+			for _, tc := range d.ToolCalls {
+				acc := tcMap[tc.Index]
+				if acc == nil {
+					acc = &tcAcc{}
+					tcMap[tc.Index] = acc
+				}
+				if tc.ID != "" {
+					acc.ID = tc.ID
+				}
+				if tc.Function.Name != "" && acc.Name == "" {
+					acc.Name = tc.Function.Name
+					if onToolStart != nil {
+						onToolStart(tc.Index, acc.Name)
+					}
+				}
+				acc.Args += tc.Function.Arguments
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		if idleTimedOut.Load() && ctx.Err() == nil {
+			return nil, fmt.Errorf("模型响应空闲超时(%.0fs 无数据到达)", idleTimeout.Seconds())
+		}
+		return nil, err
+	}
+	// 流结束:若思考段仍开着(本轮只有思考无正文),闭合它
+	if thinkSeg != "" && onThinkEnd != nil {
+		onThinkEnd(thinkSeg)
+		thinkSeg = ""
+	}
+
+	// 按 index 升序还原 tool_calls
+	out := &Resp{
+		Content:   fullContent.String(),
+		Reasoning: fullReasoning.String(),
+		Usage:     usage,
+	}
+	indexes := make([]int, 0, len(tcMap))
+	for idx := range tcMap {
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+	for _, idx := range indexes {
+		acc := tcMap[idx]
+		out.ToolCalls = append(out.ToolCalls, ToolCall{
+			ID:   acc.ID,
+			Type: "function",
+			Function: struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}{acc.Name, acc.Args},
+		})
+	}
+	return out, nil
+}
+
+// truncate 截断字符串到 n 个字符(按 rune,避免切断多字节字符)。
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

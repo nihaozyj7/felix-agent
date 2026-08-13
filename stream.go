@@ -32,124 +32,17 @@ func (a *App) emitStream(ev StreamEvent) {
 	runtime.EventsEmit(a.ctx, streamEventTopic, ev)
 }
 
-/* 思考模式参数字典:按模型名关键词匹配主流供应商的请求体参数。
- * 开关由用户设置控制(开启=思考,关闭=不思考);纯推理模型
- * (模型名含 reasoner/thinking)不支持参数关闭,返回 nil 不注入。 */
-/* 思考强度档位(前端下拉选择):off 关闭 / low / medium / high */
+/* 思考模式参数字典:定义迁移至 bee/agent 包,此处保留别名,便于现有代码与测试兼容。 */
 const (
-	thinkingOff    = "off"
-	thinkingLow    = "low"
-	thinkingMedium = "medium"
-	thinkingHigh   = "high"
+	thinkingOff    = agent.ThinkingOff
+	thinkingLow    = agent.ThinkingLow
+	thinkingMedium = agent.ThinkingMedium
+	thinkingHigh   = agent.ThinkingHigh
 )
 
-// thinkingStrengthRules 按模型家族匹配「思考强度 → 请求参数」注入规则。
-// 各家实现(2026-08 调研):
-//   - OpenAI o1/o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考,low/medium/high 强度)
-//   - DeepSeek v4(-pro/-flash):thinking.type 开关 + reasoning_effort 强度
-//     (官方取值 low/high/xhigh/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
-//   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)
-//   - Kimi K3:顶层 reasoning_effort(low/medium/high;off 无法确认 none 支持,不注入)
-//   - Kimi K2 及旧版:thinking 开关(无强度档)
-//   - GLM / 智谱:thinking.type 开关(无强度档)
-//   - 豆包 doubao:thinking.type 开关(enabled/disabled/auto,无强度档)
-//   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 thinkingParamFor)
-var thinkingStrengthRules = []struct {
-	Keys   []string
-	Params func(level string) map[string]any
-}{
-	// OpenAI 推理系列:reasoning_effort(none 关闭思考)
-	{Keys: []string{"o1", "o3", "o4", "gpt-5", "codex"}, Params: func(level string) map[string]any {
-		effort := "high"
-		switch level {
-		case thinkingOff:
-			effort = "none"
-		case thinkingLow:
-			effort = "low"
-		case thinkingMedium:
-			effort = "medium"
-		}
-		return map[string]any{"reasoning_effort": effort}
-	}},
-	// DeepSeek v4:thinking.type + reasoning_effort(medium → high,v4 无 medium 档)
-	{Keys: []string{"deepseek"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
-		}
-		effort := "high"
-		if level == thinkingLow {
-			effort = "low"
-		}
-		return map[string]any{
-			"thinking":         map[string]any{"type": "enabled"},
-			"reasoning_effort": effort,
-		}
-	}},
-	// 通义千问混合思考:enable_thinking + thinking_budget(思考预算,越强预算越高)
-	{Keys: []string{"qwen"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return map[string]any{"enable_thinking": false}
-		}
-		budget := map[string]int{thinkingLow: 1024, thinkingMedium: 4096, thinkingHigh: 8192}
-		b := budget[thinkingMedium]
-		if v, ok := budget[level]; ok {
-			b = v
-		}
-		return map[string]any{"enable_thinking": true, "thinking_budget": b}
-	}},
-	// Kimi K3:顶层 reasoning_effort(off 无法确认 none 支持,不注入仍由模型决定)
-	{Keys: []string{"kimi-k3", "moonshot-k3"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return nil
-		}
-		effort := "medium"
-		switch level {
-		case thinkingLow:
-			effort = "low"
-		case thinkingHigh:
-			effort = "high"
-		}
-		return map[string]any{"reasoning_effort": effort}
-	}},
-	// Kimi K2 及旧版:thinking 开关(无强度档)
-	{Keys: []string{"kimi", "moonshot"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return map[string]any{"thinking": false}
-		}
-		return map[string]any{"thinking": true}
-	}},
-	// GLM / 智谱:thinking.type 开关(无强度档)
-	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
-		}
-		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
-	}},
-	// 豆包 doubao:thinking.type 开关(无强度档;auto 档暂不暴露)
-	{Keys: []string{"doubao", "byteplus", "seed"}, Params: func(level string) map[string]any {
-		if level == thinkingOff {
-			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
-		}
-		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
-	}},
-}
-
-// thinkingParamFor 按模型名与思考强度返回注入参数;纯推理模型
-// (模型名含 reasoner/thinking)无法关闭/调强度,返回 nil 不注入。
-// 未匹配任何规则家族(含自定义网关直通模型)同样不注入,交由服务端默认。
+// thinkingParamFor 委托 agent.ThinkingParamFor(定义已迁移至 bee/agent 包)。
 func thinkingParamFor(model, level string) map[string]any {
-	m := strings.ToLower(model)
-	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
-		return nil
-	}
-	for _, rule := range thinkingStrengthRules {
-		for _, k := range rule.Keys {
-			if strings.Contains(m, k) {
-				return rule.Params(level)
-			}
-		}
-	}
-	return nil
+	return agent.ThinkingParamFor(model, level)
 }
 
 // StartStream 发起流式对话:SSE 增量(正文 + 思考内容)通过 "chat:stream" 事件推送。

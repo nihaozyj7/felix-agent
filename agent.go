@@ -1,19 +1,13 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"io"
 	"log"
-	"net/http"
 	"runtime/debug"
-	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"bee/agent"
@@ -191,12 +185,8 @@ func (a *App) AnswerForm(callId string, answers string) {
 // llmToolCall 模型工具调用(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
 type llmToolCall = agent.ToolCall
 
-type llmResp struct {
-	Content   string        `json:"content"`
-	Reasoning string        `json:"reasoning"`
-	ToolCalls []llmToolCall `json:"toolCalls"`
-	Usage     Usage         `json:"usage"`
-}
+// llmResp 流式调用结果(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+type llmResp = agent.Resp
 
 /* ---------------- 工具执行与分发 ---------------- */
 
@@ -660,249 +650,12 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 	}
 }
 
-// streamLLMWithTools 流式调用(stream:true),通过回调实时推送思考/正文段增量,
-// 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments)。
-// 段语义:思考段与正文段顺序忠实反映到达顺序——正常模型先出思考后出正文;
-// 若正文开始后又收到思考增量(异常交错),保留内容并新建思考段追加,不丢数据;
-// 段 id 由本函数生成(think-<round>-<n> / text-<round>),回调首个增量即代表段创建。
-// 工具名在流中首次出现时即通过 onToolStart 上报(前端可立即显示工具名与转圈动画);
-// 流结束后返回完整 content、reasoning、tool_calls 与 usage。
+// streamLLMWithTools 流式调用(委托 agent.StreamLLM;保留宿主侧包装,便于现有代码与测试兼容)。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
 	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round int,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*llmResp, error) {
-
-	body := map[string]any{
-		"model":    model,
-		"messages": messages,
-		"stream":   true,
-	}
-	if strings.TrimSpace(system) != "" {
-		body["messages"] = append([]map[string]any{{"role": "system", "content": system}}, messages...)
-	}
-	if len(tools) > 0 {
-		body["tools"] = tools
-		body["tool_choice"] = "auto"
-	}
-	// 输出上限不设硬性限制:由模型按内容自行决定输出长度
-	// (不再注入 max_tokens / max_completion_tokens)
-	/* 温度:仅当用户显式调整(≠默认 0.7)时才注入,保持默认行为与升级前一致
-	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
-	if temperature >= 0 && temperature != defaultTemperature {
-		body["temperature"] = temperature
-	}
-	if tp := thinkingParamFor(model, thinking); tp != nil {
-		for k, v := range tp {
-			body[k] = v
-		}
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	client := a.llmHTTPClient()
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
-	}
-
-	// tool_calls 增量累积:index -> 累积器
-	type tcAcc struct {
-		ID, Name, Args string
-	}
-	tcMap := map[int]*tcAcc{}
-
-	var fullContent, fullReasoning strings.Builder
-	var usage Usage
-	// 段状态:当前打开的思考/正文段 id(段序忠实反映到达顺序,思考增量不丢弃)
-	thinkSeg := ""
-	textSeg := ""
-	thinkN := 0
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	// 流空闲超时:从最后一次收到数据开始计时,超过 agentStreamIdleTime 无任何
-	// 数据即断开(思考停顿/连接假死不再无限挂起);正常长思考(思考 token 持续
-	// 到达)不受总时长限制。实现:后台 timer 每次读到数据重置,到期关闭响应体
-	// 中断阻塞中的读取,并标记空闲超时以便区分正常结束/用户取消。
-	var idleTimedOut atomic.Bool
-	idleTimer := time.NewTimer(agentStreamIdleTime)
-	defer idleTimer.Stop()
-	idleDone := make(chan struct{})
-	defer close(idleDone)
-	go func() {
-		select {
-		case <-idleTimer.C:
-			idleTimedOut.Store(true)
-			resp.Body.Close() // 中断 scanner.Scan()
-		case <-idleDone:
-		}
-	}()
-	feedIdleTimer := func() {
-		if !idleTimer.Stop() {
-			select {
-			case <-idleTimer.C: // 已到期:排空
-			default:
-			}
-		}
-		idleTimer.Reset(agentStreamIdleTime)
-	}
-	feedIdleTimer()
-	for scanner.Scan() {
-		feedIdleTimer() // 收到一行后重置,超时从这一刻重新计算
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
-			break
-		}
-		var chunk struct {
-			Choices []struct {
-				Delta struct {
-					Content   string `json:"content"`
-					Reasoning string `json:"reasoning_content"`
-					ToolCalls []struct {
-						Index    int    `json:"index"`
-						ID       string `json:"id"`
-						Type     string `json:"type"`
-						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"delta"`
-			} `json:"choices"`
-			Usage *struct {
-				PromptTokens            int `json:"prompt_tokens"`
-				CompletionTokens        int `json:"completion_tokens"`
-				PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
-				PromptCacheMissTokens   int `json:"prompt_cache_miss_tokens"`
-				CacheHitTokens          int `json:"cache_hit_tokens"`
-				CacheMissTokens         int `json:"cache_miss_tokens"`
-				ReasoningTokens         int `json:"reasoning_tokens"`
-				CompletionTokensDetails *struct {
-					ReasoningTokens int `json:"reasoning_tokens"`
-				} `json:"completion_tokens_details"`
-			} `json:"usage"`
-		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
-		}
-		if chunk.Usage != nil {
-			hit, miss := chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens
-			if hit == 0 && miss == 0 {
-				hit, miss = chunk.Usage.CacheHitTokens, chunk.Usage.CacheMissTokens
-			}
-			// 思考 token:顶层 reasoning_tokens 或
-			// completion_tokens_details.reasoning_tokens 均可
-			reasoning := chunk.Usage.ReasoningTokens
-			if reasoning == 0 && chunk.Usage.CompletionTokensDetails != nil {
-				reasoning = chunk.Usage.CompletionTokensDetails.ReasoningTokens
-			}
-			usage = Usage{
-				PromptTokens:     chunk.Usage.PromptTokens,
-				CompletionTokens: chunk.Usage.CompletionTokens,
-				CacheHitTokens:   hit,
-				CacheMissTokens:  miss,
-				ReasoningTokens:  reasoning,
-			}
-		}
-		for _, ch := range chunk.Choices {
-			d := ch.Delta
-			if d.Content != "" {
-				fullContent.WriteString(d.Content)
-				if textSeg == "" {
-					// 正文首增量:闭合思考段,创建正文段(思考必在正文前)
-					if thinkSeg != "" && onThinkEnd != nil {
-						onThinkEnd(thinkSeg)
-						thinkSeg = ""
-					}
-					textSeg = fmt.Sprintf("text-%d", round)
-				}
-				if onTextDelta != nil {
-					onTextDelta(textSeg, d.Content)
-				}
-			}
-			if d.Reasoning != "" {
-				// 思考增量始终保留:正文未开始时归入当前思考段;正文已开始
-				// (异常交错,如先出正文后补思考)则新建思考段追加,段序列忠实
-				// 反映到达顺序,不丢内容
-				fullReasoning.WriteString(d.Reasoning)
-				if thinkSeg == "" {
-					thinkN++
-					thinkSeg = fmt.Sprintf("think-%d-%d", round, thinkN)
-				}
-				if onThinkDelta != nil {
-					onThinkDelta(thinkSeg, d.Reasoning)
-				}
-			}
-			for _, tc := range d.ToolCalls {
-				acc := tcMap[tc.Index]
-				if acc == nil {
-					acc = &tcAcc{}
-					tcMap[tc.Index] = acc
-				}
-				if tc.ID != "" {
-					acc.ID = tc.ID
-				}
-				if tc.Function.Name != "" && acc.Name == "" {
-					acc.Name = tc.Function.Name
-					// 工具名一到即上报(前端立即显示工具名 + 转圈动画)
-					if onToolStart != nil {
-						onToolStart(tc.Index, acc.Name)
-					}
-				}
-				acc.Args += tc.Function.Arguments
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		if idleTimedOut.Load() && ctx.Err() == nil {
-			return nil, fmt.Errorf("模型响应空闲超时(%.0fs 无数据到达)", agentStreamIdleTime.Seconds())
-		}
-		return nil, err
-	}
-	// 流结束:若思考段仍开着(本轮只有思考无正文),闭合它
-	if thinkSeg != "" && onThinkEnd != nil {
-		onThinkEnd(thinkSeg)
-		thinkSeg = ""
-	}
-
-	// 按 index 升序还原 tool_calls
-	out := &llmResp{
-		Content:   fullContent.String(),
-		Reasoning: fullReasoning.String(),
-		Usage:     usage,
-	}
-	indexes := make([]int, 0, len(tcMap))
-	for idx := range tcMap {
-		indexes = append(indexes, idx)
-	}
-	sort.Ints(indexes)
-	for _, idx := range indexes {
-		acc := tcMap[idx]
-		out.ToolCalls = append(out.ToolCalls, llmToolCall{
-			ID:   acc.ID,
-			Type: "function",
-			Function: struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			}{acc.Name, acc.Args},
-		})
-	}
-	return out, nil
+	return agent.StreamLLM(ctx, a.llmHTTPClient(), baseURL, apiKey, model, system,
+		messages, tools, thinking, temperature, round, agentStreamIdleTime,
+		onThinkDelta, onThinkEnd, onTextDelta, onToolStart)
 }
