@@ -298,6 +298,11 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         </div>
       </div>
       <div v-else class="flex flex-col gap-1.5 min-w-0">
+        <!-- 空状态:流式已开始但尚未收到任何段(思考/正文/工具)时,显示呼吸小球标识正在等待 -->
+        <div v-if="msg.streaming && segs.length === 0" class="bubble ai flex items-center gap-2.5">
+          <span class="wait-dot" />
+          <span class="text-[13px] text-text-secondary">正在等待回复…</span>
+        </div>
         <!-- 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
          * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
          * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
