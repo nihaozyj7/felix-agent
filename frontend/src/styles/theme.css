@@ -243,23 +243,16 @@ body {
 /* 遮罩与弹窗骨架已迁移到 tailwind.css(@layer components:.overlay/.dialog/.dialog-head/.dialog-body,动画 keyframes 同步迁移) */
 /* ============ 流式回复动画 ============ */
 /* 消息进入动画已迁移到 tailwind.css(keyframes msg-in),模板用 animate-[msg-in_0.2s_ease] */
-/* 流式光标 */
+/* 流式光标(呼吸小球:行内 6px 圆点,缩放 + 透明度;与空状态等待小球同源动画) */
 .stream-cursor {
   display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-left: 2px;
-  vertical-align: -0.1em;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  vertical-align: -0.05em;
+  border-radius: 50%;
   background: var(--status);
-  animation: cursor-blink 0.9s steps(2) infinite;
-}
-@keyframes cursor-blink {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0;
-  }
+  animation: dot-breathe 1.2s ease-in-out infinite;
 }
 /* 呼吸小球(空状态:AI 尚未输出任何内容时的等待圆点,缩放 + 透明度) */
 .wait-dot {
