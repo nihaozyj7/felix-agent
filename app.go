@@ -24,6 +24,9 @@ type App struct {
 	// 工具调用确认(ask 模式):callId -> 等待中的确认
 	toolAskMu  sync.Mutex
 	toolAskMap map[string]*toolAskEntry
+	// 表单提问(ask_user):callId -> 等待中的表单
+	formMu  sync.Mutex
+	formMap map[string]*formEntry
 	// 循环检测确认:requestId -> 等待中的确认(用户决定继续/结束)
 	loopAskMu  sync.Mutex
 	loopAskMap map[string]chan bool
@@ -46,6 +49,7 @@ func NewApp() *App {
 		mcp:        newMCPManager(),
 		toolAskMap: map[string]*toolAskEntry{},
 		loopAskMap: map[string]chan bool{},
+		formMap:    map[string]*formEntry{},
 		bgTasks:    map[string]*bgTask{},
 	}
 }

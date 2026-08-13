@@ -272,5 +272,93 @@ func init() {
 			return sb.String(), nil
 		},
 	})
+
+	registerTool(&Tool{
+		Name:        "ask_user",
+		Description: "向用户提问收集信息(表单)。参数传对象 {title, questions:[...]},questions 为问题列表,每项 {id, title, type, options, required, placeholder};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options(字符串数组),text 可提供 placeholder(输入提示)。用于需要用户补充信息才能继续的场景(如选择方案、补充参数、确认偏好),调用后暂停等待用户填写并提交。",
+		ReadOnly:    true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"title": { "type": "string", "description": "表单标题(可选)" },
+				"questions": {
+					"type": "array",
+					"description": "问题列表",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": { "type": "string", "description": "问题唯一标识(回传结果用)" },
+							"title": { "type": "string", "description": "问题标题" },
+							"type": { "type": "string", "enum": ["single", "multi", "text"], "description": "题型:single 单选 / multi 多选 / text 输入框" },
+							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)" },
+							"required": { "type": "boolean", "description": "是否必填" },
+							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" }
+						},
+						"required": ["id", "title", "type"]
+					},
+					"minItems": 1
+				}
+			},
+			"required": ["questions"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			// 校验表单定义(非法则直接报错,不发事件)
+			if _, err := parseAskForm(args); err != nil {
+				return "", err
+			}
+			a := toolAppFromCtx(ctx)
+			convId, _ := ctx.Value(agentCtxKey("convId")).(string)
+			callId, _ := ctx.Value(agentCtxKey("callId")).(string)
+			requestId, _ := ctx.Value(agentCtxKey("requestId")).(string)
+			if callId == "" {
+				return "", fmt.Errorf("ask_user 缺少工具调用上下文(callId)")
+			}
+			// 发表单事件并阻塞等待用户提交
+			return a.requestForm(ctx, convId, requestId, callId, string(args))
+		},
+	})
+}
+
+// askFormQuestion 一个表单问题
+type askFormQuestion struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Type        string   `json:"type"` // single / multi / text
+	Options     []string `json:"options"`
+	Required    bool     `json:"required"`
+	Placeholder string   `json:"placeholder"`
+}
+
+// parseAskForm 解析并校验 ask_user 的表单参数,返回规范化后的表单 JSON。
+func parseAskForm(args json.RawMessage) (string, error) {
+	var form struct {
+		Title     string            `json:"title"`
+		Questions []askFormQuestion `json:"questions"`
+	}
+	if err := json.Unmarshal(args, &form); err != nil {
+		return "", fmt.Errorf("表单参数解析失败: %v", err)
+	}
+	if len(form.Questions) == 0 {
+		return "", fmt.Errorf("questions 至少需要 1 项")
+	}
+	for i, q := range form.Questions {
+		if strings.TrimSpace(q.ID) == "" {
+			return "", fmt.Errorf("第 %d 个问题缺少 id", i+1)
+		}
+		if strings.TrimSpace(q.Title) == "" {
+			return "", fmt.Errorf("第 %d 个问题(%s)缺少 title", i+1, q.ID)
+		}
+		switch q.Type {
+		case "single", "multi":
+			if len(q.Options) == 0 {
+				return "", fmt.Errorf("第 %d 个问题(%s)单选/多选需提供 options", i+1, q.ID)
+			}
+		case "text":
+			// 无额外校验
+		default:
+			return "", fmt.Errorf("第 %d 个问题(%s)type 非法:%s(应为 single/multi/text)", i+1, q.ID, q.Type)
+		}
+	}
+	return string(args), nil
 }
 

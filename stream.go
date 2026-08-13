@@ -37,7 +37,7 @@ type Usage struct {
 }
 
 type StreamEvent struct {
-	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_result" | "tool_ask" | "usage" | "loop_detected" | "context_compacted" | "done" | "error"
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "done" | "error"
 	Seq  uint64 `json:"seq"`  // 事件全局序号(emitStream 统一分配,单调递增)
 	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
 	SegId        string `json:"segId,omitempty"`

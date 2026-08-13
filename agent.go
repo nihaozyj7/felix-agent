@@ -137,6 +137,51 @@ func (a *App) AnswerToolAsk(callId string, allow bool) {
 	}
 }
 
+/* ---------------- 表单提问流(ask_user) ---------------- */
+
+type formEntry struct {
+	ch chan string
+}
+
+// requestForm 发起一次用户表单提问:发 tool_form 事件并阻塞等待前端 AnswerForm。
+// 取消或超时视为失败。
+func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error) {
+	ch := make(chan string, 1)
+	a.formMu.Lock()
+	a.formMap[callId] = &formEntry{ch: ch}
+	a.formMu.Unlock()
+	defer func() {
+		a.formMu.Lock()
+		delete(a.formMap, callId)
+		a.formMu.Unlock()
+	}()
+	a.emitStream(StreamEvent{
+		Kind: "tool_form", ConvId: convId, RequestId: requestId,
+		CallId: callId, Tool: "ask_user", Args: formJSON,
+	})
+	select {
+	case answers := <-ch:
+		return answers, nil
+	case <-ctx.Done():
+		return "", fmt.Errorf("用户取消了表单填写")
+	case <-time.After(10 * time.Minute):
+		return "", fmt.Errorf("用户未在限定时间内填写表单")
+	}
+}
+
+// AnswerForm 前端对表单的提交结果(answers 为可读化回答文本)
+func (a *App) AnswerForm(callId string, answers string) {
+	a.formMu.Lock()
+	e, ok := a.formMap[callId]
+	if ok {
+		delete(a.formMap, callId)
+	}
+	a.formMu.Unlock()
+	if ok {
+		e.ch <- answers
+	}
+}
+
 /* ---------------- 上下文构建 ---------------- */
 
 // buildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
@@ -543,6 +588,9 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 			if toolName != "run_command" {
 				toolCtx, tCancel = context.WithTimeout(actx, agentToolTime)
 			}
+			// 注入工具调用上下文(ask_user 发表单/阻塞需要 callId、requestId)
+			toolCtx = context.WithValue(toolCtx, agentCtxKey("callId"), callId)
+			toolCtx = context.WithValue(toolCtx, agentCtxKey("requestId"), req.RequestId)
 			result, err := a.executeTool(toolCtx, toolName, argsRaw)
 			tCancel()
 
