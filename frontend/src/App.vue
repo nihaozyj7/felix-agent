@@ -1436,7 +1436,7 @@ const toggleTheme = () =>
       <Sidebar
         :conversations="conversations"
         :active-id="activeId"
-        :style="{ width: sidebarW }"
+        :style="{ width: sidebarW + 'px' }"
         :on-open-folder="() => void openFolder()"
         :on-select="selectConv"
         :on-new="newConv"
