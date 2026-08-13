@@ -146,7 +146,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	msg := "对话: " + title
 	now := time.Now()
 	hash, err := wt.Commit(msg, &git.CommitOptions{
-		Author: &object.Signature{Name: "nyaachat", Email: "agent@nyaachat.local", When: now},
+		Author: &object.Signature{Name: "bee", Email: "agent@bee.local", When: now},
 	})
 	if err != nil {
 		return CommitResult{Message: "提交失败:" + err.Error()}

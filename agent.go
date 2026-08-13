@@ -143,7 +143,7 @@ func (a *App) AnswerToolAsk(callId string, allow bool) {
 // 对话自身即 agent:无独立 agent 定义,工具开关只影响工具 schema 暴露。
 func buildAgentSystem(cfg Settings, ws string) string {
 	var sb strings.Builder
-	sb.WriteString("你是 NyaaChat！\n")
+	sb.WriteString("你是 Bee，一只忙碌又专业的小蜜蜂对话助手！\n")
 	if ws != "" {
 		sb.WriteString("- 当前工作区: " + ws + "\n")
 		sb.WriteString("- 你拥有工作区的所有权限，请记得在文件更新后把他们展示出来！\n")
