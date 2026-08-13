@@ -764,11 +764,41 @@ const sendPrompt = (
       (s) => (s.type === 'think' || s.type === 'text') && (playCursor.get(s.id) ?? 0) < s.text.length
     );
 
+  /* ---- 渲染合批:每帧最多 patchMsg 一次 ----
+   * 原实现:每个段事件(applyEvent)与每一播放帧(playTick)各自 patchMsg,高速输出
+   * 时一帧内可能 patch 多次(事件到达 + 播放推进叠加),每次都重建 conversations
+   * 数组并触发整个消息列表 diff。合批后统一走 rAF,一帧只刷一次界面。
+   * streaming 用 !playCompleted:接收中与 done 后收尾播放期间都保持 true,
+   * 只在 onPlayComplete / fastFinish(直接 patch)时落 false。 */
+  let renderRaf = 0;
+  let renderDirty = false;
+  const scheduleRender = () => {
+    if (renderDirty) return;
+    renderDirty = true;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      renderDirty = false;
+      patchMsg(convId, aiMsgId, {
+        segments: smodel.segments,
+        view: buildPlayViewLocal(),
+        streaming: !playCompleted,
+      });
+    });
+  };
+  const cancelRender = () => {
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    renderDirty = false;
+  };
+
   /* 播放完成(仅 done 后调用):最终收尾——全量闭合视图、落 text/think/stats、
    * 记录速度样本、标题生成与 git 提交 */
   const onPlayComplete = () => {
     if (playCompleted || !finished) return;
     playCompleted = true;
+    cancelRender();
     const closed = closeStreamModel(smodel);
     const stats: ReplyStats | undefined = lastUsage
       ? {
@@ -822,7 +852,7 @@ const sendPrompt = (
       const step = Math.min((liveRate * dt) / 1000, MAX_PER_FRAME);
       const next = Math.min(cur + step, pending.text.length);
       playCursor.set(pending.id, next);
-      patchMsg(convId, aiMsgId, { segments: smodel.segments, view: buildPlayViewLocal(), streaming: true });
+      scheduleRender();
       if (hasPending()) {
         playRaf = requestAnimationFrame(playTick);
       } else {
@@ -850,6 +880,7 @@ const sendPrompt = (
    * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
   const fastFinish = () => {
     playCompleted = true;
+    cancelRender();
     if (playRaf) {
       cancelAnimationFrame(playRaf);
       playRaf = 0;
@@ -876,12 +907,9 @@ const sendPrompt = (
       smodel = applyStreamEvent(smodel, ev);
     }
     /* 渲染视图由播放器推进;这里同步 view:若前面的文本段已播完(hasPending 为空),
-     * 播放器不会启动,工具段/新内容需随数据到达立即显示,不能等 done 才出现 */
-    patchMsg(convId, aiMsgId, {
-      segments: smodel.segments,
-      view: buildPlayViewLocal(),
-      streaming: !smodel.done,
-    });
+     * 播放器不会启动,工具段/新内容需随数据到达立即显示,不能等 done 才出现。
+     * 合批:只标记「需要刷新」,由 scheduleRender 每帧最多 patchMsg 一次。 */
+    scheduleRender();
     ensurePlay();
   };
 
