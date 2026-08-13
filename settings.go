@@ -123,7 +123,8 @@ var legacyToolRename = map[string]string{
 	"list_dir":        "ls",
 	"read_file":       "read",
 	"replace_in_file": "replace",
-	"write_file":      "edit",
+	"write_file":      "write",
+	"edit":            "write",
 }
 
 // migrateLegacyToolNames 把旧工具名配置迁移到新名(在 normalizeAgentSettings 开头调用)

@@ -31,7 +31,7 @@ func TestSaveLoadSettingsRoundTrip(t *testing.T) {
 	cfg.DefaultModel = "m1"
 	cfg.Models = []string{"m1", "m2"}
 	cfg.PermissionMode = "ask"
-	cfg.ToolPermissions = map[string]string{"edit": "ask", "bad": "yolo"}
+	cfg.ToolPermissions = map[string]string{"write": "ask", "bad": "yolo"}
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -233,17 +233,17 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello world"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// edit:创建嵌套目录写入(参数对象,单文件)
-	tool := findBuiltinTool("edit")
+	// write:创建嵌套目录写入(参数对象,单文件)
+	tool := findBuiltinTool("write")
 	if tool == nil {
-		t.Fatal("edit 缺失")
+		t.Fatal("write 缺失")
 	}
 	res, err := tool.Handler(ctx, json.RawMessage(`{"files":[{"path":"sub/b.md","content":"# hi"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res, "sub/b.md") {
-		t.Fatalf("edit res = %q", res)
+		t.Fatalf("write res = %q", res)
 	}
 	if _, err := os.Stat(filepath.Join(ws, "sub", "b.md")); err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res, "m1.txt") || !strings.Contains(res, "m2.txt") {
-		t.Fatalf("edit multi res = %q", res)
+		t.Fatalf("write multi res = %q", res)
 	}
 	if _, err := os.Stat(filepath.Join(ws, "m1.txt")); err != nil {
 		t.Fatal(err)
@@ -477,7 +477,7 @@ func TestUseSkillTool(t *testing.T) {
 func TestPermissionDecideModes(t *testing.T) {
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
 	ro := &Tool{Name: "read", ReadOnly: true}
-	wr := &Tool{Name: "edit"}
+	wr := &Tool{Name: "write"}
 	// 只读工具任何模式下放行
 	for _, mode := range []string{"auto", "ask", "yolo"} {
 		if ok, _ := a.permissionDecide(ro, Settings{PermissionMode: mode}, "c"); !ok {
@@ -519,7 +519,7 @@ func TestToolAskFlow(t *testing.T) {
 	}
 	done := make(chan bool, 1)
 	go func() {
-		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-1"}, "edit", `{"path":"x"}`)
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-1"}, "write", `{"path":"x"}`)
 		done <- allowed
 	}()
 	waitAsk := func(callId string) *StreamEvent {
@@ -545,7 +545,7 @@ func TestToolAskFlow(t *testing.T) {
 	}
 	// 拒绝
 	go func() {
-		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "edit", "{}")
+		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "write", "{}")
 		done <- allowed
 	}()
 	if waitAsk("call-2") == nil {
