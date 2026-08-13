@@ -5,13 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Bee · 小蜜蜂对话助手</title>
     <script>
-      /* 防主题闪烁:Vue 挂载前按上次保存的主题预设 data-theme,
-       * 避免深/浅色切换后每次启动先闪默认色再跳变。
-       * 主题镜像由 persistSettings 写入 localStorage(wrc-theme)。 */
+      /* 防主题闪烁:Vue 挂载前按上次保存的主题预设 data-theme / data-theme-style,
+       * 避免深/浅色或主题样式切换后每次启动先闪默认色再跳变。
+       * 镜像由 persistSettings 写入 localStorage(wrc-theme / wrc-theme-style)。 */
       (function () {
         try {
           var t = localStorage.getItem('wrc-theme');
           if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+          var s = localStorage.getItem('wrc-theme-style');
+          if (s === 'professional' || s === 'vibrant') document.documentElement.setAttribute('data-theme-style', s);
         } catch (e) {}
       })();
     </script>
