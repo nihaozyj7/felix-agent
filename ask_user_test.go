@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+/* ================= ask_user 表单提问工具 ================= */
+
+// TestParseAskForm 表单定义校验
+func TestParseAskForm(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    string
+		wantErr string // 空表示应通过
+	}{
+		{
+			name:    "合法表单",
+			args:    `{"questions":[{"id":"a","title":"选方案","type":"single","options":["x","y"]},{"id":"b","title":"标签","type":"multi","options":["p","q"]},{"id":"c","title":"名称","type":"text"}]}`,
+			wantErr: "",
+		},
+		{"空 questions", `{"questions":[]}`, "至少需要 1 项"},
+		{"缺 id", `{"questions":[{"title":"x","type":"text"}]}`, "缺少 id"},
+		{"缺 title", `{"questions":[{"id":"a","type":"text"}]}`, "缺少 title"},
+		{"single 无 options", `{"questions":[{"id":"a","title":"x","type":"single"}]}`, "需提供 options"},
+		{"非法 type", `{"questions":[{"id":"a","title":"x","type":"bad"}]}`, "type 非法"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := parseAskForm(json.RawMessage(c.args))
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("应通过,却报错: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("应报含 %q 的错误,got %v", c.wantErr, err)
+			}
+		})
+	}
+}
+
+// TestAskUserForm 工具端到端:Handler 发 tool_form 事件并阻塞,AnswerForm 回传回答
+func TestAskUserForm(t *testing.T) {
+	a := &App{formMap: map[string]*formEntry{}}
+	formCh := make(chan StreamEvent, 1)
+	a.emitHook = func(ev StreamEvent) { formCh <- ev }
+
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, agentCtxKey("app"), a)
+	ctx = context.WithValue(ctx, agentCtxKey("convId"), "c1")
+	ctx = context.WithValue(ctx, agentCtxKey("callId"), "call-1")
+	ctx = context.WithValue(ctx, agentCtxKey("requestId"), "r1")
+
+	tool := findBuiltinTool("ask_user")
+	if tool == nil {
+		t.Fatal("ask_user 缺失")
+	}
+
+	done := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, err := tool.Handler(ctx, json.RawMessage(`{"questions":[{"id":"a","title":"方案","type":"single","options":["x","y"]}]}`))
+		if err != nil {
+			errCh <- err
+		} else {
+			done <- res
+		}
+	}()
+
+	// 等待 tool_form 事件
+	select {
+	case ev := <-formCh:
+		if ev.Kind != "tool_form" {
+			t.Fatalf("期望 tool_form,got %s", ev.Kind)
+		}
+		if ev.CallId != "call-1" {
+			t.Fatalf("callId = %q,期望 call-1", ev.CallId)
+		}
+		if ev.Tool != "ask_user" {
+			t.Fatalf("tool = %q", ev.Tool)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("未收到 tool_form 事件")
+	}
+
+	// 回传回答
+	a.AnswerForm("call-1", "方案：x")
+
+	select {
+	case res := <-done:
+		if res != "方案：x" {
+			t.Fatalf("res = %q,期望「方案:x」", res)
+		}
+	case err := <-errCh:
+		t.Fatalf("Handler 报错: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Handler 未返回")
+	}
+}
+
+// TestAskUserFormMissingCallId 缺 callId 上下文应直接报错
+func TestAskUserFormMissingCallId(t *testing.T) {
+	a := &App{formMap: map[string]*formEntry{}}
+	a.emitHook = func(ev StreamEvent) {} // 不应发事件
+
+	ctx := context.WithValue(context.Background(), agentCtxKey("app"), a)
+	tool := findBuiltinTool("ask_user")
+	if tool == nil {
+		t.Fatal("ask_user 缺失")
+	}
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"questions":[{"id":"a","title":"x","type":"text"}]}`)); err == nil ||
+		!strings.Contains(err.Error(), "callId") {
+		t.Fatalf("缺 callId 应报错,got %v", err)
+	}
+}
