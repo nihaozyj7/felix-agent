@@ -75,7 +75,7 @@
 [data-theme-style="vibrant"][data-theme="dark"] {
   color-scheme: dark;
   --bg: #17181d;
-  --sidebar: rgba(30, 30, 38, 0.6);
+  --sidebar: rgba(30, 30, 38, 0.5);
   --border: rgba(255, 255, 255, 0.1);
   --text: #f2f2f7;
   --text-secondary: #98989d;
@@ -97,7 +97,7 @@
   --scrollbar-thumb: rgba(255, 255, 255, 0.2);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   --scrollbar-track: transparent;
-  --weak-card: rgba(255, 255, 255, 0.06);
+  --weak-card: rgba(255, 255, 255, 0.05);
   --msg-time: rgba(255, 255, 255, 0.6);
   --stat-in: #64d2ff;
   --stat-out: #30d158;
@@ -106,14 +106,14 @@
   /* 玻璃增强:背景柔光光晕 + 弹窗磨砂面板/遮罩 + 投影 */
   --glass-glow-1: rgba(10, 132, 255, 0.16);
   --glass-glow-2: rgba(90, 64, 200, 0.16);
-  --glass-panel: rgba(28, 28, 36, 0.72);
+  --glass-panel: rgba(28, 28, 36, 0.62);
   --glass-overlay: rgba(0, 0, 0, 0.5);
   --glass-shadow: rgba(0, 0, 0, 0.55);
 }
 [data-theme-style="vibrant"][data-theme="light"] {
   color-scheme: light;
   --bg: #f2f3f7;
-  --sidebar: rgba(255, 255, 255, 0.55);
+  --sidebar: rgba(255, 255, 255, 0.45);
   --border: rgba(0, 0, 0, 0.08);
   --text: #1d1d1f;
   --text-secondary: #86868b;
@@ -135,7 +135,7 @@
   --scrollbar-thumb: rgba(0, 0, 0, 0.18);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.28);
   --scrollbar-track: transparent;
-  --weak-card: rgba(255, 255, 255, 0.55);
+  --weak-card: rgba(255, 255, 255, 0.48);
   --msg-time: rgba(0, 0, 0, 0.5);
   --stat-in: #0a84ff;
   --stat-out: #34c759;
@@ -143,7 +143,7 @@
   --tick: rgba(0, 0, 0, 0.5);
   --glass-glow-1: rgba(10, 132, 255, 0.12);
   --glass-glow-2: rgba(150, 120, 255, 0.1);
-  --glass-panel: rgba(250, 250, 252, 0.72);
+  --glass-panel: rgba(250, 250, 252, 0.62);
   --glass-overlay: rgba(0, 0, 0, 0.28);
   --glass-shadow: rgba(0, 0, 0, 0.18);
 }
