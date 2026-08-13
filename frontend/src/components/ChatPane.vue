@@ -5,7 +5,6 @@ import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
-  FolderIcon,
   FolderPlusIcon,
   HistoryIcon,
   NavIcon,
@@ -47,8 +46,6 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
-  /** 打开文件夹(选择新文件夹,创建新工作区与新对话) */
-  onOpenFolder: () => void;
   /** 打开版本历史(回退对话与代码) */
   onHistory: () => void;
   /** 保存展示附件到用户选择位置 */
@@ -94,9 +91,6 @@ const jumpToMsg = (id: string) => {
       </button>
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis">{{ title }}</span>
       <div class="flex-1"></div>
-      <button class="icon-btn" title="打开文件夹(新工作区与新对话)" aria-label="打开文件夹" @click="onOpenFolder">
-        <FolderIcon />
-      </button>
       <button class="icon-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
         <FolderPlusIcon />
       </button>
