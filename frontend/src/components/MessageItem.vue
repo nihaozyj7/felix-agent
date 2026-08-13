@@ -76,17 +76,31 @@ const midStepSegs = computed(() => midSegs.value.filter((s) => !(s.type === 'too
 /* 工具调用总数(含 show_files,统计口径与演示一致) */
 const toolCount = computed(() => segs.value.filter((s) => s.type === 'tool').length);
 
-/* 是否已进入「最终答案」阶段:数据层最后一段正文已开始播放(出现在播放视图)
- * 或消息已完成(无播放视图)。进入后,全部中间步骤合并为一个「执行过程」折叠块。
- * 用数据层 msg.segments 定位最后一段正文 id——播放视图是截断的,多轮工具场景中
- * 早段正文(text1)会先出现在 view,不能作为「最终答案开始」的依据。 */
+/* 是否已进入「最终答案」阶段:数据层最后一段正文已闭合(text_end 已到)且其后
+ * 没有工具段,说明这是无工具调用的最终回合;或消息已完成(非流式)。
+ * 进入后,全部中间步骤合并为一个「执行过程」折叠块。
+ * 注意:不能用「当前最后一个 text 段出现在播放视图」判断——多轮工具场景中,
+ * 早期回合的正文(text1)也会先出现在 view,会过早把还在输出的小块折进大块。 */
 const finalStarted = computed(() => {
   const msg = props.msg;
-  if (!msg.view || !msg.streaming) return true;
-  let lastDataTextId: string | undefined;
-  for (const s of msg.segments ?? []) if (s.type === 'text') lastDataTextId = s.id;
-  if (!lastDataTextId) return false;
-  return msg.view.some((s) => s.type === 'text' && s.id === lastDataTextId);
+  if (!msg.streaming) return true;
+  const segs = msg.segments ?? [];
+  let lastTextIdx = -1;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (segs[i].type === 'text') {
+      lastTextIdx = i;
+      break;
+    }
+  }
+  if (lastTextIdx < 0) return false; // 尚无正文段
+  const lastText = segs[lastTextIdx] as Extract<Seg, { type: 'text' }>;
+  if (lastText.open) return false; // 最后正文仍在输出,尚不能确定是否最终答案
+  for (let i = lastTextIdx + 1; i < segs.length; i++) {
+    const s = segs[i];
+    // show_files 是最终答案后的展示附件段,不算工具调用回合
+    if (s.type === 'tool' && s.tool !== 'show_files') return false;
+  }
+  return true;
 });
 
 /** show_files 无附件段不渲染(与 React 版 renderStep 返回 null 等价) */
