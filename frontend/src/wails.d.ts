@@ -48,6 +48,7 @@ export interface WailsStreamEvent {
     | 'tool_begin'
     | 'tool_result'
     | 'tool_ask'
+    | 'tool_form'
     | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
     | 'loop_detected'
     | 'context_compacted'
@@ -224,6 +225,8 @@ declare global {
           ReadAttachment: (convId: string, srcPath: string) => Promise<{ content: string; error: string }>;
           /* agent / 权限 */
           AnswerToolAsk: (callId: string, allow: boolean) => Promise<void>;
+          /** 提交 ask_user 表单回答(answers 为可读化回答文本) */
+          AnswerForm: (callId: string, answers: string) => Promise<void>;
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
