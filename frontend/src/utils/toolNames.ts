@@ -10,6 +10,7 @@ const TOOL_LABELS: Record<string, string> = {
   forget: '忘记',
   use_skill: '加载技能',
   show_files: '展示文件',
+  ask_user: '向你提问',
   run_command: '执行命令',
   read_background: '读后台任务',
   kill_background: '终止后台任务',

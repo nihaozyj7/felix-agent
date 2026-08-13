@@ -17,6 +17,8 @@ import FileChangesCard from './FileChangesCard.vue';
 import Composer from './Composer.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
+import FormPanel from './FormPanel.vue';
+import type { FormAsk } from './FormPanel.vue';
 
 const props = defineProps<{
   convId: string;
@@ -59,6 +61,10 @@ const props = defineProps<{
   /** 工具授权请求(输入框上方悬浮条) */
   toolAsk: ToolAsk | null;
   onAnswerToolAsk: (callId: string, allow: boolean) => void;
+  /** ask_user 表单提问(输入框上方悬浮面板) */
+  formAsk: FormAsk | null;
+  onAnswerForm: (callId: string, answers: string) => void;
+  onCancelForm: (callId: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
@@ -148,6 +154,7 @@ const jumpToMsg = (id: string) => {
       </div>
     </template>
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
+    <FormPanel :form="formAsk" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
     <Composer
       :model="model"
       :model-options="modelOptions"

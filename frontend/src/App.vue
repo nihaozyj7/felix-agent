@@ -13,6 +13,7 @@ import TextPreviewDialog from './components/TextPreview.vue';
 import SearchOverlay, { type SearchHit } from './components/SearchOverlay.vue';
 import { CloseIcon } from './components/icons';
 import type { ToolAsk } from './components/ToolAskBar.vue';
+import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
@@ -211,6 +212,7 @@ const contextOpen = ref(false);
 
 /* agent:工具权限确认 / 版本历史 */
 const toolAsk = ref<ToolAsk | null>(null);
+const formAsk = ref<FormAsk | null>(null);
 const historyOpen = ref(false);
 /* 对话结束自动 diff(仅本轮展示,不持久化;新一轮开始时清空) */
 const convDiff = ref<{ convId: string; diff: WailsWorkspaceDiff } | null>(null);
@@ -986,6 +988,24 @@ const sendPrompt = (
         /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk) */
         toolAsk.value = { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' };
         break;
+      case 'tool_form':
+        /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
+        {
+          let parsed: { title?: string; questions?: FormAsk['questions'] } = {};
+          try {
+            parsed = JSON.parse(ev.args || '{}');
+          } catch {
+            /* 参数非法:直接回空,避免卡死 */
+            window.go?.main?.App?.AnswerForm(ev.callId || '', '').catch(() => undefined);
+            break;
+          }
+          formAsk.value = {
+            callId: ev.callId || '',
+            title: parsed.title,
+            questions: parsed.questions || [],
+          };
+        }
+        break;
       case 'loop_detected':
         /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
         {
@@ -1225,6 +1245,16 @@ const changeThinking = (level: ThinkingLevel) => {
 const answerToolAsk = (callId: string, allow: boolean) => {
   toolAsk.value = null;
   window.go?.main?.App?.AnswerToolAsk(callId, allow).catch(() => undefined);
+};
+
+/* ---------- 表单提问(ask_user) ---------- */
+const answerForm = (callId: string, answers: string) => {
+  formAsk.value = null;
+  window.go?.main?.App?.AnswerForm(callId, answers).catch(() => undefined);
+};
+const cancelForm = (callId: string) => {
+  formAsk.value = null;
+  window.go?.main?.App?.AnswerForm(callId, '').catch(() => undefined);
 };
 
 /* ---------- 附件 ---------- */
@@ -1479,6 +1509,9 @@ const toggleTheme = () =>
       :on-save-folder="(group: string, paths: string[]) => void saveBatchFolder(group, paths)"
       :tool-ask="toolAsk"
       :on-answer-tool-ask="answerToolAsk"
+      :form-ask="formAsk"
+      :on-answer-form="answerForm"
+      :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"
       :on-fork="forkFrom"
       :on-edit-msg="editMsgText"
