@@ -230,7 +230,24 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
         ),
       };
     case 'error':
-      return { ...model, done: true, error: ev.error };
+      // 错误作为正文段落盘:避免「空气泡」——error 若只走 toast(约 2.2s 后消失),
+      // 用户看到的是一条永远空白的 AI 回复,感知为「发送后没有任何回复」。
+      // 这里把错误文本压成 text 段,fastFinish 落 text/segments 与持久化时都能带上。
+      return {
+        ...model,
+        done: true,
+        error: ev.error,
+        segments: [
+          ...model.segments,
+          {
+            type: 'text',
+            id: 'text-error',
+            text: ev.error || '模型调用失败',
+            open: false,
+            round: ev.round,
+          },
+        ],
+      };
     default:
       // start / usage / tool_ask / loop_detected / context_compacted:不影响段模型
       return model;
