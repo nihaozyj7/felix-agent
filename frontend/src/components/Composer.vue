@@ -121,7 +121,7 @@ const onKeyDown = (e: KeyboardEvent) => {
         上下文管理
       </button>
       <label
-        class="inline-flex items-center gap-1.5 h-6 px-[7px] rounded border border-border cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
+        class="inline-flex items-center gap-1.5 h-6 px-[7px] rounded border border-border bg-default cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
         title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)"
       >
         <ThinkIcon class="flex-none text-text-secondary" />
