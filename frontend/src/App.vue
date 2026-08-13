@@ -196,7 +196,6 @@ const settingsOpen = ref(false);
 const settingsLoaded = ref(false);
 
 /* ---------- 瞬态状态 ---------- */
-const search = ref('');
 const toast = ref<string | null>(null);
 /* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
 const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
@@ -362,10 +361,6 @@ const toastMsg = (msg: string) => {
   toast.value = msg;
 };
 
-const setSearch = (q: string) => {
-  search.value = q;
-};
-
 /* ---------- 气泡路径点击打开 ----------
  * 按路径类型分流:目录→资源管理器;exe→二次确认;文本→自带预览层;其他→默认程序。 */
 const openPath = async (path: string) => {
@@ -461,7 +456,6 @@ const newConv = () => {
   const conv = makeConv(id);
   setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
   ensureConvWorkspace(id);
-  search.value = '';
 };
 
 /** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
@@ -470,7 +464,6 @@ const newConvInWorkspace = () => {
   const id = uid();
   const conv = makeConv(id, { workspace: cur?.workspace || '' });
   setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-  search.value = '';
   const go = window.go;
   if (cur?.id && go?.main?.App?.ReuseWorkspace) {
     /* 后端把新对话登记到当前对话的同一工作区路径(懒创建/复用) */
@@ -517,7 +510,6 @@ const openFolder = async () => {
   }
   const conv = makeConv(res.convId, { workspace: res.path });
   setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: res.convId }));
-  search.value = '';
   toastMsg('已打开文件夹,创建了新对话');
 };
 
@@ -1097,7 +1089,6 @@ const forkFrom = (convId: string, aiMsgId: string) => {
   });
   setChat((s) => ({ conversations: [newConv, ...s.conversations], activeId: id }));
   ensureConvWorkspace(id);
-  search.value = '';
   toastMsg('已分叉到新对话');
 };
 
@@ -1386,9 +1377,8 @@ const toggleTheme = () =>
       <Sidebar
         :conversations="conversations"
         :active-id="activeId"
-        :search="search"
         :style="{ width: sidebarW }"
-        :on-search="setSearch"
+        :on-open-folder="() => void openFolder()"
         :on-select="selectConv"
         :on-new="newConv"
         :on-delete="deleteConv"
@@ -1423,7 +1413,6 @@ const toggleTheme = () =>
       :on-send="sendMessage"
       :on-stop="() => streamCtrl.stop?.()"
       :on-attach="() => toastMsg('选择文件的功能即将上线')"
-      :on-open-folder="() => void openFolder()"
       :on-history="() => (historyOpen = true)"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"
