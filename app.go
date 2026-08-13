@@ -75,6 +75,8 @@ func (a *App) llmHTTPClient() *http.Client {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.engine.SetBaseContext(ctx)
+	// 落地内置技能(仅首次创建,不覆盖用户编辑);失败只记日志,不阻断启动
+	ensureBuiltinSkills()
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃

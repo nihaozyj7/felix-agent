@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +46,80 @@ func defaultSkillDir() string {
 	dir := filepath.Join(base, "skills")
 	_ = os.MkdirAll(dir, 0o755)
 	return dir
+}
+
+/* ---------------- 内置技能(builtin skills) ---------------- */
+
+// builtinSkills 内置技能表:目录名 → SKILL.md 完整内容(frontmatter + 正文)。
+// 仅首次落地:目标 SKILL.md 已存在时不覆盖,尊重用户后续编辑;用户删除该目录后,
+// 下次启动恢复默认内容。
+//
+// coding:编程工作流指导,靠 use_skill 按需加载,不常驻 system prompt。
+// description 写强触发词,模型在编程任务时会主动 use_skill 加载正文。
+var builtinSkills = map[string]string{
+	"coding": `---
+name: coding
+description: 编程工作流指导。当需要编写、修改、调试代码,或进行构建/测试等软件开发任务时,务必先用 use_skill 加载本技能。
+---
+# 编程工作流指导
+
+编写/修改代码时遵循以下流程,可显著减少返工与错误。
+
+## 1. 先探索,后动手
+- 用 ls / glob / grep / read 摸清项目结构、相关文件与现有约定(命名、风格、依赖),不要凭空假设。
+- 修改前先用 read 确认目标文件的当前内容与上下文。
+
+## 2. 小步修改
+- 优先用 edit_files 做精确的局部替换;仅在新建文件时用 write_files。
+- 不要为了改几行而整文件重写(容易引入无关改动、丢失原有内容)。
+- edit_files 的 old 必须与原文精确匹配(含换行用 \n),否则会报错;不确定就先 read 确认。
+
+## 3. 每步验证
+- 每改完一处,立即用 run_command 编译/测试/静态检查验证,确认无误再继续:
+  - Go: go test ./... 、go vet ./... 、go build ./...
+  - 前端: cd frontend && npm run build(含类型检查)
+  - 其他: 按项目实际的构建/测试命令
+- 不要攒一堆改动最后才一起验证,出错时难以定位。
+
+## 4. 一次一个小目标
+- 一次只专注一个可验证的小目标,完成并验证后再做下一个。
+- 复杂任务先列步骤,再逐条执行。
+
+## 5. 出错处理
+- 先读报错输出定位根因,再针对性修改;不要盲目重试同样的做法。
+- 报错含文件路径与行号时,用 read 定位到具体位置再改。
+
+## 6. run_command 规范
+- purpose(目的)与 impact(后果)必填;timeout 按命令耗时合理设置(编译/测试等长命令给足时间,上限 1800 秒)。
+- 高危/破坏性命令(删除、覆盖、全局安装)先向用户说明影响。
+`,
+}
+
+// ensureBuiltinSkills 确保内置技能已落地到默认 skill 目录(仅文件不存在时创建)。
+// 在 startup 时调用;失败只记日志,不阻断启动。
+func ensureBuiltinSkills() {
+	ensureBuiltinSkillsIn(defaultSkillDir())
+}
+
+// ensureBuiltinSkillsIn 把内置技能写入指定 skill 根目录(root 为空则跳过);
+// 拆分出带参版本便于测试用临时目录验证。
+func ensureBuiltinSkillsIn(root string) {
+	if root == "" {
+		return
+	}
+	for name, content := range builtinSkills {
+		path := filepath.Join(root, name, "SKILL.md")
+		if _, err := os.Stat(path); err == nil {
+			continue // 已存在(可能被用户编辑过),不覆盖
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			log.Printf("创建内置技能目录失败 %s: %v", filepath.Dir(path), err)
+			continue
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			log.Printf("写入内置技能失败 %s: %v", path, err)
+		}
+	}
 }
 
 // skillRoots 返回全部 skill 扫描目录,按优先级从低到高排列:
