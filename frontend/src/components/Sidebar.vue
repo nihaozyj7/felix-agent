@@ -21,6 +21,9 @@ const groups = computed(() =>
     (x) => x.items.length > 0
   )
 );
+
+/** 该对话是否有流式回复在进行(接收或打字机播放中)→ 显示活跃绿点 */
+const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
 </script>
 
 <template>
@@ -61,7 +64,10 @@ const groups = computed(() =>
           >
             <div class="flex items-center justify-between gap-2 w-full min-w-0">
               <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
-              <span class="flex-none text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">{{ c.time }}</span>
+              <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
+                {{ c.time }}
+                <span v-if="convActive(c)" class="conv-active-dot" title="正在生成" aria-label="正在生成" />
+              </span>
             </div>
             <span
               class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-[rgba(255,0,0,0.12)] hover:text-error"
