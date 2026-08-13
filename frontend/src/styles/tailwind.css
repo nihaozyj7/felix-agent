@@ -385,6 +385,9 @@
     @apply text-[11.5px] text-text bg-default border border-border px-2 py-0.5 rounded whitespace-nowrap;
   }
   /* ---- 工具组(ToolGroup:同回合模型并行的多次调用合并展示) ---- */
+  .tool-group .step-label {
+    @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
+  }
   .tool-group.running .step-icon {
     animation: tpulse 1s infinite ease-in-out;
   }
