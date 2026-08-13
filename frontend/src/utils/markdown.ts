@@ -146,6 +146,49 @@ function stripToolLine(l: string): string {
   return stripToolTokens(l);
 }
 
+/**
+ * 增量 markdown 解析缓存:流式打字机播放期间复用前面已稳定的块。
+ * 播放视图的文本是「前缀单调增长」(每帧只在末尾追加已播字符),追加内容只会
+ * 改变最后一个块(段落/代码块/表格在追加行时扩展,或在其后新开块),前面的块
+ * 内容与对象引用均可复用——配合 v-for 的稳定 key,Vue 跳过前面块的重渲染,
+ * 避免代码块/表格/多段落文本在流式期间逐帧全量重解析 + 重渲染。
+ */
+export interface MarkdownParseCache {
+  md: string;
+  blocks: Block[];
+}
+
+export function markdownToBlocksIncremental(
+  md: string,
+  cache: MarkdownParseCache | null
+): { blocks: Block[]; cache: MarkdownParseCache } {
+  // 文本未变化:直接复用上次的块(对象引用不变)
+  if (cache && cache.md === md) return { blocks: cache.blocks, cache };
+
+  // 前缀增长且存在可复用的「已完成块」:只从最后一个块的起点重解析尾部,
+  // 前面的块对象原样复用(引用稳定,跳过重渲染)。
+  // 注意:仅当最后一个块不是「从 0 开始的唯一块」时才有收益——那种情况下
+  // 尾部即全文,退化为全量解析(单段落纯文本的常见形态)。
+  if (
+    cache &&
+    cache.blocks.length > 0 &&
+    md.startsWith(cache.md) &&
+    (cache.blocks.length > 1 || (cache.blocks[0].start ?? 0) > 0)
+  ) {
+    const last = cache.blocks[cache.blocks.length - 1];
+    const lastStart = last.start ?? 0;
+    const tailBlocks = markdownToBlocks(md.slice(lastStart)).map((b) => ({
+      ...b,
+      start: (b.start ?? 0) + lastStart,
+    }));
+    const blocks = [...cache.blocks.slice(0, -1), ...tailBlocks];
+    return { blocks, cache: { md, blocks } };
+  }
+
+  const blocks = markdownToBlocks(md);
+  return { blocks, cache: { md, blocks } };
+}
+
 /** Block[] → 纯文本(用于把历史消息发给模型) */
 export function blocksToText(blocks: Block[]): string {
   return blocks

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import type { Seg } from '../types';
-import { markdownToBlocks } from '../utils/markdown';
+import { markdownToBlocksIncremental, type MarkdownParseCache } from '../utils/markdown';
 import { BodyIcon } from './icons';
 import StepCard from './StepCard.vue';
 import MdBlocks from './MdBlocks.vue';
@@ -26,7 +26,13 @@ watch(streaming, (s) => {
   open.value = s;
 });
 
-const blocks = computed(() => markdownToBlocks(props.seg.text));
+/* 增量解析缓存(同 FinalAnswer):复用前面已稳定的块,避免流式期间逐帧全量解析 */
+let mdCache: MarkdownParseCache | null = null;
+const blocks = computed(() => {
+  const res = markdownToBlocksIncremental(props.seg.text, mdCache);
+  mdCache = res.cache;
+  return res.blocks;
+});
 const thinkLines = computed(() => (props.think?.text ?? '').split('\n'));
 </script>
 
