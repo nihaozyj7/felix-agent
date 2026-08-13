@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { CloseIcon, LogoIcon, MaxIcon, MinIcon, MoonIcon, SettingsIcon, SunIcon } from './icons';
+import { CloseIcon, LogoIcon, MaxIcon, MinIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
 
 defineProps<{
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onSettings: () => void;
+  onSearch: () => void;
 }>();
 
 /**
@@ -27,6 +28,9 @@ const close = () => window.runtime?.Quit();
       <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">喵喵聊天</span>
     </div>
     <div class="flex-1"></div>
+    <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
+      <SearchIcon />
+    </button>
     <button class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" @click="onToggleTheme">
       <MoonIcon v-if="theme === 'dark'" />
       <SunIcon v-else />
