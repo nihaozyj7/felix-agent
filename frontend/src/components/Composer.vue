@@ -133,19 +133,8 @@ const onKeyDown = (e: KeyboardEvent) => {
           <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
       </label>
-      <button
-        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-        :class="streaming ? 'bg-error' : ''"
-        :aria-label="streaming ? '停止生成' : '发送消息'"
-        :title="streaming ? '停止生成' : '发送'"
-        :disabled="!streaming && !trimmed"
-        @click="streaming ? onStop() : submit()"
-      >
-        <StopIcon v-if="streaming" />
-        <SendIcon v-else />
-      </button>
     </div>
-    <div class="bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
+    <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
       <div class="relative flex-1 min-w-0 flex">
         <textarea
           ref="taRef"
@@ -161,6 +150,17 @@ const onKeyDown = (e: KeyboardEvent) => {
           :class="text ? 'opacity-0' : 'opacity-100'"
         >{{ sendHintText }}</span>
       </div>
+      <button
+        class="flex-none w-7 h-7 rounded-full bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        :class="streaming ? 'bg-error' : ''"
+        :aria-label="streaming ? '停止生成' : '发送消息'"
+        :title="streaming ? '停止生成' : '发送'"
+        :disabled="!streaming && !trimmed"
+        @click="streaming ? onStop() : submit()"
+      >
+        <StopIcon v-if="streaming" />
+        <SendIcon v-else />
+      </button>
     </div>
   </div>
 </template>
