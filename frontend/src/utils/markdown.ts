@@ -77,6 +77,10 @@ export function markdownToBlocks(md: string): Block[] {
     // 表格(表头行 + 分隔行 + 数据行,需在段落判断之前)。
     // 结构判断先剥离内联工具占位符,避免锚点控制字符破坏行形态判断;
     // 单元格内容保留原行(含占位符),渲染时替换为内联工具条。
+    // 数据行行尾的 `|` 可选(与 GFM 规范一致):流式打字机逐字符播放时,
+    // 若要求行尾 `|` 必现,则行尾 `|` 尚未播放的数据行会被误判为段落,
+    // 而增量解析只从最后一个块起点重解析尾部,会切断表头上下文,导致
+    // 数据行永远无法并入表格(表现为表头成表格、数据行是原始 `| ... |` 文本)。
     if (
       /^\s*\|.*\|\s*$/.test(stripToolLine(line)) &&
       i + 1 < lines.length &&
@@ -92,7 +96,7 @@ export function markdownToBlocks(md: string): Block[] {
       const headers = splitRow(line);
       i += 2; // 跳过表头与分隔行
       const rows: string[][] = [];
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(stripToolLine(lines[i]))) {
+      while (i < lines.length && /^\s*\|/.test(stripToolLine(lines[i]))) {
         rows.push(splitRow(lines[i]));
         i++;
       }
