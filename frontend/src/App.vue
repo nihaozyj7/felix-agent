@@ -464,6 +464,28 @@ const newConv = () => {
   search.value = '';
 };
 
+/** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
+const newConvInWorkspace = () => {
+  const cur = active.value;
+  const id = uid();
+  const conv = makeConv(id, { workspace: cur?.workspace || '' });
+  setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+  search.value = '';
+  const go = window.go;
+  if (cur?.id && go?.main?.App?.ReuseWorkspace) {
+    /* 后端把新对话登记到当前对话的同一工作区路径(懒创建/复用) */
+    go.main.App.ReuseWorkspace(id, cur.id)
+      .then((path: string) => {
+        if (path) patchConv(id, { workspace: path });
+      })
+      .catch(() => undefined);
+  } else {
+    /* 无当前对话(或预览模式)时退化为新建默认工作区 */
+    ensureConvWorkspace(id);
+  }
+  toastMsg(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
+};
+
 const deleteConv = (id: string) => {
   setChat((s) => {
     const rest = s.conversations.filter((c) => c.id !== id);
@@ -1394,6 +1416,7 @@ const toggleTheme = () =>
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
       :on-clear="clearActive"
       :on-new="newConv"
+      :on-new-in-workspace="newConvInWorkspace"
       :on-model-change="changeModel"
       :on-thinking-change="changeThinking"
       :on-open-context="() => (contextOpen = true)"

@@ -224,6 +224,12 @@ export const FolderIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 
   h('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }),
 ]);
 
+/** 在当前工作区新建对话(文件夹 + 加号) */
+export const FolderPlusIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }),
+  h('path', { d: 'M12 11v6M9 14h6' }),
+]);
+
 /** 历史/时钟(版本记录) */
 export const HistoryIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M3 3v5h5' }),

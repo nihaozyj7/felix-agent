@@ -174,6 +174,27 @@ func (a *App) GetWorkspace(convId string) string {
 	return p
 }
 
+// ReuseWorkspace 把 fromConvId 的工作区路径复用给 toConvId(新对话复用同一工作区,
+// 不新建文件夹)。返回登记后的工作区路径;fromConvId 未登记时懒创建其默认工作区后复用。
+func (a *App) ReuseWorkspace(toConvId, fromConvId string) string {
+	toConvId = strings.TrimSpace(toConvId)
+	if !isValidConvID(toConvId) {
+		return ""
+	}
+	ws, err := workspaceFor(fromConvId)
+	if err != nil || ws == "" {
+		return ""
+	}
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return ""
+	}
+	if err := idx.set(toConvId, ws); err != nil {
+		return ""
+	}
+	return ws
+}
+
 // DeleteWorkspace 删除对话的工作区登记。
 // 仅当工作区是应用自动创建的(位于 workspaceRoot 内)时同步删除文件夹;
 // 用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
@@ -193,10 +214,31 @@ func (a *App) DeleteWorkspace(convId string) {
 	}
 	// 自动工作区 = 位于 workspace 根目录内的默认文件夹
 	if pathInWorkspace(root, p) && filepath.Dir(p) == root {
-		_ = os.RemoveAll(p)
+		// 若该文件夹仍被其他对话复用(ReuseWorkspace 共享),只移除登记不删文件夹,
+		// 避免误删其它对话的工作区
+		if !workspacePathShared(p) {
+			_ = os.RemoveAll(p)
+		}
 	}
 	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)
+}
+
+// workspacePathShared 判断工作区路径是否仍被其它对话映射(用于删除对话时决定是否删文件夹)。
+// 调用时机在 idx.remove(convId) 之后,此时磁盘索引已不含当前对话,若仍有条目指向同一路径即为共享。
+func workspacePathShared(path string) bool {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return false
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	for _, p := range idx.Workspaces {
+		if p == path {
+			return true
+		}
+	}
+	return false
 }
 
 // SaveAttachment 把展示附件保存到用户选择的位置(弹出保存对话框,复制文件)。
