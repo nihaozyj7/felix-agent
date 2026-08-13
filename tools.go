@@ -604,33 +604,14 @@ func noteChangedFile(ctx context.Context, full string) {
 	*lst = append(*lst, rel)
 }
 
-// attachChangedFiles 把本次写操作变更的文件组装为 show_files 附件列表
-// (已删除的文件跳过;按登记顺序展示)
+// attachChangedFiles 委托 agent.AttachChangedFiles(定义已迁移至 bee/agent 包)。
 func attachChangedFiles(ctx context.Context) []Attachment {
-	lst := ctxChangedFiles(ctx)
-	if lst == nil {
-		return nil
-	}
-	out := make([]Attachment, 0, len(*lst))
-	for _, rel := range *lst {
-		full := rel
-		if !filepath.IsAbs(full) {
-			full = filepath.Join(ctxWorkspace(ctx), rel)
-		}
-		if info, err := os.Stat(full); err == nil && !info.IsDir() {
-			out = append(out, Attachment{Path: full, Name: filepath.Base(full), Size: info.Size()})
-		}
-	}
-	return out
+	return agent.AttachChangedFiles(ctx)
 }
 
-// attsNames 提取附件文件名列表(供工具结果文案展示)
+// attsNames 委托 agent.AttsNames(定义已迁移至 bee/agent 包)。
 func attsNames(atts []Attachment) []string {
-	names := make([]string, 0, len(atts))
-	for _, a := range atts {
-		names = append(names, a.Name)
-	}
-	return names
+	return agent.AttsNames(atts)
 }
 
 func isSkipDir(name string) bool {

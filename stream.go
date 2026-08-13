@@ -69,17 +69,11 @@ func (a *App) StartStream(req StreamRequest) {
 
 	/* 对话自身即 agent:总是启用工具调用循环(内置 + MCP 工具) */
 	a.runAgent(req, cfg, baseURL, apiKey, model)
-	return
 }
 
 // StopStream 取消指定请求的流式生成(前端停止按钮调用)
 func (a *App) StopStream(requestId string) {
-	a.mu.Lock()
-	cancel, ok := a.streams[requestId]
-	a.mu.Unlock()
-	if ok {
-		cancel()
-	}
+	a.engine.Stop(requestId)
 }
 
 /* ================= 标题 / 摘要生成(用低成本标题模型) ================= */

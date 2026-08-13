@@ -36,8 +36,6 @@ const (
 	// runCmdPreviewHead / runCmdPreviewTail run_command 预览:结论在尾部,头 500 + 尾 2500
 	runCmdPreviewHead = 500
 	runCmdPreviewTail = 2500
-	// weakLoopRepeatTimes 连续多少轮调用相同工具名列表判为疑似循环(参数可能变化,指纹检测逃逸的补充)
-	weakLoopRepeatTimes = 8
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
 	compactKeepTurns = 2
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
