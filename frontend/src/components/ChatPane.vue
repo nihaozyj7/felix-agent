@@ -44,7 +44,7 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
-  /** 打开文件夹(分叉对话并设为工作区) */
+  /** 打开文件夹(选择新文件夹,创建新工作区与新对话) */
   onOpenFolder: () => void;
   /** 打开版本历史(回退对话与代码) */
   onHistory: () => void;
@@ -91,7 +91,7 @@ const jumpToMsg = (id: string) => {
       </button>
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis">{{ title }}</span>
       <div class="flex-1"></div>
-      <button class="icon-btn" title="打开文件夹(分叉对话,设为工作区)" aria-label="打开文件夹" @click="onOpenFolder">
+      <button class="icon-btn" title="打开文件夹(新工作区与新对话)" aria-label="打开文件夹" @click="onOpenFolder">
         <FolderIcon />
       </button>
       <button class="icon-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
