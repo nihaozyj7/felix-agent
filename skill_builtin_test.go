@@ -30,6 +30,15 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "go test ./...") {
 		t.Errorf("正文缺少验证示例 go test ./...")
 	}
+	if !strings.Contains(content, "plan.md") {
+		t.Errorf("正文缺少复杂任务计划清单 plan.md")
+	}
+	if !strings.Contains(content, "签收") {
+		t.Errorf("正文缺少任务签收指导")
+	}
+	if !strings.Contains(content, "remember") {
+		t.Errorf("正文缺少写入记忆 remember 指导")
+	}
 }
 
 // 验证内置技能不覆盖用户已编辑的内容
