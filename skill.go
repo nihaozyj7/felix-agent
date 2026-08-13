@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"bee/agent"
 )
 
 /* ================= Skill:用户提供的可复用能力 =================
@@ -233,28 +235,14 @@ func init() {
 				return "", err
 			}
 			name := strings.TrimSpace(p.Skill)
-			cfg := loadSettingsForCtx(ctx)
-			ws := ctxWorkspace(ctx)
-			for _, s := range scanSkills(cfg, ws) {
-				if s.Name == name {
-					body := loadSkillBody(s.Path)
-					if body == "" {
-						return "", fmt.Errorf("技能 %s 正文为空", name)
-					}
-					return "技能 " + name + " 的完整指引:\n\n" + body, nil
-				}
+			host := agent.HostFrom(ctx)
+			body, err := host.LoadSkill(ctx, name, ctxWorkspace(ctx))
+			if err != nil {
+				return "", err
 			}
-			return "", fmt.Errorf("未找到技能 %q,可用的技能见 system prompt 索引", name)
+			return "技能 " + name + " 的完整指引:\n\n" + body, nil
 		},
 	})
-}
-
-// loadSettingsForCtx 供工具层在无 App 时读取设置(use_skill 需要技能目录配置)
-func loadSettingsForCtx(ctx context.Context) Settings {
-	if a, ok := ctx.Value(agentCtxKey("app")).(*App); ok && a != nil {
-		return a.loadSettings()
-	}
-	return defaultSettings()
 }
 
 /* ---------------- 前端接口 ---------------- */
