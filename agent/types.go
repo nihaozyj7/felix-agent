@@ -1,0 +1,103 @@
+// Package agent 提供大模型对话的 agent 引擎(工具调用循环)。
+//
+// 本包只承载与宿主无关的引擎逻辑与共享类型,通过 Host 接口注入外部能力
+// (事件发射、工具执行、上下文压缩、用户确认、记忆注入、后台任务宿主等),
+// 便于脱离具体应用(如 Bee)独立复用与测试。内置工具、MCP、工作区、记忆、
+// skill 等具体实现留在宿主(main 包),经接口与注册机制接入。
+package agent
+
+import (
+	"context"
+	"encoding/json"
+)
+
+/* ---------------- 对话与流式事件类型 ---------------- */
+
+// ChatMsg 一条对话消息(role + 纯文本内容)。
+type ChatMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。
+type StreamRequest struct {
+	Prompt    string    `json:"prompt"`
+	History   []ChatMsg `json:"history"`
+	Model     string    `json:"model"`
+	ConvId    string    `json:"convId"`
+	RequestId string    `json:"requestId"`
+	Thinking  string    `json:"thinking"` // 思考强度档位 off/low/medium/high(注入 thinking 参数;纯推理模型自动忽略)
+	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = 宿主兜底默认)
+	// 用于上下文预算检查与摘要压缩触发
+	MaxContextTokens int `json:"maxContextTokens"`
+	// 早期对话已被压缩为摘要的部分(前端 compacted 回传):
+	// CompactedSummary 为摘要文本,CompactedCount 为其覆盖的前端历史条数。
+	// 引擎直接用摘要替换该段历史,避免每轮重复压缩同样的旧内容(A1)。
+	CompactedSummary string `json:"compactedSummary"`
+	CompactedCount   int    `json:"compactedCount"`
+}
+
+// Usage 一次模型调用的用量统计。
+type Usage struct {
+	PromptTokens     int `json:"promptTokens"`
+	CompletionTokens int `json:"completionTokens"`
+	CacheHitTokens   int `json:"cacheHitTokens"`
+	CacheMissTokens  int `json:"cacheMissTokens"`
+	// 思考过程 token(部分 API 提供 reasoning_tokens 或
+	// completion_tokens_details.reasoning_tokens;拿不到时为 0)
+	ReasoningTokens int `json:"reasoningTokens"`
+}
+
+// StreamEvent 流式对话过程中推送给前端的事件。
+type StreamEvent struct {
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "done" | "error"
+	Seq  uint64 `json:"seq"`  // 事件全局序号(发射方统一分配,单调递增)
+	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
+	SegId        string `json:"segId,omitempty"`
+	ConvId       string `json:"convId"`
+	RequestId    string `json:"requestId"`
+	Model        string `json:"model"`
+	Delta        string `json:"delta,omitempty"`        // 段增量(think_delta / text_delta)
+	Content      string `json:"content,omitempty"`      // done:全部轮次正文拼接(段间 --- 分隔)
+	ThinkContent string `json:"thinkContent,omitempty"` // done:全部轮次思考拼接
+	Error        string `json:"error,omitempty"`
+	Usage        *Usage `json:"usage,omitempty"`
+	FirstMs      int64  `json:"firstMs,omitempty"`
+	TotalMs      int64  `json:"totalMs,omitempty"`
+	/* ---- agent 工具调用事件字段 ---- */
+	CallId      string       `json:"callId,omitempty"`      // 工具调用 id
+	Tool        string       `json:"tool,omitempty"`        // 工具名
+	ToolLabel   string       `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
+	Args        string       `json:"args,omitempty"`        // 工具参数(JSON 字符串)
+	Result      string       `json:"result,omitempty"`      // 工具执行结果
+	Round       int          `json:"round,omitempty"`       // 工具循环轮次
+	Attachments []Attachment `json:"attachments,omitempty"` // 工具结果附件(如 show_files / 变更文件展示)
+	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
+	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
+	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
+}
+
+// Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)。
+type Attachment struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Group string `json:"group,omitempty"`
+	Intro string `json:"intro,omitempty"`
+}
+
+/* ---------------- 工具类型 ---------------- */
+
+// ToolHandler 工具执行函数。ctx 中携带工作区、对话、调用上下文等信息
+// (见 ToolContext)。
+type ToolHandler func(ctx context.Context, args json.RawMessage) (string, error)
+
+// Tool 一个工具的完整定义。
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	ReadOnly    bool            `json:"readOnly"`  // 只读工具默认放行
+	AlwaysAsk   bool            `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
+	Schema      json.RawMessage `json:"schema"`    // OpenAI function parameters JSON Schema
+	Handler     ToolHandler     `json:"-"`
+}

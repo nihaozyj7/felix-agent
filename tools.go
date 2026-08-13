@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
+	"bee/agent"
 )
 
 /* ================= 内置工具:agent 可调用的能力 =================
@@ -24,18 +26,9 @@ import (
  * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
-// ToolHandler 工具执行函数。ctx 中带 agentCtxKey("workspace") 等工作区信息。
-type ToolHandler func(ctx context.Context, args json.RawMessage) (string, error)
-
-// Tool 一个工具的完整定义
-type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	ReadOnly    bool            `json:"readOnly"`  // 只读工具默认放行(参考 reasonix 权限模型)
-	AlwaysAsk   bool            `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
-	Schema      json.RawMessage `json:"schema"`    // OpenAI function parameters JSON Schema
-	Handler     ToolHandler     `json:"-"`
-}
+// ToolHandler / Tool 定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容
+type ToolHandler = agent.ToolHandler
+type Tool = agent.Tool
 
 /* ---------------- 内置工具注册 ---------------- */
 
@@ -579,14 +572,8 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 	return full, nil
 }
 
-// Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)
-type Attachment struct {
-	Path  string `json:"path"`
-	Name  string `json:"name"`
-	Size  int64  `json:"size"`
-	Group string `json:"group,omitempty"`
-	Intro string `json:"intro,omitempty"`
-}
+// Attachment 附件(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+type Attachment = agent.Attachment
 
 // ctxChangedFiles 取本次请求写工具成功修改过的文件列表(相对工作区路径)
 func ctxChangedFiles(ctx context.Context) *[]string {
