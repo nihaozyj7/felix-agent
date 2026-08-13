@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Seg } from '../types';
-import { markdownToBlocks } from '../utils/markdown';
+import { markdownToBlocksIncremental, type MarkdownParseCache } from '../utils/markdown';
 import MdBlocks from './MdBlocks.vue';
 
 const props = defineProps<{
@@ -14,7 +14,14 @@ const props = defineProps<{
 
 /** 最终答案气泡(最后一段正文;始终展开,不做卡片) */
 const streaming = computed(() => props.seg.open);
-const blocks = computed(() => markdownToBlocks(props.seg.text));
+/* 增量解析缓存:流式播放时文本前缀单调增长,复用前面已稳定的块,
+ * 避免每帧对完整文本重新 split + 正则解析(见 markdownToBlocksIncremental) */
+let mdCache: MarkdownParseCache | null = null;
+const blocks = computed(() => {
+  const res = markdownToBlocksIncremental(props.seg.text, mdCache);
+  mdCache = res.cache;
+  return res.blocks;
+});
 const thinkLines = computed(() => (props.think?.text ?? '').split('\n'));
 </script>
 
