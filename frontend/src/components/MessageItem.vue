@@ -18,6 +18,7 @@ import FinalAnswer from './FinalAnswer.vue';
 import RoundOutput from './RoundOutput.vue';
 import ProcessCollapse from './ProcessCollapse.vue';
 import ToolStep from './ToolStep.vue';
+import ToolGroup from './ToolGroup.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
@@ -176,7 +177,26 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] 
         },
       });
     } else if (s.type === 'tool') {
-      out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
+      if (s.tool === 'show_files') {
+        // show_files 无附件:单独渲染,不参与合并
+        out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
+      } else {
+        // 连续的普通工具段(同回合模型并行的多次调用)合并为一个工具组
+        const group: ToolSeg[] = [s];
+        let j = i + 1;
+        while (j < list.length) {
+          const ns = list[j];
+          if (ns.type !== 'tool' || ns.tool === 'show_files') break;
+          group.push(ns);
+          j++;
+        }
+        if (group.length > 1) {
+          out.push({ key: `toolgroup-${i}`, comp: ToolGroup, props: { segs: group } });
+        } else {
+          out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
+        }
+        i = j - 1; // 跳过已合并的工具段
+      }
     }
   }
   return out;
