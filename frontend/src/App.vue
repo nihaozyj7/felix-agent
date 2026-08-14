@@ -35,6 +35,7 @@ import type {
   ChatMessage,
   Conversation,
   PathInspect,
+  PickedImage,
   ReplyStats,
   Seg,
   Settings,
@@ -211,6 +212,8 @@ const toast = ref<string | null>(null);
 /* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
 const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
 const exeConfirmPath = ref<string | null>(null);
+/* 输入区已附加的图片(发送时随请求携带,发送后清空) */
+const pickedImages = ref<PickedImage[]>([]);
 const dragging = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
@@ -1381,6 +1384,29 @@ const cancelForm = (callId: string) => {
 
 /* ---------- 附件 ---------- */
 
+/** 弹出图片选择框,把结果追加到输入区附件列表(失败项提示但不阻断) */
+const pickImages = async (): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.PickImages) {
+    toastMsg('当前为浏览器预览模式,不支持选择图片');
+    return;
+  }
+  try {
+    const list = await go.main.App.PickImages();
+    if (!list || list.length === 0) return; // 用户取消
+    const bad = list.filter((p) => p.error);
+    if (bad.length > 0) toastMsg(bad.map((p) => `${p.name}: ${p.error}`).join('\n'));
+    pickedImages.value = [...pickedImages.value, ...list.filter((p) => !p.error)];
+  } catch (e) {
+    toastMsg(e instanceof Error ? e.message : '选择图片失败');
+  }
+};
+
+/** 从输入区附件列表移除一张图片 */
+const removePickedImage = (path: string): void => {
+  pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
+};
+
 /** 保存附件到用户选择位置 */
 const saveAttachment = async (path: string): Promise<void> => {
   const go = window.go;
@@ -1623,7 +1649,9 @@ const toggleTheme = () =>
       :on-open-context="() => (contextOpen = true)"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
-      :on-attach="() => toastMsg('选择文件的功能即将上线')"
+      :on-attach="pickImages"
+      :attachments="pickedImages"
+      :on-remove-attachment="removePickedImage"
       :on-history="() => (historyOpen = true)"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"

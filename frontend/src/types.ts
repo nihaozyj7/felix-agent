@@ -166,6 +166,14 @@ export interface TextPreview {
   error: string;
 }
 
+/** 输入区附加的图片(Go PickImages 返回;path 用于发送,dataUri 用于预览) */
+export interface PickedImage {
+  path: string;
+  name: string;
+  dataUri: string;
+  error: string;
+}
+
 /** MCP server 接入配置(设置界面管理) */
 export interface MCPServer {
   name: string;

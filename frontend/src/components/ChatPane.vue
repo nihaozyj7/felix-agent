@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ChatMessage, ThinkingLevel } from '../types';
+import type { ChatMessage, PickedImage, ThinkingLevel } from '../types';
 import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import {
@@ -48,6 +48,9 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
+  /** 已附加的图片(透传给输入区) */
+  attachments: PickedImage[];
+  onRemoveAttachment: (path: string) => void;
   /** 打开版本历史(回退对话与代码) */
   onHistory: () => void;
   /** 保存展示附件到用户选择位置 */
@@ -169,6 +172,8 @@ const jumpToMsg = (id: string) => {
       :on-send="onSend"
       :on-stop="onStop"
       :on-attach="onAttach"
+      :attachments="attachments"
+      :on-remove-attachment="onRemoveAttachment"
     />
   </main>
 </template>
