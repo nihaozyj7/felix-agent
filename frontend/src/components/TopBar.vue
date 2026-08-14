@@ -19,40 +19,36 @@ const close = () => window.runtime?.Quit();
 </script>
 
 <template>
-  <header class="topbar-drag h-11 flex-none flex items-center gap-2.5 pl-2.5 pr-1.5 bg-sidebar border-b border-border">
-    <div class="flex items-center gap-2 select-none">
-      <div class="w-[26px] h-[26px] rounded bg-status text-white flex items-center justify-center">
-        <LogoIcon />
-      </div>
-      <span class="text-[13px] font-semibold tracking-[0.01em]">Bee</span>
-      <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">小蜜蜂助手</span>
+<header class="topbar-drag h-11 flex-none flex items-center gap-2.5 pl-2.5 pr-1.5 bg-sidebar border-b border-border">
+  <div class="flex items-center gap-2 select-none">
+    <div class="w-6.5 h-6.5 rounded bg-status text-white flex items-center justify-center">
+      <LogoIcon />
     </div>
-    <div class="flex-1"></div>
-    <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
-      <SearchIcon />
-    </button>
-    <button class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" @click="onToggleTheme">
-      <MoonIcon v-if="theme === 'dark'" />
-      <SunIcon v-else />
-    </button>
-    <button class="icon-btn" title="设置" aria-label="设置" @click="onSettings">
-      <SettingsIcon />
-    </button>
-    <div style="width: 2px; height: 18px; background: var(--border); border-radius: 1px; margin: 0 4px"></div>
-    <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最小化" @click="minimize">
-      <MinIcon />
-    </button>
-    <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最大化" @click="toggleMaximize">
-      <MaxIcon />
-    </button>
-    <button
-      class="icon-btn w-10 hover:bg-[rgba(255,0,0,0.8)] hover:text-white"
-      aria-label="关闭"
-      @click="close"
-    >
-      <CloseIcon />
-    </button>
-  </header>
+    <span class="text-[13px] font-semibold tracking-[0.01em]">Bee</span>
+    <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">小蜜蜂助手</span>
+  </div>
+  <div class="flex-1"></div>
+  <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
+    <SearchIcon class=" w-4.5 h-4.5" />
+  </button>
+  <button class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" @click="onToggleTheme">
+    <MoonIcon v-if="theme === 'dark'" />
+    <SunIcon v-else />
+  </button>
+  <button class="icon-btn" title="设置" aria-label="设置" @click="onSettings">
+    <SettingsIcon />
+  </button>
+  <div style="width: 2px; height: 18px; background: var(--border); border-radius: 1px; margin: 0 4px"></div>
+  <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最小化" @click="minimize">
+    <MinIcon />
+  </button>
+  <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最大化" @click="toggleMaximize">
+    <MaxIcon />
+  </button>
+  <button class="icon-btn w-10 hover:bg-[rgba(255,0,0,0.8)] hover:text-white" aria-label="关闭" @click="close">
+    <CloseIcon />
+  </button>
+</header>
 </template>
 
 <style scoped>
