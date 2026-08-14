@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
-import { THINKING_LEVELS, type ThinkingLevel } from '../types';
+import { THINKING_LEVELS, type ThinkingLevel, type PickedImage } from '../types';
 import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
 /** token 预估:每字折算系数 */
@@ -15,6 +15,8 @@ const props = defineProps<{
   contextTokens: number;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
+  /** 已附加的图片(缩略图 + 可移除) */
+  attachments: PickedImage[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   onOpenContext: () => void;
@@ -23,6 +25,7 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
+  onRemoveAttachment: (path: string) => void;
 }>();
 
 const text = ref('');
@@ -111,6 +114,20 @@ const onKeyDown = (e: KeyboardEvent) => {
         <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
     </label>
+  </div>
+  <div v-if="attachments.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div v-for="img in attachments" :key="img.path" class="relative group w-14 h-14 rounded border border-border overflow-hidden bg-sidebar">
+      <img v-if="img.dataUri" :src="img.dataUri" :alt="img.name" class="w-full h-full object-cover" />
+      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">读取失败</div>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${img.name}`"
+        :aria-label="`移除图片 ${img.name}`"
+        @click="onRemoveAttachment(img.path)"
+      >
+        ×
+      </button>
+    </div>
   </div>
   <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
     <div class="relative flex-1 min-w-0 flex">

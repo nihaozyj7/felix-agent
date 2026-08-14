@@ -3,7 +3,7 @@
  * 在 WebView2(Wails 环境)中注入 window.runtime 与 window.go;
  * 纯浏览器模式(普通 vite dev)下两者都不存在,代码需做可选判断。
  */
-import type { MCPServer, PathInspect, Settings, Skill, TextPreview } from './types';
+import type { MCPServer, PathInspect, PickedImage, Settings, Skill, TextPreview } from './types';
 
 export interface WailsChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -193,6 +193,8 @@ declare global {
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
+          /** 弹出文件选择框(多选图片),返回路径 + 预览 data URI */
+          PickImages: () => Promise<PickedImage[]>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           GetWorkspace: (convId: string) => Promise<string>;
