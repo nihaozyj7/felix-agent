@@ -105,6 +105,7 @@ const DEFAULT_SETTINGS: Settings = {
   defaultModel: '',
   titleModel: '',
   models: [],
+  visionModels: [],
   theme: 'dark',
   themeStyle: 'professional',
   fontFamily: 'system',
@@ -133,6 +134,9 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (!base.models) base.models = [];
   /* 过滤空/空白模型名:历史数据或异常写入可能残留空字符串,导致下拉框出现空白选项 */
   base.models = base.models.filter((m) => typeof m === 'string' && m.trim() !== '');
+  /* 图片输入模型列表:兜底缺字段,并只保留 models 中实际存在的项 */
+  if (!Array.isArray(base.visionModels)) base.visionModels = [];
+  base.visionModels = base.visionModels.filter((m) => typeof m === 'string' && base.models.includes(m));
   if (base.theme !== 'light') base.theme = 'dark';
   if (base.themeStyle !== 'vibrant') base.themeStyle = 'professional';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;

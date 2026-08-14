@@ -326,7 +326,8 @@ const addModel = (m: string) => {
 
 const removeModel = (m: string) => {
   const models = draft.value.models.filter((x) => x !== m);
-  let next: Settings = { ...draft.value, models };
+  const visionModels = draft.value.visionModels.filter((x) => x !== m);
+  let next: Settings = { ...draft.value, models, visionModels };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
@@ -335,6 +336,15 @@ const removeModel = (m: string) => {
 
 const setDefault = (m: string) => {
   if (draft.value.models.includes(m)) set('defaultModel', m);
+};
+
+/** 切换模型「图片输入」标记:标识该模型支持图片输入,发送图片附件时据此决定是否直发图片 */
+const toggleVision = (m: string) => {
+  const has = draft.value.visionModels.includes(m);
+  const visionModels = has
+    ? draft.value.visionModels.filter((x) => x !== m)
+    : [...draft.value.visionModels, m];
+  set('visionModels', visionModels);
 };
 
 const fetchModels = async (asTest = false) => {
@@ -932,7 +942,20 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                   @keydown.enter.prevent="setDefault(m)"
                   @keydown.space.prevent="setDefault(m)"
                 >
-                  {{ m }}
+                  <span class="model-name">{{ m }}</span>
+                  <label
+                    class="vision-flag"
+                    :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '勾选后标记该模型支持图片输入'"
+                    @click.stop
+                    @keydown.stop
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="draft.visionModels.includes(m)"
+                      @change="toggleVision(m)"
+                    />
+                    图片输入
+                  </label>
                   <button class="rm-chip" :aria-label="`删除模型 ${m}`" @click.stop="removeModel(m)">
                     <XSmallIcon />
                   </button>

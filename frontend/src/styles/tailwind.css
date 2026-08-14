@@ -625,15 +625,20 @@
   }
   .chip:hover { border-color: var(--status); color: var(--status); background: rgba(0, 122, 204, 0.08); }
   .model-chips { @apply flex flex-wrap gap-1.5; }
-  .model-chips .chip { @apply relative pr-7; }
+  .model-chips .chip { @apply relative inline-flex items-center gap-1.5 pr-3; }
   .model-chips .chip.on {
     border-color: var(--status);
     color: var(--status);
     background: rgba(0, 122, 204, 0.08);
     font-weight: 600;
   }
+  .model-chips .chip .model-name { @apply max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap; }
+  .model-chips .chip .vision-flag {
+    @apply inline-flex items-center gap-1 text-[11px] text-text-secondary cursor-pointer select-none;
+  }
+  .model-chips .chip .vision-flag input { accent-color: var(--status); cursor: pointer; }
   .model-chips .chip .rm-chip {
-    @apply absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full text-text-secondary text-[11px] leading-none cursor-pointer flex items-center justify-center;
+    @apply w-4 h-4 rounded-full text-text-secondary text-[11px] leading-none cursor-pointer flex items-center justify-center flex-none;
     border: none;
     background: transparent;
   }
