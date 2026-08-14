@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,17 @@ var validConvID = regexp.MustCompile(`^[A-Za-z0-9_\-]{1,64}$`)
 
 func isValidConvID(convId string) bool {
 	return validConvID.MatchString(convId)
+}
+
+// safeConvID 把 convId 清洗为安全的路径段(非法字符集时用 fnv hash 替代),
+// 供 appData 下按 convId 命名的目录/文件使用,防路径逃逸(同 toolcache 约定)。
+func safeConvID(convId string) string {
+	if isValidConvID(convId) {
+		return convId
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(convId))
+	return fmt.Sprintf("x-%x", h.Sum32())
 }
 
 func appDataDir() (string, error) {
@@ -219,6 +231,10 @@ func (a *App) DeleteWorkspace(convId string) {
 		if !workspacePathShared(p) {
 			_ = os.RemoveAll(p)
 		}
+	}
+	// 同步清理该对话的内置回退 git 元数据目录(工作区外 git 目录)
+	if gitDir, err := gitDirFor(convId); err == nil {
+		_ = os.RemoveAll(gitDir)
 	}
 	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)

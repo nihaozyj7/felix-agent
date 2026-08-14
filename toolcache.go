@@ -30,12 +30,7 @@ func toolCacheDir(convId string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !isValidConvID(convId) {
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(convId))
-		convId = fmt.Sprintf("x-%x", h.Sum32())
-	}
-	dir := filepath.Join(base, "toolcache", convId)
+	dir := filepath.Join(base, "toolcache", safeConvID(convId))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -85,10 +80,5 @@ func clearToolCache(convId string) {
 	if err != nil {
 		return
 	}
-	if !isValidConvID(convId) {
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(convId))
-		convId = fmt.Sprintf("x-%x", h.Sum32())
-	}
-	_ = os.RemoveAll(filepath.Join(base, "toolcache", convId))
+	_ = os.RemoveAll(filepath.Join(base, "toolcache", safeConvID(convId)))
 }

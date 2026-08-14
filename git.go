@@ -8,17 +8,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
-/* ================= 版本管理:工作区即 git 仓库,agent 对话完成自动提交 =================
+/* ================= 版本管理:内置回退 git(影子仓库) =================
  *
- * 每个对话工作区都是一个 git 仓库(懒初始化)。agent 对话完成(有文件修改)时,
- * 前端调用 CommitWorkspace 把对话快照 conversation.json 与全部文件改动一起提交一次。
- * 用户可以查看提交历史并回退——回退同时恢复当时的代码(工作区文件)与对话快照
- * (前端据此恢复对话消息)。
+ * 每个对话有一个内置回退 git 仓库(懒初始化),元数据(objects/refs 等)位于
+ * %AppData%\bee\git\<convId>,工作区目录本身不生成 .git —— 与用户自身的版本管理
+ * 完全隔离。agent 对话完成(有文件修改)时,前端调用 CommitWorkspace 把对话快照
+ * conversation.json 与全部文件改动一起提交一次。用户可以查看提交历史并回退——
+ * 回退同时恢复当时的代码(工作区文件)与对话快照(前端据此恢复对话消息)。
  */
 
 const convSnapshotFile = "conversation.json"
@@ -34,19 +38,43 @@ type ConvSnapshot struct {
 
 /* ---------------- git 仓库操作 ---------------- */
 
-// ensureGitRepo 懒初始化工作区 git 仓库,返回 *git.Repository
-func ensureGitRepo(ws string) (*git.Repository, error) {
+// gitDirFor 返回对话内置回退 git 的元数据目录(%AppData%\bee\git\<convId>)。
+// 与工作区分离:工作区目录内不生成 .git,避免与用户自身的版本管理冲突。
+func gitDirFor(convId string) (string, error) {
+	base, err := appDataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "git", safeConvID(convId)), nil
+}
+
+// openWorkspaceRepo 以「元数据在 gitDir、工作区在 ws」的方式打开回退仓库。
+// 仓库尚未初始化(HEAD 不存在)时返回 git.ErrRepositoryNotExists。
+func openWorkspaceRepo(ws, gitDir string) (*git.Repository, error) {
+	s := filesystem.NewStorage(osfs.New(gitDir), cache.NewObjectLRUDefault())
+	return git.Open(s, osfs.New(ws))
+}
+
+// ensureGitRepo 懒初始化对话的回退 git 仓库,返回 *git.Repository。
+// 采用「影子仓库」:git 元数据(objects/refs 等)在 gitDir,工作区在 ws,
+// 工作区目录内不生成 .git,与用户自身的版本管理隔离。
+func ensureGitRepo(ws, gitDir string) (*git.Repository, error) {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		return nil, err
 	}
-	repo, err := git.PlainInit(ws, false)
-	if err == git.ErrRepositoryAlreadyExists {
-		return git.PlainOpen(ws)
-	}
-	if err != nil {
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
 		return nil, err
 	}
-	return repo, nil
+	repo, err := openWorkspaceRepo(ws, gitDir)
+	if err == git.ErrRepositoryNotExists {
+		// 首次:以 bare 方式初始化(storage 不带 worktree),再带 worktree 打开
+		s := filesystem.NewStorage(osfs.New(gitDir), cache.NewObjectLRUDefault())
+		if _, err := git.Init(s, nil); err != nil {
+			return nil, err
+		}
+		return openWorkspaceRepo(ws, gitDir)
+	}
+	return repo, err
 }
 
 // CommitResult 提交结果
@@ -111,7 +139,11 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		return CommitResult{Message: "快照写入失败"}
 	}
 
-	repo, err := ensureGitRepo(ws)
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return CommitResult{Message: "git 目录不可用"}
+	}
+	repo, err := ensureGitRepo(ws, gitDir)
 	if err != nil {
 		return CommitResult{Message: "git 仓库初始化失败:" + err.Error()}
 	}
@@ -258,7 +290,11 @@ func (a *App) ListWorkspaceCommits(convId string) []WorkspaceCommit {
 	if err != nil {
 		return nil
 	}
-	repo, err := git.PlainOpen(ws)
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return nil
+	}
+	repo, err := openWorkspaceRepo(ws, gitDir)
 	if err != nil {
 		return nil // 尚无仓库 → 无提交
 	}
@@ -302,7 +338,11 @@ func (a *App) RevertWorkspace(convId, hash string) RevertResult {
 	if err != nil {
 		return RevertResult{Error: "工作区不可用"}
 	}
-	repo, err := git.PlainOpen(ws)
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return RevertResult{Error: "该对话尚无版本历史"}
+	}
+	repo, err := openWorkspaceRepo(ws, gitDir)
 	if err != nil {
 		return RevertResult{Error: "该对话尚无版本历史"}
 	}
@@ -337,7 +377,11 @@ func (a *App) GetWorkspaceStatus(convId string) WorkspaceStatus {
 	if err != nil {
 		return WorkspaceStatus{}
 	}
-	repo, err := git.PlainOpen(ws)
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return WorkspaceStatus{}
+	}
+	repo, err := openWorkspaceRepo(ws, gitDir)
 	if err != nil {
 		return WorkspaceStatus{}
 	}
