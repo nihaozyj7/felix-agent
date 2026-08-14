@@ -164,7 +164,7 @@ export interface WailsRevertResult {
   snapshot?: WailsConvSnapshot;
 }
 
-/** 对话快照(磁盘 conversation.json 的镜像,消息正文持久化用) */
+/** 对话快照(磁盘 %AppData%\bee\conversations\<convId>.json 的镜像,消息正文持久化用) */
 export interface WailsConvSnapshot {
   convId: string;
   title: string;
@@ -240,7 +240,7 @@ declare global {
           ListSystemFonts: () => Promise<string[]>;
           /* 版本管理 */
           CommitWorkspace: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
-          /** 对话持久化:消息正文落盘(conversation.json,不 git 提交) */
+          /** 对话持久化:消息正文落盘(%AppData%\bee\conversations\,不 git 提交) */
           SaveConversation: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
           /** 对话持久化:按需读回消息正文 */
           LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;

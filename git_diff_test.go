@@ -18,7 +18,10 @@ func TestCommitWorkspaceReturnsDiff(t *testing.T) {
 	a.CreateWorkspace(conv)
 	ws := a.GetWorkspace(conv)
 
-	// 首次提交:无父提交 → 无对比基准,不应有 diff
+	// 首次提交:先写一个文件;无父提交 → 无对比基准,不应有 diff
+	if err := os.WriteFile(filepath.Join(ws, "init.txt"), []byte("init\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	r1 := a.CommitWorkspace(conv, "首次", "摘要", json.RawMessage(`[]`))
 	if !r1.Committed {
 		t.Fatalf("首次提交失败: %+v", r1)
@@ -63,20 +66,14 @@ func TestCommitWorkspaceReturnsDiff(t *testing.T) {
 	if !strings.Contains(aDiff.Diff, "+line2") {
 		t.Fatalf("a.txt diff 内容缺失: %q", aDiff.Diff)
 	}
-	// conversation.json 是内部快照,不应出现在 diff 里
-	for _, f := range r2.Diff.Files {
-		if f.Path == convSnapshotFile {
-			t.Fatalf("conversation.json 不应出现在 diff: %+v", f)
-		}
-	}
 
-	// 第三次:快照(conversation.json)时间戳变化仍会提交,但快照被排除后 diff 应为空
-	r3 := a.CommitWorkspace(conv, "无改动", "摘要", json.RawMessage(`[]`))
-	if r3.Diff == nil {
-		t.Fatal("快照变化应产生 diff 对象")
+	// 对话快照已外置(不写工作区):工作区无文件改动时不再产生提交
+	r3 := a.CommitWorkspace(conv, "无改动", "摘要", json.RawMessage(`[{"role":"user","content":"x"}]`))
+	if r3.Committed {
+		t.Fatal("工作区无改动时不应产生提交")
 	}
-	if r3.Diff.Total != 0 || len(r3.Diff.Files) != 0 {
-		t.Fatalf("仅快照变化时 diff 应为空: %+v", r3.Diff)
+	if r3.Diff != nil {
+		t.Fatalf("无提交时 diff 应为 nil: %+v", r3.Diff)
 	}
 }
 

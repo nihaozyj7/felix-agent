@@ -232,9 +232,13 @@ func (a *App) DeleteWorkspace(convId string) {
 			_ = os.RemoveAll(p)
 		}
 	}
-	// 同步清理该对话的内置回退 git 元数据目录(工作区外 git 目录)
+	// 同步清理该对话的内置回退 git 元数据目录(工作区外 git 目录,含 snapshots)
 	if gitDir, err := gitDirFor(convId); err == nil {
 		_ = os.RemoveAll(gitDir)
+	}
+	// 同步清理该对话的消息快照(工作区外 conversations 目录)
+	if snapPath, err := convSnapshotPath(convId); err == nil {
+		_ = os.Remove(snapPath)
 	}
 	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)

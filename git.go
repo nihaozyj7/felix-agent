@@ -20,14 +20,15 @@ import (
  *
  * 每个对话有一个内置回退 git 仓库(懒初始化),元数据(objects/refs 等)位于
  * %AppData%\bee\git\<convId>,工作区目录本身不生成 .git —— 与用户自身的版本管理
- * 完全隔离。agent 对话完成(有文件修改)时,前端调用 CommitWorkspace 把对话快照
- * conversation.json 与全部文件改动一起提交一次。用户可以查看提交历史并回退——
- * 回退同时恢复当时的代码(工作区文件)与对话快照(前端据此恢复对话消息)。
+ * 完全隔离。agent 对话完成(有文件修改)时,前端调用 CommitWorkspace 把工作区文件
+ * 改动提交一次,并把对话快照关联到该提交(存于 git 目录 snapshots/<hash>.json)。
+ * 用户可以查看提交历史并回退——回退同时恢复当时的代码(工作区文件)与对话快照
+ * (前端据此恢复对话消息)。对话快照与 git 元数据均为程序自身数据,均不落在工作区。
  */
 
 const convSnapshotFile = "conversation.json"
 
-// ConvSnapshot 对话快照(写进工作区并纳入 git 提交)
+// ConvSnapshot 对话快照(存于 %AppData%\bee\conversations\<convId>.json,工作区外)
 type ConvSnapshot struct {
 	ConvId   string          `json:"convId"`
 	Title    string          `json:"title"`
@@ -46,6 +47,27 @@ func gitDirFor(convId string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "git", safeConvID(convId)), nil
+}
+
+// convSnapshotPath 返回对话消息快照的磁盘路径(%AppData%\bee\conversations\<convId>.json)。
+// 快照是程序自身数据,不落在工作区(工作区仅供 agent/用户使用)。
+func convSnapshotPath(convId string) (string, error) {
+	base, err := appDataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "conversations", safeConvID(convId)+".json"), nil
+}
+
+// commitSnapshotPath 返回某提交关联的对话快照路径(%AppData%\bee\git\<convId>\snapshots\<hash>.json)。
+// CommitWorkspace 提交成功后把当次快照写到此处,RevertWorkspace 据此恢复对话。
+// hash 为 CommitWorkspace 生成的提交 hash,或 RevertWorkspace 已通过 Reset 校验的合法提交 hash。
+func commitSnapshotPath(convId, hash string) (string, error) {
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(gitDir, "snapshots", hash+".json"), nil
 }
 
 // openWorkspaceRepo 以「元数据在 gitDir、工作区在 ws」的方式打开回退仓库。
@@ -90,33 +112,36 @@ type CommitResult struct {
 
 /* ---------------- 对话持久化:消息正文走磁盘,localStorage 只存索引 ---------------- */
 
-// SaveConversation 把对话消息快照写入工作区 conversation.json(仅写盘,不提交 git,
-// 供前端频繁持久化;版本提交仍由 CommitWorkspace 在对话完成时负责)。
+// SaveConversation 把对话消息快照写入 %AppData%\bee\conversations\<convId>.json
+// (仅写盘,不提交 git,供前端频繁持久化;版本提交仍由 CommitWorkspace 在对话完成时负责)。
 // Ok=true 表示写盘成功;失败时前端不记录"已保存"引用,下次变更可重试。
 func (a *App) SaveConversation(convId, title, summary string, messages json.RawMessage) CommitResult {
-	ws, err := workspaceFor(convId)
+	snapPath, err := convSnapshotPath(convId)
 	if err != nil {
-		return CommitResult{Ok: false, Message: "工作区不可用"}
+		return CommitResult{Ok: false, Message: "快照目录不可用"}
+	}
+	if err := os.MkdirAll(filepath.Dir(snapPath), 0o755); err != nil {
+		return CommitResult{Ok: false, Message: "快照目录不可用"}
 	}
 	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: time.Now().Format("2006-01-02 15:04"), Messages: messages}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return CommitResult{Ok: false, Message: "快照序列化失败"}
 	}
-	if err := os.WriteFile(filepath.Join(ws, convSnapshotFile), data, 0o644); err != nil {
+	if err := os.WriteFile(snapPath, data, 0o644); err != nil {
 		return CommitResult{Ok: false, Message: "快照写入失败"}
 	}
 	return CommitResult{Ok: true, Message: "已保存"}
 }
 
-// LoadConversation 读取对话消息快照;无工作区/无快照时返回空对象(前端按空对话处理)。
+// LoadConversation 读取对话消息快照;无快照时返回空对象(前端按空对话处理)。
 func (a *App) LoadConversation(convId string) ConvSnapshot {
-	ws, err := workspaceFor(convId)
+	snapPath, err := convSnapshotPath(convId)
 	if err != nil {
 		return ConvSnapshot{}
 	}
 	var snap ConvSnapshot
-	if data, err := os.ReadFile(filepath.Join(ws, convSnapshotFile)); err == nil {
+	if data, err := os.ReadFile(snapPath); err == nil {
 		_ = json.Unmarshal(data, &snap)
 	}
 	return snap
@@ -129,13 +154,20 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: "工作区不可用"}
 	}
-	// 写对话快照
+	// 写对话快照(程序数据,存工作区外)
 	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: time.Now().Format("2006-01-02 15:04"), Messages: messages}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return CommitResult{Message: "快照序列化失败"}
 	}
-	if err := os.WriteFile(filepath.Join(ws, convSnapshotFile), data, 0o644); err != nil {
+	snapPath, err := convSnapshotPath(convId)
+	if err != nil {
+		return CommitResult{Message: "快照目录不可用"}
+	}
+	if err := os.MkdirAll(filepath.Dir(snapPath), 0o755); err != nil {
+		return CommitResult{Message: "快照目录不可用"}
+	}
+	if err := os.WriteFile(snapPath, data, 0o644); err != nil {
 		return CommitResult{Message: "快照写入失败"}
 	}
 
@@ -185,6 +217,12 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	// 提交成功后计算本轮文件变更(对比父提交),供前端展示在对话末尾
 	diff := workspaceDiffFor(repo, hash)
+	// 把本次对话快照关联到该提交(供回退恢复对话);写失败不阻塞提交结果
+	if csPath, cerr := commitSnapshotPath(convId, hash.String()); cerr == nil {
+		if err := os.MkdirAll(filepath.Dir(csPath), 0o755); err == nil {
+			_ = os.WriteFile(csPath, data, 0o644)
+		}
+	}
 	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg, Diff: diff}
 }
 
@@ -235,10 +273,6 @@ func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
 		path := ch.To.Name
 		if path == "" {
 			path = ch.From.Name // 删除的文件只有 From
-		}
-		// 对话快照是内部状态而非用户文件,不展示
-		if path == convSnapshotFile {
-			continue
 		}
 		patch, err := ch.Patch()
 		if err != nil {
@@ -353,12 +387,19 @@ func (a *App) RevertWorkspace(convId, hash string) RevertResult {
 	if err := wt.Reset(&git.ResetOptions{Commit: plumbing.NewHash(hash), Mode: git.HardReset}); err != nil {
 		return RevertResult{Error: "回退失败:" + err.Error()}
 	}
-	// 读取快照
+	// 读取该提交关联的对话快照(工作区外 snapshots/<hash>.json),并同步当前快照
 	var snap *ConvSnapshot
-	if data, err := os.ReadFile(filepath.Join(ws, convSnapshotFile)); err == nil {
-		var s ConvSnapshot
-		if json.Unmarshal(data, &s) == nil {
-			snap = &s
+	if csPath, cerr := commitSnapshotPath(convId, hash); cerr == nil {
+		if data, err := os.ReadFile(csPath); err == nil {
+			var s ConvSnapshot
+			if json.Unmarshal(data, &s) == nil {
+				snap = &s
+				if curPath, _ := convSnapshotPath(convId); curPath != "" {
+					if err := os.MkdirAll(filepath.Dir(curPath), 0o755); err == nil {
+						_ = os.WriteFile(curPath, data, 0o644)
+					}
+				}
+			}
 		}
 	}
 	return RevertResult{Hash: hash, Ok: true, Snapshot: snap}

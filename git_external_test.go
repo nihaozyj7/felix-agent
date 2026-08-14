@@ -86,3 +86,68 @@ func TestGitExternalRevert(t *testing.T) {
 		t.Fatalf("回退后工作区不应有 .git, err=%v", err)
 	}
 }
+
+/* ================= 对话快照外置 ================= */
+
+// 对话快照不落在工作区,存于 %AppData%\bee\conversations\<convId>.json;
+// 回退按 commit 关联快照恢复对话,删除对话时一并清理。
+func TestConversationSnapshotExternal(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	conv := "conv-snap"
+	ws := a.CreateWorkspace(conv)
+	if ws == "" {
+		t.Fatal("无工作区")
+	}
+
+	// 保存快照 → 不在工作区,在 conversations 目录
+	if r := a.SaveConversation(conv, "标题", "摘要", json.RawMessage(`[{"role":"user","content":"hi"}]`)); !r.Ok {
+		t.Fatalf("保存快照失败: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(ws, convSnapshotFile)); !os.IsNotExist(err) {
+		t.Fatalf("工作区不应有 conversation.json, err=%v", err)
+	}
+	snapPath, err := convSnapshotPath(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(snapPath); err != nil {
+		t.Fatalf("快照应存于 conversations 目录: %v", err)
+	}
+
+	// LoadConversation 读回
+	if got := a.LoadConversation(conv); got.Title != "标题" {
+		t.Fatalf("LoadConversation title = %q", got.Title)
+	}
+
+	// 提交 + 回退:快照按 commit 关联
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r1 := a.CommitWorkspace(conv, "第一次", "", json.RawMessage(`[{"role":"user","content":"one"}]`))
+	if !r1.Committed {
+		t.Fatalf("首次提交失败: %+v", r1)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r2 := a.CommitWorkspace(conv, "第二次", "", json.RawMessage(`[{"role":"user","content":"two"}]`)); !r2.Committed {
+		t.Fatalf("第二次提交失败: %+v", r2)
+	}
+
+	// 回退到第一次 → 恢复第一次关联的快照
+	rv := a.RevertWorkspace(conv, r1.Hash)
+	if !rv.Ok || rv.Snapshot == nil || rv.Snapshot.Title != "第一次" {
+		t.Fatalf("回退应恢复第一次的快照: %+v", rv)
+	}
+	// 当前快照也同步回退
+	if cur := a.LoadConversation(conv); cur.Title != "第一次" {
+		t.Fatalf("当前快照应同步回退, got title=%q", cur.Title)
+	}
+
+	// 删除对话后快照一并清理
+	a.DeleteWorkspace(conv)
+	if _, err := os.Stat(snapPath); !os.IsNotExist(err) {
+		t.Fatalf("删除后快照应被清理, err=%v", err)
+	}
+}
