@@ -5,7 +5,7 @@ import type { ChatMessage, Conversation } from '../types';
  * 对话状态持久化 composable(React useChatStore 的 Vue 版,P0 状态分层):
  *
  *  - localStorage 只存轻量索引 `wrc-chat-index-v1`(conversations 剥离 messages)
- *  - 消息正文走 Go 磁盘:变更时 debounce 调 SaveConversation 落盘(conversation.json),
+ *  - 消息正文走 Go 磁盘:变更时 debounce 调 SaveConversation 落盘(%AppData%\bee\conversations\,工作区外),
  *    启动/恢复时按需 LoadConversation 读回(优先 active 对话,其余后台补全)
  *  - 内存中仍保持全部对话(含消息),与旧行为一致——所有 setChat 调用点零改动
  */

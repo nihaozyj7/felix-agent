@@ -178,7 +178,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-工作区即 git 仓库(懒初始化)。对话完成(有文件修改)时,前端调用 `CommitWorkspace` 把对话快照 `conversation.json` 与全部文件改动一起提交(无改动跳过,不产生空提交);提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
@@ -193,7 +193,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 数据与安全
 
-- 数据目录:`%AppData%\bee\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区 + index.json 映射)、`toolcache\`(工作区外工具结果缓存);
+- 数据目录:`%AppData%\bee\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区,仅供 agent/用户使用 + index.json 映射)、`git\`(内置回退 git 元数据与提交快照)、`conversations\`(对话消息快照)、`toolcache\`(工作区外工具结果缓存);
 - 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
 - 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
@@ -213,4 +213,4 @@ wails build                  # 完整构建
 - 视觉:深/浅双主题 CSS 变量、圆角(4/8/999px)、间距(8px 基准)、字号层级,均按 `UI设计规范.md` 复刻;
 - 交互:搜索会话、新建/删除/清空对话、侧栏拖拽调宽(220–400px)、侧栏折叠(Ctrl+B,状态持久化)、Enter 发送 / Shift+Enter 换行、输入自动增高、字符计数、思考模式开关、模型切换、启动自动聚焦输入框、Toast 通知、全局快捷键(Ctrl+B/N/,及自定义设置快捷键 Ctrl+Alt+K);
 - 窗口:关闭时记忆位置/尺寸/最大化状态,下次启动恢复;若上次位置落在显示器外部则自动居中回主屏(`window_state.go`);
-- 持久化:localStorage key 与原型一致(`wrc-*`),刷新不丢数据;消息正文磁盘化(`conversation.json`)保证长会话性能。
+- 持久化:localStorage key 与原型一致(`wrc-*`),刷新不丢数据;消息正文磁盘化(`%AppData%\bee\conversations\`,工作区外)保证长会话性能。
