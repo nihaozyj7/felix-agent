@@ -128,7 +128,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	actx = context.WithValue(actx, ChangedFilesKey, &[]string{}) // 本次写操作变更的文件
 
 	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传)。
-	messages := BuildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt)
+	messages := BuildAgentMessagesWithImages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages)
 
 	// 上下文预算:前端解析模型上下文窗口后传入;0 = 兜底默认
 	ctxLimit := req.MaxContextTokens

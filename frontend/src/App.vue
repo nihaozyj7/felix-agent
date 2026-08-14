@@ -1183,7 +1183,10 @@ const sendPrompt = (
     maxContextTokens,
     compactedSummary: compacted?.summary || '',
     compactedCount,
+    images: pickedImages.value.map((p) => ({ path: p.path, name: p.name })),
   });
+  /* 图片随本次请求发出后清空输入区附件 */
+  pickedImages.value = [];
 };
 
 /* ---------- 发送消息:确定目标会话后走 sendPrompt ---------- */

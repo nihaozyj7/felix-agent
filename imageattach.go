@@ -7,9 +7,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"bee/agent"
 )
 
 /* ================= 图片附件:选择与读取 =================
@@ -89,4 +93,78 @@ func imageMimeType(path string, data []byte) string {
 		return mt
 	}
 	return http.DetectContentType(data)
+}
+
+/* ---------------- 图片发送预处理 ---------------- */
+
+// prepareImages 在进入引擎前预处理本次请求附加的图片:
+//   - 模型支持图片输入(VisionModels 含该模型)→ 读取转 data URI 填入 VisionImages;
+//   - 不支持(或全部读取失败)→ 复制到临时目录,把本地文件路径以文本拼入 Prompt,
+//     供模型自行决定是否调用视觉 MCP 读取。
+func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string) {
+	if len(req.Images) == 0 {
+		return
+	}
+	if slices.Contains(cfg.VisionModels, model) {
+		for _, img := range req.Images {
+			if uri, err := imageDataURI(img.Path); err == nil {
+				req.VisionImages = append(req.VisionImages, agent.VisionImage{DataURI: uri, Name: img.Name})
+			}
+		}
+		if len(req.VisionImages) > 0 {
+			return // 至少一张成功即走 vision 直发
+		}
+		// 全部失败:降级为链接文本(继续走下方逻辑)
+	}
+	req.Prompt = withImageLinks(req.ConvId, req.Prompt, req.Images)
+}
+
+// withImageLinks 把图片复制到临时目录,返回在原 prompt 后拼接的链接文本。
+func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString("用户随消息附加了图片,已保存到以下本地文件路径(如具备视觉能力,可用工具读取分析):\n")
+	for _, img := range images {
+		dst, err := copyImageToTemp(convId, img.Path)
+		if err != nil {
+			sb.WriteString("- (读取失败:" + err.Error() + ") " + img.Name + "\n")
+			continue
+		}
+		sb.WriteString("- " + dst + "\n")
+	}
+	return sb.String()
+}
+
+// imageTempDir 返回对话图片临时目录 %AppData%\bee\temp\<convId>(懒创建)。
+func imageTempDir(convId string) (string, error) {
+	base, err := appDataDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "temp", safeConvID(convId))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// copyImageToTemp 把图片复制到对话临时目录(时间戳前缀避免同名覆盖),返回目标路径。
+func copyImageToTemp(convId, src string) (string, error) {
+	dir, err := imageTempDir(convId)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%d_%s", time.Now().UnixNano(), filepath.Base(src))
+	dst := filepath.Join(dir, name)
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		return "", err
+	}
+	return dst, nil
 }

@@ -417,6 +417,53 @@ func TestBuildAgentMessages(t *testing.T) {
 	assertAlternating(msgs4)
 }
 
+// 图片直发:visionImages 非空时最后一条 user 消息 content 为 vision 数组
+// (text part + image_url data URI);无图片时退化为纯文本。
+func TestBuildAgentMessagesWithImages(t *testing.T) {
+	history := []agent.ChatMsg{
+		{Role: "user", Content: "q1"},
+		{Role: "assistant", Content: "a1"},
+	}
+	imgs := []agent.VisionImage{{DataURI: "data:image/png;base64,AAA", Name: "p.png"}}
+	msgs := agent.BuildAgentMessagesWithImages(history, "", 0, "看看这张图", imgs)
+	if len(msgs) != 3 {
+		t.Fatalf("消息数 = %d, want 3(2 历史 + vision prompt)", len(msgs))
+	}
+	last := msgs[len(msgs)-1]
+	if last["role"] != "user" {
+		t.Fatalf("最后一条 role = %v, want user", last["role"])
+	}
+	parts, ok := last["content"].([]map[string]any)
+	if !ok {
+		t.Fatalf("最后一条 content 应为 vision 数组, got %T", last["content"])
+	}
+	if len(parts) != 2 {
+		t.Fatalf("vision parts = %d, want 2(text + image)", len(parts))
+	}
+	if parts[0]["type"] != "text" || parts[0]["text"] != "看看这张图" {
+		t.Errorf("第一 part 应为 text, got %v", parts[0])
+	}
+	iu, _ := parts[1]["image_url"].(map[string]any)
+	if parts[1]["type"] != "image_url" || iu["url"] != "data:image/png;base64,AAA" {
+		t.Errorf("第二 part 应为 image_url, got %v", parts[1])
+	}
+	// 无图片时退化为纯文本(与 BuildAgentMessages 一致)
+	plain := agent.BuildAgentMessagesWithImages(history, "", 0, "q2", nil)
+	if got := plain[len(plain)-1]["content"]; got != "q2" {
+		t.Errorf("无图片时末尾应为纯文本 q2, got %v", got)
+	}
+	// 连续 user + vision 数组:数组不被 MergeAdjacentUsers 的字符串拼接破坏
+	msgs2 := agent.BuildAgentMessagesWithImages([]agent.ChatMsg{
+		{Role: "user", Content: "q1"},
+	}, "", 0, "看图", imgs)
+	if len(msgs2) != 2 {
+		t.Fatalf("连续 user 场景消息数 = %d, want 2(q1 与 vision 不合并)", len(msgs2))
+	}
+	if _, ok := msgs2[len(msgs2)-1]["content"].([]map[string]any); !ok {
+		t.Errorf("vision 消息 content 应保持数组,未被字符串拼接破坏")
+	}
+}
+
 func TestDropToolRoundTrips(t *testing.T) {
 	turn := []map[string]any{
 		{"role": "user", "content": "q1"},

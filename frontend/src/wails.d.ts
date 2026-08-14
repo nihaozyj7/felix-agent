@@ -22,6 +22,8 @@ export interface WailsStreamRequest {
   /** 早期对话已压缩为摘要:Go 端直接复用,避免重复压缩(与 Conversation.compacted 对应) */
   compactedSummary?: string;
   compactedCount?: number;
+  /** 本次请求附加的图片(本地路径;Go 端按模型是否支持图片决定直发/落临时目录) */
+  images?: { path: string; name: string }[];
 }
 
 export interface WailsUsage {
