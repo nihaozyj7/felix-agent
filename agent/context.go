@@ -46,6 +46,18 @@ func BuildAgentSystem(cfg Config, ws string, host Host) string {
 // [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
 // 末尾整体合并相邻 user 消息,保证发给模型的序列 user/assistant 交替。
 func BuildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string) []map[string]any {
+	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, nil)
+}
+
+// BuildAgentMessagesWithImages 同 BuildAgentMessages,但支持图片:
+// 当 visionImages 非空时,最后一条 user 消息的 content 用 OpenAI vision 数组
+// (text part + image_url data URI),而不是纯文本。
+func BuildAgentMessagesWithImages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage) []map[string]any {
+	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, visionImages)
+}
+
+// buildAgentMessages 消息组装共用实现。
+func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage) []map[string]any {
 	if compactedCount > 0 {
 		if compactedCount >= len(history) {
 			history = nil
@@ -66,8 +78,29 @@ func BuildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 		}
 		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
 	}
-	messages = append(messages, map[string]any{"role": "user", "content": prompt})
+	messages = append(messages, userMessageWithImages(prompt, visionImages))
 	return MergeAdjacentUsers(messages)
+}
+
+// userMessageWithImages 构造当前 prompt 对应的 user 消息:
+// 有图片时 content 为 vision 数组(text + image_url),否则为纯文本。
+func userMessageWithImages(prompt string, visionImages []VisionImage) map[string]any {
+	if len(visionImages) == 0 {
+		return map[string]any{"role": "user", "content": prompt}
+	}
+	parts := make([]map[string]any, 0, len(visionImages)+1)
+	if strings.TrimSpace(prompt) != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": prompt})
+	}
+	for _, img := range visionImages {
+		parts = append(parts, map[string]any{
+			"type": "image_url",
+			"image_url": map[string]any{
+				"url": img.DataURI,
+			},
+		})
+	}
+	return map[string]any{"role": "user", "content": parts}
 }
 
 /* ---------------- 消息 token 估算 ---------------- */
@@ -118,6 +151,8 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 // MergeAdjacentUsers 合并相邻的 user 消息(免费裁剪可能把回合裁到只剩 user、
 // 前端 inContext 过滤导致连续 user、摘要块与首条未覆盖 user 相邻等),
 // 保证发给模型的序列 user/assistant 交替,避免部分 API 拒绝连续 user。
+// 仅当两条 user 消息的 content 都是纯文本时才合并;vision 数组等非纯文本
+// content 不合并(直接追加),避免数组被字符串拼接破坏。
 func MergeAdjacentUsers(msgs []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
@@ -125,10 +160,12 @@ func MergeAdjacentUsers(msgs []map[string]any) []map[string]any {
 			last := out[len(out)-1]
 			if lr, _ := last["role"].(string); lr == "user" {
 				if cr, _ := m["role"].(string); cr == "user" {
-					lc, _ := last["content"].(string)
-					cc, _ := m["content"].(string)
-					last["content"] = lc + "\n\n" + cc
-					continue
+					lc, lok := last["content"].(string)
+					cc, cok := m["content"].(string)
+					if lok && cok {
+						last["content"] = lc + "\n\n" + cc
+						continue
+					}
 				}
 			}
 		}

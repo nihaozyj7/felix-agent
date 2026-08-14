@@ -35,6 +35,24 @@ type StreamRequest struct {
 	// 引擎直接用摘要替换该段历史,避免每轮重复压缩同样的旧内容(A1)。
 	CompactedSummary string `json:"compactedSummary"`
 	CompactedCount   int    `json:"compactedCount"`
+	// 本次请求附加的图片(本地路径)。宿主在调用 Engine.Run 前据此预处理:
+	//   - 模型支持图片 → 读取转 data URI 填入 VisionImages,最后一条 user 消息用 vision content
+	//   - 模型不支持 → 复制到临时目录,Prompt 中已拼接本地路径链接文本
+	Images []ImageInput `json:"images,omitempty"`
+	// 已预处理好的图片 data URI(宿主填充;非空时最后一条 user 消息 content 用 vision 数组)
+	VisionImages []VisionImage `json:"visionImages,omitempty"`
+}
+
+// ImageInput 一次请求附加图片的引用(本地绝对路径)。
+type ImageInput struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// VisionImage 已转成 data URI 的图片(OpenAI vision content 用)。
+type VisionImage struct {
+	DataURI string `json:"dataUri"` // data:image/png;base64,...
+	Name    string `json:"name"`
 }
 
 // Usage 一次模型调用的用量统计。

@@ -142,6 +142,8 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		a.engine = agent.NewEngine(a)
 		a.engine.SetBaseContext(a.ctx)
 	}
+	// 图片预处理:支持图片 → data URI 直发;不支持 → 复制临时目录生成链接文本
+	a.prepareImages(&req, cfg, model)
 	ws, _ := workspaceFor(req.ConvId)
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
 }
