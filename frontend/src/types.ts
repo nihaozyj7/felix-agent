@@ -237,6 +237,8 @@ export interface Settings {
   defaultModel: string; // 默认对话模型(对话界面未显式选择时使用)
   titleModel: string; // 标题/摘要生成模型
   models: string[];
+  /** 支持图片输入的模型列表(models 的子集) */
+  visionModels: string[];
   theme: 'dark' | 'light';
   /** 主题样式:professional = 专业(默认,纯色扁平),vibrant = 活力(苹果拟态玻璃) */
   themeStyle: 'professional' | 'vibrant';

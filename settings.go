@@ -43,6 +43,7 @@ type Settings struct {
 	DefaultModel  string   `json:"defaultModel"`  // 默认对话模型(未显式选择时使用)
 	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
 	Models        []string `json:"models"`        // 模型列表
+	VisionModels  []string `json:"visionModels"`  // 支持图片输入的模型列表(模型列表中的子集)
 	Theme         string   `json:"theme"`         // "dark" | "light"
 	ThemeStyle    string   `json:"themeStyle"`    // 主题样式:"professional"(专业) | "vibrant"(活力·玻璃拟态)
 	FontFamily    string   `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
@@ -109,6 +110,7 @@ func defaultSettings() Settings {
 		ContextLimit:       "auto",
 		CompressThreshold:  70,
 		Models:             []string{},
+		VisionModels:       []string{},
 		CodeCollapsed:      true,
 		PermissionMode:     "auto", // 默认工具自动执行(仅限工作区内写入)
 		ToolPermissions:    map[string]string{},
@@ -273,6 +275,7 @@ func (a *App) loadSettings() Settings {
 	if len(cfg.Models) == 0 {
 		cfg.Models = defaultSettings().Models
 	}
+	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
@@ -304,6 +307,26 @@ func normalizeModels(models []string) []string {
 	return out
 }
 
+// normalizeVisionModels 清理图片输入模型列表:去重去空,并只保留 models 中
+// 实际存在的项(防止用户删除某模型后,其「图片输入」标记残留)。
+func normalizeVisionModels(vision, models []string) []string {
+	allowed := make(map[string]bool, len(models))
+	for _, m := range models {
+		allowed[m] = true
+	}
+	seen := make(map[string]bool, len(vision))
+	out := make([]string, 0, len(vision))
+	for _, m := range vision {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[m] || !allowed[m] {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	return out
+}
+
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
 	return a.loadSettings()
@@ -319,6 +342,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if len(cfg.Models) == 0 {
 		cfg.Models = []string{}
 	}
+	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
