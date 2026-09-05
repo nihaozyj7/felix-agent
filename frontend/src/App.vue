@@ -47,6 +47,7 @@ import type {
   WailsChatMessage,
   WailsMCPStatus,
   WailsStreamEvent,
+  WailsToolCarry,
   WailsUsage,
   WailsWorkspaceDiff,
 } from './wails.d';
@@ -701,17 +702,33 @@ const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
       : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
 });
 
+/** AI 消息中被勾选跨请求携带的工具往返(状态终态且有结果文本) */
+const carriedToolsOf = (m: ChatMessage): WailsToolCarry[] =>
+  (m.segments || [])
+    .filter(
+      (s): s is Extract<Seg, { type: 'tool' }> =>
+        s.type === 'tool' && s.inContext === true && Boolean(s.result || s.error)
+    )
+    .map((s) => ({ callId: s.id, tool: s.tool, args: s.args, content: s.result || s.error || '' }));
+
 /** 构建发送给模型的上下文:只包含被勾选携带(inContext !== false)且非空的消息。
  *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
- *  否则 compacted.count 的「过滤后条数」口径会错位。 */
+ *  否则 compacted.count 的「过滤后条数」口径会错位。
+ *  AI 消息中被勾选的工具往返以 carriedTools 附带,Go 端转为 tool_calls + tool 结果。 */
 const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
   msgs
-    .filter(
-      (m) =>
-        m.inContext !== false &&
-        Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
-    )
-    .map(toWailsMsg);
+    .filter((m) => {
+      if (m.inContext === false) return false;
+      return (
+        Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length)) ||
+        carriedToolsOf(m).length > 0
+      );
+    })
+    .map((m) => {
+      const base = toWailsMsg(m);
+      const carried = carriedToolsOf(m);
+      return carried.length ? { ...base, carriedTools: carried } : base;
+    });
 
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
@@ -1329,11 +1346,69 @@ const toggleMsgContext = (convId: string, msgId: string, inContext: boolean) => 
   clearCompacted(convId); // 过滤变化 → compacted.count 口径失效,重新压缩
 };
 
+/** 切换单条工具往返的跨请求携带标记(上下文画布工具节点勾选) */
+const toggleToolContext = (convId: string, msgId: string, segId: string, carry: boolean) => {
+  setChat((s) => ({
+    ...s,
+    conversations: s.conversations.map((c) =>
+      c.id === convId
+        ? {
+            ...c,
+            compacted: undefined, // 过滤变化 → compacted.count 口径失效,重新压缩
+            messages: c.messages.map((m) =>
+              m.id !== msgId
+                ? m
+                : {
+                    ...m,
+                    segments: m.segments?.map((sg) =>
+                      sg.id === segId && sg.type === 'tool' ? { ...sg, inContext: carry } : sg
+                    ),
+                  }
+            ),
+          }
+        : c
+    ),
+  }));
+};
+
 const setAllContext = (convId: string, inContext: boolean) => {
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
-      c.id === convId ? { ...c, messages: c.messages.map((m) => ({ ...m, inContext })), compacted: undefined } : c
+      c.id === convId
+        ? {
+            ...c,
+            messages: c.messages.map((m) => ({
+              ...m,
+              inContext,
+              // 清空上下文时工具携带标记一并清除;全部携带不动工具勾选
+              segments: inContext
+                ? m.segments
+                : m.segments?.map((sg) => (sg.type === 'tool' ? { ...sg, inContext: false } : sg)),
+            })),
+            compacted: undefined,
+          }
+        : c
+    ),
+  }));
+};
+
+/** 仅正文携带:所有消息恢复携带,工具往返全部回到默认(不跨请求携带) */
+const setTextOnlyContext = (convId: string) => {
+  setChat((s) => ({
+    ...s,
+    conversations: s.conversations.map((c) =>
+      c.id === convId
+        ? {
+            ...c,
+            messages: c.messages.map((m) => ({
+              ...m,
+              inContext: true,
+              segments: m.segments?.map((sg) => (sg.type === 'tool' ? { ...sg, inContext: false } : sg)),
+            })),
+            compacted: undefined,
+          }
+        : c
     ),
   }));
 };
@@ -1700,6 +1775,8 @@ const toggleTheme = () =>
     :onClose="() => (contextOpen = false)"
     :onToggleMsg="(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)"
     :onSetAll="(inContext) => active && setAllContext(active.id, inContext)"
+    :onToggleTool="(msgId, segId, carry) => active && toggleToolContext(active.id, msgId, segId, carry)"
+    :onTextOnly="() => active && setTextOnlyContext(active.id)"
   />
   <WorkspaceHistoryModal
     v-if="historyOpen && !!active"

@@ -515,3 +515,74 @@ func TestToolCacheDirSanitizesConvID(t *testing.T) {
 	}
 	clearToolCache("../../evil")
 }
+
+/* ---------- 用户显式携带的工具往返 ---------- */
+
+// buildAgentMessages:assistant.CarriedTools 转为 tool_calls + 紧随 tool 结果,
+// 并带 _carried 标记;纯工具调用(正文为空)的 assistant 也保留
+func TestBuildAgentMessagesCarriedTools(t *testing.T) {
+	history := []agent.ChatMsg{
+		{Role: "user", Content: "q1"},
+		{Role: "assistant", Content: "a1", CarriedTools: []agent.ToolCarry{
+			{CallID: "c1", Tool: "grep", Args: `{"pattern":"x"}`, Content: "result-1"},
+		}},
+		{Role: "user", Content: "q2"},
+		{Role: "assistant", CarriedTools: []agent.ToolCarry{
+			{CallID: "c2", Tool: "read", Content: "result-2"},
+		}},
+	}
+	msgs := agent.BuildAgentMessages(history, "", 0, "q3")
+	// q1, asst(c1)+tool, q2, asst(c2)+tool, q3 = 7 条
+	if len(msgs) != 7 {
+		t.Fatalf("消息数 = %d, want 7", len(msgs))
+	}
+	asst := msgs[1]
+	if r, _ := asst["role"].(string); r != "assistant" {
+		t.Fatalf("msgs[1] 应为 assistant")
+	}
+	if carried, _ := asst["_carried"].(bool); !carried {
+		t.Errorf("assistant 应带 _carried 标记")
+	}
+	calls, ok := asst["tool_calls"].([]agent.ToolCall)
+	if !ok || len(calls) != 1 || calls[0].ID != "c1" || calls[0].Function.Name != "grep" {
+		t.Errorf("tool_calls 转换错误: %+v", asst["tool_calls"])
+	}
+	tool := msgs[2]
+	if r, _ := tool["role"].(string); r != "tool" || tool["content"] != "result-1" {
+		t.Errorf("紧随 tool 结果错误: %+v", tool)
+	}
+	// 正文为空但携带工具的 assistant 不应被跳过
+	if r, _ := msgs[4]["role"].(string); r != "assistant" {
+		t.Errorf("纯工具调用的 assistant 不应被跳过, msgs[4]=%v", msgs[4])
+	}
+}
+
+// dropToolRoundTrips:_carried 的往返(assistant + tool)不参与免费裁剪
+func TestDropToolRoundTripsKeepsCarried(t *testing.T) {
+	turn := []map[string]any{
+		{"role": "user", "content": "q"},
+		{"role": "assistant", "content": "", "tool_calls": []any{}, "_carried": true},
+		{"role": "tool", "tool_call_id": "c1", "content": "r"},
+		{"role": "assistant", "content": "", "tool_calls": []any{}},
+		{"role": "tool", "tool_call_id": "c2", "content": "r2"},
+	}
+	kept, dropped := dropToolRoundTrips(turn)
+	if len(dropped) != 2 {
+		t.Errorf("普通往返应被裁剪, dropped=%d, want 2", len(dropped))
+	}
+	if len(kept) != 3 {
+		t.Errorf("携带往返应保留, kept=%d, want 3", len(kept))
+	}
+}
+
+// countFrontMessages:携带往返的 assistant 对应前端一条 AI 消息,计入条数
+func TestCountFrontMessagesCarried(t *testing.T) {
+	msgs := []map[string]any{
+		{"role": "user", "content": "q1"},
+		{"role": "assistant", "content": "a", "tool_calls": []any{}, "_carried": true},
+		{"role": "tool", "tool_call_id": "c1", "content": "r"},
+	}
+	if got := countFrontMessages(msgs); got != 2 {
+		t.Errorf("countFrontMessages = %d, want 2(user + 携带 assistant)", got)
+	}
+}
