@@ -125,8 +125,12 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
   pointer-events: none;
 }
 @keyframes run-spin {
+  from {
+    --run-angle: 45deg;
+  }
   to {
-    --run-angle: 360deg;
+    /* 45deg 起始 = 右上角出发(conic-gradient 0deg 指向正上方),每圈回到角落 */
+    --run-angle: 405deg;
   }
 }
 </style>
