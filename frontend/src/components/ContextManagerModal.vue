@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
-import type { ChatMessage } from '../types';
+import { computed, ref, watch } from 'vue';
+import type { ChatMessage, Seg } from '../types';
 import { splitTurns, msgText, isInContext, estimateMsgTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
 import { CloseIcon } from './icons';
+import ToolStep from './ToolStep.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -21,24 +22,72 @@ const turnTokens = (t: ContextTurn): number =>
 
 const carried = computed(() => props.messages.filter(isInContext).length);
 
-/* 回合内 AI 消息的摘要行:正文 + 工具调用次数 */
-const aiSummary = computed(() => {
-  const map = new Map<string, string>();
-  for (const t of turns.value) {
-    if (!t.ai) continue;
-    const toolCount = (t.ai.segments || []).filter((s) => s.type === 'tool').length;
-    const text = msgText(t.ai).replace(/\s+/g, ' ');
-    const body = text.length > 120 ? text.slice(0, 120) + '…' : text;
-    map.set(t.ai.id, toolCount > 0 ? `${body || '(仅工具调用)'} · 工具调用 ${toolCount} 次` : body);
+/* ---------- AI 回复逐轮展开:按段模型的 round 字段分组 ---------- */
+
+/** 单轮内的段(保持原始顺序) */
+interface CanvasRound {
+  round: number;
+  segs: Seg[];
+}
+/** AI 消息的逐轮视图(无 segments 的旧数据回退为单文本轮) */
+interface AiRounds {
+  rounds: CanvasRound[];
+  /** 老数据兜底:纯文本全文 */
+  fallbackText: string;
+  toolCount: number;
+}
+
+const roundCache = new Map<string, AiRounds>();
+function aiRounds(m: ChatMessage): AiRounds {
+  const hit = roundCache.get(m.id);
+  if (hit) return hit;
+  let out: AiRounds;
+  const segs = m.segments || [];
+  if (segs.length === 0) {
+    out = { rounds: [], fallbackText: msgText(m), toolCount: 0 };
+  } else {
+    const rounds: CanvasRound[] = [];
+    for (const s of segs) {
+      const r = typeof s.round === 'number' ? s.round : 0;
+      let bucket = rounds.find((b) => b.round === r);
+      if (!bucket) {
+        bucket = { round: r, segs: [] };
+        rounds.push(bucket);
+      }
+      bucket.segs.push(s);
+    }
+    out = {
+      rounds,
+      fallbackText: '',
+      toolCount: segs.filter((s) => s.type === 'tool').length,
+    };
   }
-  return map;
-});
+  roundCache.set(m.id, out);
+  return out;
+}
+
+/* 折叠状态:每条 AI 消息一个「默认全收起」的展开集合(key = 消息id:段id) */
+const expanded = ref(new Set<string>());
+const toggleExpand = (key: string) => {
+  const next = new Set(expanded.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  expanded.value = next;
+};
+
+/** 正文/思考段的一行预览 */
+function segPreview(s: Extract<Seg, { type: 'text' | 'think' }>): string {
+  const oneLine = s.text.replace(/\s+/g, ' ').trim();
+  return oneLine.length > 140 ? oneLine.slice(0, 140) + '…' : oneLine;
+}
 
 /* Esc 关闭(组件由外层 v-if 控制、仅在打开时创建,immediate 确保监听注册) */
 watch(
   () => props.open,
   (open) => {
     if (!open) return;
+    expanded.value = new Set();
+    roundCache.clear();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
     };
@@ -77,17 +126,59 @@ watch(
             <span class="ctx-role ctx-role-user">你</span>
             <span class="ctx-msg-text">{{ msgText(t.user).replace(/\s+/g, ' ') || '(空)' }}</span>
           </label>
-          <!-- AI 回复行 -->
-          <label v-if="t.ai" class="ctx-msg-row">
-            <input
-              type="checkbox"
-              class="flex-none accent-[var(--status)] cursor-pointer"
-              :checked="t.ai.inContext !== false"
-              @change="onToggleMsg(t.ai.id, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="ctx-role ctx-role-ai">AI</span>
-            <span class="ctx-msg-text">{{ aiSummary.get(t.ai.id) || '(空)' }}</span>
-          </label>
+          <!-- AI 回复:逐轮展开 -->
+          <div v-if="t.ai" class="ctx-ai-block">
+            <label class="ctx-msg-row">
+              <input
+                type="checkbox"
+                class="flex-none accent-[var(--status)] cursor-pointer"
+                :checked="t.ai.inContext !== false"
+                @change="onToggleMsg(t.ai.id, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="ctx-role ctx-role-ai">AI</span>
+              <span class="ctx-msg-text">
+                {{
+                  (() => {
+                    const r = aiRounds(t.ai!);
+                    return r.fallbackText ? (r.fallbackText.replace(/\s+/g, ' ').slice(0, 160) || '(空)') : `共 ${r.rounds.length} 轮 · 工具调用 ${r.toolCount} 次`;
+                  })()
+                }}
+              </span>
+            </label>
+            <!-- 老数据(无段模型):纯文本,无轮结构 -->
+            <div v-if="aiRounds(t.ai).fallbackText" class="ctx-rounds" />
+            <template v-else>
+              <div v-for="r in aiRounds(t.ai).rounds" :key="r.round" class="ctx-round">
+                <div class="ctx-round-label">第 {{ r.round + 1 }} 轮</div>
+                <template v-for="s in r.segs" :key="s.id">
+                  <!-- 思考段:折叠,不随上下文发送 -->
+                  <div v-if="s.type === 'think'" class="ctx-seg ctx-seg-think">
+                    <button class="ctx-seg-head" @click="toggleExpand(t.ai!.id + ':' + s.id)">
+                      <span class="ctx-seg-chevron">{{ expanded.has(t.ai!.id + ':' + s.id) ? '▾' : '▸' }}</span>
+                      <span class="ctx-seg-kind">思考</span>
+                      <span class="ctx-seg-preview">{{ segPreview(s) || '(空)' }}</span>
+                      <span class="ctx-seg-tag">不发送</span>
+                    </button>
+                    <pre v-if="expanded.has(t.ai!.id + ':' + s.id)" class="ctx-seg-body">{{ s.text }}</pre>
+                  </div>
+                  <!-- 正文段:折叠,携带勾选随整条 AI 消息 -->
+                  <div v-else-if="s.type === 'text'" class="ctx-seg ctx-seg-text">
+                    <button class="ctx-seg-head" @click="toggleExpand(t.ai!.id + ':' + s.id)">
+                      <span class="ctx-seg-chevron">{{ expanded.has(t.ai!.id + ':' + s.id) ? '▾' : '▸' }}</span>
+                      <span class="ctx-seg-kind">正文</span>
+                      <span class="ctx-seg-preview">{{ segPreview(s) || '(空)' }}</span>
+                    </button>
+                    <pre v-if="expanded.has(t.ai!.id + ':' + s.id)" class="ctx-seg-body">{{ s.text }}</pre>
+                  </div>
+                  <!-- 工具段:复用气泡内工具条(状态/参数/结果/附件),标注默认不携带 -->
+                  <div v-else class="ctx-seg ctx-seg-tool">
+                    <ToolStep :seg="s" />
+                    <div class="ctx-tool-hint">工具往返仅当次请求参与推理,默认不跨请求携带</div>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
         </div>
       </div>
       <div class="flex-none flex items-center gap-2 px-4 py-3 border-t border-border">
@@ -176,5 +267,103 @@ watch(
   color: var(--text);
   line-height: 1.5;
   word-break: break-word;
+}
+
+/* ---- 逐轮展开 ---- */
+.ctx-ai-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ctx-rounds:empty {
+  display: none;
+}
+.ctx-round {
+  margin-left: 38px;
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ctx-round-label {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.ctx-seg {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--default);
+  overflow: hidden;
+}
+.ctx-seg-tool {
+  background: transparent;
+  border: none;
+}
+.ctx-tool-hint {
+  font-size: 10px;
+  color: var(--text-secondary);
+  padding: 0 2px 2px;
+}
+.ctx-seg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.ctx-seg-head:hover {
+  background: var(--hover-overlay);
+}
+.ctx-seg-chevron {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.ctx-seg-kind {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+.ctx-seg-think .ctx-seg-kind {
+  opacity: 0.75;
+}
+.ctx-seg-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+.ctx-seg-tag {
+  flex: none;
+  font-size: 10px;
+  color: var(--warning);
+  border: 1px dashed var(--warning);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+.ctx-seg-body {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+  font-family: inherit;
 }
 </style>
