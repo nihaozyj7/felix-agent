@@ -8,6 +8,8 @@ import { ChatBubbleIcon, FolderIcon, XSmallIcon } from './icons';
 const props = defineProps<{
   conversations: Conversation[];
   activeId: string | null;
+  /** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答) */
+  waitingIds?: Set<string>;
   style?: CSSProperties;
   onOpenFolder: () => void;
   onSelect: (id: string) => void;
@@ -24,6 +26,9 @@ const groups = computed(() =>
 
 /** 该对话是否有流式回复在进行(接收或打字机播放中)→ 显示活跃绿点 */
 const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
+
+/** 该对话是否在等待用户操作(工具授权确认 / 表单待回答)→ 优先于运行中状态显示 */
+const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
 </script>
 
 <template>
@@ -61,12 +66,20 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
             class="group relative flex flex-col gap-0.5 w-full text-left px-2 py-1.5 mb-0.5 rounded border-l-2 border-transparent font-bubble transition-colors"
             :class="[
               c.id === activeId ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
-              convActive(c) ? 'conv-running' : '',
+              convWaiting(c) ? 'conv-waiting' : convActive(c) ? 'conv-running' : '',
             ]"
             @click="onSelect(c.id)"
           >
             <!-- 运行中:粒子沿条目边框环绕(彗尾光效) -->
-            <span v-if="convActive(c)" class="run-orbit" title="正在生成" aria-hidden="true" />
+            <span v-if="convActive(c) && !convWaiting(c)" class="run-orbit" title="正在生成" aria-hidden="true" />
+            <!-- 等待用户操作:琥珀色呼吸边框 + 暂停徽标 -->
+            <span v-if="convWaiting(c)" class="run-orbit-wait" title="等待你的操作" aria-hidden="true" />
+            <span
+              v-if="convWaiting(c)"
+              class="conv-wait-badge"
+              title="等待你的操作"
+              aria-label="等待你的操作"
+            ><i /><i /></span>
             <div class="flex items-center justify-between gap-2 w-full min-w-0">
               <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
               <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
@@ -139,6 +152,52 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
   }
   to {
     offset-distance: 100%;
+  }
+}
+
+/* 等待用户操作(工具授权/表单待回答):琥珀色呼吸光晕边框,与运行中的绿色环绕区分 */
+.conv-waiting {
+  position: relative;
+}
+.run-orbit-wait {
+  position: absolute;
+  inset: -1px;
+  border-radius: 5px;
+  border: 1.5px solid var(--warning);
+  box-shadow: 0 0 6px 0.5px color-mix(in srgb, var(--warning) 45%, transparent);
+  animation: wait-breathe 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+/* 暂停徽标:双竖条,琥珀色,呼吸同步 */
+.conv-wait-badge {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--warning);
+  animation: wait-breathe 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.conv-wait-badge i {
+  display: block;
+  width: 1.5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--bg);
+}
+@keyframes wait-breathe {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
   }
 }
 </style>
