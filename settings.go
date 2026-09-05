@@ -45,7 +45,6 @@ type Settings struct {
 	Models        []string `json:"models"`        // 模型列表
 	VisionModels  []string `json:"visionModels"`  // 支持图片输入的模型列表(模型列表中的子集)
 	Theme         string   `json:"theme"`         // "dark" | "light"
-	ThemeStyle    string   `json:"themeStyle"`    // 主题样式:"professional"(专业) | "vibrant"(活力·玻璃拟态)
 	FontFamily    string   `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed bool     `json:"codeCollapsed"` // 代码块默认折叠
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
@@ -95,7 +94,6 @@ func defaultSettings() Settings {
 	return Settings{
 		APIServer:      "https://api.deepseek.com/v1",
 		Theme:          "dark",
-		ThemeStyle:     "professional",
 		UIFontSize:     14,
 		BubbleFontSize: 15,
 		Language:       "中文",
@@ -282,9 +280,6 @@ func (a *App) loadSettings() Settings {
 	if cfg.Theme != "light" {
 		cfg.Theme = "dark"
 	}
-	if cfg.ThemeStyle != "vibrant" {
-		cfg.ThemeStyle = "professional"
-	}
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
 	return cfg
@@ -348,9 +343,6 @@ func (a *App) SaveConfig(cfg Settings) error {
 	}
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = "dark"
-	}
-	if cfg.ThemeStyle != "professional" && cfg.ThemeStyle != "vibrant" {
-		cfg.ThemeStyle = "professional"
 	}
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
