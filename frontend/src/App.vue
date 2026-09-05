@@ -20,6 +20,7 @@ import { fontCss } from './utils/fonts';
 import { contextLimitFor } from './utils/context';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { blocksToText } from './utils/markdown';
+import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import {
   applyStreamEvent,
   buildPlayView,
@@ -127,6 +128,7 @@ const DEFAULT_SETTINGS: Settings = {
   disabledSkills: [],
   mcpServers: [],
   skillDirs: [],
+  notifySound: false,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -143,6 +145,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
+  if (typeof base.notifySound !== 'boolean') base.notifySound = false;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
@@ -1097,6 +1100,8 @@ const sendPrompt = (
           liveRate = Math.max(liveRate, STREAM_END_RATE, remain / (CATCHUP_BUDGET_MS / 1000));
         }
         ensurePlay();
+        /* 任务完成提示音(开关开启时) */
+        if (settings.value.notifySound) playDoneSound();
         break;
       }
       case 'error': {
@@ -1122,6 +1127,8 @@ const sendPrompt = (
             [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' },
           };
         }
+        /* 授权请求提示音(开关开启时) */
+        if (settings.value.notifySound) playAuthSound();
         break;
       case 'tool_form':
         /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
@@ -1144,6 +1151,8 @@ const sendPrompt = (
               },
             };
           }
+          /* 问卷提问提示音(开关开启时) */
+          if (settings.value.notifySound) playFormSound();
         }
         break;
       case 'loop_detected':
