@@ -253,6 +253,14 @@ const activeFormAsk = computed<FormAsk | null>(() =>
   activeId.value ? formAsks.value[activeId.value] ?? null : null
 );
 
+/** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答),会话列表据此显示等待状态 */
+const waitingConvIds = computed(() => {
+  const s = new Set<string>();
+  for (const cid of Object.keys(toolAsks.value)) s.add(cid);
+  for (const cid of Object.keys(formAsks.value)) s.add(cid);
+  return s;
+});
+
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
 const convThinking = computed<ThinkingLevel>(() =>
   active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking
@@ -1683,6 +1691,7 @@ const toggleTheme = () =>
       <Sidebar
         :conversations="conversations"
         :active-id="activeId"
+        :waitingIds="waitingConvIds"
         :style="{ width: sidebarW + 'px' }"
         :on-open-folder="() => void openFolder()"
         :on-select="selectConv"
