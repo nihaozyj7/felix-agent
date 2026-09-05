@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { watch } from 'vue';
+import { computed, watch } from 'vue';
 import type { ChatMessage } from '../types';
-import { segmentsToText } from '../streamModel';
+import { splitTurns, msgText, isInContext, estimateMsgTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
 import { CloseIcon } from './icons';
 
 const props = defineProps<{
@@ -12,13 +12,27 @@ const props = defineProps<{
   onSetAll: (inContext: boolean) => void;
 }>();
 
-function preview(m: ChatMessage): string {
-  const raw = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
-  const oneLine = raw.replace(/\s+/g, ' ');
-  return oneLine.length > 60 ? oneLine.slice(0, 60) + '…' : oneLine;
-}
+/* 回合切分:user + 其后 AI 为一个画布单元(与后端 splitMessageTurns 口径一致) */
+const turns = computed(() => splitTurns(props.messages));
 
-const carried = () => props.messages.filter((m) => m.inContext !== false).length;
+/* 回合 token 估算:user + AI 正文合计 */
+const turnTokens = (t: ContextTurn): number =>
+  (t.user ? estimateMsgTokens(t.user) : 0) + (t.ai ? estimateMsgTokens(t.ai) : 0);
+
+const carried = computed(() => props.messages.filter(isInContext).length);
+
+/* 回合内 AI 消息的摘要行:正文 + 工具调用次数 */
+const aiSummary = computed(() => {
+  const map = new Map<string, string>();
+  for (const t of turns.value) {
+    if (!t.ai) continue;
+    const toolCount = (t.ai.segments || []).filter((s) => s.type === 'tool').length;
+    const text = msgText(t.ai).replace(/\s+/g, ' ');
+    const body = text.length > 120 ? text.slice(0, 120) + '…' : text;
+    map.set(t.ai.id, toolCount > 0 ? `${body || '(仅工具调用)'} · 工具调用 ${toolCount} 次` : body);
+  }
+  return map;
+});
 
 /* Esc 关闭(组件由外层 v-if 控制、仅在打开时创建,immediate 确保监听注册) */
 watch(
@@ -37,31 +51,42 @@ watch(
 
 <template>
   <div v-if="open" class="overlay" @click="onClose">
-    <div class="dialog w-[480px]" @click.stop>
+    <div class="dialog ctx-canvas" @click.stop>
       <div class="dialog-head">
-        <span>上下文管理</span>
+        <span>上下文画布</span>
+        <span class="ctx-carried-hint">携带 {{ carried }}/{{ messages.length }} 条</span>
         <button class="icon-btn" aria-label="关闭" @click="onClose">
           <CloseIcon />
         </button>
       </div>
-      <div class="dialog-body">
-        <div class="set-hint">
-          勾选的消息将随下一次发送携带给模型;未勾选的不参与上下文。当前携带 {{ carried() }}/{{ messages.length }} 条。
-        </div>
-        <div class="flex flex-col gap-0.5 max-h-[320px] overflow-y-auto border border-border rounded bg-bg p-1 scroll">
-          <div v-if="messages.length === 0" class="candidate-empty">暂无消息</div>
-          <label v-for="m in messages" :key="m.id" class="flex items-center gap-2 px-2 py-1.5 rounded-[3px] cursor-pointer text-xs text-text min-w-0 hover:bg-hover-overlay">
+      <div class="dialog-body ctx-canvas-body">
+        <div v-if="turns.length === 0" class="ctx-empty">暂无消息</div>
+        <div v-for="t in turns" :key="t.key" class="ctx-turn-card">
+          <div class="ctx-turn-head">
+            <span class="ctx-turn-title">回合</span>
+            <span class="ctx-turn-tokens">≈{{ fmtTokensShort(turnTokens(t)) }} tokens</span>
+          </div>
+          <!-- 用户消息行 -->
+          <label v-if="t.user" class="ctx-msg-row">
             <input
               type="checkbox"
               class="flex-none accent-[var(--status)] cursor-pointer"
-              :checked="m.inContext !== false"
-              @change="onToggleMsg(m.id, ($event.target as HTMLInputElement).checked)"
+              :checked="t.user.inContext !== false"
+              @change="onToggleMsg(t.user.id, ($event.target as HTMLInputElement).checked)"
             />
-            <span
-              class="flex-none w-[30px] text-center text-[10px] py-px rounded-[3px]"
-              :class="m.role === 'user' ? 'text-white bg-status' : 'text-text-secondary bg-default border border-border'"
-            >{{ m.role === 'user' ? '你' : 'AI' }}</span>
-            <span class="flex-1 min-w-0 whitespace-nowrap overflow-hidden text-ellipsis text-text">{{ preview(m) || '(空)' }}</span>
+            <span class="ctx-role ctx-role-user">你</span>
+            <span class="ctx-msg-text">{{ msgText(t.user).replace(/\s+/g, ' ') || '(空)' }}</span>
+          </label>
+          <!-- AI 回复行 -->
+          <label v-if="t.ai" class="ctx-msg-row">
+            <input
+              type="checkbox"
+              class="flex-none accent-[var(--status)] cursor-pointer"
+              :checked="t.ai.inContext !== false"
+              @change="onToggleMsg(t.ai.id, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="ctx-role ctx-role-ai">AI</span>
+            <span class="ctx-msg-text">{{ aiSummary.get(t.ai.id) || '(空)' }}</span>
           </label>
         </div>
       </div>
@@ -73,3 +98,83 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 近全屏画布弹窗 */
+.ctx-canvas {
+  width: min(1100px, 94vw);
+  height: 86vh;
+  max-height: 86vh;
+}
+.ctx-carried-hint {
+  margin-left: auto;
+  margin-right: 8px;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--text-secondary);
+}
+.ctx-canvas-body {
+  overflow-y: auto;
+  padding: 16px;
+  gap: 12px;
+}
+.ctx-empty {
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ctx-turn-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ctx-turn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ctx-turn-tokens {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 0;
+}
+.ctx-role {
+  flex: none;
+  width: 30px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 18px;
+  border-radius: 3px;
+}
+.ctx-role-user {
+  color: #fff;
+  background: var(--status);
+}
+.ctx-role-ai {
+  color: var(--text-secondary);
+  background: var(--default);
+  border: 1px solid var(--border);
+}
+.ctx-msg-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  line-height: 1.5;
+  word-break: break-word;
+}
+</style>
