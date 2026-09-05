@@ -112,6 +112,11 @@
   select {
     font-family: inherit;
   }
+  /* 原生 select 的弹出选项列表跟随主题:仅靠 color-scheme 在 WebView2 中不生效,需显式上色 */
+  select option {
+    background-color: var(--bg);
+    color: var(--text);
+  }
   /* 键盘导航聚焦轮廓:放进 base 层,让各组件可用 outline-none 等原子类覆盖;
    * 否则 unlayered 的 :focus-visible 会盖掉输入框的 outline-none,
    * 导致消息输入框聚焦时内部出现多余的焦点框 */

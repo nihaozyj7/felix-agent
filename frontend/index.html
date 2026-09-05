@@ -1,23 +1,27 @@
 <!doctype html>
 <html lang="zh-CN" data-theme="dark">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Bee · 小蜜蜂对话助手</title>
-    <script>
-      /* 防主题闪烁:Vue 挂载前按上次保存的主题预设 data-theme,
-       * 避免深/浅色切换后每次启动先闪默认色再跳变。
-       * 镜像由 persistSettings 写入 localStorage(wrc-theme)。 */
-      (function () {
-        try {
-          var t = localStorage.getItem('wrc-theme');
-          if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
-        } catch (e) {}
-      })();
-    </script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bee · 小蜜蜂对话助手</title>
+  <script>
+    /* 防主题闪烁:Vue 挂载前按上次保存的主题预设 data-theme,
+     * 避免深/浅色切换后每次启动先闪默认色再跳变。
+     * 镜像由 persistSettings 写入 localStorage(wrc-theme)。 */
+    (function () {
+      try {
+        var t = localStorage.getItem('wrc-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) { }
+    })();
+  </script>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.ts"></script>
+  <script src="https://cdn.jsdelivr.net/gh/nihaozyj7/selectdom@main/dom-picker.min.js"></script>
+</body>
+
 </html>
