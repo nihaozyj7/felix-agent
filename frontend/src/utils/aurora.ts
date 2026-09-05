@@ -21,6 +21,8 @@ export interface AuroraConfig {
   animated: boolean;
   /** 漂移速度 (0.3 - 3.0) */
   speed: number;
+  /** 渐变叠加模式:screen 提亮(配深色基底)/ multiply 加色(配浅色基底) */
+  blend: 'screen' | 'multiply';
 }
 
 type PartialConfig = Partial<AuroraConfig>;
@@ -29,7 +31,7 @@ type ThemeName = 'dark' | 'light';
 /* ============ 预制参数(深/浅各一套) ============ */
 
 export const PRESETS: Record<ThemeName, AuroraConfig> = {
-  /* 深色:高饱和暖冷撞色,重噪点,深色基底衬托玻璃面板 */
+  /* 深色:高饱和暖冷撞色,深色基底 + screen 提亮,重噪点 */
   dark: {
     colors: ['#ff6b6b', '#4ecdc4', '#ffe66d', '#a29bfe'],
     base: '#0a0a12',
@@ -38,16 +40,19 @@ export const PRESETS: Record<ThemeName, AuroraConfig> = {
     noiseOpacity: 0.3,
     animated: true,
     speed: 1.0,
+    blend: 'screen',
   },
-  /* 浅色:低饱和粉蓝马卡龙,轻噪点,浅灰基底避免刺眼 */
+  /* 浅色:马卡龙粉蓝,浅灰基底 + multiply 加色(screen 在浅底上只会推向白色,不可见),
+   * 轻噪点,慢速漂移 */
   light: {
-    colors: ['#ffc8dd', '#a2d2ff', '#bde0fe', '#cdb4f6'],
-    base: '#f4f6fb',
+    colors: ['#ffc4d6', '#9ed2ff', '#b7e0ff', '#cdb4f6'],
+    base: '#eef1f8',
     blur: 60,
-    saturation: 1.1,
+    saturation: 1.15,
     noiseOpacity: 0.18,
     animated: true,
     speed: 0.7,
+    blend: 'multiply',
   },
 };
 
@@ -177,7 +182,9 @@ function render(): void {
   ctx.fillRect(0, 0, w, h);
 
   const t = cfg.animated ? animTime * 0.06 * cfg.speed : 0;
-  ctx.globalCompositeOperation = 'screen';
+  ctx.globalCompositeOperation = cfg.blend;
+  /* multiply 模式下多层渐变重叠会越乘越深,整体压低不透明度保持浅色主题可读性 */
+  ctx.globalAlpha = cfg.blend === 'multiply' ? 0.55 : 1;
   for (const g of centersAt(t, cfg.colors)) {
     const grad = ctx.createRadialGradient(g.x * w, g.y * h, 0, g.x * w, g.y * h, g.r * Math.max(w, h) * 0.9);
     grad.addColorStop(0, g.color);
@@ -187,6 +194,7 @@ function render(): void {
     ctx.fillRect(0, 0, w, h);
   }
   ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
 
   if (cfg.noiseOpacity > 0.01) {
     const pattern = ctx.createPattern(getNoiseTexture(), 'repeat')!;
@@ -240,12 +248,13 @@ function setupObserver(): void {
  * 仅活力主题调用;专业主题请调用 remove()
  */
 export function apply(theme: ThemeName): void {
-  const sameTheme = activeTheme === theme;
-  activeTheme = theme;
   const host = document.body;
   if (!container || container !== host) {
+    /* 先移除旧画布(remove 会重置 activeTheme),再登记新主题,保证随后的
+     * render() 读到正确主题的配置;顺序反了会兜底成深色预制参数 */
     remove();
     container = host;
+    activeTheme = theme;
     canvas = document.createElement('canvas');
     /* z-index:-1:垫在所有 in-flow 内容之下、body 背景色之上 */
     canvas.style.cssText =
@@ -253,9 +262,8 @@ export function apply(theme: ThemeName): void {
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     host.prepend(canvas);
     setupObserver();
-  } else if (!sameTheme) {
-    /* 深浅切换:重绘一次即可,观察器与画布复用 */
-    render();
+  } else {
+    activeTheme = theme;
   }
   const cfg = getConfig(theme);
   render();
