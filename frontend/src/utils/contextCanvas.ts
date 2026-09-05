@@ -68,3 +68,8 @@ export function fmtTokensShort(n: number): string {
   if (n >= 1000) return `${+(n / 1000).toFixed(1)}K`;
   return `${n}`;
 }
+
+/** 已携带消息的 token 估算合计(画布顶部占比条用) */
+export function estimateCarriedTokens(messages: ChatMessage[]): number {
+  return messages.reduce((sum, m) => (isInContext(m) ? sum + estimateMsgTokens(m) : sum), 0);
+}

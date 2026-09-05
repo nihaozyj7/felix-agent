@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { ChatMessage, Seg } from '../types';
-import { splitTurns, msgText, isInContext, estimateMsgTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
+import { splitTurns, msgText, isInContext, estimateMsgTokens, estimateCarriedTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
 import { CloseIcon } from './icons';
 import ToolStep from './ToolStep.vue';
 
 const props = defineProps<{
   open: boolean;
   messages: ChatMessage[];
+  /** 模型上下文 token 上限(0 = 未知,隐藏占比条) */
+  ctxLimit: number;
+  /** 压缩阈值(%):占比条上的警示刻度线 */
+  compressThreshold: number;
   onClose: () => void;
   onToggleMsg: (msgId: string, inContext: boolean) => void;
   onSetAll: (inContext: boolean) => void;
@@ -21,6 +25,25 @@ const turnTokens = (t: ContextTurn): number =>
   (t.user ? estimateMsgTokens(t.user) : 0) + (t.ai ? estimateMsgTokens(t.ai) : 0);
 
 const carried = computed(() => props.messages.filter(isInContext).length);
+
+/* ---------- 顶部 token 占比条 ---------- */
+
+/** 已携带 token 估算 */
+const carriedTokens = computed(() => estimateCarriedTokens(props.messages));
+/** 全部消息 token 估算(携带 + 未携带,用于条的灰色段) */
+const totalTokens = computed(() => props.messages.reduce((s, m) => s + estimateMsgTokens(m), 0));
+/** 已携带占比(相对上下文上限,%;上限未知时为 0) */
+const carryPct = computed(() => (props.ctxLimit > 0 ? Math.min(100, (carriedTokens.value / props.ctxLimit) * 100) : 0));
+/** 未携带消息在条中的宽度(相对上限;与携带段合计可能不足 100%) */
+const uncarriedPct = computed(() =>
+  props.ctxLimit > 0 ? Math.min(100 - carryPct.value, ((totalTokens.value - carriedTokens.value) / props.ctxLimit) * 100) : 0
+);
+/** 占比是否达到/超过压缩阈值(警示色) */
+const overThreshold = computed(() => props.ctxLimit > 0 && carryPct.value >= props.compressThreshold);
+/** 阈值刻度线位置(%);阈值非法时不显示 */
+const thresholdPct = computed(() =>
+  props.ctxLimit > 0 && props.compressThreshold > 0 && props.compressThreshold < 100 ? props.compressThreshold : null
+);
 
 /* ---------- AI 回复逐轮展开:按段模型的 round 字段分组 ---------- */
 
@@ -107,6 +130,18 @@ watch(
         <button class="icon-btn" aria-label="关闭" @click="onClose">
           <CloseIcon />
         </button>
+      </div>
+      <!-- token 占比条 -->
+      <div v-if="ctxLimit > 0" class="ctx-token-bar-row">
+        <span class="ctx-token-label">
+          已携带 ≈{{ fmtTokensShort(carriedTokens) }} / {{ fmtTokensShort(ctxLimit) }} tokens
+          <template v-if="overThreshold">(已达压缩阈值)</template>
+        </span>
+        <div class="ctx-token-bar" :class="{ over: overThreshold }">
+          <div class="ctx-token-carried" :style="{ width: carryPct + '%' }" />
+          <div class="ctx-token-uncarried" :style="{ width: uncarriedPct + '%' }" />
+          <div v-if="thresholdPct !== null" class="ctx-token-threshold" :style="{ left: thresholdPct + '%' }" />
+        </div>
       </div>
       <div class="dialog-body ctx-canvas-body">
         <div v-if="turns.length === 0" class="ctx-empty">暂无消息</div>
@@ -267,6 +302,53 @@ watch(
   color: var(--text);
   line-height: 1.5;
   word-break: break-word;
+}
+
+/* ---- token 占比条 ---- */
+.ctx-token-bar-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.ctx-token-label {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ctx-token-bar {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--default);
+  overflow: hidden;
+  display: flex;
+}
+.ctx-token-carried {
+  height: 100%;
+  background: var(--status);
+  transition: width 0.2s;
+}
+.ctx-token-uncarried {
+  height: 100%;
+  background: var(--scrollbar-thumb, #555);
+  opacity: 0.45;
+  transition: width 0.2s;
+}
+.ctx-token-bar.over .ctx-token-carried {
+  background: var(--warning);
+}
+.ctx-token-threshold {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--warning);
 }
 
 /* ---- 逐轮展开 ---- */

@@ -1695,6 +1695,8 @@ const toggleTheme = () =>
     v-if="contextOpen"
     :open="contextOpen"
     :messages="active ? active.messages : []"
+    :ctxLimit="contextLimitFor(model, settings.contextLimit) ?? 0"
+    :compressThreshold="settings.compressThreshold"
     :onClose="() => (contextOpen = false)"
     :onToggleMsg="(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)"
     :onSetAll="(inContext) => active && setAllContext(active.id, inContext)"
