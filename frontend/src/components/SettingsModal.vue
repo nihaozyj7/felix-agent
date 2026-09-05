@@ -2,7 +2,6 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
-import { auroraBg, type AuroraConfig } from '../utils/aurora';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 
 const props = defineProps<{
@@ -169,25 +168,6 @@ const sysFonts = ref<string[]>([]);
 /* 自定义快捷键录制 */
 const recording = ref(false);
 const recText = ref<string | null>(null);
-
-/* ---- 活力主题极光背景(独立于 Settings 的本地草稿,变更即生效即持久化) ---- */
-const auroraDraft = ref<AuroraConfig>(auroraBg.getConfig('dark'));
-/* 打开面板或面板内切换深/浅主题时,重新读取该主题的当前配置 */
-watch(
-  () => [props.open, draft.value.theme] as const,
-  ([open]) => {
-    if (open) auroraDraft.value = auroraBg.getConfig(draft.value.theme);
-  },
-  { immediate: true }
-);
-const setAurora = (patch: Partial<AuroraConfig>) => {
-  auroraDraft.value = auroraBg.setOverride(draft.value.theme, patch);
-  markSaving();
-};
-const resetAurora = () => {
-  auroraDraft.value = auroraBg.resetTheme(draft.value.theme);
-  markSaving();
-};
 
 /* 工具 tab:MCP 服务器展开集合(服务器名 → 是否展开) */
 const expandedMCP = ref<Record<string, boolean>>({});
@@ -670,18 +650,7 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  主题样式<small>专业 = 扁平配色;活力 = 玻璃拟态 + 极光背景(可调节)</small>
-                </div>
-                <div class="setting-ctrl">
-                  <div class="seg" role="radiogroup" aria-label="主题样式">
-                    <button type="button" :class="{ on: draft.themeStyle === 'professional' }" @click="set('themeStyle', 'professional')">专业</button>
-                    <button type="button" :class="{ on: draft.themeStyle === 'vibrant' }" @click="set('themeStyle', 'vibrant')">活力</button>
-                  </div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  主题<small>深浅模式,两种样式均生效</small>
+                  主题<small>深浅模式</small>
                 </div>
                 <div class="setting-ctrl">
                   <div class="seg" role="radiogroup" aria-label="主题">
@@ -690,93 +659,6 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                   </div>
                 </div>
               </div>
-              <!-- 活力主题专属:极光背景调节(按当前深/浅主题分别保存参数) -->
-              <template v-if="draft.themeStyle === 'vibrant'">
-                <div class="setting-row">
-                  <div class="setting-label">
-                    极光四色<small>{{ draft.theme === 'dark' ? '深色' : '浅色' }}主题的渐变配色</small>
-                  </div>
-                  <div class="setting-ctrl" style="display: flex; gap: 6px">
-                    <input
-                      v-for="(c, i) in auroraDraft.colors"
-                      :key="i"
-                      type="color"
-                      style="width: 34px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer"
-                      :value="c"
-                      @input="setAurora({ colors: auroraDraft.colors.map((x, j) => (j === i ? ($event.target as HTMLInputElement).value : x)) as [string, string, string, string] })"
-                      :aria-label="`极光颜色 ${i + 1}`"
-                    />
-                    <button type="button" class="btn-outline" style="margin-left: 6px" @click="resetAurora">恢复预制</button>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-label">
-                    模糊强度<small>背景柔化程度</small>
-                  </div>
-                  <div class="setting-ctrl">
-                    <input
-                      type="range" min="10" max="120"
-                      :value="auroraDraft.blur"
-                      @input="setAurora({ blur: Number(($event.target as HTMLInputElement).value) })"
-                      aria-label="背景模糊强度"
-                    />
-                    <span class="slider-val">{{ auroraDraft.blur }}px</span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-label">
-                    饱和度<small>背景色彩鲜艳程度</small>
-                  </div>
-                  <div class="setting-ctrl">
-                    <input
-                      type="range" min="50" max="250"
-                      :value="Math.round(auroraDraft.saturation * 100)"
-                      @input="setAurora({ saturation: Number(($event.target as HTMLInputElement).value) / 100 })"
-                      aria-label="背景饱和度"
-                    />
-                    <span class="slider-val">{{ auroraDraft.saturation.toFixed(2) }}</span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-label">
-                    噪点强度<small>颗粒质感,0 为关闭</small>
-                  </div>
-                  <div class="setting-ctrl">
-                    <input
-                      type="range" min="0" max="80"
-                      :value="Math.round(auroraDraft.noiseOpacity * 100)"
-                      @input="setAurora({ noiseOpacity: Number(($event.target as HTMLInputElement).value) / 100 })"
-                      aria-label="背景噪点强度"
-                    />
-                    <span class="slider-val">{{ auroraDraft.noiseOpacity.toFixed(2) }}</span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-label">
-                    动态背景<small>四色中心缓慢漂移</small>
-                  </div>
-                  <div class="setting-ctrl">
-                    <div class="seg" role="radiogroup" aria-label="动态背景">
-                      <button type="button" :class="{ on: auroraDraft.animated }" @click="setAurora({ animated: true })">开</button>
-                      <button type="button" :class="{ on: !auroraDraft.animated }" @click="setAurora({ animated: false })">关</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-label">
-                    漂移速度<small>仅动态背景开启时生效</small>
-                  </div>
-                  <div class="setting-ctrl">
-                    <input
-                      type="range" min="30" max="300"
-                      :value="Math.round(auroraDraft.speed * 100)"
-                      @input="setAurora({ speed: Number(($event.target as HTMLInputElement).value) / 100 })"
-                      aria-label="背景漂移速度"
-                    />
-                    <span class="slider-val">{{ auroraDraft.speed.toFixed(1) }}x</span>
-                  </div>
-                </div>
-              </template>
               <div class="setting-row">
                 <div class="setting-label">
                   界面字号<small>窗口、侧栏与设置界面</small>

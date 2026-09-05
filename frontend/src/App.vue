@@ -17,7 +17,6 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
-import { auroraBg } from './utils/aurora';
 import { contextLimitFor } from './utils/context';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { blocksToText } from './utils/markdown';
@@ -109,7 +108,6 @@ const DEFAULT_SETTINGS: Settings = {
   models: [],
   visionModels: [],
   theme: 'dark',
-  themeStyle: 'professional',
   fontFamily: 'system',
   startMode: 'new',
   uiFontSize: 14,
@@ -140,7 +138,6 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (!Array.isArray(base.visionModels)) base.visionModels = [];
   base.visionModels = base.visionModels.filter((m) => typeof m === 'string' && base.models.includes(m));
   if (base.theme !== 'light') base.theme = 'dark';
-  if (base.themeStyle !== 'vibrant') base.themeStyle = 'professional';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
@@ -193,16 +190,13 @@ const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR
  * dark 覆盖内联脚本已预设的浅色主题、造成二次闪烁;真实值随后由 GetConfig 回填。 */
 function readInitialSettings(): Settings {
   let theme: Settings['theme'] = DEFAULT_SETTINGS.theme;
-  let themeStyle: Settings['themeStyle'] = DEFAULT_SETTINGS.themeStyle;
   try {
     const t = window.localStorage.getItem('wrc-theme');
     if (t === 'light' || t === 'dark') theme = t;
-    const s = window.localStorage.getItem('wrc-theme-style');
-    if (s === 'professional' || s === 'vibrant') themeStyle = s;
   } catch {
     /* ignore */
   }
-  return { ...DEFAULT_SETTINGS, theme, themeStyle };
+  return { ...DEFAULT_SETTINGS, theme };
 }
 const settings = ref<Settings>(readInitialSettings());
 const settingsOpen = ref(false);
@@ -284,7 +278,6 @@ onMounted(() => {
         /* 与 persistSettings 保持一致:同步主题镜像,供下次启动防闪烁 */
         try {
           window.localStorage.setItem('wrc-theme', normalized.theme);
-          window.localStorage.setItem('wrc-theme-style', normalized.themeStyle);
         } catch {
           /* ignore */
         }
@@ -344,20 +337,15 @@ watch(chatRestored, (restored) => {
 watch(
   () => [
     settings.value.theme,
-    settings.value.themeStyle,
     settings.value.uiFontSize,
     settings.value.bubbleFontSize,
     settings.value.fontFamily,
   ],
   () => {
     document.documentElement.setAttribute('data-theme', settings.value.theme);
-    document.documentElement.setAttribute('data-theme-style', settings.value.themeStyle);
     document.documentElement.style.setProperty('--font-size', `${settings.value.uiFontSize}px`);
     document.documentElement.style.setProperty('--bubble-font-size', `${settings.value.bubbleFontSize}px`);
     document.documentElement.style.setProperty('--font-family', fontCss(settings.value.fontFamily));
-    /* 活力主题 → body 挂载极光背景(按深/浅主题取参数);专业主题移除 */
-    if (settings.value.themeStyle === 'vibrant') auroraBg.apply(settings.value.theme);
-    else auroraBg.remove();
   },
   { immediate: true }
 );
@@ -463,7 +451,6 @@ const persistSettings = (data: Settings) => {
   /* 主题镜像:index.html 内联脚本据此预设 data-theme,防启动闪烁 */
   try {
     window.localStorage.setItem('wrc-theme', normalized.theme);
-    window.localStorage.setItem('wrc-theme-style', normalized.themeStyle);
   } catch {
     /* ignore */
   }

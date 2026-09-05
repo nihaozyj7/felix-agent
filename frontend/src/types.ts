@@ -248,8 +248,6 @@ export interface Settings {
   /** 支持图片输入的模型列表(models 的子集) */
   visionModels: string[];
   theme: 'dark' | 'light';
-  /** 主题样式:professional = 专业(默认,纯色扁平),vibrant = 活力(苹果拟态玻璃) */
-  themeStyle: 'professional' | 'vibrant';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
   startMode: 'new' | 'last';

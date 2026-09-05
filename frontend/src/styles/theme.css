@@ -69,84 +69,6 @@
   --progress-track: rgba(0, 0, 0, 0.15);
   --tick: rgba(0, 0, 0, 0.6);
 }
-/* ============ 活力主题 · 苹果拟态玻璃 ============ */
-/* 通过 data-theme-style="vibrant" + data-theme 组合选择器覆盖默认(专业)主题变量;
- * 优先级高于 :root / [data-theme],仅覆盖需要变化的变量即可,其余沿用专业主题 */
-[data-theme-style="vibrant"][data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #17181d;
-  --sidebar: rgba(30, 30, 38, 0.5);
-  --border: rgba(255, 255, 255, 0.1);
-  --text: #f2f2f7;
-  --text-secondary: #98989d;
-  --text-button-hover: #ffffff;
-  --status: #0a84ff;
-  --button-hover: rgba(255, 255, 255, 0.1);
-  --default: rgba(255, 255, 255, 0.07);
-  --accent: rgba(10, 132, 255, 0.9);
-  --active-border: #0a84ff;
-  --active-bg: rgba(10, 132, 255, 0.16);
-  --active-bg-hover: rgba(10, 132, 255, 0.26);
-  --link: #409cff;
-  --error: #ff453a;
-  --success: #30d158;
-  --warning: #ff9f0a;
-  --warning-soft: rgba(255, 159, 10, 0.18);
-  --hover-overlay: rgba(255, 255, 255, 0.08);
-  --hover-overlay-strong: rgba(255, 255, 255, 0.16);
-  --scrollbar-thumb: rgba(255, 255, 255, 0.2);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
-  --scrollbar-track: transparent;
-  --weak-card: rgba(255, 255, 255, 0.05);
-  --msg-time: rgba(255, 255, 255, 0.6);
-  --stat-in: #64d2ff;
-  --stat-out: #30d158;
-  --progress-track: rgba(255, 255, 255, 0.14);
-  --tick: rgba(255, 255, 255, 0.6);
-  /* 玻璃增强:背景柔光光晕 + 弹窗磨砂面板/遮罩 + 投影 */
-  --glass-glow-1: rgba(10, 132, 255, 0.16);
-  --glass-glow-2: rgba(90, 64, 200, 0.16);
-  --glass-panel: rgba(28, 28, 36, 0.62);
-  --glass-overlay: rgba(0, 0, 0, 0.5);
-  --glass-shadow: rgba(0, 0, 0, 0.55);
-}
-[data-theme-style="vibrant"][data-theme="light"] {
-  color-scheme: light;
-  --bg: #f2f3f7;
-  --sidebar: rgba(255, 255, 255, 0.45);
-  --border: rgba(0, 0, 0, 0.08);
-  --text: #1d1d1f;
-  --text-secondary: #86868b;
-  --text-button-hover: #1d1d1f;
-  --status: #0a84ff;
-  --button-hover: rgba(0, 0, 0, 0.06);
-  --default: rgba(0, 0, 0, 0.05);
-  --accent: rgba(0, 122, 255, 0.9);
-  --active-border: #0a84ff;
-  --active-bg: rgba(10, 132, 255, 0.12);
-  --active-bg-hover: rgba(10, 132, 255, 0.18);
-  --link: #007aff;
-  --error: #ff3b30;
-  --success: #34c759;
-  --warning: #ff9500;
-  --warning-soft: rgba(255, 149, 0, 0.14);
-  --hover-overlay: rgba(0, 0, 0, 0.05);
-  --hover-overlay-strong: rgba(0, 0, 0, 0.1);
-  --scrollbar-thumb: rgba(0, 0, 0, 0.18);
-  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.28);
-  --scrollbar-track: transparent;
-  --weak-card: rgba(255, 255, 255, 0.48);
-  --msg-time: rgba(0, 0, 0, 0.5);
-  --stat-in: #0a84ff;
-  --stat-out: #34c759;
-  --progress-track: rgba(0, 0, 0, 0.1);
-  --tick: rgba(0, 0, 0, 0.5);
-  --glass-glow-1: rgba(10, 132, 255, 0.12);
-  --glass-glow-2: rgba(150, 120, 255, 0.1);
-  --glass-panel: rgba(250, 250, 252, 0.62);
-  --glass-overlay: rgba(0, 0, 0, 0.28);
-  --glass-shadow: rgba(0, 0, 0, 0.18);
-}
 /* ============ 基础 ============ */
 /* 基础/重置规则统一放入 @layer base:在 Tailwind v4 的 cascade layers 模型下,
  * unlayered(未分层)规则优先级高于所有 layer,若把 button{background:none}、
@@ -421,24 +343,9 @@ body {
   flex: 0 0 auto;
   white-space: nowrap;
 }
-/* ============ 活力主题 · 玻璃拟态增强 ============ */
-/* 背景由 Canvas 极光渲染(utils/aurora.ts)绘制,body 只保留平铺底色防闪烁 */
-[data-theme-style="vibrant"] body {
-  background: var(--bg);
-}
-/* 玻璃面板:侧栏/顶栏/状态栏等 bg-sidebar 面板,以及 AI 气泡 bg-weak-card */
-[data-theme-style="vibrant"] .bg-sidebar,
-[data-theme-style="vibrant"] .bg-weak-card {
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
-}
-/* 弹窗:半透明磨砂面板 + 更柔和投影;遮罩调浅让玻璃透出 */
-[data-theme-style="vibrant"] .dialog {
-  background: var(--glass-panel);
+/* ============ 玻璃拟态增强(弹窗磨砂) ============ */
+/* 弹窗磨砂面板 + 更柔和投影;遮罩调浅(深浅主题通用) */
+.dialog {
   backdrop-filter: blur(26px) saturate(180%);
   -webkit-backdrop-filter: blur(26px) saturate(180%);
-  box-shadow: 0 20px 56px var(--glass-shadow);
-}
-[data-theme-style="vibrant"] .overlay {
-  background: var(--glass-overlay);
 }
