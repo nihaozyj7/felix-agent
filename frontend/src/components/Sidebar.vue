@@ -92,14 +92,12 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
 </template>
 
 <style scoped>
-/* 运行中对话项:粒子沿条目边框环绕的光效。
- * 用 conic-gradient 亮尾 + @property 角度动画驱动旋转,mask 只留边框环。
- * WebView2(Chromium)支持 @property 与 mask-composite。 */
-@property --run-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
+/* 运行中对话项:粒子沿条目边框(矩形周长)匀速环绕的光效。
+ * 用 offset-path: rect() 让粒子沿矩形路径做恒定线速度运动——
+ * conic-gradient 按角度匀速,贴在长方形边框上时经过短边/长边视觉快慢不一,
+ * 观感像"从中点开始/结束";rect() 路径从左上角出发,动画反向播放即逆时针
+ * (左上→左下→右下→右上→回左上),每圈都从角落出发回到角落。
+ * WebView2(Chromium 116+)支持 offset-path 的 rect() 基本形状。 */
 .conv-running {
   position: relative;
 }
@@ -107,30 +105,40 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
   position: absolute;
   inset: -1px;
   border-radius: 5px;
-  padding: 1.5px;
-  background: conic-gradient(
-    from var(--run-angle),
-    transparent 0deg,
-    transparent 250deg,
-    color-mix(in srgb, var(--success) 55%, transparent) 300deg,
-    var(--success) 345deg,
-    var(--stat-in) 358deg,
-    transparent 360deg
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  animation: run-spin 1.6s linear infinite;
   pointer-events: none;
 }
-@keyframes run-spin {
+/* 粒子主体 + 尾迹:尾迹用正延迟落后主粒子一小段,形成彗尾 */
+.run-orbit::before,
+.run-orbit::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: 50%;
+  offset-path: rect(0 auto auto 0 round 5px);
+  offset-rotate: 0deg;
+  animation: run-travel 2.4s linear infinite reverse;
+}
+.run-orbit::before {
+  background: var(--stat-in);
+  box-shadow: 0 0 6px 1.5px color-mix(in srgb, var(--success) 65%, transparent);
+}
+.run-orbit::after {
+  width: 3.5px;
+  height: 3.5px;
+  margin: -1.75px;
+  background: color-mix(in srgb, var(--success) 70%, transparent);
+  animation-delay: 0.09s;
+}
+@keyframes run-travel {
   from {
-    --run-angle: 45deg;
+    offset-distance: 0%;
   }
   to {
-    /* 45deg 起始 = 右上角出发(conic-gradient 0deg 指向正上方),每圈回到角落 */
-    --run-angle: 405deg;
+    offset-distance: 100%;
   }
 }
 </style>
