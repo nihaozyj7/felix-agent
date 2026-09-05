@@ -59,14 +59,18 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
             v-for="c in g.items"
             :key="c.id"
             class="group relative flex flex-col gap-0.5 w-full text-left px-2 py-1.5 mb-0.5 rounded border-l-2 border-transparent font-bubble transition-colors"
-            :class="c.id === activeId ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay'"
+            :class="[
+              c.id === activeId ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
+              convActive(c) ? 'conv-running' : '',
+            ]"
             @click="onSelect(c.id)"
           >
+            <!-- 运行中:粒子沿条目边框环绕(彗尾光效) -->
+            <span v-if="convActive(c)" class="run-orbit" title="正在生成" aria-hidden="true" />
             <div class="flex items-center justify-between gap-2 w-full min-w-0">
               <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
               <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
                 {{ c.time }}
-                <span v-if="convActive(c)" class="conv-active-dot" title="正在生成" aria-label="正在生成" />
               </span>
             </div>
             <span
@@ -86,3 +90,43 @@ const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
     </nav>
   </aside>
 </template>
+
+<style scoped>
+/* 运行中对话项:粒子沿条目边框环绕的光效。
+ * 用 conic-gradient 亮尾 + @property 角度动画驱动旋转,mask 只留边框环。
+ * WebView2(Chromium)支持 @property 与 mask-composite。 */
+@property --run-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+.conv-running {
+  position: relative;
+}
+.run-orbit {
+  position: absolute;
+  inset: -1px;
+  border-radius: 5px;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--run-angle),
+    transparent 0deg,
+    transparent 250deg,
+    color-mix(in srgb, var(--success) 55%, transparent) 300deg,
+    var(--success) 345deg,
+    var(--stat-in) 358deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: run-spin 1.6s linear infinite;
+  pointer-events: none;
+}
+@keyframes run-spin {
+  to {
+    --run-angle: 360deg;
+  }
+}
+</style>
