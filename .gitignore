@@ -25,3 +25,4 @@ reasonix.toml
 # ---- 根目录构建产物 ----
 nyaachat.exe
 bee.exe
+.zcode/
