@@ -422,12 +422,9 @@ body {
   white-space: nowrap;
 }
 /* ============ 活力主题 · 玻璃拟态增强 ============ */
-/* body 柔光渐变背景:半透明玻璃面板透出渐变,营造深度层次 */
+/* 背景由 Canvas 极光渲染(utils/aurora.ts)绘制,body 只保留平铺底色防闪烁 */
 [data-theme-style="vibrant"] body {
-  background:
-    radial-gradient(1100px 720px at 12% -8%, var(--glass-glow-1), transparent 58%),
-    radial-gradient(920px 640px at 108% 12%, var(--glass-glow-2), transparent 55%),
-    var(--bg);
+  background: var(--bg);
 }
 /* 玻璃面板:侧栏/顶栏/状态栏等 bg-sidebar 面板,以及 AI 气泡 bg-weak-card */
 [data-theme-style="vibrant"] .bg-sidebar,

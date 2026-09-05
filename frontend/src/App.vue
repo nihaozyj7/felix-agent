@@ -17,6 +17,7 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
+import { auroraBg } from './utils/aurora';
 import { contextLimitFor } from './utils/context';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { blocksToText } from './utils/markdown';
@@ -354,6 +355,9 @@ watch(
     document.documentElement.style.setProperty('--font-size', `${settings.value.uiFontSize}px`);
     document.documentElement.style.setProperty('--bubble-font-size', `${settings.value.bubbleFontSize}px`);
     document.documentElement.style.setProperty('--font-family', fontCss(settings.value.fontFamily));
+    /* 活力主题 → body 挂载极光背景(按深/浅主题取参数);专业主题移除 */
+    if (settings.value.themeStyle === 'vibrant') auroraBg.apply(settings.value.theme);
+    else auroraBg.remove();
   },
   { immediate: true }
 );
