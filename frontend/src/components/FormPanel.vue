@@ -51,6 +51,17 @@ const toggleMulti = (qid: string, opt: string) => {
   else arr.push(opt);
 };
 
+/** 必填问题总数与已填数,用于底部进度提示 */
+const requiredStats = computed(() => {
+  if (!props.form) return { total: 0, done: 0 };
+  const req = props.form.questions.filter((q) => q.required);
+  const done = req.filter((q) => {
+    if (q.type === 'multi') return multiValues[q.id]?.length > 0;
+    return (singleValues[q.id] ?? '').trim() !== '';
+  }).length;
+  return { total: req.length, done };
+});
+
 const canSubmit = computed(() => {
   if (!props.form) return false;
   return props.form.questions.every((q) => {
@@ -77,60 +88,198 @@ const submit = () => {
 <template>
   <div
     v-if="form"
-    class="flex items-start gap-2.5 mx-3.5 mb-1.5 px-3 py-2.5 border rounded-lg bg-bg shadow-[0_6px_20px_rgba(0,0,0,0.25)] animate-[toolask-slide_0.22s_ease]"
-    style="border-color: color-mix(in srgb, var(--accent) 45%, var(--border))"
+    class="ask-card"
     role="dialog"
     aria-label="表单提问"
   >
-    <div class="flex-1 min-w-0 flex flex-col gap-2">
-      <span class="flex items-center gap-1.5 text-[13px] font-semibold text-text">
-        <BotIcon class="text-accent" /> {{ form.title || '请补充信息' }}
-      </span>
-      <span class="text-[11.5px] text-text-secondary">已暂停生成,等待你的填写</span>
-      <div class="flex flex-col gap-2.5 px-2.5 py-2 bg-default border border-border rounded-md max-h-[260px] overflow-y-auto scroll">
-        <div v-for="q in form.questions" :key="q.id" class="flex flex-col gap-1">
-          <span class="text-[12px] font-medium text-text">
-            {{ q.title }}<span v-if="q.required" class="text-status"> *</span>
-          </span>
-          <!-- 单选 -->
-          <div v-if="q.type === 'single'" class="flex flex-col gap-1">
-            <label v-for="opt in q.options" :key="opt" class="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="radio"
-                :name="`ask-${q.id}`"
-                :value="opt"
-                v-model="singleValues[q.id]"
-                class="accent-[var(--status)] cursor-pointer"
-              />
-              <span class="text-[12px] text-text">{{ opt }}</span>
-            </label>
-          </div>
-          <!-- 多选 -->
-          <div v-else-if="q.type === 'multi'" class="flex flex-col gap-1">
-            <label v-for="opt in q.options" :key="opt" class="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                :checked="multiValues[q.id]?.includes(opt)"
-                @change="toggleMulti(q.id, opt)"
-                class="accent-[var(--status)] cursor-pointer"
-              />
-              <span class="text-[12px] text-text">{{ opt }}</span>
-            </label>
-          </div>
-          <!-- 输入框 -->
-          <input
-            v-else
-            type="text"
-            v-model="singleValues[q.id]"
-            :placeholder="q.placeholder || ''"
-            class="h-7 px-2 bg-default border border-border rounded text-[12px] text-text outline-none focus:border-status"
-          />
-        </div>
+    <!-- 头部:图标徽标 + 标题 + 等待状态 -->
+    <div class="flex items-center gap-2.5">
+      <span class="ask-badge"><BotIcon /></span>
+      <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+        <span class="text-[13px] font-semibold text-text truncate">{{ form.title || '请补充信息' }}</span>
+        <span class="flex items-center gap-1.5 text-[11.5px] text-text-secondary">
+          <span class="ask-wait-dot" />已暂停生成,等待你的填写
+        </span>
       </div>
     </div>
-    <div class="flex-none flex flex-col gap-1.5 pt-0.5">
-      <button class="btn-outline" @click="onCancel(form.callId)">取消</button>
-      <button class="btn-primary" :disabled="!canSubmit" @click="submit">提交</button>
+    <!-- 问题列表 -->
+    <div class="ask-questions scroll">
+      <div v-for="q in form.questions" :key="q.id" class="ask-q">
+        <span class="text-[12px] font-medium text-text leading-snug">
+          {{ q.title }}<span v-if="q.required" class="text-status"> *</span>
+        </span>
+        <!-- 单选 -->
+        <div v-if="q.type === 'single'" class="flex flex-col gap-1">
+          <label v-for="opt in q.options" :key="opt" class="ask-opt">
+            <input
+              type="radio"
+              :name="`ask-${q.id}`"
+              :value="opt"
+              v-model="singleValues[q.id]"
+              class="ask-input"
+            />
+            <span class="text-[12px] text-text leading-snug">{{ opt }}</span>
+          </label>
+        </div>
+        <!-- 多选 -->
+        <div v-else-if="q.type === 'multi'" class="flex flex-col gap-1">
+          <label v-for="opt in q.options" :key="opt" class="ask-opt">
+            <input
+              type="checkbox"
+              :checked="multiValues[q.id]?.includes(opt)"
+              @change="toggleMulti(q.id, opt)"
+              class="ask-input"
+            />
+            <span class="text-[12px] text-text leading-snug">{{ opt }}</span>
+          </label>
+        </div>
+        <!-- 输入框 -->
+        <input
+          v-else
+          type="text"
+          v-model="singleValues[q.id]"
+          :placeholder="q.placeholder || ''"
+          class="ask-text"
+        />
+      </div>
+    </div>
+    <!-- 操作行:必填进度 + 取消/提交 -->
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-[11px] text-text-secondary">
+        <template v-if="requiredStats.total">必填 {{ requiredStats.done }}/{{ requiredStats.total }}</template>
+        <template v-else>完成后提交即可继续</template>
+      </span>
+      <div class="flex items-center gap-2">
+        <button class="btn-outline" @click="onCancel(form.callId)">取消</button>
+        <button class="btn-primary" :disabled="!canSubmit" @click="submit">提交</button>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 表单卡片:与授权卡片同源(左侧强调竖条 + 柔和强调色渐变),保持视觉语言一致 */
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 14px 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 8%, var(--bg)),
+    var(--bg) 55%
+  );
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  animation: ask-slide 0.22s ease;
+}
+/* 图标徽标 */
+.ask-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+/* 等待呼吸点:与流式光标同源动画 */
+.ask-wait-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  animation: ask-breathe 1.2s ease-in-out infinite;
+}
+/* 问题列表容器 */
+.ask-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--weak-card);
+  max-height: 260px;
+  overflow-y: auto;
+}
+/* 单个问题块 */
+.ask-q {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+/* 选项行:整行可点的浅色胶囊,悬停/选中高亮 */
+.ask-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.ask-opt:hover {
+  background: var(--hover-overlay);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.ask-opt:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  background: var(--active-bg);
+}
+/* 单选/多选控件:强调色着色 + 稍大更易点 */
+.ask-input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--status);
+  cursor: pointer;
+}
+/* 文本输入 */
+.ask-text {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+.ask-text::placeholder {
+  color: var(--text-secondary);
+}
+.ask-text:focus {
+  border-color: var(--status);
+}
+@keyframes ask-slide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ask-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.55);
+  }
+}
+</style>
