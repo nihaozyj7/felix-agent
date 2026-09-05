@@ -56,6 +56,8 @@ type Settings struct {
 	SendShortcut     string          `json:"sendShortcut"`     // 发送消息快捷键:"enter" | "ctrl" | "shift"
 	HistoryLimit     int             `json:"historyLimit"`     // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
 	SettingsShortcut *ShortcutConfig `json:"settingsShortcut"` // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
+	// 提示音开关:开启后授权请求/问卷提问/任务完成播放不同提示音(默认关闭)
+	NotifySound bool `json:"notifySound"`
 	/* ---- 生成参数 ---- */
 	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)

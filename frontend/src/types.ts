@@ -275,4 +275,6 @@ export interface Settings {
   disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
+  /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
+  notifySound: boolean;
 }
