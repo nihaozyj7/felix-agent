@@ -13,10 +13,21 @@ import (
 
 /* ---------------- 对话与流式事件类型 ---------------- */
 
+// ToolCarry 用户标记为「跨请求携带」的一条工具往返(历史 assistant 消息附带)。
+type ToolCarry struct {
+	CallID  string `json:"callId"`           // 工具调用 id(与 tool_call_id 对应)
+	Tool    string `json:"tool"`             // 工具名
+	Args    string `json:"args,omitempty"`   // 参数 JSON
+	Content string `json:"content"`          // 工具结果文本
+}
+
 // ChatMsg 一条对话消息(role + 纯文本内容)。
 type ChatMsg struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// 携带的工具往返(仅 assistant 消息):构建消息序列时转为该 assistant 的
+	// tool_calls + 紧随的 tool 结果,并标记为用户显式携带(压缩不裁剪)。
+	CarriedTools []ToolCarry `json:"carriedTools,omitempty"`
 }
 
 // StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。

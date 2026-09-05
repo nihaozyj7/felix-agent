@@ -57,9 +57,15 @@ export function estimateTextTokens(s: string): number {
   return cjk + Math.floor(ascii / 4);
 }
 
-/** 单条消息的 token 估算(user 计纯文本;AI 计正文文本段) */
+/** 单条消息的 token 估算(user 计纯文本;AI 计正文文本段 + 被勾选携带的工具往返) */
 export function estimateMsgTokens(m: ChatMessage): number {
-  return estimateTextTokens(msgText(m));
+  let n = estimateTextTokens(msgText(m));
+  for (const s of m.segments || []) {
+    if (s.type === 'tool' && s.inContext === true) {
+      n += estimateTextTokens((s.args || '') + (s.result || '') + (s.error || ''));
+    }
+  }
+  return n;
 }
 
 /** token 数格式化(≥1000 显示 K,保留 1 位小数) */

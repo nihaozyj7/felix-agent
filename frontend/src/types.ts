@@ -81,6 +81,8 @@ export type Seg =
       time?: string;
       ts?: number;
       round?: number;
+      /** 用户在上下文画布中勾选跨请求携带(undefined/false = 默认不携带) */
+      inContext?: boolean;
     };
 
 export interface ChatMessage {

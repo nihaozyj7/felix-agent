@@ -15,6 +15,8 @@ const props = defineProps<{
   onClose: () => void;
   onToggleMsg: (msgId: string, inContext: boolean) => void;
   onSetAll: (inContext: boolean) => void;
+  onToggleTool: (msgId: string, segId: string, carry: boolean) => void;
+  onTextOnly: () => void;
 }>();
 
 /* 回合切分:user + 其后 AI 为一个画布单元(与后端 splitMessageTurns 口径一致) */
@@ -205,10 +207,23 @@ watch(
                     </button>
                     <pre v-if="expanded.has(t.ai!.id + ':' + s.id)" class="ctx-seg-body">{{ s.text }}</pre>
                   </div>
-                  <!-- 工具段:复用气泡内工具条(状态/参数/结果/附件),标注默认不携带 -->
+                  <!-- 工具段:复用气泡内工具条(状态/参数/结果/附件),勾选可跨请求携带 -->
                   <div v-else class="ctx-seg ctx-seg-tool">
                     <ToolStep :seg="s" />
-                    <div class="ctx-tool-hint">工具往返仅当次请求参与推理,默认不跨请求携带</div>
+                    <label class="ctx-tool-hint ctx-tool-carry">
+                      <input
+                        type="checkbox"
+                        class="flex-none accent-[var(--status)] cursor-pointer"
+                        :checked="s.inContext === true"
+                        :disabled="t.ai!.inContext === false"
+                        @change="onToggleTool(t.ai!.id, s.id, ($event.target as HTMLInputElement).checked)"
+                      />
+                      {{
+                        s.inContext === true
+                          ? '已勾选跨请求携带(压缩时不裁剪)'
+                          : '工具往返仅当次请求参与推理,默认不跨请求携带'
+                      }}
+                    </label>
                   </div>
                 </template>
               </div>
@@ -218,6 +233,7 @@ watch(
       </div>
       <div class="flex-none flex items-center gap-2 px-4 py-3 border-t border-border">
         <button class="btn-outline" @click="onSetAll(true)">全部携带</button>
+        <button class="btn-outline" @click="onTextOnly()">仅正文携带</button>
         <button class="btn-outline" @click="onSetAll(false)">清空上下文</button>
         <button class="btn-solid ml-auto" @click="onClose">完成</button>
       </div>
@@ -386,6 +402,16 @@ watch(
   font-size: 10px;
   color: var(--text-secondary);
   padding: 0 2px 2px;
+}
+.ctx-tool-carry {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 2px 4px 4px;
+}
+.ctx-tool-carry input:disabled {
+  cursor: not-allowed;
 }
 .ctx-seg-head {
   display: flex;
