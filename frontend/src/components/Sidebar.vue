@@ -70,7 +70,7 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
             ]"
             @click="onSelect(c.id)"
           >
-            <!-- 运行中:粒子沿条目边框环绕(彗尾光效) -->
+            <!-- 运行中:边框高亮 + 等大粒子沿边框环绕 -->
             <span v-if="convActive(c) && !convWaiting(c)" class="run-orbit" title="正在生成" aria-hidden="true" />
             <!-- 等待用户操作:琥珀色呼吸边框 + 暂停徽标 -->
             <span v-if="convWaiting(c)" class="run-orbit-wait" title="等待你的操作" aria-hidden="true" />
@@ -105,11 +105,14 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
 </template>
 
 <style scoped>
-/* 运行中对话项:粒子沿条目边框(矩形周长)匀速环绕的光效。
+/* 运行中对话项:边框高亮 + 等大小粒子沿边框(矩形周长)环绕。
  * 用 offset-path: rect() 让粒子沿矩形路径做恒定线速度运动——
  * conic-gradient 按角度匀速,贴在长方形边框上时经过短边/长边视觉快慢不一,
  * 观感像"从中点开始/结束";rect() 路径从左上角出发,动画反向播放即逆时针
  * (左上→左下→右下→右上→回左上),每圈都从角落出发回到角落。
+ * 两颗粒子等大、相位错开半圈,读作"绕着转圈"而非彗尾;
+ * 边框用低饱和成功色描线,与等待态的琥珀色呼吸边框区分,
+ * 多个运行中条目并列时边界也更清晰。
  * WebView2(Chromium 116+)支持 offset-path 的 rect() 基本形状。 */
 .conv-running {
   position: relative;
@@ -118,33 +121,28 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
   position: absolute;
   inset: -1px;
   border-radius: 5px;
+  border: 1.5px solid color-mix(in srgb, var(--success) 55%, transparent);
   pointer-events: none;
 }
-/* 粒子主体 + 尾迹:尾迹用正延迟落后主粒子一小段,形成彗尾 */
+/* 两颗等大粒子,半圈相位差(负延迟)均匀环绕 */
 .run-orbit::before,
 .run-orbit::after {
   content: "";
   position: absolute;
   left: 0;
   top: 0;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px;
+  width: 3.5px;
+  height: 3.5px;
+  margin: -1.75px;
   border-radius: 50%;
+  background: var(--stat-in);
+  box-shadow: 0 0 5px 1px color-mix(in srgb, var(--success) 60%, transparent);
   offset-path: rect(0 auto auto 0 round 5px);
   offset-rotate: 0deg;
   animation: run-travel 2.4s linear infinite reverse;
 }
-.run-orbit::before {
-  background: var(--stat-in);
-  box-shadow: 0 0 6px 1.5px color-mix(in srgb, var(--success) 65%, transparent);
-}
 .run-orbit::after {
-  width: 3.5px;
-  height: 3.5px;
-  margin: -1.75px;
-  background: color-mix(in srgb, var(--success) 70%, transparent);
-  animation-delay: 0.09s;
+  animation-delay: -1.2s;
 }
 @keyframes run-travel {
   from {
