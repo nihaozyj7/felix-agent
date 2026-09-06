@@ -16,4 +16,6 @@ type Config struct {
 	ToolPermissions map[string]string
 	// DisabledTools 禁用的工具名列表(内置名或 mcp__server__tool 全名)。
 	DisabledTools []string
+	// AutoContinue 回复疑似被中断时自动续跑(默认开启)。
+	AutoContinue bool
 }
