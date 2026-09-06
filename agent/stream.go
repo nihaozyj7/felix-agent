@@ -161,7 +161,7 @@ type Resp struct {
 // idleTimeout 为流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
 // 无任何数据到达视为连接卡死,主动断开(替代总时长超时,长思考不断流)。
 func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round int,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round, attempt int,
 	idleTimeout time.Duration,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*Resp, error) {
@@ -329,6 +329,10 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 						thinkSeg = ""
 					}
 					textSeg = fmt.Sprintf("text-%d", round)
+					if attempt > 0 {
+						// 重试轮:正文段换新 id,避免与失败尝试的残段混淆
+						textSeg = fmt.Sprintf("text-%d-r%d", round, attempt)
+					}
 				}
 				if onTextDelta != nil {
 					onTextDelta(textSeg, d.Content)
