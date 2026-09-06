@@ -23,6 +23,10 @@ const (
 	// autoContinueMinText 触发 AI 异常结束判断所需的最短正文长度(rune 数;
 	// 过短的回复无从判断,直接视为正常结束)。
 	autoContinueMinText = 30
+	// modelRetryMax 模型调用失败(网络错误/超时等)时同一轮的最大重试次数。
+	modelRetryMax = 3
+	// modelRetryBase 模型调用重试的基础退避时长(第 n 次等待 base*2^(n-1))。
+	modelRetryBase = time.Second
 )
 
 // StreamIdleTime 流式响应空闲超时(包级变量便于测试覆盖)。
@@ -194,41 +198,78 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					CoveredCount: covered})
 			}
 		}
-		resp, err := StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, round, StreamIdleTime,
-			// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
-			func(segId, delta string) {
-				markFirstResp()
-				if segId != lastThinkSeg {
-					e.host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
-					lastThinkSeg = segId
-					hasOpenThink = true
+		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
+		// 指数退避后重试同一轮;全部失败才上报错误退出。
+		var resp *Resp
+		var err error
+		for attempt := 0; ; attempt++ {
+			if attempt > 0 {
+				if ctx.Err() != nil {
+					return // 用户停止
 				}
-				e.host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
-			},
-			// 思考段闭合:正文开始或本轮流结束
-			func(segId string) {
+				// 收尾上次失败尝试残留的思考/正文段,重试内容以新段呈现
 				if hasOpenThink {
-					e.host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+					e.host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastThinkSeg, Round: round})
 					hasOpenThink = false
 				}
-			},
-			// 正文段:段 id 变化即新段(text_begin + 首个增量)
-			func(segId, delta string) {
-				markFirstResp()
-				if segId != lastTextSeg {
-					e.host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
-					lastTextSeg = segId
-					hasOpenText = true
+				if hasOpenText {
+					e.host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
+					hasOpenText = false
 				}
-				e.host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
-			},
-			// 工具名在流中一出现即显示到工具条(转圈表示执行中)
-			func(index int, name string) {
-				markFirstResp()
-				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: e.host.ToolLabel(name), Round: round})
-			},
-		)
+				lastThinkSeg, lastTextSeg = "", ""
+				e.host.Emit(StreamEvent{Kind: "model_retry", ConvId: req.ConvId, RequestId: req.RequestId,
+					Content: fmt.Sprintf("模型调用失败(%v),正在重试(%d/%d)", err, attempt, modelRetryMax)})
+				// 可取消退避:等待期间用户停止则立即返回
+				timer := time.NewTimer(modelRetryBase << (attempt - 1))
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				}
+			}
+			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, round, attempt, StreamIdleTime,
+				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
+				func(segId, delta string) {
+					markFirstResp()
+					if segId != lastThinkSeg {
+						e.host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						lastThinkSeg = segId
+						hasOpenThink = true
+					}
+					e.host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
+				},
+				// 思考段闭合:正文开始或本轮流结束
+				func(segId string) {
+					if hasOpenThink {
+						e.host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						hasOpenThink = false
+					}
+				},
+				// 正文段:段 id 变化即新段(text_begin + 首个增量)
+				func(segId, delta string) {
+					markFirstResp()
+					if segId != lastTextSeg {
+						e.host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						lastTextSeg = segId
+						hasOpenText = true
+					}
+					e.host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
+				},
+				// 工具名在流中一出现即显示到工具条(转圈表示执行中)
+				func(index int, name string) {
+					markFirstResp()
+					e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: e.host.ToolLabel(name), Round: round})
+				},
+			)
+			if err == nil {
+				break
+			}
+			if attempt >= modelRetryMax {
+				break
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return
