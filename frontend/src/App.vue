@@ -129,6 +129,7 @@ const DEFAULT_SETTINGS: Settings = {
   mcpServers: [],
   skillDirs: [],
   notifySound: false,
+  autoContinue: true,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -146,6 +147,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
   if (typeof base.notifySound !== 'boolean') base.notifySound = false;
+  if (typeof base.autoContinue !== 'boolean') base.autoContinue = true;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
@@ -1163,6 +1165,14 @@ const sendPrompt = (
           );
           go.main.App.AnswerLoop(ev.requestId, cont);
         }
+        break;
+      case 'auto_continue':
+        /* agent:检测到回复疑似被中断,已自动续跑 */
+        toastMsg(ev.content || '检测到回复被中断,已自动继续');
+        break;
+      case 'model_retry':
+        /* agent:模型调用失败(网络波动等),正在自动重试 */
+        toastMsg(ev.content || '模型调用失败,正在重试');
         break;
       case 'context_compacted':
         /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,

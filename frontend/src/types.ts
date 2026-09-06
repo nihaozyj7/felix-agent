@@ -273,6 +273,8 @@ export interface Settings {
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
+  /** 异常中断自动继续:回复疑似被截断或网络故障中断时自动判断并续跑 */
+  autoContinue: boolean;
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
