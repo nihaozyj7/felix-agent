@@ -796,6 +796,22 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                   </label>
                 </div>
               </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  异常中断自动继续<small>回复疑似被截断或网络故障中断时,自动判断并续跑任务</small>
+                </div>
+                <div class="setting-ctrl">
+                  <label class="switch" :title="draft.autoContinue ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.autoContinue"
+                      @change="set('autoContinue', ($event.target as HTMLInputElement).checked)"
+                      aria-label="异常中断自动继续"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
             </div>
 
             <div class="section">

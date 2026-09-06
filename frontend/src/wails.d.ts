@@ -64,6 +64,8 @@ export interface WailsStreamEvent {
     | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
     | 'loop_detected'
     | 'context_compacted'
+    | 'auto_continue' // agent:回复疑似被中断,已自动续跑
+    | 'model_retry' // agent:模型调用失败,正在自动重试
     | 'done'
     | 'error';
   /** 事件全局序号(Go 端 emitStream 统一分配,单调递增) */
