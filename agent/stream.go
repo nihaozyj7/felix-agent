@@ -145,6 +145,12 @@ type Resp struct {
 	Reasoning string     `json:"reasoning"`
 	ToolCalls []ToolCall `json:"toolCalls"`
 	Usage     Usage      `json:"usage"`
+	// StreamDone 是否收到 SSE 终止标记 [DONE]:连接提前断开但 scanner 无错时
+	// 该值为 false,调用方据此判定回复被截断。
+	StreamDone bool `json:"streamDone"`
+	// FinishReason 最后一个 chunk 携带的 finish_reason(stop/length/tool_calls/…)。
+	// 空值表示服务端未给出或流被提前切断。
+	FinishReason string `json:"finishReason"`
 }
 
 // StreamLLM 流式调用(stream:true),通过回调实时推送思考/正文段增量,
@@ -214,6 +220,9 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 
 	var fullContent, fullReasoning strings.Builder
 	var usage Usage
+	// 流完整性:streamDone 收到 [DONE];finishReason 记录最后收到的 finish_reason
+	streamDone := false
+	finishReason := ""
 	// 段状态:当前打开的思考/正文段 id(段序忠实反映到达顺序,思考增量不丢弃)
 	thinkSeg := ""
 	textSeg := ""
@@ -253,6 +262,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			streamDone = true
 			break
 		}
 		var chunk struct {
@@ -270,6 +280,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 						} `json:"function"`
 					} `json:"tool_calls"`
 				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *struct {
 				PromptTokens            int `json:"prompt_tokens"`
@@ -306,6 +317,9 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		}
 		for _, ch := range chunk.Choices {
 			d := ch.Delta
+			if ch.FinishReason != nil && *ch.FinishReason != "" {
+				finishReason = *ch.FinishReason
+			}
 			if d.Content != "" {
 				fullContent.WriteString(d.Content)
 				if textSeg == "" {
@@ -365,9 +379,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 
 	// 按 index 升序还原 tool_calls
 	out := &Resp{
-		Content:   fullContent.String(),
-		Reasoning: fullReasoning.String(),
-		Usage:     usage,
+		Content:      fullContent.String(),
+		Reasoning:    fullReasoning.String(),
+		Usage:        usage,
+		StreamDone:   streamDone,
+		FinishReason: finishReason,
 	}
 	indexes := make([]int, 0, len(tcMap))
 	for idx := range tcMap {
