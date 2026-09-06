@@ -70,6 +70,7 @@ type Settings struct {
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
 	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
 	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
+	AutoContinue    bool              `json:"autoContinue"`    // 回复疑似被中断时自动续跑(默认开启)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
 }
@@ -116,6 +117,7 @@ func defaultSettings() Settings {
 		ToolPermissions:    map[string]string{},
 		DisabledTools:      []string{},
 		DisabledSkills:     []string{},
+		AutoContinue:       true, // 回复疑似被中断时自动续跑(默认开启)
 		MCPServers:         []MCPServerConfig{},
 		SkillDirs:          []string{},
 	}

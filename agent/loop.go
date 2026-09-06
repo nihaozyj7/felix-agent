@@ -18,6 +18,11 @@ const (
 	loopRepeatTimes = 3
 	// weakLoopRepeatTimes 连续多少轮调用相同工具名列表判为疑似循环(参数可能变化)。
 	weakLoopRepeatTimes = 8
+	// autoContinueMax 回复被判定为异常中断后最多自动续跑的次数。
+	autoContinueMax = 3
+	// autoContinueMinText 触发 AI 异常结束判断所需的最短正文长度(rune 数;
+	// 过短的回复无从判断,直接视为正常结束)。
+	autoContinueMinText = 30
 )
 
 // StreamIdleTime 流式响应空闲超时(包级变量便于测试覆盖)。
@@ -162,6 +167,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	sameToolStreak := 0
 	weakAlerted := false
 
+	// 异常中断自动续跑计数(达到上限后不再续跑,避免无限循环/无限消耗)
+	autoContinues := 0
+
 	for round := 0; ; round++ {
 		if ctx.Err() != nil {
 			return // 用户停止
@@ -243,9 +251,46 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 每轮工具调用结束立即上报本轮用量
 		e.host.Emit(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
 
-		// 无工具调用 → 完成
+		// 无工具调用 → 可能结束;先做异常中断检测(自动续跑)
 		if len(resp.ToolCalls) == 0 {
 			closeTextSeg()
+
+			// 异常中断检测:流未正常收尾(没收到 [DONE] 或 finish_reason=length)
+			// 属于硬性截断;否则当正文足够长时用一次轻量 AI 调用判断回复是否
+			// 话没说完(如"现在读取代码定位根源:"之后戛然而止)。判定为异常
+			// 时回填本轮正文并注入继续指令,进入下一轮续跑(有次数上限)。
+			if ctx.Err() == nil && cfg.AutoContinue && autoContinues < autoContinueMax {
+				abnormal := false
+				reason := ""
+				switch {
+				case !resp.StreamDone:
+					abnormal = true
+					reason = "流式连接提前断开,回复未正常收尾"
+				case resp.FinishReason == "length":
+					abnormal = true
+					reason = "回复因长度限制被截断"
+				case len([]rune(resp.Content)) >= autoContinueMinText:
+					if ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content); jerr == nil {
+						abnormal, reason = ok, why
+					} // 判断失败按正常结束处理(fail-open)
+				}
+				if abnormal && strings.TrimSpace(resp.Content) != "" {
+					autoContinues++
+					assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
+					if resp.Reasoning != "" {
+						assistantMsg["reasoning_content"] = resp.Reasoning
+					}
+					messages = append(messages, assistantMsg)
+					messages = append(messages, map[string]any{
+						"role": "user",
+						"content": "系统提示:检测到你的上一条回复疑似被中断(" + reason + ")。" +
+							"请从中断处继续完成任务,不要重复已输出的内容;若任务确已完成,请给出完整结论。",
+					})
+					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
+						Content: fmt.Sprintf("检测到回复疑似被中断(%s),已自动继续(%d/%d)", reason, autoContinues, autoContinueMax)})
+					continue
+				}
+			}
 			content := strings.Join(textParts, "\n\n---\n\n")
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"

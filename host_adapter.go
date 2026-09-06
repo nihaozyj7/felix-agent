@@ -112,6 +112,7 @@ func (s Settings) agentConfig() agent.Config {
 		PermissionMode:    s.PermissionMode,
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
+		AutoContinue:      s.AutoContinue,
 	}
 }
 
