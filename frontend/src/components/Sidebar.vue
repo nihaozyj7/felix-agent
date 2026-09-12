@@ -72,18 +72,12 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
           >
             <!-- 运行中:左侧流动光条(表达持续进行中) -->
             <span v-if="convActive(c) && !convWaiting(c)" class="conv-run-bar" title="正在生成" aria-hidden="true" />
-            <!-- 等待用户操作:琥珀色呼吸边框 + 暂停徽标 -->
-            <span v-if="convWaiting(c)" class="run-orbit-wait" title="等待你的操作" aria-hidden="true" />
-            <span
-              v-if="convWaiting(c)"
-              class="conv-wait-badge"
-              title="等待你的操作"
-              aria-label="等待你的操作"
-            ><i /><i /></span>
+            <!-- 等待用户操作:琥珀色呼吸竖条(表达卡在等你) -->
+            <span v-if="convWaiting(c)" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
             <div class="flex items-center justify-between gap-2 w-full min-w-0">
               <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
               <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
-                <span class="conv-status-dot" :class="convActive(c) && !convWaiting(c) ? 'run' : ''" aria-hidden="true" />
+                <span class="conv-status-dot" :class="convWaiting(c) ? 'wait' : convActive(c) ? 'run' : ''" aria-hidden="true" />
                 {{ c.time }}
               </span>
             </div>
@@ -170,42 +164,30 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
   }
 }
 
-/* 等待用户操作(工具授权/表单待回答):琥珀色呼吸光晕边框,与运行中的绿色环绕区分 */
+/* 等待用户操作(工具授权确认 / ask_user 表单待回答):琥珀色呼吸竖条 + 时间前琥珀圆点。
+ * 竖条压在对话项预留的左边缘(与运行中同一位置),只做缓慢呼吸、不做流动 ——
+ * 语义上区分:运行中是"自己在动"(光带流动),等待是"卡住等你"(静止呼吸);
+ * 琥珀色是全应用统一的"需要你处理"色(执行步骤 dot.denied、工具授权条、表单面板同色),
+ * 柔光让它在余光里也能被注意到,但不像原方案那样铺满整条边框(过重)。 */
 .conv-waiting {
   position: relative;
 }
-.run-orbit-wait {
+.conv-wait-bar {
   position: absolute;
-  inset: -1px;
-  border-radius: 5px;
-  border: 1.5px solid var(--warning);
-  box-shadow: 0 0 6px 0.5px color-mix(in srgb, var(--warning) 45%, transparent);
-  animation: wait-breathe 1.6s ease-in-out infinite;
-  pointer-events: none;
-}
-/* 暂停徽标:双竖条,琥珀色,呼吸同步 */
-.conv-wait-badge {
-  position: absolute;
-  right: 3px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1.5px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
+  left: -2px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px;
   background: var(--warning);
+  box-shadow: 0 0 6px 0 color-mix(in srgb, var(--warning) 55%, transparent);
   animation: wait-breathe 1.6s ease-in-out infinite;
   pointer-events: none;
 }
-.conv-wait-badge i {
-  display: block;
-  width: 1.5px;
-  height: 5px;
-  border-radius: 1px;
-  background: var(--bg);
+/* 等待态圆点:与运行中圆点同一呼吸动画,只换色;周期与竖条同步(1.6s),读作一个整体 */
+.conv-status-dot.wait {
+  background: var(--warning);
+  animation: conv-breathe 1.6s ease-in-out infinite;
 }
 @keyframes wait-breathe {
   0%, 100% {
