@@ -14,6 +14,8 @@ defineProps<{
   current?: string;
   /** 已用时长文本(流式期间) */
   elapsed?: string;
+  /** 仅摘要模式:不渲染步骤内容,也不可展开(头部只留一行统计) */
+  stepsHidden?: boolean;
 }>();
 
 /** 执行过程折叠块(最终答案开始时把全部中间步骤合并,默认折叠) */
@@ -21,7 +23,12 @@ const open = ref(false);
 </script>
 
 <template>
-  <StepCard class-name="process-collapse" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard
+    class-name="process-collapse"
+    :open="open"
+    :on-toggle="stepsHidden ? () => {} : () => (open = !open)"
+    :no-toggle="stepsHidden"
+  >
     <template #icon><ToolIcon /></template>
     <template #label>{{ running ? '执行中' : '执行过程' }}</template>
     <template #preview>
@@ -33,8 +40,8 @@ const open = ref(false);
         <span class="dot running" />
         <span v-if="elapsed">{{ elapsed }}</span>
       </template>
-      <template v-else>{{ open ? '点击收起' : '点击展开查看' }}</template>
+      <template v-else-if="!stepsHidden">{{ open ? '点击收起' : '点击展开查看' }}</template>
     </template>
-    <div class="process-steps"><slot /></div>
+    <div v-if="!stepsHidden" class="process-steps"><slot /></div>
   </StepCard>
 </template>

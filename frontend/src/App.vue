@@ -44,6 +44,7 @@ import type {
   Settings,
   TextPreview,
   ThinkingLevel,
+  ToolDisplayMode,
 } from './types';
 import { THINKING_LEVELS } from './types';
 import type {
@@ -64,6 +65,8 @@ const WorkspaceHistoryModal = defineAsyncComponent(() => import('./components/Wo
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
+/** 工具调用展示档位(纯前端显示偏好,存 localStorage) */
+const TOOL_DISPLAY_KEY = 'wrc-tool-display';
 const MIN_W = 220;
 const MAX_W = 400;
 /** 流式渲染速率:播放节奏实时跟随本次流式输出的到达速率(字符/秒)
@@ -191,6 +194,8 @@ const { chat, setChat, restored: chatRestored, lastActiveId } = useChatStore();
 const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
 const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
 const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
+/* 工具调用展示档位(纯前端显示偏好):详细卡片 / 紧凑时间线 / 仅摘要 */
+const [toolDisplay, setToolDisplay] = useLocalStorage<ToolDisplayMode>(TOOL_DISPLAY_KEY, 'compact');
 
 /* ---------- 设置 ---------- */
 /* 初始 theme 从 wrc-theme 镜像读取(index.html 内联脚本同源),避免首帧用默认
@@ -1791,6 +1796,7 @@ const toggleTheme = () =>
       :thinking="convThinking"
       :streaming="activeConvStreaming"
       :stream-rate="streamRate"
+      :tool-display="toolDisplay"
       :context-tokens="contextTokens"
       :sidebar-collapsed="sidebarCollapsed"
       :conv-diff="convDiff"
@@ -1854,6 +1860,8 @@ const toggleTheme = () =>
     :onDefaultSkillDir="defaultSkillDir"
     :onBrowseFolder="browseFolder"
     :onOpenDir="openSkillDir"
+    :toolDisplay="toolDisplay"
+    :onToolDisplayChange="setToolDisplay"
   />
   <ContextManagerModal
     v-if="contextOpen"

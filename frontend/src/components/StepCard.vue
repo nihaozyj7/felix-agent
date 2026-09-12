@@ -9,6 +9,8 @@ defineProps<{
   open: boolean;
   onToggle: () => void;
   compact?: boolean;
+  /** 不可展开(仅摘要模式):隐藏 chevron 且点击无效 */
+  noToggle?: boolean;
 }>();
 </script>
 
@@ -19,7 +21,7 @@ defineProps<{
       <span class="step-label"><slot name="label" /></span>
       <span v-if="!compact && $slots.preview" class="step-preview"><slot name="preview" /></span>
       <span v-if="$slots.meta" class="step-meta"><slot name="meta" /></span>
-      <StepChevronIcon class="step-chevron" />
+      <StepChevronIcon v-if="!noToggle" class="step-chevron" />
     </button>
     <div class="step-body">
       <div class="step-inner">

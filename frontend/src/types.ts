@@ -1,3 +1,14 @@
+/** 工具调用展示档位:detailed 详细卡片 / compact 紧凑时间线 / summary 仅摘要
+ * (纯前端显示偏好,存 localStorage `wrc-tool-display`;不改后端设置) */
+export type ToolDisplayMode = 'detailed' | 'compact' | 'summary';
+
+/** 工具调用展示档位选项(顺序即展示顺序;hint 为设置面板的补充说明) */
+export const TOOL_DISPLAY_MODES: ReadonlyArray<{ value: ToolDisplayMode; label: string; hint: string }> = [
+  { value: 'detailed', label: '详细卡片', hint: '每步一张卡片,执行过程全程平铺' },
+  { value: 'compact', label: '紧凑时间线', hint: '步骤单行小字,执行中自动收纳为进度行' },
+  { value: 'summary', label: '仅摘要', hint: '只保留「回合 / 工具调用」一行统计' },
+];
+
 /** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 
