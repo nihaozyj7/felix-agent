@@ -103,7 +103,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(思考块/内联工具条/附件/操作按钮/用量指标)、代码块、编辑模式、滚动跟随 | `MessageList.tsx`、`CodeBlock.tsx` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击平滑滚动到对应消息 | `ChatPane.tsx`(浮层) | — |
-| 输入区 | 模型下拉、字数+预计 token、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
+| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
 | 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.tsx` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
 **消息流渲染**(`MessageList.tsx`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**打字机播放**:数据到多少收多少(不阻塞),气泡按「该模型最近 3 条回复的平均输出速度」逐字播放,严格段序(思考播完才闭合、再播下一段,短思考不被瞬间闭合吞掉);done 后剩余内容继续播完,停止/异常立即全显。
@@ -137,6 +137,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **权限模型**(`permissionDecide` + `command_policy.go`):只读工具默认放行;`ask` 写操作弹出确认条(`ToolAskBar`,可看参数、「拒绝/允许一次」);`auto` 直接执行(写操作限工作区内);`yolo` 全部直接执行——但 `run_command` 在 yolo 下仍走**命令级风险分类**:命中高危命令表(del/rm/format/shutdown 等)、敏感组合(git push --force、npm publish、docker rmi 等)、工作区外路径/重定向、或经 `cmd /c` / `bash -c` / `ssh` / `wsl` / `docker exec` 等包装器嵌套的(递归深度 ≤5)一律仍需确认;
 - **循环检测**:相同「工具名+参数指纹」出现 3 次,或连续 8 轮调用相同工具名列表(参数变化的逃逸补充)→ 弹窗询问用户继续/结束,防死循环烧 token;
 - **ask 确认流**:Go 端发 `tool_ask` 事件阻塞等待,前端 `ToolAskBar` 显示 → 前端调 `AnswerToolAsk` 回传;取消或 10 分钟超时视为拒绝。
+- **自动批准**(输入区「对话导航」左侧复选框,仅当前对话生效,状态随对话持久化):勾选后不再逐项打断——`tool_ask` 直接回「允许一次」、`loop_detected` 直接选「继续」;`ask_user` 提问仍展示表单,但面板显示剩余倒计时,5 分钟未填写则自动跳过(回空,模型按「未获得回答」继续)。提交/取消/流式结束/取消勾选都会终止倒计时。
 
 ### 内置工具一览(17 个)
 
