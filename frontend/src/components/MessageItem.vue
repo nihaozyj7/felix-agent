@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onBeforeUnmount, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
+import { toolLabel } from '../utils/toolNames';
 import {
   CheckIcon,
   CopyIcon,
@@ -236,6 +237,72 @@ const flatSteps = computed(() =>
 );
 const inProcessCollapse = computed(() => finalStarted.value && midStepSegs.value.length > 0);
 
+/* ---------- 工具循环进行中:过程收敛为「进度行」 ---------- */
+/** 段是否仍在进行中(思考/正文正在流式接收,或工具仍在运行) */
+const isSegRunning = (s: Seg) => (s.type === 'tool' ? s.status === 'running' : s.open);
+
+/** 进度行模式:流式进行中 + 已出现工具调用 + 尚未进入最终答案。
+ * 此时不逐张铺开步骤卡片,只保留一行摘要(当前步 + 步数 + 已用时长),点开才看已完成步骤。 */
+const progressMode = computed(() => {
+  if (!props.msg.streaming || finalStarted.value) return false;
+  return segs.value.some((s) => s.type === 'tool' && s.tool !== 'show_files');
+});
+
+/** 进度行模式下的段拆分:已完成 → 折叠块内;进行中 → 进度行下方平铺;展示附件 → 平铺 */
+const progressSplit = computed(() => {
+  const done: Seg[] = [];
+  const pending: Seg[] = [];
+  const attach: Seg[] = [];
+  for (const s of segs.value) {
+    if (s.type === 'tool' && s.tool === 'show_files') {
+      if (s.attachments && s.attachments.length > 0) attach.push(s);
+      continue;
+    }
+    (isSegRunning(s) ? pending : done).push(s);
+  }
+  return { done, pending, attach };
+});
+const doneSteps = computed(() => buildStepList(progressSplit.value.done, () => false, true));
+const pendingSteps = computed(() => buildStepList(progressSplit.value.pending, () => false, true));
+const progressAttachSteps = computed(() => buildStepList(progressSplit.value.attach, () => false));
+
+/** 进度行摘要:当前正在执行的一步 */
+const currentStepText = computed(() => {
+  const pending = progressSplit.value.pending;
+  const last = pending[pending.length - 1];
+  if (!last) return '';
+  if (last.type === 'tool') return `正在${last.label || toolLabel(last.tool)}`;
+  if (last.type === 'think') return '正在思考';
+  return '正在输出';
+});
+
+/** 进度行已用时长(自本次回复进入流式起计,每秒刷新) */
+const elapsedMs = ref(0);
+let elapsedTimer: number | undefined;
+let elapsedStart = 0;
+watch(
+  () => props.msg.streaming,
+  (on) => {
+    if (elapsedTimer !== undefined) {
+      window.clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+    }
+    if (!on) return;
+    elapsedStart = Date.now();
+    elapsedMs.value = 0;
+    elapsedTimer = window.setInterval(() => {
+      elapsedMs.value = Date.now() - elapsedStart;
+    }, 1000);
+  },
+  { immediate: true }
+);
+onBeforeUnmount(() => {
+  if (elapsedTimer !== undefined) window.clearInterval(elapsedTimer);
+});
+const elapsedText = computed(() =>
+  elapsedMs.value < 1000 ? '' : `${(elapsedMs.value / 1000).toFixed(1)} s`
+);
+
 const roundInfo = (seg: Extract<Seg, { type: 'think' }>): string | undefined => {
   if (thinkSegs.value.length <= 1) return undefined;
   const idx = thinkSegs.value.findIndex((s) => s.id === seg.id);
@@ -333,7 +400,26 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
          * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
          * 最终答案开始输出后:全部中间步骤合并为一个「执行过程」折叠块(默认折叠),
          * 展示附件平铺在最终答案之后(参考 tool-call-reply-demo 的 process-collapse)。 -->
-        <template v-if="inProcessCollapse">
+        <!-- 工具循环进行中:已完成步骤收进「执行过程」折叠条,气泡内只留进度行 + 当前执行的一步 -->
+        <template v-if="progressMode">
+          <ProcessCollapse
+            :rounds="thinkSegs.length"
+            :tool-calls="toolCount"
+            running
+            :current="currentStepText"
+            :elapsed="elapsedText"
+          >
+            <component v-for="st in doneSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+          </ProcessCollapse>
+          <component v-for="st in pendingSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+          <component
+            v-for="st in progressAttachSteps"
+            :key="st.key"
+            :is="st.comp"
+            v-bind="st.props"
+          />
+        </template>
+        <template v-else-if="inProcessCollapse">
           <ProcessCollapse :rounds="thinkSegs.length" :tool-calls="toolCount">
             <component v-for="st in midSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </ProcessCollapse>
