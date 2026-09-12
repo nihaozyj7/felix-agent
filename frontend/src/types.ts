@@ -9,6 +9,10 @@ export const TOOL_DISPLAY_MODES: ReadonlyArray<{ value: ToolDisplayMode; label: 
   { value: 'summary', label: '仅摘要', hint: '只保留「回合 / 工具调用」一行统计' },
 ];
 
+/** 过程状态行的当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成
+ * (气泡内唯一的执行态指示;过程细节另见过程弹层) */
+export type ProcessState = 'waiting' | 'thinking' | 'tools' | 'output' | 'done';
+
 /** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 
