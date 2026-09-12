@@ -334,6 +334,18 @@
     border-top-color: var(--status);
     animation: proc-spin 0.7s linear infinite;
   }
+  /* 状态行可点(打开过程弹层):整行 hover 反馈 + 行尾指向右侧的箭头 */
+  .proc-status.clickable { @apply -mx-1 px-1 rounded cursor-pointer; }
+  .proc-status.clickable:hover { @apply bg-hover-overlay; }
+  .proc-status-chevron { @apply w-3 h-3 flex-none opacity-60; transform: rotate(-90deg); }
+
+  /* ---- 过程弹层(点气泡状态行展开的完整过程) ---- */
+  .process-modal-body { @apply flex-1 min-h-0 overflow-y-auto px-4 py-3; }
+  /* 弹层内步骤不再各自限高滚动(统一由弹层滚动条承载,避免嵌套滚动) */
+  .process-modal-body .thought-text,
+  .process-modal-body .step-markdown,
+  .process-modal-body .tool-params pre,
+  .process-modal-body .tool-result pre { @apply max-h-none; }
   /* 执行过程内的步骤列表:紧凑时间线(左侧极淡竖线 + 小间距) */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;

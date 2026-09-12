@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, ProcessState, Seg, ToolDisplayMode } from '../types';
+import { ref, computed, defineAsyncComponent, onBeforeUnmount, watch } from 'vue';
+import type { AttachmentBatch, ChatMessage, ProcessState, ProcessStep, Seg, ToolDisplayMode } from '../types';
 import { copyText } from '../utils/clipboard';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
@@ -23,6 +23,9 @@ import ToolGroup from './ToolGroup.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
+
+/* 过程弹层:懒加载(首次点开才拉取该 chunk),未打开时完全不渲染步骤树 */
+const ProcessModal = defineAsyncComponent(() => import('./ProcessModal.vue'));
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 type ThinkSeg = Extract<Seg, { type: 'think' }>;
@@ -119,7 +122,7 @@ const isVisible = (s: Seg) =>
   !(s.type === 'tool' && s.tool === 'show_files' && !(s.attachments && s.attachments.length > 0));
 
 /* ---------- 段渲染列表(React renderStep 的等价物) ---------- */
-type StepRender = { key: string; comp: unknown; props: Record<string, unknown> };
+type StepRender = ProcessStep;
 
 /** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡。
  * 相邻的 think + text 合并为一个「输出块」(思考灰色 + 正文);孤立段单独渲染。 */
@@ -267,6 +270,30 @@ const statusVisible = computed(() => {
   return hasProcess.value;
 });
 
+/* ---------- 过程弹层:完整过程(思考 / 工具 / 中间正文) ---------- */
+/** 过程弹层是否打开 */
+const processOpen = ref(false);
+/** 过程段:除「最终答案正文段」与展示附件之外的段,按段序(思考 / 工具 / 中间正文) */
+const processSegs = computed(() => {
+  const finalIdx = finalTextSeg.value ? lastTextIdx.value : -1;
+  return segs.value.filter(
+    (s, i) => i !== finalIdx && !(s.type === 'tool' && s.tool === 'show_files')
+  );
+});
+/** 过程步骤渲染项(弹层内容;统一紧凑时间线) */
+const processSteps = computed(() => buildStepList(processSegs.value, () => false, true));
+/** 弹层头部摘要(思考段数 / 工具调用次数) */
+const processSummary = computed(() => {
+  const parts: string[] = [];
+  if (roundCount.value > 0) parts.push(`${roundCount.value} 段思考`);
+  if (toolCount.value > 0) parts.push(`${toolCount.value} 次工具调用`);
+  return parts.join(' · ');
+});
+/** 点状态行 → 打开过程弹层 */
+const openProcess = () => {
+  processOpen.value = true;
+};
+
 /** 已用时长(自本次回复进入流式起计,每秒刷新) */
 const elapsedMs = ref(0);
 let elapsedTimer: number | undefined;
@@ -401,6 +428,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           :rounds="roundCount"
           :failed="failedCount"
           :elapsed="statusElapsed"
+          :on-open="hasProcess ? openProcess : undefined"
         />
         <FinalAnswer
           v-if="finalTextSeg"
@@ -409,6 +437,13 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           :on-open-path="onOpenPath"
         />
         <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+        <!-- 过程弹层:点状态行打开,完整过程(思考 / 工具 / 中间正文)只在打开时挂载 -->
+        <ProcessModal
+          v-if="processOpen"
+          :steps="processSteps"
+          :summary="processSummary"
+          :on-close="() => (processOpen = false)"
+        />
       </div>
       <div class="flex items-center gap-2 px-1">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Bee · {{ msg.time }}</span>
