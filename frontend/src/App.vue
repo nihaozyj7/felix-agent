@@ -19,6 +19,7 @@ import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
 import { toolLabel } from './utils/toolNames';
 import { contextLimitFor } from './utils/context';
+import { cutoffStart } from './utils/contextCanvas';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { blocksToText } from './utils/markdown';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
@@ -746,13 +747,21 @@ const clearActive = () => {
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((x) =>
-      x.id === s.activeId ? { ...x, messages: [], compacted: undefined } : x
+      x.id === s.activeId ? withMessagesChanged(x, []) : x
     ),
   }));
   toastMsg('已清空当前对话');
 };
 
 /* ---------- 消息补丁辅助 ---------- */
+
+/** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空;
+ *  发送起点(cutoffMsgId)指向的消息若已不在,一并清除,避免残留无效 id */
+const withMessagesChanged = (c: Conversation, messages: ChatMessage[]): Conversation => {
+  const keepCutoff = Boolean(c.cutoffMsgId && messages.some((m) => m.id === c.cutoffMsgId));
+  return { ...c, messages, compacted: undefined, ...(keepCutoff ? {} : { cutoffMsgId: undefined }) };
+};
+
 const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
   setChat((s) => ({
     ...s,
@@ -768,9 +777,7 @@ const removeMsg = (convId: string, msgId: string) => {
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? { ...c, messages: c.messages.filter((m) => m.id !== msgId), compacted: undefined }
-        : c
+      c.id === convId ? withMessagesChanged(c, c.messages.filter((m) => m.id !== msgId)) : c
     ),
   }));
 };
@@ -814,12 +821,15 @@ const carriedToolsOf = (m: ChatMessage): WailsToolCarry[] =>
     )
     .map((s) => ({ callId: s.id, tool: s.tool, args: s.args, content: s.result || s.error || '' }));
 
-/** 构建发送给模型的上下文:只包含被勾选携带(inContext !== false)且非空的消息。
+/** 构建发送给模型的上下文:cutoffMsgId 为画布发送起点(更早的回合被用户移出
+ *  上下文,与 utils/contextCanvas 口径一致);再只取未被排除(inContext !== false)
+ *  且非空的消息。
  *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
  *  否则 compacted.count 的「过滤后条数」口径会错位。
  *  AI 消息中被勾选的工具往返以 carriedTools 附带,Go 端转为 tool_calls + tool 结果。 */
-const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
+const toHistory = (msgs: ChatMessage[], cutoffMsgId?: string): WailsChatMessage[] =>
   msgs
+    .slice(cutoffStart(msgs, cutoffMsgId))
     .filter((m) => {
       if (m.inContext === false) return false;
       return (
@@ -1352,7 +1362,7 @@ const sendMessage = (raw: string) => {
   const prev = conversations.value.find((c) => c.id === convId);
   /* A1:早期对话已被压缩为摘要时直接复用——前端全量传历史 + compactedCount,
    * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史 */
-  const history = toHistory(prev?.messages || []);
+  const history = toHistory(prev?.messages || [], prev?.cutoffMsgId);
   const compacted =
     prev?.compacted && prev.compacted.summary
       ? { summary: prev.compacted.summary, count: Math.min(prev.compacted.count, history.length) }
@@ -1377,11 +1387,11 @@ const regenerate = (convId: string, aiMsgId: string) => {
     }
   }
   if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx));
+  const history = toHistory(conv.messages.slice(0, idx), conv.cutoffMsgId);
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
-      c.id === convId ? { ...c, messages: c.messages.slice(0, idx), compacted: undefined } : c
+      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx)) : c
     ),
   }));
   sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
@@ -1396,11 +1406,11 @@ const reanswer = (convId: string, userMsgId: string) => {
   if (idx < 0) return;
   const prompt = conv.messages[idx].text || '';
   if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx + 1));
+  const history = toHistory(conv.messages.slice(0, idx + 1), conv.cutoffMsgId);
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
-      c.id === convId ? { ...c, messages: c.messages.slice(0, idx + 1), compacted: undefined } : c
+      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
     ),
   }));
   sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
@@ -1436,11 +1446,9 @@ const handleReverted = (snapshot: { title: string; summary: string; messages: un
     conversations: s.conversations.map((c) =>
       c.id === activeId.value
         ? {
-            ...c,
+            ...withMessagesChanged(c, msgs),
             ...(snapshot.title ? { title: snapshot.title } : {}),
             ...(snapshot.summary ? { summary: snapshot.summary } : {}),
-            messages: msgs,
-            compacted: undefined,
           }
         : c
     ),
@@ -1462,86 +1470,22 @@ const deleteMsg = (convId: string, msgId: string) => {
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
-      c.id === convId ? { ...c, messages: c.messages.filter((m) => m.id !== msgId), compacted: undefined } : c
+      c.id === convId ? withMessagesChanged(c, c.messages.filter((m) => m.id !== msgId)) : c
     ),
   }));
 };
 
-/* ---------- 上下文管理 ---------- */
+/* ---------- 上下文管理(发送起点) ---------- */
 
-/** 清空会话的压缩摘要状态:消息结构/过滤变化后,旧的 count 口径不再可靠 */
-const clearCompacted = (convId: string) => patchConv(convId, { compacted: undefined });
-
-const toggleMsgContext = (convId: string, msgId: string, inContext: boolean) => {
-  patchMsg(convId, msgId, { inContext });
-  clearCompacted(convId); // 过滤变化 → compacted.count 口径失效,重新压缩
+/** 设置发送起点:该回合及其后进入后续请求,更早的回合被移出上下文。
+ *  起点变化会改变 compacted.count 的口径,故一并清除摘要(下一轮重新压缩)。 */
+const setCutoff = (convId: string, msgId: string) => {
+  patchConv(convId, { cutoffMsgId: msgId, compacted: undefined });
 };
 
-/** 切换单条工具往返的跨请求携带标记(上下文画布工具节点勾选) */
-const toggleToolContext = (convId: string, msgId: string, segId: string, carry: boolean) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? {
-            ...c,
-            compacted: undefined, // 过滤变化 → compacted.count 口径失效,重新压缩
-            messages: c.messages.map((m) =>
-              m.id !== msgId
-                ? m
-                : {
-                    ...m,
-                    segments: m.segments?.map((sg) =>
-                      sg.id === segId && sg.type === 'tool' ? { ...sg, inContext: carry } : sg
-                    ),
-                  }
-            ),
-          }
-        : c
-    ),
-  }));
-};
-
-const setAllContext = (convId: string, inContext: boolean) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? {
-            ...c,
-            messages: c.messages.map((m) => ({
-              ...m,
-              inContext,
-              // 清空上下文时工具携带标记一并清除;全部携带不动工具勾选
-              segments: inContext
-                ? m.segments
-                : m.segments?.map((sg) => (sg.type === 'tool' ? { ...sg, inContext: false } : sg)),
-            })),
-            compacted: undefined,
-          }
-        : c
-    ),
-  }));
-};
-
-/** 仅正文携带:所有消息恢复携带,工具往返全部回到默认(不跨请求携带) */
-const setTextOnlyContext = (convId: string) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? {
-            ...c,
-            messages: c.messages.map((m) => ({
-              ...m,
-              inContext: true,
-              segments: m.segments?.map((sg) => (sg.type === 'tool' ? { ...sg, inContext: false } : sg)),
-            })),
-            compacted: undefined,
-          }
-        : c
-    ),
-  }));
+/** 取消发送起点(恢复全部发送) */
+const clearCutoff = (convId: string) => {
+  patchConv(convId, { cutoffMsgId: undefined, compacted: undefined });
 };
 
 /* ---------- 模型 / 思考 ---------- */
@@ -1933,11 +1877,10 @@ const toggleTheme = () =>
     :messages="active ? active.messages : []"
     :ctxLimit="contextLimitFor(model, settings.contextLimit) ?? 0"
     :compressThreshold="settings.compressThreshold"
+    :cutoffMsgId="active?.cutoffMsgId"
     :onClose="() => (contextOpen = false)"
-    :onToggleMsg="(msgId, inContext) => active && toggleMsgContext(active.id, msgId, inContext)"
-    :onSetAll="(inContext) => active && setAllContext(active.id, inContext)"
-    :onToggleTool="(msgId, segId, carry) => active && toggleToolContext(active.id, msgId, segId, carry)"
-    :onTextOnly="() => active && setTextOnlyContext(active.id)"
+    :onSetCutoff="(msgId) => active && setCutoff(active.id, msgId)"
+    :onClearCutoff="() => active && clearCutoff(active.id)"
   />
   <WorkspaceHistoryModal
     v-if="historyOpen && !!active"

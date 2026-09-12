@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { ChatMessage, Seg } from '../types';
-import { splitTurns, msgText, isInContext, estimateMsgTokens, estimateCarriedTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
+import { splitTurns, msgText, isInContext, cutoffStart, estimateMsgTokens, estimateSentTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
 import { CloseIcon } from './icons';
 import ToolStep from './ToolStep.vue';
 
@@ -12,11 +12,13 @@ const props = defineProps<{
   ctxLimit: number;
   /** 压缩阈值(%):占比条上的警示刻度线 */
   compressThreshold: number;
+  /** 发送起点消息 id:该消息及其后才进入后续请求(undefined = 全部发送) */
+  cutoffMsgId?: string;
   onClose: () => void;
-  onToggleMsg: (msgId: string, inContext: boolean) => void;
-  onSetAll: (inContext: boolean) => void;
-  onToggleTool: (msgId: string, segId: string, carry: boolean) => void;
-  onTextOnly: () => void;
+  /** 把某回合设为发送起点(更早的回合移出上下文) */
+  onSetCutoff: (msgId: string) => void;
+  /** 取消发送起点(恢复全部发送) */
+  onClearCutoff: () => void;
 }>();
 
 /* 回合切分:user + 其后 AI 为一个画布单元(与后端 splitMessageTurns 口径一致) */
@@ -26,22 +28,41 @@ const turns = computed(() => splitTurns(props.messages));
 const turnTokens = (t: ContextTurn): number =>
   (t.user ? estimateMsgTokens(t.user) : 0) + (t.ai ? estimateMsgTokens(t.ai) : 0);
 
-const carried = computed(() => props.messages.filter(isInContext).length);
+/* ---------- 发送起点(回合级排除) ---------- */
+
+/** 发送起点下标(0 = 全部发送) */
+const start = computed(() => cutoffStart(props.messages, props.cutoffMsgId));
+/** 起点是否生效(生效才显示「发送起点」徽标与「恢复全部」) */
+const cutoffActive = computed(() => start.value > 0);
+/** 实际发送条数 */
+const sentCount = computed(() => props.messages.filter((m, i) => i >= start.value && isInContext(m)).length);
+/** 消息 id → 下标(按回合首条消息判定该回合是否被排除) */
+const indexOf = computed(() => {
+  const map = new Map<string, number>();
+  props.messages.forEach((m, i) => map.set(m.id, i));
+  return map;
+});
+/** 回合首条消息下标 */
+const turnStart = (t: ContextTurn): number => indexOf.value.get(t.key) ?? 0;
+/** 该回合是否已被排除(整个回合都在发送起点之前) */
+const turnExcluded = (t: ContextTurn): boolean => turnStart(t) < start.value;
+/** 该回合是否为发送起点回合 */
+const isStartTurn = (t: ContextTurn): boolean => cutoffActive.value && turnStart(t) === start.value;
 
 /* ---------- 顶部 token 占比条 ---------- */
 
-/** 已携带 token 估算 */
-const carriedTokens = computed(() => estimateCarriedTokens(props.messages));
-/** 全部消息 token 估算(携带 + 未携带,用于条的灰色段) */
+/** 将发送 token 估算 */
+const sentTokens = computed(() => estimateSentTokens(props.messages, props.cutoffMsgId));
+/** 全部消息 token 估算(发送 + 已排除,用于条的灰色段) */
 const totalTokens = computed(() => props.messages.reduce((s, m) => s + estimateMsgTokens(m), 0));
-/** 已携带占比(相对上下文上限,%;上限未知时为 0) */
-const carryPct = computed(() => (props.ctxLimit > 0 ? Math.min(100, (carriedTokens.value / props.ctxLimit) * 100) : 0));
-/** 未携带消息在条中的宽度(相对上限;与携带段合计可能不足 100%) */
-const uncarriedPct = computed(() =>
-  props.ctxLimit > 0 ? Math.min(100 - carryPct.value, ((totalTokens.value - carriedTokens.value) / props.ctxLimit) * 100) : 0
+/** 将发送占比(相对上下文上限,%;上限未知时为 0) */
+const sentPct = computed(() => (props.ctxLimit > 0 ? Math.min(100, (sentTokens.value / props.ctxLimit) * 100) : 0));
+/** 已排除消息在条中的宽度(相对上限;与发送段合计可能不足 100%) */
+const unsentPct = computed(() =>
+  props.ctxLimit > 0 ? Math.min(100 - sentPct.value, ((totalTokens.value - sentTokens.value) / props.ctxLimit) * 100) : 0
 );
 /** 占比是否达到/超过压缩阈值(警示色) */
-const overThreshold = computed(() => props.ctxLimit > 0 && carryPct.value >= props.compressThreshold);
+const overThreshold = computed(() => props.ctxLimit > 0 && sentPct.value >= props.compressThreshold);
 /** 阈值刻度线位置(%);阈值非法时不显示 */
 const thresholdPct = computed(() =>
   props.ctxLimit > 0 && props.compressThreshold > 0 && props.compressThreshold < 100 ? props.compressThreshold : null
@@ -128,7 +149,7 @@ watch(
     <div class="dialog ctx-canvas" @click.stop>
       <div class="dialog-head">
         <span>上下文画布</span>
-        <span class="ctx-carried-hint">携带 {{ carried }}/{{ messages.length }} 条</span>
+        <span class="ctx-carried-hint">发送 {{ sentCount }}/{{ messages.length }} 条</span>
         <button class="icon-btn" aria-label="关闭" @click="onClose">
           <CloseIcon />
         </button>
@@ -136,42 +157,39 @@ watch(
       <!-- token 占比条 -->
       <div v-if="ctxLimit > 0" class="ctx-token-bar-row">
         <span class="ctx-token-label">
-          已携带 ≈{{ fmtTokensShort(carriedTokens) }} / {{ fmtTokensShort(ctxLimit) }} tokens
+          将发送 ≈{{ fmtTokensShort(sentTokens) }} / {{ fmtTokensShort(ctxLimit) }} tokens
           <template v-if="overThreshold">(已达压缩阈值)</template>
         </span>
         <div class="ctx-token-bar" :class="{ over: overThreshold }">
-          <div class="ctx-token-carried" :style="{ width: carryPct + '%' }" />
-          <div class="ctx-token-uncarried" :style="{ width: uncarriedPct + '%' }" />
+          <div class="ctx-token-carried" :style="{ width: sentPct + '%' }" />
+          <div class="ctx-token-uncarried" :style="{ width: unsentPct + '%' }" />
           <div v-if="thresholdPct !== null" class="ctx-token-threshold" :style="{ left: thresholdPct + '%' }" />
         </div>
       </div>
       <div class="dialog-body ctx-canvas-body">
         <div v-if="turns.length === 0" class="ctx-empty">暂无消息</div>
-        <div v-for="t in turns" :key="t.key" class="ctx-turn-card">
+        <div
+          v-for="(t, ti) in turns"
+          :key="t.key"
+          class="ctx-turn-card"
+          :class="{ excluded: turnExcluded(t), from: isStartTurn(t) }"
+        >
           <div class="ctx-turn-head">
-            <span class="ctx-turn-title">回合</span>
+            <span class="ctx-turn-title">回合 {{ ti + 1 }}</span>
+            <span v-if="turnExcluded(t)" class="ctx-turn-tag">不发送</span>
+            <span v-else-if="isStartTurn(t)" class="ctx-turn-tag ctx-turn-tag-from">发送起点</span>
+            <button v-if="!isStartTurn(t)" class="ctx-set-btn" @click="onSetCutoff(t.key)">从这里发送</button>
+            <button v-else class="ctx-set-btn" @click="onClearCutoff()">取消起点</button>
             <span class="ctx-turn-tokens">≈{{ fmtTokensShort(turnTokens(t)) }} tokens</span>
           </div>
           <!-- 用户消息行 -->
-          <label v-if="t.user" class="ctx-msg-row">
-            <input
-              type="checkbox"
-              class="flex-none accent-[var(--status)] cursor-pointer"
-              :checked="t.user.inContext !== false"
-              @change="onToggleMsg(t.user.id, ($event.target as HTMLInputElement).checked)"
-            />
+          <div v-if="t.user" class="ctx-msg-row">
             <span class="ctx-role ctx-role-user">你</span>
             <span class="ctx-msg-text">{{ msgText(t.user).replace(/\s+/g, ' ') || '(空)' }}</span>
-          </label>
+          </div>
           <!-- AI 回复:逐轮展开 -->
           <div v-if="t.ai" class="ctx-ai-block">
-            <label class="ctx-msg-row">
-              <input
-                type="checkbox"
-                class="flex-none accent-[var(--status)] cursor-pointer"
-                :checked="t.ai.inContext !== false"
-                @change="onToggleMsg(t.ai.id, ($event.target as HTMLInputElement).checked)"
-              />
+            <div class="ctx-msg-row">
               <span class="ctx-role ctx-role-ai">AI</span>
               <span class="ctx-msg-text">
                 {{
@@ -181,7 +199,7 @@ watch(
                   })()
                 }}
               </span>
-            </label>
+            </div>
             <!-- 老数据(无段模型):纯文本,无轮结构 -->
             <div v-if="aiRounds(t.ai).fallbackText" class="ctx-rounds" />
             <template v-else>
@@ -198,7 +216,7 @@ watch(
                     </button>
                     <pre v-if="expanded.has(t.ai!.id + ':' + s.id)" class="ctx-seg-body">{{ s.text }}</pre>
                   </div>
-                  <!-- 正文段:折叠,携带勾选随整条 AI 消息 -->
+                  <!-- 正文段:折叠查看 -->
                   <div v-else-if="s.type === 'text'" class="ctx-seg ctx-seg-text">
                     <button class="ctx-seg-head" @click="toggleExpand(t.ai!.id + ':' + s.id)">
                       <span class="ctx-seg-chevron">{{ expanded.has(t.ai!.id + ':' + s.id) ? '▾' : '▸' }}</span>
@@ -207,23 +225,10 @@ watch(
                     </button>
                     <pre v-if="expanded.has(t.ai!.id + ':' + s.id)" class="ctx-seg-body">{{ s.text }}</pre>
                   </div>
-                  <!-- 工具段:复用气泡内工具条(状态/参数/结果/附件),勾选可跨请求携带 -->
+                  <!-- 工具段:复用气泡内工具条(状态/参数/结果/附件)——仅展示,不进入后续上下文 -->
                   <div v-else class="ctx-seg ctx-seg-tool">
                     <ToolStep :seg="s" />
-                    <label class="ctx-tool-hint ctx-tool-carry">
-                      <input
-                        type="checkbox"
-                        class="flex-none accent-[var(--status)] cursor-pointer"
-                        :checked="s.inContext === true"
-                        :disabled="t.ai!.inContext === false"
-                        @change="onToggleTool(t.ai!.id, s.id, ($event.target as HTMLInputElement).checked)"
-                      />
-                      {{
-                        s.inContext === true
-                          ? '已勾选跨请求携带(压缩时不裁剪)'
-                          : '工具往返仅当次请求参与推理,默认不跨请求携带'
-                      }}
-                    </label>
+                    <div class="ctx-tool-hint">工具往返只在当次请求内参与推理,不进入后续上下文</div>
                   </div>
                 </template>
               </div>
@@ -232,10 +237,9 @@ watch(
         </div>
       </div>
       <div class="flex-none flex items-center gap-2 px-4 py-3 border-t border-border">
-        <button class="btn-outline" @click="onSetAll(true)">全部携带</button>
-        <button class="btn-outline" @click="onTextOnly()">仅正文携带</button>
-        <button class="btn-outline" @click="onSetAll(false)">清空上下文</button>
-        <button class="btn-solid ml-auto" @click="onClose">完成</button>
+        <span class="ctx-foot-hint">点「从这里发送」可把更早的回合移出上下文:省 token、减少无关干扰</span>
+        <button class="btn-outline" :disabled="!cutoffActive" @click="onClearCutoff()">恢复全部</button>
+        <button class="btn-solid" @click="onClose">完成</button>
       </div>
     </div>
   </div>
@@ -275,6 +279,15 @@ watch(
   flex-direction: column;
   gap: 6px;
 }
+/* 已排除(发送起点之前)的回合:灰显 */
+.ctx-turn-card.excluded {
+  opacity: 0.5;
+}
+/* 发送起点回合:左侧强调条 + 强调色描边 */
+.ctx-turn-card.from {
+  border-color: var(--status);
+  box-shadow: inset 3px 0 0 var(--status);
+}
 .ctx-turn-head {
   display: flex;
   align-items: center;
@@ -286,12 +299,37 @@ watch(
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
+.ctx-turn-tag {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border);
+}
+.ctx-turn-tag-from {
+  color: var(--status);
+  border: 1px solid var(--status);
+}
+.ctx-set-btn {
+  flex: none;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ctx-set-btn:hover {
+  color: var(--text);
+  border-color: var(--status);
+}
 .ctx-msg-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
-  cursor: pointer;
   font-size: 12px;
   padding: 2px 0;
 }
@@ -401,17 +439,7 @@ watch(
 .ctx-tool-hint {
   font-size: 10px;
   color: var(--text-secondary);
-  padding: 0 2px 2px;
-}
-.ctx-tool-carry {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  padding: 2px 4px 4px;
-}
-.ctx-tool-carry input:disabled {
-  cursor: not-allowed;
+  padding: 2px 6px 6px;
 }
 .ctx-seg-head {
   display: flex;
@@ -473,5 +501,13 @@ watch(
   word-break: break-word;
   color: var(--text);
   font-family: inherit;
+}
+.ctx-foot-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 </style>
