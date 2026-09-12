@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, useSlots } from 'vue';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, ToolDisplayMode } from '../types';
 import { ArrowDownIcon, LogoIcon } from './icons';
 import MessageItem from './MessageItem.vue';
 
@@ -11,6 +11,8 @@ const props = defineProps<{
   streaming: boolean;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
+  /** 工具调用展示档位(详细卡片 / 紧凑时间线 / 仅摘要) */
+  toolDisplay: ToolDisplayMode;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -185,6 +187,7 @@ watch(
         :conv-id="convId"
         :msg="m"
         :stream-rate="streamRate"
+        :tool-display="toolDisplay"
         :on-save-attachment="onSaveAttachment"
         :on-read-attachment="onReadAttachment"
         :on-read-inline-html="onReadInlineHtml"

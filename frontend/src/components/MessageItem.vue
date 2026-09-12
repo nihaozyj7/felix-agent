@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, Seg } from '../types';
+import type { AttachmentBatch, ChatMessage, Seg, ToolDisplayMode } from '../types';
 import { copyText } from '../utils/clipboard';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
@@ -32,6 +32,8 @@ const props = defineProps<{
   msg: ChatMessage;
   /** 流式回复的渲染播放速率(字符/秒) */
   streamRate: number;
+  /** 工具调用展示档位(详细卡片 / 紧凑时间线 / 仅摘要) */
+  toolDisplay: ToolDisplayMode;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -230,11 +232,22 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
 
 /* 进入最终答案阶段且有中间步骤 → 折叠块(midStepSegs)+ 最终答案 + 附件平铺;
  * 否则按段序全量渲染(flat;最后一段正文若已开始播放则标为 final) */
-const midSteps = computed(() => buildStepList(midStepSegs.value, () => false, true));
+/* ---------- 显示档位(设置面板「工具调用显示」,纯前端偏好) ---------- */
+/** 步骤是否走紧凑时间线行(「详细卡片」档关闭) */
+const compactSteps = computed(() => props.toolDisplay !== 'detailed');
+/** 「仅摘要」档:过程区不渲染步骤内容,只留一行统计 */
+const stepsHidden = computed(() => props.toolDisplay === 'summary');
+
+const midSteps = computed(() => buildStepList(midStepSegs.value, () => false, compactSteps.value));
 const showSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
 const flatSteps = computed(() =>
   buildStepList(segs.value, (s) => s === lastTextSeg.value && finalStarted.value)
 );
+/** 「仅摘要」档下平铺区的兜底:只渲染最终答案(无正文时保持原样,避免整条回复空白) */
+const flatStepsForDisplay = computed(() => {
+  if (!stepsHidden.value || !lastTextSeg.value) return flatSteps.value;
+  return buildStepList([lastTextSeg.value], () => true);
+});
 const inProcessCollapse = computed(() => finalStarted.value && midStepSegs.value.length > 0);
 
 /* ---------- 工具循环进行中:过程收敛为「进度行」 ---------- */
@@ -244,6 +257,8 @@ const isSegRunning = (s: Seg) => (s.type === 'tool' ? s.status === 'running' : s
 /** 进度行模式:流式进行中 + 已出现工具调用 + 尚未进入最终答案。
  * 此时不逐张铺开步骤卡片,只保留一行摘要(当前步 + 步数 + 已用时长),点开才看已完成步骤。 */
 const progressMode = computed(() => {
+  // 「详细卡片」档:保持原有「过程全程平铺」的观感,不做收纳
+  if (props.toolDisplay === 'detailed') return false;
   if (!props.msg.streaming || finalStarted.value) return false;
   return segs.value.some((s) => s.type === 'tool' && s.tool !== 'show_files');
 });
@@ -262,8 +277,10 @@ const progressSplit = computed(() => {
   }
   return { done, pending, attach };
 });
-const doneSteps = computed(() => buildStepList(progressSplit.value.done, () => false, true));
-const pendingSteps = computed(() => buildStepList(progressSplit.value.pending, () => false, true));
+const doneSteps = computed(() => buildStepList(progressSplit.value.done, () => false, compactSteps.value));
+const pendingSteps = computed(() =>
+  buildStepList(progressSplit.value.pending, () => false, compactSteps.value)
+);
 const progressAttachSteps = computed(() => buildStepList(progressSplit.value.attach, () => false));
 
 /** 进度行摘要:当前正在执行的一步 */
@@ -408,19 +425,26 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             running
             :current="currentStepText"
             :elapsed="elapsedText"
+            :steps-hidden="stepsHidden"
           >
             <component v-for="st in doneSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </ProcessCollapse>
-          <component v-for="st in pendingSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-          <component
-            v-for="st in progressAttachSteps"
-            :key="st.key"
-            :is="st.comp"
-            v-bind="st.props"
-          />
+          <template v-if="!stepsHidden">
+            <component v-for="st in pendingSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+            <component
+              v-for="st in progressAttachSteps"
+              :key="st.key"
+              :is="st.comp"
+              v-bind="st.props"
+            />
+          </template>
         </template>
         <template v-else-if="inProcessCollapse">
-          <ProcessCollapse :rounds="thinkSegs.length" :tool-calls="toolCount">
+          <ProcessCollapse
+            :rounds="thinkSegs.length"
+            :tool-calls="toolCount"
+            :steps-hidden="stepsHidden"
+          >
             <component v-for="st in midSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </ProcessCollapse>
           <!-- 最后一段正文 → 最终答案气泡(折叠块之后,附件平铺之前) -->
@@ -434,7 +458,12 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           <component v-for="st in showSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
         </template>
         <template v-else>
-          <component v-for="st in flatSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+          <component
+            v-for="st in flatStepsForDisplay"
+            :key="st.key"
+            :is="st.comp"
+            v-bind="st.props"
+          />
         </template>
       </div>
       <div class="flex items-center gap-2 px-1">
