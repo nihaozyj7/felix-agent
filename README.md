@@ -99,7 +99,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
 | 顶栏 | 品牌「Bee 小蜜蜂助手」、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.tsx` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
-| 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除;拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
+| 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
 | 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(思考块/内联工具条/附件/操作按钮/用量指标)、代码块、编辑模式、滚动跟随 | `MessageList.tsx`、`CodeBlock.tsx` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击平滑滚动到对应消息 | `ChatPane.tsx`(浮层) | — |
