@@ -363,6 +363,12 @@
   .step.compact .step-content {
     @apply px-3 pt-2 pb-2.5;
   }
+  /* 工具组内被聚合的中间思考段(紧凑模式跨思考段合并同类工具时) */
+  .tool-group-thinks {
+    @apply flex flex-col gap-2 mb-2 pb-2;
+    border-bottom: 1px dashed var(--border);
+  }
+  .tool-group-think .thought-text { @apply max-h-[160px]; }
   /* 过程整体折叠块:头部摘要加粗 */
   .process-collapse .step-preview { @apply font-semibold text-text; }
   .process-collapse .step-preview b { @apply text-status font-semibold; }

@@ -24,6 +24,7 @@ import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
+type ThinkSeg = Extract<Seg, { type: 'think' }>;
 
 const props = defineProps<{
   convId: string;
@@ -181,17 +182,39 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
         // show_files 无附件:单独渲染,不参与合并
         out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
       } else {
-        // 连续的普通工具段(同回合模型并行的多次调用)合并为一个工具组
+        /* 工具合并为工具组:
+         * 普通模式——连续的任意工具段(同回合模型并行的多次调用)合并为一个工具组;
+         * 紧凑模式——只聚合同一工具,且中间隔着思考段的同类调用也合并
+         * (每轮「思考 + 同类工具」各占一行太啰嗦;思考段收进组内展开区,信息不丢) */
         const group: ToolSeg[] = [s];
+        const thinks: ThinkSeg[] = [];
         let j = i + 1;
         while (j < list.length) {
           const ns = list[j];
-          if (ns.type !== 'tool' || ns.tool === 'show_files') break;
-          group.push(ns);
-          j++;
+          if (ns.type === 'tool' && ns.tool !== 'show_files' && (!compact || ns.tool === s.tool)) {
+            group.push(ns);
+            j++;
+            continue;
+          }
+          // 紧凑模式:跳过中间的思考段,若其后仍是同类工具则一并聚合
+          if (compact && ns.type === 'think') {
+            const pending: ThinkSeg[] = [];
+            let k = j;
+            while (k < list.length && list[k].type === 'think') {
+              pending.push(list[k] as ThinkSeg);
+              k++;
+            }
+            const nx = list[k];
+            if (nx && nx.type === 'tool' && nx.tool === s.tool) {
+              thinks.push(...pending);
+              j = k;
+              continue;
+            }
+          }
+          break;
         }
         if (group.length > 1) {
-          out.push({ key: `toolgroup-${i}`, comp: ToolGroup, props: { segs: group } });
+          out.push({ key: `toolgroup-${i}`, comp: ToolGroup, props: { segs: group, thinks } });
         } else {
           out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
         }
