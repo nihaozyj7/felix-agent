@@ -8,6 +8,8 @@ const props = defineProps<{
   streaming: boolean;
   /** 完成后 meta 显示的分段信息(如「第 1/3 段」;空则显示「已输出」) */
   roundInfo?: string;
+  /** 紧凑时间线行(执行过程折叠块内) */
+  compact?: boolean;
 }>();
 
 /** 单行截断(步骤卡片头部摘要) */
@@ -40,7 +42,7 @@ watch(
 </script>
 
 <template>
-  <StepCard class-name="thought" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard class-name="thought" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ThinkIcon /></template>
     <template #label>思考过程</template>
     <template v-if="text" #preview>{{ truncate(text, 30) }}</template>

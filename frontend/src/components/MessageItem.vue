@@ -121,7 +121,7 @@ type StepRender = { key: string; comp: unknown; props: Record<string, unknown> }
 
 /** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡。
  * 相邻的 think + text 合并为一个「输出块」(思考灰色 + 正文);孤立段单独渲染。 */
-function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] {
+function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = false): StepRender[] {
   const out: StepRender[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
@@ -199,12 +199,14 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean): StepRender[] 
       }
     }
   }
+  /* 紧凑模式:执行过程折叠块内的步骤统一走时间线行样式 */
+  if (compact) for (const r of out) r.props.compact = true;
   return out;
 }
 
 /* 进入最终答案阶段且有中间步骤 → 折叠块(midStepSegs)+ 最终答案 + 附件平铺;
  * 否则按段序全量渲染(flat;最后一段正文若已开始播放则标为 final) */
-const midSteps = computed(() => buildStepList(midStepSegs.value, () => false));
+const midSteps = computed(() => buildStepList(midStepSegs.value, () => false, true));
 const showSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
 const flatSteps = computed(() =>
   buildStepList(segs.value, (s) => s === lastTextSeg.value && finalStarted.value)

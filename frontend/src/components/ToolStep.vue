@@ -7,7 +7,7 @@ import StepCard from './StepCard.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
-const props = defineProps<{ seg: ToolSeg }>();
+const props = defineProps<{ seg: ToolSeg; /** 紧凑时间线行(执行过程折叠块内) */ compact?: boolean }>();
 
 /** 单行截断 */
 function truncate(s: string, n: number): string {
@@ -62,7 +62,7 @@ const previewText = computed(() =>
 </script>
 
 <template>
-  <StepCard class-name="tool" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard class-name="tool" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ToolIcon /></template>
     <template #label><code class="tool-name">{{ name }}</code></template>
     <template v-if="previewText" #preview>{{ previewText }}</template>

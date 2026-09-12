@@ -7,7 +7,7 @@ import StepCard from './StepCard.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
-const props = defineProps<{ segs: ToolSeg[] }>();
+const props = defineProps<{ segs: ToolSeg[]; /** 紧凑时间线行(执行过程折叠块内) */ compact?: boolean }>();
 
 /* 默认折叠(展开看参数/结果);运行中保持头部展示状态 */
 const open = ref(false);
@@ -71,7 +71,7 @@ const showFiles = (s: ToolSeg) => !!s.attachments && s.attachments.length > 0;
 </script>
 
 <template>
-  <StepCard class-name="tool tool-group" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard class-name="tool tool-group" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ToolIcon /></template>
     <template #label><code class="tool-name">{{ names }}</code></template>
     <template #meta>

@@ -13,6 +13,8 @@ const props = defineProps<{
   think?: Extract<Seg, { type: 'think' }>;
   pk: string;
   onOpenPath: (path: string) => void;
+  /** 紧凑时间线行(执行过程折叠块内) */
+  compact?: boolean;
 }>();
 
 function truncate(s: string, n: number): string {
@@ -37,7 +39,7 @@ const thinkLines = computed(() => (props.think?.text ?? '').split('\n'));
 </script>
 
 <template>
-  <StepCard class-name="round-output" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard class-name="round-output" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><BodyIcon /></template>
     <template #label>输出</template>
     <template v-if="seg.text" #preview>{{ truncate(seg.text, 30) }}</template>
