@@ -24,7 +24,7 @@ const groups = computed(() =>
   )
 );
 
-/** 该对话是否有流式回复在进行(接收或打字机播放中)→ 显示活跃绿点 */
+/** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
 const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
 
 /** 该对话是否在等待用户操作(工具授权确认 / 表单待回答)→ 优先于运行中状态显示 */
@@ -70,8 +70,8 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
             ]"
             @click="onSelect(c.id)"
           >
-            <!-- 运行中:边框高亮 + 等大粒子沿边框环绕 -->
-            <span v-if="convActive(c) && !convWaiting(c)" class="run-orbit" title="正在生成" aria-hidden="true" />
+            <!-- 运行中:左侧流动光条(表达持续进行中) -->
+            <span v-if="convActive(c) && !convWaiting(c)" class="conv-run-bar" title="正在生成" aria-hidden="true" />
             <!-- 等待用户操作:琥珀色呼吸边框 + 暂停徽标 -->
             <span v-if="convWaiting(c)" class="run-orbit-wait" title="等待你的操作" aria-hidden="true" />
             <span
@@ -83,6 +83,7 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
             <div class="flex items-center justify-between gap-2 w-full min-w-0">
               <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
               <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
+                <span class="conv-status-dot" :class="convActive(c) && !convWaiting(c) ? 'run' : ''" aria-hidden="true" />
                 {{ c.time }}
               </span>
             </div>
@@ -105,51 +106,67 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
 </template>
 
 <style scoped>
-/* 运行中对话项:边框高亮 + 等大小粒子沿边框(矩形周长)环绕。
- * 用 offset-path: rect() 让粒子沿矩形路径做恒定线速度运动——
- * conic-gradient 按角度匀速,贴在长方形边框上时经过短边/长边视觉快慢不一,
- * 观感像"从中点开始/结束";rect() 路径从左上角出发,动画反向播放即逆时针
- * (左上→左下→右下→右上→回左上),每圈都从角落出发回到角落。
- * 两颗粒子等大、相位错开半圈,读作"绕着转圈"而非彗尾;
- * 边框用低饱和成功色描线,与等待态的琥珀色呼吸边框区分,
- * 多个运行中条目并列时边界也更清晰。
- * WebView2(Chromium 116+)支持 offset-path 的 rect() 基本形状。 */
+/* 运行中对话项:左侧「流动光条」+ 时间前呼吸圆点(取代原粒子沿边框环绕的重光效)。
+ * 光条:2px 竖条压在对话项预留的左边缘(border-l-2 的位置),底色是低饱和状态色,
+ *       一段更亮的光带自上而下匀速流过 —— 读作"正在进行中",余光也能注意到;
+ * 圆点:6px,--status 色,与执行步骤进行中点(.step-meta .dot.running)同色,
+ *       脉冲同源(缩放 + 淡出,同 .ask-wait-dot / .stream-cursor)。
+ * 颜色全部取自主题变量(--status),深浅主题自动适配,不写死颜色。 */
 .conv-running {
   position: relative;
 }
-.run-orbit {
+.conv-run-bar {
   position: absolute;
-  inset: -1px;
-  border-radius: 5px;
-  border: 1.5px solid color-mix(in srgb, var(--success) 55%, transparent);
+  left: -2px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--status) 32%, transparent);
   pointer-events: none;
 }
-/* 两颗等大粒子,半圈相位差(负延迟)均匀环绕 */
-.run-orbit::before,
-.run-orbit::after {
+/* 流动光带:高度略小于竖条、两端透明(进出都不生硬);linear 保证匀速无停顿 */
+.conv-run-bar::after {
   content: "";
   position: absolute;
   left: 0;
+  right: 0;
   top: 0;
-  width: 3.5px;
-  height: 3.5px;
-  margin: -1.75px;
-  border-radius: 50%;
-  background: var(--stat-in);
-  box-shadow: 0 0 5px 1px color-mix(in srgb, var(--success) 60%, transparent);
-  offset-path: rect(0 auto auto 0 round 5px);
-  offset-rotate: 0deg;
-  animation: run-travel 2.4s linear infinite reverse;
+  height: 45%;
+  background: linear-gradient(to bottom, transparent, var(--status) 60%, transparent);
+  animation: run-sweep 1.5s linear infinite;
 }
-.run-orbit::after {
-  animation-delay: -1.2s;
-}
-@keyframes run-travel {
+@keyframes run-sweep {
   from {
-    offset-distance: 0%;
+    transform: translateY(-100%);
   }
   to {
-    offset-distance: 100%;
+    transform: translateY(222%);
+  }
+}
+/* 时间前的状态圆点:空闲/运行中/等待操作共用同一占位(空闲时透明),
+ * 避免状态来去时时间文字左右跳动 */
+.conv-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0;
+}
+.conv-status-dot.run {
+  background: var(--status);
+  animation: conv-breathe 1.2s ease-in-out infinite;
+}
+/* 圆点呼吸:缩放 + 透明度,与工具授权条/表单面板的等待点同参数 */
+@keyframes conv-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.55);
   }
 }
 
