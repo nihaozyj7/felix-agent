@@ -843,6 +843,9 @@ const toHistory = (msgs: ChatMessage[], cutoffMsgId?: string): WailsChatMessage[
       return carried.length ? { ...base, carriedTools: carried } : base;
     });
 
+/** 上下文画布「发送预览」:与发送时同源的 history 构建结果(不含系统提示/记忆注入) */
+const previewHistory = computed(() => toHistory(active.value?.messages || [], active.value?.cutoffMsgId));
+
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
   convId: string,
@@ -1878,6 +1881,7 @@ const toggleTheme = () =>
     :ctxLimit="contextLimitFor(model, settings.contextLimit) ?? 0"
     :compressThreshold="settings.compressThreshold"
     :cutoffMsgId="active?.cutoffMsgId"
+    :preview="previewHistory"
     :onClose="() => (contextOpen = false)"
     :onSetCutoff="(msgId) => active && setCutoff(active.id, msgId)"
     :onClearCutoff="() => active && clearCutoff(active.id)"

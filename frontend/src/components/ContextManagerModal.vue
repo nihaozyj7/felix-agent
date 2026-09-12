@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { ChatMessage, Seg } from '../types';
-import { splitTurns, msgText, isInContext, cutoffStart, estimateMsgTokens, estimateSentTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
+import { splitTurns, msgText, isInContext, cutoffStart, estimateMsgTokens, estimateSentTokens, estimateTextTokens, fmtTokensShort, type ContextTurn } from '../utils/contextCanvas';
+import type { WailsChatMessage } from '../wails.d';
 import { CloseIcon } from './icons';
 import ToolStep from './ToolStep.vue';
 
@@ -14,6 +15,8 @@ const props = defineProps<{
   compressThreshold: number;
   /** 发送起点消息 id:该消息及其后才进入后续请求(undefined = 全部发送) */
   cutoffMsgId?: string;
+  /** 「发送预览」视图数据:与发送时同源的对话记录(不含系统提示/记忆等注入) */
+  preview: WailsChatMessage[];
   onClose: () => void;
   /** 把某回合设为发送起点(更早的回合移出上下文) */
   onSetCutoff: (msgId: string) => void;
@@ -114,6 +117,9 @@ function aiRounds(m: ChatMessage): AiRounds {
 
 /* 折叠状态:每条 AI 消息一个「默认全收起」的展开集合(key = 消息id:段id) */
 const expanded = ref(new Set<string>());
+
+/* 视图标签:回合画布(管理发送起点)/ 发送预览(实际发送内容) */
+const tab = ref<'canvas' | 'preview'>('canvas');
 const toggleExpand = (key: string) => {
   const next = new Set(expanded.value);
   if (next.has(key)) next.delete(key);
@@ -134,6 +140,7 @@ watch(
     if (!open) return;
     expanded.value = new Set();
     roundCache.clear();
+    tab.value = 'canvas';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
     };
@@ -149,6 +156,10 @@ watch(
     <div class="dialog ctx-canvas" @click.stop>
       <div class="dialog-head">
         <span>上下文画布</span>
+        <div class="ctx-tabs">
+          <button class="ctx-tab" :class="{ on: tab === 'canvas' }" @click="tab = 'canvas'">回合画布</button>
+          <button class="ctx-tab" :class="{ on: tab === 'preview' }" @click="tab = 'preview'">发送预览</button>
+        </div>
         <span class="ctx-carried-hint">发送 {{ sentCount }}/{{ messages.length }} 条</span>
         <button class="icon-btn" aria-label="关闭" @click="onClose">
           <CloseIcon />
@@ -167,6 +178,24 @@ watch(
         </div>
       </div>
       <div class="dialog-body ctx-canvas-body">
+        <!-- 发送预览:与发送时同源的 history 构建结果(逐条列出将发送的内容) -->
+        <template v-if="tab === 'preview'">
+          <div v-if="preview.length === 0" class="ctx-empty">当前不会发送任何历史消息</div>
+          <div v-for="(m, i) in preview" :key="i" class="ctx-preview-item">
+            <div class="ctx-preview-head">
+              <span class="ctx-preview-role">{{ m.role }}</span>
+              <span class="ctx-preview-tokens">≈{{ fmtTokensShort(estimateTextTokens(m.content)) }} tokens</span>
+            </div>
+            <pre class="ctx-preview-body">{{ m.content || '(空)' }}</pre>
+            <div v-if="m.carriedTools?.length" class="ctx-preview-carried">
+              含工具往返 {{ m.carriedTools.length }} 次
+            </div>
+          </div>
+          <p class="ctx-preview-note">
+            以上为本次请求将发送的对话历史(与真正发送时同源);不含系统提示、记忆、技能索引等注入内容。上下文占比达到压缩阈值时,更早的回合会被摘要替换。
+          </p>
+        </template>
+        <template v-else>
         <div v-if="turns.length === 0" class="ctx-empty">暂无消息</div>
         <div
           v-for="(t, ti) in turns"
@@ -235,6 +264,7 @@ watch(
             </template>
           </div>
         </div>
+        </template>
       </div>
       <div class="flex-none flex items-center gap-2 px-4 py-3 border-t border-border">
         <span class="ctx-foot-hint">点「从这里发送」可把更早的回合移出上下文:省 token、减少无关干扰</span>
@@ -509,5 +539,76 @@ watch(
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* ---- 视图标签 ---- */
+.ctx-tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: 12px;
+}
+.ctx-tab {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ctx-tab.on {
+  color: #fff;
+  background: var(--status);
+  border-color: var(--status);
+}
+
+/* ---- 发送预览 ---- */
+.ctx-preview-item {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.ctx-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ctx-preview-role {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.ctx-preview-tokens {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.ctx-preview-body {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+  font-family: inherit;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.ctx-preview-carried {
+  padding: 2px 10px 6px;
+  font-size: 10px;
+  color: var(--status);
+}
+.ctx-preview-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 </style>
