@@ -6,25 +6,44 @@ import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
+type ThinkSeg = Extract<Seg, { type: 'think' }>;
 
-const props = defineProps<{ segs: ToolSeg[]; /** 紧凑时间线行(执行过程折叠块内) */ compact?: boolean }>();
+const props = defineProps<{
+  segs: ToolSeg[];
+  /** 被聚合进本组的中间思考段(紧凑模式跨思考段合并同类工具时收集;展开时显示) */
+  thinks?: ThinkSeg[];
+  /** 紧凑时间线行(执行过程折叠块内) */
+  compact?: boolean;
+}>();
 
 /* 默认折叠(展开看参数/结果);运行中保持头部展示状态 */
 const open = ref(false);
 
-const total = computed(() => props.segs.length);
 const running = computed(() => props.segs.some((s) => s.status === 'running'));
 const failed = computed(
   () => props.segs.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/** 工具名列表(同回合并行调用) */
-const names = computed(() => props.segs.map((s) => s.label || toolLabel(s.tool)).join(', '));
+/** 工具名:同一工具聚合时显示「名称 ×N」,混合时列出去重后的名称 */
+const names = computed(() => {
+  const list = props.segs.map((s) => s.label || toolLabel(s.tool));
+  if (list.every((n) => n === list[0])) return `${list[0]} ×${list.length}`;
+  return Array.from(new Set(list)).join(', ');
+});
 
-/** 状态摘要:执行中 / 完成(含失败计数) */
+/** 总耗时(组内所有调用用时之和) */
+const durTotal = computed(() =>
+  props.segs.reduce((sum, s) => sum + (typeof s.durMs === 'number' ? s.durMs : 0), 0)
+);
+
+/** 状态摘要:执行中 / 完成(含耗时、失败计数) */
 const summary = computed(() => {
-  if (running.value) return `${total.value} 个工具调用 · 执行中`;
-  return `${total.value} 个工具调用${failed.value > 0 ? `,${failed.value} 个失败` : ''}`;
+  if (running.value) return '执行中';
+  if (failed.value > 0) return `${failed.value} 个失败`;
+  if (durTotal.value <= 0) return '完成';
+  return `完成 · ${
+    durTotal.value < 1000 ? `${durTotal.value} ms` : `${(durTotal.value / 1000).toFixed(1)} s`
+  }`;
 });
 
 const dotClass = computed(() => (running.value ? 'running' : failed.value > 0 ? 'error' : 'done'));
@@ -78,6 +97,13 @@ const showFiles = (s: ToolSeg) => !!s.attachments && s.attachments.length > 0;
       <span class="dot status-dot" :class="dotClass" />
       {{ summary }}
     </template>
+    <!-- 被聚合的中间思考段(紧凑模式跨思考段合并同类工具时收集,展开可见) -->
+    <div v-if="thinks && thinks.length" class="tool-group-thinks">
+      <div v-for="t in thinks" :key="t.id" class="tool-group-think">
+        <div class="mini-label">思考</div>
+        <div class="thought-text">{{ t.text }}</div>
+      </div>
+    </div>
     <div v-for="(s, i) in segs" :key="s.id" class="tool-group-item" :class="{ 'is-last': i === segs.length - 1 }">
       <div class="tool-group-item-head">
         <span class="dot status-dot" :class="itemDotClass(s)" />
