@@ -13,6 +13,13 @@ export const TOOL_DISPLAY_MODES: ReadonlyArray<{ value: ToolDisplayMode; label: 
  * (气泡内唯一的执行态指示;过程细节另见过程弹层) */
 export type ProcessState = 'waiting' | 'thinking' | 'tools' | 'output' | 'done';
 
+/** 过程弹层里的步骤渲染项(MessageItem 的 buildStepList 产出:组件 + props) */
+export interface ProcessStep {
+  key: string;
+  comp: unknown;
+  props: Record<string, unknown>;
+}
+
 /** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 

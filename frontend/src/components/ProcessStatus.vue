@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ProcessState } from '../types';
-import { ThinkIcon, ToolIcon } from './icons';
+import { StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
@@ -23,6 +23,8 @@ const props = defineProps<{
   failed: number;
   /** 已用时长文本(如「58 s」;无则不显示) */
   elapsed?: string;
+  /** 点击打开过程弹层(无过程内容时不传:状态行不可点) */
+  onOpen?: () => void;
 }>();
 
 /* 工具名过多时只展示最近几个,前面用「…」占位,避免状态行被撑长 */
@@ -47,10 +49,26 @@ const doneText = computed(() => {
 
 /** 完成态图标:有工具调用用工具图标,纯思考用灯泡 */
 const doneIcon = computed(() => (props.toolCalls > 0 ? ToolIcon : ThinkIcon));
+
+/** 完成态右侧提示:时长 + 展开入口(时长可能缺失) */
+const doneMeta = computed(() => {
+  const parts: string[] = [];
+  if (props.elapsed) parts.push(props.elapsed);
+  if (props.onOpen) parts.push('点击展开查看');
+  return parts.join(' · ');
+});
 </script>
 
 <template>
-  <div class="proc-status" :class="state">
+  <div
+    class="proc-status"
+    :class="[state, { clickable: !!onOpen }]"
+    :role="onOpen ? 'button' : undefined"
+    :tabindex="onOpen ? 0 : undefined"
+    @click="onOpen && onOpen()"
+    @keydown.enter.prevent="onOpen && onOpen()"
+    @keydown.space.prevent="onOpen && onOpen()"
+  >
     <!-- 等待首个响应(尚无任何段) -->
     <template v-if="state === 'waiting'">
       <span class="wait-dot" />
@@ -90,7 +108,10 @@ const doneIcon = computed(() => (props.toolCalls > 0 ? ToolIcon : ThinkIcon));
     <template v-else>
       <span class="proc-status-icon"><component :is="doneIcon" /></span>
       <span class="proc-status-text">{{ doneText }}</span>
-      <span v-if="elapsed" class="proc-status-meta">{{ elapsed }}</span>
+      <span v-if="doneMeta" class="proc-status-meta">{{ doneMeta }}</span>
     </template>
+
+    <!-- 可点开过程弹层时,行尾给一个指向右侧的箭头 -->
+    <StepChevronIcon v-if="onOpen" class="proc-status-chevron" />
   </div>
 </template>
