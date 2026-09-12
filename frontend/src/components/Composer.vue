@@ -122,7 +122,7 @@ const onKeyDown = (e: KeyboardEvent) => {
       <NavIcon />
       对话导航
     </button>
-    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover" title="管理发送给模型的上下文" aria-label="上下文管理" @click="onOpenContext">
+    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看发送给模型的上下文,并可从某个回合起截断(更早的回合不再发送)" aria-label="上下文管理" @click="onOpenContext">
       <ContextIcon />
       上下文管理
     </button>

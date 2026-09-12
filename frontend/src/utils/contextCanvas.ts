@@ -38,6 +38,16 @@ export function isInContext(m: ChatMessage): boolean {
   return m.inContext !== false && Boolean(msgText(m));
 }
 
+/**
+ * 发送起点下标:cutoffMsgId 指向的消息及其之后才进入后续请求,更早的回合被排除。
+ * id 失效(消息已删除)或未设置时返回 0(全部发送)。
+ */
+export function cutoffStart(messages: ChatMessage[], cutoffMsgId?: string): number {
+  if (!cutoffMsgId) return 0;
+  const i = messages.findIndex((m) => m.id === cutoffMsgId);
+  return i < 0 ? 0 : i;
+}
+
 /** 消息正文文本(user 纯文本 / AI 段模型正文) */
 export function msgText(m: ChatMessage): string {
   return m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
@@ -75,7 +85,8 @@ export function fmtTokensShort(n: number): string {
   return `${n}`;
 }
 
-/** 已携带消息的 token 估算合计(画布顶部占比条用) */
-export function estimateCarriedTokens(messages: ChatMessage[]): number {
-  return messages.reduce((sum, m) => (isInContext(m) ? sum + estimateMsgTokens(m) : sum), 0);
+/** 将发送消息的 token 估算合计(画布顶部占比条用,只算发送起点之后的) */
+export function estimateSentTokens(messages: ChatMessage[], cutoffMsgId?: string): number {
+  const start = cutoffStart(messages, cutoffMsgId);
+  return messages.reduce((sum, m, i) => (i >= start && isInContext(m) ? sum + estimateMsgTokens(m) : sum), 0);
 }
