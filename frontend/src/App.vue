@@ -50,7 +50,6 @@ import type {
   WailsChatMessage,
   WailsMCPStatus,
   WailsStreamEvent,
-  WailsToolCarry,
   WailsUsage,
   WailsWorkspaceDiff,
 } from './wails.d';
@@ -812,36 +811,18 @@ const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
       : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
 });
 
-/** AI 消息中被勾选跨请求携带的工具往返(状态终态且有结果文本) */
-const carriedToolsOf = (m: ChatMessage): WailsToolCarry[] =>
-  (m.segments || [])
-    .filter(
-      (s): s is Extract<Seg, { type: 'tool' }> =>
-        s.type === 'tool' && s.inContext === true && Boolean(s.result || s.error)
-    )
-    .map((s) => ({ callId: s.id, tool: s.tool, args: s.args, content: s.result || s.error || '' }));
-
 /** 构建发送给模型的上下文:cutoffMsgId 为画布发送起点(更早的回合被用户移出
  *  上下文,与 utils/contextCanvas 口径一致);再只取未被排除(inContext !== false)
  *  且非空的消息。
  *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
- *  否则 compacted.count 的「过滤后条数」口径会错位。
- *  AI 消息中被勾选的工具往返以 carriedTools 附带,Go 端转为 tool_calls + tool 结果。 */
+ *  否则 compacted.count 的「过滤后条数」口径会错位。 */
 const toHistory = (msgs: ChatMessage[], cutoffMsgId?: string): WailsChatMessage[] =>
   msgs
     .slice(cutoffStart(msgs, cutoffMsgId))
-    .filter((m) => {
-      if (m.inContext === false) return false;
-      return (
-        Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length)) ||
-        carriedToolsOf(m).length > 0
-      );
-    })
-    .map((m) => {
-      const base = toWailsMsg(m);
-      const carried = carriedToolsOf(m);
-      return carried.length ? { ...base, carriedTools: carried } : base;
-    });
+    .filter(
+      (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
+    )
+    .map(toWailsMsg);
 
 /** 上下文画布「发送预览」:与发送时同源的 history 构建结果(不含系统提示/记忆注入) */
 const previewHistory = computed(() => toHistory(active.value?.messages || [], active.value?.cutoffMsgId));

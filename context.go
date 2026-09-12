@@ -201,16 +201,10 @@ func isSummaryMessage(m map[string]any) bool {
 	return strings.HasPrefix(c, agent.SummaryMsgPrefix)
 }
 
-// isCarriedMessage 判断消息是否为用户显式携带的工具往返(assistant 带 _carried 标记)
-func isCarriedMessage(m map[string]any) bool {
-	carried, _ := m["_carried"].(bool)
-	return carried
-}
-
-// countFrontMessages 统计消息块中「前端历史条数」:user + 纯文本 assistant +
-// 用户显式携带工具往返的 assistant(对应前端一条 AI 消息)。
-// 原生(非携带)的 assistant-with-tool_calls 与 tool 消息在前端历史中无对应条目,
-// 不计入——前端据此记录「已压缩进度」,下次请求直接复用摘要,避免重复压缩。
+// countFrontMessages 统计消息块中「前端历史条数」:user + 纯文本 assistant
+// (对应前端的一条 AI 消息)。原生 assistant-with-tool_calls 与 tool 消息
+// 在前端历史中无对应条目,不计入——前端据此记录「已压缩进度」,
+// 下次请求直接复用摘要,避免重复压缩。
 func countFrontMessages(msgs []map[string]any) int {
 	n := 0
 	for _, m := range msgs {
@@ -219,7 +213,7 @@ func countFrontMessages(msgs []map[string]any) int {
 		case "user":
 			n++
 		case "assistant":
-			if _, has := m["tool_calls"]; !has || isCarriedMessage(m) {
+			if _, has := m["tool_calls"]; !has {
 				n++
 			}
 		}
@@ -236,12 +230,6 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 	for i < len(turn) {
 		role, _ := turn[i]["role"].(string)
 		if role == "assistant" {
-			// 用户显式携带的工具往返:压缩不裁剪,原样保留
-			if isCarriedMessage(turn[i]) {
-				kept = append(kept, turn[i])
-				i++
-				continue
-			}
 			if _, has := turn[i]["tool_calls"]; has {
 				j := i + 1
 				for j < len(turn) {
@@ -372,13 +360,7 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 			sb.WriteString(truncate(content, 800))
 		case "assistant":
 			if _, has := m["tool_calls"]; has {
-				// 用户显式携带工具往返的 assistant:正文照常进摘要
-				if isCarriedMessage(m) {
-					sb.WriteString("[助手] ")
-					sb.WriteString(truncate(content, 800))
-				} else {
-					sb.WriteString("[模型调用工具]\n")
-				}
+				sb.WriteString("[模型调用工具]\n")
 				continue
 			}
 			sb.WriteString("[助手] ")

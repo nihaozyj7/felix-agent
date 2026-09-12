@@ -187,9 +187,6 @@ watch(
               <span class="ctx-preview-tokens">≈{{ fmtTokensShort(estimateTextTokens(m.content)) }} tokens</span>
             </div>
             <pre class="ctx-preview-body">{{ m.content || '(空)' }}</pre>
-            <div v-if="m.carriedTools?.length" class="ctx-preview-carried">
-              含工具往返 {{ m.carriedTools.length }} 次
-            </div>
           </div>
           <p class="ctx-preview-note">
             以上为本次请求将发送的对话历史(与真正发送时同源);不含系统提示、记忆、技能索引等注入内容。上下文占比达到压缩阈值时,更早的回合会被摘要替换。
@@ -600,11 +597,6 @@ watch(
   font-family: inherit;
   max-height: 260px;
   overflow-y: auto;
-}
-.ctx-preview-carried {
-  padding: 2px 10px 6px;
-  font-size: 10px;
-  color: var(--status);
 }
 .ctx-preview-note {
   margin: 4px 0 0;
