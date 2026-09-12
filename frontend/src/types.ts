@@ -230,6 +230,10 @@ export interface Conversation {
   workspace?: string;
   /** 当前对话的思考强度(undefined = 跟随设置中的「新建对话默认思考强度」) */
   thinking?: ThinkingLevel;
+  /** 自动批准(仅当前对话):勾选后自动同意所有审批项——工具授权自动「允许一次」、
+   *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过。
+   *  undefined/false = 关闭(手动确认)。随 localStorage 索引持久化。 */
+  autoApprove?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。

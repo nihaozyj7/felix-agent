@@ -22,6 +22,9 @@ const props = defineProps<{
   onOpenContext: () => void;
   /** 对话导航浮层开关 */
   onToggleNav: () => void;
+  /** 自动批准开关(仅当前对话):勾选后自动同意所有审批项,AI 提问 5 分钟后自动跳过 */
+  autoApprove: boolean;
+  onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
@@ -100,6 +103,21 @@ const onKeyDown = (e: KeyboardEvent) => {
       {{ trimmed.length > 0 ? `${trimmed.length} 字 · ` : '' }}本次预计 {{ estTokens }} token
     </span>
     <div class="flex-1"></div>
+    <label
+      class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
+      :class="autoApprove ? 'border-status text-status' : 'border-border text-text-secondary hover:bg-hover-overlay hover:text-text'"
+      :title="autoApprove ? '已开启(仅当前对话):自动同意所有审批项,AI 提问 5 分钟后自动跳过。点击取消' : '开启后自动同意所有审批项(工具授权自动允许、循环检测自动继续),AI 提问 5 分钟后自动跳过(仅当前对话)'"
+    >
+      <input
+        type="checkbox"
+        class="flex-none w-3 h-3 m-0 cursor-pointer"
+        style="accent-color: var(--status)"
+        :checked="autoApprove"
+        @change="onAutoApproveChange(($event.target as HTMLInputElement).checked)"
+        aria-label="自动批准"
+      />
+      自动批准
+    </label>
     <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看对话记录,点击跳转到对应消息" aria-label="对话导航" @click="onToggleNav">
       <NavIcon />
       对话导航

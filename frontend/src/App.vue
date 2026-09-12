@@ -17,6 +17,7 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
+import { toolLabel } from './utils/toolNames';
 import { contextLimitFor } from './utils/context';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
 import { blocksToText } from './utils/markdown';
@@ -270,6 +271,13 @@ const waitingConvIds = computed(() => {
 const convThinking = computed<ThinkingLevel>(() =>
   active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking
 );
+
+/** 当前对话是否开启「自动批准」(仅当前对话生效,切换对话各自独立) */
+const activeAutoApprove = computed(() => !!active.value?.autoApprove);
+
+/** 查询指定对话的「自动批准」开关(流式事件按事件所属对话判断,可能与当前激活对话不同) */
+const convAutoApprove = (convId: string): boolean =>
+  !!chat.value.conversations.find((c) => c.id === convId)?.autoApprove;
 
 /* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项) */
 const modelOptions = computed(() => settings.value.models.filter((m) => m && m.trim()));
@@ -1122,7 +1130,13 @@ const sendPrompt = (
         break;
       }
       case 'tool_ask':
-        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储 */
+        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
+         * 该对话开启「自动批准」时不弹确认条,直接回「允许一次」。 */
+        if (convAutoApprove(ev.convId || convId)) {
+          window.go?.main?.App?.AnswerToolAsk(ev.callId || '', true).catch(() => undefined);
+          toastMsg(`自动批准:已同意${toolLabel(ev.tool || '')}`);
+          break;
+        }
         if (ev.convId) {
           toolAsks.value = {
             ...toolAsks.value,
@@ -1158,7 +1172,13 @@ const sendPrompt = (
         }
         break;
       case 'loop_detected':
-        /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop) */
+        /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop)。
+         * 该对话开启「自动批准」时自动选择「继续」。 */
+        if (convAutoApprove(ev.convId || convId)) {
+          window.go?.main?.App?.AnswerLoop(ev.requestId, true);
+          toastMsg('自动批准:循环检测确认已自动继续');
+          break;
+        }
         {
           const cont = window.confirm(
             '检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话'
@@ -1462,6 +1482,22 @@ const changeThinking = (level: ThinkingLevel) => {
   toastMsg(`该对话思考强度已设为:${label}`);
 };
 
+/* ---------- 自动批准(仅当前对话) ---------- */
+/** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
+ *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
+ *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时先创建。 */
+const changeAutoApprove = (on: boolean) => {
+  let convId = activeId.value;
+  if (!convId || !conversations.value.some((c) => c.id === convId)) {
+    const id = uid();
+    convId = id;
+    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
+  }
+  patchConv(convId, { autoApprove: on });
+  toastMsg(on ? '该对话已开启自动批准:审批项自动同意,AI 提问 5 分钟后自动跳过' : '该对话已关闭自动批准');
+};
+
 /* ---------- 工具权限确认(ask 模式) ---------- */
 const answerToolAsk = (callId: string, allow: boolean) => {
   removeToolAskByCallId(callId);
@@ -1743,6 +1779,8 @@ const toggleTheme = () =>
       :on-new-in-workspace="newConvInWorkspace"
       :on-model-change="changeModel"
       :on-thinking-change="changeThinking"
+      :auto-approve="activeAutoApprove"
+      :on-auto-approve-change="changeAutoApprove"
       :on-open-context="() => (contextOpen = true)"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"

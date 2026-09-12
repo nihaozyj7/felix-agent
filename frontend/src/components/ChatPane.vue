@@ -45,6 +45,9 @@ const props = defineProps<{
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   onOpenContext: () => void;
+  /** 自动批准开关(仅当前对话,透传给输入区) */
+  autoApprove: boolean;
+  onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
@@ -168,6 +171,8 @@ const jumpToMsg = (id: string) => {
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
       :on-open-context="onOpenContext"
+      :auto-approve="autoApprove"
+      :on-auto-approve-change="onAutoApproveChange"
       :on-toggle-nav="() => (navOpen = !navOpen)"
       :on-send="onSend"
       :on-stop="onStop"
