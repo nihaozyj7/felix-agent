@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, Seg, ToolDisplayMode } from '../types';
+import type { AttachmentBatch, ChatMessage, ProcessState, Seg, ToolDisplayMode } from '../types';
 import { copyText } from '../utils/clipboard';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
@@ -17,7 +17,7 @@ import {
 import ThinkingStep from './ThinkingStep.vue';
 import FinalAnswer from './FinalAnswer.vue';
 import RoundOutput from './RoundOutput.vue';
-import ProcessCollapse from './ProcessCollapse.vue';
+import ProcessStatus from './ProcessStatus.vue';
 import ToolStep from './ToolStep.vue';
 import ToolGroup from './ToolGroup.vue';
 import Attachments from './Attachments.vue';
@@ -69,33 +69,31 @@ const lastTextSeg = computed(() =>
   lastTextIdx.value >= 0 ? (segs.value[lastTextIdx.value] as Extract<Seg, { type: 'text' }>) : undefined
 );
 
-/* 最终答案回合的思考段:最后一段正文前紧邻的 think 段(与最终答案合并渲染) */
-const finalThinkSeg = computed(() => {
-  const idx = lastTextIdx.value;
-  if (idx <= 0) return undefined;
-  const prev = segs.value[idx - 1];
-  return prev && prev.type === 'think' ? (prev as Extract<Seg, { type: 'think' }>) : undefined;
-});
+/* 展示附件段(show_files 带附件):平铺在最终答案之后 */
+const showSegs = computed(() => segs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
 
-/* 中间步骤:除最后一段正文与其前紧邻的思考段外的所有段(保持段序);展示附件段 */
-const midSegs = computed(() => {
-  const idx = lastTextIdx.value;
-  if (idx < 0) return segs.value;
-  const exclude = new Set<number>([idx]);
-  const prev = segs.value[idx - 1];
-  if (prev && prev.type === 'think') exclude.add(idx - 1);
-  return segs.value.filter((_, i) => !exclude.has(i));
-});
-const showSegs = computed(() => midSegs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
-const midStepSegs = computed(() => midSegs.value.filter((s) => !(s.type === 'tool' && s.tool === 'show_files')));
-
-/* 工具调用总数(含 show_files,统计口径与演示一致) */
-const toolCount = computed(() => segs.value.filter((s) => s.type === 'tool').length);
+/* ---------- 过程状态行:统计口径 ---------- */
+/** 工具段(不含展示附件 show_files) */
+const toolSegs = computed(() =>
+  segs.value.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
+);
+/** 工具调用总数 */
+const toolCount = computed(() => toolSegs.value.length);
+/** 失败/被拒绝的工具调用数 */
+const failedCount = computed(
+  () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
+);
+/** 思考段数 */
+const roundCount = computed(() => thinkSegs.value.length);
+/** 状态行里的工具名序列(调用顺序;运行中的那个带转圈) */
+const toolNames = computed(() => toolSegs.value.map((s) => s.label || toolLabel(s.tool)));
+/** 正在执行的工具下标(-1 = 无) */
+const runningToolIdx = computed(() => toolSegs.value.findIndex((s) => s.status === 'running'));
 
 /* 是否已进入「最终答案」阶段:乐观预判——数据层最后一段正文其后没有工具段,
- * 即视为最终答案(正文开口就收起前面的执行过程);若随后 tool_begin 到达,
- * 「其后有工具段」会让本计算自动回退为 false,前面的执行过程再展开。
- * 或消息已完成(非流式)。进入后,全部中间步骤合并为一个「执行过程」折叠块。 */
+ * 即视为最终答案(正文开口就渲染成最终答案气泡,流式打字可见);若随后 tool_begin 到达,
+ * 「其后有工具段」会让本计算自动回退为 false,该正文段转为过程内容(只进过程弹层)。
+ * 或消息已完成(非流式)。 */
 const finalStarted = computed(() => {
   const msg = props.msg;
   if (!msg.streaming) return true;
@@ -225,75 +223,51 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
       }
     }
   }
-  /* 紧凑模式:执行过程折叠块内的步骤统一走时间线行样式 */
+  /* 紧凑模式:过程弹层内的步骤统一走时间线行样式 */
   if (compact) for (const r of out) r.props.compact = true;
   return out;
 }
 
-/* 进入最终答案阶段且有中间步骤 → 折叠块(midStepSegs)+ 最终答案 + 附件平铺;
- * 否则按段序全量渲染(flat;最后一段正文若已开始播放则标为 final) */
-/* ---------- 显示档位(设置面板「工具调用显示」,纯前端偏好) ---------- */
-/** 步骤是否走紧凑时间线行(「详细卡片」档关闭) */
-const compactSteps = computed(() => props.toolDisplay !== 'detailed');
-/** 「仅摘要」档:过程区不渲染步骤内容,只留一行统计 */
-const stepsHidden = computed(() => props.toolDisplay === 'summary');
+/* 最终答案 + 附件:气泡里只渲染这两样(过程细节交给 ② 的过程弹层) */
+/** 渲染为最终答案气泡的正文段:已进入最终答案阶段(= 其后没有工具段)才渲染;
+ * 中间正文段(其后仍有工具调用)不进气泡,只计入状态行 */
+const finalTextSeg = computed(() => (finalStarted.value ? lastTextSeg.value : undefined));
+/** 展示附件(show_files 带附件)平铺在最终答案之后 */
+const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
 
-const midSteps = computed(() => buildStepList(midStepSegs.value, () => false, compactSteps.value));
-const showSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
-const flatSteps = computed(() =>
-  buildStepList(segs.value, (s) => s === lastTextSeg.value && finalStarted.value)
-);
-/** 「仅摘要」档下平铺区的兜底:只渲染最终答案(无正文时保持原样,避免整条回复空白) */
-const flatStepsForDisplay = computed(() => {
-  if (!stepsHidden.value || !lastTextSeg.value) return flatSteps.value;
-  return buildStepList([lastTextSeg.value], () => true);
-});
-const inProcessCollapse = computed(() => finalStarted.value && midStepSegs.value.length > 0);
-
-/* ---------- 工具循环进行中:过程收敛为「进度行」 ---------- */
+/* ---------- 过程状态行:当前动作 ---------- */
 /** 段是否仍在进行中(思考/正文正在流式接收,或工具仍在运行) */
 const isSegRunning = (s: Seg) => (s.type === 'tool' ? s.status === 'running' : s.open);
 
-/** 进度行模式:流式进行中 + 已出现工具调用 + 尚未进入最终答案。
- * 此时不逐张铺开步骤卡片,只保留一行摘要(当前步 + 步数 + 已用时长),点开才看已完成步骤。 */
-const progressMode = computed(() => {
-  // 「详细卡片」档:保持原有「过程全程平铺」的观感,不做收纳
-  if (props.toolDisplay === 'detailed') return false;
-  if (!props.msg.streaming || finalStarted.value) return false;
-  return segs.value.some((s) => s.type === 'tool' && s.tool !== 'show_files');
+/** 仍在进行中的最后一个段(决定状态行显示什么) */
+const runningSeg = computed<Seg | undefined>(() => {
+  const list = segs.value;
+  for (let i = list.length - 1; i >= 0; i--) if (isSegRunning(list[i])) return list[i];
+  return undefined;
 });
 
-/** 进度行模式下的段拆分:已完成 → 折叠块内;进行中 → 进度行下方平铺;展示附件 → 平铺 */
-const progressSplit = computed(() => {
-  const done: Seg[] = [];
-  const pending: Seg[] = [];
-  const attach: Seg[] = [];
-  for (const s of segs.value) {
-    if (s.type === 'tool' && s.tool === 'show_files') {
-      if (s.attachments && s.attachments.length > 0) attach.push(s);
-      continue;
-    }
-    (isSegRunning(s) ? pending : done).push(s);
-  }
-  return { done, pending, attach };
-});
-const doneSteps = computed(() => buildStepList(progressSplit.value.done, () => false, compactSteps.value));
-const pendingSteps = computed(() =>
-  buildStepList(progressSplit.value.pending, () => false, compactSteps.value)
-);
-const progressAttachSteps = computed(() => buildStepList(progressSplit.value.attach, () => false));
-
-/** 进度行摘要:当前正在执行的一步 */
-const currentStepText = computed(() => {
-  const pending = progressSplit.value.pending;
-  const last = pending[pending.length - 1];
-  if (!last) return '';
-  if (last.type === 'tool') return `正在${last.label || toolLabel(last.tool)}`;
-  if (last.type === 'think') return '正在思考';
-  return '正在输出';
+/** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
+const statusState = computed<ProcessState>(() => {
+  if (segs.value.length === 0) return 'waiting';
+  const s = runningSeg.value;
+  if (!s) return 'done';
+  if (s.type === 'tool') return 'tools';
+  if (s.type === 'think') return 'thinking';
+  return 'output';
 });
 
-/** 进度行已用时长(自本次回复进入流式起计,每秒刷新) */
+/** 本次回复是否有过程内容(思考或工具):纯正文回复不留状态行 */
+const hasProcess = computed(() => toolCount.value > 0 || roundCount.value > 0);
+
+/** 状态行是否渲染:等待/思考/工具执行中总是显示;正文输出中与完成态只在确有过程内容时显示 */
+const statusVisible = computed(() => {
+  if (segs.value.length === 0) return !!props.msg.streaming;
+  const st = statusState.value;
+  if (st === 'thinking' || st === 'tools') return true;
+  return hasProcess.value;
+});
+
+/** 已用时长(自本次回复进入流式起计,每秒刷新) */
 const elapsedMs = ref(0);
 let elapsedTimer: number | undefined;
 let elapsedStart = 0;
@@ -319,6 +293,13 @@ onBeforeUnmount(() => {
 const elapsedText = computed(() =>
   elapsedMs.value < 1000 ? '' : `${(elapsedMs.value / 1000).toFixed(1)} s`
 );
+
+/** 状态行显示的时长:流式期间实时计时;完成后取本次回复总耗时(stats.totalMs) */
+const statusElapsed = computed(() => {
+  if (props.msg.streaming) return elapsedText.value || undefined;
+  const ms = props.msg.stats?.totalMs ?? 0;
+  return ms >= 1000 ? `${Math.round(ms / 1000)} s` : undefined;
+});
 
 const roundInfo = (seg: Extract<Seg, { type: 'think' }>): string | undefined => {
   if (thinkSegs.value.length <= 1) return undefined;
@@ -407,64 +388,27 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         </div>
       </div>
       <div v-else class="flex flex-col gap-1.5 min-w-0">
-        <!-- 空状态:流式已开始但尚未收到任何段(思考/正文/工具)时,显示呼吸小球标识正在等待 -->
-        <div v-if="msg.streaming && segs.length === 0" class="bubble ai flex items-center gap-2.5">
-          <span class="wait-dot" />
-          <span class="text-[13px] text-text-secondary">正在等待回复…</span>
-        </div>
-        <!-- 段序列渲染:思考段 → 思考卡片;正文段 → 中间「正文内容」卡片 / 最后一段「最终答案」气泡;
-         * 工具段 → 工具步骤卡片/附件。顺序由段序列保证(数据驱动),工具位置即段序,不依赖文本锚点。
-         * 播放中 segments 来自 msg.view(App 层播放视图:已截断文本/段展开状态)。
-         * 最终答案开始输出后:全部中间步骤合并为一个「执行过程」折叠块(默认折叠),
-         * 展示附件平铺在最终答案之后(参考 tool-call-reply-demo 的 process-collapse)。 -->
-        <!-- 工具循环进行中:已完成步骤收进「执行过程」折叠条,气泡内只留进度行 + 当前执行的一步 -->
-        <template v-if="progressMode">
-          <ProcessCollapse
-            :rounds="thinkSegs.length"
-            :tool-calls="toolCount"
-            running
-            :current="currentStepText"
-            :elapsed="elapsedText"
-            :steps-hidden="stepsHidden"
-          >
-            <component v-for="st in doneSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-          </ProcessCollapse>
-          <template v-if="!stepsHidden">
-            <component v-for="st in pendingSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-            <component
-              v-for="st in progressAttachSteps"
-              :key="st.key"
-              :is="st.comp"
-              v-bind="st.props"
-            />
-          </template>
-        </template>
-        <template v-else-if="inProcessCollapse">
-          <ProcessCollapse
-            :rounds="thinkSegs.length"
-            :tool-calls="toolCount"
-            :steps-hidden="stepsHidden"
-          >
-            <component v-for="st in midSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-          </ProcessCollapse>
-          <!-- 最后一段正文 → 最终答案气泡(折叠块之后,附件平铺之前) -->
-          <FinalAnswer
-            v-if="lastTextSeg"
-            :think="finalThinkSeg"
-            :seg="lastTextSeg"
-            pk="m-final"
-            :on-open-path="onOpenPath"
-          />
-          <component v-for="st in showSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-        </template>
-        <template v-else>
-          <component
-            v-for="st in flatStepsForDisplay"
-            :key="st.key"
-            :is="st.comp"
-            v-bind="st.props"
-          />
-        </template>
+        <!-- 过程状态行(气泡内唯一的执行态指示)+ 最终答案 + 展示附件:
+         * 只显示「现在在干嘛」——思考中 / 工具名序列 + 调用次数 + 时长 / 正文输出呼吸灯 / 完成统计;
+         * 过程细节(思考正文、工具参数与结果、中间正文)不在气泡里渲染。
+         * 最终答案回合的正文照常流式输出,展示附件平铺在正文之后。 -->
+        <ProcessStatus
+          v-if="statusVisible"
+          :state="statusState"
+          :tools="toolNames"
+          :running-idx="runningToolIdx"
+          :tool-calls="toolCount"
+          :rounds="roundCount"
+          :failed="failedCount"
+          :elapsed="statusElapsed"
+        />
+        <FinalAnswer
+          v-if="finalTextSeg"
+          :seg="finalTextSeg"
+          pk="m-final"
+          :on-open-path="onOpenPath"
+        />
+        <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
       </div>
       <div class="flex items-center gap-2 px-1">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Bee · {{ msg.time }}</span>
