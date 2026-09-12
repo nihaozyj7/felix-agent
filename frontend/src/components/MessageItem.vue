@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, defineAsyncComponent, onBeforeUnmount, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, ProcessState, ProcessStep, Seg, ToolDisplayMode } from '../types';
+import type { AttachmentBatch, ChatMessage, ProcessState, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
@@ -35,8 +35,6 @@ const props = defineProps<{
   msg: ChatMessage;
   /** 流式回复的渲染播放速率(字符/秒) */
   streamRate: number;
-  /** 工具调用展示档位(详细卡片 / 紧凑时间线 / 仅摘要) */
-  toolDisplay: ToolDisplayMode;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;

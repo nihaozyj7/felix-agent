@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ChatMessage, PickedImage, ThinkingLevel, ToolDisplayMode } from '../types';
+import type { ChatMessage, PickedImage, ThinkingLevel } from '../types';
 import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import {
@@ -30,8 +30,6 @@ const props = defineProps<{
   streaming: boolean;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
-  /** 工具调用展示档位(详细卡片 / 紧凑时间线 / 仅摘要) */
-  toolDisplay: ToolDisplayMode;
   contextTokens: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
@@ -125,7 +123,6 @@ const jumpToMsg = (id: string) => {
       :messages="messages"
       :streaming="streaming"
       :stream-rate="streamRate"
-      :tool-display="toolDisplay"
       :on-save-attachment="onSaveAttachment"
       :on-read-attachment="onReadAttachment"
       :on-read-inline-html="onReadInlineHtml"

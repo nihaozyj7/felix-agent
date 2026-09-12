@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
-import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill, ToolDisplayMode } from '../types';
-import { THINKING_LEVELS, TOOL_DISPLAY_MODES } from '../types';
+import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
+import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 
 const props = defineProps<{
@@ -21,9 +21,6 @@ const props = defineProps<{
   onBrowseFolder: () => Promise<string | null>;
   /** 技能:在系统资源管理器中打开目录 */
   onOpenDir: (path: string) => void;
-  /** 工具调用展示档位(纯前端显示偏好,存 localStorage) */
-  toolDisplay: ToolDisplayMode;
-  onToolDisplayChange: (mode: ToolDisplayMode) => void;
 }>();
 
 /** 设置页签(带导航图标) */
@@ -138,10 +135,6 @@ function shortcutConflict(s: ShortcutConfig): string | null {
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
-/** 「工具调用显示」档位说明(设置行副标题) */
-const toolDisplayHint = computed(
-  () => TOOL_DISPLAY_MODES.find((m) => m.value === props.toolDisplay)?.hint ?? ''
-);
 const tab = ref<SetTabKey>('appearance');
 const showKey = ref(false);
 const fetching = ref(false);
@@ -716,24 +709,6 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                     <option value="system">系统默认</option>
                     <option v-for="f in sysFonts" :key="f" :value="f">{{ f }}</option>
                   </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  工具调用显示<small>{{ toolDisplayHint }}</small>
-                </div>
-                <div class="setting-ctrl">
-                  <div class="seg" role="radiogroup" aria-label="工具调用显示">
-                    <button
-                      v-for="m in TOOL_DISPLAY_MODES"
-                      :key="m.value"
-                      type="button"
-                      :class="{ on: toolDisplay === m.value }"
-                      @click="onToolDisplayChange(m.value)"
-                    >
-                      {{ m.label }}
-                    </button>
-                  </div>
                 </div>
               </div>
             </div>
