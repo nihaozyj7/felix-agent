@@ -316,11 +316,34 @@
   .thought-text {
     @apply text-[12.5px] leading-[1.75] text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto;
   }
-  /* 输出块/最终答案内思考区(灰色)与正文区的分隔 */
-  .round-think,
-  .final-think {
+  /* 输出块内思考区(灰色)与正文区的分隔 */
+  .round-think {
     @apply mb-2 pb-2 border-b border-border;
   }
+  /* ---- 最终答案回合的思考:一行折叠头 + 可展开的灰色正文 ----
+   * 流式中自动展开(思考内容全程可见),思考结束自动折叠;点击头部可再展开。 */
+  .final-think {
+    @apply mb-2.5 pb-2 border-b border-border;
+  }
+  .final-think-head {
+    @apply w-full flex items-center gap-1.5 -mx-1 px-1 py-0.5 rounded text-left cursor-pointer select-none;
+    transition: background 150ms ease;
+  }
+  .final-think-head:hover { @apply bg-hover-overlay; }
+  .final-think-icon { @apply w-[13px] h-[13px] flex-none text-text-secondary opacity-80; }
+  .final-think-label { @apply flex-none text-[11.5px] font-medium text-text-secondary; }
+  .final-think-chevron {
+    @apply w-3 h-3 flex-none text-text-secondary opacity-60;
+    transition: transform 200ms ease;
+  }
+  .final-think.open .final-think-chevron { transform: rotate(180deg); }
+  .final-think-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 240ms ease;
+  }
+  .final-think.open .final-think-body { grid-template-rows: 1fr; }
+  .final-think-text { @apply pt-1.5; }
   /* 执行过程内的步骤列表:紧凑时间线(左侧极淡竖线 + 小间距) */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;
