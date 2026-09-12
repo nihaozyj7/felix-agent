@@ -259,6 +259,11 @@ const activeFormAsk = computed<FormAsk | null>(() =>
   activeId.value ? formAsks.value[activeId.value] ?? null : null
 );
 
+/** 当前对话表单的自动跳过剩余秒数(0 = 未开启倒计时,表单面板不显示倒计时) */
+const activeFormCountdown = computed(() =>
+  activeFormAsk.value ? formCountdowns.value[activeFormAsk.value.callId] ?? 0 : 0
+);
+
 /** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答),会话列表据此显示等待状态 */
 const waitingConvIds = computed(() => {
   const s = new Set<string>();
@@ -513,6 +518,7 @@ const removeToolAskByCallId = (callId: string) => {
 
 /** 按 callId 移除某对话的待确认表单(已提交/取消) */
 const removeFormAskByCallId = (callId: string) => {
+  stopFormAutoSkip(callId);
   for (const [cid, ask] of Object.entries(formAsks.value)) {
     if (ask.callId === callId) {
       const next = { ...formAsks.value };
@@ -525,13 +531,89 @@ const removeFormAskByCallId = (callId: string) => {
 
 /** 清除指定对话的待确认工具调用与表单(流式停止/异常结束时调用) */
 const clearConvAsks = (convId: string) => {
-  if (!toolAsks.value[convId] && !formAsks.value[convId]) return;
+  const pendingForm = formAsks.value[convId];
+  if (!toolAsks.value[convId] && !pendingForm) return;
+  if (pendingForm) stopFormAutoSkip(pendingForm.callId);
   const t = { ...toolAsks.value };
   delete t[convId];
   toolAsks.value = t;
   const f = { ...formAsks.value };
   delete f[convId];
   formAsks.value = f;
+};
+
+/* ---------- 自动批准:AI 提问倒计时自动跳过 ----------
+ * 对话开启「自动批准」时,ask_user 表单提问不再无限等待:表单出现即开始 5 分钟倒计时,
+ * 到期仍未提交则自动跳过(回空,模型按「未获得回答」继续)。
+ * 用户手动提交/取消、流式结束、关闭自动批准都会终止倒计时。 */
+const FORM_AUTO_SKIP_MS = 5 * 60 * 1000;
+
+/** callId → 剩余秒数(>0 时表单面板显示倒计时) */
+const formCountdowns = ref<Record<string, number>>({});
+/** callId → 自动跳过截止时间戳 */
+const formAutoDeadlines = new Map<string, number>();
+let formCountdownTimer: number | undefined;
+
+/** 该 callId 的表单是否仍在前端等待填写 */
+const isFormPending = (callId: string): boolean =>
+  Object.values(formAsks.value).some((a) => a.callId === callId);
+
+/** 停止单个表单的自动跳过倒计时(已提交/取消/超时/清理时调用) */
+const stopFormAutoSkip = (callId: string) => {
+  formAutoDeadlines.delete(callId);
+  if (formCountdowns.value[callId] !== undefined) {
+    const next = { ...formCountdowns.value };
+    delete next[callId];
+    formCountdowns.value = next;
+  }
+  if (formAutoDeadlines.size === 0 && formCountdownTimer !== undefined) {
+    window.clearInterval(formCountdownTimer);
+    formCountdownTimer = undefined;
+  }
+};
+
+/** 停止全部倒计时(关闭自动批准时调用,恢复手动填写) */
+const stopAllFormAutoSkips = () => {
+  formAutoDeadlines.clear();
+  formCountdowns.value = {};
+  if (formCountdownTimer !== undefined) {
+    window.clearInterval(formCountdownTimer);
+    formCountdownTimer = undefined;
+  }
+};
+
+/** 每秒推进倒计时;到期的表单仍待填写 → 自动跳过 */
+const tickFormAutoSkip = () => {
+  const now = Date.now();
+  const next = { ...formCountdowns.value };
+  for (const [callId, deadline] of Array.from(formAutoDeadlines)) {
+    const left = Math.max(0, Math.ceil((deadline - now) / 1000));
+    if (left <= 0) {
+      formAutoDeadlines.delete(callId);
+      delete next[callId];
+      if (isFormPending(callId)) {
+        toastMsg('自动批准:AI 提问超时,已自动跳过');
+        answerForm(callId, '');
+      }
+    } else {
+      next[callId] = left;
+    }
+  }
+  formCountdowns.value = next;
+  if (formAutoDeadlines.size === 0 && formCountdownTimer !== undefined) {
+    window.clearInterval(formCountdownTimer);
+    formCountdownTimer = undefined;
+  }
+};
+
+/** 为某个表单开启自动跳过倒计时(自动批准开启时) */
+const startFormAutoSkip = (callId: string) => {
+  if (!callId) return;
+  formAutoDeadlines.set(callId, Date.now() + FORM_AUTO_SKIP_MS);
+  formCountdowns.value = { ...formCountdowns.value, [callId]: Math.round(FORM_AUTO_SKIP_MS / 1000) };
+  if (formCountdownTimer === undefined) {
+    formCountdownTimer = window.setInterval(tickFormAutoSkip, 1000);
+  }
 };
 
 /* ---------- 搜索(悬浮层) ---------- */
@@ -1169,6 +1251,8 @@ const sendPrompt = (
           }
           /* 问卷提问提示音(开关开启时) */
           if (settings.value.notifySound) playFormSound();
+          /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
+          if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
         }
         break;
       case 'loop_detected':
@@ -1495,6 +1579,14 @@ const changeAutoApprove = (on: boolean) => {
     ensureConvWorkspace(id);
   }
   patchConv(convId, { autoApprove: on });
+  /* 关闭时终止所有进行中的表单自动跳过倒计时(恢复手动填写);
+   * 开启时若当前已有待填写表单,立即开始 5 分钟倒计时 */
+  if (on) {
+    const pending = formAsks.value[convId];
+    if (pending) startFormAutoSkip(pending.callId);
+  } else {
+    stopAllFormAutoSkips();
+  }
   toastMsg(on ? '该对话已开启自动批准:审批项自动同意,AI 提问 5 分钟后自动跳过' : '该对话已关闭自动批准');
 };
 
@@ -1698,6 +1790,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyB);
   window.removeEventListener('keydown', onGlobalKey);
   window.removeEventListener('keydown', onCustomKey);
+  /* 应用卸载:清掉表单自动跳过倒计时(避免离开后的定时器泄漏) */
+  stopAllFormAutoSkips();
 });
 
 /* ---------- 侧栏拖拽 ---------- */
@@ -1795,6 +1889,7 @@ const toggleTheme = () =>
       :tool-ask="activeToolAsk"
       :on-answer-tool-ask="answerToolAsk"
       :form-ask="activeFormAsk"
+      :form-countdown="activeFormCountdown"
       :on-answer-form="answerForm"
       :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"

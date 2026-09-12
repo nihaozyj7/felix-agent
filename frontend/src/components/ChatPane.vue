@@ -69,6 +69,8 @@ const props = defineProps<{
   onAnswerToolAsk: (callId: string, allow: boolean) => void;
   /** ask_user 表单提问(输入框上方悬浮面板) */
   formAsk: FormAsk | null;
+  /** 表单自动跳过剩余秒数(0 = 不显示倒计时,透传给表单面板) */
+  formCountdown: number;
   onAnswerForm: (callId: string, answers: string) => void;
   onCancelForm: (callId: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
@@ -160,7 +162,7 @@ const jumpToMsg = (id: string) => {
       </div>
     </template>
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
-    <FormPanel :form="formAsk" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
+    <FormPanel :form="formAsk" :countdown="formCountdown" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
     <Composer
       :model="model"
       :model-options="modelOptions"

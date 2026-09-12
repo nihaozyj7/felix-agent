@@ -19,9 +19,17 @@ export interface FormAsk {
 
 const props = defineProps<{
   form: FormAsk | null;
+  /** 自动批准开启时的剩余自动跳过秒数(0 = 不显示倒计时) */
+  countdown: number;
   onAnswer: (callId: string, answers: string) => void;
   onCancel: (callId: string) => void;
 }>();
+
+/** 倒计时展示文本(mm:ss) */
+const countdownText = computed(() => {
+  const s = Math.max(0, Math.floor(props.countdown || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+});
 
 /** 单选/输入框的回答(qid -> 值);多选单独存数组 */
 const singleValues = reactive<Record<string, string>>({});
@@ -99,6 +107,9 @@ const submit = () => {
         <span class="text-[13px] font-semibold text-text truncate">{{ form.title || '请补充信息' }}</span>
         <span class="flex items-center gap-1.5 text-[11.5px] text-text-secondary">
           <span class="ask-wait-dot" />已暂停生成,等待你的填写
+        </span>
+        <span v-if="countdown > 0" class="self-start ask-countdown">
+          自动批准已开启 · {{ countdownText }} 后自动跳过
         </span>
       </div>
     </div>
@@ -197,6 +208,15 @@ const submit = () => {
   border-radius: 50%;
   background: var(--warning);
   animation: ask-breathe 1.2s ease-in-out infinite;
+}
+/* 自动跳过倒计时胶囊:警示色,提示剩余时间 */
+.ask-countdown {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
 }
 /* 问题列表容器 */
 .ask-questions {
