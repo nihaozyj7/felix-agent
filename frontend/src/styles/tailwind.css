@@ -298,11 +298,6 @@
   .step-meta .dot.done { background: var(--success); }
   .step-meta .dot.denied { background: var(--warning); }
   .step-meta .dot.error { background: var(--error); }
-  /* 侧边栏对话项「活跃中」绿点(呼吸脉冲,标识该对话正在生成) */
-  .conv-active-dot {
-    @apply w-2 h-2 rounded-full bg-success flex-none;
-    animation: tpulse 1s infinite ease-in-out;
-  }
   .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; transition: transform 200ms ease; }
   .step.open > .step-head .step-chevron { transform: rotate(180deg); }
   .step-body {
