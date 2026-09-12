@@ -81,8 +81,6 @@ export type Seg =
       time?: string;
       ts?: number;
       round?: number;
-      /** 用户在上下文画布中勾选跨请求携带(undefined/false = 默认不携带) */
-      inContext?: boolean;
     };
 
 export interface ChatMessage {
@@ -105,7 +103,7 @@ export interface ChatMessage {
   playFast?: boolean;
   /** 思考内容已全部渲染完成(正文开始播放时置位,用于思考块提前折叠) */
   thinkDone?: boolean;
-  /** 是否作为上下文携带给模型(默认 true,上下文管理面板可勾选) */
+  /** 旧数据兼容:false = 该消息不进入后续请求(现由上下文画布的「发送起点」统一管理) */
   inContext?: boolean;
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;

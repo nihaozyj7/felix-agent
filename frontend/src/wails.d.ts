@@ -5,19 +5,9 @@
  */
 import type { MCPServer, PathInspect, PickedImage, Settings, Skill, TextPreview } from './types';
 
-/** 用户显式携带的工具往返(assistant 消息附带;与 Go agent.ToolCarry 对应) */
-export interface WailsToolCarry {
-  callId: string;
-  tool: string;
-  args?: string;
-  content: string;
-}
-
 export interface WailsChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
-  /** 携带的工具往返(仅 assistant):Go 端转为 tool_calls + 紧随的 tool 结果,压缩不裁剪 */
-  carriedTools?: WailsToolCarry[];
 }
 
 export interface WailsStreamRequest {

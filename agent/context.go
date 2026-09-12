@@ -73,32 +73,6 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
-		// 用户显式携带的工具往返:assistant(content + tool_calls) + 紧随的 tool 结果。
-		// content 为空(纯工具调用无正文)时也保留 assistant 消息;_carried 标记供
-		// 压缩阶段识别(显式携带的往返不参与免费裁剪)。
-		if m.Role == "assistant" && len(m.CarriedTools) > 0 {
-			calls := make([]ToolCall, 0, len(m.CarriedTools))
-			for _, tc := range m.CarriedTools {
-				c := ToolCall{ID: tc.CallID, Type: "function"}
-				c.Function.Name = tc.Tool
-				c.Function.Arguments = tc.Args
-				calls = append(calls, c)
-			}
-			messages = append(messages, map[string]any{
-				"role":       "assistant",
-				"content":    m.Content,
-				"tool_calls": calls,
-				"_carried":   true,
-			})
-			for _, tc := range m.CarriedTools {
-				messages = append(messages, map[string]any{
-					"role":         "tool",
-					"tool_call_id": tc.CallID,
-					"content":      tc.Content,
-				})
-			}
-			continue
-		}
 		if strings.TrimSpace(m.Content) == "" {
 			continue
 		}
