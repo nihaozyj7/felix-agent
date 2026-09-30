@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { ThinkIcon } from './icons';
 import StepCard from './StepCard.vue';
 
@@ -47,19 +47,25 @@ watch(
   }
 );
 
-const lines = computed(() => props.text.split('\n'));
 const bodyRef = ref<HTMLDivElement | null>(null);
 
-/* 流式中内容区自动滚动到底部 */
+/* 流式中内容区自动滚动到底部:按帧合并(每个 delta 都同步设置 scrollTop 会多出一次布局) */
+let scrollRaf = 0;
 watch(
   [() => props.text, () => props.streaming],
   () => {
-    if (props.streaming && bodyRef.value) {
-      bodyRef.value.scrollTop = bodyRef.value.scrollHeight;
-    }
+    if (!props.streaming || scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      const el = bodyRef.value;
+      if (el && props.streaming) el.scrollTop = el.scrollHeight;
+    });
   },
   { flush: 'post' }
 );
+onBeforeUnmount(() => {
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+});
 </script>
 
 <template>
@@ -71,12 +77,7 @@ watch(
       <span class="dot" :class="streaming ? 'running' : 'done'" />
       {{ streaming ? '思考中…' : doneMeta }}
     </template>
-    <div class="thought-text" :class="{ 'thought-full': !streaming }" ref="bodyRef">
-      <span v-for="(line, i) in lines" :key="i" class="think-line">
-        {{ line }}
-        <span v-if="streaming && i === lines.length - 1" class="stream-cursor" />
-        <br v-if="i < lines.length - 1" />
-      </span>
-    </div>
+    <!-- 思考正文:整段单文本节点渲染(流式时每帧只更新一个文本节点,不再逐行建 span) -->
+    <div class="thought-text" :class="{ 'thought-full': !streaming }" ref="bodyRef">{{ text }}<span v-if="streaming" class="stream-cursor" /></div>
   </StepCard>
 </template>
