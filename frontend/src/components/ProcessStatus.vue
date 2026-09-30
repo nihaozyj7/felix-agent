@@ -7,6 +7,7 @@ import { StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
  * 只显示「现在在干嘛」——思考中 / 工具名序列 + 计数 + 时长 / 正文输出呼吸灯 / 完成统计;
  * 详细内容(思考正文、工具参数与结果、中间正文)不在这里渲染。
+ * 右侧 meta 统一展示「时长 + 最近一分钟平均 tok/s」。
  */
 const props = defineProps<{
   /** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
@@ -23,6 +24,8 @@ const props = defineProps<{
   failed: number;
   /** 已用时长文本(如「58 s」;无则不显示) */
   elapsed?: string;
+  /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0/缺省 = 不显示) */
+  tokRate?: number;
   /** 点击打开过程弹层(无过程内容时不传:状态行不可点) */
   onOpen?: () => void;
 }>();
@@ -57,6 +60,11 @@ const doneMeta = computed(() => {
   if (props.onOpen) parts.push('点击展开查看');
   return parts.join(' · ');
 });
+
+/** 最近一分钟平均输出速率(每秒 token):>0 才显示 */
+const rateText = computed(() =>
+  props.tokRate && props.tokRate > 0 ? `${props.tokRate.toFixed(1)} tok/s` : ''
+);
 </script>
 
 <template>
@@ -73,6 +81,9 @@ const doneMeta = computed(() => {
     <template v-if="state === 'waiting'">
       <span class="wait-dot" />
       <span class="proc-status-text">正在等待回复…</span>
+      <span v-if="rateText" class="proc-status-meta">
+        <span class="proc-status-rate">{{ rateText }}</span>
+      </span>
     </template>
 
     <!-- 思考中 -->
@@ -82,6 +93,7 @@ const doneMeta = computed(() => {
       <span class="proc-status-meta">
         <span class="proc-spin" />
         <span v-if="elapsed">{{ elapsed }}</span>
+        <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 
@@ -96,19 +108,26 @@ const doneMeta = computed(() => {
       </span>
       <span class="proc-status-meta">
         {{ toolCalls }} 个工具调用<template v-if="elapsed"> · {{ elapsed }}</template>
+        <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 
     <!-- 正文输出中:只留一颗呼吸灯(正文本身就在气泡里) -->
     <template v-else-if="state === 'output'">
       <span class="wait-dot" />
+      <span v-if="rateText" class="proc-status-meta">
+        <span class="proc-status-rate">{{ rateText }}</span>
+      </span>
     </template>
 
     <!-- 已完成:一行统计 -->
     <template v-else>
       <span class="proc-status-icon"><component :is="doneIcon" /></span>
       <span class="proc-status-text">{{ doneText }}</span>
-      <span v-if="doneMeta" class="proc-status-meta">{{ doneMeta }}</span>
+      <span class="proc-status-meta">
+        <template v-if="doneMeta">{{ doneMeta }}</template>
+        <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
+      </span>
     </template>
 
     <!-- 可点开过程弹层时,行尾给一个指向右侧的箭头 -->

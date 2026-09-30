@@ -20,7 +20,7 @@ import { fontCss } from './utils/fonts';
 import { toolLabel } from './utils/toolNames';
 import { contextLimitFor } from './utils/context';
 import { cutoffStart } from './utils/contextCanvas';
-import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
+import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
 import { nextStopAfter, scanBatchStops } from './utils/sentences';
 import { blocksToText } from './utils/markdown';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
@@ -73,13 +73,15 @@ const MAX_W = 400;
  *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
  *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。
  *  MIN_BPS/MAX_BPS:每秒展示的「批」数上下限——太慢跟不上生成、太快会闪。
- *  CATCHUP_BUDGET_MS:流结束(done)后剩余批次的补完时间预算。 */
+ *  CATCHUP_BUDGET_MS:流结束(done)后剩余批次的补完时间预算。
+ *  TOKEN_RATE_WINDOW_MS:状态行「每秒平均 token 数」的统计窗口(最近 1 分钟)。 */
 const RATE_WINDOW_MS = 2000;
 const MIN_RATE_SAMPLE_MS = 200;
 const MAX_STREAM_RATE = 1200;
 const MIN_BPS = 1.5;
 const MAX_BPS = 30;
 const CATCHUP_BUDGET_MS = 1500;
+const TOKEN_RATE_WINDOW_MS = 60000;
 
 let seq = 0;
 const uid = () => `id-${Date.now()}-${seq++}`;
@@ -217,6 +219,8 @@ const pickedImages = ref<PickedImage[]>([]);
 const dragging = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
+/* 当前流式回复的实时输出速率(token/秒,最近 1 分钟窗口平均):状态行显示 */
+const tokRate = ref(0);
 /* 各对话进行中的流式请求停止句柄(convId → stop)。并发支持:不同对话可同时流式,
  * 互不干扰;同一对话同一时刻只保留一个(新请求会先停旧的)。非响应式,仅在停止时读取。 */
 const streamStops = new Map<string, () => void>();
@@ -899,6 +903,30 @@ const sendPrompt = (
   let liveRate = playRate;
   let rateChars = 0; // 已计入速率采样的字符总数(think+text)
   let ratePoints: Array<{ t: number; chars: number }> = [];
+
+  /* ---- 实时 token 速率(状态行「tok/s」) ----
+   * 真实 usage 只在回复结束时返回,流式中用「每模型 token/字符 比」把到达字符数换算
+   * 为估算 token,再按 TOKEN_RATE_WINDOW_MS 滑动窗口算「最近一分钟平均每秒 token 数」。
+   * 计时器每秒重算一次,使窗口内老样本过期后数值自然回落。 */
+  const tokRatio = tokenRatio(reqModel);
+  let tokChars = 0;
+  let tokPoints: Array<{ t: number; tok: number }> = [];
+  const recomputeTokRate = () => {
+    if (tokPoints.length < 2) return;
+    const a = tokPoints[0];
+    const b = tokPoints[tokPoints.length - 1];
+    const dt = (b.t - a.t) / 1000;
+    if (dt >= 1) tokRate.value = (b.tok - a.tok) / dt;
+  };
+  let tokTimer = window.setInterval(recomputeTokRate, 1000);
+  const stopTokTimer = () => {
+    if (tokTimer) {
+      window.clearInterval(tokTimer);
+      tokTimer = 0;
+    }
+  };
+  tokRate.value = 0;
+
   const onRateSample = (deltaLen: number) => {
     if (deltaLen <= 0) return;
     rateChars += deltaLen;
@@ -906,6 +934,11 @@ const sendPrompt = (
     ratePoints.push({ t: now, chars: rateChars });
     const cutoff = now - RATE_WINDOW_MS;
     while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
+    /* token 估算采样(同一时间基准,窗口为最近一分钟) */
+    tokChars += deltaLen;
+    tokPoints.push({ t: now, tok: tokChars * tokRatio });
+    const tokCutoff = now - TOKEN_RATE_WINDOW_MS;
+    while (tokPoints.length > 1 && tokPoints[0].t < tokCutoff) tokPoints.shift();
     if (ratePoints.length >= 2) {
       const first = ratePoints[0];
       const last = ratePoints[ratePoints.length - 1];
@@ -1042,6 +1075,15 @@ const sendPrompt = (
         lastTotalMs
       );
     }
+    /* 收尾:停止 token 速率采样,用真实 usage 校准「token/字符 比」并把状态行
+     * 的 tok/s 定格为本次回复的整体输出速率 */
+    stopTokTimer();
+    if (lastUsage && lastTotalMs > 0 && lastUsage.completionTokens > 0) {
+      const outChars =
+        segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length;
+      if (outChars > 0) recordTokenRatio(reqModel, lastUsage.completionTokens, outChars);
+      tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
+    }
     finishDone(); /* 标题生成 + git 提交 */
   };
 
@@ -1093,6 +1135,7 @@ const sendPrompt = (
    * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
   const fastFinish = () => {
     playCompleted = true;
+    stopTokTimer();
     cancelRender();
     if (playRaf) {
       cancelAnimationFrame(playRaf);
@@ -1809,6 +1852,7 @@ const toggleTheme = () =>
       :thinking="convThinking"
       :streaming="activeConvStreaming"
       :stream-rate="streamRate"
+      :tok-rate="tokRate"
       :context-tokens="contextTokens"
       :sidebar-collapsed="sidebarCollapsed"
       :conv-diff="convDiff"

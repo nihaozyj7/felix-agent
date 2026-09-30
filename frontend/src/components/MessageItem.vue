@@ -35,6 +35,8 @@ const props = defineProps<{
   msg: ChatMessage;
   /** 流式回复的渲染播放速率(字符/秒) */
   streamRate: number;
+  /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
+  tokRate: number;
   onSaveAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -326,6 +328,15 @@ const statusElapsed = computed(() => {
   return ms >= 1000 ? `${Math.round(ms / 1000)} s` : undefined;
 });
 
+/** 状态行显示的 tok/s:流式期间用 App 层按最近一分钟窗口算出的实时值;
+ * 完成后不再沿用全局值(那会串到所有历史气泡),改用本条回复的真实 stats 折算。 */
+const statusTokRate = computed(() => {
+  if (props.msg.streaming) return props.tokRate;
+  const s = props.msg.stats;
+  if (!s || s.totalMs <= 0 || s.completionTokens <= 0) return 0;
+  return s.completionTokens / (s.totalMs / 1000);
+});
+
 const roundInfo = (seg: Extract<Seg, { type: 'think' }>): string | undefined => {
   if (thinkSegs.value.length <= 1) return undefined;
   const idx = thinkSegs.value.findIndex((s) => s.id === seg.id);
@@ -426,6 +437,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           :rounds="roundCount"
           :failed="failedCount"
           :elapsed="statusElapsed"
+          :tok-rate="statusTokRate"
           :on-open="hasProcess ? openProcess : undefined"
         />
         <FinalAnswer
