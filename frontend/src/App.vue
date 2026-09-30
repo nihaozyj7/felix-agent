@@ -21,6 +21,7 @@ import { toolLabel } from './utils/toolNames';
 import { contextLimitFor } from './utils/context';
 import { cutoffStart } from './utils/contextCanvas';
 import { avgSpeed, recordSpeed, SPEED_FALLBACK } from './utils/speed';
+import { nextStopAfter, scanBatchStops } from './utils/sentences';
 import { blocksToText } from './utils/markdown';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import {
@@ -71,16 +72,13 @@ const MAX_W = 400;
  *    窗口越短响应越快、越易受网络突发影响;2s 兼顾平滑与实时。
  *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
  *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。
- *  MAX_PER_FRAME:单帧渲染字符上限——高速输出时渲染分摊到多帧,不卡顿。
- *  STREAM_END_RATE:流结束(done)后剩余内容的收尾播放速率(平滑补完,不瞬间全量)。
- *  CATCHUP_BUDGET_MS:流结束收尾时间预算——剩余内容最长在此时间内补完。 */
+ *  MIN_BPS/MAX_BPS:每秒展示的「批」数上下限——太慢跟不上生成、太快会闪。
+ *  CATCHUP_BUDGET_MS:流结束(done)后剩余批次的补完时间预算。 */
 const RATE_WINDOW_MS = 2000;
 const MIN_RATE_SAMPLE_MS = 200;
-const STREAM_RATE_FALLBACK = 200;
-const MAX_PER_FRAME = 120;
-const STREAM_FRAME_MS = 33;
 const MAX_STREAM_RATE = 1200;
-const STREAM_END_RATE = 800;
+const MIN_BPS = 1.5;
+const MAX_BPS = 30;
 const CATCHUP_BUDGET_MS = 1500;
 
 let seq = 0;
@@ -894,9 +892,9 @@ const sendPrompt = (
    * 速度样本仍记到发起请求的模型上 */
   const reqModel = model.value;
 
-  /* ---- 实时速率测量:播放节奏跟随本次流式输出的真实到达速率 ----
+  /* ---- 实时速率测量:分批节奏跟随本次流式输出的真实到达速率 ----
    * 数据到达速率 ≈ 模型真实生成速度(经网络传输)。按 RATE_WINDOW_MS 滑动窗口
-   * 统计 think/text 增量字符的到达速率,playTick 每帧按 liveRate 推进——
+   * 统计 think/text 增量字符的到达速率,playTick 据此换算「每秒展示多少批」——
    * 显示与生成基本同步,不再被历史平均速率拖慢(历史平均可能远低于本次)。 */
   let liveRate = playRate;
   let rateChars = 0; // 已计入速率采样的字符总数(think+text)
@@ -925,13 +923,14 @@ const sendPrompt = (
   let lastSeq = 0; // 已处理的最大事件序号
   let finished = false; // 已结束(不再接收新事件)
 
-  /* ---- 打字机播放(严格段序,速率驱动) ----
-   * 数据层(smodel.segments)保持纯净;播放进度是渲染层视图 view:按 playRate
-   * (字符/秒)逐字推进,思考段播完才闭合、再播下一段——短思考不会被"瞬间
-   * 闭合"吞掉(数据早于播放到达,但播放节奏保证思考内容全程可见)。 */
-  const playCursor = new Map<string, number>(); // segId -> 已播字符数
+  /* ---- 分批播放(严格段序,句/短句为一批) ----
+   * 数据层(smodel.segments)保持纯净;播放进度是渲染层视图 view:按「批」推进而不是
+   * 逐字——段内文本按句子/短句切分(见 utils/sentences),一次揭示一整批,批内不出现
+   * 半句;节奏跟随本次流式输出的真实到达速率。思考段播完才轮到下一段。 */
+  const playCursor = new Map<string, number>(); // segId -> 已显示字符数(总是落在批边界上)
+  const playScans = new Map<string, { scanned: number; stops: number[] }>(); // segId -> 分批扫描状态
   let playRaf = 0;
-  let playLastFrame = 0;
+  let lastReveal = 0; // 上一批揭示的时间戳(节奏控制)
   let playCompleted = false; // 播放已结束(收尾或打断)
   /* done 事件的收尾数据(播放完/打断时统一使用) */
   let lastUsage: WailsUsage | undefined;
@@ -945,6 +944,39 @@ const sendPrompt = (
     smodel.segments.some(
       (s) => (s.type === 'think' || s.type === 'text') && (playCursor.get(s.id) ?? 0) < s.text.length
     );
+
+  /** 取某段的分批边界;段已闭合(不再增长)时把末尾残余一并作为最后一批 */
+  const stopsFor = (seg: Extract<Seg, { type: 'think' | 'text' }>): number[] => {
+    let st = playScans.get(seg.id);
+    if (!st) {
+      st = { scanned: 0, stops: [] };
+      playScans.set(seg.id, st);
+    }
+    st.scanned = scanBatchStops(seg.text, st.scanned, st.stops);
+    const tail = st.stops.length > 0 ? st.stops[st.stops.length - 1] : 0;
+    if (!seg.open && tail < seg.text.length) return [...st.stops, seg.text.length];
+    return st.stops;
+  };
+
+  /** 下一批的间隔(ms):跟随实时生成速率换算为「批/秒」;done 后在预算内补完剩余批次 */
+  const batchIntervalMs = (stops: number[]): number => {
+    const k = stops.length;
+    const from = Math.max(0, k - 9);
+    const gap = k >= 2 ? (stops[k - 1] - stops[from]) / (k - 1 - from) : 24;
+    const bps = Math.min(MAX_BPS, Math.max(MIN_BPS, liveRate / Math.max(gap, 8)));
+    let interval = 1000 / bps;
+    if (finished) {
+      let chars = 0;
+      for (const s of smodel.segments) {
+        if (s.type === 'think' || s.type === 'text') {
+          chars += Math.max(0, s.text.length - (playCursor.get(s.id) ?? 0));
+        }
+      }
+      const remain = Math.max(1, Math.ceil(chars / Math.max(gap, 8)));
+      interval = Math.min(interval, Math.max(16, CATCHUP_BUDGET_MS / remain));
+    }
+    return interval;
+  };
 
   /* ---- 渲染合批:每帧最多 patchMsg 一次 ----
    * 原实现:每个段事件(applyEvent)与每一播放帧(playTick)各自 patchMsg,高速输出
@@ -1013,13 +1045,10 @@ const sendPrompt = (
     finishDone(); /* 标题生成 + git 提交 */
   };
 
-  /* 播放一帧:推进当前播放段字符数,同步播放视图 */
+  /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字 */
   const playTick = (ts: number) => {
     playRaf = 0;
-    if (!playLastFrame) playLastFrame = ts;
-    const dt = ts - playLastFrame;
-    playLastFrame = ts;
-    let pending: Seg | null = null;
+    let pending: Extract<Seg, { type: 'think' | 'text' }> | null = null;
     for (const s of smodel.segments) {
       if (s.type !== 'think' && s.type !== 'text') continue;
       if ((playCursor.get(s.id) ?? 0) < s.text.length) {
@@ -1027,19 +1056,21 @@ const sendPrompt = (
         break;
       }
     }
-    if (pending) {
-      const cur = playCursor.get(pending.id) ?? 0;
-      /* 单帧渲染上限:实时速率再高,每帧最多推进 MAX_PER_FRAME 字符,把大块
-       * 渲染分摊到多帧,避免高速输出(大 chunk 涌入)时一帧渲染过多卡顿 */
-      const step = Math.min((liveRate * dt) / 1000, MAX_PER_FRAME);
-      const next = Math.min(cur + step, pending.text.length);
+    if (!pending) {
+      onPlayComplete();
+      return;
+    }
+    const stops = stopsFor(pending);
+    const cur = playCursor.get(pending.id) ?? 0;
+    const next = nextStopAfter(stops, cur);
+    /* 到点才揭示下一批;当前段尚无完整句可显时保持等待(新内容到达后自然推进) */
+    if (next !== undefined && ts - lastReveal >= batchIntervalMs(stops)) {
       playCursor.set(pending.id, next);
+      lastReveal = ts;
       scheduleRender();
-      if (hasPending()) {
-        playRaf = requestAnimationFrame(playTick);
-      } else {
-        onPlayComplete();
-      }
+    }
+    if (hasPending()) {
+      playRaf = requestAnimationFrame(playTick);
     } else {
       onPlayComplete();
     }
@@ -1050,7 +1081,7 @@ const sendPrompt = (
     if (playCompleted) return;
     if (hasPending()) {
       if (!playRaf) {
-        playLastFrame = 0;
+        lastReveal = 0;
         playRaf = requestAnimationFrame(playTick);
       }
     } else if (finished) {
@@ -1170,21 +1201,8 @@ const sendPrompt = (
         lastUsage = ev.usage;
         lastFirstMs = ev.firstMs ?? 0;
         lastTotalMs = ev.totalMs ?? 0;
-        /* 流结束收尾:剩余未播内容不再按实时速率慢慢拖,提升到收尾速率——
-         * max(实时速率, STREAM_END_RATE, 剩余量/时间预算),保证 done 后最长约
-         * CATCHUP_BUDGET_MS 内全部显示;剩余量少时按 STREAM_END_RATE 平滑补完
-         * (保留轻微打字机收尾,不瞬间全量跳变)。 */
-        const remain = smodel.segments.reduce(
-          (n, s) =>
-            n +
-            (s.type === 'think' || s.type === 'text'
-              ? Math.max(0, s.text.length - (playCursor.get(s.id) ?? 0))
-              : 0),
-          0
-        );
-        if (remain > 0) {
-          liveRate = Math.max(liveRate, STREAM_END_RATE, remain / (CATCHUP_BUDGET_MS / 1000));
-        }
+        /* 流结束收尾:剩余批次由 batchIntervalMs(finished=true) 在 CATCHUP_BUDGET_MS
+         * 预算内补完,既不会瞬间全量跳变,也不会无限拖。 */
         ensurePlay();
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound();
