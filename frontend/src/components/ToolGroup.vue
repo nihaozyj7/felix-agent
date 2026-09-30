@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { toolArgsSummary } from '../utils/toolArgs';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 
@@ -87,12 +88,21 @@ const itemDotClass = (s: ToolSeg): string =>
 const showArgs = (s: ToolSeg) => !!s.args && s.args !== '{}';
 const showResult = (s: ToolSeg) => !!s.result;
 const showFiles = (s: ToolSeg) => !!s.attachments && s.attachments.length > 0;
+
+/** 单行参数摘要:组内各次调用的参数摘要(最多 3 条),让工具行也能看出「在动哪些东西」 */
+const previewText = computed(() => {
+  const parts = props.segs.map((s) => toolArgsSummary(s.args, 28)).filter(Boolean);
+  if (!parts.length) return undefined;
+  const text = parts.slice(0, 3).join(' · ');
+  return parts.length > 3 ? `${text} …` : text;
+});
 </script>
 
 <template>
   <StepCard class-name="tool tool-group" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ToolIcon /></template>
     <template #label><code class="tool-name">{{ names }}</code></template>
+    <template v-if="previewText" #preview>{{ previewText }}</template>
     <template #meta>
       <span class="dot status-dot" :class="dotClass" />
       {{ summary }}

@@ -2,17 +2,13 @@
 import { ref, computed } from 'vue';
 import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { toolArgsSummary } from '../utils/toolArgs';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
 const props = defineProps<{ seg: ToolSeg; /** 紧凑时间线行(执行过程折叠块内) */ compact?: boolean }>();
-
-/** 单行截断 */
-function truncate(s: string, n: number): string {
-  return s.length > n ? `${s.slice(0, n)}…` : s;
-}
 
 /** 工具调用用时格式化 */
 function fmtDur(s: ToolSeg): string {
@@ -56,9 +52,8 @@ const showArgs = computed(() => !!props.seg.args && props.seg.args !== '{}');
 const showResult = computed(() => !!props.seg.result);
 const showFiles = computed(() => !!props.seg.attachments && props.seg.attachments.length > 0);
 
-const previewText = computed(() =>
-  props.seg.args ? truncate(props.seg.args.replace(/\s+/g, ' ').trim(), 40) : undefined
-);
+/** 单行参数摘要(点开展开可见完整参数与结果) */
+const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined);
 </script>
 
 <template>
