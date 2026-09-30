@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ProcessState } from '../types';
-import { StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
+import { BodyIcon, StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
- * 只显示「现在在干嘛」——思考中 / 工具名序列 + 计数 + 时长 / 正文输出呼吸灯 / 完成统计;
+ * 只显示「现在在干嘛」——思考中 / 工具名序列 + 计数 + 时长 / 正文输出中 / 完成统计;
  * 详细内容(思考正文、工具参数与结果、中间正文)不在这里渲染。
- * 右侧 meta 统一展示「时长 + 最近一分钟平均 tok/s」。
+ * 右侧 meta 统一展示「时长 + 最近一分钟平均 tok/s」;完成后仍保留(纯正文回复也能看到速率)。
  */
 const props = defineProps<{
   /** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
@@ -42,16 +42,19 @@ const shownTools = computed(() => {
   ];
 });
 
-/** 完成态摘要:有工具调用时报次数(顺带失败数),否则报思考段数 */
+/** 完成态摘要:有工具调用时报次数(顺带失败数),其次报思考段数,纯正文回复报「已回复」 */
 const doneText = computed(() => {
   if (props.toolCalls > 0) {
     return `${props.toolCalls} 次工具调用${props.failed > 0 ? ` · ${props.failed} 个失败` : ''}`;
   }
-  return props.rounds > 1 ? `${props.rounds} 段思考` : '思考';
+  if (props.rounds > 0) return props.rounds > 1 ? `${props.rounds} 段思考` : '已思考';
+  return '已回复';
 });
 
-/** 完成态图标:有工具调用用工具图标,纯思考用灯泡 */
-const doneIcon = computed(() => (props.toolCalls > 0 ? ToolIcon : ThinkIcon));
+/** 完成态图标:工具调用用工具图标,思考用灯泡,纯正文用正文图标 */
+const doneIcon = computed(() =>
+  props.toolCalls > 0 ? ToolIcon : props.rounds > 0 ? ThinkIcon : BodyIcon
+);
 
 /** 完成态右侧提示:时长 + 展开入口(时长可能缺失) */
 const doneMeta = computed(() => {
@@ -112,11 +115,14 @@ const rateText = computed(() =>
       </span>
     </template>
 
-    <!-- 正文输出中:只留一颗呼吸灯(正文本身就在气泡里) -->
+    <!-- 正文输出中:状态文案 + 转圈 + 时长 + 实时速率(不再只留一颗呼吸灯) -->
     <template v-else-if="state === 'output'">
-      <span class="wait-dot" />
-      <span v-if="rateText" class="proc-status-meta">
-        <span class="proc-status-rate">{{ rateText }}</span>
+      <span class="proc-status-icon"><BodyIcon /></span>
+      <span class="proc-status-text">输出中</span>
+      <span class="proc-status-meta">
+        <span class="proc-spin" />
+        <span v-if="elapsed">{{ elapsed }}</span>
+        <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 

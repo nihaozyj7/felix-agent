@@ -354,12 +354,9 @@ const statusState = computed<ProcessState>(() => {
 /** 本次回复是否有过程内容(思考或工具):纯正文回复不留状态行 */
 const hasProcess = computed(() => toolCount.value > 0 || roundCount.value > 0);
 
-/** 状态行是否渲染:流式(接收/播放)中总是显示(便于看实时 tok/s);完成后只在有过程内容时显示 */
-const statusVisible = computed(() => {
-  if (segs.value.length === 0) return !!props.msg.streaming;
-  if (props.msg.streaming) return true;
-  return hasProcess.value;
-});
+/** 状态行是否渲染:只要这条回复正在流式或已有内容就显示——完成后不再消失,
+ * 于是纯正文回复(无思考无工具)也能看到「时长 · tok/s」与过程入口。 */
+const statusVisible = computed(() => !!props.msg.streaming || segs.value.length > 0);
 
 /* ---------- 过程弹层:完整过程(思考 / 工具 / 中间正文) ---------- */
 /** 过程弹层是否打开 */
