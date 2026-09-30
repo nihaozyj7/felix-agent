@@ -471,7 +471,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full [content-visibility:auto] [contain-intrinsic-size:auto_120px] animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`">
+  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`" :data-mid="msg.id">
     <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
       <UserIcon />
     </div>
@@ -496,7 +496,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
   </div>
 
   <!-- AI 消息 -->
-  <div v-else class="group flex gap-2.5 max-w-full [content-visibility:auto] [contain-intrinsic-size:auto_120px] animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`">
+  <div v-else class="group flex gap-2.5 max-w-full animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`" :data-mid="msg.id">
     <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-default border border-border text-text-secondary">
       <LogoIcon />
     </div>

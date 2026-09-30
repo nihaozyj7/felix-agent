@@ -647,12 +647,15 @@ const searchHits = computed<SearchHit[]>(() => {
   return hits;
 });
 
+/** 消息列表实例(经 ChatPane 暴露):搜索命中跳转用 */
+const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void } | null>(null);
+
 /** 点击搜索结果:关闭悬浮层,切到对应对话并滚动到该消息 */
 const jumpToSearchHit = (hit: SearchHit) => {
   searchOpen.value = false;
   if (hit.convId !== activeId.value) selectConv(hit.convId);
   nextTick(() => {
-    document.getElementById(`msg-${hit.msgId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    chatPaneRef.value?.jumpToMsg?.(hit.msgId);
   });
 };
 
@@ -1844,6 +1847,7 @@ const toggleTheme = () =>
       ></div>
     </template>
     <ChatPane
+      ref="chatPaneRef"
       :conv-id="active ? active.id : ''"
       :title="active ? active.title : '新对话'"
       :model="model"
