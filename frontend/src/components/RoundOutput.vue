@@ -35,7 +35,7 @@ const blocks = computed(() => {
   mdCache = res.cache;
   return res.blocks;
 });
-const thinkLines = computed(() => (props.think?.text ?? '').split('\n'));
+const thinkText = computed(() => props.think?.text ?? '');
 </script>
 
 <template>
@@ -47,14 +47,8 @@ const thinkLines = computed(() => (props.think?.text ?? '').split('\n'));
       <span class="dot" :class="streaming ? 'running' : 'done'" />
       {{ streaming ? '正在输出…' : '已输出' }}
     </template>
-    <!-- 思考过程:灰色文字,正文上方 -->
-    <div v-if="think && think.text" class="thought-text round-think">
-      <span v-for="(line, i) in thinkLines" :key="i" class="think-line">
-        {{ line }}
-        <span v-if="think.open && i === thinkLines.length - 1" class="stream-cursor" />
-        <br v-if="i < thinkLines.length - 1" />
-      </span>
-    </div>
+    <!-- 思考过程:灰色文字,正文上方(整段单文本节点,流式更新更轻) -->
+    <div v-if="think && think.text" class="thought-text round-think">{{ thinkText }}<span v-if="think.open" class="stream-cursor" /></div>
     <!-- 正文 -->
     <div class="step-markdown round-body">
       <MdBlocks
