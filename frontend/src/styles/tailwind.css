@@ -346,20 +346,18 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
-  /* ---- 早前轮次折叠行(气泡内只渲染当前轮,更早轮次收成一行,点开才挂载步骤树) ---- */
+  /* ---- 早前轮次折叠行(气泡内只渲染当前轮,更早轮次收成一行,点开在弹层看完整过程) ---- */
   .round-fold {
     @apply w-full flex items-center gap-2 px-2 py-[5px] rounded-md text-left text-[11.5px] text-text-secondary;
     border: 1px dashed var(--border);
     transition: background 150ms ease, border-color 150ms ease;
   }
   .round-fold:hover { @apply bg-hover-overlay; border-color: var(--status); }
-  .round-fold.open { @apply bg-weak-card; border-style: solid; }
   .round-fold-icon { @apply w-[13px] h-[13px] flex-none text-success opacity-80; }
   .round-fold-label { @apply flex-none font-medium; }
   .round-fold-summary { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap opacity-80; }
-  .round-fold-chevron { @apply w-3 h-3 flex-none opacity-60; transition: transform 200ms ease; }
-  .round-fold.open .round-fold-chevron { transform: rotate(180deg); }
-  .round-fold-body { @apply mt-1.5; }
+  /* 行尾指向右侧的箭头(点开过程弹层) */
+  .round-fold-chevron { @apply w-3 h-3 flex-none opacity-60; transform: rotate(-90deg); }
 
   /* ---- 过程弹层(点气泡状态行展开的完整过程) ---- */
   .process-modal-body { @apply flex-1 min-h-0 overflow-y-auto px-4 py-3; }
