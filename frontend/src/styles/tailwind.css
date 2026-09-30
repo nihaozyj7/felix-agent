@@ -154,6 +154,8 @@
     font-size: 14px;
   }
   .dialog-body { @apply flex-1 min-h-0 overflow-hidden flex flex-col; }
+  /* 文本预览弹层内容区:覆盖 dialog-body 的 overflow-hidden,改为可纵向滚动 */
+  .text-preview-body { @apply flex-1 min-h-0 overflow-y-auto; }
 
   /* ---- 设置布局 ---- */
   .set-tabs { @apply flex-none flex gap-0.5 px-3.5 border-b border-border; }
