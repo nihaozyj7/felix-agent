@@ -86,11 +86,16 @@ const props = defineProps<{
 /* 对话导航浮层开关 */
 const navOpen = ref(false);
 
-/** 跳转到指定消息并关闭导航(平滑滚动由 CSS scroll-behavior 提供) */
+/* 消息列表实例:跳转到指定消息(长列表虚拟滚动下需由列表自行扩窗再定位) */
+const listRef = ref<{ scrollToMessage?: (id: string) => void } | null>(null);
+
+/** 跳转到指定消息并关闭导航 */
 const jumpToMsg = (id: string) => {
   navOpen.value = false;
-  document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  listRef.value?.scrollToMessage?.(id);
 };
+
+defineExpose({ jumpToMsg });
 </script>
 
 <template>
@@ -121,6 +126,7 @@ const jumpToMsg = (id: string) => {
       </button>
     </div>
     <MessageList
+      ref="listRef"
       :conv-id="convId"
       :messages="messages"
       :streaming="streaming"
