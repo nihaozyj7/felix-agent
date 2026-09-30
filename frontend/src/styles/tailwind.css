@@ -276,6 +276,40 @@
   .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
   .bubble .md-table code.inline { @apply bg-weak-card; }
 
+  /* ---- 回复卡片(一个 AI 回复 = 一张卡片:头部状态行 + 内容区) ----
+   * 头部是恒在的状态行(思考中 / 工具中 / 输出中 / 完成 + 时长 · tok/s),
+   * 内容区按段序放「早前轮次折叠条 / 思考 / 工具 / 答案正文 / 展示附件」。 */
+  .ai-reply {
+    @apply rounded-lg overflow-hidden;
+    border: 1px solid var(--border);
+    background: var(--weak-card);
+  }
+  .ai-reply-head {
+    @apply px-3 py-[7px];
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+  }
+  .ai-reply-body {
+    @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0;
+  }
+  /* 卡片内的步骤行/思考块:去掉自身底色与边框融入卡片(保留 hover 反馈与展开动画) */
+  .ai-reply .step {
+    background: transparent;
+    border-color: transparent;
+  }
+  .ai-reply .step:hover {
+    background: var(--hover-overlay);
+    border-color: transparent;
+  }
+  .ai-reply .step-content {
+    background: transparent;
+  }
+  /* 卡片内的答案正文不再自带气泡外壳(背景/边框/内边距由卡片提供) */
+  .bubble.ai.plain {
+    @apply bg-transparent border-0 p-0;
+    border-radius: 0;
+  }
+
   /* ---- 步骤卡片通用壳(StepCard:展开动画/hover/chevron 旋转) ---- */
   .step {
     @apply border border-border rounded-lg bg-weak-card overflow-hidden;
