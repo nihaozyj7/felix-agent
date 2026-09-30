@@ -311,6 +311,11 @@
   .thought-text {
     @apply text-[12.5px] leading-[1.75] text-text-secondary whitespace-pre-wrap break-words max-h-[200px] overflow-y-auto;
   }
+  /* 思考结束:正文全量可见(不再限高内滚动),由头部 chevron 收起 */
+  .thought-text.thought-full {
+    max-height: none;
+    overflow: visible;
+  }
   /* 输出块内思考区(灰色)与正文区的分隔 */
   .round-think {
     @apply mb-2 pb-2 border-b border-border;

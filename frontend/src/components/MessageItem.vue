@@ -281,7 +281,7 @@ const curSteps = computed<ProcessStep[]>(() => {
       out.push({
         key: `think-${s.id}`,
         comp: ThinkingStep,
-        props: { text: s.text, streaming: s.open, autoExpand: false, roundInfo: roundInfo(s) },
+        props: { text: s.text, streaming: s.open, autoExpand: false, startOpen: true, roundInfo: roundInfo(s) },
       });
       continue;
     }
