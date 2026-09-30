@@ -357,7 +357,7 @@ const statusState = computed<ProcessState>(() => {
   return 'output';
 });
 
-/** 本次回复是否有过程内容(思考或工具):纯正文回复不留状态行 */
+/** 本次回复是否有过程内容(思考或工具):决定状态行是否可点开过程弹层 */
 const hasProcess = computed(() => toolCount.value > 0 || roundCount.value > 0);
 
 /** 状态行是否渲染:只要这条回复正在流式或已有内容就显示——完成后不再消失,
