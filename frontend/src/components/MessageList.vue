@@ -35,6 +35,8 @@ const innerRef = ref<HTMLDivElement | null>(null);
  *  - 滚回底部附近 → 恢复跟随
  *  - 发送新消息 / 切换对话 → 强制打开跟随并滚到底 */
 let follow = false;
+/* 收敛式滚动进行中:期间不改动跟随状态(程序化滚动产生的 scroll 事件不代表用户意图) */
+let settling = false;
 
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
@@ -53,16 +55,21 @@ function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
   let frames = 0;
   let lastKey = Number.NaN;
   let stable = 0;
+  settling = true;
   const step = () => {
     el.scrollTop = compute(el);
     const key = el.scrollHeight + el.scrollTop;
     if (Math.abs(key - lastKey) < 1) {
-      if (++stable >= 2) return;
+      if (++stable >= 2) {
+        settling = false;
+        return;
+      }
     } else {
       stable = 0;
       lastKey = key;
     }
     if (++frames < maxFrames) requestAnimationFrame(step);
+    else settling = false;
   };
   step();
 }
@@ -72,6 +79,18 @@ const scrollToBottom = () => {
   follow = true;
   atBottom.value = true;
   settleScroll((el) => el.scrollHeight);
+};
+
+/** 把指定消息对齐到视口顶部(内容自上而下生长),同样用收敛式滚动多帧校正:
+ * 上方未渲染消息按估算高度参与布局,一次定位会偏移,多帧校正后才是准确位置。 */
+const alignMsgTop = (msgId: string, pad = 8) => {
+  follow = true;
+  settleScroll((el) => {
+    const node = el.querySelector<HTMLElement>(`#msg-${CSS.escape(msgId)}`);
+    if (!node) return el.scrollTop;
+    const top = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    return Math.max(0, top - pad);
+  });
 };
 
 /* 打开/切换对话:直接滚动到底部 */
@@ -84,6 +103,7 @@ const handleScroll = () => {
   if (!el) return;
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   atBottom.value = nearBottom;
+  if (settling) return; // 程序化滚动期间不动跟随状态
   if (nearBottom) follow = true;
   else if (anyLive.value) follow = false;
 };
@@ -102,7 +122,7 @@ onMounted(() => {
   scrollToBottom();
   ro = new ResizeObserver(() => {
     const el = containerRef.value;
-    if (!el || !follow) return;
+    if (!el || !follow || settling) return;
     el.scrollTop = el.scrollHeight;
     atBottom.value = true;
   });
@@ -115,14 +135,18 @@ onBeforeUnmount(() => {
 });
 
 /* 用户发送消息(user 消息与 AI 占位同批加入,需检查新增项中是否含 user):
- * 强制打开跟随并滚到底——首 chunk 到来前没有尺寸变化触发跟随,必须一次到位。 */
+ * 把紧随其后的 AI 气泡对齐到视口顶部,回复自上而下生长;
+ * 内容长到超出视口后由 ResizeObserver 跟随到底部。 */
 watch(
   () => props.messages,
   (msgs, old) => {
     const oldLen = old ? old.length : 0;
-    if (msgs.length > oldLen && msgs.slice(oldLen).some((m) => m.role === 'user')) {
-      scrollToBottom();
-    }
+    if (msgs.length <= oldLen) return;
+    const added = msgs.slice(oldLen);
+    if (!added.some((m) => m.role === 'user')) return;
+    const ai = added.find((m) => m.role === 'ai');
+    if (ai) alignMsgTop(ai.id);
+    else scrollToBottom();
   },
   { flush: 'post' }
 );
