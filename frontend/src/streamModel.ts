@@ -49,7 +49,7 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
   return { ...model, segments: [...model.segments, seg] };
 }
 
-/* ---------- 打字机播放视图 ---------- */
+/* ---------- 分批播放视图 ---------- */
 
 /**
  * 从数据段序列构建打字机播放视图:think/text 段截断到已播字符数(chars=0 的段
