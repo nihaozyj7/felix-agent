@@ -249,8 +249,6 @@ const roundOf = (s: Seg): number => s.round ?? 0;
 const roundMode = computed(() => segs.value.some((s) => typeof s.round === 'number'));
 /** 当前轮 = 最大轮次 */
 const curRound = computed(() => segs.value.reduce((m, s) => Math.max(m, roundOf(s)), 0));
-/** 当前轮段(气泡里实际渲染的内容) */
-const curSegs = computed(() => segs.value.filter((s) => roundOf(s) === curRound.value));
 /** 早前轮次段(折叠成一行) */
 const prevSegs = computed(() => segs.value.filter((s) => roundOf(s) < curRound.value));
 /** 折叠行的步骤数(思考 + 工具调用;展示附件不计入) */
@@ -267,9 +265,9 @@ const prevSummary = computed(() => {
   return parts.join(' · ');
 });
 
-/** 当前轮渲染项:思考(一行可点开,默认折叠)+ 工具(相邻聚合为组)+ 正文(纯 markdown 体) */
-const curSteps = computed<ProcessStep[]>(() => {
-  const list = curSegs.value;
+/** 某一轮的渲染项:思考(展开可见,头部可收起)+ 工具(相邻聚合为组)+ 正文(卡片内纯 markdown) */
+function stepsForRound(round: number): ProcessStep[] {
+  const list = segs.value.filter((s) => roundOf(s) === round);
   const out: ProcessStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
@@ -312,6 +310,30 @@ const curSteps = computed<ProcessStep[]>(() => {
     i = j - 1;
   }
   return out;
+}
+
+/** 当前轮渲染项(气泡里实际渲染的内容) */
+const curSteps = computed<ProcessStep[]>(() => stepsForRound(curRound.value));
+
+/* ---------- 轮次切换:上一轮内容在原位淡出收起(避免「内容突然整体消失」) ---------- */
+/** 淡出时长(ms;与 tailwind.css 的 round-fade-out 动画一致) */
+const FADE_MS = 220;
+/** 正在淡出的上一轮步骤(动画结束即清空,不常驻 DOM) */
+const fadingSteps = ref<ProcessStep[]>([]);
+let fadeTimer: number | undefined;
+watch(curRound, (now, prev) => {
+  if (prev === undefined || now <= prev) return;
+  const old = stepsForRound(prev).map((st) => ({ ...st, key: `fade-${st.key}` }));
+  if (old.length === 0) return;
+  fadingSteps.value = old;
+  if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
+  fadeTimer = window.setTimeout(() => {
+    fadingSteps.value = [];
+    fadeTimer = undefined;
+  }, FADE_MS);
+});
+onBeforeUnmount(() => {
+  if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
 });
 
 /* ---------- 过程状态行:当前动作 ---------- */
@@ -532,6 +554,17 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
                 <span v-if="prevSummary" class="round-fold-summary">{{ prevSummary }}</span>
                 <StepChevronIcon class="round-fold-chevron" />
               </button>
+              <!-- 上一轮内容在原位淡出收起(轮次切换不再瞬间消失) -->
+              <div v-if="fadingSteps.length" class="round-fading">
+                <div class="round-fading-inner">
+                  <component
+                    v-for="st in fadingSteps"
+                    :key="st.key"
+                    :is="st.comp"
+                    v-bind="st.props"
+                  />
+                </div>
+              </div>
               <component v-for="st in curSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
             </template>
 
