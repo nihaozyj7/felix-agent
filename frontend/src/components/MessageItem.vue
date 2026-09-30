@@ -266,10 +266,6 @@ const prevSummary = computed(() => {
   if (tools > 0) parts.push(`工具 ×${tools}`);
   return parts.join(' · ');
 });
-/** 折叠行是否展开(展开才构建/挂载步骤树) */
-const historyOpen = ref(false);
-/** 折叠行展开后的步骤(紧凑时间线) */
-const prevSteps = computed(() => buildStepList(prevSegs.value, () => false, true));
 
 /** 当前轮渲染项:思考(一行可点开,默认折叠)+ 工具(相邻聚合为组)+ 正文(纯 markdown 体) */
 const curSteps = computed<ProcessStep[]>(() => {
@@ -286,6 +282,8 @@ const curSteps = computed<ProcessStep[]>(() => {
       continue;
     }
     if (s.type === 'text') {
+      /* 本轮中间正文(其后仍有工具调用):不进气泡,只在过程弹层里可见 */
+      if (list.slice(i + 1).some((n) => n.type === 'tool')) continue;
       out.push({
         key: `text-${s.id}`,
         comp: FinalAnswer,
@@ -531,19 +529,14 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           <button
             v-if="prevSegs.length"
             class="round-fold"
-            :class="{ open: historyOpen }"
-            :aria-expanded="historyOpen"
-            :title="historyOpen ? '收起更早的回复' : '展开更早的回复'"
-            @click="historyOpen = !historyOpen"
+            title="查看更早步骤的完整过程"
+            @click="openProcess"
           >
             <span class="round-fold-icon"><CheckIcon /></span>
             <span class="round-fold-label">已完成 {{ prevCount }} 步</span>
             <span v-if="prevSummary" class="round-fold-summary">{{ prevSummary }}</span>
             <StepChevronIcon class="round-fold-chevron" />
           </button>
-          <div v-if="historyOpen" class="process-steps round-fold-body">
-            <component v-for="st in prevSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-          </div>
           <component v-for="st in curSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
         </template>
 
