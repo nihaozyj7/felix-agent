@@ -30,6 +30,8 @@ const props = defineProps<{
   streaming: boolean;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
+  /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
+  tokRate: number;
   contextTokens: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
@@ -123,6 +125,7 @@ const jumpToMsg = (id: string) => {
       :messages="messages"
       :streaming="streaming"
       :stream-rate="streamRate"
+      :tok-rate="tokRate"
       :on-save-attachment="onSaveAttachment"
       :on-read-attachment="onReadAttachment"
       :on-read-inline-html="onReadInlineHtml"

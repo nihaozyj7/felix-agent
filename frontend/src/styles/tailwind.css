@@ -338,6 +338,8 @@
   .proc-status.clickable { @apply -mx-1 px-1 rounded cursor-pointer; }
   .proc-status.clickable:hover { @apply bg-hover-overlay; }
   .proc-status-chevron { @apply w-3 h-3 flex-none opacity-60; transform: rotate(-90deg); }
+  /* 最近一分钟平均输出速率(tok/s) */
+  .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
   /* ---- 过程弹层(点气泡状态行展开的完整过程) ---- */
   .process-modal-body { @apply flex-1 min-h-0 overflow-y-auto px-4 py-3; }

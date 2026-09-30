@@ -76,3 +76,73 @@ export function avgSpeed(model: string): number {
   if (rate < 5 || rate > 2000) return SPEED_FALLBACK;
   return Math.round(rate);
 }
+
+/* ---------- token / 字符 比(实时 token 速率估算) ----------
+ * 流式过程中拿不到真实 usage(OpenAI 兼容接口只在结束时返回),因此用「该模型最近
+ * 若干条回复的真实 completionTokens ÷ 输出字符数」估算每个字符折合多少 token,
+ * 再据此把实时字符速率换算为 tok/s。 */
+
+const RATIO_KEY = 'wrc-token-ratios';
+const RATIO_MAX_PER_MODEL = 10;
+const RATIO_DEFAULT = 0.7; // 中英混合的粗略经验值(token / 字符)
+
+interface RatioSample {
+  model: string;
+  tokens: number;
+  chars: number;
+  t: number;
+}
+
+function loadRatios(): RatioSample[] {
+  try {
+    const raw = window.localStorage.getItem(RATIO_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? (arr as RatioSample[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRatios(samples: RatioSample[]) {
+  try {
+    window.localStorage.setItem(RATIO_KEY, JSON.stringify(samples));
+  } catch {
+    /* 忽略:估算回退默认比例 */
+  }
+}
+
+/** 记录一次「真实输出 token / 输出字符数」样本(用于估算实时 tok/s) */
+export function recordTokenRatio(model: string, tokens: number, chars: number): void {
+  if (!model || tokens <= 0 || chars <= 0) return;
+  const samples = loadRatios();
+  samples.push({ model, tokens, chars, t: Date.now() });
+  const seen: Record<string, number> = {};
+  const filtered = samples
+    .filter((s) => {
+      seen[s.model] = (seen[s.model] || 0) + 1;
+      return seen[s.model] <= RATIO_MAX_PER_MODEL;
+    })
+    .sort((a, b) => b.t - a.t);
+  saveRatios(filtered);
+}
+
+/** 该模型的 token/字符 比(无历史或异常时返回默认值) */
+export function tokenRatio(model: string): number {
+  const samples = loadRatios()
+    .filter((s) => s.model === model)
+    .sort((a, b) => b.t - a.t)
+    .slice(0, 5);
+  if (samples.length === 0) return RATIO_DEFAULT;
+  let tokens = 0;
+  let chars = 0;
+  for (const s of samples) {
+    tokens += s.tokens;
+    chars += s.chars;
+  }
+  if (chars <= 0) return RATIO_DEFAULT;
+  const ratio = tokens / chars;
+  // 钳制到合理区间:异常样本(如把非正文算进去)直接回退
+  if (ratio < 0.05 || ratio > 4) return RATIO_DEFAULT;
+  return ratio;
+}
