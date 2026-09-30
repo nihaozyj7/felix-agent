@@ -58,7 +58,7 @@
     │                         # / SettingsModal / ContextManagerModal / WorkspaceHistoryModal
     │                         # / ToolAskBar / ToolStepsDialog / Attachments / CodeBlock
     │                         # / HtmlPreview / TextPreview / FileChangesCard / Toast / Portal / icons
-    ├── src/utils/            # markdown 渲染 / 行内样式 / 工具名映射 / toolTokens / 模型上下文表 / 字体
+    ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名映射 / toolTokens / 模型上下文表 / 字体
     ├── src/styles/theme.css  # 双主题 CSS 变量(约 91KB)
     ├── src/types.ts          # 前端类型(会话/消息/步骤/附件/Settings 镜像)
     └── src/wails.d.ts        # window.runtime / window.go 类型声明(手写)
@@ -101,12 +101,12 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 顶栏 | 品牌「Bee 小蜜蜂助手」、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.tsx` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
 | 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
-| 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(思考块/内联工具条/附件/操作按钮/用量指标)、代码块、编辑模式、滚动跟随 | `MessageList.tsx`、`CodeBlock.tsx` | 流式事件渲染(见下) |
-| 对话记录 | 消息索引浮层,点击平滑滚动到对应消息 | `ChatPane.tsx`(浮层) | — |
+| 消息列表 | 用户气泡(复制/删除/重新回答)、AI 气泡(**过程状态行(含最近一分钟 tok/s)** + **当前轮内容**(思考一行可点开 / 工具 / 正文)+ **早前轮次折叠行** + 附件 + 操作按钮 + 用量指标)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(只挂载视口附近消息) | `MessageList.vue`、`MessageItem.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
+| 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
 | 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
 | 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.tsx` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
-**消息流渲染**(`MessageList.tsx`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**打字机播放**:数据到多少收多少(不阻塞),气泡按「该模型最近 3 条回复的平均输出速度」逐字播放,严格段序(思考播完才闭合、再播下一段,短思考不被瞬间闭合吞掉);done 后剩余内容继续播完,停止/异常立即全显。
+**消息流渲染**(`MessageList.vue`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率;严格段序(思考播完才轮到下一段);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
 
 **消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.tsx` 中实现。
 
@@ -132,7 +132,8 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 模型可调用 17 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
 
-- **过程状态行 + 过程弹层**(`MessageItem.vue` + `ProcessStatus.vue` + `ProcessModal.vue`):气泡内**只渲染一行过程状态行**,按当前动作切换——**思考中**(`思考中` + 转圈 + 已用时长)、**工具执行中**(工具名序列,正在执行的那个带转圈,右侧 `5 个工具调用 · 58 s`)、**正文输出中**(只留一颗呼吸灯,正文本身就在气泡里)、**完成后**(`11 次工具调用 · 58 s`,纯思考回复为 `N 段思考`);纯正文回复不留状态行。状态行整行可点(行尾箭头),弹出**过程弹层**(Portal + `.overlay`/`.dialog`,Esc / 点遮罩 / 关闭按钮皆可关)查看完整过程:单行小字时间线(去卡片边框、不显示参数摘要),同类工具(允许跨思考段,中间思考段收进组内展开区)聚合为「名称 ×N」并累加耗时。步骤树只在弹层打开时挂载(弹层 `defineAsyncComponent` 懒加载),历史消息不再累积步骤 DOM,多轮对话后界面不再因过程区节点过多而卡顿;
+- **回复气泡**(`MessageItem.vue`):气泡内**只渲染当前轮**(agent 工具循环的每一轮 = 思考 + 正文 + 工具),更早的轮次折成一行「✓ 已完成 N 步 · 思考 ×a · 工具 ×b」,点开才挂载该轮的步骤树——「下一个回复开始时销毁上一个回复」,气泡内任何时刻只有一份内容 DOM,长对话不再累积节点。当前轮里:思考收成一行「思考过程 · 思考中…」(默认折叠,点开看正文)、工具按相邻聚合为工具组、正文按 markdown 渲染;
+- **过程状态行 + 过程弹层**(`MessageItem.vue` + `ProcessStatus.vue` + `ProcessModal.vue`):气泡顶部一行过程状态行,按当前动作切换——**思考中**(`思考中` + 转圈 + 已用时长)、**工具执行中**(工具名序列,正在执行的那个带转圈,右侧 `5 个工具调用 · 58 s`)、**正文输出中**(只留一颗呼吸灯,正文本身就在气泡里)、**完成后**(`11 次工具调用 · 58 s`,纯思考回复为 `N 段思考`);流式期间状态行始终显示(便于看实时速率),完成后仅在确有过程内容时显示。右侧 meta 统一显示**已用时长 + 最近一分钟平均 tok/s**:流式期间用「该模型 token/字符 比」(`utils/speed.ts`,按完成回复的真实 usage 校准)把到达字符换算成估算 token,取 60s 滑动窗口的平均每秒 token 数(每秒重算,老样本过期自然回落);回复结束改用真实 usage 定格(该值只属于本条回复,不会串到历史气泡)。状态行整行可点(行尾箭头),弹出**过程弹层**(Portal + `.overlay`/`.dialog`,Esc / 点遮罩 / 关闭按钮皆可关)查看完整过程:单行小字时间线(去卡片边框、不显示参数摘要),同类工具(允许跨思考段,中间思考段收进组内展开区)聚合为「名称 ×N」并累加耗时。步骤树只在弹层打开时挂载(弹层 `defineAsyncComponent` 懒加载);
 - **工具详情**:在过程弹层里逐条展开查看:工具名称 / 参数 / 结果 / 附件 / 状态与用时;
 - **权限模型**(`permissionDecide` + `command_policy.go`):只读工具默认放行;`ask` 写操作弹出确认条(`ToolAskBar`,可看参数、「拒绝/允许一次」);`auto` 直接执行(写操作限工作区内);`yolo` 全部直接执行——但 `run_command` 在 yolo 下仍走**命令级风险分类**:命中高危命令表(del/rm/format/shutdown 等)、敏感组合(git push --force、npm publish、docker rmi 等)、工作区外路径/重定向、或经 `cmd /c` / `bash -c` / `ssh` / `wsl` / `docker exec` 等包装器嵌套的(递归深度 ≤5)一律仍需确认;
 - **循环检测**:相同「工具名+参数指纹」出现 3 次,或连续 8 轮调用相同工具名列表(参数变化的逃逸补充)→ 弹窗询问用户继续/结束,防死循环烧 token;
@@ -185,8 +186,9 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 对话特性
 
-- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 段事件逐块推送(思考段/正文段每轮独立);前端数据到多少收多少,气泡按「该模型最近 3 条回复平均输出速度」逐字播放(打字机节奏跟随真实输出,严格段序),实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格** / 分割线,代码块默认折叠 5 行、可全屏查看;
-- **思考过程**:思考段不再单独成块,统一归入过程状态行与过程弹层——思考期间状态行显示 `思考中 · 已用 x.x s`,思考内容在过程弹层里逐段查看(流式期间打开弹层可见实时增长);思考开关按模型自动映射参数(deepseek/qwen/kimi/glm 系与 o1–gpt-5 系各有对应字段,见 stream.go `thinkingParamRules`;纯推理模型如 reasoner 不注入);
+- **流式回复**:Go 端 SSE 流式调用,`chat:stream` 段事件逐块推送(思考段/正文段每轮独立);前端数据到多少收多少,回复按**句子/短句分批**出现(不是逐字打字机,批内不出现半句),节奏跟随本次输出的实时速率;实时 markdown 渲染——段落 / 列表 / 引用 / 代码块 / **表格** / 分割线,代码块默认折叠 5 行、可全屏查看;
+- **回复定位与滚动**:发送后把 AI 气泡**对齐到视口左上角**,回复自上而下生长;流式期间内容长高由 `ResizeObserver` 在同一帧跟随到底(无延迟);「滚动到底部」按钮用**收敛式滚动**(长对话里未渲染消息按估算高度会让一次性滚动到不了位),连续多帧校正后一步到底;用户上滑(滚轮 / 触摸)即取消跟随,滚回底部自动恢复。**长对话虚拟滚动**:消息数超过 60 条时只挂载视口上下 900px 内的消息,其余用等高占位块撑起滚动高度(滚动条长度、滚动到底、跳转定位仍然正确),气泡多时不再卡顿;
+- **思考过程**:思考不再铺成长文,收成一行「思考过程 · 思考中…」(默认折叠,点开看正文);完整过程在过程弹层里逐段查看(流式期间打开弹层可见实时增长);思考开关按模型自动映射参数(deepseek/qwen/kimi/glm 系与 o1–gpt-5 系各有对应字段,见 stream.go `thinkingParamRules`;纯推理模型如 reasoner 不注入);
 - **用量指标**:每条回复气泡下方显示 `↑输入token · ↓输出token · 缓存命中% · 速度 t/s`(速度 = 输出字符 ÷ 总时长),思考 token 单独计入;
 - **自动标题/摘要**:配置标题模型后,首条消息发出即异步生成会话标题与摘要(`GenerateMeta`);
 - **显示顺序控制**:工具调用发生时,前方正文立即渲染完成再显示工具条,避免「工具调用被前方文字推着走」;
