@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, useSlots } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, useSlots } from 'vue';
 import type { ChatMessage } from '../types';
 import { ArrowDownIcon, LogoIcon } from './icons';
 import MessageItem from './MessageItem.vue';
@@ -26,139 +26,106 @@ const props = defineProps<{
 const slots = useSlots();
 
 const containerRef = ref<HTMLDivElement | null>(null);
+const innerRef = ref<HTMLDivElement | null>(null);
 
-/* 滚动跟随:仅在"用户主动滚动"时打断。
- *  - 用户发送消息(新增 user 消息)时强制打开跟随并立即滚到底
- *  - 用户向上滚动(内容高度不变时 scrollTop 减小 = 滚轮向上/拖拽滚动条/键盘)时取消
- *  - 用户向下滚回底部时恢复
- *  - 内容高度变化(打字机文本增长/流式渲染中间状态导致的布局波动)引发的
- *    scrollTop 被动调整,不视为用户滚动,不打断跟随——这是关键:流式渲染中
- *    内容高度会自行波动(如代码块/表格等中间态解析、消息重排),浏览器会把
- *    scrollTop 自动拉回,若按"距底距离"判定会被误判为"用户离开底部",
- *    导致跟随被错误取消、后续输出不再滚动。 */
+/* ---------- 滚动跟随 ----------
+ * 自动跟随不再依赖 watch(messages)(布局变化发生在一帧之后,表现就是「有延迟」),
+ * 改用 ResizeObserver 直接监听内容区尺寸:内容一长高就在同一帧滚到底。
+ *  - 用户主动上滑(wheel up / touchmove / 拖滚动条)→ 取消跟随
+ *  - 滚回底部附近 → 恢复跟随
+ *  - 发送新消息 / 切换对话 → 强制打开跟随并滚到底 */
 let follow = false;
-let prevLen = 0;
-let prevConv = '';
-/* 上一次滚动位置与内容高度:用于区分"用户滚动"与"内容高度变化" */
-let lastScrollTop = 0;
-let lastScrollH = 0;
 
-/* 是否位于底部:用于显示"滚动到底部"悬浮按钮 */
+/* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
 
-/* 是否仍有消息在流式接收或打字机播放(done 后剩余内容播放期间也跟随滚动) */
+/* 是否仍有消息在流式接收或播放 */
 const anyLive = computed(() => props.streaming || props.messages.some((m) => m.streaming));
 
-/* 打开/切换对话:直接滚动到底部(长对话也一步到位) */
-watch(
-  () => props.convId,
-  () => {
-    if (prevConv === props.convId) return;
-    prevConv = props.convId;
-    scrollToBottom();
-  },
-  { flush: 'post' }
-);
-
-/* 首次挂载(首帧消息可能为空):一步到位滚到底 */
-onMounted(() => {
-  prevConv = props.convId;
-  scrollToBottom();
-});
-
-/* 流式/播放期间持续跟随:内容增长时跟着滚到底。
- * 用 flush:'post'(DOM 更新之后)避免 paint 后的一帧闪烁;
- * 仅流式接收期间生效(平时无新内容,不做跟随,节省性能)。 */
-watch(
-  [() => props.messages, anyLive],
-  () => {
-    const el = containerRef.value;
-    if (!el || !anyLive.value) return;
-    if (follow) {
-      el.scrollTop = el.scrollHeight;
-      atBottom.value = true;
+/* ---------- 收敛式滚动 ----------
+ * 列表项用 content-visibility 估算未渲染项的高度,一次性 scrollTop = scrollHeight 会落在
+ * 「虚高」位置(未渲染项按估高计算),等它们进入视口展开、真实高度变大后又离底——
+ * 表现就是「点一次只滚动一点点」。
+ * 这里连续多帧「设置目标位置 → 读 scrollHeight」,直到布局稳定才停,保证真正到底。 */
+function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
+  const el = containerRef.value;
+  if (!el) return;
+  let frames = 0;
+  let lastKey = Number.NaN;
+  let stable = 0;
+  const step = () => {
+    el.scrollTop = compute(el);
+    const key = el.scrollHeight + el.scrollTop;
+    if (Math.abs(key - lastKey) < 1) {
+      if (++stable >= 2) return;
+    } else {
+      stable = 0;
+      lastKey = key;
     }
-  },
-  { flush: 'post' }
-);
+    if (++frames < maxFrames) requestAnimationFrame(step);
+  };
+  step();
+}
 
-/* 新用户消息 → 打开跟随并立即滚到底。
- * 注意:发送消息时 App.tsx 把 user 消息与 AI 占位消息同一批次加入,最后一条是
- * role='ai' 的占位,不能按「最后一条是 user」判定;改为检查新增消息中是否含 user。
- * 用 flush:'post'(DOM 提交后 scrollHeight 已含新消息)并追加一帧双保险:
- * 首 chunk 到来前没有新的 messages 变化触发再次滚动,必须一次到位,
- * 否则会停在"差一点"的位置。 */
-watch(
-  () => props.messages,
-  (msgs) => {
-    const len = msgs.length;
-    if (len > prevLen) {
-      const added = msgs.slice(prevLen);
-      if (added.some((m) => m.role === 'user')) {
-        follow = true;
-        const el = containerRef.value;
-        if (el) {
-          el.scrollTop = el.scrollHeight;
-          atBottom.value = true;
-          /* 布局完全稳定后再确保一次到底(双保险) */
-          requestAnimationFrame(() => {
-            if (el && el.scrollTop < el.scrollHeight - el.clientHeight - 2) {
-              el.scrollTop = el.scrollHeight;
-            }
-          });
-        }
-      }
-    }
-    prevLen = len;
-  },
-  { flush: 'post' }
-);
+/** 强制打开跟随并滚动到底(收敛式,长对话也一步到位) */
+const scrollToBottom = () => {
+  follow = true;
+  atBottom.value = true;
+  settleScroll((el) => el.scrollHeight);
+};
 
-/* 滚动处理:区分"用户主动滚动"与"内容高度变化导致的被动位移"。
- * 仅流式接收期间维护自动跟随;平时(无新内容)只更新"滚动到底部"按钮状态,
- * 不做跟随判定,节省性能。
- *  - 内容高度不变时 scrollTop 减小 = 用户主动上滑(滚轮向上/拖拽滚动条/键盘)
- *    → 取消跟随;滚回底部附近 → 恢复跟随
- *  - 内容高度变化(打字机增长/流式渲染布局波动)且正在跟随 → 不被视为用户滚动,
- *    直接滚回新底部(覆盖浏览器对 scrollTop 的 clamp 回拉,消除悬空) */
+/* 打开/切换对话:直接滚动到底部 */
+watch(() => props.convId, () => scrollToBottom(), { flush: 'post' });
+
+/* 滚动:只维护「是否在底部」与「回到底部恢复跟随」。
+ * 取消跟随交给明确的用户意图(wheel / touchmove),避免内容长高引发的被动位移被误判。 */
 const handleScroll = () => {
   const el = containerRef.value;
   if (!el) return;
-  const st = el.scrollTop;
-  const nearBottom = el.scrollHeight - st - el.clientHeight < 40;
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   atBottom.value = nearBottom;
-  /* 非流式期间不维护自动跟随(节省性能) */
-  if (!anyLive.value) return;
-  const scrollH = el.scrollHeight;
-  const contentChanged = Math.abs(scrollH - lastScrollH) > 2;
-  lastScrollH = scrollH;
-  if (!contentChanged) {
-    /* 内容没变:scrollTop 变化只可能来自用户操作 */
-    const delta = st - lastScrollTop;
-    if (delta < -1) {
-      /* 用户向上滚动 → 取消自动跟随 */
-      follow = false;
-    } else if (nearBottom) {
-      /* 用户滚回底部 → 恢复自动跟随 */
-      follow = true;
-    }
-  } else if (follow) {
-    /* 内容高度变化且正在跟随:滚回新底部,不被视为用户滚动 */
-    el.scrollTop = el.scrollHeight;
-    atBottom.value = true;
-    lastScrollTop = el.scrollTop;
-    return;
-  }
-  lastScrollTop = st;
+  if (nearBottom) follow = true;
+  else if (anyLive.value) follow = false;
 };
 
-const scrollToBottom = () => {
-  const el = containerRef.value;
-  if (!el) return;
-  el.scrollTop = el.scrollHeight;
-  follow = true;
-  atBottom.value = true;
+/* 滚轮上滑 = 明确的用户意图,立即取消跟随 */
+const onWheel = (e: WheelEvent) => {
+  if (e.deltaY < 0) follow = false;
 };
+const onTouchMove = () => {
+  follow = false;
+};
+
+/* ResizeObserver:内容尺寸变化时在同一帧内跟随到底(消除自动滚动延迟) */
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  scrollToBottom();
+  ro = new ResizeObserver(() => {
+    const el = containerRef.value;
+    if (!el || !follow) return;
+    el.scrollTop = el.scrollHeight;
+    atBottom.value = true;
+  });
+  if (innerRef.value) ro.observe(innerRef.value);
+  if (containerRef.value) ro.observe(containerRef.value);
+});
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  ro = null;
+});
+
+/* 用户发送消息(user 消息与 AI 占位同批加入,需检查新增项中是否含 user):
+ * 强制打开跟随并滚到底——首 chunk 到来前没有尺寸变化触发跟随,必须一次到位。 */
+watch(
+  () => props.messages,
+  (msgs, old) => {
+    const oldLen = old ? old.length : 0;
+    if (msgs.length > oldLen && msgs.slice(oldLen).some((m) => m.role === 'user')) {
+      scrollToBottom();
+    }
+  },
+  { flush: 'post' }
+);
 
 /* footer(对话结束 diff 卡片)出现时滚到底部,保证用户看得到 */
 watch(
@@ -171,33 +138,41 @@ watch(
 
 <template>
   <div class="relative flex-1 min-h-0 flex flex-col">
-    <div class="flex-1 overflow-y-auto px-[22px] pt-[18px] pb-2.5 flex flex-col gap-4 scroll" ref="containerRef" @scroll="handleScroll">
-      <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
-        <div class="w-[52px] h-[52px] rounded-lg bg-weak-card text-text-secondary flex items-center justify-center mb-1">
-          <LogoIcon width="24" height="24" />
+    <div
+      class="flex-1 overflow-y-auto px-[22px] pt-[18px] pb-2.5 scroll"
+      ref="containerRef"
+      @scroll.passive="handleScroll"
+      @wheel.passive="onWheel"
+      @touchmove.passive="onTouchMove"
+    >
+      <div ref="innerRef" class="min-h-full flex flex-col gap-4">
+        <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
+          <div class="w-[52px] h-[52px] rounded-lg bg-weak-card text-text-secondary flex items-center justify-center mb-1">
+            <LogoIcon width="24" height="24" />
+          </div>
+          <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
+          <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Bee 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
         </div>
-        <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
-        <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Bee 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
+        <MessageItem
+          v-for="m in messages"
+          :key="m.id"
+          :conv-id="convId"
+          :msg="m"
+          :stream-rate="streamRate"
+          :on-save-attachment="onSaveAttachment"
+          :on-read-attachment="onReadAttachment"
+          :on-read-inline-html="onReadInlineHtml"
+          :on-save-folder="onSaveFolder"
+          :on-regenerate="onRegenerate"
+          :on-fork="onFork"
+          :on-edit-msg="onEditMsg"
+          :on-delete-msg="onDeleteMsg"
+          :on-reanswer="onReanswer"
+          :on-open-path="onOpenPath"
+        />
+        <!-- 消息流末尾附加内容(如对话结束自动 diff 卡片) -->
+        <slot name="footer" />
       </div>
-      <MessageItem
-        v-for="m in messages"
-        :key="m.id"
-        :conv-id="convId"
-        :msg="m"
-        :stream-rate="streamRate"
-        :on-save-attachment="onSaveAttachment"
-        :on-read-attachment="onReadAttachment"
-        :on-read-inline-html="onReadInlineHtml"
-        :on-save-folder="onSaveFolder"
-        :on-regenerate="onRegenerate"
-        :on-fork="onFork"
-        :on-edit-msg="onEditMsg"
-        :on-delete-msg="onDeleteMsg"
-        :on-reanswer="onReanswer"
-        :on-open-path="onOpenPath"
-      />
-      <!-- 消息流末尾附加内容(如对话结束自动 diff 卡片) -->
-      <slot name="footer" />
     </div>
     <button
       v-if="messages.length > 0 && !atBottom"
