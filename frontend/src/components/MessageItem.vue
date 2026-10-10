@@ -227,7 +227,7 @@ function stepsForRound(round: number): ProcessStep[] {
       out.push({
         key: `think-${s.id}`,
         comp: ThinkingStep,
-        props: { text: s.text, streaming: s.open, autoExpand: false, startOpen: true, roundInfo: roundInfo(s) },
+        props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
       });
       continue;
     }
