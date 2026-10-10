@@ -33,7 +33,7 @@ export const MODEL_CONTEXT_TABLE: Record<string, number> = {
 /**
  * 计算某模型的上下文 token 上限。
  * setting 为数字时直接采用(用户自定义);为 'auto' 时查内置表,
- * 表内未收录返回 null(状态栏不显示占比)。
+ * 表内未收录返回 null。
  */
 export function contextLimitFor(model: string, setting: number | 'auto'): number | null {
   if (setting !== 'auto' && typeof setting === 'number' && setting > 0) return setting;
@@ -42,6 +42,19 @@ export function contextLimitFor(model: string, setting: number | 'auto'): number
     if (m.includes(key)) return limit;
   }
   return null;
+}
+
+/** auto 模式表内未收录时的兜底上限:与 Go 端 agent.DefaultContextTokens 一致,
+ * 保证「Go 按 128K 做压缩判定」与「前端显示的进度条」口径统一。 */
+export const DEFAULT_CONTEXT_TOKENS = 131_072;
+
+/**
+ * 带兜底的上下文上限解析:状态栏进度条 / 上下文画布 / StartStream 请求参数统一用它。
+ * 表内未收录(或模型名为空)时返回 DEFAULT_CONTEXT_TOKENS——进度条与统计永不消失,
+ * 调用方可用 contextLimitFor 是否为 null 判断「该值为估算」。
+ */
+export function resolveContextLimit(model: string, setting: number | 'auto'): number {
+  return contextLimitFor(model, setting) ?? DEFAULT_CONTEXT_TOKENS;
 }
 
 /** token 数格式化:≥1M 显示 M,≥10000 显示 K,其余完整数字 */
