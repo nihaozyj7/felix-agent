@@ -18,7 +18,7 @@ import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
 import { toolLabel } from './utils/toolNames';
-import { contextLimitFor } from './utils/context';
+import { resolveContextLimit } from './utils/context';
 import { cutoffStart } from './utils/contextCanvas';
 import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
 import { nextStopAfter, scanBatchStops } from './utils/sentences';
@@ -1369,7 +1369,7 @@ const sendPrompt = (
 
   /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
    * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
-  const maxContextTokens = contextLimitFor(model.value, settings.value.contextLimit) ?? 131072;
+  const maxContextTokens = resolveContextLimit(model.value, settings.value.contextLimit);
   go.main.App.StartStream({
     prompt,
     history,
@@ -1925,7 +1925,7 @@ const toggleTheme = () =>
     v-if="contextOpen"
     :open="contextOpen"
     :messages="active ? active.messages : []"
-    :ctxLimit="contextLimitFor(model, settings.contextLimit) ?? 0"
+    :ctxLimit="resolveContextLimit(model, settings.contextLimit)"
     :compressThreshold="settings.compressThreshold"
     :cutoffMsgId="active?.cutoffMsgId"
     :preview="previewHistory"

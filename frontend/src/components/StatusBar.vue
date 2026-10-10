@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, TokenIcon } from './icons';
 import type { ConversationUsage } from '../types';
-import { contextLimitFor, fmtTokens } from '../utils/context';
+import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
 
 const props = defineProps<{
   model: string;
@@ -29,10 +29,12 @@ function shortPath(p: string, n = 30): string {
   return `${head}…${tail}`;
 }
 
-/* 上下文占比 = 最近一次请求的输入 token ÷ 模型上下文上限
- * (用最近一次而非累计,避免 agent 多轮工具调用时历史重复计入导致占比虚高;
- * 旧数据缺 lastInputTokens 时回退到累计输入) */
-const limit = computed(() => contextLimitFor(props.model, props.contextLimit));
+/* 上下文占比 = 最近一次请求的输入 token ÷ 模型上下文上限。
+ * 上限用 resolveContextLimit 兜底:模型名为空或 auto 模式表内未收录时按默认 128K
+ * 计算(与 Go 端压缩判定同口径),进度条与统计恒显示,不再整块消失;
+ * estimated = 该上限为估算值(tooltip 中标注,提示可在设置里指定具体值)。 */
+const limit = computed(() => resolveContextLimit(props.model, props.contextLimit));
+const estimated = computed(() => contextLimitFor(props.model, props.contextLimit) === null);
 const used = computed(() => props.usage?.inputTokens || 0);
 const lastIn = computed(() => props.usage?.lastInputTokens ?? used.value);
 const pct = computed(() => {
@@ -101,7 +103,8 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
               ? `上下文占用已达压缩阈值 ${compressThreshold}%,继续对话将自动压缩旧消息`
               : ctxState === 'warn'
                 ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${compressThreshold}%)`
-                : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit!)}(${Math.round(pct)}%)`
+                : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)` +
+                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「上下文数量」中指定具体值` : '')
           "
         >
           <ContextGaugeIcon />
