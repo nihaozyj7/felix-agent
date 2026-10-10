@@ -11,7 +11,6 @@ import {
   ForkIcon,
   LogoIcon,
   RefreshIcon,
-  StepChevronIcon,
   TrashIcon,
   UserIcon,
 } from './icons';
@@ -193,29 +192,13 @@ function buildStepList(list: Seg[], compact = false): StepRender[] {
 /** 展示附件(show_files 带附件)平铺在卡片内容末尾 */
 const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible)));
 
-/* ---------- 轮次折叠:气泡内只渲染「当前轮」,更早的轮次收成一行 ----------
- * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。气泡里只渲染当前轮
- * (通常是最终答案那一轮),更早的轮次折成一行「已完成 N 步」,点开才挂载步骤树——
- * 于是「下一个回复开始时销毁上一个回复」,气泡内任何时刻只有一份内容 DOM。 */
+/* ---------- 全轮平铺:气泡内按轮次顺序渲染全部内容(恢复早期 66c2779 样式) ----------
+ * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。历史上气泡曾把
+ * 早前轮次折成一行(3ad2330),现改为「全部轮次恒平铺」:每轮内部仍按段序渲染
+ * 思考(可折叠)+ 正文 + 工具,轮与轮之间用一条细分隔线断开;状态行/过程弹层
+ * 与统计口径(dataSegs)不受影响。 */
 /** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
 const roundOf = (s: Seg): number => s.round ?? 0;
-/** 当前轮 = 最大轮次(旧数据/纯正文回复无 round → 恒 0 → 全部段即一轮,天然兼容) */
-const curRound = computed(() => segs.value.reduce((m, s) => Math.max(m, roundOf(s)), 0));
-/** 早前轮次段(折叠成一行) */
-const prevSegs = computed(() => segs.value.filter((s) => roundOf(s) < curRound.value));
-/** 折叠行的步骤数(思考 + 工具调用;展示附件不计入) */
-const prevCount = computed(
-  () => prevSegs.value.filter((s) => s.type !== 'tool' || s.tool !== 'show_files').length
-);
-/** 折叠行摘要:思考段数 · 工具调用次数 */
-const prevSummary = computed(() => {
-  const parts: string[] = [];
-  const thinks = prevSegs.value.filter((s) => s.type === 'think').length;
-  const tools = prevSegs.value.filter((s) => s.type === 'tool' && s.tool !== 'show_files').length;
-  if (thinks > 0) parts.push(`思考 ×${thinks}`);
-  if (tools > 0) parts.push(`工具 ×${tools}`);
-  return parts.join(' · ');
-});
 
 /** 某一轮的渲染项:思考(展开可见,头部可收起)+ 工具(相邻聚合为组)+ 正文(卡片内纯 markdown) */
 function stepsForRound(round: number): ProcessStep[] {
@@ -264,28 +247,11 @@ function stepsForRound(round: number): ProcessStep[] {
   return out;
 }
 
-/** 当前轮渲染项(气泡里实际渲染的内容) */
-const curSteps = computed<ProcessStep[]>(() => stepsForRound(curRound.value));
-
-/* ---------- 轮次切换:上一轮内容在原位淡出收起(避免「内容突然整体消失」) ---------- */
-/** 淡出时长(ms;与 tailwind.css 的 round-fade-out 动画一致) */
-const FADE_MS = 220;
-/** 正在淡出的上一轮步骤(动画结束即清空,不常驻 DOM) */
-const fadingSteps = ref<ProcessStep[]>([]);
-let fadeTimer: number | undefined;
-watch(curRound, (now, prev) => {
-  if (prev === undefined || now <= prev) return;
-  const old = stepsForRound(prev).map((st) => ({ ...st, key: `fade-${st.key}` }));
-  if (old.length === 0) return;
-  fadingSteps.value = old;
-  if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
-  fadeTimer = window.setTimeout(() => {
-    fadingSteps.value = [];
-    fadeTimer = undefined;
-  }, FADE_MS);
-});
-onBeforeUnmount(() => {
-  if (fadeTimer !== undefined) window.clearTimeout(fadeTimer);
+/** 全部轮次按段序分组(旧数据/纯正文回复无 round → 单组,天然兼容;
+ * 轮次间渲染 .round-sep 分隔线断开相邻轮次) */
+const roundGroups = computed<{ round: number; steps: ProcessStep[] }[]>(() => {
+  const rounds = [...new Set(segs.value.map(roundOf))].sort((a, b) => a - b);
+  return rounds.map((r) => ({ round: r, steps: stepsForRound(r) }));
 });
 
 /* ---------- 过程状态行:当前动作 ---------- */
@@ -318,7 +284,7 @@ const statusVisible = computed(() => !!props.msg.streaming || dataSegs.value.len
 
 /** 回复卡片是否有内容区:等待首字时只有头部,不渲染空的正文区 */
 const hasBody = computed(
-  () => curSteps.value.length > 0 || prevSegs.value.length > 0 || attachSteps.value.length > 0
+  () => roundGroups.value.some((g) => g.steps.length > 0) || attachSteps.value.length > 0
 );
 
 /* ---------- 过程弹层:完整时间线(思考 / 工具 / 正文) ---------- */
@@ -488,37 +454,24 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             />
           </div>
           <div v-if="hasBody" class="ai-reply-body">
-            <!-- 早前轮次折叠成一行(点开过程弹层看完整过程);单轮回复 prevSegs 为空不显示 -->
-            <button
-              v-if="prevSegs.length"
-              class="round-fold"
-              title="查看更早步骤的完整过程"
-              @click="openProcess"
-            >
-              <span class="round-fold-icon"><CheckIcon /></span>
-              <span class="round-fold-label">已完成 {{ prevCount }} 步</span>
-              <span v-if="prevSummary" class="round-fold-summary">{{ prevSummary }}</span>
-              <StepChevronIcon class="round-fold-chevron" />
-            </button>
-            <!-- 上一轮内容在原位淡出收起(轮次切换不再瞬间消失) -->
-            <div v-if="fadingSteps.length" class="round-fading">
-              <div class="round-fading-inner">
-                <component
-                  v-for="st in fadingSteps"
-                  :key="st.key"
-                  :is="st.comp"
-                  v-bind="st.props"
-                />
-              </div>
-            </div>
-            <component v-for="st in curSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+            <!-- 全部轮次恒平铺:每轮 思考(可折叠) → 正文 → 工具,轮间细分隔线断开;
+             * 早前轮次不再折成一行,过程细节仍可点头部状态行进弹层看完整时间线 -->
+            <template v-for="(grp, gi) in roundGroups" :key="grp.round">
+              <div v-if="gi > 0" class="round-sep" />
+              <component
+                v-for="st in grp.steps"
+                :key="st.key"
+                :is="st.comp"
+                v-bind="st.props"
+              />
+            </template>
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </div>
         </div>
 
-        <!-- 过程弹层:点头部状态行 / 折叠条打开,完整过程(思考 / 工具 / 中间正文)只在打开时挂载 -->
+        <!-- 过程弹层:点头部状态行打开,完整过程(思考 / 工具 / 中间正文)只在打开时挂载 -->
         <ProcessModal
           v-if="processOpen"
           :steps="processSteps"
