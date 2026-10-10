@@ -59,27 +59,25 @@ const segs = computed<Seg[]>(() => {
   return legacyToSegments(msg);
 });
 
-/* 思考段(输出块 meta 显示「第 X/N 段」分段信息) */
-const thinkSegs = computed(() => segs.value.filter((s) => s.type === 'think'));
-
-/* 最后一段正文(段序判定,不依赖 id——legacy 消息多个正文段共用 text-legacy id):
- * 渲染为最终答案气泡;之前的正文段为「输出」卡片 */
-const lastTextIdx = computed(() => {
-  let last = -1;
-  for (let i = 0; i < segs.value.length; i++) if (segs.value[i].type === 'text') last = i;
-  return last;
+/* 数据段序列(状态行 / 统计 / 过程弹层用):直接反映 Go 端实时到达状态,不随播放
+ * 进度滞后——播放视图会把工具段排到正文播完之后才显示,状态行若跟视图会丢失
+ * 「正在执行的工具名 + 转圈」,弹层也会缺正在排队的步骤。 */
+const dataSegs = computed<Seg[]>(() => {
+  const msg = props.msg;
+  if (msg.segments && msg.segments.length > 0) return msg.segments;
+  return legacyToSegments(msg);
 });
-const lastTextSeg = computed(() =>
-  lastTextIdx.value >= 0 ? (segs.value[lastTextIdx.value] as Extract<Seg, { type: 'text' }>) : undefined
-);
+
+/* 思考段(状态行统计与输出块 meta 的「第 X/N 段」分段信息;数据层口径) */
+const thinkSegs = computed(() => dataSegs.value.filter((s) => s.type === 'think'));
 
 /* 展示附件段(show_files 带附件):平铺在最终答案之后 */
 const showSegs = computed(() => segs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
 
-/* ---------- 过程状态行:统计口径 ---------- */
+/* ---------- 过程状态行:统计口径(数据层:实时反映到达状态,不等播放进度) ---------- */
 /** 工具段(不含展示附件 show_files) */
 const toolSegs = computed(() =>
-  segs.value.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
+  dataSegs.value.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
 );
 /** 工具调用总数 */
 const toolCount = computed(() => toolSegs.value.length);
@@ -94,30 +92,6 @@ const toolNames = computed(() => toolSegs.value.map((s) => s.label || toolLabel(
 /** 正在执行的工具下标(-1 = 无) */
 const runningToolIdx = computed(() => toolSegs.value.findIndex((s) => s.status === 'running'));
 
-/* 是否已进入「最终答案」阶段:乐观预判——数据层最后一段正文其后没有工具段,
- * 即视为最终答案(正文开口就渲染成最终答案气泡,流式打字可见);若随后 tool_begin 到达,
- * 「其后有工具段」会让本计算自动回退为 false,该正文段转为过程内容(只进过程弹层)。
- * 或消息已完成(非流式)。 */
-const finalStarted = computed(() => {
-  const msg = props.msg;
-  if (!msg.streaming) return true;
-  const segs = msg.segments ?? [];
-  let lastTextIdx = -1;
-  for (let i = segs.length - 1; i >= 0; i--) {
-    if (segs[i].type === 'text') {
-      lastTextIdx = i;
-      break;
-    }
-  }
-  if (lastTextIdx < 0) return false; // 尚无正文段
-  for (let i = lastTextIdx + 1; i < segs.length; i++) {
-    const s = segs[i];
-    // show_files 是最终答案后的展示附件段,不算工具调用回合
-    if (s.type === 'tool' && s.tool !== 'show_files') return false;
-  }
-  return true;
-});
-
 /** show_files 无附件段不渲染(与 React 版 renderStep 返回 null 等价) */
 const isVisible = (s: Seg) =>
   !(s.type === 'tool' && s.tool === 'show_files' && !(s.attachments && s.attachments.length > 0));
@@ -125,9 +99,9 @@ const isVisible = (s: Seg) =>
 /* ---------- 段渲染列表(React renderStep 的等价物) ---------- */
 type StepRender = ProcessStep;
 
-/** 把段序列转成「组件 + props」渲染描述;isFinal 判定正文段是否渲染为最终答案气泡。
+/** 把段序列转成「组件 + props」渲染描述(过程弹层 / 附件平铺用)。
  * 相邻的 think + text 合并为一个「输出块」(思考灰色 + 正文);孤立段单独渲染。 */
-function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = false): StepRender[] {
+function buildStepList(list: Seg[], compact = false): StepRender[] {
   const out: StepRender[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
@@ -135,19 +109,11 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
       const next = list[i + 1];
       if (next && next.type === 'text') {
         // 思考 + 正文 合并
-        if (isFinal(next)) {
-          out.push({
-            key: `final-${i}`,
-            comp: FinalAnswer,
-            props: { think: s, seg: next, pk: 'm-final', onOpenPath: props.onOpenPath },
-          });
-        } else {
-          out.push({
-            key: `out-${i}`,
-            comp: RoundOutput,
-            props: { think: s, seg: next, pk: `m${i}`, onOpenPath: props.onOpenPath },
-          });
-        }
+        out.push({
+          key: `out-${i}`,
+          comp: RoundOutput,
+          props: { think: s, seg: next, pk: `m${i}`, onOpenPath: props.onOpenPath },
+        });
         i++; // 跳过已合并的正文段
       } else {
         out.push({
@@ -157,19 +123,11 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
         });
       }
     } else if (s.type === 'text') {
-      if (isFinal(s)) {
-        out.push({
-          key: `final-${i}`,
-          comp: FinalAnswer,
-          props: { seg: s, pk: 'm-final', onOpenPath: props.onOpenPath },
-        });
-      } else {
-        out.push({
-          key: `out-${i}`,
-          comp: RoundOutput,
-          props: { seg: s, pk: `m${i}`, onOpenPath: props.onOpenPath },
-        });
-      }
+      out.push({
+        key: `out-${i}`,
+        comp: RoundOutput,
+        props: { seg: s, pk: `m${i}`, onOpenPath: props.onOpenPath },
+      });
     } else if (s.tool === 'show_files' && s.attachments && s.attachments.length > 0) {
       out.push({
         key: `attach-${i}`,
@@ -232,12 +190,8 @@ function buildStepList(list: Seg[], isFinal: (s: Seg) => boolean, compact = fals
   return out;
 }
 
-/* 最终答案 + 附件:气泡里只渲染这两样(过程细节交给 ② 的过程弹层) */
-/** 渲染为最终答案气泡的正文段:已进入最终答案阶段(= 其后没有工具段)才渲染;
- * 中间正文段(其后仍有工具调用)不进气泡,只计入状态行 */
-const finalTextSeg = computed(() => (finalStarted.value ? lastTextSeg.value : undefined));
-/** 展示附件(show_files 带附件)平铺在最终答案之后 */
-const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible), () => false));
+/** 展示附件(show_files 带附件)平铺在卡片内容末尾 */
+const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible)));
 
 /* ---------- 轮次折叠:气泡内只渲染「当前轮」,更早的轮次收成一行 ----------
  * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。气泡里只渲染当前轮
@@ -245,9 +199,7 @@ const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible
  * 于是「下一个回复开始时销毁上一个回复」,气泡内任何时刻只有一份内容 DOM。 */
 /** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
 const roundOf = (s: Seg): number => s.round ?? 0;
-/** 是否存在明确轮次信息(旧数据/纯正文回复没有,走旧渲染路径) */
-const roundMode = computed(() => segs.value.some((s) => typeof s.round === 'number'));
-/** 当前轮 = 最大轮次 */
+/** 当前轮 = 最大轮次(旧数据/纯正文回复无 round → 恒 0 → 全部段即一轮,天然兼容) */
 const curRound = computed(() => segs.value.reduce((m, s) => Math.max(m, roundOf(s)), 0));
 /** 早前轮次段(折叠成一行) */
 const prevSegs = computed(() => segs.value.filter((s) => roundOf(s) < curRound.value));
@@ -280,10 +232,10 @@ function stepsForRound(round: number): ProcessStep[] {
       continue;
     }
     if (s.type === 'text') {
-      /* 本轮中间正文(其后仍有工具调用):不进气泡,只在过程弹层里可见 */
-      if (list.slice(i + 1).some((n) => n.type === 'tool')) continue;
+      /* 中间正文(其后仍有工具调用)也直接进卡片:原实现会跳过它导致模型中间发言
+       * 只能在过程弹层看到——正文出现后随工具调用「消失」正是本次要修的症状 */
       out.push({
-        key: `text-${s.id}`,
+        key: `text-${i}-${s.id}`,
         comp: FinalAnswer,
         props: { seg: s, pk: `b-${s.id}`, plain: true, onOpenPath: props.onOpenPath },
       });
@@ -340,16 +292,16 @@ onBeforeUnmount(() => {
 /** 段是否仍在进行中(思考/正文正在流式接收,或工具仍在运行) */
 const isSegRunning = (s: Seg) => (s.type === 'tool' ? s.status === 'running' : s.open);
 
-/** 仍在进行中的最后一个段(决定状态行显示什么) */
+/** 仍在进行中的最后一个段(决定状态行显示什么;数据层口径:不等播放进度) */
 const runningSeg = computed<Seg | undefined>(() => {
-  const list = segs.value;
+  const list = dataSegs.value;
   for (let i = list.length - 1; i >= 0; i--) if (isSegRunning(list[i])) return list[i];
   return undefined;
 });
 
 /** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
 const statusState = computed<ProcessState>(() => {
-  if (segs.value.length === 0) return 'waiting';
+  if (dataSegs.value.length === 0) return 'waiting';
   const s = runningSeg.value;
   if (!s) return 'done';
   if (s.type === 'tool') return 'tools';
@@ -362,27 +314,22 @@ const hasProcess = computed(() => toolCount.value > 0 || roundCount.value > 0);
 
 /** 状态行是否渲染:只要这条回复正在流式或已有内容就显示——完成后不再消失,
  * 于是纯正文回复(无思考无工具)也能看到「时长 · tok/s」与过程入口。 */
-const statusVisible = computed(() => !!props.msg.streaming || segs.value.length > 0);
+const statusVisible = computed(() => !!props.msg.streaming || dataSegs.value.length > 0);
 
 /** 回复卡片是否有内容区:等待首字时只有头部,不渲染空的正文区 */
-const hasBody = computed(() =>
-  roundMode.value
-    ? curSteps.value.length > 0 || prevSegs.value.length > 0 || attachSteps.value.length > 0
-    : !!finalTextSeg.value || attachSteps.value.length > 0
+const hasBody = computed(
+  () => curSteps.value.length > 0 || prevSegs.value.length > 0 || attachSteps.value.length > 0
 );
 
-/* ---------- 过程弹层:完整过程(思考 / 工具 / 中间正文) ---------- */
+/* ---------- 过程弹层:完整时间线(思考 / 工具 / 正文) ---------- */
 /** 过程弹层是否打开 */
 const processOpen = ref(false);
-/** 过程段:除「最终答案正文段」与展示附件之外的段,按段序(思考 / 工具 / 中间正文) */
-const processSegs = computed(() => {
-  const finalIdx = finalTextSeg.value ? lastTextIdx.value : -1;
-  return segs.value.filter(
-    (s, i) => i !== finalIdx && !(s.type === 'tool' && s.tool === 'show_files')
-  );
-});
+/** 过程段:除展示附件之外的全部段(弹层 = 完整时间线,数据层口径:不等播放进度) */
+const processSegs = computed(() =>
+  dataSegs.value.filter((s) => !(s.type === 'tool' && s.tool === 'show_files'))
+);
 /** 过程步骤渲染项(弹层内容;统一紧凑时间线) */
-const processSteps = computed(() => buildStepList(processSegs.value, () => false, true));
+const processSteps = computed(() => buildStepList(processSegs.value, true));
 /** 弹层头部摘要(思考段数 / 工具调用次数) */
 const processSummary = computed(() => {
   const parts: string[] = [];
@@ -541,43 +488,30 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             />
           </div>
           <div v-if="hasBody" class="ai-reply-body">
-            <!-- 轮次折叠模式(agent 多轮回复):气泡内只渲染当前轮,更早的轮次收成一行,点开在弹层看完整过程 -->
-            <template v-if="roundMode">
-              <button
-                v-if="prevSegs.length"
-                class="round-fold"
-                title="查看更早步骤的完整过程"
-                @click="openProcess"
-              >
-                <span class="round-fold-icon"><CheckIcon /></span>
-                <span class="round-fold-label">已完成 {{ prevCount }} 步</span>
-                <span v-if="prevSummary" class="round-fold-summary">{{ prevSummary }}</span>
-                <StepChevronIcon class="round-fold-chevron" />
-              </button>
-              <!-- 上一轮内容在原位淡出收起(轮次切换不再瞬间消失) -->
-              <div v-if="fadingSteps.length" class="round-fading">
-                <div class="round-fading-inner">
-                  <component
-                    v-for="st in fadingSteps"
-                    :key="st.key"
-                    :is="st.comp"
-                    v-bind="st.props"
-                  />
-                </div>
+            <!-- 早前轮次折叠成一行(点开过程弹层看完整过程);单轮回复 prevSegs 为空不显示 -->
+            <button
+              v-if="prevSegs.length"
+              class="round-fold"
+              title="查看更早步骤的完整过程"
+              @click="openProcess"
+            >
+              <span class="round-fold-icon"><CheckIcon /></span>
+              <span class="round-fold-label">已完成 {{ prevCount }} 步</span>
+              <span v-if="prevSummary" class="round-fold-summary">{{ prevSummary }}</span>
+              <StepChevronIcon class="round-fold-chevron" />
+            </button>
+            <!-- 上一轮内容在原位淡出收起(轮次切换不再瞬间消失) -->
+            <div v-if="fadingSteps.length" class="round-fading">
+              <div class="round-fading-inner">
+                <component
+                  v-for="st in fadingSteps"
+                  :key="st.key"
+                  :is="st.comp"
+                  v-bind="st.props"
+                />
               </div>
-              <component v-for="st in curSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-            </template>
-
-            <!-- 旧数据 / 纯正文回复(无轮次信息):答案正文 + 展示附件 -->
-            <template v-else>
-              <FinalAnswer
-                v-if="finalTextSeg"
-                :seg="finalTextSeg"
-                pk="m-final"
-                plain
-                :on-open-path="onOpenPath"
-              />
-            </template>
+            </div>
+            <component v-for="st in curSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />

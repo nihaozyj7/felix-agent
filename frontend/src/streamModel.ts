@@ -53,29 +53,29 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
 
 /**
  * 从数据段序列构建打字机播放视图:think/text 段截断到已播字符数(chars=0 的段
- * 未轮到,不显示),播放中段 open=true(展开/光标),播完段 open=false(闭合/折叠);
- * 工具段不等前面正文播完——tool_begin(数据层 running)即显示转圈,紧跟段序。
- * 某回合一旦出现工具调用,该回合的输出块(think/text)即闭合(工具开始时收起前面
- * 正在播的思考/正文),不再保持展开;最终答案回合(无工具)则正常逐字播放。
+ * 未轮到,不显示),播放中段 open=true(展开/光标),播完按数据层闭合状态收尾;
+ * 工具段按段序排队——前面还有未播完的 think/text 时不显示,等正文播完才随段序出现
+ * (否则工具行先出现、正文随后插到它上方,工具行被顶下去造成「跳走」重排)。
  */
 export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg[] {
-  // 统计哪些回合有工具调用
-  const roundsWithTool = new Set<number>();
-  for (const s of segments) {
-    if (s.type === 'tool' && s.round !== undefined) roundsWithTool.add(s.round);
-  }
   const out: Seg[] = [];
+  let pendingText = false; // 前面是否还有未播完/未开播的 think/text(工具段据此排队)
   for (const s of segments) {
     if (s.type === 'think' || s.type === 'text') {
       const len = s.text.length;
       const chars = Math.min(cursor.get(s.id) ?? 0, len);
-      if (chars === 0) continue;
+      if (chars === 0) {
+        // 有内容未播,或段刚开启仍在接收 → 其后的工具段继续排队
+        if (len > 0 || s.open) pendingText = true;
+        continue;
+      }
       const playing = chars < len;
-      // 该回合有工具调用 → 闭合(工具开始即收起输出块)
-      const closed = s.round !== undefined && roundsWithTool.has(s.round);
-      out.push({ ...s, text: s.text.slice(0, chars), open: closed ? false : playing || s.open });
+      if (playing) pendingText = true;
+      // 播放中恒 open(光标跟随到播完);播完按数据层状态闭合
+      out.push({ ...s, text: s.text.slice(0, chars), open: playing || s.open });
     } else {
-      out.push(s); // 工具段:tool_begin 即显示(转圈),不排队等正文播完
+      if (pendingText) continue; // 工具段排队等前面正文播完(严格段序,不插队)
+      out.push(s);
     }
   }
   return out;
