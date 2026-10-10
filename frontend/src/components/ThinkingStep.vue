@@ -10,10 +10,6 @@ const props = defineProps<{
   roundInfo?: string;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
-  /** 是否随流式自动展开(默认 true);false = 展开状态由 startOpen 决定且不随流式变化 */
-  autoExpand?: boolean;
-  /** autoExpand=false 时的初始展开状态(气泡内思考块默认展开,让思考正文直接可见) */
-  startOpen?: boolean;
 }>();
 
 /** 单行截断(步骤卡片头部摘要) */
@@ -35,14 +31,12 @@ const doneMeta = computed(() => {
   return parts.length ? parts.join(' · ') : '已思考';
 });
 
-/* 流式中展开,播完(streaming=false)自动折叠;用户可手动点击头部切换。
- * autoExpand=false 时不随流式变化,展开状态固定为 startOpen
- * (气泡内思考块:+ 展开,思考正文直接可见;弹层紧凑模式:- 收起)。 */
-const open = ref(props.autoExpand === false ? !!props.startOpen : props.streaming);
+/* 流式中展开(灰色正文实时可见),播完(streaming=false)自动收成一行摘要——
+ * 头部保留「思考过程 · 30 字预览 · 第 X/N 段 · 字数」,点击可重新展开回看全文。 */
+const open = ref(props.streaming);
 watch(
   () => props.streaming,
   (s) => {
-    if (props.autoExpand === false) return;
     open.value = s;
   }
 );
