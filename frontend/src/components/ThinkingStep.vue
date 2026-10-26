@@ -17,6 +17,20 @@ function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
+/**
+ * 折叠态摘要:截取思考正文的「最后一段话」作为思考过程的显示。
+ * 开头往往是铺垫,收尾才是结论——看最后一段就能知道这段思考在干什么;
+ * 完整正文点开展开再看。
+ */
+function lastPara(s: string): string {
+  const parts = s
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const last = parts.length > 0 ? parts[parts.length - 1] : s.trim();
+  return truncate(last, 60);
+}
+
 /** 字数(完成态 meta 展示,长文本折成 1.2k 字) */
 const charText = computed(() => {
   const n = props.text.length;
@@ -66,7 +80,8 @@ onBeforeUnmount(() => {
   <StepCard class-name="thought" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ThinkIcon /></template>
     <template #label>思考过程</template>
-    <template v-if="text" #preview>{{ truncate(text, 30) }}</template>
+    <!-- 折叠态摘要:显示思考正文的最后一段话(而不是开头一截) -->
+    <template v-if="text" #preview>{{ lastPara(text) }}</template>
     <template #meta>
       <span class="dot" :class="streaming ? 'running' : 'done'" />
       {{ streaming ? '思考中…' : doneMeta }}
