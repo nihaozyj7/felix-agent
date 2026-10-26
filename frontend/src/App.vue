@@ -922,7 +922,7 @@ const sendPrompt = (
             ...c,
             messages: [
               ...c.messages,
-              { id: aiMsgId, role: 'ai', time: nowTime(), text: '', think: '', streaming: true } as ChatMessage,
+              { id: aiMsgId, role: 'ai', time: nowTime(), text: '', think: '', streaming: true, startedAt: Date.now() } as ChatMessage,
             ],
           }
         : c
