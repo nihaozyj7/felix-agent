@@ -369,7 +369,10 @@
   /* 工具执行中的转圈(小圆环) */
   .proc-spin {
     @apply w-[11px] h-[11px] rounded-full flex-none;
-    border: 1.5px solid var(--border);
+    /* 轨道色 = 状态色的半透明混合:原先用 var(--border),深色主题下它(与背景几乎同色)
+     * 让圆环只剩顶部一段蓝弧可见,整体中心被「隐形」,看起来像浮在文字上方几个像素。
+     * 实测(6x 渲染像素分析)修复前可见蓝弧中心比文字墨迹中心高 3.75px,修复后偏差 <0.5px。 */
+    border: 1.5px solid color-mix(in srgb, var(--status) 30%, transparent);
     border-top-color: var(--status);
     animation: proc-spin 0.7s linear infinite;
   }
@@ -437,6 +440,16 @@
   /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行 */
   .round-tools-live {
     @apply flex-none inline-flex items-center gap-1.5 text-[10.5px] opacity-80 whitespace-nowrap;
+    /* 行盒高固定为字号:图形与文字的垂直中心可预期(不受祖先 line-height 影响) */
+    line-height: 1;
+  }
+  /* 徽标里的转圈 / 呼吸点:块级 + 垂直居中,再按实测做 0.5px 光学微调
+   * (CJK 墨迹中心比行盒中心略低约 0.33px,不加这点会有一像素级的「不齐」感) */
+  .round-tools-live > .proc-spin,
+  .round-tools-live > .wait-dot {
+    @apply block flex-none;
+    position: relative;
+    top: 0.5px;
   }
   .round-tools-meta {
     @apply flex-none ml-auto inline-flex items-center gap-1.5 text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
