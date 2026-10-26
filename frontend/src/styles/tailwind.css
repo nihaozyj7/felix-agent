@@ -363,6 +363,12 @@
   .proc-status-text { @apply flex-none font-medium; }
   .proc-status-tools { @apply flex items-center gap-1.5 min-w-0 overflow-hidden; }
   .proc-status-tool { @apply inline-flex items-center gap-1 flex-none; }
+  /* 执行态行里正在跑的那个工具:名称加下划线(该处工具名本来就是主色,靠下划线区分在跑的) */
+  .proc-status-tool.running .tool-name {
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px;
+  }
   .proc-status-meta {
     @apply ml-auto flex-none text-[10.5px] opacity-80 inline-flex items-center gap-1.5 whitespace-nowrap;
   }
@@ -431,6 +437,11 @@
   }
   .round-tool-chip {
     @apply inline-flex items-center gap-1 flex-none whitespace-nowrap;
+  }
+  /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开 */
+  .round-tool-chip.running {
+    @apply font-semibold;
+    color: var(--status);
   }
   /* 相邻工具名之间的分隔(中文逗号,首项不带) */
   .round-tool-chip + .round-tool-chip::before {
