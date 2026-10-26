@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import type { ProcessState, ProcessStep, ReplyStats, Seg } from '../types';
-import { formatDuration } from '../utils/duration';
+import type { ProcessState, ProcessStep, Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
-import { StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
+import { StepChevronIcon, ToolIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
@@ -18,6 +17,9 @@ type ToolSeg = Extract<Seg, { type: 'tool' }>;
  *   开始功能 A:打开对话提速。
  *                 读取文件,搜索文本,编辑文件 ⣾    5 个工具调用
  *
+ * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
+ * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
+ *
  * 点击工具调用条所在行 → 在该轮下方内联展开完整过程(思考段 + 工具调用详情)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
@@ -29,14 +31,10 @@ const props = defineProps<{
   segs: Seg[];
   /** 本轮仍在进行中(流式) */
   streaming: boolean;
-  /** 是本条回复的最后一轮(耗时/速率统计只挂在最后一轮上) */
-  isLast: boolean;
-  /** 流式已用时长文本(仅最后一轮有意义) */
+  /** 流式已用时长文本(执行态行用) */
   elapsed?: string;
   /** 实时输出速率(token/秒;0 = 不显示) */
   tokRate: number;
-  /** 本条回复完成后的用量统计(最后一轮展示「耗时 · tok/s」) */
-  stats?: ReplyStats;
   onOpenPath: (path: string) => void;
 }>();
 
@@ -67,39 +65,20 @@ const stripItems = computed(() =>
   }))
 );
 
-/** 没有工具、只有思考时的一行文案(有工具就不需要它) */
-const thinkOnlyText = computed(() =>
-  toolSegs.value.length === 0 && thinkSegs.value.length > 0 ? `${thinkSegs.value.length} 段思考` : ''
-);
-
-/** 概览行是否有内容 */
-const showTools = computed(() => stripItems.value.length > 0 || !!thinkOnlyText.value);
+/** 概览行只在本块真的有工具调用时出现:没有工具调用就连这一行都不显示 */
+const showTools = computed(() => toolSegs.value.length > 0);
 
 /** 失败/被拒绝的工具调用数 */
 const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/** 概览行右侧 meta */
-const metaText = computed(() => {
-  if (toolSegs.value.length > 0) {
-    return `${toolSegs.value.length} 个工具调用${failedCount.value > 0 ? ` · ${failedCount.value} 个失败` : ''}`;
-  }
-  return hasDetail.value ? '点击展开' : '';
-});
-
-/** 完成后本轮的「耗时 · tok/s」(仅最后一轮) */
-const statsText = computed(() => {
-  if (props.streaming || !props.isLast) return '';
-  const s = props.stats;
-  if (!s || s.totalMs <= 0) return '';
-  const parts = [formatDuration(s.totalMs)];
-  if (s.completionTokens > 0) parts.push(`${(s.completionTokens / (s.totalMs / 1000)).toFixed(1)} tok/s`);
-  return parts.join(' · ');
-});
-
-/** 正文行右侧文本:流式中报已用时长,完成后报「耗时 · tok/s」 */
-const sideText = computed(() => (props.streaming ? (props.elapsed ?? '') : statsText.value));
+/** 概览行右侧 meta(只有工具调用数,正文行/概览行都不再显示耗时与速率) */
+const metaText = computed(() =>
+  toolSegs.value.length > 0
+    ? `${toolSegs.value.length} 个工具调用${failedCount.value > 0 ? ` · ${failedCount.value} 个失败` : ''}`
+    : ''
+);
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
@@ -155,7 +134,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
 
 <template>
   <div class="round-block">
-    <!-- 正文行:完整 markdown 正文(行尾只有耗时/速率,不再有【详情】按钮) -->
+    <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
     <div v-if="bodySegs.length" class="round-body-row">
       <div class="round-body-main">
         <FinalAnswer
@@ -167,15 +146,12 @@ const detailSteps = computed<ProcessStep[]>(() => {
           :on-open-path="onOpenPath"
         />
       </div>
-      <!-- 行尾只留耗时/速率统计:展开详情改由下方「工具调用条」整行触发(不再放【详情】按钮) -->
-      <div v-if="sideText" class="round-body-side">
-        <span class="round-stats">{{ sideText }}</span>
-      </div>
     </div>
 
-    <!-- 工具调用概览行:一行装下本轮(两段正文之间)的全部工具调用,最早在左、最新在右;
-         工具条最多占半行宽,更早的被挤出左侧不显示。整行可点开/收起本轮详情。
-         本轮还没出正文时改由下面的执行态行承担展示(避免两处重复列工具名)。 -->
+    <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
+         工具条最多占半行宽,更早的被挤出左侧不显示。整行可点开/收起本块详情。
+         本块没有工具调用时整行不出现;本轮还没出正文时改由下面的执行态行承担展示
+         (避免两处重复列工具名)。 -->
     <div
       v-if="showTools && (bodySegs.length > 0 || !streaming)"
       class="round-tools"
@@ -186,16 +162,14 @@ const detailSteps = computed<ProcessStep[]>(() => {
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <span class="round-tools-icon"><ToolIcon v-if="toolSegs.length" /><ThinkIcon v-else /></span>
-      <span v-if="stripItems.length" class="round-tool-strip">
+      <span class="round-tools-icon"><ToolIcon /></span>
+      <span class="round-tool-strip">
         <span v-for="t in stripItems" :key="t.key" class="round-tool-chip">
           {{ t.name }}
           <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
-      <span v-else class="round-tools-names">{{ thinkOnlyText }}</span>
       <span class="round-tools-meta">
-        <span v-if="statsText && !bodySegs.length">{{ statsText }}</span>
         <span v-if="metaText">{{ metaText }}</span>
       </span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
