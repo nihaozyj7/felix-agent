@@ -100,6 +100,29 @@ const state = computed<ProcessState>(() => {
   return 'output';
 });
 
+/** 工具调用条尾部的实时执行态(流式中才有),让用户知道模型此刻在等什么:
+ *  - thinking:最后活动的段是思考段 → 模型正在思考
+ *  - waiting :没有任何段在进行(段都闭合、新段还没到) → 正在等待下一次响应
+ *  - null    :工具执行中(工具条自身那条带转圈)或正文正在输出(正文有流式光标),都不需要额外提示 */
+const liveState = computed<'thinking' | 'waiting' | null>(() => {
+  if (!props.streaming) return null;
+  if (props.segs.length === 0) return 'waiting';
+  const s = runningSeg.value;
+  if (!s) return 'waiting';
+  if (s.type === 'think') return 'thinking';
+  return null;
+});
+
+/** 执行态行(等待 / 思考中 / 工具执行中)是否显示:
+ * 工具调用条已经开始承担展示(本块已有正文)时,执行态改由工具条尾部的徽标表示,
+ * 不再额外占一行;正文输出中也不显示(正文本身就在流式增长)。 */
+const showStatus = computed(() => {
+  if (!props.streaming) return false;
+  const st = state.value;
+  if (st !== 'waiting' && st !== 'thinking' && st !== 'tools') return false;
+  return !(showTools.value && bodySegs.value.length > 0);
+});
+
 /** 工具名序列(调用顺序)与运行中下标 */
 const toolNames = computed(() => toolSegs.value.map((s) => s.label || toolLabel(s.tool)));
 const runningIdx = computed(() => {
@@ -169,14 +192,20 @@ const detailSteps = computed<ProcessStep[]>(() => {
           <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
+      <!-- 实时执行态:思考中(转圈) / 等待响应(呼吸点),始终跟在工具调用条之后 -->
+      <span v-if="liveState" class="round-tools-live">
+        <span v-if="liveState === 'thinking'" class="proc-spin" />
+        <span v-else class="wait-dot" />
+        {{ liveState === 'thinking' ? '思考中' : '等待响应' }}
+      </span>
       <span class="round-tools-meta">
         <span v-if="metaText">{{ metaText }}</span>
       </span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 
-    <!-- 本轮进行中且尚无正文:一行执行态(等待 / 思考中 / 工具执行中) -->
-    <div v-if="streaming && !bodySegs.length" class="round-status">
+    <!-- 执行态行:等待响应 / 思考中 / 工具执行中(本块还没有正文,或本块没有工具行可挂徽标) -->
+    <div v-if="showStatus" class="round-status">
       <ProcessStatus
         :state="state"
         :tools="toolNames"
