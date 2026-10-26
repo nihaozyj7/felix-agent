@@ -38,13 +38,18 @@ const trimmed = computed(() => text.value.trim());
 const estTokens = computed(() => props.contextTokens + Math.round(trimmed.value.length * TOKEN_PER_CHAR));
 
 /* 自动增高:默认两行(rows=2),内容更高时随内容增长,上限 228px(10 行),与 CSS max-height 保持一致 */
-watch(text, () => {
+const syncHeight = () => {
   const ta = taRef.value;
   if (!ta) return;
   ta.style.height = 'auto';
   // 以 rows 决定的高度(两行)为下限,避免内容不足两行时被 scrollHeight 缩回一行
   ta.style.height = Math.max(ta.clientHeight, Math.min(ta.scrollHeight, 228)) + 'px';
-});
+};
+
+/* flush: 'post' —— 必须在 DOM 已写入新文本之后再量高度。
+ * 默认 pre 阶段 textarea 里还是旧内容,发送清空(或删字)时量到的是撑开后的高度,
+ * 于是字已清空、输入框却停在高位不回落。 */
+watch(text, syncHeight, { flush: 'post' });
 
 /* 打开应用时自动聚焦输入框 */
 onMounted(() => {
