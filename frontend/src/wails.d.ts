@@ -153,6 +153,22 @@ export interface WailsWorkspaceDiff {
   total: number;
 }
 
+/** 删除对话时工作区的影响评估(与 Go 端 WorkspaceDeleteImpact 对应) */
+export interface WailsWorkspaceDeleteImpact {
+  /** 工作区路径(未登记时为空) */
+  path: string;
+  /** 是否为应用自动创建的内置工作区(删除会连带删掉文件夹) */
+  managed: boolean;
+  /** 是否仍被其它对话复用(只移除登记,不删文件) */
+  shared: boolean;
+  /** 文件数量(达到统计上限时按上限计) */
+  files: number;
+  /** 子目录数量(不含工作区根) */
+  dirs: number;
+  /** 条目过多,统计提前结束 */
+  truncated: boolean;
+}
+
 export interface WailsWorkspaceCommit {
   hash: string;
   short: string;
@@ -203,6 +219,8 @@ declare global {
           CreateWorkspace: (convId: string) => Promise<string>;
           GetWorkspace: (convId: string) => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;
+          /** 删除对话前探测工作区影响(是否内置工作区/共享/文件数),用于提示用户 */
+          InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
           /** 复用 fromConvId 的工作区给 toConvId(新对话共享同一工作区) */
           ReuseWorkspace: (toConvId: string, fromConvId: string) => Promise<string>;
           OpenWorkspaceFolder: () => Promise<WailsWorkspaceOpenResult>;

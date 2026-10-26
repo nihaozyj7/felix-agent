@@ -52,6 +52,7 @@ import type {
   WailsMCPStatus,
   WailsStreamEvent,
   WailsUsage,
+  WailsWorkspaceDeleteImpact,
   WailsWorkspaceDiff,
 } from './wails.d';
 
@@ -709,7 +710,12 @@ const newConvInWorkspace = () => {
   toastMsg(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
 };
 
-const deleteConv = (id: string) => {
+/* 删除对话:先探测工作区影响。工作区是内置默认工作区且里面还有文件时,
+ * 删除会把这些工作内容一并删掉 → 弹浮层让用户确认;否则直接删除。 */
+const pendingDelete = ref<{ id: string; title: string; impact: WailsWorkspaceDeleteImpact } | null>(null);
+
+/** 真正执行删除:立即从列表移除(磁盘清理由 Go 端在后台进行,见 dev/delete-async) */
+const doDeleteConv = (id: string) => {
   /* 并发支持:删除正在流式的对话前先停掉其请求,避免后台继续执行 + 句柄泄漏 */
   stopConvStream(id);
   setChat((s) => {
@@ -719,6 +725,34 @@ const deleteConv = (id: string) => {
   });
   window.go?.main?.App?.DeleteWorkspace(id).catch(() => undefined);
   toastMsg('已删除对话');
+};
+
+const deleteConv = (id: string) => {
+  const conv = conversations.value.find((c) => c.id === id);
+  const title = conv ? conv.title || '新对话' : '新对话';
+  const inspect = window.go?.main?.App?.InspectWorkspaceForDelete;
+  if (!inspect) {
+    /* 浏览器预览模式:没有工作区可删,直接移除 */
+    doDeleteConv(id);
+    return;
+  }
+  inspect(id)
+    .then((impact) => {
+      /* 仅在「内置工作区 + 未被其它对话复用 + 有文件」时提示,避免无谓打扰 */
+      if (impact?.managed && !impact.shared && impact.files > 0) {
+        pendingDelete.value = { id, title, impact };
+        return;
+      }
+      doDeleteConv(id);
+    })
+    .catch(() => doDeleteConv(id));
+};
+
+/** 确认删除(浮层里的「仍要删除」) */
+const confirmDeleteConv = () => {
+  const p = pendingDelete.value;
+  pendingDelete.value = null;
+  if (p) doDeleteConv(p.id);
 };
 
 const patchConv = (id: string, patch: Partial<Conversation>) => {
@@ -1949,6 +1983,31 @@ const toggleTheme = () =>
     :truncated="textPreview.truncated"
     :on-close="() => (textPreview = null)"
   />
+
+  <!-- 删除对话:内置工作区里还有文件时确认(删除会一并删掉工作内容) -->
+  <div v-if="pendingDelete" class="overlay" @click="pendingDelete = null">
+    <div class="dialog w-[440px]" @click.stop>
+      <div class="dialog-head">
+        <span>删除对话</span>
+        <button class="icon-btn" aria-label="关闭" @click="pendingDelete = null">
+          <CloseIcon />
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="set-hint">
+          「{{ pendingDelete.title }}」的内置工作区里还有
+          <strong class="text-text"
+            >{{ pendingDelete.impact.files }}{{ pendingDelete.impact.truncated ? '+' : '' }} 个文件</strong
+          >,删除对话会一并删除这些工作内容,<strong class="text-text">无法恢复</strong>。
+        </p>
+        <code class="block my-2.5 px-2.5 py-2 font-mono text-[12.5px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-md">{{ pendingDelete.impact.path }}</code>
+        <div class="flex justify-end gap-2">
+          <button class="btn-outline" @click="pendingDelete = null">取消</button>
+          <button class="btn-danger" @click="confirmDeleteConv">仍要删除</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- 气泡路径点击:exe 二次确认 -->
   <div v-if="exeConfirmPath" class="overlay" @click="exeConfirmPath = null">
