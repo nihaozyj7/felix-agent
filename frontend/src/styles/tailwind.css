@@ -443,9 +443,8 @@
     /* 行盒高固定为字号:图形与文字的垂直中心可预期(不受祖先 line-height 影响) */
     line-height: 1;
   }
-  /* 徽标里的转圈 / 呼吸点:块级 + 垂直居中,再按实测做 0.5px 光学微调
+  /* 徽标里的呼吸点:块级 + 垂直居中,再按实测做 0.5px 光学微调
    * (CJK 墨迹中心比行盒中心略低约 0.33px,不加这点会有一像素级的「不齐」感) */
-  .round-tools-live > .proc-spin,
   .round-tools-live > .wait-dot {
     @apply block flex-none;
     position: relative;

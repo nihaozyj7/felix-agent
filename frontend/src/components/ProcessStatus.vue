@@ -89,12 +89,12 @@ const rateText = computed(() =>
       </span>
     </template>
 
-    <!-- 思考中 -->
+    <!-- 思考中:呼吸点动画(与「正在等待回复…」同款,不用转圈;转圈只留给正在执行的工具) -->
     <template v-else-if="state === 'thinking'">
       <span class="proc-status-icon"><ThinkIcon /></span>
       <span class="proc-status-text">思考中</span>
       <span class="proc-status-meta">
-        <span class="proc-spin" />
+        <span class="wait-dot" />
         <span v-if="elapsed">{{ elapsed }}</span>
         <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>

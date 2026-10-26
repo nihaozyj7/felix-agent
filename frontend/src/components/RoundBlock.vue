@@ -192,10 +192,9 @@ const detailSteps = computed<ProcessStep[]>(() => {
           <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
-      <!-- 实时执行态:思考中(转圈) / 等待响应(呼吸点),始终跟在工具调用条之后 -->
+      <!-- 实时执行态:思考中 / 等待响应,统一用呼吸点动画(与「正在等待回复…」一致) -->
       <span v-if="liveState" class="round-tools-live">
-        <span v-if="liveState === 'thinking'" class="proc-spin" />
-        <span v-else class="wait-dot" />
+        <span class="wait-dot" />
         {{ liveState === 'thinking' ? '思考中' : '等待响应' }}
       </span>
       <span class="round-tools-meta">
