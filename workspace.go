@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,18 +248,87 @@ func (a *App) DeleteWorkspace(convId string) {
 // workspacePathShared 判断工作区路径是否仍被其它对话映射(用于删除对话时决定是否删文件夹)。
 // 调用时机在 idx.remove(convId) 之后,此时磁盘索引已不含当前对话,若仍有条目指向同一路径即为共享。
 func workspacePathShared(path string) bool {
+	return workspacePathSharedExcept(path, "")
+}
+
+// workspacePathSharedExcept 同 workspacePathShared,但忽略指定对话(用于「尚未删除」时的预判)。
+func workspacePathSharedExcept(path, ignoreConvID string) bool {
 	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return false
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	for _, p := range idx.Workspaces {
+	for convID, p := range idx.Workspaces {
+		if convID == ignoreConvID {
+			continue
+		}
 		if p == path {
 			return true
 		}
 	}
 	return false
+}
+
+/* ---------------- 删除前的影响评估(供前端提示用户) ---------------- */
+
+// workspaceScanLimit 统计条目上限:点击删除时只需知道「有没有内容、大概多少」,
+// 巨大工作区做全量遍历会让删除前的探测也变得很慢,故超过上限即提前结束。
+const workspaceScanLimit = 2000
+
+// WorkspaceDeleteImpact 删除对话对工作区的影响(前端据此决定是否弹确认)
+type WorkspaceDeleteImpact struct {
+	Path      string `json:"path"`      // 工作区路径(未登记时为空)
+	Managed   bool   `json:"managed"`   // 是否为应用自动创建的内置工作区(删除会连带删文件夹)
+	Shared    bool   `json:"shared"`    // 是否仍被其它对话复用(仅移除登记,不删文件)
+	Files     int    `json:"files"`     // 文件数(达到上限时按上限计)
+	Dirs      int    `json:"dirs"`      // 子目录数(不含工作区根)
+	Truncated bool   `json:"truncated"` // 条目过多,统计提前结束
+}
+
+// InspectWorkspaceForDelete 评估删除对话对工作区的影响:是否内置工作区、是否共享、有多少文件。
+// 只读,不改动任何登记与文件。
+func (a *App) InspectWorkspaceForDelete(convId string) WorkspaceDeleteImpact {
+	convId = strings.TrimSpace(convId)
+	if !isValidConvID(convId) {
+		return WorkspaceDeleteImpact{}
+	}
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return WorkspaceDeleteImpact{}
+	}
+	p, ok := idx.get(convId)
+	if !ok || p == "" {
+		return WorkspaceDeleteImpact{}
+	}
+	impact := WorkspaceDeleteImpact{Path: p, Shared: workspacePathSharedExcept(p, convId)}
+	if root, err := workspaceRoot(); err == nil && pathInWorkspace(root, p) && filepath.Dir(p) == root {
+		impact.Managed = true // 自动工作区 = 位于 workspace 根目录下的默认文件夹
+	}
+	impact.Files, impact.Dirs, impact.Truncated = countWorkspaceEntries(p)
+	return impact
+}
+
+// countWorkspaceEntries 统计目录下的文件/子目录数量,超过 workspaceScanLimit 条即停止。
+func countWorkspaceEntries(root string) (files, dirs int, truncated bool) {
+	scanned := 0
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
+			return nil // 无权限项跳过,不影响统计
+		}
+		scanned++
+		if scanned > workspaceScanLimit {
+			truncated = true
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			dirs++
+		} else {
+			files++
+		}
+		return nil
+	})
+	return files, dirs, truncated
 }
 
 // SaveAttachment 把展示附件保存到用户选择的位置(弹出保存对话框,复制文件)。
