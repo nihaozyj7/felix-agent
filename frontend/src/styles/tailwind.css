@@ -389,6 +389,19 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
+  /* ---- 输入区「执行中」按钮(停止 / 排队发送)的呼吸光晕 ----
+   * 回复进行中时这两个按钮都处在"正在干活"的状态,用 1.7s 的光晕呼吸做提示,
+   * 与气泡里「思考中 / 等待响应」的呼吸点同一语义节奏。只做 box-shadow 与 opacity,
+   * 不碰 transform——否则会覆盖 active:scale-95 的按下反馈。 */
+  .composer-busy { animation: composer-breathe 1.7s ease-in-out infinite; }
+  /* 呼吸色按按钮语义取值:停止=错误红,排队发送=主色 */
+  .composer-busy-stop { --busy-ring: var(--error); }
+  .composer-busy-send { --busy-ring: var(--status); }
+  /* 用户偏好减少动效时保持静态,只留颜色不呼吸 */
+  @media (prefers-reduced-motion: reduce) {
+    .composer-busy { animation: none; }
+  }
+
   /* ---- 块间分隔线(相邻回复块之间一条细线断开) ---- */
   .round-sep {
     @apply h-px my-1.5 w-full;
@@ -1018,6 +1031,17 @@
 /* 过程状态行里工具执行中的转圈(由 .proc-spin 引用) */
 @keyframes proc-spin {
   to { transform: rotate(360deg); }
+}
+/* 输入区「执行中」按钮的呼吸光晕(由 .composer-busy 引用;色值来自 --busy-ring) */
+@keyframes composer-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--busy-ring, var(--status)) 0%, transparent);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--busy-ring, var(--status)) 50%, transparent);
+    opacity: 0.88;
+  }
 }
 /* 消息进入动画(MessageItem 消息容器引用) */
 @keyframes msg-in {

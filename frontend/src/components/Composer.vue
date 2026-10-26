@@ -166,7 +166,7 @@ const onKeyDown = (e: KeyboardEvent) => {
     <div class="flex-none flex items-center gap-1.5">
       <button
         v-if="streaming"
-        class="flex-none w-7 h-7 rounded-md bg-error text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95"
+        class="composer-busy composer-busy-stop flex-none w-7 h-7 rounded-md bg-error text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95"
         aria-label="停止生成"
         title="停止生成(已生成的内容保留)"
         @click="onStop()"
@@ -175,6 +175,7 @@ const onKeyDown = (e: KeyboardEvent) => {
       </button>
       <button
         class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        :class="{ 'composer-busy composer-busy-send': streaming && !!trimmed }"
         :aria-label="streaming ? '排队发送' : '发送消息'"
         :title="streaming ? '排队发送:本轮回复全部结束后自动发送这条消息' : '发送'"
         :disabled="!trimmed"
