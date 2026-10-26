@@ -108,36 +108,67 @@ const elapsedText = computed(() =>
 );
 
 
-/* ---------- 按轮次分组:每轮交给 RoundBlock(正文 + 工具概览 + 内联详情) ----------
- * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。气泡里每轮只渲染
- * 「正文行(完整 markdown,行尾【详情】)」+ 一条工具调用概览行;点开才内联挂载该轮的
- * 思考过程与工具详情——未展开的内容完全不渲染,长对话气泡的渲染压力由此下降。 */
+/* ---------- 按正文切块:每块交给 RoundBlock(正文 + 工具调用条 + 内联详情) ----------
+ * agent 回复由多轮工具循环组成,但并非每轮都有正文(常常是「思考 → 一堆工具 → 正文」)。
+ * 气泡里以「正文」为界分块:一段正文开一块,该正文之后直到下一段正文之前的全部工具调用
+ * (可能横跨多个没有正文的轮次)统统归入本块,由那条工具调用条一行为它们做概览;
+ * 第一段正文之前的过程单独成块(只有工具条)。点开才内联挂载思考与工具详情,
+ * 未展开的内容完全不渲染,长对话气泡的渲染压力由此下降。 */
 /** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
 const roundOf = (s: Seg): number => s.round ?? 0;
 
-/** 全部轮次分组(旧数据/纯正文回复无 round → 单组,天然兼容):
- * bodySegs = 播放视图里的正文段(随播放进度截断),segs = 数据层该轮全部段(概览/状态/详情) */
-const roundGroups = computed<
-  { round: number; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] }[]
->(() => {
-  const rounds = [...new Set(dataSegs.value.map(roundOf))].sort((a, b) => a - b);
-  return rounds.map((r) => ({
-    round: r,
-    bodySegs: segs.value.filter(
-      (s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && roundOf(s) === r
-    ),
-    segs: dataSegs.value.filter((s) => roundOf(s) === r),
-  }));
+/** 按 round 归拢数据层段(同一 round 内段序即时间序,round 升序即整体时间序) */
+const roundEntries = computed<{ round: number; segs: Seg[] }[]>(() => {
+  const map = new Map<number, Seg[]>();
+  for (const s of dataSegs.value) {
+    const r = roundOf(s);
+    const list = map.get(r);
+    if (list) list.push(s);
+    else map.set(r, [s]);
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([round, list]) => ({ round, segs: list }));
 });
 
-/** 渲染分组:等待首字时(还没有任何段)给一个空轮次,让气泡里能显示「正在等待回复」 */
-const displayGroups = computed(() =>
-  roundGroups.value.length > 0
-    ? roundGroups.value
-    : props.msg.streaming
-      ? [{ round: -1, bodySegs: [] as Extract<Seg, { type: 'text' }>[], segs: [] as Seg[] }]
-      : []
-);
+/** 正文切块:有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round
+ * → 单块,天然兼容)。segs 是数据层口径(工具执行状态实时,不等播放进度)。 */
+const textBlocks = computed<{ key: string; textIds: string[]; segs: Seg[] }[]>(() => {
+  const out: { key: string; textIds: string[]; segs: Seg[] }[] = [];
+  for (const e of roundEntries.value) {
+    const texts = e.segs.filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text');
+    const last = out[out.length - 1];
+    if (!last || texts.length > 0) {
+      out.push({ key: `blk-${e.round}`, textIds: texts.map((t) => t.id), segs: [...e.segs] });
+    } else {
+      last.segs.push(...e.segs);
+    }
+  }
+  return out;
+});
+
+/** 块的正文段:取播放视图里的同 id 正文段(文本按播放进度截断) */
+function bodyOf(textIds: string[]): Extract<Seg, { type: 'text' }>[] {
+  if (textIds.length === 0) return [];
+  const ids = new Set(textIds);
+  return segs.value.filter(
+    (s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && ids.has(s.id)
+  );
+}
+
+/** 渲染分组:等待首字时(还没有任何段)给一个空块,让气泡里能显示「正在等待回复」 */
+const displayGroups = computed(() => {
+  if (textBlocks.value.length > 0) {
+    return textBlocks.value.map((b) => ({
+      key: b.key,
+      bodySegs: bodyOf(b.textIds),
+      segs: b.segs,
+    }));
+  }
+  return props.msg.streaming
+    ? [{ key: 'blk-empty', bodySegs: [] as Extract<Seg, { type: 'text' }>[], segs: [] as Seg[] }]
+    : [];
+});
 
 /** 回复卡片是否有内容区:等待首字时也有一行执行态,故看渲染分组 */
 const hasBody = computed(() => displayGroups.value.length > 0 || attachSteps.value.length > 0);
@@ -238,12 +269,13 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         </div>
       </div>
       <div v-else class="flex flex-col gap-1.5 min-w-0">
-        <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按轮次排列:
-         * 每轮 = 正文行(完整 markdown,行尾【详情】)+ 工具调用概览行;
-         * 点【详情】/概览行才在该轮下方内联展开思考过程与工具详情(未展开不渲染)。 -->
+        <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
+         * 每块 = 正文行(完整 markdown,行尾【详情】)+ 一行工具调用条(该正文之后、
+         * 下一段正文之前的所有工具调用汇总);点【详情】或工具行才在该块下方内联展开
+         * 思考过程与工具详情(未展开不渲染)。 -->
         <div class="ai-reply">
           <div v-if="hasBody" class="ai-reply-body">
-            <template v-for="(grp, gi) in displayGroups" :key="grp.round">
+            <template v-for="(grp, gi) in displayGroups" :key="grp.key">
               <div v-if="gi > 0" class="round-sep" />
               <RoundBlock
                 :body-segs="grp.bodySegs"
