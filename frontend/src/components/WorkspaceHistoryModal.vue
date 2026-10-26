@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { CloseIcon, HistoryIcon, RefreshIcon } from './icons';
+import { CloseIcon, HistoryIcon } from './icons';
 
 interface WorkspaceCommit {
   hash: string;
@@ -112,13 +112,14 @@ const doRevert = async (hash: string) => {
       </div>
       <div class="dialog-body">
         <div class="flex gap-2 mt-2" style="margin-bottom: 8px">
-          <button class="btn-outline" :disabled="busy" @click="() => void load()">
-            <RefreshIcon /> 刷新
-          </button>
           <span class="set-hint">每次对话完成会自动提交一次(代码 + 对话快照)</span>
         </div>
         <div v-if="error" class="set-hint" style="color: var(--error); margin-bottom: 8px">{{ error }}</div>
-        <div v-if="commits === null" class="candidate-empty">{{ busy ? '加载中…' : '' }}</div>
+        <!-- 加载中:打开即拉取,给一个转圈 + 文案(不再提供手动刷新按钮) -->
+        <div v-if="commits === null" class="flex flex-col items-center justify-center gap-2 py-8">
+          <span class="proc-spin" style="width: 16px; height: 16px"></span>
+          <span class="text-[12px] text-text-secondary">正在加载版本记录…</span>
+        </div>
         <div v-else-if="commits.length === 0" class="candidate-empty">暂无提交记录(对话完成后会自动创建)</div>
         <div v-else class="flex flex-col gap-1.5 max-h-[46vh] overflow-auto scroll">
           <div v-for="c in commits" :key="c.hash" class="border border-border rounded-md px-2.5 py-2 flex flex-col gap-1.5">
