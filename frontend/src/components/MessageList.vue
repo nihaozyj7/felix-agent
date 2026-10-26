@@ -47,11 +47,11 @@ const atBottom = ref(true);
 const anyLive = computed(() => props.streaming || props.messages.some((m) => m.streaming));
 
 /* ---------- 虚拟滚动(气泡多时不卡顿) ----------
- * 长对话的卡顿主因是 DOM 规模:消息数超过 THRESHOLD 时只挂载视口上下
+ * 卡顿主因是 DOM 规模(每条消息都要跑 markdown/行内解析并挂载几十个节点),
  * OVERSCAN 像素内的消息,其余用等高占位块撑住滚动高度,因此滚动条长度、
- * 滚动到底、跳转到指定消息全部仍然正确。常见长度(≤THRESHOLD)不虚拟化,
- * DOM 结构与以往完全一致。 */
-const THRESHOLD = 60;
+ * 滚动到底、跳转到指定消息全部仍然正确。阈值取 12:打开对话只挂载最近几条,
+ * 打开大对话不再一次性挂载全部历史消息。 */
+const THRESHOLD = 12;
 const OVERSCAN = 900;
 const DEFAULT_H = 160;
 /** 消息之间的间距 px(启动时从模板的实际 row-gap 读取,参与高度模型) */
@@ -225,6 +225,9 @@ watch(
   () => props.convId,
   () => {
     heights.clear();
+    /* 切对话先把视口位置归零再收敛式滚到底:否则会用上一个对话的 scrollTop(可能很大)
+     * 算出错误的渲染窗口,先渲染一批中间消息再被纠正,看起来就是「打开慢/闪一下」 */
+    viewTop.value = 0;
     scrollToBottom();
   },
   { flush: 'post' }

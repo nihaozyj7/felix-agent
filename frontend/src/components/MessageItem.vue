@@ -27,6 +27,19 @@ import StatsLine from './StatsLine.vue';
 /* 过程弹层:懒加载(首次点开才拉取该 chunk),未打开时完全不渲染步骤树 */
 const ProcessModal = defineAsyncComponent(() => import('./ProcessModal.vue'));
 
+/* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / dataSegs /
+ * 状态行统计 / 复制等多处读取,缓存后只转换一次(msg 流式更新时对象整体替换,
+ * WeakMap 随之失效,不会读到旧数据)。打开大对话时省掉大量重复切片与数组拷贝。 */
+const legacyCache = new WeakMap<ChatMessage, Seg[]>();
+function legacySegs(msg: ChatMessage): Seg[] {
+  let cached = legacyCache.get(msg);
+  if (!cached) {
+    cached = legacyToSegments(msg);
+    legacyCache.set(msg, cached);
+  }
+  return cached;
+}
+
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 type ThinkSeg = Extract<Seg, { type: 'think' }>;
 
@@ -55,7 +68,7 @@ const segs = computed<Seg[]>(() => {
   const msg = props.msg;
   if (msg.view && msg.streaming) return msg.view;
   if (msg.segments && msg.segments.length > 0) return msg.segments;
-  return legacyToSegments(msg);
+  return legacySegs(msg);
 });
 
 /* 数据段序列(状态行 / 统计 / 过程弹层用):直接反映 Go 端实时到达状态,不随播放
@@ -64,7 +77,7 @@ const segs = computed<Seg[]>(() => {
 const dataSegs = computed<Seg[]>(() => {
   const msg = props.msg;
   if (msg.segments && msg.segments.length > 0) return msg.segments;
-  return legacyToSegments(msg);
+  return legacySegs(msg);
 });
 
 /* 思考段(状态行统计与输出块 meta 的「第 X/N 段」分段信息;数据层口径) */
