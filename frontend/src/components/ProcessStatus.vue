@@ -104,7 +104,7 @@ const rateText = computed(() =>
     <template v-else-if="state === 'tools'">
       <span class="proc-status-icon"><ToolIcon /></span>
       <span class="proc-status-tools">
-        <span v-for="t in shownTools" :key="t.i" class="proc-status-tool">
+        <span v-for="t in shownTools" :key="t.i" class="proc-status-tool" :class="{ running: t.i === runningIdx }">
           <code class="tool-name">{{ t.name }}</code>
           <span v-if="t.i === runningIdx" class="proc-spin" />
         </span>

@@ -187,7 +187,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
     >
       <span class="round-tools-icon"><ToolIcon /></span>
       <span class="round-tool-strip">
-        <span v-for="t in stripItems" :key="t.key" class="round-tool-chip">
+        <span v-for="t in stripItems" :key="t.key" class="round-tool-chip" :class="{ running: t.running }">
           {{ t.name }}
           <span v-if="t.running" class="proc-spin" />
         </span>
