@@ -278,14 +278,12 @@
   .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
   .bubble .md-table code.inline { @apply bg-weak-card; }
 
-  /* ---- 回复卡片(一个 AI 回复 = 一张卡片:头部状态行 + 内容区) ----
-   * 头部是恒在的状态行(思考中 / 工具中 / 输出中 / 完成 + 时长 · tok/s),
-   * 内容区按段序放「早前轮次折叠条 / 思考 / 工具 / 答案正文 / 展示附件」。 */
+  /* ---- 回复卡片(一个 AI 回复 = 一张卡片) ----
+   * 内容按轮次排列:每轮 = 正文行(完整 markdown + 行尾【详情】)+ 工具调用概览行;
+   * 思考过程与工具详情收进轮内展开区,未展开时不渲染。 */
   .ai-reply {
     @apply rounded-lg;
-    /* 注意:这里不能用 overflow-hidden——overflow 非 visible 会让头部的
-     * position: sticky 以卡片自身为滚动容器,吸顶彻底失效。
-     * 圆角改由头部/内容区各自承担(isolation 让相邻气泡的背景不互相穿透)。 */
+    /* 圆角与边框由卡片承担(isolation 让相邻气泡的背景不互相穿透) */
     isolation: isolate;
     border: 1px solid var(--border);
     background: var(--weak-card);
@@ -458,14 +456,7 @@
     @apply pt-1 pb-0.5;
   }
 
-  /* ---- 过程弹层(点气泡状态行展开的完整过程) ---- */
-  .process-modal-body { @apply flex-1 min-h-0 overflow-y-auto px-4 py-3; }
-  /* 弹层内步骤不再各自限高滚动(统一由弹层滚动条承载,避免嵌套滚动) */
-  .process-modal-body .thought-text,
-  .process-modal-body .step-markdown,
-  .process-modal-body .tool-params pre,
-  .process-modal-body .tool-result pre { @apply max-h-none; }
-  /* 执行过程内的步骤列表:紧凑时间线(左侧极淡竖线 + 小间距) */
+  /* ---- 轮内展开区的时间线(点【详情】/概览行展开思考与工具详情) ---- */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;
     padding-left: 9px;
