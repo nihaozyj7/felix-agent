@@ -79,6 +79,11 @@ const sendHintText = computed(
         : 'Shift+Enter 发送 · Enter / Ctrl+Enter 换行'
 );
 
+/** 输入框右下角提示:回复中额外说明「发送会排队」(不打断本轮) */
+const hintText = computed(() =>
+  props.streaming ? '回复中发送将排队(本轮结束后自动发送)' : sendHintText.value
+);
+
 const onKeyDown = (e: KeyboardEvent) => {
   if (e.key === 'Enter' && isSendEnter(e)) {
     e.preventDefault();
@@ -155,12 +160,29 @@ const onKeyDown = (e: KeyboardEvent) => {
   <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
     <div class="relative flex-1 min-w-0 flex">
       <textarea ref="taRef" rows="2" placeholder="和 Bee 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" />
-      <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ sendHintText }}</span>
+      <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
-    <button class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed" :class="streaming ? 'bg-error' : ''" :aria-label="streaming ? '停止生成' : '发送消息'" :title="streaming ? '停止生成' : '发送'" :disabled="!streaming && !trimmed" @click="streaming ? onStop() : submit()">
-      <StopIcon v-if="streaming" />
-      <SendIcon v-else />
-    </button>
+    <!-- 回复中:停止与「排队发送」并列——流式时再点发送不打断本轮,而是入队等本轮结束 -->
+    <div class="flex-none flex items-center gap-1.5">
+      <button
+        v-if="streaming"
+        class="flex-none w-7 h-7 rounded-md bg-error text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95"
+        aria-label="停止生成"
+        title="停止生成(已生成的内容保留)"
+        @click="onStop()"
+      >
+        <StopIcon />
+      </button>
+      <button
+        class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        :aria-label="streaming ? '排队发送' : '发送消息'"
+        :title="streaming ? '排队发送:本轮回复全部结束后自动发送这条消息' : '发送'"
+        :disabled="!trimmed"
+        @click="submit()"
+      >
+        <SendIcon />
+      </button>
+    </div>
   </div>
 </div>
 </template>
