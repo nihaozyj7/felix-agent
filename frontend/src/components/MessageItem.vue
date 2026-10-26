@@ -313,6 +313,8 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           </ActButton>
         </div>
         <div class="flex-1"></div>
+        <!-- 气泡右下角外侧的实时耗时:回复过程中就在这里持续计时,回复结束后由 StatsLine 接替 -->
+        <span v-if="msg.streaming && elapsedText" class="reply-elapsed">耗时 {{ elapsedText }}</span>
         <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
       </div>
     </div>
