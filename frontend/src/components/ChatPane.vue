@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ChatMessage, PickedImage, ThinkingLevel } from '../types';
+import type { ChatMessage, PickedImage, QueuedSend, ThinkingLevel } from '../types';
 import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import {
@@ -19,6 +19,7 @@ import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
 import FormPanel from './FormPanel.vue';
 import type { FormAsk } from './FormPanel.vue';
+import SendQueue from './SendQueue.vue';
 
 const props = defineProps<{
   convId: string;
@@ -52,6 +53,12 @@ const props = defineProps<{
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
+  /** 排队待发送的消息(在输入区上方以列表展示) */
+  queued: QueuedSend[];
+  /** 立即发送某条排队消息(打断当前轮并马上发出) */
+  onSendQueuedNow: (queueId: string) => void;
+  /** 把某条排队消息移出队列 */
+  onRemoveQueued: (queueId: string) => void;
   onAttach: () => void;
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
@@ -172,6 +179,7 @@ defineExpose({ jumpToMsg });
     </template>
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
     <FormPanel :form="formAsk" :countdown="formCountdown" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
+    <SendQueue :queued="queued" :on-send-now="onSendQueuedNow" :on-remove="onRemoveQueued" />
     <Composer
       :model="model"
       :model-options="modelOptions"
