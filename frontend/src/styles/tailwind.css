@@ -438,7 +438,10 @@
    * 最多占半行宽,内容更长时向左溢出——overflow:hidden 裁掉的正是左侧更早的调用,
    * 于是「最新的永远可见」,想逐条回看就点开详情。 */
   .round-tool-strip {
-    @apply flex items-center justify-end overflow-hidden flex-none whitespace-nowrap;
+    @apply flex items-center justify-end overflow-hidden whitespace-nowrap;
+    /* 允许收缩(min-width:0):右侧 meta 很长时也不会把整行撑破,只会让更早的工具名更早被裁掉 */
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 50%;
     margin-left: auto;
   }
