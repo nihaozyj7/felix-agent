@@ -428,6 +428,10 @@
     content: '，';
     @apply opacity-60;
   }
+  /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行 */
+  .round-tools-live {
+    @apply flex-none inline-flex items-center gap-1.5 text-[10.5px] opacity-80 whitespace-nowrap;
+  }
   .round-tools-meta {
     @apply flex-none ml-auto inline-flex items-center gap-1.5 text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
   }
