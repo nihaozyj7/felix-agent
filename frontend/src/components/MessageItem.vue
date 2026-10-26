@@ -270,8 +270,8 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
       </div>
       <div v-else class="flex flex-col gap-1.5 min-w-0">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
-         * 每块 = 正文行(完整 markdown,行尾【详情】)+ 一行工具调用条(该正文之后、
-         * 下一段正文之前的所有工具调用汇总);点【详情】或工具行才在该块下方内联展开
+         * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
+         * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
          * 思考过程与工具详情(未展开不渲染)。 -->
         <div class="ai-reply">
           <div v-if="hasBody" class="ai-reply-body">

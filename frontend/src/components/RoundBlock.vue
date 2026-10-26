@@ -155,7 +155,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
 
 <template>
   <div class="round-block">
-    <!-- 正文行:完整 markdown 正文 + 行尾【详情】按钮 -->
+    <!-- 正文行:完整 markdown 正文(行尾只有耗时/速率,不再有【详情】按钮) -->
     <div v-if="bodySegs.length" class="round-body-row">
       <div class="round-body-main">
         <FinalAnswer

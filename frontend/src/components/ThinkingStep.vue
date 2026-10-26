@@ -46,7 +46,7 @@ const doneMeta = computed(() => {
 });
 
 /* 流式中展开(灰色正文实时可见),播完(streaming=false)自动收成一行摘要——
- * 头部保留「思考过程 · 30 字预览 · 第 X/N 段 · 字数」,点击可重新展开回看全文。 */
+ * 头部保留「思考过程 · 最后一段话摘要 · 第 X/N 段 · 字数」,点击可重新展开回看全文。 */
 const open = ref(props.streaming);
 watch(
   () => props.streaming,
