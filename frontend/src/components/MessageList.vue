@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount, useSlots } from 'vue';
 import type { ChatMessage } from '../types';
-import { ArrowDownIcon, LogoIcon } from './icons';
+import { ArrowDownIcon } from './icons';
+import LogoMark from './LogoMark.vue';
 import MessageItem from './MessageItem.vue';
 
 const props = defineProps<{
@@ -332,8 +333,8 @@ watch(
     >
       <div ref="innerRef" class="min-h-full flex flex-col gap-4">
         <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
-          <div class="w-[52px] h-[52px] rounded-lg bg-weak-card text-text-secondary flex items-center justify-center mb-1">
-            <LogoIcon width="24" height="24" />
+          <div class="w-[52px] h-[52px] rounded-lg overflow-hidden flex-none mb-1">
+            <LogoMark />
           </div>
           <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
           <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Bee 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>

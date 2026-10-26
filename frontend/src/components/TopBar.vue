@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { CloseIcon, LogoIcon, MaxIcon, MinIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
+import { CloseIcon, MaxIcon, MinIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
+import LogoMark from './LogoMark.vue';
 
 defineProps<{
   theme: 'dark' | 'light';
@@ -21,8 +22,9 @@ const close = () => window.runtime?.Quit();
 <template>
 <header class="topbar-drag h-11 flex-none flex items-center gap-2.5 pl-2.5 pr-1.5 bg-sidebar border-b border-border">
   <div class="flex items-center gap-2 select-none">
-    <div class="w-6.5 h-6.5 rounded bg-status text-white flex items-center justify-center">
-      <LogoIcon />
+    <!-- 品牌 logo:图片铺满 26px 圆角方块(圆角与外框由外层容器裁切) -->
+    <div class="w-6.5 h-6.5 rounded overflow-hidden flex-none">
+      <LogoMark />
     </div>
     <span class="text-[13px] font-semibold tracking-[0.01em]">Bee</span>
     <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">小蜜蜂助手</span>
