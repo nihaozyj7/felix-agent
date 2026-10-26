@@ -185,6 +185,17 @@ export interface PickedImage {
   error: string;
 }
 
+/** 排队待发送的消息:AI 正在回复时用户再次发送,不打断本轮,先入队,
+ *  本轮全部结束后自动发出;排队项可「立即发送」(打断当前轮马上发)或移除。
+ *  仅存于内存(不持久化):应用重启后未发出的排队消息不保留。 */
+export interface QueuedSend {
+  id: string;
+  /** 消息正文(已去首尾空白) */
+  text: string;
+  /** 入队时输入区的附件快照(出队发送时一并带上) */
+  images: PickedImage[];
+}
+
 /** MCP server 接入配置(设置界面管理) */
 export interface MCPServer {
   name: string;

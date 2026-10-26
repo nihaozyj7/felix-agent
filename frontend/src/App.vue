@@ -40,6 +40,7 @@ import type {
   Conversation,
   PathInspect,
   PickedImage,
+  QueuedSend,
   ReplyStats,
   Seg,
   Settings,
@@ -718,6 +719,8 @@ const pendingDelete = ref<{ id: string; title: string; impact: WailsWorkspaceDel
 const doDeleteConv = (id: string) => {
   /* 并发支持:删除正在流式的对话前先停掉其请求,避免后台继续执行 + 句柄泄漏 */
   stopConvStream(id);
+  /* 该对话的排队消息一并丢弃(对话都没了,没有可发的去处) */
+  clearQueue(id);
   setChat((s) => {
     const rest = s.conversations.filter((c) => c.id !== id);
     const nextActive = s.activeId === id ? (rest.length ? rest[0].id : null) : s.activeId;
@@ -876,9 +879,11 @@ const sendPrompt = (
     isFirst: boolean;
     /** 早期对话已压缩为摘要(A1):Go 端直接复用,避免重复压缩 */
     compacted?: { summary: string; count: number };
+    /** 随本次请求一起发送的图片(排队发送时来自入队时的快照) */
+    images?: PickedImage[];
   }
 ) => {
-  const { appendUser, history, isFirst, compacted } = opts;
+  const { appendUser, history, isFirst, compacted, images } = opts;
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
   let compactedCount = compacted?.count || 0;
   const go = window.go;
@@ -1122,6 +1127,8 @@ const sendPrompt = (
       tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
     }
     finishDone(); /* 标题生成 + git 提交 */
+    /* 本轮「全部结束」(接收完 + 播放完):若用户在此期间的发送已排队,自动发出队首 */
+    flushQueue(convId);
   };
 
   /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字 */
@@ -1301,6 +1308,8 @@ const sendPrompt = (
         smodel = applyStreamEvent(smodel, ev);
         fastFinish();
         toastMsg(ev.error || '模型调用失败');
+        /* 异常也算本轮结束:排队消息继续发(避免用户排队的消息永远卡住) */
+        flushQueue(convId);
         break;
       }
       case 'tool_ask':
@@ -1414,30 +1423,88 @@ const sendPrompt = (
     maxContextTokens,
     compactedSummary: compacted?.summary || '',
     compactedCount,
-    images: pickedImages.value.map((p) => ({ path: p.path, name: p.name })),
+    images: (images || []).map((p) => ({ path: p.path, name: p.name })),
   });
-  /* 图片随本次请求发出后清空输入区附件 */
-  pickedImages.value = [];
 };
 
-/* ---------- 发送消息:确定目标会话后走 sendPrompt ---------- */
-const sendMessage = (raw: string) => {
-  const text = raw.trim();
-  if (!text) return;
+/* ---------- 排队发送 ----------
+ * AI 正在回复(接收中或正在渲染播放)时用户再次发送,不再打断本轮,而是入队;
+ * 本轮「全部结束」(done 到达且播放完成 / 出错收尾)后自动发出队首。
+ * 排队项可「立即发送」(打断当前轮、马上发出这一条)或从队列移除。
+ * 队列按对话隔离、仅存内存(应用重启不保留)。 */
+const msgQueues = ref<Record<string, QueuedSend[]>>({});
 
+/** 指定对话的排队消息(空数组表示没有排队) */
+const queuedFor = (convId: string): QueuedSend[] => msgQueues.value[convId] ?? [];
+
+/** 该对话是否正忙:接收中,或已 done 但气泡还在渲染播放(streaming 仍为 true) */
+const convBusy = (convId: string): boolean => {
+  if (streamingConvIds.value.has(convId)) return true;
+  const c = conversations.value.find((x) => x.id === convId);
+  return !!c?.messages.some((m) => m.streaming);
+};
+
+const setQueue = (convId: string, list: QueuedSend[]) => {
+  if (list.length === 0) {
+    /* 清空时删掉 key,避免空数组堆积(queuedFor 兜底返回空数组) */
+    const next = { ...msgQueues.value };
+    delete next[convId];
+    msgQueues.value = next;
+    return;
+  }
+  msgQueues.value = { ...msgQueues.value, [convId]: list };
+};
+
+/** 入队(返回排在第几位,从 1 开始供提示语使用) */
+const enqueueSend = (convId: string, text: string, images: PickedImage[]): number => {
+  const list = [...queuedFor(convId), { id: uid(), text, images }];
+  setQueue(convId, list);
+  return list.length;
+};
+
+/** 从队列取出指定项(取不到返回 null) */
+const takeQueued = (convId: string, queueId: string): QueuedSend | null => {
+  const list = queuedFor(convId);
+  const item = list.find((q) => q.id === queueId);
+  if (!item) return null;
+  setQueue(convId, list.filter((q) => q.id !== queueId));
+  return item;
+};
+
+/** 移除一条排队消息(用户放弃发送) */
+const removeQueued = (convId: string, queueId: string) => {
+  if (takeQueued(convId, queueId)) toastMsg('已移出排队');
+};
+
+/** 本轮结束后自动发送队首(对话仍在忙或队列为空则什么都不做) */
+const flushQueue = (convId: string) => {
+  if (convBusy(convId)) return;
+  const head = queuedFor(convId)[0];
+  if (!head) return;
+  takeQueued(convId, head.id);
+  const rest = queuedFor(convId).length;
+  dispatchSend(convId, head.text, head.images);
+  if (rest > 0) toastMsg(`已发送排队消息,还有 ${rest} 条待发送`);
+};
+
+/** 立即发送某条排队消息:当前轮还在跑就先打断它(已生成内容保留),然后马上发出这条 */
+const sendQueuedNow = (convId: string, queueId: string) => {
+  const item = takeQueued(convId, queueId);
+  if (!item) return;
+  if (convBusy(convId)) stopConvStream(convId);
+  dispatchSend(convId, item.text, item.images);
+};
+
+/** 删除对话时一并丢弃它的排队消息 */
+const clearQueue = (convId: string) => setQueue(convId, []);
+
+/* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
+/** 真正发起一轮请求(不做排队判定;队列出队也走这里) */
+const dispatchSend = (convId: string, text: string, images: PickedImage[]) => {
   /* 新一轮开始:清掉上一轮末尾的变更 diff(仅本轮展示) */
   convDiff.value = null;
 
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
-    const id = uid();
-    const conv = makeConv(id);
-    convId = id;
-    setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
-  }
-
-  /* 同一对话内:若上一轮还在生成,先停止它(避免同对话两条流式混淆);
+  /* 同对话若还有残留流式(例如「立即发送」已先打断),确保其收尾;
    * 跨对话互不影响——其它对话的流式继续在后台执行。 */
   stopConvStream(convId);
 
@@ -1449,7 +1516,33 @@ const sendMessage = (raw: string) => {
     prev?.compacted && prev.compacted.summary
       ? { summary: prev.compacted.summary, count: Math.min(prev.compacted.count, history.length) }
       : undefined;
-  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted });
+  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images });
+};
+
+/** 用户发送入口:对话正忙则排队,否则立即发送 */
+const sendMessage = (raw: string) => {
+  const text = raw.trim();
+  if (!text) return;
+
+  let convId = activeId.value;
+  if (!convId || !conversations.value.some((c) => c.id === convId)) {
+    const id = uid();
+    const conv = makeConv(id);
+    convId = id;
+    setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
+  }
+
+  /* 附件随消息一起入队/发送,输入区立即清空 */
+  const images = pickedImages.value;
+  pickedImages.value = [];
+
+  if (convBusy(convId)) {
+    const pos = enqueueSend(convId, text, images);
+    toastMsg(`已加入排队(第 ${pos} 条),本轮回复结束后自动发送`);
+    return;
+  }
+  dispatchSend(convId, text, images);
 };
 
 /* ---------- 消息操作 ---------- */
@@ -1906,6 +1999,9 @@ const toggleTheme = () =>
       :on-open-context="() => (contextOpen = true)"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
+      :queued="activeId ? queuedFor(activeId) : []"
+      :on-send-queued-now="(queueId: string) => { if (activeId) sendQueuedNow(activeId, queueId); }"
+      :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
       :on-attach="pickImages"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
