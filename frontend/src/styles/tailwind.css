@@ -398,6 +398,10 @@
     @apply flex-1 min-w-0 flex flex-col gap-1.5;
   }
   /* 正文行右侧:原先的耗时/速率统计已移除(实时总耗时改在气泡右下角外侧显示) */
+  /* 气泡右下角外侧(卡片下方的信息行右端)的实时耗时:回复过程中每秒刷新 */
+  .reply-elapsed {
+    @apply text-[10px] tracking-[0.02em] text-text-secondary tabular-nums select-none whitespace-nowrap px-1;
+  }
   /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情 */
   .round-tools {
     @apply flex items-center gap-1.5 min-w-0 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
