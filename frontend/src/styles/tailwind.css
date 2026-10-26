@@ -282,17 +282,27 @@
    * 头部是恒在的状态行(思考中 / 工具中 / 输出中 / 完成 + 时长 · tok/s),
    * 内容区按段序放「早前轮次折叠条 / 思考 / 工具 / 答案正文 / 展示附件」。 */
   .ai-reply {
-    @apply rounded-lg overflow-hidden;
+    @apply rounded-lg;
+    /* 注意:这里不能用 overflow-hidden——overflow 非 visible 会让头部的
+     * position: sticky 以卡片自身为滚动容器,吸顶彻底失效。
+     * 圆角改由头部/内容区各自承担(isolation 让相邻气泡的背景不互相穿透)。 */
+    isolation: isolate;
     border: 1px solid var(--border);
     background: var(--weak-card);
   }
+  /* 头部状态行吸顶:长回复往下滚动时「耗时 · tok/s · 过程入口」始终可见 */
   .ai-reply-head {
     @apply px-3 py-[7px];
+    position: sticky;
+    top: 0;
+    z-index: 3;
     background: var(--sidebar);
     border-bottom: 1px solid var(--border);
+    border-radius: 0.5rem 0.5rem 0 0;
   }
   .ai-reply-body {
     @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0;
+    border-radius: 0 0 0.5rem 0.5rem;
   }
   /* 卡片内的步骤行/思考块:去掉自身底色与边框融入卡片(保留 hover 反馈与展开动画) */
   .ai-reply .step {
