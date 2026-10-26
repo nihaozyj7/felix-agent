@@ -103,7 +103,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**头部状态行(恒显示,含已用时长 + 最近一分钟 tok/s)** + **全部轮次恒平铺**(每轮:思考流式可见、播完收一行摘要 / 工具行带参数摘要 / 中间与最终正文都直接渲染,轮间细分隔线)+ 附件 + 操作按钮 + 用量指标)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(只挂载视口附近消息) | `MessageList.vue`、`MessageItem.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
-| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送)、发送/停止 | `Composer.tsx` | `StartStream` / `StopStream`(stream.go) |
+| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行)、发送/停止 | `Composer.vue` | `StartStream` / `StopStream`(stream.go) |
 | 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限统一走 `resolveContextLimit` 兜底 128K——模型名为空或 auto 表内未收录时也恒显示进度与统计**,tooltip 标注「估算」并提示可在设置指定具体值)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
 **消息流渲染**(`MessageList.vue`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率;严格段序(思考播完才轮到下一段,**工具段也按段序排队**——前面正文未播完不显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
@@ -126,7 +126,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工作区
 
-每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时同步删除其**自动工作区**文件夹及 toolcache 缓存;用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
 ### 工具调用循环(agent.go)
 
@@ -182,7 +182,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧;弹层打开即自动拉取并显示加载动画,无刷新按钮),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
