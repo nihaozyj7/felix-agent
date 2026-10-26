@@ -8,7 +8,6 @@ import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
 import ToolStep from './ToolStep.vue';
-import ToolGroup from './ToolGroup.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
@@ -147,23 +146,8 @@ const detailSteps = computed<ProcessStep[]>(() => {
     /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
     if (s.type === 'text') continue;
     if (s.tool === 'show_files') continue;
-    /* 相邻工具聚合成一个工具组(展开组内可看每次调用的参数与结果) */
-    const group: ToolSeg[] = [s];
-    let j = i + 1;
-    while (
-      j < list.length &&
-      list[j].type === 'tool' &&
-      (list[j] as ToolSeg).tool !== 'show_files'
-    ) {
-      group.push(list[j] as ToolSeg);
-      j++;
-    }
-    out.push(
-      group.length > 1
-        ? { key: `toolgroup-${s.id}`, comp: ToolGroup, props: { segs: group, compact: true } }
-        : { key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true } }
-    );
-    i = j - 1;
+    /* 工具逐条展示(与上方工具条一一对应,顺序一致):点开某条看它的参数与结果 */
+    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true } });
   }
   return out;
 });
