@@ -15,9 +15,9 @@ type ToolSeg = Extract<Seg, { type: 'tool' }>;
 /**
  * 单轮回复块:一轮 = 「正文(完整 markdown)+ 行尾【详情】」+ 一条工具调用概览行。
  *
- * 预期形态:
- *   开始功能 A:打开对话提速。                       【详情】
- *   编辑文件 ×3,搜索文本,读取文件 …        5 个工具调用
+ * 预期形态(概览行把本轮所有工具调用按时间顺序挤在一行,较早的会被挤出左侧):
+ *   开始功能 A:打开对话提速。                            【详情】
+ *                 读取文件,搜索文本,编辑文件 ⣾    5 个工具调用
  *
  * 点【详情】或概览行 → 在该轮下方内联展开完整过程(思考段 + 工具调用详情)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
@@ -58,28 +58,23 @@ const toggle = () => {
   if (hasDetail.value) open.value = !open.value;
 };
 
-/** 工具概览:按首次出现顺序聚合「编辑文件 ×3」「搜索文本」…,最多列 3 类 */
-const MAX_KINDS = 3;
-const toolSummary = computed(() => {
-  const names: string[] = [];
-  const counts = new Map<string, number>();
-  for (const s of toolSegs.value) {
-    const name = s.label || toolLabel(s.tool);
-    if (!counts.has(name)) names.push(name);
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const parts = names.map((n) => (counts.get(n)! > 1 ? `${n} ×${counts.get(n)}` : n));
-  const shown = parts.slice(0, MAX_KINDS);
-  const rest = parts.length - shown.length;
-  return { text: shown.join(','), more: rest > 0 ? ` … +${rest}` : '' };
-});
+/** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带转圈。
+ * 一行最多占半行宽,更早的会被挤出左侧不显示(点开详情才逐条展开)。 */
+const stripItems = computed(() =>
+  toolSegs.value.map((s) => ({
+    key: s.id,
+    name: s.label || toolLabel(s.tool),
+    running: s.status === 'running',
+  }))
+);
 
-/** 概览行文案:有工具报工具合计,无工具但有思考报思考段数,两者皆无则不显示 */
-const summaryText = computed(() => {
-  if (toolSegs.value.length > 0) return toolSummary.value.text + toolSummary.value.more;
-  if (thinkSegs.value.length > 0) return `${thinkSegs.value.length} 段思考`;
-  return '';
-});
+/** 没有工具、只有思考时的一行文案(有工具就不需要它) */
+const thinkOnlyText = computed(() =>
+  toolSegs.value.length === 0 && thinkSegs.value.length > 0 ? `${thinkSegs.value.length} 段思考` : ''
+);
+
+/** 概览行是否有内容 */
+const showTools = computed(() => stripItems.value.length > 0 || !!thinkOnlyText.value);
 
 /** 失败/被拒绝的工具调用数 */
 const failedCount = computed(
@@ -203,9 +198,11 @@ const detailSteps = computed<ProcessStep[]>(() => {
       </div>
     </div>
 
-    <!-- 工具调用概览行:整行可点开/收起本轮的思考与工具详情 -->
+    <!-- 工具调用概览行:一行装下本轮(两段正文之间)的全部工具调用,最早在左、最新在右;
+         工具条最多占半行宽,更早的被挤出左侧不显示。整行可点开/收起本轮详情。
+         本轮还没出正文时改由下面的执行态行承担展示(避免两处重复列工具名)。 -->
     <div
-      v-if="summaryText"
+      v-if="showTools && (bodySegs.length > 0 || !streaming)"
       class="round-tools"
       :class="{ open }"
       role="button"
@@ -215,7 +212,13 @@ const detailSteps = computed<ProcessStep[]>(() => {
       @keydown.space.prevent="toggle"
     >
       <span class="round-tools-icon"><ToolIcon v-if="toolSegs.length" /><ThinkIcon v-else /></span>
-      <span class="round-tools-names">{{ summaryText }}</span>
+      <span v-if="stripItems.length" class="round-tool-strip">
+        <span v-for="t in stripItems" :key="t.key" class="round-tool-chip">
+          {{ t.name }}
+          <span v-if="t.running" class="proc-spin" />
+        </span>
+      </span>
+      <span v-else class="round-tools-names">{{ thinkOnlyText }}</span>
       <span class="round-tools-meta">
         <span v-if="statsText && !bodySegs.length">{{ statsText }}</span>
         <span v-if="metaText">{{ metaText }}</span>
