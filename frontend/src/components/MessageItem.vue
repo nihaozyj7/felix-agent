@@ -80,10 +80,17 @@ const showSegs = computed(() =>
 );
 
 
-/** 已用时长(自本次回复进入流式起计,每秒刷新) */
+/** 本次回复已用时长(自请求开始起计,每秒刷新)
+ * 锚点优先取消息自带的 startedAt(数据层,请求发出时写入):虚拟滚动会卸载/重挂
+ * 消息组件,若按组件挂载时刻计时,滚动一下耗时就归零重来。旧数据没有 startedAt
+ * 时退化为「本次挂载时刻」兜底。 */
 const elapsedMs = ref(0);
 let elapsedTimer: number | undefined;
-let elapsedStart = 0;
+let fallbackStart = 0;
+const tickElapsed = () => {
+  const anchor = props.msg.startedAt ?? fallbackStart;
+  elapsedMs.value = anchor ? Math.max(0, Date.now() - anchor) : 0;
+};
 watch(
   () => props.msg.streaming,
   (on) => {
@@ -92,11 +99,9 @@ watch(
       elapsedTimer = undefined;
     }
     if (!on) return;
-    elapsedStart = Date.now();
-    elapsedMs.value = 0;
-    elapsedTimer = window.setInterval(() => {
-      elapsedMs.value = Date.now() - elapsedStart;
-    }, 1000);
+    fallbackStart = Date.now();
+    tickElapsed();
+    elapsedTimer = window.setInterval(tickElapsed, 1000);
   },
   { immediate: true }
 );
