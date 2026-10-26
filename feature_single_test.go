@@ -175,7 +175,7 @@ func TestWorkspaceCreateGetDelete(t *testing.T) {
 		t.Fatal("空 convId 被接受")
 	}
 	// 删除自动工作区:文件夹一并删除
-	a.DeleteWorkspace("conv-abc")
+	deleteWorkspaceNow("conv-abc")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("自动工作区文件夹未删除")
 	}
@@ -188,7 +188,7 @@ func TestWorkspaceCreateGetDelete(t *testing.T) {
 	if err := idx.set("conv-ext", ext); err != nil {
 		t.Fatal(err)
 	}
-	a.DeleteWorkspace("conv-ext")
+	deleteWorkspaceNow("conv-ext")
 	if _, err := os.Stat(ext); err != nil {
 		t.Fatal("外部文件夹被误删")
 	}
@@ -214,12 +214,12 @@ func TestReuseWorkspace(t *testing.T) {
 		t.Fatal("非法 toConvId 被接受")
 	}
 	// 删除原对话 conv-a:文件夹仍被 conv-b 共享,不应删除
-	a.DeleteWorkspace("conv-a")
+	deleteWorkspaceNow("conv-a")
 	if _, err := os.Stat(from); err != nil {
 		t.Fatal("共享工作区被误删")
 	}
 	// 删除最后一个复用者 conv-b:文件夹删除
-	a.DeleteWorkspace("conv-b")
+	deleteWorkspaceNow("conv-b")
 	if _, err := os.Stat(from); !os.IsNotExist(err) {
 		t.Fatal("最后一个复用者删除后文件夹应被删除")
 	}

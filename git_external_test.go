@@ -43,7 +43,7 @@ func TestGitMetadataExternal(t *testing.T) {
 	}
 
 	// 删除对话后 git 元数据目录一并清理
-	a.DeleteWorkspace(conv)
+	deleteWorkspaceNow(conv)
 	if _, err := os.Stat(gitDir); !os.IsNotExist(err) {
 		t.Fatalf("删除后 gitDir 应被清理, err=%v", err)
 	}
@@ -146,7 +146,7 @@ func TestConversationSnapshotExternal(t *testing.T) {
 	}
 
 	// 删除对话后快照一并清理
-	a.DeleteWorkspace(conv)
+	deleteWorkspaceNow(conv)
 	if _, err := os.Stat(snapPath); !os.IsNotExist(err) {
 		t.Fatalf("删除后快照应被清理, err=%v", err)
 	}

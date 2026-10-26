@@ -208,40 +208,64 @@ func (a *App) ReuseWorkspace(toConvId, fromConvId string) string {
 	return ws
 }
 
-// DeleteWorkspace 删除对话的工作区登记。
-// 仅当工作区是应用自动创建的(位于 workspaceRoot 内)时同步删除文件夹;
-// 用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+// DeleteWorkspace 删除对话的工作区登记,磁盘清理由后台 goroutine 完成(不阻塞前端)。
+// 大工作区做 os.RemoveAll 可能耗时很久,若同步执行,前端点「删除」后会明显卡一下;
+// 索引登记必须同步移除 —— 否则期间新建对话可能复用到即将被删掉的路径。
 func (a *App) DeleteWorkspace(convId string) {
+	convId = strings.TrimSpace(convId)
+	if !isValidConvID(convId) {
+		return
+	}
 	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return
 	}
 	p, ok := idx.get(convId)
-	if !ok {
+	if ok {
+		_ = idx.remove(convId)
+	}
+	go deleteWorkspaceData(convId, p, ok)
+}
+
+// deleteWorkspaceNow 同步完成删除(移除登记 + 清理磁盘),供测试与需要确定性结果的调用方使用。
+func deleteWorkspaceNow(convId string) {
+	convId = strings.TrimSpace(convId)
+	if !isValidConvID(convId) {
 		return
 	}
-	_ = idx.remove(convId)
-	root, err := workspaceRoot()
+	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return
 	}
-	// 自动工作区 = 位于 workspace 根目录内的默认文件夹
-	if pathInWorkspace(root, p) && filepath.Dir(p) == root {
-		// 若该文件夹仍被其他对话复用(ReuseWorkspace 共享),只移除登记不删文件夹,
-		// 避免误删其它对话的工作区
-		if !workspacePathShared(p) {
-			_ = os.RemoveAll(p)
+	p, ok := idx.get(convId)
+	if ok {
+		_ = idx.remove(convId)
+	}
+	deleteWorkspaceData(convId, p, ok)
+}
+
+// deleteWorkspaceData 清理对话工作区的磁盘数据(调用前索引登记已同步移除)。
+// 仅当工作区是应用自动创建的(位于 workspaceRoot 内)时删除文件夹;
+// 用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+func deleteWorkspaceData(convId, path string, registered bool) {
+	if registered {
+		if root, err := workspaceRoot(); err == nil && pathInWorkspace(root, path) && filepath.Dir(path) == root {
+			// 若该文件夹仍被其他对话复用(ReuseWorkspace 共享),只移除登记不删文件夹,
+			// 避免误删其它对话的工作区
+			if !workspacePathShared(path) {
+				_ = os.RemoveAll(path)
+			}
 		}
 	}
-	// 同步清理该对话的内置回退 git 元数据目录(工作区外 git 目录,含 snapshots)
+	// 清理该对话的内置回退 git 元数据目录(工作区外 git 目录,含 snapshots)
 	if gitDir, err := gitDirFor(convId); err == nil {
 		_ = os.RemoveAll(gitDir)
 	}
-	// 同步清理该对话的消息快照(工作区外 conversations 目录)
+	// 清理该对话的消息快照(工作区外 conversations 目录)
 	if snapPath, err := convSnapshotPath(convId); err == nil {
 		_ = os.Remove(snapPath)
 	}
-	// 同步清理该对话的工具结果缓存(工作区外 toolcache 目录)
+	// 清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)
 }
 
