@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, onBeforeUnmount, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, ProcessState, ProcessStep, Seg } from '../types';
+import { ref, computed, onBeforeUnmount, watch } from 'vue';
+import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { formatDuration } from '../utils/duration';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
-import { toolLabel } from '../utils/toolNames';
 import {
   CheckIcon,
   CopyIcon,
@@ -15,22 +14,14 @@ import {
   TrashIcon,
   UserIcon,
 } from './icons';
-import ThinkingStep from './ThinkingStep.vue';
-import FinalAnswer from './FinalAnswer.vue';
-import RoundOutput from './RoundOutput.vue';
-import ProcessStatus from './ProcessStatus.vue';
-import ToolStep from './ToolStep.vue';
-import ToolGroup from './ToolGroup.vue';
+import RoundBlock from './RoundBlock.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
 
-/* 过程弹层:懒加载(首次点开才拉取该 chunk),未打开时完全不渲染步骤树 */
-const ProcessModal = defineAsyncComponent(() => import('./ProcessModal.vue'));
-
-/* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / dataSegs /
- * 状态行统计 / 复制等多处读取,缓存后只转换一次(msg 流式更新时对象整体替换,
- * WeakMap 随之失效,不会读到旧数据)。打开大对话时省掉大量重复切片与数组拷贝。 */
+/* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / 复制等多处
+ * 读取,缓存后只转换一次(msg 流式更新时对象整体替换,WeakMap 随之失效,不会读到旧数据)。
+ * 打开大对话时省掉大量重复切片与数组拷贝。 */
 const legacyCache = new WeakMap<ChatMessage, Seg[]>();
 function legacySegs(msg: ChatMessage): Seg[] {
   let cached = legacyCache.get(msg);
@@ -81,246 +72,13 @@ const dataSegs = computed<Seg[]>(() => {
   return legacySegs(msg);
 });
 
-/* 思考段(状态行统计与输出块 meta 的「第 X/N 段」分段信息;数据层口径) */
-const thinkSegs = computed(() => dataSegs.value.filter((s) => s.type === 'think'));
-
-/* 展示附件段(show_files 带附件):平铺在最终答案之后 */
-const showSegs = computed(() => segs.value.filter((s) => s.type === 'tool' && s.tool === 'show_files'));
-
-/* ---------- 过程状态行:统计口径(数据层:实时反映到达状态,不等播放进度) ---------- */
-/** 工具段(不含展示附件 show_files) */
-const toolSegs = computed(() =>
-  dataSegs.value.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
-);
-/** 工具调用总数 */
-const toolCount = computed(() => toolSegs.value.length);
-/** 失败/被拒绝的工具调用数 */
-const failedCount = computed(
-  () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
-);
-/** 思考段数 */
-const roundCount = computed(() => thinkSegs.value.length);
-/** 状态行里的工具名序列(调用顺序;运行中的那个带转圈) */
-const toolNames = computed(() => toolSegs.value.map((s) => s.label || toolLabel(s.tool)));
-/** 正在执行的工具下标(-1 = 无) */
-const runningToolIdx = computed(() => toolSegs.value.findIndex((s) => s.status === 'running'));
-
-/** show_files 无附件段不渲染(与 React 版 renderStep 返回 null 等价) */
-const isVisible = (s: Seg) =>
-  !(s.type === 'tool' && s.tool === 'show_files' && !(s.attachments && s.attachments.length > 0));
-
-/* ---------- 段渲染列表(React renderStep 的等价物) ---------- */
-type StepRender = ProcessStep;
-
-/** 把段序列转成「组件 + props」渲染描述(过程弹层 / 附件平铺用)。
- * 相邻的 think + text 合并为一个「输出块」(思考灰色 + 正文);孤立段单独渲染。 */
-function buildStepList(list: Seg[], compact = false): StepRender[] {
-  const out: StepRender[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const s = list[i];
-    if (s.type === 'think') {
-      const next = list[i + 1];
-      if (next && next.type === 'text') {
-        // 思考 + 正文 合并
-        out.push({
-          key: `out-${i}`,
-          comp: RoundOutput,
-          props: { think: s, seg: next, pk: `m${i}`, onOpenPath: props.onOpenPath },
-        });
-        i++; // 跳过已合并的正文段
-      } else {
-        out.push({
-          key: `think-${i}`,
-          comp: ThinkingStep,
-          props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
-        });
-      }
-    } else if (s.type === 'text') {
-      out.push({
-        key: `out-${i}`,
-        comp: RoundOutput,
-        props: { seg: s, pk: `m${i}`, onOpenPath: props.onOpenPath },
-      });
-    } else if (s.tool === 'show_files' && s.attachments && s.attachments.length > 0) {
-      out.push({
-        key: `attach-${i}`,
-        comp: Attachments,
-        props: {
-          batches: attachBatches(s),
-          onSave: props.onSaveAttachment,
-          onRead: props.onReadAttachment,
-          onReadInlineHtml: props.onReadInlineHtml,
-          onSaveFolder: props.onSaveFolder,
-        },
-      });
-    } else if (s.type === 'tool') {
-      if (s.tool === 'show_files') {
-        // show_files 无附件:单独渲染,不参与合并
-        out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
-      } else {
-        /* 工具合并为工具组:
-         * 普通模式——连续的任意工具段(同回合模型并行的多次调用)合并为一个工具组;
-         * 紧凑模式——只聚合同一工具,且中间隔着思考段的同类调用也合并
-         * (每轮「思考 + 同类工具」各占一行太啰嗦;思考段收进组内展开区,信息不丢) */
-        const group: ToolSeg[] = [s];
-        const thinks: ThinkSeg[] = [];
-        let j = i + 1;
-        while (j < list.length) {
-          const ns = list[j];
-          if (ns.type === 'tool' && ns.tool !== 'show_files' && (!compact || ns.tool === s.tool)) {
-            group.push(ns);
-            j++;
-            continue;
-          }
-          // 紧凑模式:跳过中间的思考段,若其后仍是同类工具则一并聚合
-          if (compact && ns.type === 'think') {
-            const pending: ThinkSeg[] = [];
-            let k = j;
-            while (k < list.length && list[k].type === 'think') {
-              pending.push(list[k] as ThinkSeg);
-              k++;
-            }
-            const nx = list[k];
-            if (nx && nx.type === 'tool' && nx.tool === s.tool) {
-              thinks.push(...pending);
-              j = k;
-              continue;
-            }
-          }
-          break;
-        }
-        if (group.length > 1) {
-          out.push({ key: `toolgroup-${i}`, comp: ToolGroup, props: { segs: group, thinks } });
-        } else {
-          out.push({ key: `tool-${i}`, comp: ToolStep, props: { seg: s } });
-        }
-        i = j - 1; // 跳过已合并的工具段
-      }
-    }
-  }
-  /* 紧凑模式:过程弹层内的步骤统一走时间线行样式 */
-  if (compact) for (const r of out) r.props.compact = true;
-  return out;
-}
-
-/** 展示附件(show_files 带附件)平铺在卡片内容末尾 */
-const attachSteps = computed(() => buildStepList(showSegs.value.filter(isVisible)));
-
-/* ---------- 全轮平铺:气泡内按轮次顺序渲染全部内容(恢复早期 66c2779 样式) ----------
- * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。历史上气泡曾把
- * 早前轮次折成一行(3ad2330),现改为「全部轮次恒平铺」:每轮内部仍按段序渲染
- * 思考(可折叠)+ 正文 + 工具,轮与轮之间用一条细分隔线断开;状态行/过程弹层
- * 与统计口径(dataSegs)不受影响。 */
-/** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
-const roundOf = (s: Seg): number => s.round ?? 0;
-
-/** 某一轮的渲染项:思考(展开可见,头部可收起)+ 工具(相邻聚合为组)+ 正文(卡片内纯 markdown) */
-function stepsForRound(round: number): ProcessStep[] {
-  const list = segs.value.filter((s) => roundOf(s) === round);
-  const out: ProcessStep[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const s = list[i];
-    if (s.type === 'think') {
-      out.push({
-        key: `think-${s.id}`,
-        comp: ThinkingStep,
-        props: { text: s.text, streaming: s.open, roundInfo: roundInfo(s) },
-      });
-      continue;
-    }
-    if (s.type === 'text') {
-      /* 中间正文(其后仍有工具调用)也直接进卡片:原实现会跳过它导致模型中间发言
-       * 只能在过程弹层看到——正文出现后随工具调用「消失」正是本次要修的症状 */
-      out.push({
-        key: `text-${i}-${s.id}`,
-        comp: FinalAnswer,
-        props: { seg: s, pk: `b-${s.id}`, plain: true, onOpenPath: props.onOpenPath },
-      });
-      continue;
-    }
-    /* show_files 展示附件统一由 attachSteps 渲染在卡片末尾(这里跳过,避免重复) */
-    if (s.tool === 'show_files') continue;
-    /* 工具段:把相邻的工具聚合成一个工具组(与过程弹层同规则) */
-    const group: ToolSeg[] = [s];
-    let j = i + 1;
-    while (
-      j < list.length &&
-      list[j].type === 'tool' &&
-      (list[j] as ToolSeg).tool !== 'show_files'
-    ) {
-      group.push(list[j] as ToolSeg);
-      j++;
-    }
-    out.push(
-      group.length > 1
-        ? { key: `toolgroup-${s.id}`, comp: ToolGroup, props: { segs: group } }
-        : { key: `tool-${s.id}`, comp: ToolStep, props: { seg: s } }
-    );
-    i = j - 1;
-  }
-  return out;
-}
-
-/** 全部轮次按段序分组(旧数据/纯正文回复无 round → 单组,天然兼容;
- * 轮次间渲染 .round-sep 分隔线断开相邻轮次) */
-const roundGroups = computed<{ round: number; steps: ProcessStep[] }[]>(() => {
-  const rounds = [...new Set(segs.value.map(roundOf))].sort((a, b) => a - b);
-  return rounds.map((r) => ({ round: r, steps: stepsForRound(r) }));
-});
-
-/* ---------- 过程状态行:当前动作 ---------- */
-/** 段是否仍在进行中(思考/正文正在流式接收,或工具仍在运行) */
-const isSegRunning = (s: Seg) => (s.type === 'tool' ? s.status === 'running' : s.open);
-
-/** 仍在进行中的最后一个段(决定状态行显示什么;数据层口径:不等播放进度) */
-const runningSeg = computed<Seg | undefined>(() => {
-  const list = dataSegs.value;
-  for (let i = list.length - 1; i >= 0; i--) if (isSegRunning(list[i])) return list[i];
-  return undefined;
-});
-
-/** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
-const statusState = computed<ProcessState>(() => {
-  if (dataSegs.value.length === 0) return 'waiting';
-  const s = runningSeg.value;
-  if (!s) return 'done';
-  if (s.type === 'tool') return 'tools';
-  if (s.type === 'think') return 'thinking';
-  return 'output';
-});
-
-/** 本次回复是否有过程内容(思考或工具):决定状态行是否可点开过程弹层 */
-const hasProcess = computed(() => toolCount.value > 0 || roundCount.value > 0);
-
-/** 状态行是否渲染:只要这条回复正在流式或已有内容就显示——完成后不再消失,
- * 于是纯正文回复(无思考无工具)也能看到「时长 · tok/s」与过程入口。 */
-const statusVisible = computed(() => !!props.msg.streaming || dataSegs.value.length > 0);
-
-/** 回复卡片是否有内容区:等待首字时只有头部,不渲染空的正文区 */
-const hasBody = computed(
-  () => roundGroups.value.some((g) => g.steps.length > 0) || attachSteps.value.length > 0
+/* 展示附件段(show_files 带附件):平铺在卡片内容末尾 */
+const showSegs = computed(() =>
+  segs.value.filter(
+    (s): s is ToolSeg => s.type === 'tool' && s.tool === 'show_files' && !!s.attachments?.length
+  )
 );
 
-/* ---------- 过程弹层:完整时间线(思考 / 工具 / 正文) ---------- */
-/** 过程弹层是否打开 */
-const processOpen = ref(false);
-/** 过程段:除展示附件之外的全部段(弹层 = 完整时间线,数据层口径:不等播放进度) */
-const processSegs = computed(() =>
-  dataSegs.value.filter((s) => !(s.type === 'tool' && s.tool === 'show_files'))
-);
-/** 过程步骤渲染项(弹层内容;统一紧凑时间线) */
-const processSteps = computed(() => buildStepList(processSegs.value, true));
-/** 弹层头部摘要(思考段数 / 工具调用次数) */
-const processSummary = computed(() => {
-  const parts: string[] = [];
-  if (roundCount.value > 0) parts.push(`${roundCount.value} 段思考`);
-  if (toolCount.value > 0) parts.push(`${toolCount.value} 次工具调用`);
-  return parts.join(' · ');
-});
-/** 点状态行 → 打开过程弹层 */
-const openProcess = () => {
-  processOpen.value = true;
-};
 
 /** 已用时长(自本次回复进入流式起计,每秒刷新) */
 const elapsedMs = ref(0);
@@ -349,27 +107,40 @@ const elapsedText = computed(() =>
   elapsedMs.value < 1000 ? '' : formatDuration(elapsedMs.value, true)
 );
 
-/** 状态行显示的时长:流式期间实时计时;完成后取本次回复总耗时(stats.totalMs) */
-const statusElapsed = computed(() => {
-  if (props.msg.streaming) return elapsedText.value || undefined;
-  const ms = props.msg.stats?.totalMs ?? 0;
-  return ms >= 1000 ? formatDuration(ms) : undefined;
+
+/* ---------- 按轮次分组:每轮交给 RoundBlock(正文 + 工具概览 + 内联详情) ----------
+ * agent 回复由多轮工具循环组成(每轮 = 思考 + 正文 + 工具)。气泡里每轮只渲染
+ * 「正文行(完整 markdown,行尾【详情】)」+ 一条工具调用概览行;点开才内联挂载该轮的
+ * 思考过程与工具详情——未展开的内容完全不渲染,长对话气泡的渲染压力由此下降。 */
+/** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
+const roundOf = (s: Seg): number => s.round ?? 0;
+
+/** 全部轮次分组(旧数据/纯正文回复无 round → 单组,天然兼容):
+ * bodySegs = 播放视图里的正文段(随播放进度截断),segs = 数据层该轮全部段(概览/状态/详情) */
+const roundGroups = computed<
+  { round: number; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] }[]
+>(() => {
+  const rounds = [...new Set(dataSegs.value.map(roundOf))].sort((a, b) => a - b);
+  return rounds.map((r) => ({
+    round: r,
+    bodySegs: segs.value.filter(
+      (s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && roundOf(s) === r
+    ),
+    segs: dataSegs.value.filter((s) => roundOf(s) === r),
+  }));
 });
 
-/** 状态行显示的 tok/s:流式期间用 App 层按最近一分钟窗口算出的实时值;
- * 完成后不再沿用全局值(那会串到所有历史气泡),改用本条回复的真实 stats 折算。 */
-const statusTokRate = computed(() => {
-  if (props.msg.streaming) return props.tokRate;
-  const s = props.msg.stats;
-  if (!s || s.totalMs <= 0 || s.completionTokens <= 0) return 0;
-  return s.completionTokens / (s.totalMs / 1000);
-});
+/** 渲染分组:等待首字时(还没有任何段)给一个空轮次,让气泡里能显示「正在等待回复」 */
+const displayGroups = computed(() =>
+  roundGroups.value.length > 0
+    ? roundGroups.value
+    : props.msg.streaming
+      ? [{ round: -1, bodySegs: [] as Extract<Seg, { type: 'text' }>[], segs: [] as Seg[] }]
+      : []
+);
 
-const roundInfo = (seg: Extract<Seg, { type: 'think' }>): string | undefined => {
-  if (thinkSegs.value.length <= 1) return undefined;
-  const idx = thinkSegs.value.findIndex((s) => s.id === seg.id);
-  return `第 ${seg.round ?? idx + 1}/${thinkSegs.value.length} 段`;
-};
+/** 回复卡片是否有内容区:等待首字时也有一行执行态,故看渲染分组 */
+const hasBody = computed(() => displayGroups.value.length > 0 || attachSteps.value.length > 0);
 
 const attachBatches = (seg: ToolSeg): AttachmentBatch[] => [
   {
@@ -378,6 +149,21 @@ const attachBatches = (seg: ToolSeg): AttachmentBatch[] => [
     files: seg.attachments!,
   },
 ];
+
+/** 展示附件(show_files 带附件)平铺在卡片内容末尾 */
+const attachSteps = computed<ProcessStep[]>(() =>
+  showSegs.value.map((s) => ({
+    key: `attach-${s.id}`,
+    comp: Attachments,
+    props: {
+      batches: attachBatches(s),
+      onSave: props.onSaveAttachment,
+      onRead: props.onReadAttachment,
+      onReadInlineHtml: props.onReadInlineHtml,
+      onSaveFolder: props.onSaveFolder,
+    },
+  }))
+);
 
 /* ---------- 复制 / 编辑 ---------- */
 const copied = ref(false);
@@ -452,31 +238,22 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         </div>
       </div>
       <div v-else class="flex flex-col gap-1.5 min-w-0">
-        <!-- 回复卡片:一个 AI 回复 = 一张卡片(头部状态行 + 内容区),不再分成几块散着放 -->
+        <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按轮次排列:
+         * 每轮 = 正文行(完整 markdown,行尾【详情】)+ 工具调用概览行;
+         * 点【详情】/概览行才在该轮下方内联展开思考过程与工具详情(未展开不渲染)。 -->
         <div class="ai-reply">
-          <div v-if="statusVisible" class="ai-reply-head">
-            <ProcessStatus
-              :state="statusState"
-              :tools="toolNames"
-              :running-idx="runningToolIdx"
-              :tool-calls="toolCount"
-              :rounds="roundCount"
-              :failed="failedCount"
-              :elapsed="statusElapsed"
-              :tok-rate="statusTokRate"
-              :on-open="hasProcess ? openProcess : undefined"
-            />
-          </div>
           <div v-if="hasBody" class="ai-reply-body">
-            <!-- 全部轮次恒平铺:每轮 思考(可折叠) → 正文 → 工具,轮间细分隔线断开;
-             * 早前轮次不再折成一行,过程细节仍可点头部状态行进弹层看完整时间线 -->
-            <template v-for="(grp, gi) in roundGroups" :key="grp.round">
+            <template v-for="(grp, gi) in displayGroups" :key="grp.round">
               <div v-if="gi > 0" class="round-sep" />
-              <component
-                v-for="st in grp.steps"
-                :key="st.key"
-                :is="st.comp"
-                v-bind="st.props"
+              <RoundBlock
+                :body-segs="grp.bodySegs"
+                :segs="grp.segs"
+                :streaming="!!msg.streaming && gi === displayGroups.length - 1"
+                :is-last="gi === displayGroups.length - 1"
+                :elapsed="elapsedText || undefined"
+                :tok-rate="tokRate"
+                :stats="msg.stats"
+                :on-open-path="onOpenPath"
               />
             </template>
 
@@ -484,14 +261,6 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </div>
         </div>
-
-        <!-- 过程弹层:点头部状态行打开,完整过程(思考 / 工具 / 中间正文)只在打开时挂载 -->
-        <ProcessModal
-          v-if="processOpen"
-          :steps="processSteps"
-          :summary="processSummary"
-          :on-close="() => (processOpen = false)"
-        />
       </div>
       <div class="flex items-center gap-2 px-1">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Bee · {{ msg.time }}</span>
