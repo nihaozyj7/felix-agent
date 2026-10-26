@@ -279,8 +279,9 @@
   .bubble .md-table code.inline { @apply bg-weak-card; }
 
   /* ---- 回复卡片(一个 AI 回复 = 一张卡片) ----
-   * 内容按轮次排列:每轮 = 正文行(完整 markdown + 行尾【详情】)+ 工具调用概览行;
-   * 思考过程与工具详情收进轮内展开区,未展开时不渲染。 */
+   * 内容按正文切块:每块 = 正文行(完整 markdown + 行尾【详情】)+ 工具调用条
+   * (该正文之后到下一段正文之前的全部工具调用,一行装下);
+   * 思考过程与工具详情收进块内展开区,未展开时不渲染。 */
   .ai-reply {
     @apply rounded-lg;
     /* 圆角与边框由卡片承担(isolation 让相邻气泡的背景不互相穿透) */
@@ -385,7 +386,7 @@
     background: var(--border);
   }
 
-  /* ---- 单轮回复块:正文行(完整 markdown + 行尾【详情】)+ 工具调用概览行 ----
+  /* ---- 单块回复:正文行(完整 markdown + 行尾【详情】)+ 工具调用条 ----
    * 展开区(思考过程 / 工具详情)只在点开时挂载,收起时完全不渲染。 */
   .round-block {
     @apply flex flex-col gap-1 min-w-0;
@@ -420,7 +421,7 @@
   .round-detail-chevron.is-open {
     transform: rotate(180deg);
   }
-  /* 工具调用概览行:整行可点开/收起本轮的思考与工具详情 */
+  /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情 */
   .round-tools {
     @apply flex items-center gap-1.5 min-w-0 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
     transition: background 150ms ease, color 150ms ease;
@@ -472,7 +473,7 @@
     @apply pt-1 pb-0.5;
   }
 
-  /* ---- 轮内展开区的时间线(点【详情】/概览行展开思考与工具详情) ---- */
+  /* ---- 块内展开区的时间线(点【详情】/工具条展开思考与工具详情) ---- */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;
     padding-left: 9px;
