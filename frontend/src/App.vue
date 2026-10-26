@@ -1087,6 +1087,7 @@ const sendPrompt = (
   const onPlayComplete = () => {
     if (playCompleted || !finished) return;
     playCompleted = true;
+    streamStops.delete(convId);
     cancelRender();
     const closed = closeStreamModel(smodel);
     const stats: ReplyStats | undefined = lastUsage
@@ -1179,6 +1180,7 @@ const sendPrompt = (
    * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
   const fastFinish = () => {
     playCompleted = true;
+    streamStops.delete(convId);
     stopTokTimer();
     cancelRender();
     if (playRaf) {
@@ -1277,7 +1279,9 @@ const sendPrompt = (
       case 'done': {
         finished = true; // 停止接收新事件
         unsub?.();
-        streamStops.delete(convId);
+        /* 停止句柄保留到播放结束(onPlayComplete/fastFinish 才移除):
+         * done 后气泡还在逐字播放,此时用户「立即发送」排队消息或点停止,
+         * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
         markConvStreaming(convId, false);
         /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器逐字播完
          * (严格段序不跳过);播放完成回调 onPlayComplete 统一收尾。
@@ -1395,17 +1399,20 @@ const sendPrompt = (
     }
   });
 
-  /* 停止生成:取消 Go 请求,保留已输出的内容(段模型即时闭合,不截断) */
+  /* 停止生成:取消 Go 请求,保留已输出的内容(段模型即时闭合,不截断)。
+   * done 已到达但气泡仍在播放时也允许「停止」——此时不再取消请求,
+   * 直接把剩余内容瞬间全显收尾(否则消息会停在 streaming 态)。 */
   const doStop = () => {
-    if (finished) return;
-    finished = true;
-    unsub?.();
-    clearConvAsks(convId);
-    go.main.App.StopStream(requestId);
+    if (playCompleted) return; // 已收尾过,无需重复
+    if (!finished) {
+      finished = true;
+      unsub?.();
+      clearConvAsks(convId);
+      go.main.App.StopStream(requestId);
+      markConvStreaming(convId, false);
+    }
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐字播放 */
     fastFinish();
-    streamStops.delete(convId);
-    markConvStreaming(convId, false);
   };
   streamStops.set(convId, doStop);
   markConvStreaming(convId, true);
