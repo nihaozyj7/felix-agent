@@ -276,7 +276,6 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         <div class="ai-reply">
           <div v-if="hasBody" class="ai-reply-body">
             <template v-for="(grp, gi) in displayGroups" :key="grp.key">
-              <div v-if="gi > 0" class="round-sep" />
               <RoundBlock
                 :body-segs="grp.bodySegs"
                 :segs="grp.segs"
