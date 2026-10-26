@@ -380,12 +380,6 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
-  /* ---- 轮次分隔线(相邻轮次之间一条细线断开) ---- */
-  .round-sep {
-    @apply h-px my-1.5 w-full;
-    background: var(--border);
-  }
-
   /* ---- 单块回复:正文行(完整 markdown)+ 工具调用条(整行点击展开本块详情) ----
    * 展开区(思考过程 / 工具详情)只在点开时挂载,收起时完全不渲染。 */
   .round-block {
