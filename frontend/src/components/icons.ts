@@ -23,25 +23,6 @@ function makeIcon(width: number, height: number, viewBox: string, attrs: Record<
   });
 }
 
-/** 品牌 logo:小蜜蜂(椭圆身体 + 条纹 + 翅膀 + 触角 + 微笑,currentColor 适配深浅主题) */
-export const LogoIcon = makeIcon(21, 21, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  // 触角
-  h('path', { d: 'M10.4 9.8C10 8 9.2 7 7.6 6.6M13.6 9.8c.4-1.8 1.2-2.8 2.8-3.2' }),
-  h('circle', { cx: 7.4, cy: 6.4, r: 0.75, fill: 'currentColor', stroke: 'none' }),
-  h('circle', { cx: 16.6, cy: 6.4, r: 0.75, fill: 'currentColor', stroke: 'none' }),
-  // 翅膀
-  h('path', { d: 'M7.6 11.5C5.4 10.3 4.6 12 5.1 14.2c.4 2 1.7 2.5 3.3 1.2M16.4 11.5c2.2-1.2 3 .5 2.5 2.7-.4 2-1.7 2.5-3.3 1.2' }),
-  // 身体
-  h('ellipse', { cx: 12, cy: 14.6, rx: 4.4, ry: 5.2 }),
-  // 条纹
-  h('path', { d: 'M7.7 13h8.6M7.7 16.2h8.6' }),
-  // 眼睛
-  h('circle', { cx: 10.3, cy: 13, r: 0.8, fill: 'currentColor', stroke: 'none' }),
-  h('circle', { cx: 13.7, cy: 13, r: 0.8, fill: 'currentColor', stroke: 'none' }),
-  // 微笑
-  h('path', { d: 'M10.7 16.6c.8.5 1.8.5 2.6 0' }),
-]);
-
 /** 月亮:深色主题图标 */
 export const MoonIcon = makeIcon(16, 16, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }),

@@ -9,12 +9,12 @@ import {
   CopyIcon,
   EditIcon,
   ForkIcon,
-  LogoIcon,
   RefreshIcon,
   TrashIcon,
   UserIcon,
 } from './icons';
 import RoundBlock from './RoundBlock.vue';
+import LogoMark from './LogoMark.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
@@ -251,8 +251,9 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`" :data-mid="msg.id">
-    <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-default border border-border text-text-secondary">
-      <LogoIcon />
+    <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
+    <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
+      <LogoMark />
     </div>
     <div class="max-w-[78%] min-w-0 flex flex-col gap-1">
       <!-- 编辑态 -->
