@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ReplyStats } from '../types';
+import { formatDuration } from '../utils/duration';
 
 const props = defineProps<{
   stats: ReplyStats;
@@ -28,6 +29,6 @@ const dtSec = computed(() => props.stats.totalMs / 1000);
     </template>
     <!-- 回复耗时:从用户发送消息到消息结束 -->
     <span class="text-text-secondary"> · </span>
-    <span>耗时 {{ dtSec.toFixed(1) }}s</span>
+    <span>耗时 {{ formatDuration(stats.totalMs, true) }}</span>
   </span>
 </template>
