@@ -281,10 +281,8 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
                 :body-segs="grp.bodySegs"
                 :segs="grp.segs"
                 :streaming="!!msg.streaming && gi === displayGroups.length - 1"
-                :is-last="gi === displayGroups.length - 1"
                 :elapsed="elapsedText || undefined"
                 :tok-rate="tokRate"
-                :stats="msg.stats"
                 :on-open-path="onOpenPath"
               />
             </template>

@@ -397,13 +397,7 @@
   .round-body-main {
     @apply flex-1 min-w-0 flex flex-col gap-1.5;
   }
-  /* 正文行右侧:耗时/速率统计(展开详情改由下方工具调用条整行触发,不再有【详情】按钮) */
-  .round-body-side {
-    @apply flex-none flex flex-col items-end gap-1 pt-0.5;
-  }
-  .round-stats {
-    @apply text-[10px] text-text-secondary tabular-nums whitespace-nowrap;
-  }
+  /* 正文行右侧:原先的耗时/速率统计已移除(实时总耗时改在气泡右下角外侧显示) */
   /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情 */
   .round-tools {
     @apply flex items-center gap-1.5 min-w-0 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
@@ -435,9 +429,6 @@
   .round-tool-chip + .round-tool-chip::before {
     content: '，';
     @apply opacity-60;
-  }
-  .round-tools-names {
-    @apply flex-none min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
   }
   .round-tools-meta {
     @apply flex-none ml-auto inline-flex items-center gap-1.5 text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
