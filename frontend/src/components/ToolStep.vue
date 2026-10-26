@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
@@ -13,7 +14,7 @@ const props = defineProps<{ seg: ToolSeg; /** 紧凑时间线行(执行过程折
 /** 工具调用用时格式化 */
 function fmtDur(s: ToolSeg): string {
   if (typeof s.durMs !== 'number') return '—';
-  return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
+  return formatDuration(s.durMs, true);
 }
 
 function fmtSize(n: number): string {

@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
@@ -43,7 +44,7 @@ const summary = computed(() => {
   if (failed.value > 0) return `${failed.value} 个失败`;
   if (durTotal.value <= 0) return '完成';
   return `完成 · ${
-    durTotal.value < 1000 ? `${durTotal.value} ms` : `${(durTotal.value / 1000).toFixed(1)} s`
+    formatDuration(durTotal.value, true)
   }`;
 });
 
@@ -56,7 +57,7 @@ function truncate(s: string, n: number): string {
 
 function fmtDur(s: ToolSeg): string {
   if (typeof s.durMs !== 'number') return '—';
-  return s.durMs < 1000 ? `${s.durMs} ms` : `${(s.durMs / 1000).toFixed(1)} s`;
+  return formatDuration(s.durMs, true);
 }
 
 function fmtSize(n: number): string {

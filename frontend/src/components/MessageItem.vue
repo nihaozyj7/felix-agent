@@ -2,6 +2,7 @@
 import { ref, computed, defineAsyncComponent, onBeforeUnmount, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, ProcessState, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
+import { formatDuration } from '../utils/duration';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
 import {
@@ -345,14 +346,14 @@ onBeforeUnmount(() => {
   if (elapsedTimer !== undefined) window.clearInterval(elapsedTimer);
 });
 const elapsedText = computed(() =>
-  elapsedMs.value < 1000 ? '' : `${(elapsedMs.value / 1000).toFixed(1)} s`
+  elapsedMs.value < 1000 ? '' : formatDuration(elapsedMs.value, true)
 );
 
 /** 状态行显示的时长:流式期间实时计时;完成后取本次回复总耗时(stats.totalMs) */
 const statusElapsed = computed(() => {
   if (props.msg.streaming) return elapsedText.value || undefined;
   const ms = props.msg.stats?.totalMs ?? 0;
-  return ms >= 1000 ? `${Math.round(ms / 1000)} s` : undefined;
+  return ms >= 1000 ? formatDuration(ms) : undefined;
 });
 
 /** 状态行显示的 tok/s:流式期间用 App 层按最近一分钟窗口算出的实时值;
