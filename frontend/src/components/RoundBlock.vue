@@ -12,13 +12,13 @@ import ToolStep from './ToolStep.vue';
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
 /**
- * 单轮回复块:一轮 = 「正文(完整 markdown)+ 行尾【详情】」+ 一条工具调用概览行。
+ * 单轮回复块:一轮 = 「正文(完整 markdown)」+ 一条工具调用概览行。
  *
- * 预期形态(概览行把本轮所有工具调用按时间顺序挤在一行,较早的会被挤出左侧):
- *   开始功能 A:打开对话提速。                            【详情】
+ * 预期形态(概览行把本块所有工具调用按时间顺序挤在一行,更早的会被挤出左侧):
+ *   开始功能 A:打开对话提速。
  *                 读取文件,搜索文本,编辑文件 ⣾    5 个工具调用
  *
- * 点【详情】或概览行 → 在该轮下方内联展开完整过程(思考段 + 工具调用详情)。
+ * 点击工具调用条所在行 → 在该轮下方内联展开完整过程(思考段 + 工具调用详情)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
  */
@@ -167,18 +167,9 @@ const detailSteps = computed<ProcessStep[]>(() => {
           :on-open-path="onOpenPath"
         />
       </div>
-      <div v-if="sideText || hasDetail" class="round-body-side">
-        <span v-if="sideText" class="round-stats">{{ sideText }}</span>
-        <button
-          v-if="hasDetail"
-          class="round-detail-btn"
-          type="button"
-          :aria-expanded="open"
-          @click="toggle"
-        >
-          {{ open ? '收起' : '详情' }}
-          <StepChevronIcon class="round-detail-chevron" :class="{ 'is-open': open }" />
-        </button>
+      <!-- 行尾只留耗时/速率统计:展开详情改由下方「工具调用条」整行触发(不再放【详情】按钮) -->
+      <div v-if="sideText" class="round-body-side">
+        <span class="round-stats">{{ sideText }}</span>
       </div>
     </div>
 
