@@ -290,19 +290,8 @@
     border: 1px solid var(--border);
     background: var(--weak-card);
   }
-  /* 头部状态行吸顶:长回复往下滚动时「耗时 · tok/s · 过程入口」始终可见 */
-  .ai-reply-head {
-    @apply px-3 py-[7px];
-    position: sticky;
-    top: 0;
-    z-index: 3;
-    background: var(--sidebar);
-    border-bottom: 1px solid var(--border);
-    border-radius: 0.5rem 0.5rem 0 0;
-  }
   .ai-reply-body {
-    @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0;
-    border-radius: 0 0 0.5rem 0.5rem;
+    @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
   }
   /* 卡片内的步骤行/思考块:去掉自身底色与边框融入卡片(保留 hover 反馈与展开动画) */
   .ai-reply .step {
@@ -392,10 +381,81 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
-  /* ---- 轮次分隔线(全部轮次恒平铺:相邻轮次之间一条细线断开) ---- */
+  /* ---- 轮次分隔线(相邻轮次之间一条细线断开) ---- */
   .round-sep {
     @apply h-px my-1.5 w-full;
     background: var(--border);
+  }
+
+  /* ---- 单轮回复块:正文行(完整 markdown + 行尾【详情】)+ 工具调用概览行 ----
+   * 展开区(思考过程 / 工具详情)只在点开时挂载,收起时完全不渲染。 */
+  .round-block {
+    @apply flex flex-col gap-1 min-w-0;
+  }
+  .round-body-row {
+    @apply flex items-start gap-2 min-w-0;
+  }
+  .round-body-main {
+    @apply flex-1 min-w-0 flex flex-col gap-1.5;
+  }
+  /* 正文行右侧:耗时/速率统计 + 【详情】按钮 */
+  .round-body-side {
+    @apply flex-none flex flex-col items-end gap-1 pt-0.5;
+  }
+  .round-stats {
+    @apply text-[10px] text-text-secondary tabular-nums whitespace-nowrap;
+  }
+  .round-detail-btn {
+    @apply inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] text-text-secondary cursor-pointer select-none;
+    border: 1px solid var(--border);
+    transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
+  }
+  .round-detail-btn:hover {
+    @apply bg-hover-overlay;
+    color: var(--status);
+    border-color: var(--status);
+  }
+  .round-detail-chevron {
+    @apply w-3 h-3 flex-none;
+    transition: transform 200ms ease;
+  }
+  .round-detail-chevron.is-open {
+    transform: rotate(180deg);
+  }
+  /* 工具调用概览行:整行可点开/收起本轮的思考与工具详情 */
+  .round-tools {
+    @apply flex items-center gap-1.5 min-w-0 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+  .round-tools:hover {
+    @apply bg-hover-overlay;
+    color: var(--text);
+  }
+  .round-tools.open {
+    color: var(--text);
+  }
+  .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
+  .round-tools-names {
+    @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
+  }
+  .round-tools-meta {
+    @apply flex-none inline-flex items-center gap-1.5 text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
+  }
+  .round-tools-chevron {
+    @apply w-3 h-3 flex-none opacity-60;
+    transform: rotate(-90deg);
+    transition: transform 200ms ease;
+  }
+  .round-tools-chevron.is-open {
+    transform: rotate(0deg);
+  }
+  /* 本轮进行中且尚无正文:一行执行态(复用 .proc-status) */
+  .round-status {
+    @apply px-1.5 pt-0.5;
+  }
+  /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */
+  .round-detail {
+    @apply pt-1 pb-0.5;
   }
 
   /* ---- 过程弹层(点气泡状态行展开的完整过程) ---- */
