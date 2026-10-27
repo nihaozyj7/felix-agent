@@ -131,6 +131,13 @@ export interface WailsWorkspaceOpenResult {
   error: string;
 }
 
+/** 「打开工作区」的一种方式(资源管理器 / 探测到的 IDE) */
+export interface WailsWorkspaceOpener {
+  id: string;
+  name: string;
+  kind: 'explorer' | 'ide';
+}
+
 export interface WailsCommitResult {
   hash: string;
   committed: boolean;
@@ -227,6 +234,10 @@ declare global {
           SelectDirectory: () => Promise<string>;
           /** 在系统资源管理器中打开对话工作区 */
           OpenWorkspaceInExplorer: (convId: string) => Promise<string>;
+          /** 列出本机可用的打开工作区方式(资源管理器 + 探测到的 IDE) */
+          ListWorkspaceOpeners: () => Promise<WailsWorkspaceOpener[]>;
+          /** 用指定方式打开对话工作区(openerId 来自 ListWorkspaceOpeners) */
+          OpenWorkspaceWith: (convId: string, openerId: string) => Promise<WailsWorkspaceOpenResult>;
           /** 在系统资源管理器中打开指定目录(技能目录路径点击等) */
           OpenDirInExplorer: (path: string) => Promise<boolean>;
           /** 气泡路径点击:探测路径类型 */

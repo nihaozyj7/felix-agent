@@ -4,6 +4,10 @@ import type { ChatMessage, PickedImage, QueuedSend, ThinkingLevel } from '../typ
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
+  ChevronDownIcon,
+  CodeIcon,
+  ExternalLinkIcon,
+  FolderIcon,
   FolderPlusIcon,
   HistoryIcon,
   NavIcon,
@@ -11,6 +15,7 @@ import {
   PanelLeftOpenIcon,
   TrashIcon,
 } from './icons';
+import type { WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import ToolAskBar from './ToolAskBar.vue';
@@ -41,6 +46,14 @@ const props = defineProps<{
   onNew: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
+  /** 当前对话是否有工作区(决定「打开工作区」是否可用) */
+  hasWorkspace: boolean;
+  /** 「打开工作区」可选方式(null = 尚未检测) */
+  workspaceOpeners: WailsWorkspaceOpener[] | null;
+  /** 首次展开下拉时懒检测本机环境 */
+  onLoadWorkspaceOpeners: () => void;
+  /** 用指定方式打开当前对话的工作区 */
+  onOpenWorkspaceWith: (openerId: string) => void;
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   onOpenContext: () => void;
@@ -89,6 +102,17 @@ const props = defineProps<{
 /* 对话导航浮层开关 */
 const navOpen = ref(false);
 
+/* 「打开工作区」下拉开关:首次展开时才请求 Go 端检测本机 IDE(结果缓存) */
+const openMenuOpen = ref(false);
+const toggleOpenMenu = () => {
+  if (!openMenuOpen.value) props.onLoadWorkspaceOpeners();
+  openMenuOpen.value = !openMenuOpen.value;
+};
+const pickOpener = (openerId: string) => {
+  openMenuOpen.value = false;
+  props.onOpenWorkspaceWith(openerId);
+};
+
 /* 消息列表实例:跳转到指定消息(长列表虚拟滚动下需由列表自行扩窗再定位) */
 const listRef = ref<{ scrollToMessage?: (id: string) => void } | null>(null);
 
@@ -103,7 +127,7 @@ defineExpose({ jumpToMsg });
 
 <template>
   <main class="flex-1 min-w-0 flex flex-col min-h-0 relative">
-    <div class="flex-none flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
+    <div class="flex-none relative z-20 flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
       <button
         class="icon-btn"
         :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
@@ -120,6 +144,47 @@ defineExpose({ jumpToMsg });
           <FolderPlusIcon />
           <span class="pane-btn-label">新建</span>
         </button>
+        <!-- 打开工作区:下拉列出资源管理器与本机检测到的 IDE -->
+        <div class="relative">
+          <button
+            class="pane-btn"
+            :class="openMenuOpen ? 'is-open' : ''"
+            :disabled="!hasWorkspace"
+            title="打开工作区(资源管理器 / 本机 IDE)"
+            aria-label="打开工作区"
+            aria-haspopup="menu"
+            :aria-expanded="openMenuOpen"
+            @click="toggleOpenMenu"
+          >
+            <ExternalLinkIcon />
+            <span class="pane-btn-label">打开工作区</span>
+            <ChevronDownIcon class="pane-btn-chevron" :class="openMenuOpen ? 'is-open' : ''" />
+          </button>
+          <template v-if="openMenuOpen">
+            <div class="fixed inset-0 z-30" @click="openMenuOpen = false" />
+            <div
+              class="absolute right-0 top-full mt-1 z-40 w-[200px] py-1 bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
+              role="menu"
+            >
+              <div v-if="!workspaceOpeners" class="px-3 py-2 text-[11px] text-text-secondary">正在检测本机环境…</div>
+              <template v-else>
+                <button
+                  v-for="o in workspaceOpeners"
+                  :key="o.id"
+                  class="ws-opener-item"
+                  role="menuitem"
+                  :title="o.kind === 'explorer' ? '在文件管理器中打开工作区' : `用 ${o.name} 打开工作区`"
+                  @click="pickOpener(o.id)"
+                >
+                  <FolderIcon v-if="o.kind === 'explorer'" />
+                  <CodeIcon v-else />
+                  <span class="flex-1 text-left overflow-hidden text-ellipsis whitespace-nowrap">{{ o.name }}</span>
+                </button>
+                <div class="ws-opener-hint">仅列出本机已安装的程序</div>
+              </template>
+            </div>
+          </template>
+        </div>
         <button class="pane-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
           <HistoryIcon />
           <span class="pane-btn-label">历史</span>

@@ -1,0 +1,252 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+/* ================= 「打开工作区」方式探测 =================
+ *
+ * 顶栏「打开工作区」下拉列出本机可用的打开方式:
+ *   - 系统资源管理器(恒存在,排第一)
+ *   - 探测到的常用 IDE / 编辑器(VS Code / Cursor / JetBrains 全家桶 / Sublime 等)
+ *
+ * 探测只做「文件是否存在 / PATH 能否找到命令」判断,不启动任何进程;
+ * 真正打开由用户点击触发(OpenWorkspaceWith),越出工作区也允许(用户主动操作)。
+ */
+
+// WorkspaceOpener 一种打开工作区的方式(前端下拉项)
+type WorkspaceOpener struct {
+	ID   string `json:"id"`   // 稳定标识:explorer / code / cursor / ...
+	Name string `json:"name"` // 展示名:资源管理器 / VS Code / ...
+	Kind string `json:"kind"` // explorer(资源管理器) | ide(编辑器/IDE)
+}
+
+// openerDef 候选打开方式的描述(探测用)
+type openerDef struct {
+	id   string
+	name string
+	kind string
+	// cmd PATH 中的命令名(依次尝试)
+	cmd []string
+	// paths 绝对路径候选(支持环境变量展开与 * 通配)
+	paths []string
+}
+
+// jetBrainsProducts JetBrains 系列产品(命令行启动器文件名固定为 <产品>64.exe)
+var jetBrainsProducts = []struct{ id, name, exe string }{
+	{"idea", "IntelliJ IDEA", "idea64.exe"},
+	{"pycharm", "PyCharm", "pycharm64.exe"},
+	{"webstorm", "WebStorm", "webstorm64.exe"},
+	{"goland", "GoLand", "goland64.exe"},
+	{"clion", "CLion", "clion64.exe"},
+	{"rider", "Rider", "rider64.exe"},
+	{"phpstorm", "PhpStorm", "phpstorm64.exe"},
+	{"rustrover", "RustRover", "rustrover64.exe"},
+}
+
+// openerDefs 候选打开方式(windows:按常见安装位置 + PATH 探测;其他平台走命令)
+func openerDefs() []openerDef {
+	if runtime.GOOS != "windows" {
+		return []openerDef{
+			{id: "code", name: "VS Code", kind: "ide", cmd: []string{"code"}},
+			{id: "cursor", name: "Cursor", kind: "ide", cmd: []string{"cursor"}},
+			{id: "code-insiders", name: "VS Code Insiders", kind: "ide", cmd: []string{"code-insiders"}},
+			{id: "sublime", name: "Sublime Text", kind: "ide", cmd: []string{"subl"}},
+			{id: "idea", name: "IntelliJ IDEA", kind: "ide", cmd: []string{"idea"}},
+			{id: "pycharm", name: "PyCharm", kind: "ide", cmd: []string{"pycharm"}},
+		}
+	}
+	localApp := os.Getenv("LOCALAPPDATA")
+	progFiles := os.Getenv("ProgramFiles")
+	progFilesX86 := os.Getenv("ProgramFiles(x86)")
+	join := func(base string, elem ...string) string {
+		if base == "" {
+			return ""
+		}
+		return filepath.Join(append([]string{base}, elem...)...)
+	}
+
+	defs := []openerDef{
+		{
+			id: "code", name: "VS Code", kind: "ide",
+			cmd: []string{"code.cmd", "code.exe"},
+			paths: []string{
+				join(localApp, "Programs", "Microsoft VS Code", "Code.exe"),
+				join(progFiles, "Microsoft VS Code", "Code.exe"),
+				join(progFilesX86, "Microsoft VS Code", "Code.exe"),
+			},
+		},
+		{
+			id: "cursor", name: "Cursor", kind: "ide",
+			cmd: []string{"cursor.cmd", "cursor.exe"},
+			paths: []string{
+				join(localApp, "Programs", "cursor", "Cursor.exe"),
+				join(localApp, "Programs", "Cursor", "Cursor.exe"),
+				join(progFiles, "Cursor", "Cursor.exe"),
+			},
+		},
+		{
+			id: "code-insiders", name: "VS Code Insiders", kind: "ide",
+			cmd: []string{"code-insiders.cmd"},
+			paths: []string{
+				join(localApp, "Programs", "Microsoft VS Code Insiders", "Code - Insiders.exe"),
+				join(progFiles, "Microsoft VS Code Insiders", "Code - Insiders.exe"),
+			},
+		},
+		{
+			id: "trae", name: "Trae", kind: "ide",
+			cmd: []string{"trae.cmd"},
+			paths: []string{
+				join(localApp, "Programs", "Trae", "Trae.exe"),
+				join(progFiles, "Trae", "Trae.exe"),
+			},
+		},
+		{
+			id: "windsurf", name: "Windsurf", kind: "ide",
+			cmd: []string{"windsurf.cmd"},
+			paths: []string{
+				join(localApp, "Programs", "Windsurf", "Windsurf.exe"),
+				join(progFiles, "Windsurf", "Windsurf.exe"),
+			},
+		},
+		{
+			id: "sublime", name: "Sublime Text", kind: "ide",
+			cmd: []string{"subl.exe", "sublime_text.exe"},
+			paths: []string{
+				join(progFiles, "Sublime Text", "sublime_text.exe"),
+				join(progFiles, "Sublime Text 3", "sublime_text.exe"),
+				join(progFilesX86, "Sublime Text", "sublime_text.exe"),
+			},
+		},
+		{
+			id: "notepadpp", name: "Notepad++", kind: "ide",
+			cmd: []string{"notepad++.exe"},
+			paths: []string{
+				join(progFiles, "Notepad++", "notepad++.exe"),
+				join(progFilesX86, "Notepad++", "notepad++.exe"),
+			},
+		},
+	}
+
+	// JetBrains 系列:Toolbox 安装(localApp\JetBrains\Toolbox\apps\*\ch-*\*\bin\<exe>)
+	// 与独立安装器(progFiles\JetBrains\<产品> <版本>\bin\<exe>)两种布局都探一遍。
+	for _, p := range jetBrainsProducts {
+		defs = append(defs, openerDef{
+			id: p.id, name: p.name, kind: "ide",
+			paths: []string{
+				join(localApp, "JetBrains", "Toolbox", "apps", "*", "ch-*", "*", "bin", p.exe),
+				join(progFiles, "JetBrains", "*", "bin", p.exe),
+			},
+		})
+	}
+	return defs
+}
+
+// resolveOpenerExe 解析候选的实际可执行文件路径(空串 = 未安装)
+// 优先绝对路径(存在即用,支持 * 通配),其次 PATH 中的命令名。
+func resolveOpenerExe(d openerDef) string {
+	for _, p := range d.paths {
+		if p == "" {
+			continue
+		}
+		if strings.ContainsAny(p, "*?[") {
+			matches, err := filepath.Glob(p)
+			if err != nil {
+				continue
+			}
+			for _, m := range matches {
+				if info, err := os.Stat(m); err == nil && !info.IsDir() {
+					return m
+				}
+			}
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
+	}
+	for _, c := range d.cmd {
+		if p, err := exec.LookPath(c); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// ListWorkspaceOpeners 列出本机可用的「打开工作区」方式:
+// 第一项恒为系统资源管理器,随后是探测到的 IDE/编辑器(只返回真实存在的)。
+func (a *App) ListWorkspaceOpeners() []WorkspaceOpener {
+	explorer := "资源管理器"
+	if runtime.GOOS == "darwin" {
+		explorer = "访达"
+	}
+	out := []WorkspaceOpener{{ID: "explorer", Name: explorer, Kind: "explorer"}}
+	seen := map[string]bool{}
+	for _, d := range openerDefs() {
+		if seen[d.id] {
+			continue
+		}
+		if resolveOpenerExe(d) == "" {
+			continue
+		}
+		seen[d.id] = true
+		out = append(out, WorkspaceOpener{ID: d.id, Name: d.name, Kind: d.kind})
+	}
+	return out
+}
+
+// OpenWorkspaceWith 以指定方式打开对话工作区(openerId 见 ListWorkspaceOpeners)。
+// 返回 Path = 实际打开的工作区路径;Error 非空表示未能打开。
+func (a *App) OpenWorkspaceWith(convId, openerID string) WorkspaceOpenResult {
+	ws, err := workspaceFor(convId)
+	if err != nil || ws == "" {
+		return WorkspaceOpenResult{Error: "当前对话没有可用工作区"}
+	}
+	if openerID == "" || openerID == "explorer" {
+		openDirWithSystem(ws)
+		return WorkspaceOpenResult{Path: ws}
+	}
+	for _, d := range openerDefs() {
+		if d.id != openerID {
+			continue
+		}
+		exe := resolveOpenerExe(d)
+		if exe == "" {
+			return WorkspaceOpenResult{Error: "未找到 " + d.name + ",可能已卸载"}
+		}
+		if err := startWithPath(exe, ws); err != nil {
+			return WorkspaceOpenResult{Error: d.name + " 启动失败:" + err.Error()}
+		}
+		return WorkspaceOpenResult{Path: ws}
+	}
+	return WorkspaceOpenResult{Error: "未知的打开方式:" + openerID}
+}
+
+// startWithPath 启动程序并把工作区路径作为唯一参数传入。
+// Windows 下 .cmd/.bat(PATH 里命中的命令行启动器,如 code.cmd)需经 cmd.exe 执行。
+func startWithPath(exe, target string) error {
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(exe)) {
+		case ".cmd", ".bat":
+			return exec.Command("cmd.exe", "/c", exe, target).Start()
+		}
+	}
+	cmd := exec.Command(exe, target)
+	return cmd.Start()
+}
+
+// openDirWithSystem 用系统文件管理器打开目录(不等待,避免阻塞 UI)
+func openDirWithSystem(dir string) {
+	switch runtime.GOOS {
+	case "windows":
+		_ = exec.Command("explorer", dir).Start()
+	case "darwin":
+		_ = exec.Command("open", dir).Start()
+	default:
+		_ = exec.Command("xdg-open", dir).Start()
+	}
+}
