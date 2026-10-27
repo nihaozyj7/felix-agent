@@ -364,7 +364,10 @@ const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
   markSaving();
 };
 
-/* ================= 顶部横向导航(锚点) ================= */
+/* ================= 顶部横向导航(居中的悬浮胶囊条 + 锚点) ================= */
+
+/** 悬浮导航条纵向占据的高度:锚点定位与高亮判定都要让出这一段,分区标题才不会被胶囊盖住 */
+const NAV_OFFSET = 52;
 
 /** 滚动区的容器内坐标(相对内容区顶部) */
 const sectionOffset = (key: SetTabKey): number | null => {
@@ -382,7 +385,7 @@ const scrollToSection = (key: SetTabKey) => {
   if (!box || top === null) return;
   activeTab.value = key;
   spyLockUntil = Date.now() + 600;
-  box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  box.scrollTo({ top: Math.max(0, top - NAV_OFFSET), behavior: 'smooth' });
 };
 
 /** 内容区滚动:按各分区当前位置反推高亮项(到头/到尾自然停靠) */
@@ -394,7 +397,7 @@ const onContentScroll = () => {
   for (const t of SET_TABS) {
     const el = box.querySelector<HTMLElement>(`#set-sec-${t.key}`);
     if (!el) continue;
-    if (el.getBoundingClientRect().top - boxTop <= 28) cur = t.key;
+    if (el.getBoundingClientRect().top - boxTop <= NAV_OFFSET + 12) cur = t.key;
   }
   activeTab.value = cur;
 };
