@@ -112,10 +112,12 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
 .conv-run-bar {
   position: absolute;
   left: -2px;
-  top: 0;
-  bottom: 0;
+  /* 上下各让出卡片圆角半径(rounded = 4px):竖条两端正好落在卡片左侧的直边上。
+   * 原来 top/bottom 为 0 会跨进卡片上下圆角的弯曲区,视觉上像被圆角削掉一截、不直 */
+  top: 4px;
+  bottom: 4px;
   width: 2px;
-  border-radius: 2px;
+  border-radius: 1px;
   overflow: hidden;
   background: color-mix(in srgb, var(--status) 32%, transparent);
   pointer-events: none;
@@ -175,10 +177,11 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
 .conv-wait-bar {
   position: absolute;
   left: -2px;
-  top: 0;
-  bottom: 0;
+  /* 与运行中光条同一几何:上下各让出卡片圆角半径,两端贴在卡片左侧直边上 */
+  top: 4px;
+  bottom: 4px;
   width: 2px;
-  border-radius: 2px;
+  border-radius: 1px;
   background: var(--warning);
   box-shadow: 0 0 6px 0 color-mix(in srgb, var(--warning) 55%, transparent);
   animation: wait-breathe 1.6s ease-in-out infinite;
