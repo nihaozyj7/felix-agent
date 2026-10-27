@@ -5,6 +5,8 @@ import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
+import { useSectionNav } from '../composables/useSectionNav';
+import { useContextCombo } from '../composables/useContextCombo';
 import type { SoundStyle } from '../utils/notification';
 
 const props = defineProps<{
@@ -138,11 +140,16 @@ function shortcutConflict(s: ShortcutConfig): string | null {
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
-/* 顶部横向导航当前高亮的分区(点击是锚点滚动,所有设置项都在同一页) */
-const activeTab = ref<SetTabKey>('appearance');
-const contentEl = ref<HTMLElement | null>(null);
-/* 锚点滚动期间抑制滚动监听的"位置反推高亮",避免高亮来回跳 */
-let spyLockUntil = 0;
+/* 顶部导航(锚点滚动 + 高亮)由 composables/useSectionNav 持有 */
+const { activeTab, contentEl, scrollToSection, onContentScroll, resetNav } = useSectionNav(SET_TABS);
+
+/* 上下文数量组合控件由 composables/useContextCombo 持有 */
+const { ctxOpen, ctxEditing, ctxText, onCtxInput, onCtxBlur, pickCtx, ctxCurrentLabel } = useContextCombo({
+  presets: CTX_PRESETS,
+  get: () => draft.value.contextLimit,
+  set: (v) => set('contextLimit', v),
+});
+
 const showKey = ref(false);
 const fetching = ref(false);
 const candidates = ref<string[] | null>(null);
@@ -193,12 +200,8 @@ watch(
     }
     /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
     draft.value = { ...props.initial };
-    activeTab.value = 'appearance';
-    spyLockUntil = 0;
-    /* 打开时回到顶部(上一次浏览位置不保留) */
-    void nextTick(() => {
-      if (contentEl.value) contentEl.value.scrollTop = 0;
-    });
+    /* 打开时复位导航并回到顶部(上一次浏览位置不保留) */
+    void nextTick(() => resetNav());
     showKey.value = false;
     candidates.value = null;
     fetchError.value = null;
@@ -305,104 +308,7 @@ const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
   markSaving();
 };
 
-/* ================= 顶部横向导航(居中的悬浮胶囊条 + 锚点) ================= */
 
-/** 悬浮导航条纵向占据的高度:锚点定位与高亮判定都要让出这一段,分区标题才不会被胶囊盖住 */
-const NAV_OFFSET = 52;
-
-/** 滚动区的容器内坐标(相对内容区顶部) */
-const sectionOffset = (key: SetTabKey): number | null => {
-  const box = contentEl.value;
-  if (!box) return null;
-  const el = box.querySelector<HTMLElement>(`#set-sec-${key}`);
-  if (!el) return null;
-  return el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-};
-
-/** 点击导航项:平滑滚动到对应分区 */
-const scrollToSection = (key: SetTabKey) => {
-  const box = contentEl.value;
-  const top = sectionOffset(key);
-  if (!box || top === null) return;
-  activeTab.value = key;
-  spyLockUntil = Date.now() + 600;
-  box.scrollTo({ top: Math.max(0, top - NAV_OFFSET), behavior: 'smooth' });
-};
-
-/** 内容区滚动:按各分区当前位置反推高亮项(到头/到尾自然停靠) */
-const onContentScroll = () => {
-  const box = contentEl.value;
-  if (!box || Date.now() < spyLockUntil) return;
-  const boxTop = box.getBoundingClientRect().top;
-  let cur: SetTabKey = SET_TABS[0].key;
-  for (const t of SET_TABS) {
-    const el = box.querySelector<HTMLElement>(`#set-sec-${t.key}`);
-    if (!el) continue;
-    if (el.getBoundingClientRect().top - boxTop <= NAV_OFFSET + 12) cur = t.key;
-  }
-  activeTab.value = cur;
-};
-
-/* 上下文数量控件:可输入的下拉输入框(auto / 预设 / 直接输入 token 数,支持 128k、1m 简写) */
-const ctxOpen = ref(false);
-const ctxEditing = ref(false);
-const ctxText = ref(draft.value.contextLimit === 'auto' ? '' : String(draft.value.contextLimit));
-
-watch(
-  () => draft.value.contextLimit,
-  (v) => {
-    /* 正在手动输入时不打断用户(避免刚敲的字符被格式化覆盖) */
-    if (ctxEditing.value) return;
-    ctxText.value = v === 'auto' ? '' : String(v);
-  },
-  { immediate: true }
-);
-
-/** 解析输入:空=自动;支持 128k / 1m 简写与纯数字;无法识别返回 null(中间态不提交) */
-const parseCtxInput = (text: string): number | 'auto' | null => {
-  const t = text.trim().toLowerCase().replace(/[_,\s]/g, '');
-  if (!t) return 'auto';
-  const m = /^(\d+(?:\.\d+)?)([km])?$/.exec(t);
-  if (!m) return null;
-  const n = Number(m[1]) * (m[2] === 'm' ? 1048576 : m[2] === 'k' ? 1024 : 1);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.max(1024, Math.round(n));
-};
-
-/** 输入框实时改写:能解析就立刻生效 */
-const onCtxInput = (raw: string) => {
-  ctxText.value = raw;
-  const v = parseCtxInput(raw);
-  if (v === null) return;
-  set('contextLimit', v);
-};
-
-/** 失焦时把输入框规整为最终生效值(如输入 "128k" → 131072) */
-const onCtxBlur = () => {
-  ctxEditing.value = false;
-  const v = parseCtxInput(ctxText.value);
-  if (v === null) {
-    /* 无法识别:回退到当前生效值 */
-    ctxText.value = draft.value.contextLimit === 'auto' ? '' : String(draft.value.contextLimit);
-    return;
-  }
-  set('contextLimit', v);
-  ctxText.value = v === 'auto' ? '' : String(v);
-};
-
-/** 选择预设值 */
-const pickCtx = (value: number | 'auto') => {
-  set('contextLimit', value);
-  ctxText.value = value === 'auto' ? '' : String(value);
-  ctxOpen.value = false;
-};
-
-/** 当前生效值的可读描述(输入框右侧提示) */
-const ctxCurrentLabel = computed(() => {
-  const l = draft.value.contextLimit;
-  if (l === 'auto') return '自动';
-  return CTX_PRESETS.find((p) => p.value === l)?.label ?? `${l} tokens`;
-});
 
 /** 底部保存状态:保存中… → ● 已保存 */
 const markSaving = () => {
