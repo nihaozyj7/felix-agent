@@ -46,8 +46,6 @@ const props = defineProps<{
   onNew: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
-  /** 当前对话是否有工作区(决定「打开工作区」是否可用) */
-  hasWorkspace: boolean;
   /** 「打开工作区」可选方式(null = 尚未检测) */
   workspaceOpeners: WailsWorkspaceOpener[] | null;
   /** 当前选用的打开方式(显示在按钮上,选中后即替换) */
@@ -115,6 +113,12 @@ const pickOpener = (openerId: string) => {
   props.onOpenWorkspaceWith(openerId);
 };
 
+/** 左侧主体:直接用当前选用的方式打开工作区(不再只是展开下拉) */
+const openWorkspaceNow = () => {
+  openMenuOpen.value = false;
+  props.onOpenWorkspaceWith(props.workspaceOpener.id);
+};
+
 /* 消息列表实例:跳转到指定消息(长列表虚拟滚动下需由列表自行扩窗再定位) */
 const listRef = ref<{ scrollToMessage?: (id: string) => void } | null>(null);
 
@@ -146,23 +150,30 @@ defineExpose({ jumpToMsg });
           <FolderPlusIcon />
           <span class="pane-btn-label">新建</span>
         </button>
-        <!-- 打开工作区:类下拉框,按钮显示当前选用的方式(资源管理器 / 某个 IDE) -->
-        <div class="relative">
-          <button
-            class="pane-btn"
-            :class="openMenuOpen ? 'is-open' : ''"
-            :disabled="!hasWorkspace"
-            :title="`用${workspaceOpener.name}打开工作区`"
-            :aria-label="`用${workspaceOpener.name}打开工作区`"
-            aria-haspopup="menu"
-            :aria-expanded="openMenuOpen"
-            @click="toggleOpenMenu"
-          >
-            <FolderIcon v-if="workspaceOpener.kind === 'explorer'" />
-            <CodeIcon v-else />
-            <span class="pane-btn-label">{{ workspaceOpener.name }}</span>
-            <ChevronDownIcon class="pane-btn-chevron" :class="openMenuOpen ? 'is-open' : ''" />
-          </button>
+        <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
+        <div class="relative flex items-center">
+          <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
+            <button
+              class="ws-split-main"
+              :title="`用${workspaceOpener.name}打开工作区`"
+              :aria-label="`用${workspaceOpener.name}打开工作区`"
+              @click="openWorkspaceNow"
+            >
+              <FolderIcon v-if="workspaceOpener.kind === 'explorer'" />
+              <CodeIcon v-else />
+              <span class="pane-btn-label">{{ workspaceOpener.name }}</span>
+            </button>
+            <button
+              class="ws-split-arrow"
+              title="选择打开方式"
+              aria-label="选择打开方式"
+              aria-haspopup="menu"
+              :aria-expanded="openMenuOpen"
+              @click="toggleOpenMenu"
+            >
+              <ChevronDownIcon class="pane-btn-chevron" :class="openMenuOpen ? 'is-open' : ''" />
+            </button>
+          </div>
           <template v-if="openMenuOpen">
             <div class="fixed inset-0 z-30" @click="openMenuOpen = false" />
             <div

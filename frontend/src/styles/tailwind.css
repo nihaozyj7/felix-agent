@@ -288,6 +288,36 @@
     @apply border border-border text-text-secondary;
   }
 
+  /* ---- 「打开工作区」拆分按钮 ----
+   * 左侧主体:点击立刻用当前选用的方式打开;右侧箭头:展开下拉换打开方式。
+   * 两段拼成一个整体(共用外边框,中间一条分隔线),避免两个按钮看起来各自独立。
+   */
+  .ws-split {
+    @apply inline-flex flex-none items-stretch h-7 rounded-[4px] border border-border overflow-hidden;
+    transition: border-color 0.15s;
+  }
+  .ws-split-main,
+  .ws-split-arrow {
+    @apply inline-flex items-center gap-1.5 px-2 bg-transparent border-0 text-[12px] leading-none
+      text-text-secondary whitespace-nowrap cursor-pointer;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .ws-split-main > svg,
+  .ws-split-arrow > svg {
+    @apply flex-none;
+  }
+  .ws-split-main:hover,
+  .ws-split-arrow:hover { @apply bg-hover-overlay text-text; }
+  .ws-split-main:active,
+  .ws-split-arrow:active { @apply bg-hover-overlay-strong; }
+  /* 右侧箭头段:窄内边距 + 左侧分隔线 */
+  .ws-split-arrow {
+    @apply gap-0 px-1 border-l border-border;
+  }
+  /* 下拉展开时:外框主色描边,箭头段高亮(与旧 .pane-btn.is-open 口径一致) */
+  .ws-split.is-open { @apply border-status; }
+  .ws-split.is-open .ws-split-arrow { @apply bg-hover-overlay text-text; }
+
   /* ---- 状态栏条目(左区可点/右区纯展示;图标 hover 变亮) ---- */
   .sb-btn {
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-[3px] text-text-secondary text-[11px] whitespace-nowrap relative;
