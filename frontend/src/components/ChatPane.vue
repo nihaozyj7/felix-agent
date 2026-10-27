@@ -9,7 +9,6 @@ import {
   CodeIcon,
   FolderIcon,
   FolderPlusIcon,
-  HistoryIcon,
   NavIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
@@ -72,8 +71,6 @@ const props = defineProps<{
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
   onRemoveAttachment: (path: string) => void;
-  /** 打开版本历史(回退对话与代码) */
-  onHistory: () => void;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
   /** 读取附件内容(HTML 预览) */
@@ -212,10 +209,6 @@ defineExpose({ jumpToMsg, focusComposer });
             </div>
           </template>
         </div>
-        <button class="pane-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
-          <HistoryIcon />
-          <span class="pane-btn-label">历史</span>
-        </button>
         <button class="pane-btn" title="清空对话" aria-label="清空对话" @click="onClear">
           <TrashIcon />
           <span class="pane-btn-label">清空</span>

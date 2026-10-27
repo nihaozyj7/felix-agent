@@ -61,11 +61,10 @@ import type {
 } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
- * SettingsModal/ContextManagerModal/WorkspaceHistoryModal 仅在
- * 打开时渲染,拆成独立 chunk 可显著减少首屏 JS 解析量。 */
+ * SettingsModal/ContextManagerModal 仅在打开时渲染,拆成独立 chunk 可显著
+ * 减少首屏 JS 解析量。 */
 const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'));
 const ContextManagerModal = defineAsyncComponent(() => import('./components/ContextManagerModal.vue'));
-const WorkspaceHistoryModal = defineAsyncComponent(() => import('./components/WorkspaceHistoryModal.vue'));
 
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
@@ -252,7 +251,6 @@ const requestAlign = (id: string) => {
  * key 为 convId;同一对话同一时刻至多一个 pending 确认(Go 端串行阻塞等待)。 */
 const toolAsks = ref<Record<string, ToolAsk>>({});
 const formAsks = ref<Record<string, FormAsk>>({});
-const historyOpen = ref(false);
 
 /* 搜索悬浮层(从 TopBar 搜索按钮呼出) */
 const searchOpen = ref(false);
@@ -1692,29 +1690,6 @@ const doRevertToMsg = async () => {
   toastMsg(codeOk ? '已回退到此回复(对话 + 工作区代码)' : '已回退对话到此回复(该回复没有对应的代码版本)');
 };
 
-/** 版本回退:恢复该提交的对话消息(标题/摘要/消息) */
-const handleReverted = (snapshot: { title: string; summary: string; messages: unknown }) => {
-  let msgs: ChatMessage[] = [];
-  try {
-    if (Array.isArray(snapshot.messages)) msgs = snapshot.messages as ChatMessage[];
-  } catch {
-    msgs = [];
-  }
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === activeId.value
-        ? {
-            ...withMessagesChanged(c, msgs),
-            ...(snapshot.title ? { title: snapshot.title } : {}),
-            ...(snapshot.summary ? { summary: snapshot.summary } : {}),
-          }
-        : c
-    ),
-  }));
-  toastMsg('已回退工作区与对话到该版本');
-};
-
 /** 编辑消息文本(段模型:重建为单一正文段,保留其他字段) */
 const editMsgText = (convId: string, msgId: string, text: string) => {
   patchMsg(convId, msgId, {
@@ -2169,7 +2144,6 @@ const toggleTheme = () =>
       :on-attach="pickImages"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
-      :on-history="() => (historyOpen = true)"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"
@@ -2202,7 +2176,7 @@ const toggleTheme = () =>
   />
   <Toast :message="toast" />
 
-  <!-- 设置 / 上下文管理 / 版本历史(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
+  <!-- 设置 / 上下文管理(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
   <SettingsModal
     v-if="settingsOpen"
     :open="settingsOpen"
@@ -2228,14 +2202,6 @@ const toggleTheme = () =>
     :onSetCutoff="(msgId) => active && setCutoff(active.id, msgId)"
     :onClearCutoff="() => active && clearCutoff(active.id)"
   />
-  <WorkspaceHistoryModal
-    v-if="historyOpen && !!active"
-    :open="historyOpen && !!active"
-    :convId="active ? active.id : ''"
-    :onClose="() => (historyOpen = false)"
-    :onReverted="handleReverted"
-  />
-
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog
     v-if="textPreview"

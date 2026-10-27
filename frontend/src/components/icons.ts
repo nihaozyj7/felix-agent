@@ -222,13 +222,6 @@ export const FolderPlusIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWid
   h('path', { d: 'M12 11v6M9 14h6' }),
 ]);
 
-/** 历史/时钟(版本记录) */
-export const HistoryIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('path', { d: 'M3 3v5h5' }),
-  h('path', { d: 'M3.05 13A9 9 0 1 0 6 5.3L3 8' }),
-  h('path', { d: 'M12 7v5l4 2' }),
-]);
-
 /** 回退到此回复(逆时针回旋箭头 + 竖线,回滚语义) */
 export const RestoreIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M3 8h11a5.5 5.5 0 1 1 0 11H8' }),
