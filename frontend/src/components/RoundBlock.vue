@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
 import { StepChevronIcon, ToolIcon } from './icons';
@@ -164,6 +164,139 @@ const detailSteps = computed<ProcessStep[]>(() => {
   }
   return out;
 });
+
+/* ---------- 工具调用条的插入 / 挤出动画 ----------
+ * 工具条靠「overflow:hidden + 右对齐」只留最新的几条,但新调用直接插进来时,左侧那条会被
+ * 一刀切掉一半(露出半个工具名,很难看)。这里改成:先量出每条的真实宽度、算出哪些放不下,
+ * 放不下的打上 stripped 类——宽度平滑收到 0 + 淡出(观感就是「被挤进去」),
+ * 新出现的调用则播一次从右滑入的动画。整个工具条仍然「最新的一定完整可见」。 */
+const rowRef = ref<HTMLElement | null>(null);
+const stripRef = ref<HTMLElement | null>(null);
+/** 放不下、正在(或已经)收起的调用 key */
+const hiddenKeys = ref<Set<string>>(new Set());
+/** 正在播进场动画的 key */
+const enteringKeys = ref<Set<string>>(new Set());
+/** key → 元素(量宽度用) */
+const chipEls = new Map<string, HTMLElement>();
+/** 已经出现过的 key:首次挂载就存在的直接视为「已见过」,历史气泡重挂载时不会再抖一遍 */
+const seenKeys = new Set<string>();
+
+const setChipEl = (key: string, el: any) => {
+  if (el) chipEls.set(key, el as HTMLElement);
+  else chipEls.delete(key);
+};
+
+/** 工具条里第一个可见的调用(行首不应带分隔逗号) */
+const firstVisibleKey = computed(() => {
+  for (const t of stripItems.value) if (!hiddenKeys.value.has(t.key)) return t.key;
+  return '';
+});
+
+/** 中文逗号分隔符宽度(≈1em)::::before 伪元素量不到,按字号估算 */
+const SEP_RATIO = 0.95;
+
+function sameSet(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+/** 工具条真实可用宽度:两重约束——所在行的 50% 上限,以及同行其他内容(图标/徽标/统计/箭头)挤压后剩下的空间 */
+function measureAvail(row: HTMLElement, strip: HTMLElement): number {
+  const cs = getComputedStyle(row);
+  const gap = parseFloat(cs.columnGap || '0') || 0;
+  /* max-width:50% 与 flex 布局参照的都是内容盒,先把左右内边距去掉 */
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const contentW = Math.max(0, row.clientWidth - padX);
+  let others = 0;
+  let count = 0;
+  for (const el of Array.from(row.children)) {
+    count++;
+    if (el !== strip) others += el.getBoundingClientRect().width;
+  }
+  const byRow = contentW - others - gap * Math.max(0, count - 1);
+  const byMax = contentW * 0.5;
+  return Math.max(0, Math.min(byRow, byMax) - 2);
+}
+
+/** 量一条 chip 的文本宽度:用 Range 量内容,即使它已被 max-width:0 收起也仍然量得到 */
+function measureChip(el: HTMLElement): number {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return range.getBoundingClientRect().width;
+}
+
+/** 重新计算「哪些调用放得下」 */
+function layoutStrip() {
+  const row = rowRef.value;
+  const strip = stripRef.value;
+  if (!row || !strip) return;
+  const items = stripItems.value;
+  if (items.length === 0) {
+    if (hiddenKeys.value.size) hiddenKeys.value = new Set();
+    return;
+  }
+  const avail = measureAvail(row, strip);
+  const sepW = (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_RATIO;
+  /* 从右往左累加:最新的一定留下,放不下的(更早的)整体收起,不会露出半个名字 */
+  const hidden = new Set<string>();
+  let sum = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const el = chipEls.get(items[i].key);
+    sum += (el ? measureChip(el) : 0) + (i > 0 ? sepW : 0);
+    if (sum > avail) hidden.add(items[i].key);
+  }
+  if (!sameSet(hidden, hiddenKeys.value)) hiddenKeys.value = hidden;
+}
+
+/** 进场动画播完就摘掉类,避免下一次重渲染又播一遍 */
+const onChipEnterEnd = (key: string) => {
+  if (!enteringKeys.value.has(key)) return;
+  const next = new Set(enteringKeys.value);
+  next.delete(key);
+  enteringKeys.value = next;
+};
+
+/** 工具序列变化:登记新 key(只有挂载之后新增的才播进场动画)+ 重算布局 */
+watch(
+  () => stripItems.value.map((t) => t.key).join('|'),
+  () => {
+    const fresh: string[] = [];
+    for (const t of stripItems.value) {
+      if (seenKeys.has(t.key)) continue;
+      seenKeys.add(t.key);
+      fresh.push(t.key);
+    }
+    if (fresh.length) {
+      const next = new Set(enteringKeys.value);
+      fresh.forEach((k) => next.add(k));
+      enteringKeys.value = next;
+    }
+    nextTick(layoutStrip);
+  }
+);
+
+/** 右侧统计文字 / 执行态徽标的变化会改变工具条的可用宽度,跟着重算 */
+watch(
+  () => [metaText.value, liveState.value],
+  () => nextTick(layoutStrip)
+);
+
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  stripItems.value.forEach((t) => seenKeys.add(t.key));
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => layoutStrip());
+    if (rowRef.value) ro.observe(rowRef.value);
+  }
+  nextTick(layoutStrip);
+});
+
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  ro = null;
+  chipEls.clear();
+});
 </script>
 
 <template>
@@ -189,6 +322,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
          本块没有工具调用时整行不出现。 -->
     <div
       v-if="showTools"
+      ref="rowRef"
       class="round-tools"
       :class="{ open }"
       role="button"
@@ -198,8 +332,20 @@ const detailSteps = computed<ProcessStep[]>(() => {
       @keydown.space.prevent="toggle"
     >
       <span class="round-tools-icon"><ToolIcon /></span>
-      <span class="round-tool-strip">
-        <span v-for="t in stripItems" :key="t.key" class="round-tool-chip" :class="{ running: t.running }">
+      <span ref="stripRef" class="round-tool-strip">
+        <span
+          v-for="t in stripItems"
+          :key="t.key"
+          :ref="(el) => setChipEl(t.key, el)"
+          class="round-tool-chip"
+          :class="{
+            running: t.running,
+            stripped: hiddenKeys.has(t.key),
+            entering: enteringKeys.has(t.key),
+            'first-visible': t.key === firstVisibleKey,
+          }"
+          @animationend.self="onChipEnterEnd(t.key)"
+        >
           {{ t.name }}
           <span v-if="t.running" class="proc-spin" />
         </span>
