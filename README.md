@@ -44,6 +44,9 @@
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
+├── promptstore.go      # 可编辑提示词片段:内置默认(embed prompts/*.md)+ 用户覆盖 + text/template 渲染 + 回落
+├── prompts_api.go      # 提示词编辑 API:ListPrompts / SavePrompt / ResetPrompt / PreviewPrompt / PromptDir
+├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):memory_convention / explore_discipline / meta / compaction / image_attach
 ├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
 ├── mcp.go              # MCP 客户端:stdio/http/sse/builtin 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── builtinmcp/         # 内置 MCP server(进程内运行,免安装):DeepSeek 网页搜索(search 工具)
@@ -247,6 +250,17 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **正文提取**(`markdown.go`):按标签转 Markdown(标题/段落/列表/表格/代码块/引用/链接/图片,相对地址补全绝对地址);噪音剪枝按 `class`/`id`/`role` **分词后精确匹配**(`blogindex` 不会命中 `login`)+ `nav`/`aside`/`footer` 语义标签;主体定位优先 `<article>`/`<main>`/`role=main`/命中线索的容器(占全页文本 ≥35% 才采用)。
 - **渲染等待**:`readyState=complete` 后固定等 1s 再检测正文长度稳定(连续 3 次不变),兼顾首屏脚本与「不白等」。
 - **结果体积**:`maxChars` 默认 8000(最大 30000)截断并提示;`feedResult` 把 `web_fetch` 归入「已摘要化结果」**全文回填**(不落盘成预览,否则模型只看到前几千字)。
+
+### 提示词编辑(用户可改的内置提示词)
+
+内置提示词不再硬编码,统一抽成**片段**(设置 → 提示词):
+
+- **出厂默认**:`prompts/*.md`(宿主侧)与 `agent/prompts/*.md`(引擎侧:identity / judge / auto_continue),`//go:embed` 打进二进制,随版本更新;
+- **用户覆盖**:`%AppData%\Felix\prompts\<片段名>.md`,同名即覆盖,「重置为默认」删除文件即还原;
+- **模板语法**:`text/template`,变量由调用点提供(`{{.Language}}` / `{{.Workspace}}` / `{{.Reason}}` / `{{.Text}}` / `{{.Conversation}}` / `{{.Images}}`);未提供的变量渲染为空,不会产生 `<no value>` 噪音;
+- **安全回落**:覆盖文件语法错误、渲染失败或内容为空时一律回落出厂默认并记日志——写坏一个模板不会让对话不可用;保存时前端会先用样例变量预渲染校验;
+- **工具描述**:内置工具的 `description` 也可整段覆盖(片段名 `tool.<工具名>`,纯文本替换,直接进发给模型的 schema);
+- **缓存**:片段内容参与 system prompt 稳定前缀,改动会让已有对话的提示词缓存失效一次(下一轮生效)。
 
 ### 提示词行为实验室(promptlab)
 
