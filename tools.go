@@ -708,7 +708,7 @@ func builtinToolSchemas() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        t.Name,
-				"description": t.Description,
+				"description": toolDescription(t),
 				"parameters":  schema,
 			},
 		})
