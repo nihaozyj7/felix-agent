@@ -165,7 +165,7 @@ func TestWorkspaceCreateGetDelete(t *testing.T) {
 		t.Fatal("重复创建返回不一致")
 	}
 	if testWorkspacePath("conv-abc") != path {
-		t.Fatal("GetWorkspace 不一致")
+		t.Fatal("工作区登记路径不一致")
 	}
 	// 非法 id 拒绝(防路径逃逸)
 	if a.CreateWorkspace("../evil") != "" {
@@ -207,7 +207,7 @@ func TestReuseWorkspace(t *testing.T) {
 		t.Fatalf("ReuseWorkspace = %q, want %q", got, from)
 	}
 	if testWorkspacePath("conv-b") != from {
-		t.Fatal("复用后 GetWorkspace 不一致")
+		t.Fatal("复用后工作区登记路径不一致")
 	}
 	// 非法 toConvId 拒绝(防路径逃逸)
 	if a.ReuseWorkspace("../evil", "conv-a") != "" {
