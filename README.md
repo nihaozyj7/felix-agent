@@ -49,6 +49,7 @@
 ├── dpapi_windows.go    # 密钥 DPAPI 加密(Windows;非 Windows 见 dpapi_other.go)
 ├── openpath.go         # 气泡路径点击打开:InspectPath / OpenExternal / ReadTextPreview
 ├── openers.go          # 「打开工作区」下拉:探测本机资源管理器与常用 IDE,按所选方式打开工作区
+├── proc_windows.go     # 子进程静默启动:CREATE_NO_WINDOW,打开工作区不弹控制台窗口(非 Windows 见 proc_other.go)
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
@@ -102,7 +103,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 |---|---|---|---|
 | 顶栏 | 品牌「Bee 小蜜蜂助手」(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
-| 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,窄窗只留图标):新建(在当前工作区新建对话)、**打开工作区**(下拉:资源管理器 / 本机检测到的 IDE)、历史(版本回退)、清空、新对话 | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go)、`ListWorkspaceCommits`(git.go) |
+| 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):新建(在当前工作区新建对话)、**打开方式下拉**(类下拉框:按钮直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,展开列表带勾选标记,选中后按钮文字随之替换并记住,见 `wrc-workspace-opener`)、历史(版本回退)、清空、新对话 | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,最多占半行宽、更早的挤出左侧,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,均为呼吸点);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 5 个工具调用」;**本块没有工具调用时这一行不显示**);点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**;另含附件 + 操作按钮 + 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
 | 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go) |
@@ -129,7 +130,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工作区
 
-每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部「打开工作区」下拉可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);状态栏左侧工作区路径点击同样用资源管理器打开。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部**打开方式下拉**(按钮上直接显示当前选用的是什么程序)可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);选中某一项后按钮即替换成该项(图标 + 名称)并持久化在 localStorage `wrc-workspace-opener`,下次启动沿用,被卸载则自动回退资源管理器。Windows 下经 `cmd.exe` 启动 `.cmd`/`.bat` 启动器时用 `CREATE_NO_WINDOW`(`proc_windows.go` 的 `hideWindow`)**静默启动,不会闪出黑色控制台窗口**。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
 ### 工具调用循环(agent.go)
 
