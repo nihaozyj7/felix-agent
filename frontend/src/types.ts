@@ -123,7 +123,7 @@ export interface ChatMessage {
   playFast?: boolean;
   /** 思考内容已全部渲染完成(正文开始播放时置位,用于思考块提前折叠) */
   thinkDone?: boolean;
-  /** 旧数据兼容:false = 该消息不进入后续请求(现由上下文画布的「发送起点」统一管理) */
+  /** 旧数据兼容:false = 该消息不进入后续请求(手动上下文管理已移除,不再产生该字段) */
   inContext?: boolean;
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;

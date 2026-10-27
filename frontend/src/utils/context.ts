@@ -49,7 +49,7 @@ export function contextLimitFor(model: string, setting: number | 'auto'): number
 export const DEFAULT_CONTEXT_TOKENS = 131_072;
 
 /**
- * 带兜底的上下文上限解析:状态栏进度条 / 上下文画布 / StartStream 请求参数统一用它。
+ * 带兜底的上下文上限解析:状态栏进度条 / StartStream 请求参数统一用它。
  * 表内未收录(或模型名为空)时返回 DEFAULT_CONTEXT_TOKENS——进度条与统计永不消失,
  * 调用方可用 contextLimitFor 是否为 null 判断「该值为估算」。
  */
