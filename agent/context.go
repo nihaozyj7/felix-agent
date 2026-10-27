@@ -148,6 +148,40 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 	return total
 }
 
+// EstimateToolSchemasTokens 粗估工具 schema 的 token(每轮请求都会携带,
+// 与 system prompt 一样属于「固定开销」)。递归统计所有字符串键与值。
+func EstimateToolSchemasTokens(schemas []map[string]any) int {
+	total := 0
+	for _, s := range schemas {
+		total += estimateValueTokens(s)
+	}
+	return total
+}
+
+// estimateValueTokens 递归估算任意 JSON 结构(字符串/对象/数组)的 token。
+func estimateValueTokens(v any) int {
+	switch t := v.(type) {
+	case string:
+		return estimateTextTokens(t)
+	case map[string]any:
+		n := 0
+		for k, vv := range t {
+			n += estimateTextTokens(k) + estimateValueTokens(vv)
+		}
+		return n
+	case []any:
+		n := 0
+		for _, vv := range t {
+			n += estimateValueTokens(vv)
+		}
+		return n
+	case nil:
+		return 0
+	default: // 数字/布尔等
+		return 1
+	}
+}
+
 // MergeAdjacentUsers 合并相邻的 user 消息(免费裁剪可能把回合裁到只剩 user、
 // 前端 inContext 过滤导致连续 user、摘要块与首条未覆盖 user 相邻等),
 // 保证发给模型的序列 user/assistant 交替,避免部分 API 拒绝连续 user。
