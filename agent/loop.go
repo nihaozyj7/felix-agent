@@ -395,7 +395,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					abnormal = true
 					reason = "回复因长度限制被截断"
 				case len([]rune(resp.Content)) >= autoContinueMinText:
-					if ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content); jerr == nil {
+					if ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content, cfg.prompt(PromptJudge, nil)); jerr == nil {
 						abnormal, reason = ok, why
 					} // 判断失败按正常结束处理(fail-open)
 				}
@@ -407,9 +407,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					}
 					messages = append(messages, assistantMsg)
 					messages = append(messages, map[string]any{
-						"role": "user",
-						"content": "系统提示:检测到你的上一条回复疑似被中断(" + reason + ")。" +
-							"请从中断处继续完成任务,不要重复已输出的内容;若任务确已完成,请给出完整结论。",
+						"role":    "user",
+						"content": cfg.prompt(PromptAutoContinue, map[string]any{"Reason": reason}),
 					})
 					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content: fmt.Sprintf("检测到回复疑似被中断(%s),已自动继续(%d/%d)", reason, autoContinues, autoContinueMax)})
