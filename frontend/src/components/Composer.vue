@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type ThinkingLevel, type PickedImage } from '../types';
+import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PickedImage } from '../types';
 import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
 /** token 预估:每字折算系数 */
@@ -30,6 +30,8 @@ const props = defineProps<{
   onRemoveAttachment: (path: string) => void;
   /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
   onDropPaths: (paths: string[]) => Promise<string[]>;
+  /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
+  onPasteImages: (images: PastedImage[]) => void | Promise<void>;
 }>();
 
 const text = ref('');
@@ -96,6 +98,50 @@ onBeforeUnmount(() => {
   unsubDrop?.();
   unsubDrop = undefined;
 });
+
+/** 把 File/Blob 读成 data URI(剪贴板图片在浏览器侧只能这样取内容) */
+const readAsDataURL = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('读取剪贴板图片失败'));
+    reader.readAsDataURL(blob);
+  });
+
+/** 从剪贴板事件里挑出图片(截图工具一般放在 files,部分来源只给 items) */
+const clipboardImages = (dt: DataTransfer): File[] => {
+  const out: File[] = [];
+  for (const f of Array.from(dt.files || [])) {
+    if (f.type.startsWith('image/')) out.push(f);
+  }
+  if (out.length === 0) {
+    for (const item of Array.from(dt.items || [])) {
+      if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+      const f = item.getAsFile();
+      if (f) out.push(f);
+    }
+  }
+  return out;
+};
+
+/** Ctrl+V 粘贴:剪贴板里有图片就转成附件,纯文本粘贴保持浏览器默认行为 */
+const onPaste = async (e: ClipboardEvent) => {
+  const dt = e.clipboardData;
+  if (!dt) return;
+  const files = clipboardImages(dt);
+  if (files.length === 0) return;
+  e.preventDefault();
+  const items: PastedImage[] = [];
+  for (const f of files) {
+    try {
+      items.push({ dataUri: await readAsDataURL(f), name: f.name || '' });
+    } catch {
+      /* 单张读取失败不影响其它 */
+    }
+  }
+  if (items.length === 0) return;
+  await props.onPasteImages(items);
+};
 
 defineExpose({ focusInput });
 
@@ -198,7 +244,7 @@ const onKeyDown = (e: KeyboardEvent) => {
   </div>
   <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:

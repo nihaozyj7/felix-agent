@@ -34,6 +34,7 @@ import { playAuthSound, playFormSound, playDoneSound } from './utils/notificatio
 import type {
   ChatMessage,
   Conversation,
+  PastedImage,
   PathInspect,
   PickedImage,
   Settings,
@@ -1038,6 +1039,38 @@ const removePickedImage = (path: string): void => {
   pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
 };
 
+/** 追加附件(按路径去重):文件选择/拖放/粘贴共用 */
+const appendPickedImages = (list: PickedImage[]): void => {
+  const known = new Set(pickedImages.value.map((p) => p.path));
+  const added = list.filter((p) => p.path && !p.error && !known.has(p.path));
+  if (added.length > 0) pickedImages.value = [...pickedImages.value, ...added];
+};
+
+/** 剪贴板图片(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入附件 */
+const addPastedImages = async (items: PastedImage[]): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.SavePastedImage) {
+    toastMsg('当前为浏览器预览模式,不支持粘贴图片');
+    return;
+  }
+  const errors: string[] = [];
+  const picked: PickedImage[] = [];
+  for (const it of items) {
+    try {
+      const pi = await go.main.App.SavePastedImage(it.dataUri, it.name);
+      if (pi.error) {
+        errors.push(`${pi.name || '粘贴图片'}: ${pi.error}`);
+        continue;
+      }
+      picked.push(pi);
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : '粘贴图片失败');
+    }
+  }
+  appendPickedImages(picked);
+  if (errors.length > 0) toastMsg(errors.join('\n'));
+};
+
 /** 文件/文件夹拖放到窗口:交给 Go 分流——图片追加为附件,其它文件与文件夹返回给输入框插入路径。
  *  JS 侧拿不到拖入文件的真实路径(File 无 path),路径来自宿主 wails:file-drop 事件。 */
 const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
@@ -1045,9 +1078,7 @@ const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
   if (!go?.main?.App?.HandleDroppedPaths) return paths; // 浏览器预览模式:无宿主,原样插入
   try {
     const res = await go.main.App.HandleDroppedPaths(paths);
-    const known = new Set(pickedImages.value.map((p) => p.path));
-    const added = (res.images || []).filter((p) => !p.error && !known.has(p.path));
-    if (added.length > 0) pickedImages.value = [...pickedImages.value, ...added];
+    appendPickedImages(res.images || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
     return res.paths || [];
   } catch (e) {
@@ -1316,6 +1347,7 @@ const toggleTheme = () =>
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
       :on-drop-paths="handleDroppedPaths"
+      :on-paste-images="addPastedImages"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"
