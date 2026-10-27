@@ -389,8 +389,8 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
-  /* ---- 输入区「执行中」按钮(停止 / 排队发送)的呼吸光晕 ----
-   * 回复进行中时这两个按钮都处在"正在干活"的状态,用 1.7s 的光晕呼吸做提示,
+  /* ---- 输入区按钮(发送 / 排队发送 / 停止 三态共用同一个位置)的呼吸光晕 ----
+   * 回复进行中显示的那个按钮(停止 / 排队发送)处在"正在干活"的状态,用 1.7s 的光晕呼吸做提示,
    * 与气泡里「思考中 / 等待响应」的呼吸点同一语义节奏。只做 box-shadow 与 opacity,
    * 不碰 transform——否则会覆盖 active:scale-95 的按下反馈。 */
   .composer-busy { animation: composer-breathe 1.7s ease-in-out infinite; }
