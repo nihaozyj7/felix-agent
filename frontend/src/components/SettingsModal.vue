@@ -1552,6 +1552,23 @@ const sendHint = computed(
               </div>
             </div>
 
+            <!-- 01b 自动批准模式(影响新建对话的默认开关) -->
+            <div class="approval-row">
+              <div class="approval-main">
+                <span class="approval-name">自动批准模式</span>
+                <span class="approval-desc">开启后,新建的对话默认打开输入区的「自动批准」;已存在的对话不受影响。</span>
+              </div>
+              <label class="switch" :title="draft.autoApproveDefault ? '点击关闭' : '点击开启'">
+                <input
+                  type="checkbox"
+                  :checked="draft.autoApproveDefault"
+                  @change="set('autoApproveDefault', ($event.target as HTMLInputElement).checked)"
+                  aria-label="自动批准模式"
+                />
+                <span></span>
+              </label>
+            </div>
+
             <!-- 02 内置工具 -->
             <div class="group-head">
               <span class="section-no">02</span>

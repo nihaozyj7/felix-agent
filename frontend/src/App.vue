@@ -378,6 +378,8 @@ const {
     stopConvStream(convId);
     clearQueue(convId);
   },
+  /* 「自动批准模式」开启时,新建对话默认勾选输入区的「自动批准」 */
+  autoApproveByDefault: () => settings.value.autoApproveDefault === true,
 });
 
 /** 停止指定对话的进行中流式(仅该对话;doStop 内部会从 streamStops 移除并收尾)。

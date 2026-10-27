@@ -25,6 +25,8 @@ export interface UseConversationsOptions {
   onAfterNew: () => void;
   /** 删除对话前的清理(停止流式、丢弃排队消息等) */
   onBeforeDelete: (convId: string) => void;
+  /** 新建对话是否默认开启「自动批准」(取设置里的「自动批准模式」) */
+  autoApproveByDefault?: () => boolean;
 }
 
 export function useConversations(opts: UseConversationsOptions) {
@@ -44,7 +46,8 @@ export function useConversations(opts: UseConversationsOptions) {
       .catch(() => undefined);
   };
 
-  /** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent) */
+  /** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent);
+   *  「自动批准模式」开启时,新对话一律默认带上 autoApprove */
   const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
     id,
     title: '新对话',
@@ -52,6 +55,7 @@ export function useConversations(opts: UseConversationsOptions) {
     time: nowTime(),
     summary: '开始一段新的对话',
     messages: [],
+    ...(opts.autoApproveByDefault?.() ? { autoApprove: true } : {}),
     ...extra,
   });
 
