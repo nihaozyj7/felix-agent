@@ -16,12 +16,14 @@ import type { ToolAsk } from './components/ToolAskBar.vue';
 import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
+import { useConversations } from './composables/useConversations';
 import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { useSearch } from './composables/useSearch';
 import { useSendQueue } from './composables/useSendQueue';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
+import { nowTime, short, uid } from './utils/ids';
 import { toolLabel } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
 import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
@@ -88,18 +90,6 @@ const MIN_BPS = 1.5;
 const MAX_BPS = 30;
 const CATCHUP_BUDGET_MS = 1500;
 const TOKEN_RATE_WINDOW_MS = 60000;
-
-let seq = 0;
-const uid = () => `id-${Date.now()}-${seq++}`;
-
-function nowTime(): string {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function short(text: string, n: number): string {
-  return text.length > n ? text.slice(0, n) + '…' : text;
-}
 
 /** 归一化对话思考强度:兼容旧数据(boolean:true→medium, false→off);非法值 → undefined(跟随设置默认) */
 function normalizeThinking(v: unknown): ThinkingLevel | undefined {
@@ -386,8 +376,43 @@ const confirmRunExe = async () => {
 };
 
 
-/* ---------- 会话操作 ---------- */
-const selectConv = (id: string) => setChat((s) => ({ ...s, activeId: id }));
+
+/** 消息列表实例(经 ChatPane 暴露):搜索命中跳转、新建对话后聚焦输入框 */
+const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void; focusComposer?: () => void } | null>(null);
+
+/** 新建对话后把焦点交给输入框(等输入区渲染完成,直接可打字) */
+const focusComposerAfterNew = () => nextTick(() => chatPaneRef.value?.focusComposer?.());
+
+/* ---------- 会话增删改与消息补丁(逻辑见 composables/useConversations) ---------- */
+const {
+  selectConv,
+  ensureConvWorkspace,
+  makeConv,
+  newConv,
+  newConvInWorkspace,
+  pendingDelete,
+  deleteConv,
+  doDeleteConv,
+  confirmDeleteConv,
+  patchConv,
+  openFolder,
+  withMessagesChanged,
+  patchMsg,
+  accumulateUsage,
+  toWailsMsg,
+  toHistory,
+} = useConversations({
+  chat,
+  setChat,
+  onNotify: (msg) => toastMsg(msg),
+  onAfterNew: () => focusComposerAfterNew(),
+  onBeforeDelete: (convId) => {
+    /* 并发支持:删除正在流式的对话前先停掉其请求,避免后台继续执行 + 句柄泄漏;
+     * 该对话的排队消息一并丢弃(对话都没了,没有可发的去处) */
+    stopConvStream(convId);
+    clearQueue(convId);
+  },
+});
 
 /** 停止指定对话的进行中流式(仅该对话;doStop 内部会从 streamStops 移除并收尾)。
  * 并发支持的关键:跨对话的流式不受影响。 */
@@ -453,9 +478,6 @@ const { formCountdowns, stopFormAutoSkip, stopAllFormAutoSkips, startFormAutoSki
 });
 
 
-/** 消息列表实例(经 ChatPane 暴露):搜索命中跳转、新建对话后聚焦输入框 */
-const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void; focusComposer?: () => void } | null>(null);
-
 /* ---------- 搜索(悬浮层,逻辑见 composables/useSearch) ---------- */
 const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = useSearch({
   conversations: () => conversations.value,
@@ -465,190 +487,6 @@ const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = us
   onJumpToMsg: (msgId) => chatPaneRef.value?.jumpToMsg?.(msgId),
 });
 
-/** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\bee\workspace\<id>),回填路径 */
-const ensureConvWorkspace = (convId: string) => {
-  const go = window.go;
-  if (!go?.main?.App?.CreateWorkspace) return;
-  go.main.App.CreateWorkspace(convId)
-    .then((path: string) => {
-      if (path) patchConv(convId, { workspace: path });
-    })
-    .catch(() => undefined);
-};
-
-/** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent) */
-const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
-  id,
-  title: '新对话',
-  group: '今天',
-  time: nowTime(),
-  summary: '开始一段新的对话',
-  messages: [],
-  ...extra,
-});
-
-/** 新建对话后把焦点交给输入框(等输入区渲染完成,直接可打字) */
-const focusComposerAfterNew = () => nextTick(() => chatPaneRef.value?.focusComposer?.());
-
-const newConv = () => {
-  const id = uid();
-  const conv = makeConv(id);
-  setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-  ensureConvWorkspace(id);
-  focusComposerAfterNew();
-};
-
-/** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
-const newConvInWorkspace = () => {
-  const cur = active.value;
-  const id = uid();
-  const conv = makeConv(id, { workspace: cur?.workspace || '' });
-  setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-  const go = window.go;
-  if (cur?.id && go?.main?.App?.ReuseWorkspace) {
-    /* 后端把新对话登记到当前对话的同一工作区路径(懒创建/复用) */
-    go.main.App.ReuseWorkspace(id, cur.id)
-      .then((path: string) => {
-        if (path) patchConv(id, { workspace: path });
-      })
-      .catch(() => undefined);
-  } else {
-    /* 无当前对话(或预览模式)时退化为新建默认工作区 */
-    ensureConvWorkspace(id);
-  }
-  toastMsg(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
-  focusComposerAfterNew();
-};
-
-/* 删除对话:先探测工作区影响。工作区是内置默认工作区且里面还有文件时,
- * 删除会把这些工作内容一并删掉 → 弹浮层让用户确认;否则直接删除。 */
-const pendingDelete = ref<{ id: string; title: string; impact: WailsWorkspaceDeleteImpact } | null>(null);
-
-/** 真正执行删除:立即从列表移除(磁盘清理由 Go 端在后台进行,见 dev/delete-async) */
-const doDeleteConv = (id: string) => {
-  /* 并发支持:删除正在流式的对话前先停掉其请求,避免后台继续执行 + 句柄泄漏 */
-  stopConvStream(id);
-  /* 该对话的排队消息一并丢弃(对话都没了,没有可发的去处) */
-  clearQueue(id);
-  setChat((s) => {
-    const rest = s.conversations.filter((c) => c.id !== id);
-    const nextActive = s.activeId === id ? (rest.length ? rest[0].id : null) : s.activeId;
-    return { conversations: rest, activeId: nextActive };
-  });
-  window.go?.main?.App?.DeleteWorkspace(id).catch(() => undefined);
-  toastMsg('已删除对话');
-};
-
-const deleteConv = (id: string) => {
-  const conv = conversations.value.find((c) => c.id === id);
-  const title = conv ? conv.title || '新对话' : '新对话';
-  const inspect = window.go?.main?.App?.InspectWorkspaceForDelete;
-  if (!inspect) {
-    /* 浏览器预览模式:没有工作区可删,直接移除 */
-    doDeleteConv(id);
-    return;
-  }
-  inspect(id)
-    .then((impact) => {
-      /* 仅在「内置工作区 + 未被其它对话复用 + 有文件」时提示,避免无谓打扰 */
-      if (impact?.managed && !impact.shared && impact.files > 0) {
-        pendingDelete.value = { id, title, impact };
-        return;
-      }
-      doDeleteConv(id);
-    })
-    .catch(() => doDeleteConv(id));
-};
-
-/** 确认删除(浮层里的「仍要删除」) */
-const confirmDeleteConv = () => {
-  const p = pendingDelete.value;
-  pendingDelete.value = null;
-  if (p) doDeleteConv(p.id);
-};
-
-const patchConv = (id: string, patch: Partial<Conversation>) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-  }));
-};
-
-/** 打开文件夹:选择目录 → 创建新工作区与新对话(全新对话,不复用旧对话内容) */
-const openFolder = async () => {
-  const go = window.go;
-  if (!go?.main?.App?.OpenWorkspaceFolder) {
-    toastMsg('浏览器预览模式不支持打开文件夹');
-    return;
-  }
-  const res = await go.main.App.OpenWorkspaceFolder();
-  if (res.error) {
-    if (res.error !== '已取消') toastMsg(res.error);
-    return;
-  }
-  const conv = makeConv(res.convId, { workspace: res.path });
-  setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: res.convId }));
-  toastMsg('已打开文件夹,创建了新对话');
-};
-
-/* ---------- 消息补丁辅助 ---------- */
-
-/** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空 */
-const withMessagesChanged = (c: Conversation, messages: ChatMessage[]): Conversation => {
-  return { ...c, messages, compacted: undefined };
-};
-
-const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? { ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...patch } : m)) }
-        : c
-    ),
-  }));
-};
-
-/** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */
-const accumulateUsage = (convId: string, u: WailsUsage) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id !== convId
-        ? c
-        : {
-            ...c,
-            usage: {
-              inputTokens: (c.usage?.inputTokens || 0) + (u.promptTokens || 0),
-              lastInputTokens: u.promptTokens || 0,
-              cacheHitTokens: (c.usage?.cacheHitTokens || 0) + (u.cacheHitTokens || 0),
-              outputTokens: (c.usage?.outputTokens || 0) + (u.completionTokens || 0),
-              thinkingTokens: (c.usage?.thinkingTokens || 0) + (u.reasoningTokens || 0),
-            },
-          }
-    ),
-  }));
-};
-
-/** 消息转模型对话记录(段模型优先:只取正文 text 段,思考/工具不发给模型) */
-const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
-  role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-  content:
-    m.role === 'user'
-      ? m.text || ''
-      : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
-});
-
-/** 构建发送给模型的上下文:只取非空消息(inContext === false 仅作旧数据兼容,
- *  新的手动上下文管理已移除,不再产生该字段)。
- *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
- *  否则 compacted.count 的「过滤后条数」口径会错位。 */
-const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
-  msgs
-    .filter(
-      (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
-    )
-    .map(toWailsMsg);
 
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (

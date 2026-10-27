@@ -1,0 +1,235 @@
+import { computed, ref, type ShallowRef } from 'vue';
+import type { ChatState } from './useChatStore';
+import type { ChatMessage, Conversation } from '../types';
+import type { WailsChatMessage, WailsUsage, WailsWorkspaceDeleteImpact } from '../wails.d';
+import { segmentsToText } from '../streamModel';
+import { blocksToText } from '../utils/markdown';
+import { nowTime, uid } from '../utils/ids';
+
+/**
+ * 会话增删改与消息补丁(从 App.vue 抽出):
+ *
+ * - 新建对话(默认工作区 / 复用当前工作区 / 打开文件夹)
+ * - 删除对话(先探测工作区影响,必要时交浮层确认)
+ * - 消息补丁与会话级用量累计、转模型对话记录
+ */
+
+export interface UseConversationsOptions {
+  /** 会话状态 */
+  chat: ShallowRef<ChatState>;
+  /** 会话状态更新器(useChatStore 提供,内部负责 debounce 持久化) */
+  setChat: (updater: ChatState | ((prev: ChatState) => ChatState)) => void;
+  /** 轻提示 */
+  onNotify: (msg: string) => void;
+  /** 新建对话后回调(把焦点交给输入框) */
+  onAfterNew: () => void;
+  /** 删除对话前的清理(停止流式、丢弃排队消息等) */
+  onBeforeDelete: (convId: string) => void;
+}
+
+export function useConversations(opts: UseConversationsOptions) {
+  const conversations = computed(() => opts.chat.value.conversations);
+  const active = computed(() => conversations.value.find((c) => c.id === opts.chat.value.activeId) || null);
+
+  const selectConv = (id: string) => opts.setChat((s) => ({ ...s, activeId: id }));
+
+  /** 为新对话登记默认工作区文件夹(Go 端创建 %AppData%\bee\workspace\<id>),回填路径 */
+  const ensureConvWorkspace = (convId: string) => {
+    const go = window.go;
+    if (!go?.main?.App?.CreateWorkspace) return;
+    go.main.App.CreateWorkspace(convId)
+      .then((path: string) => {
+        if (path) patchConv(convId, { workspace: path });
+      })
+      .catch(() => undefined);
+  };
+
+  /** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent) */
+  const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
+    id,
+    title: '新对话',
+    group: '今天',
+    time: nowTime(),
+    summary: '开始一段新的对话',
+    messages: [],
+    ...extra,
+  });
+
+  const newConv = () => {
+    const id = uid();
+    const conv = makeConv(id);
+    opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
+    opts.onAfterNew();
+  };
+
+  /** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
+  const newConvInWorkspace = () => {
+    const cur = active.value;
+    const id = uid();
+    const conv = makeConv(id, { workspace: cur?.workspace || '' });
+    opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
+    const go = window.go;
+    if (cur?.id && go?.main?.App?.ReuseWorkspace) {
+      /* 后端把新对话登记到当前对话的同一工作区路径(懒创建/复用) */
+      go.main.App.ReuseWorkspace(id, cur.id)
+        .then((path: string) => {
+          if (path) patchConv(id, { workspace: path });
+        })
+        .catch(() => undefined);
+    } else {
+      /* 无当前对话(或预览模式)时退化为新建默认工作区 */
+      ensureConvWorkspace(id);
+    }
+    opts.onNotify(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
+    opts.onAfterNew();
+  };
+
+  /* 删除对话:先探测工作区影响。工作区是内置默认工作区且里面还有文件时,
+   * 删除会把这些工作内容一并删掉 → 弹浮层让用户确认;否则直接删除。 */
+  const pendingDelete = ref<{ id: string; title: string; impact: WailsWorkspaceDeleteImpact } | null>(null);
+
+  /** 真正执行删除:立即从列表移除(磁盘清理由 Go 端在后台进行) */
+  const doDeleteConv = (id: string) => {
+    opts.onBeforeDelete(id);
+    opts.setChat((s) => {
+      const rest = s.conversations.filter((c) => c.id !== id);
+      const nextActive = s.activeId === id ? (rest.length ? rest[0].id : null) : s.activeId;
+      return { conversations: rest, activeId: nextActive };
+    });
+    window.go?.main?.App?.DeleteWorkspace(id).catch(() => undefined);
+    opts.onNotify('已删除对话');
+  };
+
+  const deleteConv = (id: string) => {
+    const conv = conversations.value.find((c) => c.id === id);
+    const title = conv ? conv.title || '新对话' : '新对话';
+    const inspect = window.go?.main?.App?.InspectWorkspaceForDelete;
+    if (!inspect) {
+      /* 浏览器预览模式:没有工作区可删,直接移除 */
+      doDeleteConv(id);
+      return;
+    }
+    inspect(id)
+      .then((impact) => {
+        /* 仅在「内置工作区 + 未被其它对话复用 + 有文件」时提示,避免无谓打扰 */
+        if (impact?.managed && !impact.shared && impact.files > 0) {
+          pendingDelete.value = { id, title, impact };
+          return;
+        }
+        doDeleteConv(id);
+      })
+      .catch(() => doDeleteConv(id));
+  };
+
+  /** 确认删除(浮层里的「仍要删除」) */
+  const confirmDeleteConv = () => {
+    const p = pendingDelete.value;
+    pendingDelete.value = null;
+    if (p) doDeleteConv(p.id);
+  };
+
+  const patchConv = (id: string, patch: Partial<Conversation>) => {
+    opts.setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  /** 打开文件夹:选择目录 → 创建新工作区与新对话(全新对话,不复用旧对话内容) */
+  const openFolder = async () => {
+    const go = window.go;
+    if (!go?.main?.App?.OpenWorkspaceFolder) {
+      opts.onNotify('浏览器预览模式不支持打开文件夹');
+      return;
+    }
+    const res = await go.main.App.OpenWorkspaceFolder();
+    if (res.error) {
+      if (res.error !== '已取消') opts.onNotify(res.error);
+      return;
+    }
+    const conv = makeConv(res.convId, { workspace: res.path });
+    opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: res.convId }));
+    opts.onNotify('已打开文件夹,创建了新对话');
+  };
+
+  /* ---------- 消息补丁辅助 ---------- */
+
+  /** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空 */
+  const withMessagesChanged = (c: Conversation, messages: ChatMessage[]): Conversation => {
+    return { ...c, messages, compacted: undefined };
+  };
+
+  const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
+    opts.setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? { ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...patch } : m)) }
+          : c
+      ),
+    }));
+  };
+
+  /** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */
+  const accumulateUsage = (convId: string, u: WailsUsage) => {
+    opts.setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id !== convId
+          ? c
+          : {
+              ...c,
+              usage: {
+                inputTokens: (c.usage?.inputTokens || 0) + (u.promptTokens || 0),
+                lastInputTokens: u.promptTokens || 0,
+                cacheHitTokens: (c.usage?.cacheHitTokens || 0) + (u.cacheHitTokens || 0),
+                outputTokens: (c.usage?.outputTokens || 0) + (u.completionTokens || 0),
+                thinkingTokens: (c.usage?.thinkingTokens || 0) + (u.reasoningTokens || 0),
+              },
+            }
+      ),
+    }));
+  };
+
+  /** 消息转模型对话记录(段模型优先:只取正文 text 段,思考/工具不发给模型) */
+  const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
+    role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+    content:
+      m.role === 'user'
+        ? m.text || ''
+        : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
+  });
+
+  /** 构建发送给模型的上下文:只取非空消息(inContext === false 仅作旧数据兼容,
+   *  新的手动上下文管理已移除,不再产生该字段)。
+   *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
+   *  否则 compacted.count 的「过滤后条数」口径会错位。 */
+  const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
+    msgs
+      .filter(
+        (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
+      )
+      .map(toWailsMsg);
+
+  return {
+    conversations,
+    active,
+    selectConv,
+    ensureConvWorkspace,
+    makeConv,
+    newConv,
+    newConvInWorkspace,
+    pendingDelete,
+    deleteConv,
+    doDeleteConv,
+    confirmDeleteConv,
+    patchConv,
+    openFolder,
+    withMessagesChanged,
+    patchMsg,
+    accumulateUsage,
+    toWailsMsg,
+    toHistory,
+  };
+}
