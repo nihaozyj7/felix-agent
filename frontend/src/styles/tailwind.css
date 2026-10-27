@@ -707,7 +707,7 @@
   .fc-head-count { @apply ml-auto text-[11.5px] font-normal text-text-secondary; }
   .file-changes-body { @apply border-t border-border; }
   .fc-file { border-bottom: 1px solid var(--border); }
-  .fc-file:last-child { border-bottom: none; }
+  .fc-file:last-of-type { border-bottom: none; }
   .fc-file-row {
     @apply flex items-center gap-2 w-full px-3 py-2 text-[12.5px] text-text text-left cursor-pointer;
     background: none;
@@ -730,6 +730,14 @@
   .fc-diff-meta { @apply text-text-secondary; }
   .fc-diff-truncated,
   .fc-diff-empty { @apply py-1.5 pb-0.5 text-[11.5px] text-text-secondary; }
+  /* 底部「展开其余 N 个文件 / 收起」按钮(文件数超过默认展示条数时出现) */
+  .fc-more {
+    @apply flex items-center justify-center gap-1.5 w-full px-3 py-2 text-[12px] text-text-secondary cursor-pointer;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border);
+  }
+  .fc-more:hover { background: rgba(128, 128, 128, 0.08); color: var(--text); }
 
   /* ---- 通用弹性撑开(把后续元素推到行尾) ---- */
   .spacer { @apply flex-1; }
