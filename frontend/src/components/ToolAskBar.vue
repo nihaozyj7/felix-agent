@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { BotIcon } from './icons';
-import { toolLabel, formatToolArgs } from '../utils/toolNames';
+import { toolLabel, toolArgLabel } from '../utils/toolNames';
 
 export interface ToolAsk {
   callId: string;
@@ -15,8 +15,67 @@ const props = defineProps<{
 }>();
 
 /** 工具授权卡片:显示在输入框上方。危险工具(如执行命令)授权时阻塞调用链,
- * 模型暂停等待用户决定(允许一次 / 拒绝)。参数按工具类型可读化展示,不显示原始 JSON。 */
-const rows = computed(() => (props.ask ? formatToolArgs(props.ask.tool, props.ask.args) : []));
+ * 模型暂停等待用户决定(允许一次 / 拒绝)。
+ * 布局:头部(标题)→ 代码块(要执行的内容)→ 左下说明 + 右下审批按钮。 */
+
+/** 解析工具参数 JSON(失败时降级为空对象) */
+const parsed = computed<Record<string, unknown>>(() => {
+  try {
+    return (JSON.parse(props.ask?.args || '{}') as Record<string, unknown>) || {};
+  } catch {
+    return {};
+  }
+});
+
+/** 主参数候选:按优先级挑选代码块要展示的那一项(命令类直接给命令,其它工具给主要载荷) */
+const SNIPPET_KEYS = ['command', 'content', 'new', 'old', 'url', 'note', 'keyword', 'pattern', 'paths', 'path', 'skill', 'dir', 'task_id'];
+
+const snippetKey = computed(() => {
+  const o = parsed.value;
+  return SNIPPET_KEYS.find((k) => {
+    const v = o[k];
+    if (typeof v === 'string') return v.trim() !== '';
+    if (Array.isArray(v)) return v.length > 0;
+    return v !== undefined && v !== null;
+  });
+});
+
+/** 参数值 → 可读文本(数组换行拼接,对象 JSON 化) */
+const argText = (v: unknown, max = 4000): string => {
+  let s: string;
+  if (Array.isArray(v)) s = v.map((x) => String(x)).join('\n');
+  else if (typeof v === 'object' && v !== null) s = JSON.stringify(v, null, 2);
+  else s = String(v);
+  return s.length > max ? s.slice(0, max) + '\n…(已截断)' : s;
+};
+
+/** 代码块内容:要执行的内容本身(不做标签污染,保持可复制) */
+const snippet = computed(() => {
+  const k = snippetKey.value;
+  if (k) return argText(parsed.value[k]);
+  if (!props.ask) return '';
+  return JSON.stringify(parsed.value, null, 2);
+});
+
+/** 代码块小标题(告诉用户这一块是什么:命令 / 内容 / 网址 …) */
+const snippetLabel = computed(() => (snippetKey.value ? toolArgLabel(props.ask?.tool ?? '', snippetKey.value) : '参数'));
+
+/** 非主参数(用途 / 可能后果 / 路径 / 超时 等),放到左下说明区 */
+const descRows = computed(() => {
+  if (!props.ask) return [];
+  const o = parsed.value;
+  const rows: { label: string; value: string }[] = [];
+  for (const [k, v] of Object.entries(o)) {
+    if (k === snippetKey.value) continue;
+    if (v === undefined || v === null || v === '') continue;
+    // 布尔值只在为真时有意义(如 background:true)
+    if (typeof v === 'boolean' && !v) continue;
+    let value = argText(v, 200);
+    if (typeof v === 'boolean') value = '是';
+    rows.push({ label: toolArgLabel(props.ask.tool, k), value });
+  }
+  return rows;
+});
 </script>
 
 <template>
@@ -39,17 +98,23 @@ const rows = computed(() => (props.ask ? formatToolArgs(props.ask.tool, props.as
         </span>
       </div>
     </div>
-    <!-- 参数明细 -->
-    <div v-if="rows.length" class="ask-args">
-      <div v-for="(r, i) in rows" :key="i" class="flex items-start gap-2.5 leading-relaxed">
-        <span class="flex-none w-[74px] pt-px text-[11px] text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis">{{ r.label }}</span>
-        <span class="flex-1 min-w-0 whitespace-pre-wrap break-all text-[11.5px] text-text">{{ r.value }}</span>
-      </div>
+    <!-- 代码块:要执行的内容(命令 / 写入内容等),等宽展示、可横向滚动 -->
+    <div class="ask-code-box">
+      <div class="ask-code-label">{{ snippetLabel }}</div>
+      <pre class="ask-code scroll">{{ snippet }}</pre>
     </div>
-    <!-- 操作行:拒绝靠左提示、允许靠右 -->
-    <div class="flex items-center justify-between gap-2">
-      <span class="text-[11px] text-text-secondary">允许后本次调用继续执行</span>
-      <div class="flex items-center gap-2">
+    <!-- 底部:左侧说明(用途 / 后果等),右侧审批按钮 -->
+    <div class="ask-foot">
+      <div class="ask-desc scroll">
+        <div v-for="(r, i) in descRows" :key="i" class="ask-desc-row">
+          <span class="ask-desc-label">{{ r.label }}</span>
+          <span class="ask-desc-value">{{ r.value }}</span>
+        </div>
+        <div v-if="!descRows.length" class="ask-desc-row">
+          <span class="ask-desc-value">允许后本次调用继续执行</span>
+        </div>
+      </div>
+      <div class="ask-actions">
         <button class="btn-outline" @click="onAnswer(ask.callId, false)">拒绝</button>
         <button class="btn-primary" @click="onAnswer(ask.callId, true)">允许一次</button>
       </div>
@@ -108,17 +173,79 @@ const rows = computed(() => (props.ask ? formatToolArgs(props.ask.tool, props.as
   background: var(--warning);
   animation: ask-breathe 1.2s ease-in-out infinite;
 }
-/* 参数明细块 */
-.ask-args {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
+/* 代码块容器:顶部小标题 + 等宽正文 */
+.ask-code-box {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--weak-card);
-  max-height: 120px;
+  overflow: hidden;
+}
+.ask-code-label {
+  padding: 3px 10px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+/* 要执行的内容:等宽字体,最长 220px 内滚动(命令可能很长) */
+.ask-code {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
   overflow: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+/* 底部行:左侧说明自适应、右侧按钮固定 */
+.ask-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+/* 说明区(用途 / 可能后果 / 其他参数):次要色小字,最多 3 行内滚动 */
+.ask-desc {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 58px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ask-desc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.ask-desc-label {
+  flex: none;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ask-desc-label::after {
+  content: '：';
+}
+.ask-desc-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* 审批按钮组 */
+.ask-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 @keyframes ask-slide {
   from {
