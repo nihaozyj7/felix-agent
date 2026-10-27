@@ -13,7 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mark3labs/mcp-go/server"
+
 	"bee/agent"
+	"bee/builtinmcp"
 )
 
 type App struct {
@@ -53,7 +56,17 @@ func NewApp() *App {
 		bgTasks:    map[string]*bgTask{},
 	}
 	a.engine = agent.NewEngine(a)
+	a.mcp.builtin = a.builtinMCPServer
 	return a
+}
+
+// builtinMCPServer 构造内置 MCP server(名称未知时返回 false)。
+// 传入的 ConfigFunc 在每次工具调用时读取设置,因此改密钥/地址无需重连。
+func (a *App) builtinMCPServer(name string) (*server.MCPServer, bool) {
+	return builtinmcp.Build(name, func() builtinmcp.Config {
+		cfg := a.loadSettings()
+		return builtinmcp.Config{BaseURL: cfg.SearchBaseURL, APIKey: cfg.SearchAPIKey}
+	})
 }
 
 // llmHTTPClient 返回共享的 LLM 流式 HTTP 客户端(复用连接池,懒创建)。

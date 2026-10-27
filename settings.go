@@ -75,6 +75,10 @@ type Settings struct {
 	AutoContinue    bool              `json:"autoContinue"`    // 回复疑似被中断时自动续跑(默认开启)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
+	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */
+	SearchBaseURL        string `json:"searchBaseURL"`        // 搜索服务地址(空 = 官方默认)
+	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
+	DisableBuiltinSearch bool   `json:"disableBuiltinSearch"` // 关闭内置「DeepSeek 网页搜索」
 }
 
 const settingsFile = "settings.json"
@@ -268,13 +272,8 @@ func (a *App) loadSettings() Settings {
 	}
 	// 密钥:DPAPI 密文解密供内存使用(解密失败说明密文损坏/跨用户读取,置空密钥,
 	// 避免拿密文当密钥调 LLM;密文由 SaveConfig 加密落盘,loadSettings 不做迁移)
-	if strings.HasPrefix(cfg.APIKey, secretPrefix) {
-		if plain, derr := dpapiDecrypt(strings.TrimPrefix(cfg.APIKey, secretPrefix)); derr == nil {
-			cfg.APIKey = plain
-		} else {
-			cfg.APIKey = ""
-		}
-	}
+	cfg.APIKey = decodeSecret(cfg.APIKey)
+	cfg.SearchAPIKey = decodeSecret(cfg.SearchAPIKey)
 	cfg.Models = normalizeModels(cfg.Models)
 	if len(cfg.Models) == 0 {
 		cfg.Models = defaultSettings().Models
@@ -355,12 +354,12 @@ func (a *App) SaveConfig(cfg Settings) error {
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
 	// 已是密文(防御性)则跳过。DPAPI 加密失败时拒绝保存(返回错误),
 	// 避免明文密钥落盘(密钥始终以 DPAPI 密文形式写入磁盘)
-	if cfg.APIKey != "" && !strings.HasPrefix(cfg.APIKey, secretPrefix) {
-		enc, err := dpapiEncrypt(cfg.APIKey)
+	for _, p := range []*string{&cfg.APIKey, &cfg.SearchAPIKey} {
+		enc, err := encodeSecret(*p)
 		if err != nil {
 			return err
 		}
-		cfg.APIKey = secretPrefix + enc
+		*p = enc
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -434,4 +433,32 @@ func (a *App) FetchModels(req ModelListRequest) ModelListResult {
 		return ModelListResult{Error: "未获取到任何模型"}
 	}
 	return ModelListResult{Models: models}
+}
+
+/* ================= 密钥加解密(DPAPI 密文落盘) ================= */
+
+// decodeSecret 解密 DPAPI 密文;明文原样返回,密文损坏/跨用户读取时返回空
+// (避免把密文当密钥使用)。
+func decodeSecret(s string) string {
+	if !strings.HasPrefix(s, secretPrefix) {
+		return s
+	}
+	plain, err := dpapiDecrypt(strings.TrimPrefix(s, secretPrefix))
+	if err != nil {
+		return ""
+	}
+	return plain
+}
+
+// encodeSecret 把明文密钥转成 DPAPI 密文;空值与已是密文的输入原样返回。
+// 加密失败时返回错误,由调用方拒绝保存(避免明文落盘)。
+func encodeSecret(s string) (string, error) {
+	if s == "" || strings.HasPrefix(s, secretPrefix) {
+		return s, nil
+	}
+	enc, err := dpapiEncrypt(s)
+	if err != nil {
+		return "", err
+	}
+	return secretPrefix + enc, nil
 }

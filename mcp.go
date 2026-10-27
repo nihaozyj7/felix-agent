@@ -14,6 +14,9 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+
+	"bee/builtinmcp"
 )
 
 /* ================= MCP:模型接入外部能力(接入入口,不内置任何 server) =================
@@ -61,8 +64,12 @@ type mcpManager struct {
 	refreshMu sync.Mutex // 序列化 RefreshMCP / ensureConnections,防并发重连互相覆盖/重复连接
 	conns     map[string]*mcpConn
 
+	// builtin 构造内置 server(由 App 注入,工具调用时读取最新设置得到密钥);
+	// nil 表示不提供内置能力
+	builtin func(name string) (*server.MCPServer, bool)
+
 	autoOnce sync.Once
-	autoMu   sync.Mutex  // 保护 autoStop 的读取/关闭,避免重复 close panic
+	autoMu   sync.Mutex    // 保护 autoStop 的读取/关闭,避免重复 close panic
 	autoStop chan struct{} // 关闭后后台保活循环退出
 }
 
@@ -72,23 +79,45 @@ func newMCPManager() *mcpManager {
 
 /* ---------------- 连接 / 重连 ---------------- */
 
+// mergeBuiltinServers 把启用中的内置 server 合并进用户配置列表。
+// 内置 server 不在 settings.json 的 mcpServers 里登记(避免被用户删除/编辑),
+// 但参与连接、状态汇总与工具暴露;用户若自行配了同名 server 则不重复添加。
+func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
+	out := make([]MCPServerConfig, 0, len(cfg.MCPServers)+1)
+	out = append(out, cfg.MCPServers...)
+	if cfg.DisableBuiltinSearch {
+		return out
+	}
+	for _, sc := range out {
+		if strings.TrimSpace(sc.Name) == builtinmcp.DeepSeekName {
+			return out
+		}
+	}
+	return append(out, MCPServerConfig{
+		Name:    builtinmcp.DeepSeekName,
+		Type:    "builtin",
+		Enabled: true,
+	})
+}
+
 // RefreshMCP 按当前设置连接/断开全部 MCP server,返回最新状态列表。
 // 连接过程在锁外执行(每 server 最长 30s),不阻塞 agent 工具循环。
 func (a *App) RefreshMCP() []MCPStatus {
 	a.mcp.refreshMu.Lock()
 	defer a.mcp.refreshMu.Unlock()
 	cfg := a.loadSettings()
+	servers := mergeBuiltinServers(cfg)
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
 	var toConnect []MCPServerConfig
 	a.mcp.mu.Lock()
 	enabled := map[string]bool{}
-	for _, sc := range cfg.MCPServers {
+	for _, sc := range servers {
 		if name := strings.TrimSpace(sc.Name); name != "" {
 			enabled[name] = sc.Enabled
 		}
 	}
-	for _, sc := range cfg.MCPServers {
+	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
 		if name == "" {
 			continue
@@ -122,8 +151,8 @@ func (a *App) RefreshMCP() []MCPStatus {
 	// 第三步:汇总状态(启用但未连上统一报 error,与 MCPStatusList 口径一致)
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
-	statuses := make([]MCPStatus, 0, len(cfg.MCPServers))
-	for _, sc := range cfg.MCPServers {
+	statuses := make([]MCPStatus, 0, len(servers))
+	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
 		if name == "" {
 			continue
@@ -140,10 +169,11 @@ func (a *App) RefreshMCP() []MCPStatus {
 // MCPStatusList 只读返回当前连接状态(不重连)
 func (a *App) MCPStatusList() []MCPStatus {
 	cfg := a.loadSettings()
+	servers := mergeBuiltinServers(cfg)
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
-	statuses := make([]MCPStatus, 0, len(cfg.MCPServers))
-	for _, sc := range cfg.MCPServers {
+	statuses := make([]MCPStatus, 0, len(servers))
+	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
 		if name == "" {
 			continue
@@ -313,6 +343,19 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 	var c client.MCPClient
 	var err error
 	switch strings.ToLower(sc.Type) {
+	case "builtin":
+		/* 内置 server:本进程内直接构造 mcp-go server,用 in-process client 连接。
+		 * 与外部 server 走同一套握手/工具列表/调用链路,因此权限、状态、工具命名
+		 * 全部一致,但无需启动子进程或服务。 */
+		var srv *server.MCPServer
+		var ok bool
+		if m.builtin == nil {
+			err = fmt.Errorf("内置 MCP 不可用")
+		} else if srv, ok = m.builtin(strings.TrimSpace(sc.Name)); !ok {
+			err = fmt.Errorf("未知内置 MCP server: %s", sc.Name)
+		} else {
+			c, err = client.NewInProcessClient(srv)
+		}
 	case "http", "streamable-http":
 		var opts []transport.StreamableHTTPCOption
 		if len(sc.Headers) > 0 {
@@ -492,6 +535,13 @@ func mcpToolLabel(name string) string {
 // isMCPTool 判断工具名是否 MCP 工具
 func isMCPTool(name string) bool {
 	return strings.HasPrefix(name, "mcp__")
+}
+
+// isBuiltinMCPTool 判断工具是否来自内置 MCP server。
+// 内置工具的输出已是摘要化文本(体积受 server 侧限制),需全文回填给模型,
+// 否则会被落盘成预览、模型还得多读一次文件反而更费 token。
+func isBuiltinMCPTool(name string) bool {
+	return strings.HasPrefix(name, "mcp__"+builtinmcp.DeepSeekName+"__")
 }
 
 // mcpToolReadOnly 查询 MCP 工具是否标记只读
