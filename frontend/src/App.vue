@@ -16,6 +16,7 @@ import type { ToolAsk } from './components/ToolAskBar.vue';
 import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
+import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { toolLabel } from './utils/toolNames';
@@ -444,79 +445,16 @@ const clearConvAsks = (convId: string) => {
   formAsks.value = f;
 };
 
-/* ---------- 自动批准:AI 提问倒计时自动跳过 ----------
- * 对话开启「自动批准」时,ask_user 表单提问不再无限等待:表单出现即开始 5 分钟倒计时,
- * 到期仍未提交则自动跳过(回空,模型按「未获得回答」继续)。
- * 用户手动提交/取消、流式结束、关闭自动批准都会终止倒计时。 */
-const FORM_AUTO_SKIP_MS = 5 * 60 * 1000;
 
-/** callId → 剩余秒数(>0 时表单面板显示倒计时) */
-const formCountdowns = ref<Record<string, number>>({});
-/** callId → 自动跳过截止时间戳 */
-const formAutoDeadlines = new Map<string, number>();
-let formCountdownTimer: number | undefined;
-
-/** 该 callId 的表单是否仍在前端等待填写 */
-const isFormPending = (callId: string): boolean =>
-  Object.values(formAsks.value).some((a) => a.callId === callId);
-
-/** 停止单个表单的自动跳过倒计时(已提交/取消/超时/清理时调用) */
-const stopFormAutoSkip = (callId: string) => {
-  formAutoDeadlines.delete(callId);
-  if (formCountdowns.value[callId] !== undefined) {
-    const next = { ...formCountdowns.value };
-    delete next[callId];
-    formCountdowns.value = next;
-  }
-  if (formAutoDeadlines.size === 0 && formCountdownTimer !== undefined) {
-    window.clearInterval(formCountdownTimer);
-    formCountdownTimer = undefined;
-  }
-};
-
-/** 停止全部倒计时(关闭自动批准时调用,恢复手动填写) */
-const stopAllFormAutoSkips = () => {
-  formAutoDeadlines.clear();
-  formCountdowns.value = {};
-  if (formCountdownTimer !== undefined) {
-    window.clearInterval(formCountdownTimer);
-    formCountdownTimer = undefined;
-  }
-};
-
-/** 每秒推进倒计时;到期的表单仍待填写 → 自动跳过 */
-const tickFormAutoSkip = () => {
-  const now = Date.now();
-  const next = { ...formCountdowns.value };
-  for (const [callId, deadline] of Array.from(formAutoDeadlines)) {
-    const left = Math.max(0, Math.ceil((deadline - now) / 1000));
-    if (left <= 0) {
-      formAutoDeadlines.delete(callId);
-      delete next[callId];
-      if (isFormPending(callId)) {
-        toastMsg('自动批准:AI 提问超时,已自动跳过');
-        answerForm(callId, '');
-      }
-    } else {
-      next[callId] = left;
-    }
-  }
-  formCountdowns.value = next;
-  if (formAutoDeadlines.size === 0 && formCountdownTimer !== undefined) {
-    window.clearInterval(formCountdownTimer);
-    formCountdownTimer = undefined;
-  }
-};
-
-/** 为某个表单开启自动跳过倒计时(自动批准开启时) */
-const startFormAutoSkip = (callId: string) => {
-  if (!callId) return;
-  formAutoDeadlines.set(callId, Date.now() + FORM_AUTO_SKIP_MS);
-  formCountdowns.value = { ...formCountdowns.value, [callId]: Math.round(FORM_AUTO_SKIP_MS / 1000) };
-  if (formCountdownTimer === undefined) {
-    formCountdownTimer = window.setInterval(tickFormAutoSkip, 1000);
-  }
-};
+/* ---------- 自动批准:AI 提问倒计时自动跳过(逻辑见 composables/useFormAutoSkip) ---------- */
+const { formCountdowns, stopFormAutoSkip, stopAllFormAutoSkips, startFormAutoSkip } = useFormAutoSkip({
+  formAsks,
+  /* 到期:提示后自动提交空答案,模型按「未获得回答」继续 */
+  onTimeout: (callId) => {
+    toastMsg('自动批准:AI 提问超时,已自动跳过');
+    answerForm(callId, '');
+  },
+});
 
 /* ---------- 搜索(悬浮层) ---------- */
 /** 按关键词搜索消息内容:scope=current 只搜当前对话,all 搜全部对话 */
