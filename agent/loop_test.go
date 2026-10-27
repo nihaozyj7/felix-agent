@@ -2,38 +2,17 @@ package agent
 
 import "testing"
 
-func TestSameToolNames(t *testing.T) {
-	if !sameToolNames([]string{"a", "b"}, []string{"a", "b"}) {
-		t.Errorf("相同列表应相等")
-	}
-	if sameToolNames([]string{"a", "b"}, []string{"b", "a"}) {
-		t.Errorf("顺序不同应不等")
-	}
-	if sameToolNames([]string{"a"}, []string{"a", "b"}) {
-		t.Errorf("长度不同应不等")
-	}
-}
-
-func TestToolNamesOf(t *testing.T) {
-	calls := []ToolCall{{Function: struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	}{Name: "a", Arguments: "{}"}}}
-	names := toolNamesOf(calls)
-	if len(names) != 1 || names[0] != "a" {
-		t.Errorf("toolNamesOf = %v", names)
-	}
+// mkCall 构造一个工具调用(便于表驱动测试)
+func mkCall(name, args string) ToolCall {
+	var tc ToolCall
+	tc.Function.Name = name
+	tc.Function.Arguments = args
+	return tc
 }
 
 func TestToolRoundFingerprint(t *testing.T) {
-	a := []ToolCall{{Function: struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	}{Name: "read", Arguments: `{"path":"a"}`}}}
-	b := []ToolCall{{Function: struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	}{Name: "read", Arguments: `{"path":"b"}`}}}
+	a := []ToolCall{mkCall("read", `{"path":"a"}`)}
+	b := []ToolCall{mkCall("read", `{"path":"b"}`)}
 	if toolRoundFingerprint(nil) != "" {
 		t.Errorf("空调用应返回空指纹")
 	}
@@ -43,6 +22,175 @@ func TestToolRoundFingerprint(t *testing.T) {
 	if toolRoundFingerprint(a) == "" {
 		t.Errorf("非空调用指纹不应为空")
 	}
+}
+
+func TestResultFingerprint(t *testing.T) {
+	if resultFingerprint(nil) != "" {
+		t.Errorf("空结果应返回空指纹")
+	}
+	if resultFingerprint([]string{"a"}) == resultFingerprint([]string{"b"}) {
+		t.Errorf("不同结果指纹应不同")
+	}
+	if resultFingerprint([]string{"ab", "c"}) == resultFingerprint([]string{"a", "bc"}) {
+		t.Errorf("顺序/切分不同的结果指纹应不同")
+	}
+}
+
+// TestLoopGuardCases 循环检测:只有「完全重复」才提示。
+func TestLoopGuardCases(t *testing.T) {
+	cases := []struct {
+		name string
+		// rounds 每轮:(工具调用, 结果)
+		rounds [][]ToolCall
+		results [][]string
+		want   bool // 是否应在某轮触发提示
+		wantAt int  // 期望触发的轮次下标(-1 表示不触发)
+	}{
+		{
+			name: "连续4轮同参数同结果触发",
+			rounds: [][]ToolCall{
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+			},
+			results: [][]string{{"x"}, {"x"}, {"x"}, {"x"}},
+			want:    true,
+			wantAt:  3,
+		},
+		{
+			name: "同参数但结果在变化不触发(正常重试)",
+			rounds: [][]ToolCall{
+				{mkCall("run_command", `{"command":"npm run build"}`)},
+				{mkCall("run_command", `{"command":"npm run build"}`)},
+				{mkCall("run_command", `{"command":"npm run build"}`)},
+				{mkCall("run_command", `{"command":"npm run build"}`)},
+				{mkCall("run_command", `{"command":"npm run build"}`)},
+			},
+			results: [][]string{{"e1"}, {"e2"}, {"e3"}, {"e4"}, {"e5"}},
+			want:    false,
+			wantAt:  -1,
+		},
+		{
+			name: "同名工具但参数不同不触发(正常开发)",
+			rounds: [][]ToolCall{
+				{mkCall("edit", `{"path":"a.go","old":"1","new":"2"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"2","new":"3"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"3","new":"4"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"4","new":"5"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"5","new":"6"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"6","new":"7"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"7","new":"8"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"8","new":"9"}`)},
+				{mkCall("edit", `{"path":"a.go","old":"9","new":"10"}`)},
+			},
+			results: [][]string{{"ok"}, {"ok"}, {"ok"}, {"ok"}, {"ok"}, {"ok"}, {"ok"}, {"ok"}, {"ok"}},
+			want:    false,
+			wantAt:  -1,
+		},
+		{
+			name: "中间插入不同调用则重新计数",
+			rounds: [][]ToolCall{
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("ls", `{"path":"."}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+			},
+			results: [][]string{{"x"}, {"x"}, {"d"}, {"x"}, {"x"}},
+			want:    false,
+			wantAt:  -1,
+		},
+		{
+			name: "无工具调用的一轮中断计数",
+			rounds: [][]ToolCall{
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+			},
+			results: [][]string{{"x"}, {"x"}, {}, {"x"}, {"x"}},
+			want:    false,
+			wantAt:  -1,
+		},
+		{
+			name: "同参数连续8轮(结果变化)触发兜底",
+			rounds: [][]ToolCall{
+				{mkCall("read", `{"path":"a.txt"}`)}, {mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)}, {mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)}, {mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)}, {mkCall("read", `{"path":"a.txt"}`)},
+			},
+			results: [][]string{{"1"}, {"2"}, {"3"}, {"4"}, {"5"}, {"6"}, {"7"}, {"8"}},
+			want:    true,
+			wantAt:  7,
+		},
+		{
+			name: "reset 后重新积累(继续后不会立刻再弹)",
+			rounds: [][]ToolCall{
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+				{mkCall("read", `{"path":"a.txt"}`)},
+			},
+			results: [][]string{{"x"}, {"x"}, {"x"}, {"x"}, {"x"}},
+			want:    true,
+			wantAt:  3, // 第 4 轮触发;reset 后第 5 轮不触发
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			g := &loopGuard{}
+			gotAt := -1
+			for i, calls := range c.rounds {
+				if detail := g.observe(calls, c.results[i]); detail != "" {
+					gotAt = i
+					g.reset() // 模拟用户选择「继续」
+				}
+			}
+			if c.want && gotAt != c.wantAt {
+				t.Fatalf("期望第 %d 轮触发,实际 %d", c.wantAt, gotAt)
+			}
+			if !c.want && gotAt != -1 {
+				t.Fatalf("不应触发,实际在第 %d 轮触发", gotAt)
+			}
+		})
+	}
+}
+
+// TestLoopGuardDetail 提示文案应包含工具名与参数,便于用户判断
+func TestLoopGuardDetail(t *testing.T) {
+	g := &loopGuard{}
+	calls := []ToolCall{mkCall("read", `{"path":"a.txt"}`)}
+	var detail string
+	for i := 0; i < loopRepeatTimes; i++ {
+		detail = g.observe(calls, []string{"x"})
+	}
+	if detail == "" {
+		t.Fatal("应给出循环提示")
+	}
+	if !containsAll(detail, "read", "a.txt") {
+		t.Fatalf("提示应包含工具名与参数,实际: %s", detail)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func TestDecidePermission(t *testing.T) {
