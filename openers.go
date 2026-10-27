@@ -229,30 +229,44 @@ func (a *App) OpenWorkspaceWith(convId, openerID string) WorkspaceOpenResult {
 // startWithPath 启动程序并把工作区路径作为唯一参数传入。
 // Windows 下 .cmd/.bat(PATH 里命中的命令行启动器,如 code.cmd)需经 cmd.exe 执行,
 // 这类控制台程序会弹出黑色窗口,统一用 hideWindow 静默启动。
+//
+// 注意:真正的 GUI 程序(Code.exe / idea64.exe / explorer.exe ...)**绝不能**套 hideWindow——
+// hideWindow 会设置 STARTF_USESHOWWINDOW + SW_HIDE,这个「隐藏」状态会被 GUI 程序继承,
+// 表现就是「程序确实起来了,但窗口看不见」(见 openDirWithSystem 的说明)。
 func startWithPath(exe, target string) error {
+	return startCmd(exe, target).Start()
+}
+
+// startCmd 构造启动命令(startWithPath 的实现,抽出来便于单测断言启动参数)。
+func startCmd(exe, target string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		switch strings.ToLower(filepath.Ext(exe)) {
 		case ".cmd", ".bat":
 			cmd := exec.Command("cmd.exe", "/c", exe, target)
 			hideWindow(cmd)
-			return cmd.Start()
+			return cmd
 		}
 	}
-	cmd := exec.Command(exe, target)
-	hideWindow(cmd)
-	return cmd.Start()
+	return exec.Command(exe, target)
+}
+
+// openDirCmd 构造「用系统文件管理器打开目录」的命令(抽出来便于单测断言启动参数)。
+// explorer.exe / open / xdg-open 都是 GUI 程序,命令不得带 HideWindow。
+func openDirCmd(dir string) *exec.Cmd {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("explorer", dir)
+	case "darwin":
+		return exec.Command("open", dir)
+	default:
+		return exec.Command("xdg-open", dir)
+	}
 }
 
 // openDirWithSystem 用系统文件管理器打开目录(不等待,避免阻塞 UI)
 func openDirWithSystem(dir string) {
-	switch runtime.GOOS {
-	case "windows":
-		cmd := exec.Command("explorer", dir)
-		hideWindow(cmd) // 防止个别环境借 cmd 中转时闪出黑窗
-		_ = cmd.Start()
-	case "darwin":
-		_ = exec.Command("open", dir).Start()
-	default:
-		_ = exec.Command("xdg-open", dir).Start()
-	}
+	// 历史坑:这里曾给 explorer 套 hideWindow 以防「借 cmd 中转时闪黑窗」,
+	// 结果 explorer 继承 SW_HIDE 后窗口完全不显示 → 用户看到的是「点了没反应」。
+	// explorer 是 GUI 程序,从 GUI 进程启动本来就不会弹控制台,无需任何隐藏标志。
+	_ = openDirCmd(dir).Start()
 }
