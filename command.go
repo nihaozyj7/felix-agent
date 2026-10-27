@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -23,7 +23,20 @@ const (
 	defaultCommandTimeout = 30 * time.Second // 默认 30s:模型不传 timeout 时留足常规命令执行时间
 	minCommandTimeout     = 200 * time.Millisecond
 	maxCommandTimeout     = 30 * time.Minute
-	commandOutputLimit    = 8000
+
+	// 返回给模型的字符数上限(按 rune 计,不再与字节数混用)。
+	commandOutputLimit = 8000
+
+	// 子进程输出的捕获上限:头部整段保留 + 尾部滚动窗口,中间超出部分丢弃并计数。
+	// 头部 256KB 足够覆盖「只保留前缀」的常规需求(约 8.7 万汉字,远超 8000 字符),
+	// 因此绝大多数命令(输出 < 256KB)的行为与改造前完全一致;而 npm run build /
+	// 日志刷屏这类多兆输出不再把整份内容堆进内存。
+	commandCaptureHead = 256 << 10
+	commandCaptureTail = 32 << 10
+
+	// 输出超过捕获上限时,最终文本的头部/尾部各保留多少字符。
+	commandTruncHeadRunes = 5600
+	commandTruncTailRunes = 2000
 )
 
 // newShellCommand 构造执行命令的子进程(Windows 用 cmd /c 执行临时批处理,
@@ -103,6 +116,125 @@ func decodeOutput(b []byte) string {
 	return string(b)
 }
 
+// boundedOutput 是有上限的子进程输出捕获器:先填满 head(整段保留),
+// head 满后写入滚动窗口 tail(只留最近 commandCaptureTail 字节),被挤出的字节
+// 累加进 dropped。总内存恒定 ≈ commandCaptureHead + commandCaptureTail,
+// 不再随子进程输出量增长(npm run build / 日志刷屏不再把整份输出堆进内存)。
+//
+// 顺带修掉一个数据竞争:os/exec 在 Stdout 与 Stderr 都不是同一个 *os.File 时
+// 会各起一个 goroutine 拷贝管道,两者指向同一个 writer 就是并发调用 Write,
+// 而原先的 bytes.Buffer 并非并发安全。这里用互斥锁串行化。
+type boundedOutput struct {
+	mu      sync.Mutex
+	head    []byte
+	tail    []byte
+	dropped int64
+}
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(p)
+	if room := commandCaptureHead - len(b.head); room > 0 {
+		if n <= room {
+			b.head = append(b.head, p...)
+			return n, nil
+		}
+		b.head = append(b.head, p[:room]...)
+		p = p[room:]
+	}
+	// 头部已满:余下字节进尾部滚动窗口,溢出部分计入丢弃量
+	b.tail = append(b.tail, p...)
+	if excess := len(b.tail) - commandCaptureTail; excess > 0 {
+		b.tail = append(b.tail[:0], b.tail[excess:]...)
+		b.dropped += int64(excess)
+	}
+	return n, nil
+}
+
+// snapshot 取出捕获结果(返回副本,可在锁外安全解码)。
+func (b *boundedOutput) snapshot() (head, tail []byte, dropped int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.head...), append([]byte(nil), b.tail...), b.dropped
+}
+
+// text 把捕获结果组装成最终返回文本。
+// 未溢出:整段解码后按字符数上限截断(与改造前行为一致);
+// 溢出:头部前缀 + 省略说明 + 尾部结尾(命令的报错信息通常落在结尾)。
+func (b *boundedOutput) text() string {
+	head, tail, dropped := b.snapshot()
+	if dropped == 0 {
+		out := strings.TrimSpace(decodeOutput(append(head, tail...)))
+		if cut, ok := cutRunesTail(out, commandOutputLimit); ok {
+			return cut + "\n…(输出过长,已截断)"
+		}
+		return out
+	}
+	// 分段解码前先裁掉被切断的多字节序列,减少乱码
+	headText, _ := cutRunesTail(strings.TrimSpace(decodeOutput(cutPartialUTF8Tail(head))), commandTruncHeadRunes)
+	tailText := keepRunesTail(strings.TrimSpace(decodeOutput(cutPartialUTF8Head(tail))), commandTruncTailRunes)
+	return headText + fmt.Sprintf("\n…(输出过长,已省略中间 %d 字节)\n", dropped) + tailText
+}
+
+// cutRunesTail 把 s 截到最多 n 个 rune(按 rune 边界),返回结果与是否发生截断。
+func cutRunesTail(s string, n int) (string, bool) {
+	if n <= 0 {
+		return "", s != ""
+	}
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i], true
+		}
+		count++
+	}
+	return s, false
+}
+
+// keepRunesTail 只保留 s 最后 n 个 rune。
+func keepRunesTail(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	total := utf8.RuneCountInString(s)
+	if total <= n {
+		return s
+	}
+	skip := total - n
+	count := 0
+	for i := range s {
+		if count == skip {
+			return s[i:]
+		}
+		count++
+	}
+	return s
+}
+
+// cutPartialUTF8Tail 裁掉 b 末尾可能被切断的不完整 UTF-8 序列(最多 3 字节),
+// 避免分段解码时把半个汉字解成乱码。
+func cutPartialUTF8Tail(b []byte) []byte {
+	for i := 0; i < utf8.UTFMax-1 && len(b) > 0; i++ {
+		if utf8.Valid(b) {
+			return b
+		}
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+// cutPartialUTF8Head 跳过 b 开头可能残留的 UTF-8 续字节(最多 3 字节)。
+func cutPartialUTF8Head(b []byte) []byte {
+	for i := 0; i < utf8.UTFMax-1 && len(b) > 0; i++ {
+		if utf8.Valid(b) {
+			return b
+		}
+		b = b[1:]
+	}
+	return b
+}
+
 // runCommand 在对话工作区目录下执行命令(Windows 用 cmd /c,其余用 sh -c)。
 // 返回内容只包含执行输出(隐藏命令行本身);支持可选 timeout(秒),
 // 超时后获取进程句柄强制杀死整个进程树,避免子进程残留。
@@ -154,9 +286,9 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	var output boundedOutput
+	cmd.Stdout = &output
+	cmd.Stderr = &output
 
 	if err := cmd.Start(); err != nil {
 		return "", err
@@ -176,14 +308,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	waitErr := cmd.Wait()
 	close(done)
 
-	out := strings.TrimSpace(decodeOutput(buf.Bytes()))
-	if len(out) > commandOutputLimit {
-		// 在 rune 边界截断,避免切断多字节 UTF-8 字符
-		runes := []rune(out)
-		if len(runes) > commandOutputLimit {
-			out = string(runes[:commandOutputLimit]) + "\n…(输出过长,已截断)"
-		}
-	}
+	out := output.text()
 	if out == "" {
 		out = "(无输出)"
 	}
