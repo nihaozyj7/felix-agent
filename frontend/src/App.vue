@@ -1859,16 +1859,38 @@ const loadWorkspaceOpeners = async () => {
   if (cur && workspaceOpeners.value.some((o) => o.id === cur.id) === false) setPickedOpener(null);
 };
 
-/** 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区,并记住这次选择 */
+/**
+ * 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区。
+ * 对话尚未登记工作区时由 Go 端懒创建(打开后把路径回填到对话上,状态栏随之可用),
+ * 因此按钮不做禁用;失败一律 toast 出原因,避免「点了没反应」。
+ */
 const openWorkspaceWith = async (openerId: string) => {
   const go = window.go;
-  if (!go?.main?.App?.OpenWorkspaceWith || !active.value) return;
+  if (!go?.main?.App?.OpenWorkspaceWith) {
+    toastMsg('当前环境不支持打开工作区');
+    return;
+  }
+  const convId = active.value?.id;
+  if (!convId) {
+    toastMsg('请先创建对话');
+    return;
+  }
   const found = workspaceOpeners.value?.find((o) => o.id === openerId);
   const target = found ?? (openerId === 'explorer' ? explorerOpener() : null);
-  if (target) setPickedOpener(target);
   try {
-    const res = await go.main.App.OpenWorkspaceWith(active.value.id, openerId);
-    if (res.error) toastMsg(res.error);
+    const res = await go.main.App.OpenWorkspaceWith(convId, openerId);
+    if (res?.error) {
+      toastMsg(res.error);
+      return;
+    }
+    if (!res?.path) {
+      toastMsg('打开工作区失败:未返回工作区路径');
+      return;
+    }
+    /* 打开成功才记住这次选择,失败不改变按钮上显示的打开方式 */
+    if (target) setPickedOpener(target);
+    /* 打开时 Go 端可能刚创建了默认工作区,回填给对话(状态栏路径随即可用) */
+    patchConv(convId, { workspace: res.path });
   } catch {
     toastMsg('打开工作区失败');
   }
@@ -2052,7 +2074,6 @@ const toggleTheme = () =>
       :on-clear="clearActive"
       :on-new="newConv"
       :on-new-in-workspace="newConvInWorkspace"
-      :has-workspace="!!active?.workspace"
       :workspace-openers="workspaceOpeners"
       :workspace-opener="activeOpener"
       :on-load-workspace-openers="loadWorkspaceOpeners"
