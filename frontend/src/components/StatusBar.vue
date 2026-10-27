@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, TokenIcon } from './icons';
 import type { ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
+import type { ModelContexts } from '../utils/context';
 
 const props = defineProps<{
   model: string;
@@ -13,8 +14,8 @@ const props = defineProps<{
   workspace: string;
   /** 当前对话累计 token 用量(每次请求结束累加) */
   usage?: ConversationUsage;
-  /** 上下文数量设置:'auto' = 按内置模型表,数字 = 用户自定义 */
-  contextLimit: number | 'auto';
+  /** 按模型的上下文配置(模型名 → {输入, 输出}):输入上限用于占比与压缩判定 */
+  modelContexts: ModelContexts;
   /** 上下文压缩阈值(%):占比达到后警示(超阈值时 Go 端会自动压缩旧消息) */
   compressThreshold: number;
   /** 点击工作区 → 在资源管理器中打开 */
@@ -30,11 +31,11 @@ function shortPath(p: string, n = 30): string {
 }
 
 /* 上下文占比 = 最近一次请求的输入 token ÷ 模型上下文上限。
- * 上限用 resolveContextLimit 兜底:模型名为空或 auto 模式表内未收录时按默认 128K
- * 计算(与 Go 端压缩判定同口径),进度条与统计恒显示,不再整块消失;
- * estimated = 该上限为估算值(tooltip 中标注,提示可在设置里指定具体值)。 */
-const limit = computed(() => resolveContextLimit(props.model, props.contextLimit));
-const estimated = computed(() => contextLimitFor(props.model, props.contextLimit) === null);
+ * 上限按模型解析(设置里单独设的输入上限 → 内置模型表 → 默认 128K 兜底),
+ * 与 Go 端压缩判定同口径,进度条与统计恒显示,不再整块消失;
+ * estimated = 该上限为估算值(tooltip 中标注,提示可在设置 → 模型列表里指定具体值)。 */
+const limit = computed(() => resolveContextLimit(props.model, props.modelContexts));
+const estimated = computed(() => contextLimitFor(props.model, props.modelContexts) === null);
 const used = computed(() => props.usage?.inputTokens || 0);
 const lastIn = computed(() => props.usage?.lastInputTokens ?? used.value);
 const pct = computed(() => {
