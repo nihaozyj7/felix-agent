@@ -690,6 +690,16 @@
   .attach-group-foot { @apply flex items-center gap-2 px-3 py-2.5 border-t border-border; }
   .attach-group-count { @apply text-[11px] text-text-secondary; }
   .attach-single-intro { @apply px-3 pt-2.5 pb-1 text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
+  /* 底部「展开其余 N 个文件 / 收起」按钮(文件数超过默认展示条数时出现) */
+  .attach-more {
+    @apply flex items-center justify-center gap-1.5 w-full px-3 py-2 text-[12px] text-text-secondary cursor-pointer;
+    background: none;
+    border: none;
+    border-top: 1px dashed var(--border);
+  }
+  .attach-more:hover { background: rgba(128, 128, 128, 0.08); color: var(--text); }
+  .attach-more-chevron { @apply inline-block text-[11px]; transition: transform 0.15s ease; }
+  .attach-more-chevron.open { transform: rotate(90deg); }
 
   /* ---- 通用弹性撑开(把后续元素推到行尾) ---- */
   .spacer { @apply flex-1; }
