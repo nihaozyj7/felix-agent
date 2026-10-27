@@ -48,6 +48,7 @@
 ├── settings.go         # 设置持久化 + 模型列表拉取(/models)
 ├── dpapi_windows.go    # 密钥 DPAPI 加密(Windows;非 Windows 见 dpapi_other.go)
 ├── openpath.go         # 气泡路径点击打开:InspectPath / OpenExternal / ReadTextPreview
+├── openers.go          # 「打开工作区」下拉:探测本机资源管理器与常用 IDE,按所选方式打开工作区
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
@@ -101,12 +102,12 @@ npm run dev        # 浏览器打开 http://localhost:5173
 |---|---|---|---|
 | 顶栏 | 品牌「Bee 小蜜蜂助手」(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
-| 聊天头部 | 折叠侧栏、对话标题、📁 打开文件夹(选目录→分叉新对话并设为工作区)、🕐 版本历史、清空对话、新建 | `ChatPane.tsx` | `OpenWorkspaceFolder`(workspace.go)、`ListWorkspaceCommits`(git.go) |
+| 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,窄窗只留图标):新建(在当前工作区新建对话)、**打开工作区**(下拉:资源管理器 / 本机检测到的 IDE)、历史(版本回退)、清空、新对话 | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go)、`ListWorkspaceCommits`(git.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,最多占半行宽、更早的挤出左侧,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,均为呼吸点);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 5 个工具调用」;**本块没有工具调用时这一行不显示**);点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**;另含附件 + 操作按钮 + 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
 | 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go) |
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
-| 状态栏 | 工作区路径(点击用资源管理器打开)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限统一走 `resolveContextLimit` 兜底 128K——模型名为空或 auto 表内未收录时也恒显示进度与统计**,tooltip 标注「估算」并提示可在设置指定具体值)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
+| 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限统一走 `resolveContextLimit` 兜底 128K——模型名为空或 auto 表内未收录时也恒显示进度与统计**,tooltip 标注「估算」并提示可在设置指定具体值)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
 **消息流渲染**(`MessageList.vue`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率;严格段序(思考播完才轮到下一段,**工具段也按段序排队**——前面正文未播完不显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
 
@@ -128,7 +129,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工作区
 
-每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部 📁 可手动打开文件夹 → 自动分叉新对话并设为工作区;所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。点击聊天头部「打开工作区」下拉可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);状态栏左侧工作区路径点击同样用资源管理器打开。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
 ### 工具调用循环(agent.go)
 
