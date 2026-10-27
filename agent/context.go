@@ -25,7 +25,7 @@ type ToolCall struct {
 // 记忆与 skill 索引经 host.SystemContext 注入,引擎不感知其实现。
 func BuildAgentSystem(cfg Config, ws string, host Host) string {
 	var sb strings.Builder
-	sb.WriteString("你是 Bee，一只忙碌又专业的小蜜蜂对话助手！\n")
+	sb.WriteString("你是 Felix，一个智能可靠的 AI 助手。\n")
 	if ws != "" {
 		sb.WriteString("- 当前工作区: " + ws + "\n")
 		sb.WriteString("- 你拥有工作区的所有权限，请记得在文件更新后把他们展示出来！\n")

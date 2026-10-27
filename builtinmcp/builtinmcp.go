@@ -1,4 +1,4 @@
-// Package builtinmcp 提供 bee 内置的 MCP server。
+// Package builtinmcp 提供 felix 内置的 MCP server。
 //
 // 与用户自行配置的 MCP server(stdio/http/sse,见根包 mcp.go)不同,内置 server
 // 直接在本进程内运行:根包用 client.NewInProcessClient 连接,工具仍然以

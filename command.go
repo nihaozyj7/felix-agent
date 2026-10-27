@@ -53,7 +53,7 @@ func newShellCommand(command, ws string) (*exec.Cmd, func(), error) {
 		// 按 UTF-8 解析,子进程输出也走 UTF-8。
 		// 临时批处理写到系统 %TEMP%(随机名,0600):避免落入工作区被 git 收录,
 		// 也避免脚本内容(含命令)残留在对话历史快照里。
-		tmp, err := os.CreateTemp("", "bee-cmd-*.cmd")
+		tmp, err := os.CreateTemp("", "felix-cmd-*.cmd")
 		if err != nil {
 			return nil, cleanup, err
 		}

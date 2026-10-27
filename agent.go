@@ -22,7 +22,7 @@ import (
  *   - 记忆(memory):工作区 AGENTS.md / MEMORY.md 常驻 system prompt
  */
 
-// agentCtxKey 工具执行上下文的键类型(定义迁移至 bee/agent 包,此处保留别名便于兼容)
+// agentCtxKey 工具执行上下文的键类型(定义迁移至 felix/agent 包,此处保留别名便于兼容)
 type agentCtxKey = agent.CtxKey
 
 // agentStreamIdleTime 流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
@@ -148,10 +148,10 @@ func (a *App) AnswerForm(callId string, answers string) {
 
 /* ---------------- 非流式带工具调用 ---------------- */
 
-// llmToolCall 模型工具调用(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+// llmToolCall 模型工具调用(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)
 type llmToolCall = agent.ToolCall
 
-// llmResp 流式调用结果(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+// llmResp 流式调用结果(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)
 type llmResp = agent.Resp
 
 /* ---------------- 工具执行与分发 ---------------- */
