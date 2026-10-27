@@ -134,7 +134,7 @@ func renderPage(ctx context.Context, bin, target string) (string, string, error)
 
 	cmd := exec.Command(bin, browserArgs(profileDir, target)...)
 	configureBrowserCmd(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := startBrowserCmd(cmd); err != nil {
 		return "", "", fmt.Errorf("启动浏览器失败: %w", err)
 	}
 	defer killBrowserCmd(cmd)
