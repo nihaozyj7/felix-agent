@@ -36,6 +36,48 @@ const props = defineProps<{
 
 const text = ref('');
 const taRef = ref<HTMLTextAreaElement | null>(null);
+/** 输入框容器(拖放高亮 / 闪光的作用目标) */
+const boxRef = ref<HTMLDivElement | null>(null);
+
+/* 拖放 / 粘贴的视觉反馈:悬停呼吸 + 落下闪光 */
+const dropHot = ref(false);
+const dropFlash = ref(false);
+let flashTimer: number | undefined;
+
+/** 拖拽内容里是否带文件(纯文本拖拽不参与高亮) */
+const dragHasFiles = (e: DragEvent): boolean => {
+  const types = e.dataTransfer?.types;
+  return !!types && Array.from(types).includes('Files');
+};
+
+const onDragOver = (e: DragEvent) => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault(); // 阻止 WebView 默认行为(把文件当导航目标)
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  dropHot.value = true;
+};
+
+const onDragLeave = (e: DragEvent) => {
+  const box = boxRef.value;
+  // relatedTarget 仍在容器内(在子元素间移动)时保持高亮
+  if (!box || !e.relatedTarget || !box.contains(e.relatedTarget as Node)) dropHot.value = false;
+};
+
+const onDropLocal = (e: DragEvent) => {
+  dropHot.value = false;
+  // 真实路径由宿主 wails:file-drop 事件给出,这里只阻止默认行为并闪一下反馈
+  if (dragHasFiles(e)) e.preventDefault();
+};
+
+/** 落下 / 粘贴成功后闪一下输入框(先复位再触发,保证连续操作也能重播动画) */
+const flashComposer = () => {
+  dropFlash.value = false;
+  window.clearTimeout(flashTimer);
+  requestAnimationFrame(() => {
+    dropFlash.value = true;
+    flashTimer = window.setTimeout(() => (dropFlash.value = false), 560);
+  });
+};
 
 const trimmed = computed(() => text.value.trim());
 const estTokens = computed(() => props.contextTokens + Math.round(trimmed.value.length * TOKEN_PER_CHAR));
@@ -80,6 +122,7 @@ const handleDropped = async (paths: string[]) => {
   } catch {
     insertPaths(paths); // 宿主处理失败时退化为原样插入路径
   }
+  flashComposer();
 };
 
 /* 监听宿主文件拖放(开启 Options.DragAndDrop.EnableFileDrop 后 wails:file-drop 事件才存在) */
@@ -97,6 +140,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubDrop?.();
   unsubDrop = undefined;
+  window.clearTimeout(flashTimer);
 });
 
 /** 把 File/Blob 读成 data URI(剪贴板图片在浏览器侧只能这样取内容) */
@@ -141,6 +185,7 @@ const onPaste = async (e: ClipboardEvent) => {
   }
   if (items.length === 0) return;
   await props.onPasteImages(items);
+  flashComposer();
 };
 
 defineExpose({ focusInput });
@@ -242,7 +287,17 @@ const onKeyDown = (e: KeyboardEvent) => {
       </button>
     </div>
   </div>
-  <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
+  <div
+    ref="boxRef"
+    class="relative flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status"
+    :class="{ 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }"
+    @dragenter="onDragOver"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDropLocal"
+  >
+    <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
+    <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
       <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>

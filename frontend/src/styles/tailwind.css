@@ -470,6 +470,26 @@
     .composer-busy { animation: none; }
   }
 
+  /* ---- 输入区拖放 / 粘贴反馈 ----
+   * 拖拽文件悬停在输入框上方:主色描边 + 呼吸光晕(与「松开即可添加」覆盖提示配套);
+   * 落下或粘贴成功后:一次性闪光,提示「收到内容了」。 */
+  .composer-drop-hot {
+    border-color: var(--status);
+    animation: composer-drop-pulse 1.4s ease-in-out infinite;
+  }
+  .composer-drop-flash { animation: composer-drop-flash 520ms ease-out; }
+  /* 拖拽悬停时盖在输入框上方的提示层(不拦截拖放事件) */
+  .composer-drop-veil {
+    @apply absolute inset-0 flex items-center justify-center rounded text-[11px] tracking-[0.02em] pointer-events-none;
+    color: var(--status);
+    background: color-mix(in srgb, var(--default) 92%, transparent);
+    border: 1px dashed color-mix(in srgb, var(--status) 55%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .composer-drop-hot { animation: none; }
+    .composer-drop-flash { animation: none; }
+  }
+
   /* ---- 块间分隔线(相邻回复块之间一条细线断开) ----
    * 上下间距:抵消 .ai-reply-body 的 6px gap 后各自只留 3px(-3px 负外边距),
    * 让「工具调用条」与「下一段正文」贴得紧凑,而不是被分割线拉开一整行空隙。 */
@@ -1190,6 +1210,19 @@
     box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--busy-ring, var(--status)) 50%, transparent);
     opacity: 0.88;
   }
+}
+/* 输入区拖放悬停:主色光晕呼吸(由 .composer-drop-hot 引用) */
+@keyframes composer-drop-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--status) 35%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--status) 18%, transparent); }
+}
+/* 输入区拖放落下 / 粘贴成功:一次性闪光(由 .composer-drop-flash 引用) */
+@keyframes composer-drop-flash {
+  0% {
+    border-color: var(--status);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--status) 28%, transparent);
+  }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 /* 消息进入动画(MessageItem 消息容器引用) */
 @keyframes msg-in {
