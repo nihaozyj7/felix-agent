@@ -10,7 +10,7 @@
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外部能力即插即用(接入入口,不内置任何 server)
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
-- 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交(对话快照 + 文件改动),可**回退到任意一条 AI 回复**(对话截断 + 代码回到该版本)
+- 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交文件改动,可**回退到任意一条 AI 回复**(对话截断 + 代码回到该版本)
 - 🎨 **深浅双主题**:纯 CSS 变量,按 `UI设计规范.md` 复刻 VS Code 深色工作台视觉
 
 ## 技术栈
@@ -46,7 +46,7 @@
 ├── mcp.go              # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── fonts_windows.go    # ListSystemFonts:读注册表返回系统已安装字体(内容字体下拉)
 ├── workspace.go        # 工作区:对话专属文件夹、index.json 映射、路径安全、附件保存/HTML 读取
-├── git.go              # 版本管理:go-git 自动提交、对话快照 conversation.json、历史/回退/diff
+├── git.go              # 版本管理:go-git 自动提交、对话快照 conversation.json、代码回退/diff
 ├── settings.go         # 设置持久化 + 模型列表拉取(/models)
 ├── dpapi_windows.go    # 密钥 DPAPI 加密(Windows;非 Windows 见 dpapi_other.go)
 ├── openpath.go         # 气泡路径点击打开:InspectPath / OpenExternal / ReadTextPreview
@@ -61,15 +61,19 @@
 ├── promptlab_test.go    # 提示词行为实验室(夹具 + 真实模型会话驱动;需 -tags promptlab)
 ├── promptlab_metrics_test.go # 实验室指标与 A/B、消融实验(build tag promptlab)
 ├── docs/promptlab/      # 实验室用法、两种失败模式、explore 技能实测数据与调优记录
-└── frontend/           # React 前端(Vite)
-    ├── src/App.tsx           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
-    ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
-    │                         # / SettingsModal / EditMessageModal
-    │                         # / ToolAskBar / ToolStepsDialog / Attachments / CodeBlock
-    │                         # / HtmlPreview / TextPreview / FileChangesCard / Toast / Portal / icons
-    ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名映射 / toolTokens / 模型上下文表 / 字体 / 通知提示音(notification.ts)
-    ├── src/styles/theme.css  # 双主题 CSS 变量(约 91KB)
-    ├── src/types.ts          # 前端类型(会话/消息/步骤/附件/Settings 镜像)
+└── frontend/           # Vue 3 前端(Vite + TypeScript,纯 CSS 变量双主题)
+    ├── src/App.vue           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
+    ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / MessageItem / RoundBlock
+    │                         # / Composer / SendQueue / StatusBar / SettingsModal / EditMessageModal
+    │                         # / ToolAskBar / FormPanel / ProcessStatus / ThinkingStep / StepCard
+    │                         # / ToolStep / Attachments / CodeBlock / MdBlocks / FinalAnswer / WaveDots
+    │                         # / LogoMark / HtmlPreview / TextPreview / SearchOverlay / Toast / Portal / icons
+    ├── src/composables/      # useChatStore(会话状态)/ useLocalStorage
+    ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名与参数摘要 / toolTokens
+    │                         # / 模型上下文表 / 耗时格式化 / 速度估算 / 字体 / 通知提示音(notification.ts)
+    ├── src/streamModel.ts    # 段事件 → 播放视图(按句分批)
+    ├── src/types.ts          # 前端类型(会话/消息/段/附件/Settings 镜像)
+    ├── src/styles/           # tailwind.css(组件原子类)+ theme.css(双主题 CSS 变量)
     └── src/wails.d.ts        # window.runtime / window.go 类型声明(手写)
 ```
 
@@ -229,7 +233,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成;聊天头部的「历史」按钮与版本历史弹层(`ListWorkspaceCommits` / `RevertWorkspace` 的弹层调用)已移除,两个 Go 方法保留。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
