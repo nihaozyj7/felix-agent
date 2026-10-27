@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
@@ -23,7 +23,7 @@ const props = defineProps<{
   onOpenDir: (path: string) => void;
 }>();
 
-/** 设置页签(带导航图标) */
+/** 设置分区(顶部横向导航;点击为锚点滚动,不再切换页面) */
 const SET_TABS = [
   { key: 'appearance', label: '基本' },
   { key: 'models', label: '模型' },
@@ -135,7 +135,11 @@ function shortcutConflict(s: ShortcutConfig): string | null {
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
-const tab = ref<SetTabKey>('appearance');
+/* 顶部横向导航当前高亮的分区(点击是锚点滚动,所有设置项都在同一页) */
+const activeTab = ref<SetTabKey>('appearance');
+const contentEl = ref<HTMLElement | null>(null);
+/* 锚点滚动期间抑制滚动监听的"位置反推高亮",避免高亮来回跳 */
+let spyLockUntil = 0;
 const showKey = ref(false);
 const fetching = ref(false);
 const candidates = ref<string[] | null>(null);
@@ -181,7 +185,12 @@ watch(
     if (!open) return;
     /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
     draft.value = { ...props.initial };
-    tab.value = 'appearance';
+    activeTab.value = 'appearance';
+    spyLockUntil = 0;
+    /* 打开时回到顶部(上一次浏览位置不保留) */
+    void nextTick(() => {
+      if (contentEl.value) contentEl.value.scrollTop = 0;
+    });
     showKey.value = false;
     candidates.value = null;
     fetchError.value = null;
@@ -286,6 +295,41 @@ const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
   draft.value = next;
   props.onSave(next);
   markSaving();
+};
+
+/* ================= 顶部横向导航(锚点) ================= */
+
+/** 滚动区的容器内坐标(相对内容区顶部) */
+const sectionOffset = (key: SetTabKey): number | null => {
+  const box = contentEl.value;
+  if (!box) return null;
+  const el = box.querySelector<HTMLElement>(`#set-sec-${key}`);
+  if (!el) return null;
+  return el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+};
+
+/** 点击导航项:平滑滚动到对应分区 */
+const scrollToSection = (key: SetTabKey) => {
+  const box = contentEl.value;
+  const top = sectionOffset(key);
+  if (!box || top === null) return;
+  activeTab.value = key;
+  spyLockUntil = Date.now() + 600;
+  box.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+};
+
+/** 内容区滚动:按各分区当前位置反推高亮项(到头/到尾自然停靠) */
+const onContentScroll = () => {
+  const box = contentEl.value;
+  if (!box || Date.now() < spyLockUntil) return;
+  const boxTop = box.getBoundingClientRect().top;
+  let cur: SetTabKey = SET_TABS[0].key;
+  for (const t of SET_TABS) {
+    const el = box.querySelector<HTMLElement>(`#set-sec-${t.key}`);
+    if (!el) continue;
+    if (el.getBoundingClientRect().top - boxTop <= 28) cur = t.key;
+  }
+  activeTab.value = cur;
 };
 
 /* 上下文数量控件:auto / 预设值 / 自定义(自定义时显示数字输入框) */
@@ -595,15 +639,6 @@ const sendHint = computed(
       shift: 'Shift+回车 发送 · 回车、Ctrl+回车 换行',
     })[draft.value.sendShortcut]
 );
-
-/* tab 图标(SVG 子节点按 key 区分) */
-const TAB_ICON_KEY: Record<SetTabKey, string> = {
-  appearance: 'M3 3h18v18H3z M3 9h18 M9 3v18',
-  models: 'M4 7h16v10H4z M8 21h8 M12 17v4',
-  mcp: 'M3 4h18v6H3z M3 14h18v6H3z',
-  skills: 'M14 3 5 14h5l-1 7 9-11h-5l1-7Z',
-  tools: 'M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z m14.5 6.5 3-3',
-};
 </script>
 
 <template>
@@ -619,15 +654,15 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
       </div>
 
       <div class="settings-body">
-        <nav class="settings-nav" aria-label="设置页签">
+        <div class="settings-tabs" role="tablist" aria-label="设置导航">
           <button
             v-for="t in SET_TABS"
             :key="t.key"
             role="tab"
-            :aria-selected="tab === t.key"
-            class="nav-item"
-            :class="{ active: tab === t.key }"
-            @click="tab = t.key"
+            :aria-selected="activeTab === t.key"
+            class="set-tab"
+            :class="{ active: activeTab === t.key }"
+            @click="scrollToSection(t.key)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <template v-if="t.key === 'appearance'"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></template>
@@ -639,11 +674,11 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
             {{ t.label }}
             <span v-if="t.key === 'mcp' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
           </button>
-        </nav>
+        </div>
 
-        <div class="settings-content">
+        <div ref="contentEl" class="settings-content" @scroll.passive="onContentScroll">
           <!-- ===== 基本 ===== -->
-          <template v-if="tab === 'appearance'">
+          <section id="set-sec-appearance" class="set-section">
             <div class="section">
               <div class="section-head">
                 <span class="section-no">01</span>
@@ -873,10 +908,10 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                 </div>
               </div>
             </div>
-          </template>
+          </section>
 
           <!-- ===== 模型 ===== -->
-          <template v-else-if="tab === 'models'">
+          <section id="set-sec-models" class="set-section">
             <div class="section">
               <div class="section-head">
                 <span class="section-no">01</span>
@@ -1114,10 +1149,10 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                 </div>
               </div>
             </div>
-          </template>
+          </section>
 
           <!-- ===== MCP ===== -->
-          <div v-else-if="tab === 'mcp'" class="set-group">
+          <section id="set-sec-mcp" class="set-section">
             <div class="mcp-toolbar">
               <span class="hint">
                 已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器 · 配置存于 <span class="mono">settings.json</span>
@@ -1166,11 +1201,11 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                 </div>
               </div>
             </div>
-            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Bee 可以调用外部工具与数据源。新增服务器后,即可在「工具」页签中启用其工具。</p>
-          </div>
+            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Bee 可以调用外部工具与数据源。新增服务器后,即可在「工具」分区中启用其工具。</p>
+          </section>
 
           <!-- ===== 技能 ===== -->
-          <div v-else-if="tab === 'skills'" class="set-group">
+          <section id="set-sec-skills" class="set-section">
             <div class="mcp-toolbar">
               <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描。</span>
               <button class="btn-outline" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
@@ -1247,10 +1282,10 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
                 </label>
               </div>
             </div>
-          </div>
+          </section>
 
           <!-- ===== 工具 ===== -->
-          <template v-else-if="tab === 'tools'">
+          <section id="set-sec-tools" class="set-section">
             <div class="section-desc" style="margin-bottom: 8px">控制 Bee 可以调用的工具,以及每次调用时的授权方式。</div>
 
             <!-- 01 统一审批 -->
@@ -1306,7 +1341,7 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
               <span class="group-note">仅开关;展开可单独管理其中工具</span>
             </div>
             <div v-if="!mcpStatus || mcpStatus.length === 0" class="hint" style="margin-top: 6px">
-              暂无已连接的 MCP 服务器(在「MCP」页签配置并连接后出现)
+              暂无已连接的 MCP 服务器(在「MCP」分区配置并连接后出现)
             </div>
             <div v-for="server in mcpStatus || []" :key="server.name" class="mcp-tool-server">
               <div
@@ -1353,9 +1388,9 @@ const TAB_ICON_KEY: Record<SetTabKey, string> = {
               </div>
             </div>
             <div v-if="mcpToolNames.length > 0" class="hint" style="margin-top: 8px">
-              共 {{ mcpToolNames.length }} 个 MCP 工具(名称与「工具」页签一致,禁用后模型不可见)
+              共 {{ mcpToolNames.length }} 个 MCP 工具(名称与「工具」分区一致,禁用后模型不可见)
             </div>
-          </template>
+          </section>
         </div>
       </div>
 
