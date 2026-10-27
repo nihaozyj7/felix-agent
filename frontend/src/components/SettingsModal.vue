@@ -149,8 +149,18 @@ const addingModel = ref(false);
 const modelNameInput = ref('');
 const modelComboOpen = ref(false);
 const modelNameRef = ref<HTMLInputElement | null>(null);
-/* 连接测试状态 */
-const connState = ref<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null });
+/* 轻量浮层提示(测试连接等一次性反馈,自动消失;不使用全局 Toast 以免被设置弹窗遮挡) */
+const setToast = ref<{ text: string; ok: boolean | null } | null>(null);
+let setToastTimer: number | null = null;
+
+const showToast = (text: string, ok: boolean | null = null) => {
+  setToast.value = { text, ok };
+  if (setToastTimer !== null) window.clearTimeout(setToastTimer);
+  setToastTimer = window.setTimeout(() => {
+    setToast.value = null;
+    setToastTimer = null;
+  }, 3200);
+};
 const testing = ref(false);
 
 /* MCP 状态与技能列表由 composables/useSettingsScan 持有(getter 注入避免 props 循环依赖) */
@@ -211,7 +221,7 @@ watch(
     recording.value = false;
     recText.value = null;
     expandedMCP.value = {};
-    connState.value = { text: '— 未测试', ok: null };
+    setToast.value = null;
     saveState.value = '● 已保存';
     /* 打开时拉取系统字体列表 */
     sysFonts.value = [];
@@ -250,6 +260,7 @@ watch(
 /* 卸载时清理保存状态定时器与自动扫描 */
 onBeforeUnmount(() => {
   if (saveTimer !== null) window.clearTimeout(saveTimer);
+  if (setToastTimer !== null) window.clearTimeout(setToastTimer);
   stopAutoScan();
 });
 
@@ -508,25 +519,19 @@ const confirmAddModel = () => {
 const fetchModels = async (asTest = false) => {
   fetching.value = true;
   fetchError.value = null;
-  if (asTest) {
-    testing.value = true;
-    connState.value = { text: '… 连接中', ok: null };
-  }
+  if (asTest) testing.value = true;
   try {
     const list = await props.onFetchModels(draft.value.apiServer.trim(), draft.value.apiKey.trim());
     candidates.value = list;
-    if (asTest) connState.value = { text: `✓ 连接成功 · ${list.length} 个模型`, ok: true };
+    if (asTest) showToast(`连接成功 · ${list.length} 个模型`, true);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     fetchError.value = msg;
     candidates.value = null;
-    if (asTest) connState.value = { text: `✕ ${msg}`, ok: false };
+    if (asTest) showToast(`连接失败:${msg}`, false);
   } finally {
     fetching.value = false;
     testing.value = false;
-    if (asTest) {
-      if (connState.value.ok === null) connState.value = { text: '✕ 测试失败', ok: false };
-    }
   }
 };
 
@@ -852,6 +857,11 @@ const sendHint = computed(
           </button>
         </div>
 
+        <!-- 一次性反馈浮层(测试连接结果等):浮在内容之上,数秒后自动消失 -->
+        <div v-if="setToast" class="set-toast" :class="{ err: setToast.ok === false }" role="status">
+          {{ setToast.text }}
+        </div>
+
         <div ref="contentEl" class="settings-content" @scroll.passive="onContentScroll">
           <!-- ===== 基本 ===== -->
           <section id="set-sec-appearance" class="set-section">
@@ -1157,17 +1167,6 @@ const sendHint = computed(
                   >
                     {{ testing ? '测试中…' : '测试连接' }}
                   </button>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">连接状态</div>
-                <div class="setting-ctrl">
-                  <span
-                    class="conn-state"
-                    :style="connState.ok === true ? { color: 'var(--success)' } : connState.ok === false ? { color: 'var(--error)' } : undefined"
-                  >
-                    {{ connState.text }}
-                  </span>
                 </div>
               </div>
             </div>
