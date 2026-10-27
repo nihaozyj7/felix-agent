@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 )
@@ -17,17 +18,27 @@ var dropTags = map[string]bool{
 	"form": true, "button": true, "input": true, "select": true, "textarea": true,
 }
 
-// noiseWords class/id 命中这些词的容器视为页面噪音(导航/页脚/广告/评论等)。
-var noiseWords = []string{
-	"nav", "navbar", "navigation", "menu", "sidebar", "side-bar", "footer",
-	"breadcrumb", "cookie", "advert", "adsbygoogle", "banner", "share",
-	"social", "related", "recommend", "comment", "subscribe", "popup",
-	"modal", "toolbar", "copyright", "backtop", "back-top", "login",
+// semanticNoiseTags 语义上不属于正文的标签:整棵剪掉(文本占全页过半时保留,防布局异常站点误杀)。
+var semanticNoiseTags = map[string]bool{
+	"nav": true, "aside": true, "footer": true, "dialog": true,
 }
 
-// mainHints 主体内容容器的 class/id 线索。
-var mainHints = []string{
-	"article", "content", "post", "entry", "markdoc", "markdown-body", "main",
+// noiseWords class/id/role 分词后命中这些词元视为页面噪音(导航/广告/评论等)。
+// 用「词元精确相等」而不是子串匹配:否则 blogindex 会命中 login、canvassador 会命中 nav。
+var noiseWords = map[string]bool{
+	"nav": true, "navbar": true, "navigation": true, "menu": true,
+	"sidebar": true, "side": true, "footer": true, "breadcrumb": true,
+	"cookie": true, "advert": true, "adsbygoogle": true, "banner": true,
+	"share": true, "social": true, "related": true, "recommend": true,
+	"comment": true, "comments": true, "subscribe": true, "newsletter": true,
+	"popup": true, "modal": true, "toolbar": true, "copyright": true,
+	"backtop": true, "login": true, "skip": true,
+}
+
+// mainHints 主体内容容器的 class/id 词元线索。
+var mainHints = map[string]bool{
+	"article": true, "content": true, "post": true, "entry": true,
+	"main": true, "markdown": true, "blogindex": true,
 }
 
 /* ---------------- 入口 ---------------- */
@@ -99,8 +110,14 @@ func pruneNoise(root *html.Node, total int) {
 				doomed = append(doomed, c)
 				continue
 			}
+			textLen := len([]rune(textContent(c)))
+			// 语义噪音标签(nav/aside/footer):文本占全页过半时保留,避免误杀布局怪异的站点
+			if semanticNoiseTags[tag] && (total == 0 || textLen*2 < total) {
+				doomed = append(doomed, c)
+				continue
+			}
 			// 噪音容器:命中关键词且文本量不足以构成正文时才删,避免误杀主体
-			if isNoisyContainer(c) && len([]rune(textContent(c))) < total/4 {
+			if isNoisyContainer(c) && textLen*100 < total*15 {
 				doomed = append(doomed, c)
 				continue
 			}
@@ -115,14 +132,15 @@ func pruneNoise(root *html.Node, total int) {
 	}
 }
 
-// isNoisyContainer 判断元素 class/id 是否命中噪音词。
+// containerTokens 把元素的 class/id/role 拆成小写词元。
+func containerTokens(n *html.Node) []string {
+	return sigTokens(attr(n, "class") + " " + attr(n, "id") + " " + attr(n, "role"))
+}
+
+// isNoisyContainer 判断元素 class/id/role 分词后是否命中噪音词元。
 func isNoisyContainer(n *html.Node) bool {
-	sig := strings.ToLower(attr(n, "class") + " " + attr(n, "id") + " " + attr(n, "role"))
-	if strings.TrimSpace(sig) == "" {
-		return false
-	}
-	for _, w := range noiseWords {
-		if strings.Contains(sig, w) {
+	for _, t := range containerTokens(n) {
+		if noiseWords[t] {
 			return true
 		}
 	}
@@ -160,16 +178,41 @@ func isMainCandidate(n *html.Node) bool {
 	if strings.EqualFold(attr(n, "role"), "main") {
 		return true
 	}
-	sig := strings.ToLower(attr(n, "class") + " " + attr(n, "id"))
-	if strings.TrimSpace(sig) == "" {
-		return false
-	}
-	for _, h := range mainHints {
-		if strings.Contains(sig, h) {
+	for _, t := range containerTokens(n) {
+		if mainHints[t] {
 			return true
 		}
 	}
 	return false
+}
+
+// sigTokens 把 class/id/role 拆成小写词元:按非字母数字切分,并按驼峰再拆。
+// 例:"Header-menuItem" → ["header", "menu", "item"]。
+func sigTokens(sig string) []string {
+	out := make([]string, 0, 8)
+	var cur []rune
+	prevLower := false
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.ToLower(string(cur)))
+			cur = nil
+		}
+	}
+	for _, r := range sig {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if unicode.IsUpper(r) && prevLower {
+				flush()
+			}
+			cur = append(cur, r)
+			prevLower = unicode.IsLower(r) || unicode.IsDigit(r)
+		default:
+			flush()
+			prevLower = false
+		}
+	}
+	flush()
+	return out
 }
 
 /* ---------------- Markdown 渲染 ---------------- */
