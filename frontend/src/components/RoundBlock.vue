@@ -340,15 +340,17 @@ function sumSides(el: HTMLElement | null, props: string[]): number {
   return props.reduce((n, p) => n + (parseFloat(cs.getPropertyValue(p)) || 0), 0);
 }
 
-/** 量一条 chip 的文本宽度:用 Range 量内容节点——即使它已被 max-width:0 收起也量得到
- *  (实测:收起后元素矩形宽是 0,但文本的 Range 宽仍是自然宽)。新算法依赖这一点。 */
+/** 量一条 chip 的宽度:能被量到就用「真实布局宽」,被收起(max-width:0)时退回 Range 取文本自然宽
+ *  (实测:收起后元素矩形宽是 0,但文本的 Range 宽仍是自然宽)。两者取大,避免
+ *  模板里插值两侧的空白让实际布局比 Range 宽出几像素,sum 刚好卡在边界上时被裁掉半条。 */
 function measureChip(el: HTMLElement): number {
   const range = document.createRange();
   range.selectNodeContents(el);
-  const w = range.getBoundingClientRect().width;
+  const rangeW = range.getBoundingClientRect().width;
+  const rectW = el.getBoundingClientRect().width;
   /* 工具名过长时 chip 自己会被 max-width:12em 截断,按截断后的宽度算,别高估 */
   const fontSize = parseFloat(getComputedStyle(el).fontSize) || 11.5;
-  return Math.min(w, fontSize * CHIP_MAX_EM);
+  return Math.min(Math.max(rangeW, rectW), fontSize * CHIP_MAX_EM);
 }
 
 /** 气泡列的最大宽度(px):向上找第一个 max-width 为百分比的祖先(MessageItem 里的 max-w-[78%]),
@@ -403,10 +405,14 @@ function measureAvail(row: HTMLElement, strip: HTMLElement): number {
   const cap = measureCapW(row);
   const rowMax = Number.isFinite(cap) ? Math.min(natural, cap - measureInsets(row)) : natural;
   /* 可用宽度不能超过「全部工具都显示时的自然宽」:气泡未被列宽上限限制时本来就不用藏任何一条。
-   * 缺了这个上限会出「工具行看起来是空的、点开却有一个工具」的怪象——末尾 2px 安全余量
-   * 让 avail 比 stripNatural 小 2px,只有 1 条工具时 sum(约 46px) > avail(约 44px) 被误判放不下,
-   * 唯一的 chip 被整个收起,行里只剩图标和「1 个工具调用」。 */
-  return Math.max(0, Math.min(stripNatural, rowMax - others - gaps - 2));
+   *
+   * 这里**绝对不能**再减一个「安全余量」:早先版本写成 `rowMax - others - gaps - 2`,
+   * 而气泡未被列宽限制时 rowMax 就等于 natural(others + gaps + stripNatural),
+   * 于是 avail 恒等于 stripNatural - 2 —— 而累加宽度总是 stripNatural > avail,
+   * 结果就是「永远固定吞掉最早的那一条」;只有 1 条工具时更是被整个收起,行里只剩图标和
+   * 「1 个工具调用」(点开却能看到那个工具)。测量用 Range 取文本自然宽,误差在亚像素级,
+   * 真溢出 1px 也只会在 overflow:hidden 里被裁掉一丝,不需要用 2px 预扣来防。 */
+  return Math.max(0, Math.min(stripNatural, rowMax - others - gaps));
 }
 
 /** 重新计算「哪些调用放得下」 */
@@ -421,13 +427,35 @@ function layoutStrip() {
   }
   const avail = measureAvail(row, strip);
   const sepW = (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_RATIO;
-  /* 从右往左累加:最新的一定留下,放不下的(更早的)整体收起,不会露出半个名字 */
+  /* 从右往左累加:最新的一定留下,放不下的(更早的)整体收起,不会露出半个名字。
+   *
+   * 逗号数量要和实际渲染一致(见 .round-tool-chip + .round-tool-chip::before +
+   * .first-visible::before{content:none}):k 条可见时正好 k-1 个「，」。
+   * 所以每收下一条更靠左的,只在「右侧已经收下了别的条目」时才多算一个分隔符 ——
+   * 早先按「下标 i>0」算,最左边那条被收起后仍按原来的下标多算一个分隔符,
+   * 会再多误伤一条(看起来像「总是少一条」)。 */
   const hidden = new Set<string>();
   let sum = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
+  let kept = 0;
+  let blocked = false;
+  const lastIdx = items.length - 1;
+  for (let i = lastIdx; i >= 0; i--) {
     const el = chipEls.get(items[i].key);
-    sum += (el ? measureChip(el) : 0) + (i > 0 ? sepW : 0);
-    if (sum > avail) hidden.add(items[i].key);
+    const w = (el ? measureChip(el) : 0) + (kept > 0 ? sepW : 0);
+    /* 最新的一条无论如何都留着:极端窄宽下宁可被 overflow 裁掉一丝,也不要整行空着 */
+    if (i === lastIdx) {
+      sum += w;
+      kept++;
+      continue;
+    }
+    /* 一旦某条放不下,比它更早的统统收起(隐藏的永远是最前面的一段,不会中间空一条) */
+    if (blocked || sum + w > avail) {
+      hidden.add(items[i].key);
+      blocked = true;
+      continue;
+    }
+    sum += w;
+    kept++;
   }
   if (!sameSet(hidden, hiddenKeys.value)) hiddenKeys.value = hidden;
 }
