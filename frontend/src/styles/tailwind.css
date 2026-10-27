@@ -987,11 +987,24 @@
   }
   .mcp-empty .btn-outline { @apply mt-2.5; }
 
-  /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ---- */
-  .mcp-builtin { @apply mb-2; }
+  /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ----
+   * 整块即一张卡片(与下方 .mcp-list 的 .mcp-row 同一视觉语言):
+   * 头部行沿用 .mcp-row 布局但去掉自身的边框/底色,字段与说明按 18px
+   * 缩进对齐到 mcp-name(状态点 8px + 间距 10px),宽度撑满卡片内容区。 */
+  .mcp-builtin {
+    @apply flex flex-col border border-border rounded-md bg-sidebar px-3 py-2.5 mb-2;
+    transition: border-color 0.15s;
+  }
+  .mcp-builtin:hover { border-color: var(--status); }
+  .mcp-builtin .mcp-row { @apply border-0 rounded-none bg-transparent p-0; }
   .mcp-builtin .mcp-tag { @apply border-status text-status; }
-  .builtin-search-fields { @apply flex flex-col gap-1.5 mt-1.5 pl-[18px]; }
-  .builtin-search-note { @apply mt-1.5 pl-[18px]; line-height: 1.6; }
+  .builtin-search-fields {
+    @apply grid items-center gap-x-2.5 gap-y-1.5 mt-2.5 pt-2.5 border-t border-border pl-[18px];
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+  .builtin-field-label { @apply text-text-secondary whitespace-nowrap; font-size: 0.86em; }
+  .builtin-search-fields .qs-input { @apply w-full min-w-0; }
+  .builtin-search-note { @apply mt-2 pl-[18px]; line-height: 1.6; }
 
   /* ---- 设置 v2:技能 / 工具行卡片 ---- */
   .skill-row,
