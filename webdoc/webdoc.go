@@ -33,6 +33,16 @@ const (
 		"(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
+// 抓取模式。
+const (
+	// ModeAuto 先 HTTP 直取,内容明显不足(或请求失败)时自动改用无头浏览器渲染。
+	ModeAuto = "auto"
+	// ModeHTTP 只用 HTTP 直取,不启动浏览器。
+	ModeHTTP = "http"
+	// ModeBrowser 直接用无头浏览器渲染(能执行 JS,较慢)。
+	ModeBrowser = "browser"
+)
+
 // Options 一次抓取的参数。
 type Options struct {
 	// URL 目标地址;缺少协议时自动补 https://。
@@ -41,6 +51,8 @@ type Options struct {
 	MaxChars int
 	// Timeout 总超时(<=0 用 DefaultTimeout)。
 	Timeout time.Duration
+	// Mode 抓取模式:auto(默认)/ http / browser。
+	Mode string
 }
 
 // Result 抓取结果。
@@ -71,6 +83,10 @@ type httpDoc struct {
 var httpClient = &http.Client{Timeout: DefaultTimeout}
 
 // Fetch 抓取 url 并返回 Markdown 正文。
+//
+// Mode=auto 的策略:先 HTTP 直取(快);若请求失败(含 4xx/5xx)、或解析出的正文
+// 明显是「需要 JS 的空壳页」,则改用无头浏览器渲染后重取;浏览器不可用或失败时
+// 回退到 HTTP 结果。
 func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	target, err := normalizeURL(opts.URL)
 	if err != nil {
@@ -82,7 +98,57 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
+	if mode == "" {
+		mode = ModeAuto
+	}
+	switch mode {
+	case ModeAuto, ModeHTTP, ModeBrowser:
+	default:
+		return nil, fmt.Errorf("mode 只支持 auto/http/browser,收到 %q", opts.Mode)
+	}
 
+	// 浏览器模式:直接渲染
+	if mode == ModeBrowser {
+		return fetchViaBrowser(ctx, target, opts.MaxChars)
+	}
+
+	// HTTP 直取(单独更短的超时,给浏览器阶段留时间)
+	httpCtx, cancelHTTP := context.WithTimeout(ctx, minDuration(timeout, httpOnlyTimeout))
+	defer cancelHTTP()
+	res, httpErr := fetchViaHTTP(httpCtx, target, opts.MaxChars)
+	if mode == ModeHTTP {
+		return res, httpErr
+	}
+
+	// auto:判断是否需要浏览器补抓
+	need, reason := shouldRender(res, httpErr)
+	if !need {
+		return res, httpErr
+	}
+	browserRes, browserErr := fetchViaBrowser(ctx, target, opts.MaxChars)
+	if browserErr == nil {
+		if res != nil && res.Markdown != "" {
+			browserRes.Note = strings.TrimSpace(browserRes.Note + "(" + reason + ")")
+		}
+		return browserRes, nil
+	}
+	// 浏览器失败:有 HTTP 结果就用它,否则报错
+	if res != nil && res.Markdown != "" {
+		res.Note = strings.TrimSpace(res.Note + " 浏览器渲染失败: " + browserErr.Error())
+		return res, nil
+	}
+	if httpErr != nil {
+		return nil, httpErr
+	}
+	return nil, browserErr
+}
+
+// httpOnlyTimeout 单独 HTTP 直取的超时上限。
+const httpOnlyTimeout = 20 * time.Second
+
+// fetchViaHTTP 只用 HTTP 抓取并转成 Markdown。
+func fetchViaHTTP(ctx context.Context, target string, maxChars int) (*Result, error) {
 	doc, err := httpFetch(ctx, target)
 	if err != nil {
 		return nil, err
@@ -90,7 +156,6 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	if doc.status >= 400 {
 		return nil, fmt.Errorf("HTTP %d %s(%s)", doc.status, http.StatusText(doc.status), doc.finalURL)
 	}
-
 	title, markdown := docToMarkdown(doc)
 	res := &Result{
 		URL:        doc.finalURL,
@@ -101,8 +166,29 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	if looksDynamic(res) {
 		res.Note = "页面正文疑似由 JS 动态渲染,当前内容可能不完整"
 	}
-	clipResult(res, opts.MaxChars)
+	clipResult(res, maxChars)
 	return res, nil
+}
+
+// shouldRender 判断 auto 模式下是否需要改用浏览器渲染,并给出中文原因。
+func shouldRender(res *Result, httpErr error) (bool, string) {
+	switch {
+	case httpErr != nil:
+		return true, "HTTP 直取失败"
+	case res == nil || strings.TrimSpace(res.Markdown) == "":
+		return true, "HTTP 直取无正文"
+	case looksDynamic(res):
+		return true, "正文疑似 JS 渲染"
+	}
+	return false, ""
+}
+
+// minDuration 取较小值。
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // normalizeURL 补全协议并校验 scheme。

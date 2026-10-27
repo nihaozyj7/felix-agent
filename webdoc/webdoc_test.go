@@ -55,7 +55,7 @@ func TestFetchStaticHTML(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL + "/post"})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL + "/post", Mode: ModeHTTP})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestFetchGBKByHeader(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestFetchGBKByMetaCharset(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestFetchPlainText(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestFetchHTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := Fetch(context.Background(), Options{URL: srv.URL}); err == nil {
+	if _, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP}); err == nil {
 		t.Fatal("403 应当返回错误")
 	} else if !strings.Contains(err.Error(), "403") {
 		t.Fatalf("错误信息应包含状态码: %v", err)
@@ -160,7 +160,7 @@ func TestFetchTruncate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL, MaxChars: 100})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP, MaxChars: 100})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestFetchDynamicNote(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Fetch(context.Background(), Options{URL: srv.URL})
+	res, err := Fetch(context.Background(), Options{URL: srv.URL, Mode: ModeHTTP})
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
