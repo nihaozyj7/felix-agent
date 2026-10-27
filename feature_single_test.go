@@ -137,14 +137,14 @@ func TestWorkspaceIndexConcurrentWrites(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	ws := a.ListWorkspaces()
-	got := make(map[string]bool)
-	for _, w := range ws {
-		got[w.ConvId] = true
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		t.Fatal(err)
 	}
 	missing := 0
 	for i := 0; i < n; i++ {
-		if !got[fmt.Sprintf("conv-c%d", i)] {
+		conv := fmt.Sprintf("conv-c%d", i)
+		if p, _ := idx.get(conv); p == "" {
 			missing++
 		}
 	}
@@ -164,7 +164,7 @@ func TestWorkspaceCreateGetDelete(t *testing.T) {
 	if a.CreateWorkspace("conv-abc") != path {
 		t.Fatal("重复创建返回不一致")
 	}
-	if a.GetWorkspace("conv-abc") != path {
+	if testWorkspacePath("conv-abc") != path {
 		t.Fatal("GetWorkspace 不一致")
 	}
 	// 非法 id 拒绝(防路径逃逸)
@@ -206,7 +206,7 @@ func TestReuseWorkspace(t *testing.T) {
 	if got := a.ReuseWorkspace("conv-b", "conv-a"); got != from {
 		t.Fatalf("ReuseWorkspace = %q, want %q", got, from)
 	}
-	if a.GetWorkspace("conv-b") != from {
+	if testWorkspacePath("conv-b") != from {
 		t.Fatal("复用后 GetWorkspace 不一致")
 	}
 	// 非法 toConvId 拒绝(防路径逃逸)
