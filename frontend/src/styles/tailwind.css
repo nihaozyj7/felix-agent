@@ -533,9 +533,11 @@
   .reply-elapsed {
     @apply text-[10px] tracking-[0.02em] text-text-secondary tabular-nums select-none whitespace-nowrap px-1;
   }
-  /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情 */
+  /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情。
+   * 左右内边距用「等量负外边距」抵消(-mx-1.5 + px-1.5):图标/工具名与正文左缘严格对齐,
+   * 不再比正文多缩进 6px;hover 底色仍能外扩到卡片内边距里,保持一点呼吸感。 */
   .round-tools {
-    @apply flex items-center gap-1.5 min-w-0 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
+    @apply flex items-center gap-1.5 min-w-0 -mx-1.5 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
     transition: background 150ms ease, color 150ms ease;
   }
   .round-tools:hover {

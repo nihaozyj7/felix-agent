@@ -235,12 +235,14 @@ function measureCapW(el: HTMLElement): number {
   return Infinity;
 }
 
-/** 卡片边框 + 卡片体内边距 + 工具行自身内边距合计:把「气泡列宽」换算成「工具行内容宽」 */
+/** 卡片边框 + 卡片体内边距 + 工具行自身内边距合计:把「气泡列宽」换算成「工具行内容宽」。
+ *  工具行用等量负外边距抵消了自身内边距(-mx-1.5 抵消 px-1.5),所以外边距要带符号计入:
+ *  可用宽度 = 外层内容宽 - 边框 - 卡片内边距 - (内边距 + 负外边距)。 */
 function measureInsets(el: HTMLElement): number {
   return (
     sumSides(el.closest('.ai-reply') as HTMLElement | null, ['borderLeftWidth', 'borderRightWidth']) +
     sumSides(el.closest('.ai-reply-body') as HTMLElement | null, ['paddingLeft', 'paddingRight']) +
-    sumSides(el, ['paddingLeft', 'paddingRight'])
+    sumSides(el, ['paddingLeft', 'paddingRight', 'marginLeft', 'marginRight'])
   );
 }
 
