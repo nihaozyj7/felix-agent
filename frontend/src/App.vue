@@ -730,7 +730,7 @@ const sendPrompt = (
 
   /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
    * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
-  const maxContextTokens = resolveContextLimit(model.value, settings.value.contextLimit);
+  const maxContextTokens = resolveContextLimit(model.value, settings.value.modelContexts);
   go.main.App.StartStream({
     prompt,
     history,
@@ -1321,7 +1321,7 @@ const toggleTheme = () =>
     :has-conversation="!!active"
     :workspace="active?.workspace || ''"
     :usage="active?.usage"
-    :context-limit="settings.contextLimit"
+    :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
     :on-open-workspace="openWorkspaceInExplorer"
   />

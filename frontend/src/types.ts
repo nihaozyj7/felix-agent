@@ -1,4 +1,5 @@
 import type { SoundStyle } from './utils/notification';
+import type { ModelContexts } from './utils/context';
 
 /** 过程状态行的当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成
  * (气泡内唯一的执行态指示;过程细节另见过程弹层) */
@@ -297,8 +298,8 @@ export interface Settings {
   /* ---- 生成参数 ---- */
   defaultThinking: ThinkingLevel; // 新建对话默认的思考强度(对话界面下拉框只对当前对话生效)
   temperature: number; // 温度 0-2(默认 0.7)
-  /** 上下文数量(token 上限):'auto' = 按内置模型上下文支持表自动匹配,数字 = 用户自定义 */
-  contextLimit: number | 'auto';
+  /** 按模型设置的上下文上限(模型名 → {输入, 输出};0 = 未设置,输入回退内置表、输出不注入限制) */
+  modelContexts: ModelContexts;
   /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(Go 端自动压缩旧消息) */
   compressThreshold: number;
   /* ---- agent 能力(对话自身即 agent) ---- */

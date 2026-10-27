@@ -2,11 +2,12 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
-import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
+import { CheckIcon, CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { useSectionNav } from '../composables/useSectionNav';
-import { useContextCombo } from '../composables/useContextCombo';
+import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
+import type { ModelContexts } from '../utils/context';
 import type { SoundStyle } from '../utils/notification';
 
 const props = defineProps<{
@@ -102,13 +103,6 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
   { v: 500, label: '最近 500 条' },
 ];
 
-/* ---- 上下文数量预设(生成参数;选 auto 时按内置模型上下文表匹配) ---- */
-const CTX_PRESETS: { key: string; label: string; value: number }[] = [
-  { key: '128k', label: '128K', value: 131072 },
-  { key: '256k', label: '256K', value: 262144 },
-  { key: '512k', label: '512K', value: 524288 },
-  { key: '1m', label: '1M', value: 1048576 },
-];
 const DEFAULT_SC: ShortcutConfig = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
 
 /** 快捷键键名 → 显示名 */
@@ -143,13 +137,6 @@ const draft = ref<Settings>(props.initial);
 
 /* 顶部导航(锚点滚动 + 高亮)由 composables/useSectionNav 持有 */
 const { activeTab, contentEl, scrollToSection, onContentScroll, resetNav } = useSectionNav(SET_TABS);
-
-/* 上下文数量组合控件由 composables/useContextCombo 持有 */
-const { ctxOpen, ctxEditing, ctxText, onCtxInput, onCtxBlur, pickCtx, ctxCurrentLabel } = useContextCombo({
-  presets: CTX_PRESETS,
-  get: () => draft.value.contextLimit,
-  set: (v) => set('contextLimit', v),
-});
 
 const showKey = ref(false);
 const showSearchKey = ref(false);
@@ -323,12 +310,56 @@ const markSaving = () => {
 
 /* ================= 模型 tab ================= */
 
+/** 读某模型的上下文配置(未设置返回 0) */
+const ctxOf = (m: string): { input: number; output: number } => {
+  const mc = (draft.value.modelContexts || {})[m];
+  return { input: mc?.input || 0, output: mc?.output || 0 };
+};
+
+/** 写某模型的上下文配置:两项都为 0 时删除该条目,避免配置里堆积空壳 */
+const setModelCtx = (m: string, patch: Partial<{ input: number; output: number }>) => {
+  const next = { ...ctxOf(m), ...patch };
+  const map: ModelContexts = { ...(draft.value.modelContexts || {}) };
+  if (!next.input && !next.output) delete map[m];
+  else map[m] = { input: next.input, output: next.output };
+  set('modelContexts', map);
+};
+
+/** 单元格输入(失焦/回车提交):支持 128k、1m 简写与纯数字,空 = 未设置 */
+const onModelCtxChange = (m: string, field: 'input' | 'output', raw: string) => {
+  setModelCtx(m, { [field]: parseTokenCount(raw) });
+};
+
+/** 表格里展示的输入上下文:已设置 → 内置表 → 空(自动按 128K 兜底) */
+const modelCtxText = (m: string): string => {
+  const v = ctxOf(m).input;
+  return v > 0 ? String(v) : '';
+};
+
+/** 输入上下文的来源提示(表格单元格 title) */
+const modelCtxHint = (m: string): string => {
+  const v = ctxOf(m).input;
+  if (v > 0) return `已设置:${fmtTokens(v)} tokens(空 = 按内置表自动匹配)`;
+  const auto = builtinContextLimit(m);
+  return auto
+    ? `未设置,按内置表自动匹配 ${fmtTokens(auto)} tokens;可输入 128k、1m 或具体数字`
+    : '未设置,按默认 128K 估算;可输入 128k、1m 或具体数字';
+};
+
 const addModel = (m: string) => {
   const name = m.trim();
   if (!name || draft.value.models.includes(name)) return;
   const models = [...draft.value.models, name];
   let next: Settings = { ...draft.value, models };
   if (!draft.value.defaultModel) next = { ...next, defaultModel: name };
+  /* 输入上下文按内置模型表自动带出(可再改);表内未收录则留空 */
+  const auto = builtinContextLimit(name) ?? 0;
+  if (auto > 0) {
+    next = {
+      ...next,
+      modelContexts: { ...(next.modelContexts || {}), [name]: { input: auto, output: ctxOf(name).output } },
+    };
+  }
   draft.value = next;
   props.onSave(next);
   markSaving();
@@ -337,7 +368,9 @@ const addModel = (m: string) => {
 const removeModel = (m: string) => {
   const models = draft.value.models.filter((x) => x !== m);
   const visionModels = draft.value.visionModels.filter((x) => x !== m);
-  let next: Settings = { ...draft.value, models, visionModels };
+  const modelContexts: ModelContexts = { ...(draft.value.modelContexts || {}) };
+  delete modelContexts[m];
+  let next: Settings = { ...draft.value, models, visionModels, modelContexts };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
@@ -1016,37 +1049,73 @@ const sendHint = computed(
               </div>
               <div class="section-desc">新会话默认使用下方「默认对话模型」,可在输入区随时切换。</div>
               <div v-if="draft.models.length === 0" class="mcp-empty">暂无模型,可添加或从 URL 获取</div>
-              <div v-else class="model-chips">
-                <span
+              <div v-else class="model-table">
+                <div class="model-thead">
+                  <span class="mt-col-name">模型名称</span>
+                  <span class="mt-col-num">输入上下文</span>
+                  <span class="mt-col-num">输出上限</span>
+                  <span class="mt-col-vision">图片</span>
+                  <span class="mt-col-ops">操作</span>
+                </div>
+                <div
                   v-for="m in draft.models"
                   :key="m"
-                  class="chip"
+                  class="model-tr"
                   :class="{ on: m === draft.defaultModel }"
-                  :title="m === draft.defaultModel ? '默认对话模型' : '点击设为默认对话模型'"
-                  role="button"
-                  tabindex="0"
-                  @click="setDefault(m)"
-                  @keydown.enter.prevent="setDefault(m)"
-                  @keydown.space.prevent="setDefault(m)"
                 >
-                  <span class="model-name">{{ m }}</span>
-                  <label
-                    class="vision-flag"
-                    :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '勾选后标记该模型支持图片输入'"
-                    @click.stop
-                    @keydown.stop
-                  >
+                  <span class="mt-col-name" :title="m">{{ m }}</span>
+                  <span class="mt-col-num">
+                    <input
+                      class="qs-input mt-input"
+                      :value="modelCtxText(m)"
+                      :title="modelCtxHint(m)"
+                      :aria-label="`${m} 的输入上下文上限`"
+                      placeholder="自动"
+                      spellcheck="false"
+                      @change="onModelCtxChange(m, 'input', ($event.target as HTMLInputElement).value)"
+                    />
+                  </span>
+                  <span class="mt-col-num">
+                    <input
+                      class="qs-input mt-input"
+                      :value="ctxOf(m).output || ''"
+                      title="输出 token 上限;留空 = 不限制(请求不注入 max_tokens)"
+                      :aria-label="`${m} 的输出上限`"
+                      placeholder="不限制"
+                      spellcheck="false"
+                      @change="onModelCtxChange(m, 'output', ($event.target as HTMLInputElement).value)"
+                    />
+                  </span>
+                  <span class="mt-col-vision">
                     <input
                       type="checkbox"
                       :checked="draft.visionModels.includes(m)"
+                      :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '勾选后标记该模型支持图片输入'"
+                      :aria-label="`${m} 支持图片输入`"
                       @change="toggleVision(m)"
                     />
-                    图片输入
-                  </label>
-                  <button class="rm-chip" :aria-label="`删除模型 ${m}`" @click.stop="removeModel(m)">
-                    <XSmallIcon />
-                  </button>
-                </span>
+                  </span>
+                  <span class="mt-col-ops">
+                    <button
+                      class="icon-btn mt-btn"
+                      :class="{ on: m === draft.defaultModel }"
+                      :disabled="m === draft.defaultModel"
+                      :title="m === draft.defaultModel ? '当前默认对话模型' : '设为默认对话模型'"
+                      :aria-label="`设为默认模型 ${m}`"
+                      @click="setDefault(m)"
+                    >
+                      <CheckIcon />
+                    </button>
+                    <button
+                      class="icon-btn mt-btn mt-del"
+                      :title="`删除模型 ${m}`"
+                      :aria-label="`删除模型 ${m}`"
+                      @click="removeModel(m)"
+                    >
+                      <XSmallIcon />
+                    </button>
+                  </span>
+                </div>
               </div>
               <div class="model-add-row" style="margin-top: 10px; gap: 8px">
                 <input
@@ -1142,67 +1211,6 @@ const sendHint = computed(
                     aria-label="温度"
                   />
                   <span class="slider-val">{{ draft.temperature.toFixed(1) }}</span>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  上下文数量<small>留空按内置模型上下文表自动匹配;也可直接输入 token 上限(支持 128k、1m 简写)</small>
-                </div>
-                <div class="setting-ctrl">
-                  <div class="ctx-combo">
-                    <input
-                      class="qs-input ctx-combo-input"
-                      :value="ctxText"
-                      placeholder="自动(按模型)"
-                      spellcheck="false"
-                      aria-label="上下文数量 token 上限"
-                      @focus="ctxEditing = true"
-                      @blur="onCtxBlur"
-                      @input="onCtxInput(($event.target as HTMLInputElement).value)"
-                      @keydown.enter.prevent="onCtxBlur(); ctxOpen = false"
-                      @keydown.esc.prevent="ctxOpen = false"
-                    />
-                    <span class="ctx-combo-now">{{ ctxCurrentLabel }}</span>
-                    <button
-                      class="ctx-combo-btn"
-                      :class="{ open: ctxOpen }"
-                      :aria-expanded="ctxOpen"
-                      aria-label="选择上下文预设"
-                      @click="ctxOpen = !ctxOpen"
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="m6 9 6 6 6-6" />
-                      </svg>
-                    </button>
-                    <div v-if="ctxOpen" class="ctx-combo-mask" @click="ctxOpen = false"></div>
-                    <div v-if="ctxOpen" class="ctx-combo-menu" role="listbox">
-                      <button
-                        type="button"
-                        class="ctx-combo-item"
-                        :class="{ active: draft.contextLimit === 'auto' }"
-                        role="option"
-                        :aria-selected="draft.contextLimit === 'auto'"
-                        @mousedown.prevent
-                        @click="pickCtx('auto')"
-                      >
-                        自动(按模型)
-                      </button>
-                      <button
-                        v-for="p in CTX_PRESETS"
-                        :key="p.key"
-                        type="button"
-                        class="ctx-combo-item"
-                        :class="{ active: draft.contextLimit === p.value }"
-                        role="option"
-                        :aria-selected="draft.contextLimit === p.value"
-                        @mousedown.prevent
-                        @click="pickCtx(p.value)"
-                      >
-                        <span>{{ p.label }}</span>
-                        <span class="ctx-combo-tokens">{{ p.value.toLocaleString() }}</span>
-                      </button>
-                    </div>
-                  </div>
                 </div>
               </div>
               <div class="setting-row">

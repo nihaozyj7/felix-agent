@@ -901,34 +901,7 @@
   /* 自动刷新提示(设置项旁的灰色小字) */
   .auto-scan-note { @apply text-[10px] text-text-secondary opacity-70; }
 
-  /* ---- 可输入的下拉输入框(上下文数量等):输入框 + 下拉预设 ---- */
-  .ctx-combo { @apply relative inline-flex items-center; }
-  .ctx-combo .ctx-combo-input {
-    @apply w-[168px] pr-[68px] font-mono;
-  }
-  .ctx-combo-now {
-    @apply absolute right-6 text-[10px] text-text-secondary pointer-events-none whitespace-nowrap;
-  }
-  .ctx-combo-btn {
-    @apply absolute right-0.5 w-6 h-6 inline-flex items-center justify-center border-none bg-transparent rounded text-text-secondary cursor-pointer;
-    transition: background 0.15s, color 0.15s;
-  }
-  .ctx-combo-btn:hover { @apply bg-hover-overlay text-text; }
-  .ctx-combo-btn svg { @apply w-3 h-3; transition: transform 0.15s; }
-  .ctx-combo-btn.open svg { transform: rotate(180deg); }
-  .ctx-combo-mask { @apply fixed inset-0 z-[30]; }
-  .ctx-combo-menu {
-    @apply absolute right-0 top-[calc(100%+4px)] z-[31] flex flex-col w-[190px] p-1 rounded-md border border-border bg-sidebar;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-  }
-  .ctx-combo-item {
-    @apply flex items-center justify-between gap-2 w-full px-2 py-1.5 rounded border-none bg-transparent text-left text-text cursor-pointer;
-    font-size: 0.92em;
-    transition: background 0.12s;
-  }
-  .ctx-combo-item:hover { @apply bg-hover-overlay; }
-  .ctx-combo-item.active { @apply bg-active-bg font-semibold; }
-  .ctx-combo-tokens { @apply font-mono text-[10px] text-text-secondary; }
+  /* ---- 设置 v2:模型列表表格(见下) ---- */
 
   /* ---- 设置 v2:模型 chips / 候选(依赖 .chip 基类) ---- */
   .chip {
@@ -936,25 +909,45 @@
     transition: all 0.15s;
   }
   .chip:hover { border-color: var(--status); color: var(--status); background: rgba(0, 122, 204, 0.08); }
-  .model-chips { @apply flex flex-wrap gap-1.5; }
-  .model-chips .chip { @apply relative inline-flex items-center gap-1.5 pr-3; }
-  .model-chips .chip.on {
-    border-color: var(--status);
-    color: var(--status);
-    background: rgba(0, 122, 204, 0.08);
-    font-weight: 600;
+  /* ---- 设置 v2:模型列表表格 ----
+   * 列:模型名称 / 输入上下文 / 输出上限 / 图片 / 操作。
+   * 表头与行共用同一套 grid 列,保证纵向对齐;行底色跟随默认模型高亮。 */
+  .model-table {
+    @apply flex flex-col border border-border rounded-md overflow-hidden;
   }
-  .model-chips .chip .model-name { @apply max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap; }
-  .model-chips .chip .vision-flag {
-    @apply inline-flex items-center gap-1 text-[11px] text-text-secondary cursor-pointer select-none;
+  .model-thead,
+  .model-tr {
+    @apply grid items-center gap-2 px-3;
+    grid-template-columns: minmax(0, 1fr) 106px 106px 46px 60px;
   }
-  .model-chips .chip .vision-flag input { accent-color: var(--status); cursor: pointer; }
-  .model-chips .chip .rm-chip {
-    @apply w-4 h-4 rounded-full text-text-secondary text-[11px] leading-none cursor-pointer flex items-center justify-center flex-none;
-    border: none;
-    background: transparent;
+  .model-thead {
+    @apply bg-sidebar text-text-secondary select-none;
+    font-size: 0.78em;
+    letter-spacing: 0.02em;
+    padding-top: 6px;
+    padding-bottom: 6px;
   }
-  .model-chips .chip .rm-chip:hover { @apply text-error bg-hover-overlay; }
+  .model-tr {
+    padding-top: 5px;
+    padding-bottom: 5px;
+    transition: background 0.12s;
+  }
+  .model-tr + .model-tr { border-top: 1px solid var(--border); }
+  .model-tr:hover { background: var(--hover-overlay); }
+  .model-tr.on { background: rgba(0, 122, 204, 0.07); }
+  .model-tr .mt-col-name { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
+  .model-tr .mt-col-num { @apply min-w-0; }
+  .model-tr .mt-input {
+    @apply w-full min-h-7 px-2 text-center font-mono;
+    font-size: 0.84em;
+  }
+  .model-tr .mt-col-vision { @apply flex justify-center; }
+  .model-tr .mt-col-vision input { accent-color: var(--status); cursor: pointer; }
+  .model-tr .mt-col-ops { @apply flex items-center justify-end gap-0.5; }
+  .mt-btn { @apply w-6 h-6; }
+  .mt-btn.on { @apply text-status; }
+  .mt-btn:disabled { @apply cursor-default opacity-100; }
+  .mt-btn.mt-del:hover { @apply text-error; }
   .model-add-row { @apply flex gap-2 mt-2 items-center; }
   .model-add-row .qs-input { @apply flex-1 min-w-0; }
   .model-add-row .btn-outline { @apply flex-none whitespace-nowrap; }

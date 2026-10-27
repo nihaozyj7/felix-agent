@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import type { Settings } from '../types';
 import { SOUND_STYLES } from '../utils/notification';
+import type { ModelContexts } from '../utils/context';
 import { readThemeMirror, writeThemeMirror } from '../utils/theme';
 
 /**
@@ -32,7 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: 'medium',
   temperature: 0.7,
-  contextLimit: 'auto',
+  modelContexts: {},
   compressThreshold: 70,
   permissionMode: 'auto',
   toolPermissions: {},
@@ -83,9 +84,18 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
     else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
   }
   if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
-  /* 上下文数量:'auto' 或 ≥1024 的数字 */
-  if (base.contextLimit !== 'auto' && (typeof base.contextLimit !== 'number' || base.contextLimit < 1024)) {
-    base.contextLimit = 'auto';
+  /* 按模型上下文:只保留 models 中存在的模型;输入 <1024、输出 <1 视为未设置 */
+  {
+    const src = (base.modelContexts || {}) as Record<string, { input?: number; output?: number }>;
+    const next: ModelContexts = {};
+    for (const [name, mc] of Object.entries(src)) {
+      if (!base.models.includes(name) || !mc) continue;
+      const input = typeof mc.input === 'number' && mc.input >= 1024 ? Math.round(mc.input) : 0;
+      const output = typeof mc.output === 'number' && mc.output > 0 ? Math.round(mc.output) : 0;
+      if (!input && !output) continue;
+      next[name] = { input, output };
+    }
+    base.modelContexts = next;
   }
   /* 压缩阈值:0-100(%) */
   if (typeof base.compressThreshold !== 'number' || base.compressThreshold < 0 || base.compressThreshold > 100) {

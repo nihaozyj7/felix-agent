@@ -63,8 +63,8 @@ type Settings struct {
 	/* ---- 生成参数 ---- */
 	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
-	// 上下文数量(token 上限):"auto" = 按内置模型上下文表自动匹配,数字 = 用户自定义
-	ContextLimit any `json:"contextLimit"`
+	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
+	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
@@ -79,6 +79,13 @@ type Settings struct {
 	SearchBaseURL        string `json:"searchBaseURL"`        // 搜索服务地址(空 = 官方默认)
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
 	DisableBuiltinSearch bool   `json:"disableBuiltinSearch"` // 关闭内置「DeepSeek 网页搜索」
+}
+
+// ModelContext 单模型的上下文上限(0 表示未设置:输入回退内置模型上下文表,
+// 输出未设置时请求不注入 max_tokens,由模型自行决定输出长度)。
+type ModelContext struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
 }
 
 const settingsFile = "settings.json"
@@ -106,9 +113,9 @@ func defaultSettings() Settings {
 		},
 		DefaultThinking: "medium",
 		Temperature:     defaultTemperature,
-		// 上下文默认 auto(按内置模型上下文表);压缩阈值默认 70%
-		ContextLimit:       "auto",
-		CompressThreshold:  70,
+		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
+		ModelContexts:     map[string]ModelContext{},
+		CompressThreshold: 70,
 		Models:             []string{},
 		VisionModels:       []string{},
 		CodeCollapsed:      true,
@@ -237,22 +244,38 @@ func normalizeDisplaySettings(cfg *Settings) {
 	default:
 		cfg.DefaultThinking = "medium"
 	}
-	// 上下文数量:"auto" 或 ≥1024 的数字;其余置回 auto
-	switch v := cfg.ContextLimit.(type) {
-	case string:
-		if v != "auto" {
-			cfg.ContextLimit = "auto"
-		}
-	case float64:
-		if v < 1024 {
-			cfg.ContextLimit = "auto"
-		}
-	default:
-		cfg.ContextLimit = "auto"
-	}
 	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
 		cfg.CompressThreshold = 70
 	}
+	normalizeModelContexts(cfg)
+}
+
+// normalizeModelContexts 清理按模型上下文配置:只保留 models 中实际存在的模型
+// (防止删除模型后配置残留),输入上限 <1024 与输出上限 <1 视为未设置,
+// 两者都未设置的条目整体删除,避免 settings.json 里堆积空壳。
+func normalizeModelContexts(cfg *Settings) {
+	allowed := make(map[string]bool, len(cfg.Models))
+	for _, m := range cfg.Models {
+		allowed[m] = true
+	}
+	out := make(map[string]ModelContext, len(cfg.ModelContexts))
+	for name, mc := range cfg.ModelContexts {
+		name = strings.TrimSpace(name)
+		if name == "" || !allowed[name] {
+			continue
+		}
+		if mc.Input < 1024 {
+			mc.Input = 0
+		}
+		if mc.Output < 1 {
+			mc.Output = 0
+		}
+		if mc.Input == 0 && mc.Output == 0 {
+			continue
+		}
+		out[name] = mc
+	}
+	cfg.ModelContexts = out
 }
 
 func (a *App) loadSettings() Settings {
