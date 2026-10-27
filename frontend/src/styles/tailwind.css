@@ -858,6 +858,8 @@
   .mono { font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
   .qs-input.w100 { @apply w-full; }
   .conn-state { @apply font-mono; font-size: 0.85em; }
+  /* 自动刷新提示(设置项旁的灰色小字) */
+  .auto-scan-note { @apply text-[10px] text-text-secondary opacity-70; }
 
   /* ---- 可输入的下拉输入框(上下文数量等):输入框 + 下拉预设 ---- */
   .ctx-combo { @apply relative inline-flex items-center; }
