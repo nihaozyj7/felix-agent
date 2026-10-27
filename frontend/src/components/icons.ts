@@ -61,11 +61,6 @@ export const SearchIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 
   h('path', { d: 'M21 21l-4.35-4.35' }),
 ]);
 
-/** 新建(加号) */
-export const PlusIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
-  h('path', { d: 'M12 5v14M5 12h14' }),
-]);
-
 /** 删除(垃圾桶) */
 export const TrashIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }),
@@ -261,11 +256,4 @@ export const CompressIcon = makeIcon(11, 11, '0 0 16 16', { ...base, strokeWidth
 export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
   h('path', { d: 'M16 18l6-6-6-6' }),
   h('path', { d: 'M8 6l-6 6 6 6' }),
-]);
-
-/** 外部打开(方框 + 右上箭头,「用其他应用打开」) */
-export const ExternalLinkIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }),
-  h('path', { d: 'M15 3h6v6' }),
-  h('path', { d: 'M10 14L21 3' }),
 ]);
