@@ -310,6 +310,10 @@ export interface Settings {
   autoContinue: boolean;
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
+  /* ---- 内置 MCP:DeepSeek 网页搜索(进程内运行,按次计费) ---- */
+  searchBaseURL: string; // 搜索服务地址(空 = 官方默认 https://api.deepseek.com)
+  searchAPIKey: string; // 搜索用密钥(独立于对话密钥)
+  disableBuiltinSearch: boolean; // 关闭内置「DeepSeek 网页搜索」
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
   notifySound: boolean;
   /** 提示音风格(音色):classic 经典 / chime 和弦铃 / marimba 木琴 / bell 铃铛 / soft 柔和 */
