@@ -152,6 +152,7 @@ const { ctxOpen, ctxEditing, ctxText, onCtxInput, onCtxBlur, pickCtx, ctxCurrent
 });
 
 const showKey = ref(false);
+const showSearchKey = ref(false);
 const fetching = ref(false);
 const candidates = ref<string[] | null>(null);
 const fetchError = ref<string | null>(null);
@@ -1259,21 +1260,39 @@ const sendHint = computed(
                   </label>
                 </div>
               </div>
-              <div v-if="builtinSearchOn" class="builtin-search-fields">
-                <label class="builtin-field-label" for="builtin-search-key">API Key</label>
-                <input
-                  id="builtin-search-key"
-                  class="qs-input"
-                  type="password"
-                  :value="draft.searchAPIKey"
-                  placeholder="DeepSeek 官方搜索密钥(与对话密钥可不同)"
-                  spellcheck="false"
-                  autocomplete="off"
-                  @change="updateBuiltinSearchField(($event.target as HTMLInputElement).value)"
-                />
+              <div v-if="builtinSearchOn" class="builtin-search">
+                <div class="builtin-search-row">
+                  <label class="builtin-search-label" for="builtin-search-key">
+                    搜索密钥
+                    <small>服务地址固定为 DeepSeek 官方,无需填写;仅保存在本机</small>
+                  </label>
+                  <div class="builtin-search-ctrl">
+                    <span class="pass-field">
+                      <input
+                        id="builtin-search-key"
+                        class="qs-input"
+                        :type="showSearchKey ? 'text' : 'password'"
+                        :value="draft.searchAPIKey"
+                        placeholder="sk-…"
+                        spellcheck="false"
+                        autocomplete="off"
+                        @change="updateBuiltinSearchField(($event.target as HTMLInputElement).value)"
+                      />
+                      <button
+                        class="icon-btn"
+                        :title="showSearchKey ? '隐藏密钥' : '显示密钥'"
+                        :aria-label="showSearchKey ? '隐藏密钥' : '显示密钥'"
+                        @click="showSearchKey = !showSearchKey"
+                      >
+                        <EyeOffIcon v-if="showSearchKey" />
+                        <EyeIcon v-else />
+                      </button>
+                    </span>
+                  </div>
+                </div>
               </div>
               <p class="hint builtin-search-note">
-                进程内运行,无需安装:模型调用 <span class="mono">mcp__deepseek__search</span> 检索网页,只读工具默认放行。服务地址固定为 DeepSeek 官方,密钥独立于对话密钥;搜索按成功请求计费(约 5 元 / 1000 次)。
+                进程内运行,无需安装:模型调用 <span class="mono">mcp__deepseek__search</span> 检索网页,只读工具默认放行。密钥独立于对话密钥;搜索按成功请求计费(约 5 元 / 1000 次)。
               </p>
             </div>
 
