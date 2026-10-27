@@ -679,7 +679,10 @@
     background: var(--bg-soft, rgba(128, 128, 128, 0.06));
   }
   .attach-group-head { @apply flex flex-col gap-[3px] px-3 pt-2.5 pb-2 border-b border-border; }
-  .attach-group-title { @apply text-[13.5px] font-semibold text-text; }
+  /* 标题栏首行:文件夹标题靠左,「N 个文件」与「另存为整个文件夹」靠右 */
+  .attach-group-head-row { @apply flex items-center gap-2 min-w-0; }
+  .attach-group-title { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13.5px] font-semibold text-text; }
+  .attach-group-head-ops { @apply flex-none flex items-center gap-2; }
   .attach-group-intro { @apply text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
   .attach-group-files { @apply flex flex-col; }
   .attach-file-row { @apply flex items-center gap-2 px-3 py-2; border-bottom: 1px dashed var(--border); }
@@ -687,8 +690,7 @@
   .attach-file-name { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] text-text; }
   .attach-file-size { @apply flex-none text-[11px] text-text-secondary whitespace-nowrap; }
   .attach-file-ops { @apply flex-none flex items-center gap-1.5; }
-  .attach-group-foot { @apply flex items-center gap-2 px-3 py-2.5 border-t border-border; }
-  .attach-group-count { @apply text-[11px] text-text-secondary; }
+  .attach-group-count { @apply text-[11px] text-text-secondary whitespace-nowrap; }
   .attach-single-intro { @apply px-3 pt-2.5 pb-1 text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
   /* 底部「展开其余 N 个文件 / 收起」按钮(文件数超过默认展示条数时出现) */
   .attach-more {
