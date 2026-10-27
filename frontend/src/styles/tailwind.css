@@ -79,7 +79,6 @@
   .btn-danger:hover { background: color-mix(in srgb, var(--error) 12%, transparent); }
   .btn-outline.small,
   .btn-danger.small { @apply px-[9px] py-[3px] text-[11px]; }
-  .btn-text { @apply text-[11.5px]; }
   /* 按钮内图标不参与收缩(否则窄按钮里 svg 被压扁) */
   .btn-solid > svg,
   .btn-ghost > svg,
@@ -174,13 +173,6 @@
   /* ---- 设置布局 ---- */
   /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(顶部居中悬浮胶囊条);
    * 旧的 .set-tabs / .set-tab 横排下划线样式已废弃,留着会覆盖新样式,故删除。 */
-  .set-tab-content { @apply flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3.5; }
-  .set-group { @apply p-0; }
-  .set-group-title { @apply text-xs mb-2.5 text-text-secondary tracking-[0.02em]; }
-  .set-row { @apply flex items-center gap-2.5 mb-2.5; }
-  .set-row:last-child { @apply mb-0; }
-  .set-row > label { @apply flex-none w-[60px] text-[13px] text-text; }
-  .set-row .grow { @apply flex-1 min-w-0; }
   .set-hint { @apply text-[11px] text-text-secondary mt-1 leading-normal; }
 
   /* ---- 按键 / 提示 ---- */
@@ -200,15 +192,6 @@
   .hint { @apply text-[0.85em] text-text-secondary tracking-[0.01em]; }
 
   /* ---- 模型管理 / 候选列表 ---- */
-  .model-tag-row { @apply flex items-center gap-1.5 mt-1.5 flex-wrap; }
-  .model-tag {
-    @apply inline-flex items-center gap-1.5 bg-default border border-border rounded px-2 py-0.5 text-xs text-text;
-  }
-  .model-tag.is-default { border-color: var(--status); color: var(--status); }
-  .model-tag .rm {
-    @apply w-4 h-4 rounded-[3px] inline-flex items-center justify-center text-text-secondary;
-  }
-  .model-tag .rm:hover { background: rgba(255, 0, 0, 0.12); color: var(--error); }
   .candidate-box { @apply mt-2 max-h-[140px] overflow-y-auto border border-border rounded bg-bg p-1; }
   .candidate-item {
     @apply flex items-center justify-between gap-2 w-full text-left px-2 py-1.5 rounded-[3px] text-xs text-text;
@@ -221,14 +204,6 @@
   .candidate-item.added .add { @apply text-text-secondary cursor-default; }
   .candidate-item.added:hover .add { background: none; }
   .candidate-empty { @apply p-2.5 text-center text-xs text-text-secondary; }
-
-  /* ---- 密钥显示切换 ---- */
-  .field-wrap { @apply relative flex-1 min-w-0; }
-  .field-wrap .qs-input { @apply pr-[34px]; }
-  .field-eye {
-    @apply absolute right-1 top-1/2 -translate-y-1/2 w-[26px] h-[26px] rounded-[3px] flex items-center justify-center text-text-secondary;
-  }
-  .field-eye:hover { @apply bg-hover-overlay text-text; }
 
   /* ---- 通用 ---- */
   .grow { @apply flex-1 min-w-0; }
@@ -436,10 +411,6 @@
   .thought-text.thought-full {
     max-height: none;
     overflow: visible;
-  }
-  /* 输出块内思考区(灰色)与正文区的分隔 */
-  .round-think {
-    @apply mb-2 pb-2 border-b border-border;
   }
   /* ---- 过程状态行(气泡内唯一的执行态指示:思考中 / 工具名序列 / 输出呼吸灯 / 完成统计) ----
    * 只显示「现在在干嘛」,过程细节(思考正文、工具参数与结果、中间正文)不在这里渲染。 */
@@ -796,9 +767,6 @@
   .attach-more-chevron { @apply inline-block text-[11px]; transition: transform 0.15s ease; }
   .attach-more-chevron.open { transform: rotate(90deg); }
 
-  /* ---- 通用弹性撑开(把后续元素推到行尾) ---- */
-  .spacer { @apply flex-1; }
-
   /* ---- 文本预览 markdown 渲染区(TextPreview 弹层内,不依赖 .bubble 作用域) ---- */
   .md-body { @apply px-[18px] py-3.5 text-sm leading-[1.7] text-text; }
   .md-body .md-block { @apply m-0 mb-2.5; }
@@ -827,16 +795,6 @@
   }
   .md-body a { color: var(--link); text-decoration: none; }
   .md-body a:hover { text-decoration: underline; }
-  .md-body a.path-link {
-    @apply text-text cursor-pointer rounded-[2px];
-    text-decoration: none;
-    border-bottom: 1px dashed var(--text-tertiary, var(--border));
-  }
-  .md-body a.path-link:hover {
-    color: var(--link);
-    border-bottom-color: var(--link);
-    background: var(--bg-soft, rgba(128, 128, 128, 0.08));
-  }
   .md-body code.inline {
     @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
   }
