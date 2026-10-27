@@ -3,6 +3,8 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
+import { SOUND_STYLES, previewSound } from '../utils/notification';
+import type { SoundStyle } from '../utils/notification';
 
 const props = defineProps<{
   open: boolean;
@@ -729,6 +731,16 @@ const cancelRecord = () => {
   recText.value = null;
 };
 
+/* ================= 通知声音 ================= */
+
+/** 当前所选声音风格的说明(显示在设置项副标题) */
+const soundStyleHint = computed(
+  () => SOUND_STYLES.find((s) => s.key === draft.value.notifySoundStyle)?.desc ?? '选择通知提示音的音色'
+);
+
+/** 试听当前选中的声音(播放「完成」提示音) */
+const previewNotifySound = () => previewSound(draft.value.notifySoundStyle);
+
 const sendHint = computed(
   () =>
     ({
@@ -928,6 +940,23 @@ const sendHint = computed(
                     />
                     <span></span>
                   </label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  通知声音<small>{{ soundStyleHint }}</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.notifySoundStyle"
+                    @change="set('notifySoundStyle', ($event.target as HTMLSelectElement).value as SoundStyle)"
+                    aria-label="通知声音风格"
+                  >
+                    <option v-for="s in SOUND_STYLES" :key="s.key" :value="s.key">{{ s.label }}</option>
+                  </select>
+                  <button class="btn-outline" @click="previewNotifySound">试听</button>
                 </div>
               </div>
               <div class="setting-row">

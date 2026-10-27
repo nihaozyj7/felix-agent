@@ -1,3 +1,5 @@
+import type { SoundStyle } from './utils/notification';
+
 /** 过程状态行的当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成
  * (气泡内唯一的执行态指示;过程细节另见过程弹层) */
 export type ProcessState = 'waiting' | 'thinking' | 'tools' | 'output' | 'done';
@@ -311,4 +313,6 @@ export interface Settings {
   skillDirs: string[]; // skill 目录
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
   notifySound: boolean;
+  /** 提示音风格(音色):classic 经典 / chime 和弦铃 / marimba 木琴 / bell 铃铛 / soft 柔和 */
+  notifySoundStyle: SoundStyle;
 }
