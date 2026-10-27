@@ -264,12 +264,12 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write",
-		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit)。参数传 {path, content}。路径必须位于当前对话的工作区内(工作区所有权),父目录不存在时自动创建。需要一次写多个文件时,在一次回复里并行发起多个 write 调用即可。",
+		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit)。参数传 {path, content}。相对路径锚定当前对话工作区;也可传工作区外的绝对路径(会弹出确认条,用户允许后放行),父目录不存在时自动创建。需要一次写多个文件时,在一次回复里并行发起多个 write 调用即可。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或工作区内绝对路径" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或绝对路径(工作区外需用户确认一次)" },
 				"content": { "type": "string", "description": "要写入的完整内容" }
 			},
 			"required": ["path", "content"]
@@ -549,8 +549,8 @@ func resolveInWorkspace(ctx context.Context, p string) (string, error) {
 }
 
 // resolveWritePath 解析写工具的路径参数(工作区所有权约束):
-// 相对路径锚定工作区;绝对路径原样保留(两者都经 secureWriteTarget 校验,
-// 工作区外一律拒绝)。
+// 相对路径锚定工作区;绝对路径原样保留。工作区外目标默认拒绝,
+// 但本次调用已被用户确认放行(agent.OutsideWriteApproved)时允许写入。
 func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -568,9 +568,47 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 		full = filepath.Join(ws, filepath.Clean(p))
 	}
 	if err := secureWriteTarget(ws, full); err != nil {
-		return "", err
+		if !agent.OutsideWriteApproved(ctx) {
+			return "", fmt.Errorf("%v(如需写入工作区外,请在确认条中允许本次调用)", err)
+		}
+		// 已获用户授权:跳过工作区归属校验,但仍拒绝把符号链接本身当作目标
+		if info, lerr := os.Lstat(full); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("拒绝:目标文件是符号链接(%s)", full)
+		}
 	}
 	return full, nil
+}
+
+// outsideWriteTarget 判断写类工具调用是否指向工作区外路径(供引擎在执行前强制确认)。
+// 返回越界目标的绝对路径;空串表示不涉及写工具 / 未越界 / 无工作区。
+func outsideWriteTarget(tool string, args json.RawMessage, ws string) string {
+	ws = strings.TrimSpace(ws)
+	if ws == "" {
+		return ""
+	}
+	var p struct {
+		Path string `json:"path"`
+	}
+	switch tool {
+	case "write", "edit":
+	default:
+		return ""
+	}
+	if err := json.Unmarshal(args, &p); err != nil {
+		return ""
+	}
+	pth := strings.TrimSpace(p.Path)
+	if pth == "" {
+		return ""
+	}
+	full := filepath.Clean(pth)
+	if !filepath.IsAbs(full) {
+		full = filepath.Join(ws, full)
+	}
+	if pathInWorkspace(ws, full) {
+		return ""
+	}
+	return full
 }
 
 // Attachment 附件(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)

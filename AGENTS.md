@@ -38,7 +38,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 - `app.go` — App 根对象:LLM 调用(`callLLM`)、`startup` 后台连 MCP + 启动 MCP 自动保活
 - `agent.go` — Agent 宿主侧:权限询问与自动批准(`permissionDecide`/`toolAskConfirmed`)、`tool_ask`/`tool_form` 请求与回传(`AnswerToolAsk`/`AnswerForm`)、`executeTool`(内置 + MCP)、`streamLLMWithTools`(委托 `agent.StreamLLM`)
 - `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(`Engine.Run`,轮数不设上限 + 循环检测)、`stream.go` SSE 流式解析、`context.go` system prompt 与 token 估算、`judge.go` 异常结束判定、`host.go`/`toolcontext.go` 宿主接口与工具上下文;`runAgent` 适配在 `host_adapter.go`
-- `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具(ls/read/write/grep/glob/edit/ask_user/show_files/run_command 等)与命令权限策略
+- `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具(ls/read/write/grep/glob/edit/ask_user/show_files/run_command 等)与命令权限策略;`write`/`edit` 目标在工作区外时由引擎(`agent/loop.go` `OutsideWriteTarget`)强制弹确认条,用户允许一次即放行(`agent.OutsideWriteKey` 标记 ctx)
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
 - `memory.go` — 记忆:工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护,scope=project),全局 `global_memory.md`(scope=global,所有对话共享),均注入 system prompt 稳定前缀
 - `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
@@ -55,6 +55,6 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 ## Conventions
 
 - Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/` 引擎、`webdoc/` 抓取、`builtinmcp/` 内置 MCP server),注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
-- 工具权限:只读默认放行;写操作受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试);`run_command` 必须提供 `command`/`purpose`/`impact` 且需用户确认
+- 工具权限:只读默认放行;写操作默认受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试),目标在工作区外时强制弹一次确认条(与权限模式无关),用户允许后放行(对话开启「自动批准」时由前端自动应答);`run_command` 必须提供 `command`/`purpose`/`impact` 且需用户确认
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` localStorage key;样式用 CSS 变量,勿硬编码颜色
 - 暴露给前端的功能实现为 `App` 的方法(可放任意 .go 文件,`main.go` 绑定 `app` 实例,前端 `window.go` 自动可见)

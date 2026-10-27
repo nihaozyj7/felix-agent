@@ -16,6 +16,8 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+
+	"felix/agent"
 )
 
 // 验证工作区路径安全:write 拒绝逃逸
@@ -113,6 +115,53 @@ func TestResolveWritePath(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// 验证工作区外写入:默认拒绝;带用户授权标记时放行;越界判定供引擎强制确认
+func TestOutsideWorkspaceWrite(t *testing.T) {
+	ws := t.TempDir()
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "evil.txt")
+	base := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	approved := context.WithValue(base, agent.OutsideWriteKey, true)
+
+	/* 1) 未授权:工作区外绝对路径仍被拒 */
+	if _, err := resolveWritePath(base, outside); err == nil {
+		t.Fatalf("未授权时工作区外写入应被拒绝")
+	}
+	/* 2) 已授权:放行 */
+	got, err := resolveWritePath(approved, outside)
+	if err != nil {
+		t.Fatalf("已授权时工作区外写入应放行,got err %v", err)
+	}
+	if got != outside {
+		t.Fatalf("got %q, want %q", got, outside)
+	}
+	/* 3) 含 .. 逃逸同时已授权也应放行(目标解析为绝对路径) */
+	if _, err := resolveWritePath(approved, filepath.Join(ws, "..", "x.txt")); err != nil {
+		t.Fatalf("已授权逃逸路径应放行: %v", err)
+	}
+
+	/* 4) outsideWriteTarget:工作区内 → 空串,写工具外 → 空串,越界 → 绝对路径 */
+	mk := func(m map[string]string) json.RawMessage {
+		b, _ := json.Marshal(m)
+		return b
+	}
+	if v := outsideWriteTarget("write", mk(map[string]string{"path": "a.txt"}), ws); v != "" {
+		t.Errorf("工作区内不应判越界,got %q", v)
+	}
+	if v := outsideWriteTarget("write", mk(map[string]string{"path": outside}), ws); v != outside {
+		t.Errorf("工作区外应判越界,got %q", v)
+	}
+	if v := outsideWriteTarget("edit", mk(map[string]string{"path": outside}), ws); v != outside {
+		t.Errorf("edit 工作区外应判越界,got %q", v)
+	}
+	if v := outsideWriteTarget("read", mk(map[string]string{"path": outside}), ws); v != "" {
+		t.Errorf("只读工具不应判越界,got %q", v)
+	}
+	if v := outsideWriteTarget("write", mk(map[string]string{"path": outside}), ""); v != "" {
+		t.Errorf("无工作区时不应判越界,got %q", v)
 	}
 }
 

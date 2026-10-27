@@ -497,10 +497,20 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				roundResults = append(roundResults, "错误:工具已被禁用")
 				continue
 			}
-			allowed, why := DecidePermission(tool, cfg, e.host.ToolAskConfirmed(callId))
-			if !allowed && (why == "ask" || why == "always") {
-				// run_command 命令级风险:yolo 模式下仅高危命令仍需确认,低危直接放行
-				if e.host.CommandYoloSkip(cfg, tool, argsRaw, Workspace(actx)) {
+			// 权限(confirmed 由 ToolAskConfirmed 消费一次,后续判断复用同一结果)
+			ws := Workspace(actx)
+			confirmed := e.host.ToolAskConfirmed(callId)
+			allowed, why := DecidePermission(tool, cfg, confirmed)
+			// 工作区外写入:任何权限模式下都要用户确认一次
+			// (对话开启「自动批准」时,前端会自动应答该确认条)
+			outsideTarget := e.host.OutsideWriteTarget(toolName, argsRaw, ws)
+			if outsideTarget != "" && !confirmed {
+				allowed, why = false, "outside"
+			}
+			if !allowed && (why == "ask" || why == "always" || why == "outside") {
+				// run_command 命令级风险:yolo 模式下仅高危命令仍需确认,低危直接放行;
+				// 工作区外写入不参与该跳过(始终要一次确认)
+				if why != "outside" && e.host.CommandYoloSkip(cfg, tool, argsRaw, ws) {
 					allowed = true
 				} else {
 					e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
@@ -532,6 +542,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 注入工具调用上下文(ask_user 发表单/阻塞需要 callId、requestId)
 			toolCtx = context.WithValue(toolCtx, CallIdKey, callId)
 			toolCtx = context.WithValue(toolCtx, RequestIdKey, req.RequestId)
+			// 工作区外写入已获用户确认:标记放行,写工具据此跳过工作区归属校验
+			if outsideTarget != "" {
+				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
+			}
 			result, err := e.host.ExecuteTool(toolCtx, toolName, argsRaw)
 			tCancel()
 
