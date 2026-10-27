@@ -67,6 +67,8 @@ const WorkspaceHistoryModal = defineAsyncComponent(() => import('./components/Wo
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
+/** 上次用来打开工作区的程序(资源管理器 / 某个 IDE) */
+const OPEN_WORKSPACE_OPENER_KEY = 'wrc-workspace-opener';
 const MIN_W = 220;
 const MAX_W = 400;
 /** 流式渲染速率:播放节奏实时跟随本次流式输出的到达速率(字符/秒)
@@ -1815,6 +1817,26 @@ const openWorkspaceInExplorer = () => {
 
 /* 「打开工作区」下拉:可选方式列表由 Go 端探测本机环境后返回,首次展开才请求并缓存 */
 const workspaceOpeners = ref<WailsWorkspaceOpener[] | null>(null);
+
+/** 系统资源管理器(恒可用,作为兜底与默认项) */
+const explorerOpener = (): WailsWorkspaceOpener => ({ id: 'explorer', name: '资源管理器', kind: 'explorer' });
+
+/** 上次使用的打开方式:记忆在 localStorage,下拉选中后即替换显示 */
+const [pickedOpener, setPickedOpener] = useLocalStorage<WailsWorkspaceOpener | null>(OPEN_WORKSPACE_OPENER_KEY, null);
+
+/**
+ * 实际生效的打开方式:
+ * 尚未检测完本机环境时用记忆值(没有就用资源管理器);
+ * 检测完成后若记忆的程序已卸载,自动回退到列表首项(资源管理器)。
+ */
+const activeOpener = computed<WailsWorkspaceOpener>(() => {
+  const list = workspaceOpeners.value;
+  const cur = pickedOpener.value;
+  if (!list) return cur ?? explorerOpener();
+  const hit = cur ? list.find((o) => o.id === cur.id) : undefined;
+  return hit ?? list[0] ?? explorerOpener();
+});
+
 const loadWorkspaceOpeners = async () => {
   if (workspaceOpeners.value) return;
   const go = window.go;
@@ -1827,12 +1849,18 @@ const loadWorkspaceOpeners = async () => {
   } catch {
     workspaceOpeners.value = [];
   }
+  // 记忆的程序可能已被卸载:清掉记忆,让 activeOpener 回退到资源管理器
+  const cur = pickedOpener.value;
+  if (cur && workspaceOpeners.value.some((o) => o.id === cur.id) === false) setPickedOpener(null);
 };
 
-/** 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区 */
+/** 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区,并记住这次选择 */
 const openWorkspaceWith = async (openerId: string) => {
   const go = window.go;
   if (!go?.main?.App?.OpenWorkspaceWith || !active.value) return;
+  const found = workspaceOpeners.value?.find((o) => o.id === openerId);
+  const target = found ?? (openerId === 'explorer' ? explorerOpener() : null);
+  if (target) setPickedOpener(target);
   try {
     const res = await go.main.App.OpenWorkspaceWith(active.value.id, openerId);
     if (res.error) toastMsg(res.error);
@@ -2021,6 +2049,7 @@ const toggleTheme = () =>
       :on-new-in-workspace="newConvInWorkspace"
       :has-workspace="!!active?.workspace"
       :workspace-openers="workspaceOpeners"
+      :workspace-opener="activeOpener"
       :on-load-workspace-openers="loadWorkspaceOpeners"
       :on-open-workspace-with="openWorkspaceWith"
       :on-model-change="changeModel"

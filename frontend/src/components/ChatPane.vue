@@ -4,9 +4,9 @@ import type { ChatMessage, PickedImage, QueuedSend, ThinkingLevel } from '../typ
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
+  CheckIcon,
   ChevronDownIcon,
   CodeIcon,
-  ExternalLinkIcon,
   FolderIcon,
   FolderPlusIcon,
   HistoryIcon,
@@ -50,6 +50,8 @@ const props = defineProps<{
   hasWorkspace: boolean;
   /** 「打开工作区」可选方式(null = 尚未检测) */
   workspaceOpeners: WailsWorkspaceOpener[] | null;
+  /** 当前选用的打开方式(显示在按钮上,选中后即替换) */
+  workspaceOpener: WailsWorkspaceOpener;
   /** 首次展开下拉时懒检测本机环境 */
   onLoadWorkspaceOpeners: () => void;
   /** 用指定方式打开当前对话的工作区 */
@@ -144,20 +146,21 @@ defineExpose({ jumpToMsg });
           <FolderPlusIcon />
           <span class="pane-btn-label">新建</span>
         </button>
-        <!-- 打开工作区:下拉列出资源管理器与本机检测到的 IDE -->
+        <!-- 打开工作区:类下拉框,按钮显示当前选用的方式(资源管理器 / 某个 IDE) -->
         <div class="relative">
           <button
             class="pane-btn"
             :class="openMenuOpen ? 'is-open' : ''"
             :disabled="!hasWorkspace"
-            title="打开工作区(资源管理器 / 本机 IDE)"
-            aria-label="打开工作区"
+            :title="`用${workspaceOpener.name}打开工作区`"
+            :aria-label="`用${workspaceOpener.name}打开工作区`"
             aria-haspopup="menu"
             :aria-expanded="openMenuOpen"
             @click="toggleOpenMenu"
           >
-            <ExternalLinkIcon />
-            <span class="pane-btn-label">打开工作区</span>
+            <FolderIcon v-if="workspaceOpener.kind === 'explorer'" />
+            <CodeIcon v-else />
+            <span class="pane-btn-label">{{ workspaceOpener.name }}</span>
             <ChevronDownIcon class="pane-btn-chevron" :class="openMenuOpen ? 'is-open' : ''" />
           </button>
           <template v-if="openMenuOpen">
@@ -172,13 +175,16 @@ defineExpose({ jumpToMsg });
                   v-for="o in workspaceOpeners"
                   :key="o.id"
                   class="ws-opener-item"
-                  role="menuitem"
-                  :title="o.kind === 'explorer' ? '在文件管理器中打开工作区' : `用 ${o.name} 打开工作区`"
+                  :class="o.id === workspaceOpener.id ? 'is-active' : ''"
+                  role="menuitemradio"
+                  :aria-checked="o.id === workspaceOpener.id"
+                  :title="o.kind === 'explorer' ? '在资源管理器中打开工作区' : `用 ${o.name} 打开工作区`"
                   @click="pickOpener(o.id)"
                 >
                   <FolderIcon v-if="o.kind === 'explorer'" />
                   <CodeIcon v-else />
                   <span class="flex-1 text-left overflow-hidden text-ellipsis whitespace-nowrap">{{ o.name }}</span>
+                  <CheckIcon v-if="o.id === workspaceOpener.id" class="ws-opener-check" />
                 </button>
                 <div class="ws-opener-hint">仅列出本机已安装的程序</div>
               </template>

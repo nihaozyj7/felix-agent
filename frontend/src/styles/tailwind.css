@@ -258,6 +258,13 @@
   .ws-opener-item:hover {
     @apply bg-hover-overlay;
   }
+  /* 当前选用的那一项:主色文字 + 尾部勾选标记 */
+  .ws-opener-item.is-active {
+    @apply text-status;
+  }
+  .ws-opener-check {
+    @apply flex-none text-status;
+  }
   .ws-opener-hint {
     @apply px-2.5 pt-1.5 pb-1 mt-1 text-[10.5px] text-text-secondary border-t border-border;
   }
