@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount, useSlots } from 'vue';
+import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import type { ChatMessage } from '../types';
 import { ArrowDownIcon } from './icons';
 import LogoMark from './LogoMark.vue';
@@ -25,8 +25,6 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
 }>();
-
-const slots = useSlots();
 
 const containerRef = ref<HTMLDivElement | null>(null);
 const innerRef = ref<HTMLDivElement | null>(null);
@@ -312,14 +310,6 @@ watch(
   },
   { flush: 'post' }
 );
-
-/* footer(对话结束 diff 卡片)出现时滚到底部,保证用户看得到 */
-watch(
-  () => !!slots.footer,
-  (has) => {
-    if (has) scrollToBottom();
-  }
-);
 </script>
 
 <template>
@@ -361,8 +351,6 @@ watch(
         />
         <!-- 虚拟滚动下方占位 -->
         <div v-if="padBottom > 0" :style="{ height: padBottom + 'px' }" aria-hidden="true"></div>
-        <!-- 消息流末尾附加内容(如对话结束自动 diff 卡片) -->
-        <slot name="footer" />
       </div>
     </div>
     <button

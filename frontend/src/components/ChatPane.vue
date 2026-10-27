@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { ChatMessage, PickedImage, QueuedSend, ThinkingLevel } from '../types';
-import type { WailsWorkspaceDiff } from '../wails.d';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
@@ -13,7 +12,6 @@ import {
   TrashIcon,
 } from './icons';
 import MessageList from './MessageList.vue';
-import FileChangesCard from './FileChangesCard.vue';
 import Composer from './Composer.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
@@ -38,8 +36,6 @@ const props = defineProps<{
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
-  /** 对话结束自动 diff(仅本轮展示;convId 与当前对话匹配时渲染在消息流末尾) */
-  convDiff?: { convId: string; diff: WailsWorkspaceDiff } | null;
   onToggleSidebar: () => void;
   onClear: () => void;
   onNew: () => void;
@@ -149,11 +145,7 @@ defineExpose({ jumpToMsg });
       :on-delete-msg="onDeleteMsg"
       :on-reanswer="onReanswer"
       :on-open-path="onOpenPath"
-    >
-      <template v-if="convDiff && convDiff.convId === convId" #footer>
-        <FileChangesCard :diff="convDiff.diff" />
-      </template>
-    </MessageList>
+    />
     <template v-if="navOpen">
       <div class="fixed left-0 right-0 bottom-0 z-25" style="top: var(--titlebar-h, 44px)" @click="navOpen = false" />
       <div class="absolute right-3 bottom-[132px] w-[340px] max-h-[320px] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] z-30 overflow-hidden">
