@@ -34,6 +34,7 @@ import { playAuthSound, playFormSound, playDoneSound } from './utils/notificatio
 import type {
   ChatMessage,
   Conversation,
+  HistoryMode,
   PastedImage,
   PathInspect,
   PickedImage,
@@ -59,6 +60,8 @@ const EditMessageModal = defineAsyncComponent(() => import('./components/EditMes
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
+/** 历史对话栏展示模式(列表/分组);首次使用默认「分组」 */
+const HISTORY_MODE_KEY = 'wrc-history-mode';
 const MIN_W = 220;
 const MAX_W = 400;
 
@@ -75,6 +78,9 @@ const { chat, setChat, restored: chatRestored, lastActiveId } = useChatStore();
 const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
 const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
 const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
+const [historyMode, setHistoryMode] = useLocalStorage<HistoryMode>(HISTORY_MODE_KEY, 'group');
+/** 临时工作区根目录(Go 端返回):分组模式据此区分「临时对话」与「用户打开的项目」 */
+const workspaceRoot = ref('');
 
 /* ---------- 设置(状态、归一化与持久化见 composables/useSettings) ---------- */
 const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings({
@@ -172,6 +178,10 @@ const contextTokens = computed(
 /* ---------- 启动时加载设置并应用 ---------- */
 onMounted(() => {
   const go = window.go;
+  /* 临时工作区根目录:历史栏分组模式据此区分「临时对话」与「已打开的项目」 */
+  go?.main?.App?.WorkspaceRootDir?.()
+    ?.then((p: string) => (workspaceRoot.value = p || ''))
+    .catch(() => undefined);
   if (go?.main?.App?.GetConfig) {
     go.main.App.GetConfig()
       .then((cfg: Partial<Settings>) => {
@@ -1355,11 +1365,14 @@ const toggleTheme = () =>
         :conversations="conversations"
         :active-id="activeId"
         :waitingIds="waitingConvIds"
+        :mode="historyMode"
+        :workspace-root="workspaceRoot"
         :style="{ width: sidebarW + 'px' }"
         :on-open-folder="() => void openFolder()"
         :on-select="selectConv"
         :on-new="newConv"
         :on-delete="deleteConv"
+        :on-mode="(m: HistoryMode) => setHistoryMode(m)"
       />
       <div
         class="w-[5px] flex-none cursor-col-resize bg-border relative z-[5] transition-colors hover:bg-status"

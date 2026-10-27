@@ -265,6 +265,9 @@ export interface PromptInfo {
 
 export type GroupName = '今天' | '昨天' | '更早' | '其他';
 
+/** 历史对话栏展示模式:list = 按时间分组平铺;group = 按工作区(项目)分组 */
+export type HistoryMode = 'list' | 'group';
+
 /** 快捷键组合(与 KeyboardEvent.code 对应,如 KeyK / Comma / KeyB) */
 export interface ShortcutConfig {
   ctrl: boolean;

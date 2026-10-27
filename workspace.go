@@ -188,6 +188,17 @@ func (a *App) ReuseWorkspace(toConvId, fromConvId string) string {
 	return ws
 }
 
+// WorkspaceRootDir 返回临时工作区根目录(%AppData%\Felix\workspace)。
+// 前端据此判断某对话的工作区是「应用自建的临时工作区」(路径在根目录下)
+// 还是「用户打开的文件夹」,历史栏分组模式依赖该区分。失败时返回空串。
+func (a *App) WorkspaceRootDir() string {
+	root, err := workspaceRoot()
+	if err != nil {
+		return ""
+	}
+	return root
+}
+
 // DeleteWorkspace 删除对话的工作区登记,磁盘清理由后台 goroutine 完成(不阻塞前端)。
 // 大工作区做 os.RemoveAll 可能耗时很久,若同步执行,前端点「删除」后会明显卡一下;
 // 索引登记必须同步移除 —— 否则期间新建对话可能复用到即将被删掉的路径。

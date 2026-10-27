@@ -1,34 +1,81 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
-import type { Conversation } from '../types';
+import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon, XSmallIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon } from './icons';
+import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
   conversations: Conversation[];
   activeId: string | null;
   /** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答) */
   waitingIds?: Set<string>;
+  /** 展示模式:list = 时间分组平铺;group = 按工作区(项目)分组 */
+  mode: HistoryMode;
+  /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹;空 = 未知 */
+  workspaceRoot?: string;
   style?: CSSProperties;
   onOpenFolder: () => void;
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  onMode: (m: HistoryMode) => void;
 }>();
 
-/** 按分组顺序预分组,只保留有内容的组(避免模板里重复 filter) */
-const groups = computed(() =>
+/** 路径最后一段(兼容 \ 与 /),作为项目名 */
+const baseName = (p: string) => {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : p;
+};
+
+/** 统一成「小写 + 反斜杠 + 去尾分隔符」,便于前缀比较(Windows 路径大小写不敏感) */
+const normPath = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+
+/** 列表模式:按时间分组顺序预分组,只保留有内容的组(避免模板里重复 filter) */
+const timeGroups = computed(() =>
   GROUP_ORDER.map((g) => ({ name: g, items: props.conversations.filter((c) => c.group === g) })).filter(
     (x) => x.items.length > 0
   )
 );
 
-/** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
-const convActive = (c: Conversation) => !!c.messages?.some((m) => m.streaming);
+interface ProjectGroup {
+  /** 规范化后的工作区路径;临时对话组统一为空串(所有临时工作区合并成一组) */
+  key: string;
+  /** 组标题:用户打开的文件夹取文件夹名;临时对话固定为「临时对话」 */
+  title: string;
+  /** 完整工作区路径(临时对话组为空) */
+  path: string;
+  /** 是否临时工作区组(应用自建的 %AppData%\Felix\workspace\<对话id>) */
+  temp: boolean;
+  items: Conversation[];
+}
 
-/** 该对话是否在等待用户操作(工具授权确认 / 表单待回答)→ 优先于运行中状态显示 */
-const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
+/** 分组模式:按对话的工作区归类成「项目」。
+ *  - 工作区为空或落在临时工作区根目录下的 → 合并为一组「临时对话」;
+ *  - 其余(用户在「打开文件夹」里选的真实文件夹)→ 一个文件夹一组,组名为文件夹名。
+ *  临时组固定置顶,其它组按组内最新对话在列表中的次序排(列表本身是新→旧)。 */
+const projectGroups = computed<ProjectGroup[]>(() => {
+  const root = props.workspaceRoot ? normPath(props.workspaceRoot) : '';
+  const map = new Map<string, ProjectGroup>();
+  for (const c of props.conversations) {
+    const ws = (c.workspace || '').trim();
+    const key = normPath(ws);
+    const temp = !ws || (!!root && (key === root || key.startsWith(root + '\\')));
+    const groupKey = temp ? '' : key;
+    let g = map.get(groupKey);
+    if (!g) {
+      g = { key: groupKey, title: temp ? '临时对话' : baseName(ws), path: temp ? '' : ws, temp, items: [] };
+      map.set(groupKey, g);
+    }
+    g.items.push(c);
+  }
+  const order = new Map(props.conversations.map((c, i) => [c.id, i]));
+  return [...map.values()].sort((a, b) => {
+    if (a.temp !== b.temp) return a.temp ? -1 : 1;
+    return (order.get(a.items[0].id) ?? 0) - (order.get(b.items[0].id) ?? 0);
+  });
+});
 </script>
 
 <template>
@@ -45,159 +92,82 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
       </button>
       <button
         class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        title="新建对话(应用自建的独立工作区)"
         @click="onNew"
       >
         <ChatBubbleIcon class="shrink-0" />
         <span>新对话</span>
       </button>
     </div>
-    <nav class="flex-1 overflow-y-auto px-2 pb-3 min-h-0 scroll">
+    <!-- 标题行:左「历史对话」右「列表/分组」模式切换 -->
+    <div class="px-2.5 pb-1.5 flex items-center justify-between gap-2">
+      <span class="text-[11px] tracking-[0.02em] text-text-secondary">历史对话</span>
+      <div
+        class="flex-none flex items-center rounded-[3px] border border-border overflow-hidden text-[11px] leading-none"
+        role="group"
+        aria-label="历史对话展示模式"
+      >
+        <button
+          class="px-1.5 h-[19px] transition-colors"
+          :class="mode === 'list' ? 'bg-active-bg text-text' : 'text-text-secondary hover:bg-hover-overlay'"
+          title="列表模式:按时间分组平铺"
+          @click="mode !== 'list' && onMode('list')"
+        >
+          列表
+        </button>
+        <button
+          class="px-1.5 h-[19px] transition-colors"
+          :class="mode === 'group' ? 'bg-active-bg text-text' : 'text-text-secondary hover:bg-hover-overlay'"
+          title="分组模式:按打开的项目/文件夹归类"
+          @click="mode !== 'group' && onMode('group')"
+        >
+          分组
+        </button>
+      </div>
+    </div>
+    <div class="mx-2.5 h-px bg-border" aria-hidden="true" />
+    <nav class="flex-1 overflow-y-auto px-2 pt-1 pb-3 min-h-0 scroll">
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
       </div>
-      <template v-else>
-        <div v-for="g in groups" :key="g.name" class="mt-3.5 first:mt-1.5">
+      <!-- 列表模式:时间分组平铺 -->
+      <template v-else-if="mode === 'list'">
+        <div v-for="g in timeGroups" :key="g.name" class="mt-3.5 first:mt-1.5">
           <div class="flex items-center justify-between px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
             <span>{{ g.name }}</span>
           </div>
-          <button
+          <SidebarConvItem
             v-for="c in g.items"
             :key="c.id"
-            class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors"
-            :class="[
-              c.id === activeId ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
-              convWaiting(c) ? 'conv-waiting' : convActive(c) ? 'conv-running' : '',
-            ]"
-            @click="onSelect(c.id)"
-          >
-            <!-- 运行中:左侧流动光条(表达持续进行中) -->
-            <span v-if="convActive(c) && !convWaiting(c)" class="conv-run-bar" title="正在生成" aria-hidden="true" />
-            <!-- 等待用户操作:琥珀色呼吸竖条(表达卡在等你) -->
-            <span v-if="convWaiting(c)" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
-            <div class="flex items-center justify-between gap-2 w-full min-w-0">
-              <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ c.title }}</span>
-              <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
-                <span class="conv-status-dot" :class="convWaiting(c) ? 'wait' : convActive(c) ? 'run' : ''" aria-hidden="true" />
-                {{ c.time }}
-              </span>
-            </div>
-            <span
-              class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-[rgba(255,0,0,0.12)] hover:text-error"
-              role="button"
-              tabindex="0"
-              aria-label="删除对话"
-              @click.stop="onDelete(c.id)"
-              @keydown.enter.prevent.stop="onDelete(c.id)"
-              @keydown.space.prevent.stop="onDelete(c.id)"
-            >
-              <XSmallIcon />
+            :conv="c"
+            :active="c.id === activeId"
+            :waiting="waitingIds?.has(c.id)"
+            :on-select="onSelect"
+            :on-delete="onDelete"
+          />
+        </div>
+      </template>
+      <!-- 分组模式:按项目(工作区)归类,临时对话组置顶 -->
+      <template v-else>
+        <div v-for="p in projectGroups" :key="p.key || '__temp'" class="mt-3.5 first:mt-1.5">
+          <div class="flex items-center justify-between gap-1 pl-2 pr-0.5 pb-1.5">
+            <span class="flex items-center gap-1.5 min-w-0 text-[11px] tracking-[0.02em] text-text-secondary">
+              <FolderIcon v-if="!p.temp" class="shrink-0 opacity-70" />
+              <span class="truncate" :title="p.path || '应用自建的临时工作区'">{{ p.title }}</span>
             </span>
-          </button>
+          </div>
+          <SidebarConvItem
+            v-for="c in p.items"
+            :key="c.id"
+            :conv="c"
+            :active="c.id === activeId"
+            :waiting="waitingIds?.has(c.id)"
+            indent
+            :on-select="onSelect"
+            :on-delete="onDelete"
+          />
         </div>
       </template>
     </nav>
   </aside>
 </template>
-
-<style scoped>
-/* 运行中对话项:左侧「流动光条」+ 时间前呼吸圆点(取代原粒子沿边框环绕的重光效)。
- * 光条:2px 竖条压在对话项预留的左边缘(border-l-2 的位置),底色是低饱和状态色,
- *       一段更亮的光带自上而下匀速流过 —— 读作"正在进行中",余光也能注意到;
- * 圆点:6px,--status 色,与执行步骤进行中点(.step-meta .dot.running)同色,
- *       脉冲同源(缩放 + 淡出,同 .ask-wait-dot / .stream-cursor)。
- * 颜色全部取自主题变量(--status),深浅主题自动适配,不写死颜色。 */
-.conv-running {
-  position: relative;
-}
-.conv-run-bar {
-  position: absolute;
-  left: -2px;
-  /* 上下各让出卡片圆角半径(rounded = 4px):竖条两端正好落在卡片左侧的直边上。
-   * 原来 top/bottom 为 0 会跨进卡片上下圆角的弯曲区,视觉上像被圆角削掉一截、不直 */
-  top: 4px;
-  bottom: 4px;
-  width: 2px;
-  border-radius: 1px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--status) 32%, transparent);
-  pointer-events: none;
-}
-/* 流动光带:高度略小于竖条、两端透明(进出都不生硬);linear 保证匀速无停顿 */
-.conv-run-bar::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 45%;
-  background: linear-gradient(to bottom, transparent, var(--status) 60%, transparent);
-  animation: run-sweep 1.5s linear infinite;
-}
-@keyframes run-sweep {
-  from {
-    transform: translateY(-100%);
-  }
-  to {
-    transform: translateY(222%);
-  }
-}
-/* 时间前的状态圆点:空闲/运行中/等待操作共用同一占位(空闲时透明),
- * 避免状态来去时时间文字左右跳动 */
-.conv-status-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  opacity: 0;
-}
-.conv-status-dot.run {
-  background: var(--status);
-  animation: conv-breathe 1.2s ease-in-out infinite;
-}
-/* 圆点呼吸:缩放 + 透明度,与工具授权条/表单面板的等待点同参数 */
-@keyframes conv-breathe {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.35;
-    transform: scale(0.55);
-  }
-}
-
-/* 等待用户操作(工具授权确认 / ask_user 表单待回答):琥珀色呼吸竖条 + 时间前琥珀圆点。
- * 竖条压在对话项预留的左边缘(与运行中同一位置),只做缓慢呼吸、不做流动 ——
- * 语义上区分:运行中是"自己在动"(光带流动),等待是"卡住等你"(静止呼吸);
- * 琥珀色是全应用统一的"需要你处理"色(执行步骤 dot.denied、工具授权条、表单面板同色),
- * 柔光让它在余光里也能被注意到,但不像原方案那样铺满整条边框(过重)。 */
-.conv-waiting {
-  position: relative;
-}
-.conv-wait-bar {
-  position: absolute;
-  left: -2px;
-  /* 与运行中光条同一几何:上下各让出卡片圆角半径,两端贴在卡片左侧直边上 */
-  top: 4px;
-  bottom: 4px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--warning);
-  box-shadow: 0 0 6px 0 color-mix(in srgb, var(--warning) 55%, transparent);
-  animation: wait-breathe 1.6s ease-in-out infinite;
-  pointer-events: none;
-}
-/* 等待态圆点:与运行中圆点同一呼吸动画,只换色;周期与竖条同步(1.6s),读作一个整体 */
-.conv-status-dot.wait {
-  background: var(--warning);
-  animation: conv-breathe 1.6s ease-in-out infinite;
-}
-@keyframes wait-breathe {
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-</style>

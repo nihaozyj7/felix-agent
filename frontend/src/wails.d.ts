@@ -241,6 +241,8 @@ declare global {
           SavePastedImage: (dataUri: string, name: string) => Promise<PickedImage>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
+          /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹 */
+          WorkspaceRootDir: () => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;
           /** 删除对话前探测工作区影响(是否内置工作区/共享/文件数),用于提示用户 */
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
