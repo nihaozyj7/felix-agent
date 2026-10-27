@@ -402,9 +402,12 @@
     .composer-busy { animation: none; }
   }
 
-  /* ---- 块间分隔线(相邻回复块之间一条细线断开) ---- */
+  /* ---- 块间分隔线(相邻回复块之间一条细线断开) ----
+   * 上下间距:抵消 .ai-reply-body 的 6px gap 后各自只留 3px(-3px 负外边距),
+   * 让「工具调用条」与「下一段正文」贴得紧凑,而不是被分割线拉开一整行空隙。 */
   .round-sep {
-    @apply h-px my-1.5 w-full;
+    @apply h-px w-full flex-none;
+    margin: -3px 0;
     background: var(--border);
   }
 
