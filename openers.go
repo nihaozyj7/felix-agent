@@ -227,15 +227,19 @@ func (a *App) OpenWorkspaceWith(convId, openerID string) WorkspaceOpenResult {
 }
 
 // startWithPath 启动程序并把工作区路径作为唯一参数传入。
-// Windows 下 .cmd/.bat(PATH 里命中的命令行启动器,如 code.cmd)需经 cmd.exe 执行。
+// Windows 下 .cmd/.bat(PATH 里命中的命令行启动器,如 code.cmd)需经 cmd.exe 执行,
+// 这类控制台程序会弹出黑色窗口,统一用 hideWindow 静默启动。
 func startWithPath(exe, target string) error {
 	if runtime.GOOS == "windows" {
 		switch strings.ToLower(filepath.Ext(exe)) {
 		case ".cmd", ".bat":
-			return exec.Command("cmd.exe", "/c", exe, target).Start()
+			cmd := exec.Command("cmd.exe", "/c", exe, target)
+			hideWindow(cmd)
+			return cmd.Start()
 		}
 	}
 	cmd := exec.Command(exe, target)
+	hideWindow(cmd)
 	return cmd.Start()
 }
 
@@ -243,7 +247,9 @@ func startWithPath(exe, target string) error {
 func openDirWithSystem(dir string) {
 	switch runtime.GOOS {
 	case "windows":
-		_ = exec.Command("explorer", dir).Start()
+		cmd := exec.Command("explorer", dir)
+		hideWindow(cmd) // 防止个别环境借 cmd 中转时闪出黑窗
+		_ = cmd.Start()
 	case "darwin":
 		_ = exec.Command("open", dir).Start()
 	default:
