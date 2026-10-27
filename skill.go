@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -512,31 +511,3 @@ func (a *App) ListSkills() []Skill {
 	return scanSkills(a.loadSettings(), "")
 }
 
-// AddSkillDir 添加一个技能目录
-func (a *App) AddSkillDir(dir string) error {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return fmt.Errorf("目录不能为空")
-	}
-	cfg := a.loadSettings()
-	for _, d := range cfg.SkillDirs {
-		if d == dir {
-			return nil // 已存在,幂等
-		}
-	}
-	cfg.SkillDirs = append(cfg.SkillDirs, dir)
-	return a.SaveConfig(cfg)
-}
-
-// RemoveSkillDir 移除一个技能目录
-func (a *App) RemoveSkillDir(dir string) error {
-	cfg := a.loadSettings()
-	var kept []string
-	for _, d := range cfg.SkillDirs {
-		if d != dir {
-			kept = append(kept, d)
-		}
-	}
-	cfg.SkillDirs = kept
-	return a.SaveConfig(cfg)
-}

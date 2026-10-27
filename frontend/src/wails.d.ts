@@ -260,8 +260,6 @@ declare global {
           /* Skill */
           ListSkills: () => Promise<Skill[]>;
     DefaultSkillDir: () => Promise<string>;
-          AddSkillDir: (dir: string) => Promise<void>;
-          RemoveSkillDir: (dir: string) => Promise<void>;
           /** 系统已安装字体列表(内容字体下拉;非 Windows 返回空) */
           ListSystemFonts: () => Promise<string[]>;
           /* 版本管理 */
