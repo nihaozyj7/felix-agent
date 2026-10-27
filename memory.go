@@ -39,16 +39,12 @@ func readWorkspaceFile(ws, name string) string {
 	return string(data)
 }
 
-// memoryConventionText 记忆约定提示:措辞恒定,构成 system prompt 稳定前缀的一部分
-// (固定文本才能命中前缀缓存,改动它会让所有对话的缓存失效一次)。
-const memoryConventionText = "## 记忆约定\n" +
-	"- 探索或排查得到的长期结论(项目结构、模块职责、关键文件位置、踩过的坑)请用 remember 写进 MEMORY.md," +
-	"不要指望靠上下文记住:上下文会被压缩,更早的回合会整体移出。\n" +
-	"- 但记忆每轮全量注入,体积是固定成本:只记长期稳定的结论;同类内容合并为一条;" +
-	"不记代码细节(代码现读文件即可)、不记一次性任务与过程;优先修订旧条目而不是不断追加。\n" +
-	"- MEMORY.md 上限 8KB、全局记忆上限 4KB,超限写入会被拒绝:此时先用 forget 精简再 remember。\n"
+// memoryConventionText 记忆约定出厂默认:来自可编辑片段 prompts/memory_convention.md。
+// 运行时注入的是 promptText("memory_convention", nil)(支持用户覆盖),本变量供长度/
+// 措辞断言使用。
+var memoryConventionText = builtinPromptDefault("memory_convention")
 
-// exploreDisciplineText 探索纪律:确定性常驻 system prompt。
+// exploreDisciplineText 探索纪律出厂默认:来自可编辑片段 prompts/explore_discipline.md。
 //
 // 为什么常驻而不是靠 explore 技能按需 use_skill 加载(promptlab 实测结论):
 //   - 技能正文的成本 = 正文长度 × 轮数,且 use_skill 本身要多一次完整往返(约 4k token);
@@ -56,10 +52,7 @@ const memoryConventionText = "## 记忆约定\n" +
 //     实测 prompt tokens −8%、read 字节 −24%、引用数 +75%,召回不变。
 //
 // 措辞与 docs/promptlab 实测有效的版本一致;改动后需重跑 TestLabExploreInline 复核。
-const exploreDisciplineText = "## 探索纪律\n" +
-	"- 需要读多个文件才能回答的问题(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」)," +
-	"先用 grep / glob 定位,再 read 传 start_line/end_line 只读命中区间;不要整读文件。\n" +
-	"- 回复只写结论(尽量 ≤10 行),每条带「文件:行号」;不复述代码原文,不列举读过的文件。\n"
+var exploreDisciplineText = builtinPromptDefault("explore_discipline")
 
 // exploreDisciplineInline 是否把探索纪律常驻 system prompt(生产恒为 true)。
 // promptlab 实验会临时置 false,以便在同一个进程内复现「常驻前」基线做对照。
@@ -82,10 +75,13 @@ func workspaceMemory(ws string) string {
 		sb.WriteString("\n\n")
 	}
 	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 remember
-	sb.WriteString(memoryConventionText)
+	// (内容来自可编辑片段 prompts/memory_convention.md,用户可覆盖)
+	sb.WriteString(promptText("memory_convention", nil))
+	sb.WriteString("\n")
 	// 探索纪律同样恒常:措辞固定,构成稳定前缀(改动会让所有对话缓存失效一次)
 	if exploreDisciplineInline {
-		sb.WriteString(exploreDisciplineText)
+		sb.WriteString(promptText("explore_discipline", nil))
+		sb.WriteString("\n")
 	}
 	return sb.String()
 }

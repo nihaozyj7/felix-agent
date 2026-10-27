@@ -120,21 +120,25 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 }
 
 // withImageLinks 把图片复制到临时目录,返回在原 prompt 后拼接的链接文本。
+// 说明句式来自可编辑片段 prompts/image_attach.md(变量 .Images 为路径列表)。
 func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
+	var lines strings.Builder
+	for _, img := range images {
+		dst, err := copyImageToTemp(convId, img.Path)
+		if err != nil {
+			lines.WriteString("- (读取失败:" + err.Error() + ") " + img.Name + "\n")
+			continue
+		}
+		lines.WriteString("- " + dst + "\n")
+	}
+	note := promptText("image_attach", map[string]any{"Images": strings.TrimRight(lines.String(), "\n")})
 	var sb strings.Builder
 	sb.WriteString(prompt)
 	if strings.TrimSpace(prompt) != "" {
 		sb.WriteString("\n\n")
 	}
-	sb.WriteString("用户随消息附加了图片,已保存到以下本地文件路径(如具备视觉能力,可用工具读取分析):\n")
-	for _, img := range images {
-		dst, err := copyImageToTemp(convId, img.Path)
-		if err != nil {
-			sb.WriteString("- (读取失败:" + err.Error() + ") " + img.Name + "\n")
-			continue
-		}
-		sb.WriteString("- " + dst + "\n")
-	}
+	sb.WriteString(note)
+	sb.WriteString("\n")
 	return sb.String()
 }
 

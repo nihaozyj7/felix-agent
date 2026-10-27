@@ -22,22 +22,18 @@ type ToolCall struct {
 }
 
 // BuildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
-// 记忆与 skill 索引经 host.SystemContext 注入,引擎不感知其实现。
+// 身份骨架来自可编辑片段 prompts/identity.md,记忆与 skill 索引经
+// host.SystemContext 注入,引擎不感知其实现。
 func BuildAgentSystem(cfg Config, ws string, host Host) string {
-	var sb strings.Builder
-	sb.WriteString("你是 Felix，一个智能可靠的 AI 助手。\n")
-	if ws != "" {
-		sb.WriteString("- 当前工作区: " + ws + "\n")
-		sb.WriteString("- 你拥有工作区的所有权限，请记得在文件更新后把他们展示出来！\n")
-	}
 	lang := strings.TrimSpace(cfg.Language)
 	if lang == "" {
 		lang = "中文"
 	}
-	sb.WriteString("- 请始终使用「" + lang + "」回复。\n\n")
+	var sb strings.Builder
+	sb.WriteString(cfg.prompt(PromptIdentity, map[string]any{"Workspace": ws, "Language": lang}))
+	sb.WriteString("\n\n")
 	if extra := host.SystemContext(ws); extra != "" {
 		sb.WriteString(extra)
-		sb.WriteString("\n")
 	}
 	return strings.TrimSpace(sb.String())
 }

@@ -14,23 +14,18 @@ import (
 // judgeTimeout 异常结束判断调用的超时:轻量分类任务,不需要长等待。
 const judgeTimeout = 60 * time.Second
 
-// judgeSystemPrompt 异常结束判断的 system prompt:让模型对回复结尾做
-// 「正常收尾 / 被中断」二分类,输出紧凑 JSON。
-const judgeSystemPrompt = `你是一个对话完整性判断器。判断一段 AI 助手的回复结尾是否为「被异常中断」。
-判为异常(被中断)的典型特征:
-- 以冒号、逗号、破折号等收尾,明显话没说完(如"现在读取代码,定位问题根源:")
-- 宣布即将执行某个动作(读取文件/运行命令/继续分析)但之后没有任何内容
-- 句子在半截处停止,语义不完整
-判为正常收尾的典型特征:
-- 已给出结论、答案或完整的总结
-- 礼貌性结束语(如"如果还有问题请告诉我")
-- 提出后续建议但当前回答本身已完整
-只输出 JSON,不要输出任何其他文字:{"abnormal": true/false, "reason": "简短中文理由"}`
+// judgeSystemPrompt 异常结束判断的内置默认 system prompt。
+// 唯一来源是可编辑片段 prompts/judge.md(嵌入二进制);用户覆盖经宿主注入。
+func judgeSystemPrompt() string { return PromptDefault(PromptJudge) }
 
 // JudgeAbnormalEnd 判断助手最后一段回复是否被异常中断(话没说完就被截断)。
-// 非流式调用同一 API,返回 (是否异常, 判断理由, 错误)。调用失败时返回错误,
-// 由调用方按「正常结束」处理(fail-open,不打断用户)。
-func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey, model, lastText string) (bool, string, error) {
+// sysPrompt 为判定用的 system prompt(来自可编辑片段 prompts/judge.md),
+// 传空则用内置默认渲染。非流式调用同一 API,返回 (是否异常, 判断理由, 错误)。
+// 调用失败时返回错误,由调用方按「正常结束」处理(fail-open,不打断用户)。
+func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey, model, lastText, sysPrompt string) (bool, string, error) {
+	if strings.TrimSpace(sysPrompt) == "" {
+		sysPrompt = judgeSystemPrompt()
+	}
 	if strings.TrimSpace(lastText) == "" {
 		return false, "", nil
 	}
@@ -39,7 +34,7 @@ func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey,
 	body := map[string]any{
 		"model": model,
 		"messages": []map[string]any{
-			{"role": "system", "content": judgeSystemPrompt},
+			{"role": "system", "content": sysPrompt},
 			{"role": "user", "content": "以下是助手回复的最后部分,请判断结尾是否被异常中断:\n\n" + truncate(lastText, 2000)},
 		},
 		"stream": false,

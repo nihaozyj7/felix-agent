@@ -100,8 +100,7 @@ func (a *App) GenerateMeta(text string) MetaResult {
 		baseURL = "https://api.deepseek.com/v1"
 	}
 
-	prompt := "你是对话标题助手。根据用户的第一条消息,生成对话标题与一句话摘要。" +
-		"标题不超过 15 个字,摘要不超过 25 个字。只输出 JSON,不要任何其他文字:{\"title\":\"...\",\"summary\":\"...\"}\n\n用户消息:\n" + text
+	prompt := promptText("meta", map[string]any{"Text": text})
 
 	reply, err := callLLM(baseURL, apiKey, model, prompt, nil)
 	if err != nil || strings.TrimSpace(reply) == "" {

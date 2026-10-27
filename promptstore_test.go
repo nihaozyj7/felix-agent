@@ -107,6 +107,49 @@ func TestPromptMissingVarRendersEmpty(t *testing.T) {
 	}
 }
 
+// 用户覆盖能一路生效到 agent 引擎的 system prompt(经 Config.PromptFunc)
+func TestBuildAgentSystemUsesOverride(t *testing.T) {
+	isolateAppData(t)
+	dir, err := promptOverrideDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "identity.md"), []byte("自定义身份，语言 {{.Language}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sys := buildAgentSystem(defaultSettings(), "")
+	if !strings.Contains(sys, "自定义身份，语言 中文") {
+		t.Fatalf("覆盖未注入 system prompt:\n%s", sys)
+	}
+	// 恢复默认(删覆盖文件)后回到出厂措辞
+	if err := os.Remove(filepath.Join(dir, "identity.md")); err != nil {
+		t.Fatal(err)
+	}
+	if sys := buildAgentSystem(defaultSettings(), ""); !strings.Contains(sys, "你是 Felix，一个智能可靠的 AI 助手。") {
+		t.Fatalf("删除覆盖后未回落默认:\n%s", sys)
+	}
+}
+
+// 记忆约定/探索纪律片段支持覆盖
+func TestMemoryPromptsOverride(t *testing.T) {
+	isolateAppData(t)
+	ws := t.TempDir()
+	dir, err := promptOverrideDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory_convention.md"), []byte("## 记忆约定\n- 自定义约定"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "explore_discipline.md"), []byte("## 探索纪律\n- 自定义纪律"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := workspaceMemory(ws)
+	if !strings.Contains(got, "自定义约定") || !strings.Contains(got, "自定义纪律") {
+		t.Fatalf("覆盖未生效:\n%s", got)
+	}
+}
+
 // 引擎默认身份模板:工作区为空时不输出工作区行,语言空值由调用点兜底
 func TestAgentIdentityTemplate(t *testing.T) {
 	tpl := agent.PromptDefault(agent.PromptIdentity)
