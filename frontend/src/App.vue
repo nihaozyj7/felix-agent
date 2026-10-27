@@ -816,15 +816,6 @@ const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) =>
   }));
 };
 
-const removeMsg = (convId: string, msgId: string) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId ? withMessagesChanged(c, c.messages.filter((m) => m.id !== msgId)) : c
-    ),
-  }));
-};
-
 /** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */
 const accumulateUsage = (convId: string, u: WailsUsage) => {
   setChat((s) => ({

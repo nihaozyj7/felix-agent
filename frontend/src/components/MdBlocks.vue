@@ -6,7 +6,7 @@ import CodeBlock from './CodeBlock.vue';
 
 /** 内容块渲染(React BlockView 的 Vue 版):md 解析块 + 行内样式 + 代码块。
  * cursorAtEnd 时在最后一行文本末尾追加流式光标;代码块内不插光标。 */
-const props = defineProps<{
+defineProps<{
   block: Block;
   /** key 前缀 */
   pk: string;
