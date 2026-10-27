@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifySound: false,
   notifySoundStyle: 'classic',
   autoContinue: true,
+  autoApproveDefault: false,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -65,6 +66,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.notifySound !== 'boolean') base.notifySound = false;
   if (!SOUND_STYLE_KEYS.includes(base.notifySoundStyle)) base.notifySoundStyle = 'classic';
   if (typeof base.autoContinue !== 'boolean') base.autoContinue = true;
+  if (typeof base.autoApproveDefault !== 'boolean') base.autoApproveDefault = false;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)

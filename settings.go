@@ -79,6 +79,9 @@ type Settings struct {
 	SearchBaseURL        string `json:"searchBaseURL"`        // 搜索服务地址(空 = 官方默认)
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
 	DisableBuiltinSearch bool   `json:"disableBuiltinSearch"` // 关闭内置「DeepSeek 网页搜索」
+
+	// 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响)
+	AutoApproveDefault bool `json:"autoApproveDefault"`
 }
 
 // ModelContext 单模型的上下文上限(0 表示未设置:输入回退内置模型上下文表,
