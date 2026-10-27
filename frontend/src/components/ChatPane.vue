@@ -92,6 +92,8 @@ const props = defineProps<{
   onAnswerForm: (callId: string, answers: string) => void;
   onCancelForm: (callId: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
+  /** 回退到此回复(截断其后对话 + 工作区代码回到该版本) */
+  onRevertHere: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
@@ -237,6 +239,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-read-inline-html="onReadInlineHtml"
       :on-save-folder="onSaveFolder"
       :on-regenerate="onRegenerate"
+      :on-revert-here="onRevertHere"
       :on-fork="onFork"
       :on-edit-msg="onEditMsg"
       :on-delete-msg="onDeleteMsg"

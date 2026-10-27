@@ -229,6 +229,13 @@ export const HistoryIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth:
   h('path', { d: 'M12 7v5l4 2' }),
 ]);
 
+/** 回退到此回复(逆时针回旋箭头 + 竖线,回滚语义) */
+export const RestoreIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M3 8h11a5.5 5.5 0 1 1 0 11H8' }),
+  h('path', { d: 'M7 4L3 8l4 4' }),
+  h('path', { d: 'M3 3v10' }),
+]);
+
 /** 机器人(agent 标识) */
 export const BotIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('rect', { x: 4, y: 8, width: 16, height: 12, rx: 2 }),

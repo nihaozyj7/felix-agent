@@ -192,7 +192,8 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		head, _ := repo.Head()
 		h := ""
 		if head != nil {
-			h = head.Hash().String()[:7]
+			// 返回完整 hash(前端把它记到该条回复上,供「回退到此回复」精确 reset)
+			h = head.Hash().String()
 		}
 		return CommitResult{Hash: h, Committed: false, Ok: true, Message: "无改动,跳过提交"}
 	}
@@ -403,6 +404,39 @@ func (a *App) RevertWorkspace(convId, hash string) RevertResult {
 		}
 	}
 	return RevertResult{Hash: hash, Ok: true, Snapshot: snap}
+}
+
+// RevertWorkspaceCode 只把工作区文件硬回退到指定版本,不改动对话快照。
+// 供「回退到此回复」使用:对话截断到哪条消息由前端按消息决定,这里只负责代码。
+func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
+	if strings.TrimSpace(hash) == "" {
+		return RevertResult{Error: "该回复没有对应的版本"}
+	}
+	ws, err := workspaceFor(convId)
+	if err != nil {
+		return RevertResult{Error: "工作区不可用"}
+	}
+	gitDir, err := gitDirFor(convId)
+	if err != nil {
+		return RevertResult{Error: "该对话尚无版本历史"}
+	}
+	repo, err := openWorkspaceRepo(ws, gitDir)
+	if err != nil {
+		return RevertResult{Error: "该对话尚无版本历史"}
+	}
+	// 兼容短 hash 与旧数据(ResolveRevision 同时支持完整/缩写 hash)
+	target, err := repo.ResolveRevision(plumbing.Revision(hash))
+	if err != nil || target == nil {
+		return RevertResult{Error: "该版本不存在,无法回退"}
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return RevertResult{Error: err.Error()}
+	}
+	if err := wt.Reset(&git.ResetOptions{Commit: *target, Mode: git.HardReset}); err != nil {
+		return RevertResult{Error: "回退失败:" + err.Error()}
+	}
+	return RevertResult{Hash: target.String(), Ok: true}
 }
 
 // WorkspaceStatus 工作区当前 git 状态(未提交改动数)
