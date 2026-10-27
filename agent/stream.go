@@ -352,6 +352,13 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 				CachedTokens          int `json:"cached_tokens"`
 				CacheReadInputTokens  int `json:"cache_read_input_tokens"`
 				ReasoningTokens       int `json:"reasoning_tokens"`
+				// 部分自建网关(如本项目配套的 LLM 转发网关)会在 usage 里附带
+				// 自己的 opencode 计费扩展块,缓存命中数只在这里给出。
+				Opencode *struct {
+					Tokens *struct {
+						CacheRead int `json:"cache_read"`
+					} `json:"tokens"`
+				} `json:"opencode"`
 				PromptTokensDetails   *struct {
 					CachedTokens int `json:"cached_tokens"`
 				} `json:"prompt_tokens_details"`
@@ -367,6 +374,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			cached := chunk.Usage.CachedTokens
 			if cached == 0 && chunk.Usage.PromptTokensDetails != nil {
 				cached = chunk.Usage.PromptTokensDetails.CachedTokens
+			}
+			/* 网关的 opencode 扩展块兜底:上游只把命中数写在这里时,
+			 * 前面几处都会是 0,命中率又会变 0%。 */
+			if cached == 0 && chunk.Usage.Opencode != nil && chunk.Usage.Opencode.Tokens != nil {
+				cached = chunk.Usage.Opencode.Tokens.CacheRead
 			}
 			hit, miss := pickCacheTokens(chunk.Usage.PromptTokens,
 				chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens, chunk.Usage.CacheHitTokens,
