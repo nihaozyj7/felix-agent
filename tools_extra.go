@@ -197,7 +197,7 @@ func editMissHint(content, old string) string {
 func init() {
 	registerTool(&Tool{
 		Name:        "glob",
-		Description: "按 glob 模式递归查找文件/目录(支持 * ? [] 与 ** 递归通配,如 \"**/*.go\"、\"docs/**\")。路径相对 dir(默认工作区根目录);自动跳过 .git/node_modules 等目录;返回最多 200 条,目录带 / 后缀。",
+		Description: "按 glob 模式递归查找文件/目录(支持 * ? [] 与 ** 递归通配,如 \"**/*.go\"、\"docs/**\")。路径相对 dir(默认工作区根目录);自动跳过 .git/node_modules 等目录;返回最多 200 条,目录带 / 后缀。探索代码库时先用本工具筛出候选文件,再用 grep 在候选里定位符号,最后 read 命中区间。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
