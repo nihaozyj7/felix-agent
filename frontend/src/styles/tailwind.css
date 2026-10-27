@@ -231,17 +231,18 @@
   }
   .icon-btn:hover { @apply bg-hover-overlay; }
 
-  /* ---- 主面板顶栏按钮(图标 + 文字,表达操作含义) ---- */
+  /* ---- 主面板顶栏按钮(图标 + 文字,表达操作含义) ----
+     常驻细边框轮廓:一排按钮各自成块,不至于散落成一堆图标看不清归属 */
   .pane-btn {
-    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[4px] border border-transparent
+    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[4px] border border-border
       text-[12px] leading-none text-text-secondary whitespace-nowrap;
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
   }
-  .pane-btn:hover { @apply bg-hover-overlay text-text border-border; }
+  .pane-btn:hover { @apply bg-hover-overlay text-text; }
   .pane-btn:active { @apply bg-hover-overlay-strong; }
-  .pane-btn.is-open { @apply bg-hover-overlay text-text border-border; }
+  .pane-btn.is-open { @apply bg-hover-overlay text-text; }
   .pane-btn:disabled { @apply opacity-45 cursor-default; }
-  .pane-btn:disabled:hover { @apply bg-transparent text-text-secondary border-transparent; }
+  .pane-btn:disabled:hover { @apply bg-transparent text-text-secondary; }
   /* 下拉箭头:展开时翻转 */
   .pane-btn-chevron {
     transition: transform 0.15s;
@@ -265,6 +266,10 @@
     .pane-btn-label {
       display: none;
     }
+  }
+  /* 顶栏左侧折叠按钮:与同一行的图标+文字按钮同款边框,视觉上连成一组 */
+  .pane-btn-icon {
+    @apply border border-border text-text-secondary;
   }
 
   /* ---- 状态栏条目(左区可点/右区纯展示;图标 hover 变亮) ---- */

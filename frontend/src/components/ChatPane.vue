@@ -129,7 +129,7 @@ defineExpose({ jumpToMsg });
   <main class="flex-1 min-w-0 flex flex-col min-h-0 relative">
     <div class="flex-none relative z-20 flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
       <button
-        class="icon-btn"
+        class="icon-btn pane-btn-icon"
         :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
         :aria-label="sidebarCollapsed ? '展开历史记录' : '折叠历史记录'"
         @click="onToggleSidebar"
