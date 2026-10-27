@@ -7,6 +7,7 @@ import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
 import ToolStep from './ToolStep.vue';
+import WaveDots from './WaveDots.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
@@ -203,10 +204,10 @@ const detailSteps = computed<ProcessStep[]>(() => {
           <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
-      <!-- 实时执行态:思考中 / 等待响应,统一用呼吸点动画(与「正在等待回复…」一致) -->
+      <!-- 实时执行态:思考中 / 等待响应——文案在前,后面跟三球波浪加载动画 -->
       <span v-if="liveState" class="round-tools-live">
-        <span class="wait-dot" />
-        {{ liveState === 'thinking' ? '思考中' : '等待响应' }}
+        <span class="round-tools-live-text">{{ liveState === 'thinking' ? '思考中' : '等待响应' }}</span>
+        <WaveDots />
       </span>
       <span class="round-tools-meta">
         <span v-if="metaText">{{ metaText }}</span>

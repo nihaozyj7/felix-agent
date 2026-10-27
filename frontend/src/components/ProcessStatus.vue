@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { ProcessState } from '../types';
 import { BodyIcon, StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
+import WaveDots from './WaveDots.vue';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
@@ -80,21 +81,21 @@ const rateText = computed(() =>
     @keydown.enter.prevent="onOpen && onOpen()"
     @keydown.space.prevent="onOpen && onOpen()"
   >
-    <!-- 等待首个响应(尚无任何段) -->
+    <!-- 等待首个响应(尚无任何段):文案 + 三球波浪加载 -->
     <template v-if="state === 'waiting'">
-      <span class="wait-dot" />
       <span class="proc-status-text">正在等待回复…</span>
+      <WaveDots />
       <span v-if="rateText" class="proc-status-meta">
         <span class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 
-    <!-- 思考中:呼吸点动画(与「正在等待回复…」同款,不用转圈;转圈只留给正在执行的工具) -->
+    <!-- 思考中:文案 + 三球波浪(不用转圈;转圈只留给正在执行的工具与正文输出) -->
     <template v-else-if="state === 'thinking'">
       <span class="proc-status-icon"><ThinkIcon /></span>
       <span class="proc-status-text">思考中</span>
+      <WaveDots />
       <span class="proc-status-meta">
-        <span class="wait-dot" />
         <span v-if="elapsed">{{ elapsed }}</span>
         <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
