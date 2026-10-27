@@ -94,11 +94,11 @@ const projectGroups = computed<ProjectGroup[]>(() => {
       </button>
       <button
         class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
-        title="新建对话(应用自建的独立工作区)"
+        title="新建临时对话(应用自建的临时工作区)"
         @click="onNew"
       >
         <ChatBubbleIcon class="shrink-0" />
-        <span>新对话</span>
+        <span>临时对话</span>
       </button>
     </div>
     <!-- 标题行:左「历史对话」右「列表/分组」模式切换 -->
