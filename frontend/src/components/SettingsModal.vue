@@ -14,7 +14,7 @@ const props = defineProps<{
   open: boolean;
   initial: Settings;
   onClose: () => void;
-  onSave: (data: Settings) => void;
+  onSave: (data: Settings) => void | Promise<void>;
   /** 拉取模型列表(包装 Go FetchModels;浏览器模式返回 Promise.reject) */
   onFetchModels: (baseURL: string, apiKey: string) => Promise<string[]>;
   /** MCP:刷新连接并返回状态 */
@@ -473,7 +473,7 @@ const fetchModels = async (asTest = false) => {
 
 /* ================= MCP tab ================= */
 
-const saveMCPServer = () => {
+const saveMCPServer = async () => {
   const rawName = mcpDraft.value.name.trim();
   // 名称非必填:留空自动生成(server 名将作为工具名前缀,仅允许字母/数字/下划线/连字符)
   let name = rawName;
@@ -522,26 +522,49 @@ const saveMCPServer = () => {
   }
   const next = { ...draft.value, mcpServers: servers };
   draft.value = next;
-  props.onSave(next);
+  await props.onSave(next);
   markSaving();
   mcpDraft.value = emptyServerDraft();
   editingServer.value = null;
   mcpError.value = null;
   mcpModalOpen.value = false;
+  /* 新增/编辑后立即按最新配置连接,工具马上出现在「工具」分区 */
+  await reconnectMCP();
 };
 
-const removeMCPServer = (name: string) => {
+const removeMCPServer = async (name: string) => {
   const next = { ...draft.value, mcpServers: draft.value.mcpServers.filter((s) => s.name !== name) };
   draft.value = next;
-  props.onSave(next);
+  await props.onSave(next);
   markSaving();
+  /* 删除后重连:后端会摘掉该 server 的旧连接与工具 */
+  await reconnectMCP();
 };
 
-const toggleMCPServer = (name: string, enabled: boolean) => {
+/* MCP 配置刚变更后是否正在重连(用于行内提示与开关禁用) */
+const mcpBusy = ref(false);
+
+/**
+ * 保存设置后立即让后端按最新配置重连 MCP。
+ * 启用/停用、新增、删除都走这里:启用入口只有「MCP」分区一处,切换即生效,
+ * 不再需要等定时扫描或到「工具」分区再操作一遍。
+ */
+const reconnectMCP = async () => {
+  mcpBusy.value = true;
+  try {
+    await scan.autoScan(true);
+  } finally {
+    mcpBusy.value = false;
+  }
+};
+
+const toggleMCPServer = async (name: string, enabled: boolean) => {
   const next = { ...draft.value, mcpServers: draft.value.mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s)) };
   draft.value = next;
-  props.onSave(next);
+  /* 先等落盘再重连:后端 RefreshMCP 读的是磁盘上的设置 */
+  await props.onSave(next);
   markSaving();
+  await reconnectMCP();
 };
 
 /* ---- 内置 MCP server:DeepSeek 网页搜索(进程内运行,不写入 mcpServers) ---- */
@@ -569,20 +592,12 @@ const builtinStatusText = computed(() => {
 });
 
 /** 切换内置搜索:连接/断开由该开关驱动,需要立即重连 */
-const toggleBuiltinSearch = (on: boolean) => {
+const toggleBuiltinSearch = async (on: boolean) => {
   const next = { ...draft.value, disableBuiltinSearch: !on };
   draft.value = next;
-  props.onSave(next);
+  await props.onSave(next);
   markSaving();
-  void props
-    .onRefreshMCP()
-    .then((st) => {
-      mcpStatus.value = st;
-      mcpError.value = null;
-    })
-    .catch((e) => {
-      mcpError.value = e instanceof Error ? e.message : String(e);
-    });
+  await reconnectMCP();
 };
 
 /** 搜索密钥:只走 DeepSeek 官方接口(无需服务地址);每次工具调用时读取,改动即时生效(无需重连) */
@@ -1350,11 +1365,15 @@ const sendHint = computed(
                   </span>
                   <span class="mcp-sub">{{ builtinStatusText }}</span>
                 </div>
+                <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
+                  <span class="proc-spin"></span>
+                </span>
                 <div class="mcp-ops">
-                  <label class="switch" :title="builtinSearchOn ? '点击停用' : '点击启用'">
+                  <label class="switch" :title="mcpBusy ? '正在连接…' : builtinSearchOn ? '点击停用' : '点击启用'">
                     <input
                       type="checkbox"
                       :checked="builtinSearchOn"
+                      :disabled="mcpBusy"
                       aria-label="启用 DeepSeek 网页搜索"
                       @change="toggleBuiltinSearch(($event.target as HTMLInputElement).checked)"
                     />
@@ -1417,9 +1436,12 @@ const sendHint = computed(
                   </span>
                   <span class="mcp-sub">{{ s.type === 'stdio' ? s.command : s.url }}</span>
                 </div>
+                <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
+                  <span class="proc-spin"></span>
+                </span>
                 <div class="mcp-ops">
-                  <label class="switch" :title="s.enabled ? '点击停用' : '点击启用'">
-                    <input type="checkbox" :checked="s.enabled" @change="toggleMCPServer(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${s.name}`" />
+                  <label class="switch" :title="mcpBusy ? '正在连接…' : s.enabled ? '点击停用' : '点击启用'">
+                    <input type="checkbox" :checked="s.enabled" :disabled="mcpBusy" @change="toggleMCPServer(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${s.name}`" />
                     <span></span>
                   </label>
                   <button class="icon-btn" title="编辑" :aria-label="`编辑 ${s.name}`" @click="editMCPServer(s)">

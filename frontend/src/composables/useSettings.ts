@@ -134,15 +134,21 @@ export function useSettings(opts: UseSettingsOptions = {}) {
   /** 是否已从 Go GetConfig 加载完成(控制依赖设置的 watch 是否启动) */
   const settingsLoaded = ref(false);
 
-  /* ---------- 设置保存(变更即持久化,静默) ---------- */
-  const persistSettings = (data: Settings) => {
+  /* ---------- 设置保存(变更即持久化,静默) ----------
+   * 返回 Promise:调用方若紧接着要让后端「按新设置」做动作(如切 MCP 启用后立即重连),
+   * 必须等落盘完成,否则后端读到的还是旧设置。 */
+  const persistSettings = async (data: Settings): Promise<void> => {
     const normalized = normalizeSettings(data);
     settings.value = normalized;
     /* 主题镜像(UI 状态存储 + localStorage 首帧防闪镜像) */
     writeThemeMirror(normalized.theme);
     const go = window.go;
     if (go?.main?.App?.SaveConfig) {
-      go.main.App.SaveConfig(normalized).catch(() => opts.onSaveError?.('设置保存失败'));
+      try {
+        await go.main.App.SaveConfig(normalized);
+      } catch {
+        opts.onSaveError?.('设置保存失败');
+      }
     }
   };
 

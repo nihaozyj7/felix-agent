@@ -998,6 +998,8 @@
   }
   .mcp-sub { @apply font-mono text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis; font-size: 0.8em; }
   .mcp-ops { @apply flex items-center gap-1.5 flex-none; }
+  /* 配置刚变更、正在按最新设置重连时的行内指示(与开关并列,不改变行高) */
+  .mcp-busy { @apply flex-none inline-flex items-center; font-size: 0.9em; }
   .mcp-empty {
     @apply border border-dashed border-border rounded-md px-4 py-[26px] text-center text-text-secondary;
     font-size: 0.9em;
