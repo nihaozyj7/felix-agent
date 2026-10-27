@@ -1135,45 +1135,6 @@
   .agent-item { @apply flex items-center gap-2 border border-border rounded-md px-2.5 py-2 text-xs min-h-[42px]; }
   .agent-desc { @apply text-[11px] text-text-secondary overflow-hidden text-ellipsis whitespace-nowrap; }
 
-  /* ---- 设置 v2:MCP 工具组(服务器行 + 展开子工具) ---- */
-  .mcp-tool-server {
-    @apply border border-border rounded-md bg-sidebar mb-1.5 overflow-hidden;
-    transition: border-color 0.15s;
-  }
-  .mcp-tool-server:hover { border-color: var(--status); }
-  .mcp-server-head { @apply flex items-center gap-2.5 px-3 py-2 cursor-pointer select-none; }
-  .mcp-server-head:hover { @apply bg-hover-overlay; }
-  .mcp-server-head .chev {
-    @apply w-3.5 h-3.5 flex-none text-text-secondary;
-    transition: transform 0.15s;
-  }
-  .mcp-server-head.open .chev { transform: rotate(90deg); }
-  .mcp-server-head .mcp-main { @apply flex-1; }
-  /* 服务器状态提示(启停入口只在「MCP」分区,这里不重复放开关) */
-  .mcp-server-note {
-    @apply flex-none inline-flex items-center text-text-secondary whitespace-nowrap;
-    font-size: 0.8em;
-  }
-  .mcp-server-note.err { color: var(--error); opacity: 0.85; }
-  .mcp-tools {
-    @apply hidden border-t border-border bg-bg py-1;
-  }
-  .mcp-server-head.open + .mcp-tools { @apply block; }
-  .mcp-tool-item { @apply flex flex-col gap-0.5 px-3 py-1.5 pl-[34px]; }
-  .mcp-tool-item:hover { @apply bg-hover-overlay; }
-  .mcp-tool-item .tool-row-top { @apply flex items-center gap-2.5 min-w-0; }
-  .mcp-tool-dot { @apply w-1.5 h-1.5 rounded-full bg-text-secondary flex-none; transition: background 0.15s; }
-  .mcp-tool-item.on .mcp-tool-dot { @apply bg-success; }
-  .mcp-tool-name {
-    @apply font-mono flex-1 min-w-0 whitespace-nowrap overflow-hidden text-ellipsis;
-    font-size: 0.85em;
-  }
-  .mcp-tool-item .switch { @apply flex-none; }
-  .mcp-tool-desc {
-    @apply text-text-secondary tracking-[0.01em] leading-[1.45] whitespace-normal break-words pl-4;
-    font-size: 0.78em;
-  }
-
   /* ---- 创建 / 编辑 MCP 弹窗 ---- */
   .mcp-dialog {
     @apply w-[500px];
