@@ -14,10 +14,12 @@ import (
 const (
 	// agentToolTime 单个工具执行上限(含 run_command 之外的 MCP/内置工具)。
 	agentToolTime = 300 * time.Second
-	// loopRepeatTimes 相同工具调用指纹出现多少次即判定为疑似循环。
-	loopRepeatTimes = 3
-	// weakLoopRepeatTimes 连续多少轮调用相同工具名列表判为疑似循环(参数可能变化)。
-	weakLoopRepeatTimes = 8
+	// loopRepeatTimes 「完全重复」连续多少轮判定为循环:工具调用(名称+参数)完全一致,
+	// 且工具结果也完全一致——这才是真正陷入死循环的铁证。
+	loopRepeatTimes = 4
+	// loopSignatureTimes 参数完全相同(结果可能变化)连续多少轮也判定为循环。
+	// 阈值远高于 loopRepeatTimes:同名同参但结果在变,通常是正常重试(反复构建、读被改动的文件)。
+	loopSignatureTimes = 8
 	// autoContinueMax 回复被判定为异常中断后最多自动续跑的次数。
 	autoContinueMax = 3
 	// autoContinueMinText 触发 AI 异常结束判断所需的最短正文长度(rune 数;
@@ -80,26 +82,89 @@ func toolRoundFingerprint(calls []ToolCall) string {
 	return b.String()
 }
 
-// toolNamesOf 提取一轮调用的工具名列表(顺序敏感)。
-func toolNamesOf(calls []ToolCall) []string {
-	out := make([]string, 0, len(calls))
+// toolRoundLabel 生成一轮工具调用的可读描述(给用户看的循环提示用),过长截断。
+func toolRoundLabel(calls []ToolCall) string {
+	parts := make([]string, 0, len(calls))
 	for _, tc := range calls {
-		out = append(out, tc.Function.Name)
+		args := strings.Join(strings.Fields(tc.Function.Arguments), "")
+		if r := []rune(args); len(r) > 80 {
+			args = string(r[:80]) + "…"
+		}
+		if args == "" {
+			parts = append(parts, tc.Function.Name)
+			continue
+		}
+		parts = append(parts, tc.Function.Name+" "+args)
+	}
+	out := strings.Join(parts, " + ")
+	if r := []rune(out); len(r) > 160 {
+		out = string(r[:160]) + "…"
 	}
 	return out
 }
 
-// sameToolNames 判断两轮工具名列表是否完全相同。
-func sameToolNames(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+// resultFingerprint 计算一轮工具执行结果的指纹(按顺序拼接后哈希)。
+func resultFingerprint(results []string) string {
+	if len(results) == 0 {
+		return ""
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
+	h := fnv.New32a()
+	for _, r := range results {
+		_, _ = h.Write([]byte(r))
+		h.Write([]byte{0})
 	}
-	return true
+	return fmt.Sprintf("%x", h.Sum32())
+}
+
+// loopGuard 循环检测器。
+//
+// 设计原则:只有「完全重复」才判定为循环——正常开发过程中同名工具被反复调用很常见
+// (反复 edit、反复 read 校验、每改一轮就跑一次构建),按工具名跨轮次累计计数会大量误报。
+// 因此这里要求:
+//  1. 重复必须是**连续**的(中间出现任何不同的调用即归零);
+//  2. 主要是「参数与结果都完全一致」连续 loopRepeatTimes 轮(结果不变说明模型在做无用功);
+//  3. 参数完全一致但结果在变时,只有连续 loopSignatureTimes 轮才提示(阈值高得多)。
+type loopGuard struct {
+	prevSig   string // 上一轮工具调用签名(空表示上一轮没有工具调用)
+	prevRes   string // 上一轮结果签名
+	sigStreak int    // 签名连续相同的轮数
+	resStreak int    // 签名与结果同时连续相同的轮数
+}
+
+// observe 记录一轮的工具调用与结果;返回非空提示文案表示应弹窗询问用户。
+func (g *loopGuard) observe(calls []ToolCall, results []string) string {
+	sig := toolRoundFingerprint(calls)
+	if sig == "" { // 本轮没有工具调用:连续计数中断
+		g.prevSig, g.prevRes, g.sigStreak, g.resStreak = "", "", 0, 0
+		return ""
+	}
+	res := resultFingerprint(results)
+	sameSig := sig == g.prevSig
+	sameRes := sameSig && res == g.prevRes
+	if sameSig {
+		g.sigStreak++
+	} else {
+		g.sigStreak = 1
+	}
+	if sameRes {
+		g.resStreak++
+	} else {
+		g.resStreak = 1
+	}
+	g.prevSig, g.prevRes = sig, res
+
+	if g.resStreak >= loopRepeatTimes {
+		return fmt.Sprintf("同一工具调用已连续 %d 次完全重复(参数与返回结果都相同):%s", g.resStreak, toolRoundLabel(calls))
+	}
+	if g.sigStreak >= loopSignatureTimes {
+		return fmt.Sprintf("同一工具调用已连续 %d 次使用完全相同的参数:%s", g.sigStreak, toolRoundLabel(calls))
+	}
+	return ""
+}
+
+// reset 用户选择「继续」后重置连续计数,让下一次真正陷入死循环时还能再次提醒。
+func (g *loopGuard) reset() {
+	g.prevSig, g.prevRes, g.sigStreak, g.resStreak = "", "", 0, 0
 }
 
 /* ---------------- 主循环 ---------------- */
@@ -162,14 +227,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		}
 	}
 
-	// 循环检测:记录每轮的"工具调用指纹",相同指纹出现 loopRepeatTimes 次即弹窗。
-	loopFreq := map[string]int{}
-	loopAlerted := map[string]bool{}
-
-	// 弱循环检测状态:连续多轮调用相同的工具名列表。
-	var prevToolNames []string
-	sameToolStreak := 0
-	weakAlerted := false
+	// 循环检测:只有「完全重复」(连续同参数 + 同结果)才提示,见 loopGuard 注释。
+	guard := &loopGuard{}
 
 	// 异常中断自动续跑计数(达到上限后不再续跑,避免无限循环/无限消耗)
 	autoContinues := 0
@@ -374,6 +433,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		messages = append(messages, assistantMsg)
 
 		// 逐个执行工具(事件 CallId 用 stream-<round>-<idx>;发给模型的 tool_call_id 用真实 tc.ID)
+		// roundResults 收集本轮各工具的结果文本,供循环检测判断「结果是否也完全一致」。
+		roundResults := make([]string, 0, len(resp.ToolCalls))
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
@@ -396,6 +457,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:未知工具 " + toolName,
 				})
+				roundResults = append(roundResults, "错误:未知工具 "+toolName)
 				continue
 			}
 			// 禁用工具检查
@@ -407,6 +469,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
 				})
+				roundResults = append(roundResults, "错误:工具已被禁用")
 				continue
 			}
 			allowed, why := DecidePermission(tool, cfg, e.host.ToolAskConfirmed(callId))
@@ -428,6 +491,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
 				})
+				roundResults = append(roundResults, "错误:用户拒绝")
 				continue
 			}
 
@@ -462,38 +526,17 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})
+			roundResults = append(roundResults, ev.Result)
 		}
 
-		// 循环检测:本轮工具调用指纹重复出现即弹窗让用户决定
-		if fp := toolRoundFingerprint(resp.ToolCalls); fp != "" {
-			loopFreq[fp]++
-			if loopFreq[fp] >= loopRepeatTimes && !loopAlerted[fp] {
-				loopAlerted[fp] = true
-				if !e.host.AskLoop(ctx, req, fp) {
-					e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
-						Error: "检测到工具调用循环,已停止"})
-					return
-				}
-				loopFreq[fp] = 0
-			}
-		}
-
-		// 弱循环检测:连续多轮调用相同的工具名列表
-		curNames := toolNamesOf(resp.ToolCalls)
-		if sameToolNames(prevToolNames, curNames) {
-			sameToolStreak++
-		} else {
-			sameToolStreak = 0
-		}
-		if sameToolStreak >= weakLoopRepeatTimes && !weakAlerted {
-			weakAlerted = true
-			if !e.host.AskLoop(ctx, req, fmt.Sprintf("连续 %d 轮调用相同的工具,疑似循环", weakLoopRepeatTimes)) {
+		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定
+		if detail := guard.observe(resp.ToolCalls, roundResults); detail != "" {
+			if !e.host.AskLoop(ctx, req, detail) {
 				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
 					Error: "检测到工具调用循环,已停止"})
 				return
 			}
-			sameToolStreak = 0
+			guard.reset() // 用户选择继续:重新积累,真死循环时再提醒一次
 		}
-		prevToolNames = curNames
 	}
 }
