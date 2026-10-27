@@ -1453,7 +1453,7 @@ const sendHint = computed(
                 </div>
               </div>
             </div>
-            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后,即可在「工具」分区中启用其工具。</p>
+            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;本行的开关就是唯一的启停入口,单个工具的开关在「工具」分区。</p>
           </section>
 
           <!-- ===== 技能 ===== -->
