@@ -130,16 +130,24 @@ func renderPage(ctx context.Context, bin, target string) (string, string, error)
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时浏览器配置目录失败: %w", err)
 	}
-	defer os.RemoveAll(profileDir)
 
 	cmd := exec.Command(bin, browserArgs(profileDir, target)...)
 	configureBrowserCmd(cmd)
 	if err := startBrowserCmd(cmd); err != nil {
+		_ = os.RemoveAll(profileDir)
 		return "", "", fmt.Errorf("启动浏览器失败: %w", err)
 	}
-	defer killBrowserCmd(cmd)
+	exit := newBrowserExit(cmd)
 
-	port, err := waitDevToolsPort(ctx, profileDir)
+	// 收尾:优雅关闭 → 强杀兜底 → 确认退出 → 删配置目录。
+	// 注意 port 由闭包捕获,取的是最终值(启动失败时为 0)。
+	port := 0
+	defer func() {
+		stopBrowser(cmd, exit, port)
+		_ = removeProfileDir(profileDir)
+	}()
+
+	port, err = waitDevToolsPort(ctx, profileDir)
 	if err != nil {
 		return "", "", err
 	}
