@@ -1,0 +1,143 @@
+import { ref } from 'vue';
+import type { Settings } from '../types';
+import { SOUND_STYLES } from '../utils/notification';
+
+/**
+ * 设置状态与持久化 composable(从 App.vue 抽出的第 1 块):
+ *
+ * - `settings` 启动先用 localStorage 主题镜像兜底,再由 Go `GetConfig` 回填
+ * - `persistSettings` 归一化后写内存 + 主题镜像 + Go `SaveConfig`(静默)
+ * - `normalizeSettings` 独立导出,供其它调用点(如启动加载)复用
+ */
+
+/** 合法的提示音风格 key(用于旧数据兜底) */
+const SOUND_STYLE_KEYS: string[] = SOUND_STYLES.map((s) => s.key);
+
+export const DEFAULT_SETTINGS: Settings = {
+  apiServer: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  defaultModel: '',
+  titleModel: '',
+  models: [],
+  visionModels: [],
+  theme: 'dark',
+  fontFamily: 'system',
+  startMode: 'new',
+  uiFontSize: 14,
+  bubbleFontSize: 15,
+  sendShortcut: 'enter',
+  language: '中文',
+  historyLimit: 0,
+  settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
+  defaultThinking: 'medium',
+  temperature: 0.7,
+  contextLimit: 'auto',
+  compressThreshold: 70,
+  permissionMode: 'auto',
+  toolPermissions: {},
+  disabledTools: [],
+  disabledSkills: [],
+  mcpServers: [],
+  skillDirs: [],
+  notifySound: false,
+  notifySoundStyle: 'classic',
+  autoContinue: true,
+};
+
+/** 兜底补全设置,防止旧数据缺字段 */
+export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings {
+  const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
+  if (!base.models) base.models = [];
+  /* 过滤空/空白模型名:历史数据或异常写入可能残留空字符串,导致下拉框出现空白选项 */
+  base.models = base.models.filter((m) => typeof m === 'string' && m.trim() !== '');
+  /* 图片输入模型列表:兜底缺字段,并只保留 models 中实际存在的项 */
+  if (!Array.isArray(base.visionModels)) base.visionModels = [];
+  base.visionModels = base.visionModels.filter((m) => typeof m === 'string' && base.models.includes(m));
+  if (base.theme !== 'light') base.theme = 'dark';
+  if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
+  if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
+  if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
+  if (base.startMode !== 'last') base.startMode = 'new';
+  if (typeof base.notifySound !== 'boolean') base.notifySound = false;
+  if (!SOUND_STYLE_KEYS.includes(base.notifySoundStyle)) base.notifySoundStyle = 'classic';
+  if (typeof base.autoContinue !== 'boolean') base.autoContinue = true;
+  /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
+  if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
+  if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
+    base.bubbleFontSize = 15;
+  /* 对话行为 */
+  if (!base.language || !base.language.trim()) base.language = '中文';
+  if (base.sendShortcut !== 'ctrl' && base.sendShortcut !== 'shift') base.sendShortcut = 'enter';
+  if (typeof base.historyLimit !== 'number' || base.historyLimit < 0) base.historyLimit = 0;
+  if (!base.settingsShortcut || !base.settingsShortcut.code) {
+    base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
+  }
+  /* 生成参数:思考强度(兼容旧布尔值:true→medium, false→off) */
+  {
+    const dt = base.defaultThinking as unknown;
+    if (dt === true) base.defaultThinking = 'medium';
+    else if (dt === false) base.defaultThinking = 'off';
+    else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
+  }
+  if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
+  /* 上下文数量:'auto' 或 ≥1024 的数字 */
+  if (base.contextLimit !== 'auto' && (typeof base.contextLimit !== 'number' || base.contextLimit < 1024)) {
+    base.contextLimit = 'auto';
+  }
+  /* 压缩阈值:0-100(%) */
+  if (typeof base.compressThreshold !== 'number' || base.compressThreshold < 0 || base.compressThreshold > 100) {
+    base.compressThreshold = 70;
+  }
+  /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
+  if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
+  if (!base.toolPermissions) base.toolPermissions = {};
+  if (!base.disabledTools) base.disabledTools = [];
+  if (!base.disabledSkills) base.disabledSkills = [];
+  if (!base.mcpServers) base.mcpServers = [];
+  if (!base.skillDirs) base.skillDirs = [];
+  return base;
+}
+
+/* 初始 theme 从 wrc-theme 镜像读取(index.html 内联脚本同源),避免首帧用默认
+ * dark 覆盖内联脚本已预设的浅色主题、造成二次闪烁;真实值随后由 GetConfig 回填。 */
+export function readInitialSettings(): Settings {
+  let theme: Settings['theme'] = DEFAULT_SETTINGS.theme;
+  try {
+    const t = window.localStorage.getItem('wrc-theme');
+    if (t === 'light' || t === 'dark') theme = t;
+  } catch {
+    /* ignore */
+  }
+  return { ...DEFAULT_SETTINGS, theme };
+}
+
+export interface UseSettingsOptions {
+  /** 保存失败时的提示回调(默认静默) */
+  onSaveError?: (msg: string) => void;
+}
+
+export function useSettings(opts: UseSettingsOptions = {}) {
+  const settings = ref<Settings>(readInitialSettings());
+  /** 设置弹窗开关 */
+  const settingsOpen = ref(false);
+  /** 是否已从 Go GetConfig 加载完成(控制依赖设置的 watch 是否启动) */
+  const settingsLoaded = ref(false);
+
+  /* ---------- 设置保存(变更即持久化,静默) ---------- */
+  const persistSettings = (data: Settings) => {
+    const normalized = normalizeSettings(data);
+    settings.value = normalized;
+    /* 主题镜像:index.html 内联脚本据此预设 data-theme,防启动闪烁 */
+    try {
+      window.localStorage.setItem('wrc-theme', normalized.theme);
+    } catch {
+      /* ignore */
+    }
+    const go = window.go;
+    if (go?.main?.App?.SaveConfig) {
+      go.main.App.SaveConfig(normalized).catch(() => opts.onSaveError?.('设置保存失败'));
+    }
+  };
+
+  return { settings, settingsOpen, settingsLoaded, persistSettings };
+}
