@@ -18,4 +18,7 @@ type Config struct {
 	DisabledTools []string
 	// AutoContinue 回复疑似被中断时自动续跑(默认开启)。
 	AutoContinue bool
+	// PromptFunc 渲染可编辑提示词片段(用户覆盖优先);为 nil 时用内置默认模板。
+	// 由宿主注入,引擎不感知覆盖文件的具体位置与格式。
+	PromptFunc PromptFunc
 }
