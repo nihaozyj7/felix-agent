@@ -59,6 +59,11 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
 };
 
+/** 单个参数 key 的中文标签(未知 key 原样返回),供需要自行拆分布局的组件使用 */
+export function toolArgLabel(tool: string, key: string): string {
+  return (TOOL_ARG_LABELS[tool] || {})[key] || key;
+}
+
 const MAX_ARG_VALUE = 200;
 
 /** 把工具参数 JSON 格式化为可读的「标签: 值」行(未知 key 保留原名) */
