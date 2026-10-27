@@ -559,6 +559,20 @@
   }
   .round-tool-chip {
     @apply inline-flex items-center gap-1 flex-none whitespace-nowrap;
+    /* 被挤出左侧时做「宽度收到 0 + 淡出」的收起动画(而不是被 overflow 一刀裁出半个工具名)。
+     * max-width 过渡需要一个有限起点:取足够大的值,大于内容宽时元素仍是内容宽,不影响显示。 */
+    max-width: 12em;
+    overflow: hidden;
+    transition: max-width 240ms ease, opacity 160ms ease;
+  }
+  /* 放不下(被新调用挤出左侧)的那一条:收起 + 淡出,形成「被挤进去」的观感 */
+  .round-tool-chip.stripped {
+    max-width: 0;
+    opacity: 0;
+  }
+  /* 新插入的调用:从右侧滑入 + 淡入 */
+  .round-tool-chip.entering {
+    animation: tool-chip-in 200ms ease-out both;
   }
   /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开 */
   .round-tool-chip.running {
@@ -569,6 +583,12 @@
   .round-tool-chip + .round-tool-chip::before {
     content: '，';
     @apply opacity-60;
+  }
+  /* 行首那个可见的调用不带前导逗号(左边那条已被收起,否则行首会孤零零一个「，」);
+   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。 */
+  .round-tool-chip.first-visible::before,
+  .round-tool-chip.stripped::before {
+    content: none;
   }
   /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行。
    * 文案在前,后面跟三球波浪加载动画(WaveDots)。 */
@@ -1179,6 +1199,11 @@
 @keyframes wave-dot {
   0%, 100% { transform: translateY(0.1em); opacity: 0.45; }
   40% { transform: translateY(-0.16em); opacity: 1; }
+}
+/* 工具调用条里新调用的滑入(由 .round-tool-chip.entering 引用) */
+@keyframes tool-chip-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* 滑杆(SettingsModal 温度/阈值滑杆;伪元素无法 @apply,保留普通 CSS) */
