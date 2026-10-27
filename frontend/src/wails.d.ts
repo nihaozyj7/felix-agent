@@ -8,6 +8,7 @@ import type {
   MCPServer,
   PathInspect,
   PickedImage,
+  PromptInfo,
   Settings,
   Skill,
   TextPreview,
@@ -284,6 +285,17 @@ declare global {
           /* Skill */
           ListSkills: () => Promise<Skill[]>;
     DefaultSkillDir: () => Promise<string>;
+          /* 提示词片段(设置 → 提示词) */
+          /** 列出全部可编辑片段(系统提示词 + 内置工具描述) */
+          ListPrompts: () => Promise<PromptInfo[]>;
+          /** 保存用户覆盖(空内容/坏模板会 reject) */
+          SavePrompt: (key: string, text: string) => Promise<void>;
+          /** 删除覆盖,恢复出厂默认 */
+          ResetPrompt: (key: string) => Promise<void>;
+          /** 用样例变量渲染预览 */
+          PreviewPrompt: (key: string, text: string) => Promise<string>;
+          /** 覆盖目录 %AppData%\Felix\prompts */
+          PromptDir: () => Promise<string>;
           /** 系统已安装字体列表(内容字体下拉;非 Windows 返回空) */
           ListSystemFonts: () => Promise<string[]>;
           /* 版本管理 */

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
+import type { MCPServer, MCPStatus, PromptInfo, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
+import PromptsPanel from './PromptsPanel.vue';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { useSectionNav } from '../composables/useSectionNav';
@@ -27,6 +28,16 @@ const props = defineProps<{
   onBrowseFolder: () => Promise<string | null>;
   /** 技能:在系统资源管理器中打开目录 */
   onOpenDir: (path: string) => void;
+  /** 提示词:列出全部可编辑片段 */
+  onListPrompts: () => Promise<PromptInfo[]>;
+  /** 提示词:保存覆盖 */
+  onSavePrompt: (key: string, text: string) => Promise<void>;
+  /** 提示词:重置为出厂默认 */
+  onResetPrompt: (key: string) => Promise<void>;
+  /** 提示词:样例变量渲染预览 */
+  onPreviewPrompt: (key: string, text: string) => Promise<string>;
+  /** 提示词:覆盖目录(展示 + 打开) */
+  promptDir: string;
 }>();
 
 /** 设置分区(顶部横向导航;点击为锚点滚动,不再切换页面) */
@@ -36,6 +47,7 @@ const SET_TABS = [
   { key: 'mcp', label: 'MCP' },
   { key: 'skills', label: '技能' },
   { key: 'tools', label: '工具' },
+  { key: 'prompts', label: '提示词' },
 ] as const;
 type SetTabKey = (typeof SET_TABS)[number]['key'];
 
@@ -845,6 +857,7 @@ const sendHint = computed(
               <template v-else-if="t.key === 'models'"><rect x="4" y="7" width="16" height="10" rx="2" /><path d="M8 21h8M12 17v4" /></template>
               <template v-else-if="t.key === 'mcp'"><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></template>
               <template v-else-if="t.key === 'skills'"><path d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" /></template>
+              <template v-else-if="t.key === 'prompts'"><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
               <template v-else><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
             </svg>
             {{ t.label }}
@@ -1632,6 +1645,22 @@ const sendHint = computed(
                 <span></span>
               </label>
             </div>
+          </section>
+
+          <!-- ===== 提示词 ===== -->
+          <section id="set-sec-prompts" class="set-section">
+            <div class="section-desc" style="margin-bottom: 8px">
+              系统内置提示词(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述)都可以自行编辑;
+              保存后写入用户目录,「重置为默认」即可恢复出厂内容。
+            </div>
+            <PromptsPanel
+              :onList="onListPrompts"
+              :onSave="onSavePrompt"
+              :onReset="onResetPrompt"
+              :onPreview="onPreviewPrompt"
+              :onOpenDir="onOpenDir"
+              :promptDir="promptDir"
+            />
           </section>
         </div>
       </div>

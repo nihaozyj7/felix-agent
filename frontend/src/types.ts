@@ -251,6 +251,18 @@ export interface Skill {
   source?: string; // "default" | "user" | "workspace"
 }
 
+/** 可编辑提示词片段(设置 → 提示词;对应 Go 端 PromptInfo) */
+export interface PromptInfo {
+  key: string; // 片段名(也是覆盖文件名)
+  title: string; // 显示名
+  desc: string; // 用途说明
+  vars: string[]; // 模板可用变量说明
+  kind: 'prompt' | 'tool'; // 系统提示词片段 / 内置工具描述
+  default: string; // 出厂默认文本
+  current: string; // 当前生效文本
+  customized: boolean; // 是否已有用户覆盖
+}
+
 export type GroupName = '今天' | '昨天' | '更早' | '其他';
 
 /** 快捷键组合(与 KeyboardEvent.code 对应,如 KeyK / Comma / KeyB) */
