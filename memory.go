@@ -39,8 +39,17 @@ func readWorkspaceFile(ws, name string) string {
 	return string(data)
 }
 
-// workspaceMemory 汇总工作区记忆文本(AGENTS.md + MEMORY.md)
+// memoryConventionText 记忆约定提示:措辞恒定,构成 system prompt 稳定前缀的一部分
+// (固定文本才能命中前缀缓存,改动它会让所有对话的缓存失效一次)。
+const memoryConventionText = "## 记忆约定\n" +
+	"- 探索或排查得到的长期结论(项目结构、模块职责、关键文件位置、踩过的坑)请用 remember 写进 MEMORY.md," +
+	"不要指望靠上下文记住:上下文会被压缩,更早的回合会整体移出。\n"
+
+// workspaceMemory 汇总工作区记忆文本(AGENTS.md + MEMORY.md + 记忆约定)
 func workspaceMemory(ws string) string {
+	if ws == "" {
+		return ""
+	}
 	var sb strings.Builder
 	if a := strings.TrimSpace(readWorkspaceFile(ws, agentsFile)); a != "" {
 		sb.WriteString("## 工作区指令(AGENTS.md)\n")
@@ -50,8 +59,10 @@ func workspaceMemory(ws string) string {
 	if m := strings.TrimSpace(readWorkspaceFile(ws, memoryFile)); m != "" {
 		sb.WriteString("## 工作区记忆(MEMORY.md)\n")
 		sb.WriteString(m)
-		sb.WriteString("\n")
+		sb.WriteString("\n\n")
 	}
+	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 remember
+	sb.WriteString(memoryConventionText)
 	return sb.String()
 }
 
