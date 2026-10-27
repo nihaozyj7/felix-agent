@@ -190,9 +190,6 @@ const sysFonts = ref<string[]>([]);
 const recording = ref(false);
 const recText = ref<string | null>(null);
 
-/* 工具 tab:MCP 服务器展开集合(服务器名 → 是否展开) */
-const expandedMCP = ref<Record<string, boolean>>({});
-
 /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入)。
  * immediate:组件由外层 v-if 控制、仅在打开时创建,创建瞬间即执行重置。 */
 watch(
@@ -220,7 +217,6 @@ watch(
     skillError.value = null;
     recording.value = false;
     recText.value = null;
-    expandedMCP.value = {};
     setToast.value = null;
     saveState.value = '● 已保存';
     /* 打开时拉取系统字体列表 */
@@ -592,7 +588,7 @@ const saveMCPServer = async () => {
   editingServer.value = null;
   mcpError.value = null;
   mcpModalOpen.value = false;
-  /* 新增/编辑后立即按最新配置连接,工具马上出现在「工具」分区 */
+  /* 新增/编辑后立即按最新配置连接(工具随连接就绪) */
   await reconnectMCP();
 };
 
@@ -610,8 +606,8 @@ const mcpBusy = ref(false);
 
 /**
  * 保存设置后立即让后端按最新配置重连 MCP。
- * 启用/停用、新增、删除都走这里:启用入口只有「MCP」分区一处,切换即生效,
- * 不再需要等定时扫描或到「工具」分区再操作一遍。
+ * 启用/停用、新增、删除都走这里:启停入口只有「MCP」分区一处,切换即生效,
+ * 不再需要等定时扫描、也不需要到别处分区再启用一次。
  */
 const reconnectMCP = async () => {
   mcpBusy.value = true;
@@ -769,8 +765,7 @@ const setToolPerm = (name: string, v: 'auto' | 'ask') => {
   markSaving();
 };
 
-/* MCP 工具全名列表(已连接 server 的工具) */
-const mcpToolNames = computed<string[]>(() => (mcpStatus.value || []).flatMap((s) => s.tools.map((t) => t.name)));
+/* MCP 连接统计(服务器启停/连接的唯一入口是「MCP」分区) */
 const connectedCount = computed(
   () =>
     draft.value.mcpServers.filter(
@@ -1489,7 +1484,7 @@ const sendHint = computed(
                 </div>
               </div>
             </div>
-            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;本行的开关就是唯一的启停入口,单个工具的开关在「工具」分区。</p>
+            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;每行的开关就是唯一的启停入口——开启即代表该 MCP 的工具对模型可见。</p>
           </section>
 
           <!-- ===== 技能 ===== -->
@@ -1636,57 +1631,6 @@ const sendHint = computed(
                 <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
                 <span></span>
               </label>
-            </div>
-
-            <!-- 03 MCP 工具 -->
-            <div class="group-head">
-              <span class="section-no">03</span>
-              <span class="group-title">MCP 工具</span>
-              <span class="group-note">服务器启停在「MCP」分区;这里只控制单个工具</span>
-            </div>
-            <div v-if="!mcpStatus || mcpStatus.length === 0" class="hint" style="margin-top: 6px">
-              暂无已连接的 MCP 服务器(在「MCP」分区配置并连接后出现)
-            </div>
-            <div v-for="server in mcpStatus || []" :key="server.name" class="mcp-tool-server">
-              <div
-                class="mcp-server-head"
-                :class="{ open: expandedMCP[server.name] }"
-                role="button"
-                tabindex="0"
-                :aria-expanded="!!expandedMCP[server.name]"
-                @click="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
-                @keydown.enter.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
-                @keydown.space.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
-              >
-                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
-                <span class="mcp-status" :class="server.status === 'connected' ? 'ok' : server.status === 'error' ? 'err' : 'idle'"></span>
-                <div class="mcp-main">
-                  <span class="mcp-name">
-                    {{ server.name }}
-                    <span class="mcp-tag">{{ server.type }}</span>
-                  </span>
-                  <span class="mcp-sub">{{ server.toolCount }} 个工具</span>
-                </div>
-                <!-- 服务器启停不在这里重复提供开关(唯一入口是「MCP」分区),只做状态提示 -->
-                <span v-if="server.status === 'disabled'" class="mcp-server-note">已停用 · 去「MCP」分区启用</span>
-                <span v-else-if="server.status !== 'connected'" class="mcp-server-note err" :title="server.error || ''">未连接 · 去「MCP」分区检查</span>
-              </div>
-              <div class="mcp-tools">
-                <div v-for="tool in server.tools" :key="tool.name" class="mcp-tool-item" :class="{ on: !draft.disabledTools.includes(tool.name) }">
-                  <div class="tool-row-top">
-                    <span class="mcp-tool-dot"></span>
-                    <span class="mcp-tool-name" :title="tool.name">{{ tool.rawName }}</span>
-                    <label class="switch" :title="!draft.disabledTools.includes(tool.name) ? '点击停用' : '点击启用'">
-                      <input type="checkbox" :checked="!draft.disabledTools.includes(tool.name)" @change="toggleTool(tool.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${tool.name}`" />
-                      <span></span>
-                    </label>
-                  </div>
-                  <div v-if="tool.description" class="mcp-tool-desc">{{ tool.description }}</div>
-                </div>
-              </div>
-            </div>
-            <div v-if="mcpToolNames.length > 0" class="hint" style="margin-top: 8px">
-              共 {{ mcpToolNames.length }} 个 MCP 工具(名称与「工具」分区一致,禁用后模型不可见)
             </div>
           </section>
         </div>
