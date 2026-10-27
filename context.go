@@ -129,7 +129,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		return a.previewResult(convId, toolName, args, result, headTailPreview(result, 500, 3500))
 	}
 	// 已摘要化结果:直接全文回填(固有上限已限体积)
-	if toolName == "grep" || toolName == "ls" {
+	if toolName == "grep" || toolName == "ls" || toolName == "web_fetch" {
 		return result, ""
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
