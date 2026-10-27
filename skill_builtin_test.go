@@ -41,6 +41,42 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	}
 }
 
+// 验证内置 explore 技能首次落地:frontmatter、探索协议与信息压缩纪律齐全
+func TestEnsureBuiltinExploreSkill(t *testing.T) {
+	root := t.TempDir()
+	ensureBuiltinSkillsIn(root)
+
+	path := filepath.Join(root, "explore", "SKILL.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("内置 explore skill 未创建: %v", err)
+	}
+	content := string(data)
+	checks := []struct {
+		name string
+		want string
+	}{
+		{"frontmatter 名称", "name: explore"},
+		{"use_skill 触发词", "use_skill"},
+		{"探索第一步 ls", "看结构"},
+		{"grep 定位符号", "定位符号"},
+		{"read 区间精读", "start_line/end_line"},
+		{"信息压缩纪律", "只写结论"},
+		{"结论需带行号引用", "文件:行号"},
+		{"记忆沉淀", "remember"},
+		{"停下来问用户", "ask_user"},
+	}
+	for _, c := range checks {
+		if !strings.Contains(content, c.want) {
+			t.Errorf("%s:正文缺少 %q", c.name, c.want)
+		}
+	}
+	// raw string 内不得出现反引号(否则 Go 源码编译失败),此处顺带守住正文风格
+	if strings.Contains(content, "```") {
+		t.Errorf("explore 正文不应包含 markdown 代码围栏(反引号在 Go raw string 中非法)")
+	}
+}
+
 // 验证内置技能不覆盖用户已编辑的内容
 func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 	root := t.TempDir()
