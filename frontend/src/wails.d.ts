@@ -236,6 +236,8 @@ declare global {
           PickImages: () => Promise<PickedImage[]>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
           HandleDroppedPaths: (paths: string[]) => Promise<DroppedPaths>;
+          /** 把剪贴板图片(data URI)落盘为临时文件,返回附件信息 */
+          SavePastedImage: (dataUri: string, name: string) => Promise<PickedImage>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;

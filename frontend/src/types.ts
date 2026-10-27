@@ -202,6 +202,12 @@ export interface DroppedPaths {
   errors: string[];
 }
 
+/** 剪贴板里的图片(前端读成 data URI,交给 Go SavePastedImage 落盘换真实路径) */
+export interface PastedImage {
+  dataUri: string;
+  name: string;
+}
+
 /** 排队待发送的消息:AI 正在回复时用户再次发送,不打断本轮,先入队,
  *  本轮全部结束后自动发出;排队项可「立即发送」(打断当前轮马上发)或移除。
  *  仅存于内存(不持久化):应用重启后未发出的排队消息不保留。 */

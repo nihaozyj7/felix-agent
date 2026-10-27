@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ChatMessage, PickedImage, QueuedSend, ThinkingLevel } from '../types';
+import type { ChatMessage, PastedImage, PickedImage, QueuedSend, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
@@ -69,6 +69,8 @@ const props = defineProps<{
   onRemoveAttachment: (path: string) => void;
   /** 文件/文件夹拖放到窗口(透传给输入区,返回需插入输入框的路径) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
+  /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
+  onPasteImages: (images: PastedImage[]) => void | Promise<void>;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
   /** 读取附件内容(HTML 预览) */
@@ -279,6 +281,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :attachments="attachments"
       :on-remove-attachment="onRemoveAttachment"
       :on-drop-paths="onDropPaths"
+      :on-paste-images="onPasteImages"
     />
   </main>
 </template>
