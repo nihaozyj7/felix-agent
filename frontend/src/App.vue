@@ -54,7 +54,6 @@ import type {
   WailsStreamEvent,
   WailsUsage,
   WailsWorkspaceDeleteImpact,
-  WailsWorkspaceDiff,
 } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
@@ -237,8 +236,6 @@ const contextOpen = ref(false);
 const toolAsks = ref<Record<string, ToolAsk>>({});
 const formAsks = ref<Record<string, FormAsk>>({});
 const historyOpen = ref(false);
-/* 对话结束自动 diff(仅本轮展示,不持久化;新一轮开始时清空) */
-const convDiff = ref<{ convId: string; diff: WailsWorkspaceDiff } | null>(null);
 
 /* 搜索悬浮层(从 TopBar 搜索按钮呼出) */
 const searchOpen = ref(false);
@@ -1243,8 +1240,6 @@ const sendPrompt = (
         go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
           .then((res) => {
             if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
-            /* 本轮有文件变更 → 展示在对话末尾(仅本轮,不持久化) */
-            if (res.diff && res.diff.files.length > 0) convDiff.value = { convId, diff: res.diff };
           })
           .catch(() => undefined);
       }, 120);
@@ -1508,9 +1503,6 @@ const clearQueue = (convId: string) => setQueue(convId, []);
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
 /** 真正发起一轮请求(不做排队判定;队列出队也走这里) */
 const dispatchSend = (convId: string, text: string, images: PickedImage[]) => {
-  /* 新一轮开始:清掉上一轮末尾的变更 diff(仅本轮展示) */
-  convDiff.value = null;
-
   /* 同对话若还有残留流式(例如「立即发送」已先打断),确保其收尾;
    * 跨对话互不影响——其它对话的流式继续在后台执行。 */
   stopConvStream(convId);
@@ -1993,7 +1985,6 @@ const toggleTheme = () =>
       :tok-rate="tokRate"
       :context-tokens="contextTokens"
       :sidebar-collapsed="sidebarCollapsed"
-      :conv-diff="convDiff"
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
       :on-clear="clearActive"

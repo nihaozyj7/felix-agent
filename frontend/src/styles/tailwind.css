@@ -691,54 +691,6 @@
   .attach-group-count { @apply text-[11px] text-text-secondary; }
   .attach-single-intro { @apply px-3 pt-2.5 pb-1 text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
 
-  /* ---- 对话结束 diff 卡片(FileChangesCard) ---- */
-  .file-changes-card {
-    @apply my-3 mx-2 mb-1 border border-border rounded-[10px] overflow-hidden;
-    background: var(--bg-soft, rgba(128, 128, 128, 0.06));
-  }
-  .file-changes-head {
-    @apply flex items-center gap-2 w-full px-3 py-2.5 text-[13.5px] font-semibold text-text text-left cursor-pointer;
-    background: none;
-    border: none;
-  }
-  .file-changes-head:hover { background: rgba(128, 128, 128, 0.08); }
-  .fc-chevron { @apply inline-block text-[11px] text-text-secondary; transition: transform 0.15s ease; }
-  .fc-chevron.open { transform: rotate(90deg); }
-  .fc-head-count { @apply ml-auto text-[11.5px] font-normal text-text-secondary; }
-  .file-changes-body { @apply border-t border-border; }
-  .fc-file { border-bottom: 1px solid var(--border); }
-  .fc-file:last-of-type { border-bottom: none; }
-  .fc-file-row {
-    @apply flex items-center gap-2 w-full px-3 py-2 text-[12.5px] text-text text-left cursor-pointer;
-    background: none;
-    border: none;
-  }
-  .fc-file-row:hover { background: rgba(128, 128, 128, 0.08); }
-  .fc-path { @apply break-all; font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
-  .fc-stats { @apply ml-auto flex gap-1.5 text-[11.5px] font-semibold; }
-  .fc-add { @apply text-success; }
-  .fc-del { @apply text-error; }
-  .fc-diff {
-    @apply m-0 px-3 py-2 bg-default overflow-x-auto text-xs leading-[1.55];
-    border-top: 1px solid var(--border);
-    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
-  }
-  .fc-diff-line { @apply whitespace-pre; }
-  .fc-diff-add { @apply text-success; }
-  .fc-diff-del { @apply text-error; }
-  .fc-diff-hunk { @apply text-accent font-semibold; }
-  .fc-diff-meta { @apply text-text-secondary; }
-  .fc-diff-truncated,
-  .fc-diff-empty { @apply py-1.5 pb-0.5 text-[11.5px] text-text-secondary; }
-  /* 底部「展开其余 N 个文件 / 收起」按钮(文件数超过默认展示条数时出现) */
-  .fc-more {
-    @apply flex items-center justify-center gap-1.5 w-full px-3 py-2 text-[12px] text-text-secondary cursor-pointer;
-    background: none;
-    border: none;
-    border-top: 1px solid var(--border);
-  }
-  .fc-more:hover { background: rgba(128, 128, 128, 0.08); color: var(--text); }
-
   /* ---- 通用弹性撑开(把后续元素推到行尾) ---- */
   .spacer { @apply flex-1; }
 
