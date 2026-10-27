@@ -58,6 +58,9 @@
 ├── wails.json / go.mod
 ├── build/              # 应用图标与产物:appicon.png(1024,圆角 + 四角透明)/ windows/icon.ico(多尺寸 16–256,同为圆角)/ bin/bee.exe
 ├── *.go 测试文件        # 表驱动测试(httptest 模拟 LLM API,无需真实 key)
+├── promptlab_test.go    # 提示词行为实验室(夹具 + 真实模型会话驱动;需 -tags promptlab)
+├── promptlab_metrics_test.go # 实验室指标与 A/B、消融实验(build tag promptlab)
+├── docs/promptlab/      # 实验室用法、两种失败模式、explore 技能实测数据与调优记录
 └── frontend/           # React 前端(Vite)
     ├── src/App.tsx           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
     ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
@@ -190,11 +193,22 @@ npm run dev        # 浏览器打开 http://localhost:5173
 内置技能(`builtinSkills`,启动时落地到默认目录;**仅在目标文件不存在时写入**,不覆盖用户编辑):
 
 - `coding`:编程工作流指导(架构先行 → 先探索后动手 → 小步修改与版本管理 → 每步验证 → 任务计划与签收);
-- `explore`:**代码库探索与信息压缩协议**——四步探索法(`ls` 看结构 → `glob` 筛候选 → `grep` 定位符号 → `read` 区间精读)、信息压缩纪律(回复只写结论 + 「文件:行号」引用,不复述代码原文、不列举读过的文件)、结论沉淀(重要结论用 `remember` 写进 `MEMORY.md`)、收敛规则(搜索 3 轮无命中 / 候选过多 / 前提有歧义时用 `ask_user` 问用户)。
+- `explore`:**代码库探索纪律**(正文按实测数据精简到约 130 字)——先用 `grep`/`glob` 定位、再 `read` 传 `start_line/end_line` 只读命中区间(禁止整读文件);回复只写结论(≤10 行)、每条带「文件:行号」、不复述代码原文、不列举读过的文件。
 
-> `explore` 是「子代理收益」的提示词实现:要解决的真实痛点是「回答一个问题需要读十几个文件,而答案只有几百字」。这些文件细节若留在主上下文里会持续占用后续每一轮的预算,子代理通过独立上下文隔离它们;而 `explore` 用「工具调用留过程、回复只留结论 + 记忆沉淀」达到同样的**信息压缩**效果,不引入嵌套循环、独立用量口径与事件隔离等复杂度。
+> `explore` 是「子代理收益」的提示词实现:要解决的真实痛点是「回答一个问题需要读十几个文件,而答案只有几百字」。这些文件细节若留在主上下文里会持续占用后续每一轮的预算,子代理通过独立上下文隔离它们;而 `explore` 用「工具调用留过程、回复只留结论」达到同样的**信息压缩**效果,不引入嵌套循环、独立用量口径与事件隔离等复杂度。
 >
 > 相比之下,子代理的独有收益只剩「并行多个子任务」——在单人桌面、串行对话、用户盯着气泡的使用形态下,暂不引入。
+
+### 提示词行为实验室(promptlab)
+
+提示词与技能是概率性软约束,常规测试(全部 `httptest` 模拟模型)只能验证「链路通」,验证不了「行为对」。`promptlab_test.go` / `promptlab_metrics_test.go` 靠 build tag `promptlab` 隔离,打真实模型跑行为实验,用法与实测数据见 `docs/promptlab/README.md`。
+
+核心结论(deepseek-flash,n=6,temperature 0):
+
+- **技能正文的成本 = 正文长度 × 轮数**,不是「长度 × 1」——1800 字正文在 3 轮里累计约 5400 token,而它省下的 `read` 字节只值约 500 token;
+- **`use_skill` 的加载本身要多一次完整往返**(约 4k token),这是按需加载技能的隐性成本,在中小探索任务上会吃掉全部收益;
+- **正文内容本身有效**:把精简后的正文直接注入 system prompt(等价常驻)后,prompt tokens −8%、`read` 字节 −24%、答案字数 −26%、引用数 +75%。是否改为常驻属产品取舍,记录在 `docs/promptlab/README.md` 的待决事项。
+
 
 ### 记忆
 
@@ -239,9 +253,13 @@ npm run dev        # 浏览器打开 http://localhost:5173
 cd frontend; npm run build   # TypeScript 类型检查 + 前端生产构建
 go vet ./...                 # Go 静态检查
 go test ./...                # Go 测试(httptest 模拟 API,无需真实 key)
+go test -tags promptlab -run TestLabExplore -v   # 提示词行为实验(需 LAB_KEY,打真实模型)
 wails doctor                 # 检查 WebView2 / Node / 工具链
 wails build                  # 完整构建
 ```
+
+提示词/Skill 的行为验证需真实模型,`promptlab` 靠 build tag 隔离、不参与常规测试:
+`$env:LAB_KEY` / `LAB_BASE` / `LAB_MODEL` / `LAB_N`(采样次数),用法与实测数据见 `docs/promptlab/README.md`。
 
 ## 与设计稿的一致性
 
