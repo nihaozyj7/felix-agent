@@ -88,6 +88,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'read_background', desc: '读取后台任务输出与状态', readOnly: true },
   { name: 'kill_background', desc: '终止后台任务' },
   { name: 'wait_background', desc: '等待后台任务结束', readOnly: true },
+  { name: 'web_fetch', desc: '抓取网页转 Markdown 正文(HTTP 直取,JS 页面自动用无头浏览器渲染)', readOnly: true },
 ];
 
 /* ---- 外观选项 ---- */
