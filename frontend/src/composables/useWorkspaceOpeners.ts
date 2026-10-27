@@ -7,7 +7,7 @@ import type { WailsWorkspaceOpener } from '../wails.d';
  * 打开工作区(从 App.vue 抽出):
  *
  * - 可选方式列表由 Go 端探测本机环境后返回,首次展开才请求并缓存
- * - 上次使用的打开方式记忆在 localStorage(`wrc-workspace-opener`)
+ * - 上次使用的打开方式记忆在 UI 状态存储(`wrc-workspace-opener`,后端 %AppData%\Felix\uistate\)
  * - 打开成功后把 Go 端懒创建的工作区路径回填到对话上
  */
 
@@ -37,7 +37,7 @@ export function useWorkspaceOpeners(opts: UseWorkspaceOpenersOptions) {
   /** 系统资源管理器(恒可用,作为兜底与默认项) */
   const explorerOpener = (): WailsWorkspaceOpener => ({ id: 'explorer', name: '资源管理器', kind: 'explorer' });
 
-  /** 上次使用的打开方式:记忆在 localStorage,下拉选中后即替换显示 */
+  /** 上次使用的打开方式:记忆在 UI 状态存储,下拉选中后即替换显示 */
   const [pickedOpener, setPickedOpener] = useLocalStorage<WailsWorkspaceOpener | null>(OPEN_WORKSPACE_OPENER_KEY, null);
 
   /**

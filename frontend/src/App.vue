@@ -24,6 +24,7 @@ import { useSendQueue } from './composables/useSendQueue';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
+import { writeThemeMirror } from './utils/theme';
 import { nowTime, short, uid } from './utils/ids';
 import { toolLabel } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
@@ -175,11 +176,7 @@ onMounted(() => {
         const normalized = normalizeSettings(cfg);
         settings.value = normalized;
         /* 与 persistSettings 保持一致:同步主题镜像,供下次启动防闪烁 */
-        try {
-          window.localStorage.setItem('wrc-theme', normalized.theme);
-        } catch {
-          /* ignore */
-        }
+        writeThemeMirror(normalized.theme);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -191,7 +188,7 @@ onMounted(() => {
 });
 
 /* 启动时清理上次会话残留的 running 工具段:应用在工具执行中被关闭/崩溃时,
- * 收不到流结束事件,localStorage 里会留下永远转圈的段;此处一次性标记为中断。
+ * 收不到流结束事件,持久化的索引里会留下永远转圈的段;此处一次性标记为中断。
  * 需等 useChatStore 恢复(chatRestored)后再执行,否则恢复的数据会覆盖清理结果。 */
 watch(chatRestored, (restored) => {
   if (!restored) return;
