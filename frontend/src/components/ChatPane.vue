@@ -128,7 +128,13 @@ const jumpToMsg = (id: string) => {
   listRef.value?.scrollToMessage?.(id);
 };
 
-defineExpose({ jumpToMsg });
+/* 输入区实例:新建对话后把焦点交还输入框,方便直接输入 */
+const composerRef = ref<{ focusInput?: () => void } | null>(null);
+
+/** 聚焦输入框(新建对话后由 App 调用) */
+const focusComposer = () => composerRef.value?.focusInput?.();
+
+defineExpose({ jumpToMsg, focusComposer });
 </script>
 
 <template>
@@ -261,6 +267,7 @@ defineExpose({ jumpToMsg });
     <FormPanel :form="formAsk" :countdown="formCountdown" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
     <SendQueue :queued="queued" :on-send-now="onSendQueuedNow" :on-remove="onRemoveQueued" />
     <Composer
+      ref="composerRef"
       :model="model"
       :model-options="modelOptions"
       :thinking="thinking"

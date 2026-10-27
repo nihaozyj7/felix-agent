@@ -51,10 +51,13 @@ const syncHeight = () => {
  * 于是字已清空、输入框却停在高位不回落。 */
 watch(text, syncHeight, { flush: 'post' });
 
+/** 聚焦输入框(打开应用、新建对话时用,父组件经 ref 调用) */
+const focusInput = () => taRef.value?.focus();
+
 /* 打开应用时自动聚焦输入框 */
-onMounted(() => {
-  taRef.value?.focus();
-});
+onMounted(focusInput);
+
+defineExpose({ focusInput });
 
 const submit = () => {
   if (!trimmed.value) return;
