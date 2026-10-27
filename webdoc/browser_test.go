@@ -87,22 +87,27 @@ func TestModeValidation(t *testing.T) {
 }
 
 func TestShouldRender(t *testing.T) {
+	shortContent := &Result{Markdown: strings.Repeat("这是正常短文内容。", 10)} // ≈90 字
 	cases := []struct {
 		name    string
 		res     *Result
 		err     error
+		rawHTML string
 		want    bool
 		contain string
 	}{
 		{name: "错误触发", err: context.DeadlineExceeded, want: true, contain: "失败"},
 		{name: "空正文触发", res: &Result{}, want: true, contain: "无正文"},
-		{name: "空壳页触发", res: &Result{Markdown: "正在加载"}, want: true, contain: "JS"},
-		{name: "正常正文不触发", res: &Result{Markdown: strings.Repeat("有效内容。", 200)}, want: false},
+		{name: "加载提示触发", res: &Result{Markdown: "Loading..."}, want: true, contain: "JS"},
+		{name: "空壳挂载点触发", res: &Result{Markdown: "短内容"}, rawHTML: `<div id="root"></div>`, want: true, contain: "挂载点"},
+		{name: "大 HTML 少文本触发", res: shortContent, rawHTML: strings.Repeat("<p>x</p>", 4000), want: true, contain: "JS"},
+		{name: "正常短文不触发", res: shortContent, rawHTML: `<html><body><p>短但完整</p></body></html>`, want: false},
+		{name: "长正文不触发", res: &Result{Markdown: strings.Repeat("有效内容。", 200)}, rawHTML: `<div id="root"></div>`, want: false},
 	}
 	for _, c := range cases {
-		got, reason := shouldRender(c.res, c.err)
+		got, reason := shouldRender(c.res, c.err, c.rawHTML)
 		if got != c.want {
-			t.Fatalf("%s: 期望 %v,实际 %v", c.name, c.want, got)
+			t.Fatalf("%s: 期望 %v,实际 %v(原因 %q)", c.name, c.want, got, reason)
 		}
 		if c.contain != "" && !strings.Contains(reason, c.contain) {
 			t.Fatalf("%s: 原因 %q 应包含 %q", c.name, reason, c.contain)
