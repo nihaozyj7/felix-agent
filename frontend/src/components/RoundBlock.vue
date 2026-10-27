@@ -117,8 +117,20 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
 });
 
 /* ---------- 思考流预览(模型正在思考时在状态行下方内联显示) ---------- */
-/** 预览最多取思考正文末尾的字符数(约 3 行;CSS 再用 max-height 兜底,不依赖精确字数) */
+/** 预览最多取思考正文末尾的字符数(高度另由 CSS 固定为 3 行,不依赖精确字数) */
 const PEEK_CHARS = 120;
+
+/**
+ * 压平思考正文里的换行与连续空白:全部替换成单个空格。
+ *
+ * 模型的思考正文换行非常多(常见一句一行、段间空行),而预览只有 3 行高度——
+ * 保留换行会让空行/短行把高度占满,一屏只看得到几个字;压平成连续文本后,
+ * 3 行能稳定装满内容,读起来是「正在想的一段话」而不是碎片。
+ * (完整思考正文带换行,点开本轮详情仍可看到原本排版。)
+ */
+function flattenPeek(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
 
 /**
  * 思考流预览:模型「正在思考」时,把该思考段正文的末尾一截内联显示在状态行下方,
@@ -126,13 +138,13 @@ const PEEK_CHARS = 120;
  *
  * 只在「最后活动的段是仍在输出的思考段」时出现:工具执行、正文输出、回复完成后都自动消失
  * (回看全文仍走工具条展开);已经展开详情时不重复显示(展开区里就是完整思考正文)。
- * 取尾部而不是开头——思考内容持续增长,末尾才是「此刻在想什么」。
+ * 先压平换行再取尾部——末尾才是「此刻在想什么」,且压平后取到的字数才等于实际可见字数。
  */
 const thinkPeek = computed(() => {
   if (!props.streaming || open.value) return '';
   const s = runningSeg.value;
   if (!s || s.type !== 'think' || !s.open || !s.text) return '';
-  return s.text.slice(-PEEK_CHARS);
+  return flattenPeek(s.text).slice(-PEEK_CHARS);
 });
 
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
