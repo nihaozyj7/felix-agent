@@ -69,7 +69,7 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
     <!-- 左区:工作区路径 -->
     <div class="flex items-center gap-1 min-w-0">
       <button
-        class="sb-btn max-w-[min(300px,26vw)] overflow-hidden text-ellipsis cursor-pointer disabled:cursor-default hover:bg-[var(--text-secondary)] max-[760px]:hidden"
+        class="sb-btn max-w-[min(300px,26vw)] overflow-hidden text-ellipsis cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text active:bg-hover-overlay-strong disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-text-secondary disabled:active:bg-transparent max-[760px]:hidden"
         :title="workspace ? `打开工作区: ${workspace}` : '尚未创建工作区'"
         :disabled="!workspace"
         @click="onOpenWorkspace"
