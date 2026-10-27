@@ -261,19 +261,19 @@ export interface Conversation {
   thinking?: ThinkingLevel;
   /** 自动批准(仅当前对话):勾选后自动同意所有审批项——工具授权自动「允许一次」、
    *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过。
-   *  undefined/false = 关闭(手动确认)。随 localStorage 索引持久化。 */
+   *  undefined/false = 关闭(手动确认)。随 UI 状态索引持久化。 */
   autoApprove?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。
    * summary = 摘要文本;count = 已覆盖的「过滤后历史条数」
-   * (toHistory 输出口径,即后端跳过前 count 条)。随 localStorage 持久化。 */
+   * (toHistory 输出口径,即后端跳过前 count 条)。随 UI 状态持久化。 */
   compacted?: { summary: string; count: number };
 }
 
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];
 
-/** 应用设置(设置面板,持久化在 Go settings.json / 浏览器 localStorage) */
+/** 应用设置(设置面板,持久化在 Go settings.json;主题另存 UI 状态镜像用于首帧防闪) */
 export interface Settings {
   apiServer: string;
   apiKey: string;

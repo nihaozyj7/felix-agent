@@ -1,11 +1,12 @@
 import { ref } from 'vue';
 import type { Settings } from '../types';
 import { SOUND_STYLES } from '../utils/notification';
+import { readThemeMirror, writeThemeMirror } from '../utils/theme';
 
 /**
  * 设置状态与持久化 composable(从 App.vue 抽出的第 1 块):
  *
- * - `settings` 启动先用 localStorage 主题镜像兜底,再由 Go `GetConfig` 回填
+ * - `settings` 启动先用主题镜像兜底(后端 UI 状态优先),再由 Go `GetConfig` 回填
  * - `persistSettings` 归一化后写内存 + 主题镜像 + Go `SaveConfig`(静默)
  * - `normalizeSettings` 独立导出,供其它调用点(如启动加载)复用
  */
@@ -105,17 +106,12 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   return base;
 }
 
-/* 初始 theme 从 wrc-theme 镜像读取(index.html 内联脚本同源),避免首帧用默认
- * dark 覆盖内联脚本已预设的浅色主题、造成二次闪烁;真实值随后由 GetConfig 回填。 */
+/* 初始 theme 从主题镜像读取(后端 UI 状态优先,回退 localStorage 的 wrc-theme;
+ * index.html 内联脚本用同一份镜像预设 data-theme),避免首帧用默认 dark 覆盖
+ * 已预设的浅色主题、造成二次闪烁;真实值随后由 GetConfig 回填。 */
 export function readInitialSettings(): Settings {
-  let theme: Settings['theme'] = DEFAULT_SETTINGS.theme;
-  try {
-    const t = window.localStorage.getItem('wrc-theme');
-    if (t === 'light' || t === 'dark') theme = t;
-  } catch {
-    /* ignore */
-  }
-  return { ...DEFAULT_SETTINGS, theme };
+  const mirror = readThemeMirror();
+  return { ...DEFAULT_SETTINGS, theme: mirror ?? DEFAULT_SETTINGS.theme };
 }
 
 export interface UseSettingsOptions {
@@ -134,12 +130,8 @@ export function useSettings(opts: UseSettingsOptions = {}) {
   const persistSettings = (data: Settings) => {
     const normalized = normalizeSettings(data);
     settings.value = normalized;
-    /* 主题镜像:index.html 内联脚本据此预设 data-theme,防启动闪烁 */
-    try {
-      window.localStorage.setItem('wrc-theme', normalized.theme);
-    } catch {
-      /* ignore */
-    }
+    /* 主题镜像(UI 状态存储 + localStorage 首帧防闪镜像) */
+    writeThemeMirror(normalized.theme);
     const go = window.go;
     if (go?.main?.App?.SaveConfig) {
       go.main.App.SaveConfig(normalized).catch(() => opts.onSaveError?.('设置保存失败'));

@@ -6,8 +6,10 @@
  * 的平均速度,作为下一次 AI 回复气泡内文字逐字播放的速率——渲染节奏跟随
  * 模型真实输出速度,而非固定限速。
  *
- * 存储:localStorage(wrc-ai-speeds),按模型名分组,每条回复一个样本。
+ * 存储:UI 状态存储(wrc-ai-speeds,后端 %AppData%\Felix\uistate\),按模型名分组,每条回复一个样本。
  */
+
+import { getItem, setItem } from './uiStore';
 
 export const SPEED_FALLBACK = 100; // 无历史时的兜底速率(字符/秒)
 
@@ -24,7 +26,7 @@ const AVG_COUNT = 3; // 取最近几条平均
 
 function load(): SpeedSample[] {
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = getItem(KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? (arr as SpeedSample[]) : [];
@@ -35,9 +37,9 @@ function load(): SpeedSample[] {
 
 function save(samples: SpeedSample[]) {
   try {
-    window.localStorage.setItem(KEY, JSON.stringify(samples));
+    setItem(KEY, JSON.stringify(samples));
   } catch {
-    /* localStorage 满/不可用时忽略:播放回退兜底速率 */
+    /* 存储不可用时忽略:播放回退兜底速率 */
   }
 }
 
@@ -95,7 +97,7 @@ interface RatioSample {
 
 function loadRatios(): RatioSample[] {
   try {
-    const raw = window.localStorage.getItem(RATIO_KEY);
+    const raw = getItem(RATIO_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? (arr as RatioSample[]) : [];
@@ -106,7 +108,7 @@ function loadRatios(): RatioSample[] {
 
 function saveRatios(samples: RatioSample[]) {
   try {
-    window.localStorage.setItem(RATIO_KEY, JSON.stringify(samples));
+    setItem(RATIO_KEY, JSON.stringify(samples));
   } catch {
     /* 忽略:估算回退默认比例 */
   }
