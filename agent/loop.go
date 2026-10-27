@@ -323,7 +323,21 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				},
 			)
 			if err == nil {
-				break
+				/* 流「干净地」提前断开(上游/网关把连接关了,既没有 [DONE] 也没有
+				 * finish_reason)且这一轮什么也没产出时,当作传输层失败重试:
+				 * 否则会拿前面几轮累积的正文拼一个"正常结束"的 done,用户看到的就是
+				 * 「思考到一半莫名中断,也没报错」(实测踩过:上游 TLS 连接中断,
+				 * 网关写完之后直接关连接,bee 侧 scanner 无错、静默结束)。
+				 * 只在这一轮没有任何正文/工具调用时重试,已有内容的截断仍交给下面的
+				 * 自动续跑逻辑处理(那里会把上文回填、让模型从中断处继续)。
+				 * 要求 finish_reason 为空:个别兼容实现不吐 [DONE] 但会正常给
+				 * finish_reason,那种不该被当成失败反复重试。 */
+				if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
+					strings.TrimSpace(resp.Content) == "" {
+					err = fmt.Errorf("响应流提前断开(未收到结束标记,且本轮没有任何正文)")
+				} else {
+					break
+				}
 			}
 			if attempt >= modelRetryMax {
 				break
