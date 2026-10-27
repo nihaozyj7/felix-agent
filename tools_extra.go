@@ -325,12 +325,12 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "对文件做一处精确文本替换(把 old 替换成 new)。参数传 {path, old, new, replace_all}。old 必须精确匹配原文(含换行用 \\n),否则报错;换行符已做容错:old 里写 \\n 或 \\r\\n 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格,文件开头的 UTF-8 BOM 也不影响匹配;old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。仅限工作区内文件。需要改多处或改多文件时,在一次回复里并行发起多个 edit 调用即可。",
+		Description: "对文件做一处精确文本替换(把 old 替换成 new)。参数传 {path, old, new, replace_all}。old 必须精确匹配原文(含换行用 \\n),否则报错;换行符已做容错:old 里写 \\n 或 \\r\\n 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格,文件开头的 UTF-8 BOM 也不影响匹配;old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。相对路径锚定工作区;工作区外绝对路径会弹出确认条,用户允许后放行。需要改多处或改多文件时,在一次回复里并行发起多个 edit 调用即可。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或工作区内绝对路径" },
+				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或绝对路径(工作区外需用户确认一次)" },
 				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
 				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
 				"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }

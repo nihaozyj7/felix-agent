@@ -20,7 +20,15 @@ const (
 	ChangedFilesKey CtxKey = "changedFiles" // 本次请求写操作变更的文件(*[]string,相对工作区路径)
 	CallIdKey       CtxKey = "callId"       // 当前工具调用 id
 	RequestIdKey    CtxKey = "requestId"    // 当前请求 id
+	OutsideWriteKey CtxKey = "outsideWrite" // 本次调用已获用户授权写工作区外路径(bool)
 )
+
+// OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
+// 引擎在确认条放行后注入,写工具据此跳过工作区归属校验。
+func OutsideWriteApproved(ctx context.Context) bool {
+	v, _ := ctx.Value(OutsideWriteKey).(bool)
+	return v
+}
 
 // Workspace 取当前对话工作区绝对路径。
 func Workspace(ctx context.Context) string {

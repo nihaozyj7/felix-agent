@@ -54,6 +54,9 @@ type Host interface {
 
 	// ToolAskConfirmed 返回指定工具调用 id 是否已被用户确认(单工具 ask 覆盖时复查)。
 	ToolAskConfirmed(callId string) bool
+	// OutsideWriteTarget 判断一次写工具调用是否指向当前对话工作区之外的路径。
+	// 返回越界目标的绝对路径(空串表示不涉及或以工作区为目标)。
+	OutsideWriteTarget(tool string, args json.RawMessage, ws string) string
 	// CommandYoloSkip 判断 run_command 在 yolo 模式下是否可直接放行(命令级风险)。
 	CommandYoloSkip(cfg Config, tool *Tool, args json.RawMessage, ws string) bool
 	// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。

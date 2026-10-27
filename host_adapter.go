@@ -125,6 +125,11 @@ func buildAgentSystem(cfg Settings, ws string) string {
 // ToolAskConfirmed 返回指定工具调用 id 是否已被用户确认。
 func (a *App) ToolAskConfirmed(callId string) bool { return a.toolAskConfirmed(callId) }
 
+// OutsideWriteTarget 判断写工具调用是否指向当前对话工作区之外的路径。
+func (a *App) OutsideWriteTarget(tool string, args json.RawMessage, ws string) string {
+	return outsideWriteTarget(tool, args, ws)
+}
+
 // CommandYoloSkip 判断 run_command 在 yolo 模式下是否可直接放行(命令级风险)。
 func (a *App) CommandYoloSkip(cfg agent.Config, tool *agent.Tool, args json.RawMessage, ws string) bool {
 	if tool.Name != "run_command" || cfg.PermissionMode != "yolo" {

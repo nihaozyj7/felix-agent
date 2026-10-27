@@ -293,7 +293,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 ## 数据与安全
 
 - 数据目录:`%AppData%\Felix\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`uistate\`(UI 状态:对话索引 + 界面偏好)、`workspace\`(对话工作区,仅供 agent/用户使用 + index.json 映射)、`git\`(内置回退 git 元数据与提交快照)、`conversations\`(对话消息快照)、`toolcache\`(工作区外工具结果缓存);
-- 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
+- 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);目标在工作区外时**不再直接拒绝**,而是由引擎强制弹一次确认条(`agent/loop.go` 的 `OutsideWriteTarget`,任何权限模式下都要问;对话开启「自动批准」时前端自动应答),允许后本次调用写入放行(`agent.OutsideWriteKey`),拒绝则回填错误给模型;`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
 - 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、输出捕获有上限(头 256KB + 尾 32KB,溢出提示省略字节数,stdout/stderr 并发写加锁)、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
 
