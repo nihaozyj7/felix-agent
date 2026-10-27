@@ -542,24 +542,39 @@ const sendPrompt = (
     clearStopHandle: () => streamStops.delete(convId),
   });
 
-  /* 流式结束收尾:标题生成(首条消息)与自动 git 提交(对话快照 + 工作区改动) */
+  /* 首条消息 → 用标题模型生成标题与摘要(覆盖发送时的文本截断)。
+   * 在 done 事件里立即发起,不依赖气泡播放完成:窗口最小化/切后台时
+   * requestAnimationFrame 会被暂停,播放回调迟迟不触发,标题就会一直停在截断。 */
+  const generateMeta = () => {
+    if (!isFirst) return;
+    if (!settings.value.titleModel) {
+      console.warn('[meta] 未配置标题生成模型,标题保持文本截断');
+      return;
+    }
+    go.main.App.GenerateMeta(prompt)
+      .then((res) => {
+        if (res.error) {
+          console.warn('[meta] 标题生成失败:', res.error);
+          toastMsg(`标题生成失败:${res.error}`);
+          return;
+        }
+        if (res.title || res.summary) {
+          patchConv(convId, {
+            ...(res.title ? { title: res.title } : {}),
+            ...(res.summary ? { summary: res.summary } : {}),
+          });
+        }
+      })
+      .catch((e) => {
+        console.warn('[meta] 标题生成异常:', e);
+        toastMsg('标题生成失败:调用出错');
+      });
+  };
+
+  /* 流式结束收尾:自动 git 提交(对话快照 + 工作区改动) */
   const finishDone = () => {
     /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
      * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
-
-    /* 首条消息 → 用标题模型生成标题与摘要 */
-    if (isFirst && settings.value.titleModel) {
-      go.main.App.GenerateMeta(prompt)
-        .then((res) => {
-          if (!res.error && (res.title || res.summary)) {
-            patchConv(convId, {
-              ...(res.title ? { title: res.title } : {}),
-              ...(res.summary ? { summary: res.summary } : {}),
-            });
-          }
-        })
-        .catch(() => undefined);
-    }
 
     /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
      * 延后一拍读取最新 conversations(含刚回填的回复)。 */
@@ -614,6 +629,8 @@ const sendPrompt = (
          * (严格段序不跳过),播放完成回调 player 内部统一收尾。
          * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
         player.markDone(ev);
+        /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
+        generateMeta();
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle);
         break;
