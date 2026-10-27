@@ -163,12 +163,12 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
-| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历) | tools.go |
-| `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件 | tools.go |
+| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历;描述引导「探索第一步:先看结构」) | tools.go |
+| `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件;**描述引导「先定位后精读」**:探索代码库时先用 `glob`/`grep` 拿到「文件:行号」,再按区间只读命中处,避免整文件读入上下文 | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
-| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
+| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条;定位代码首选,拿到「文件:行号」后配合 `read` 区间精读) | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
-| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
+| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条;先筛候选文件再 `grep` 定位) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;调用后暂停等待用户填写提交 | tools_extra.go |
 | `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
@@ -187,12 +187,23 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 扫描优先级从低到高:默认目录(AppData,永远扫描)→ 用户添加目录 → 工作区 `skills/`(同名后者覆盖前者);`DisabledSkills` 过滤停用。扫描结果以「名称 + 描述」一行式索引注入 system prompt(≤4000 字符,正文永不进前缀),模型用 `use_skill` 按需加载正文到当前回合。
 
+内置技能(`builtinSkills`,启动时落地到默认目录;**仅在目标文件不存在时写入**,不覆盖用户编辑):
+
+- `coding`:编程工作流指导(架构先行 → 先探索后动手 → 小步修改与版本管理 → 每步验证 → 任务计划与签收);
+- `explore`:**代码库探索与信息压缩协议**——四步探索法(`ls` 看结构 → `glob` 筛候选 → `grep` 定位符号 → `read` 区间精读)、信息压缩纪律(回复只写结论 + 「文件:行号」引用,不复述代码原文、不列举读过的文件)、结论沉淀(重要结论用 `remember` 写进 `MEMORY.md`)、收敛规则(搜索 3 轮无命中 / 候选过多 / 前提有歧义时用 `ask_user` 问用户)。
+
+> `explore` 是「子代理收益」的提示词实现:要解决的真实痛点是「回答一个问题需要读十几个文件,而答案只有几百字」。这些文件细节若留在主上下文里会持续占用后续每一轮的预算,子代理通过独立上下文隔离它们;而 `explore` 用「工具调用留过程、回复只留结论 + 记忆沉淀」达到同样的**信息压缩**效果,不引入嵌套循环、独立用量口径与事件隔离等复杂度。
+>
+> 相比之下,子代理的独有收益只剩「并行多个子任务」——在单人桌面、串行对话、用户盯着气泡的使用形态下,暂不引入。
+
 ### 记忆
 
 - 工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`remember`/`forget` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变 + 工具 schema 顺序固定,利于供应商侧 prompt-cache 命中。
+- 记忆段末尾恒常追加一条**记忆约定**提示(固定措辞 + 固定位置,参与前缀缓存;工作区为空时不注入):要求探索/排查得到的长期结论(项目结构、模块职责、关键文件位置、踩过的坑)用 `remember` 写进 `MEMORY.md`——上下文压缩与滑动窗口会把早期回合整体移出,只靠上下文记不住。
 
 ### 上下文管理(context.go / toolcache.go)
 
+- **工具描述引导「先定位后精读」**:`ls`/`glob`/`grep`/`read` 的 description 统一写明「先看结构 → 筛候选文件 → 定位符号 → 区间精读」,并明确禁止「为了解结构而通读整个文件」——不改动任何执行逻辑,只靠工具说明降低「探索式通读」造成的上下文污染(配合 `explore` 技能效果更好);
 - **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\bee\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read` 自行翻页;
 - **摘要压缩**(窗口守卫,低频触发):每轮调用前 token 估算(中文字符加权),超过 `上下文上限 × 压缩阈值%` 时:① 免费裁剪旧工具往返组(不调模型)→ ② 仍超预算则调标题模型把最旧完整回合压成摘要(保底保留最近 2 个回合,摘要块永不被再压缩)→ ③ 摘要失败降级直接丢弃(被移除的原始消息直接丢弃,不落盘归档);压缩进度(`compactedSummary`/`compactedCount`)由前端回传,下次请求直接复用摘要,避免重复压缩;
 - 前端提供「上下文画布」弹窗(`ContextManagerModal`),分两个视图:
