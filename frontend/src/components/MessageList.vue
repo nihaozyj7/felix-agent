@@ -32,7 +32,8 @@ const props = defineProps<{
   /** 回退到此回复(截断其后对话 + 代码回到该版本) */
   onRevertHere: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
-  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  /** 打开编辑回复的弹层(App 层单例) */
+  onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
@@ -424,7 +425,7 @@ watch(
           :on-regenerate="onRegenerate"
           :on-revert-here="onRevertHere"
           :on-fork="onFork"
-          :on-edit-msg="onEditMsg"
+          :on-start-edit="onStartEdit"
           :on-delete-msg="onDeleteMsg"
           :on-reanswer="onReanswer"
           :on-open-path="onOpenPath"

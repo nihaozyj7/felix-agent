@@ -51,7 +51,8 @@ const props = defineProps<{
   /** 回退到此回复:截断其后对话,并把工作区代码回退到该回复完成时的版本 */
   onRevertHere: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
-  onEditMsg: (convId: string, msgId: string, text: string) => void;
+  /** 打开编辑回复的弹层(编辑表单在 App 层,避免虚拟滚动卸载消息时丢草稿) */
+  onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
@@ -214,8 +215,6 @@ const attachSteps = computed<ProcessStep[]>(() =>
 
 /* ---------- 复制 / 编辑 ---------- */
 const copied = ref(false);
-const editing = ref(false);
-const draft = ref('');
 
 const handleCopy = () => {
   /* 复制全文:正文段(含 --- 分隔);旧消息回退 msg.text */
@@ -227,13 +226,9 @@ const handleCopy = () => {
     .catch(() => undefined);
 };
 
+/* 编辑改为弹层(App 层单例):这里只把当前正文交上去,不再维护内联表单状态 */
 const startEdit = () => {
-  draft.value = props.msg.text || '';
-  editing.value = true;
-};
-const saveEdit = () => {
-  props.onEditMsg(props.convId, props.msg.id, draft.value);
-  editing.value = false;
+  props.onStartEdit(props.convId, props.msg.id, props.msg.text || '');
 };
 
 const totalChars = computed(() => segmentsToFullText(segs.value).length + segmentsToThink(segs.value).length);
@@ -272,20 +267,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
       <LogoMark />
     </div>
     <div class="max-w-[78%] min-w-0 flex flex-col gap-1">
-      <!-- 编辑态 -->
-      <div v-if="editing" class="bubble ai">
-        <textarea
-          class="w-full min-h-[60px] resize-y bg-default border border-status rounded-md px-2.5 py-2 text-sm leading-normal text-text outline-none"
-          :value="draft"
-          @input="draft = ($event.target as HTMLTextAreaElement).value"
-          spellcheck="false"
-        />
-        <div class="flex gap-1.5 mt-1.5 justify-end">
-          <button class="btn-ghost" @click="editing = false">取消</button>
-          <button class="btn-solid" @click="saveEdit">保存</button>
-        </div>
-      </div>
-      <div v-else class="flex flex-col gap-1.5 min-w-0">
+      <div class="flex flex-col gap-1.5 min-w-0">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
