@@ -1589,7 +1589,7 @@ const sendHint = computed(
             <div class="group-head">
               <span class="section-no">03</span>
               <span class="group-title">MCP 工具</span>
-              <span class="group-note">仅开关;展开可单独管理其中工具</span>
+              <span class="group-note">服务器启停在「MCP」分区;这里只控制单个工具</span>
             </div>
             <div v-if="!mcpStatus || mcpStatus.length === 0" class="hint" style="margin-top: 6px">
               暂无已连接的 MCP 服务器(在「MCP」分区配置并连接后出现)
@@ -1601,7 +1601,7 @@ const sendHint = computed(
                 role="button"
                 tabindex="0"
                 :aria-expanded="!!expandedMCP[server.name]"
-                @click="(e: MouseEvent) => { if ((e.target as HTMLElement).closest('label.switch')) return; expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }; }"
+                @click="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
                 @keydown.enter.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
                 @keydown.space.prevent="expandedMCP = { ...expandedMCP, [server.name]: !expandedMCP[server.name] }"
               >
@@ -1614,15 +1614,9 @@ const sendHint = computed(
                   </span>
                   <span class="mcp-sub">{{ server.toolCount }} 个工具</span>
                 </div>
-                <label class="switch" :title="draft.mcpServers.find((s) => s.name === server.name)?.enabled ? '点击停用' : '点击启用'">
-                  <input
-                    type="checkbox"
-                    :checked="draft.mcpServers.find((s) => s.name === server.name)?.enabled ?? false"
-                    @change="toggleMCPServer(server.name, ($event.target as HTMLInputElement).checked)"
-                    :aria-label="`启用 ${server.name}`"
-                  />
-                  <span></span>
-                </label>
+                <!-- 服务器启停不在这里重复提供开关(唯一入口是「MCP」分区),只做状态提示 -->
+                <span v-if="server.status === 'disabled'" class="mcp-server-note">已停用 · 去「MCP」分区启用</span>
+                <span v-else-if="server.status !== 'connected'" class="mcp-server-note err" :title="server.error || ''">未连接 · 去「MCP」分区检查</span>
               </div>
               <div class="mcp-tools">
                 <div v-for="tool in server.tools" :key="tool.name" class="mcp-tool-item" :class="{ on: !draft.disabledTools.includes(tool.name) }">
