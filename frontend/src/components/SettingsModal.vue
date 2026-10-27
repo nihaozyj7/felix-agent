@@ -141,9 +141,14 @@ const { activeTab, contentEl, scrollToSection, onContentScroll, resetNav } = use
 const showKey = ref(false);
 const showSearchKey = ref(false);
 const fetching = ref(false);
+/* 可添加的模型候选(API /models 拉取结果,null = 尚未拉取) */
 const candidates = ref<string[] | null>(null);
 const fetchError = ref<string | null>(null);
-const customModel = ref('');
+/* ---- 添加模型:展开态 + 可输入下拉 ---- */
+const addingModel = ref(false);
+const modelNameInput = ref('');
+const modelComboOpen = ref(false);
+const modelNameRef = ref<HTMLInputElement | null>(null);
 /* 连接测试状态 */
 const connState = ref<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null });
 const testing = ref(false);
@@ -194,7 +199,9 @@ watch(
     showKey.value = false;
     candidates.value = null;
     fetchError.value = null;
-    customModel.value = '';
+    addingModel.value = false;
+    modelNameInput.value = '';
+    modelComboOpen.value = false;
     mcpStatus.value = null;
     mcpDraft.value = emptyServerDraft();
     editingServer.value = null;
@@ -379,6 +386,55 @@ const removeModel = (m: string) => {
 
 const setDefault = (m: string) => {
   if (draft.value.models.includes(m)) set('defaultModel', m);
+};
+
+/* ---- 添加模型:展开行 + 可输入下拉(点击/聚焦从 API 拉取 /models 候选) ---- */
+
+/** 展开添加行并聚焦输入框 */
+const openAddModel = () => {
+  addingModel.value = true;
+  modelNameInput.value = '';
+  modelComboOpen.value = false;
+  nextTick(() => modelNameRef.value?.focus());
+};
+
+const cancelAddModel = () => {
+  addingModel.value = false;
+  modelNameInput.value = '';
+  modelComboOpen.value = false;
+};
+
+/** 展开候选下拉:首次展开时拉取一次 /models(失败可点重试) */
+const openModelCombo = () => {
+  modelComboOpen.value = true;
+  if (candidates.value === null && !fetching.value) void fetchModels(false);
+};
+
+const pickModelName = (m: string) => {
+  modelNameInput.value = m;
+  modelComboOpen.value = false;
+};
+
+/** 待添加的模型名(去空白;已存在则不可添加) */
+const canAddModel = computed(() => {
+  const name = modelNameInput.value.trim();
+  return !!name && !draft.value.models.includes(name);
+});
+
+/** 候选列表:按输入过滤,已添加的排在后面且置灰 */
+const modelSuggestions = computed(() => {
+  const q = modelNameInput.value.trim().toLowerCase();
+  const list = candidates.value ?? [];
+  const filtered = q ? list.filter((m) => m.toLowerCase().includes(q)) : list;
+  const fresh = filtered.filter((m) => !draft.value.models.includes(m));
+  const added = filtered.filter((m) => draft.value.models.includes(m));
+  return [...fresh, ...added].slice(0, 200);
+});
+
+const confirmAddModel = () => {
+  if (!canAddModel.value) return;
+  addModel(modelNameInput.value);
+  cancelAddModel();
 };
 
 /** 切换模型「图片输入」标记:标识该模型支持图片输入,发送图片附件时据此决定是否直发图片 */
@@ -1046,9 +1102,76 @@ const sendHint = computed(
               <div class="section-head">
                 <span class="section-no">02</span>
                 <span class="section-title">模型列表</span>
+                <button
+                  v-if="!addingModel"
+                  class="btn-outline model-add-open"
+                  title="添加模型(可从 API 的 /models 列表中选择,也可自行输入)"
+                  @click="openAddModel"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="13" height="13"><path d="M12 5v14M5 12h14" /></svg>
+                  添加模型
+                </button>
               </div>
-              <div class="section-desc">新会话默认使用下方「默认对话模型」,可在输入区随时切换。</div>
-              <div v-if="draft.models.length === 0" class="mcp-empty">暂无模型,可添加或从 URL 获取</div>
+              <div class="section-desc">新会话默认使用下方「默认对话模型」,可在输入区随时切换;上下文上限按模型单独设置。</div>
+
+              <!-- 添加模型:模型名是可输入下拉(点击时从 API 拉取 /models 候选) -->
+              <div v-if="addingModel" class="model-add-row">
+                <div class="mm-combo">
+                  <input
+                    ref="modelNameRef"
+                    class="qs-input mm-combo-input"
+                    placeholder="输入模型 ID,或点击展开 API 模型列表"
+                    v-model="modelNameInput"
+                    spellcheck="false"
+                    @focus="openModelCombo"
+                    @click="openModelCombo"
+                    @input="modelComboOpen = true"
+                    @keydown.enter.prevent="confirmAddModel"
+                    @keydown.esc.prevent="modelComboOpen = false"
+                  />
+                  <button
+                    class="mm-combo-btn"
+                    :class="{ open: modelComboOpen }"
+                    :aria-expanded="modelComboOpen"
+                    aria-label="展开可用模型列表"
+                    @click="modelComboOpen ? (modelComboOpen = false) : openModelCombo()"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                  <div v-if="modelComboOpen" class="mm-combo-mask" @click="modelComboOpen = false"></div>
+                  <div v-if="modelComboOpen" class="mm-combo-menu" role="listbox">
+                    <div v-if="fetching" class="mm-combo-tip">正在从 {{ draft.apiServer.trim() || 'API 地址' }}/models 拉取模型…</div>
+                    <div v-else-if="fetchError" class="mm-combo-tip err">
+                      <span>{{ fetchError }}</span>
+                      <button class="mm-combo-retry" @click="() => void fetchModels(false)">重试</button>
+                    </div>
+                    <div v-else-if="modelSuggestions.length === 0" class="mm-combo-tip">
+                      {{ (candidates?.length ?? 0) === 0 ? 'API 未返回模型,可直接输入 ID' : '没有匹配的模型,可直接输入 ID' }}
+                    </div>
+                    <button
+                      v-for="m in modelSuggestions"
+                      :key="m"
+                      type="button"
+                      class="mm-combo-item"
+                      :class="{ added: draft.models.includes(m) }"
+                      :disabled="draft.models.includes(m)"
+                      role="option"
+                      :aria-selected="m === modelNameInput"
+                      @mousedown.prevent
+                      @click="pickModelName(m)"
+                    >
+                      <span class="mm-combo-name">{{ m }}</span>
+                      <span v-if="draft.models.includes(m)" class="mm-combo-mark">已添加</span>
+                    </button>
+                  </div>
+                </div>
+                <button class="btn-solid" :disabled="!canAddModel" @click="confirmAddModel">添加</button>
+                <button class="btn-outline" @click="cancelAddModel">取消</button>
+              </div>
+
+              <div v-if="draft.models.length === 0 && !addingModel" class="mcp-empty">暂无模型,点击右上角「添加模型」</div>
               <div v-else class="model-table">
                 <div class="model-thead">
                   <span class="mt-col-name">模型名称</span>
@@ -1117,36 +1240,7 @@ const sendHint = computed(
                   </span>
                 </div>
               </div>
-              <div class="model-add-row" style="margin-top: 10px; gap: 8px">
-                <input
-                  class="qs-input grow"
-                  placeholder="自定义模型 ID"
-                  v-model="customModel"
-                  @keydown.enter.prevent="() => { addModel(customModel); customModel = ''; }"
-                  spellcheck="false"
-                />
-                <button class="btn-outline" :disabled="!customModel.trim()" @click="() => { addModel(customModel); customModel = ''; }">
-                  添加
-                </button>
-                <button class="btn-outline" :disabled="fetching || !draft.apiServer.trim() || !draft.apiKey.trim()" @click="() => void fetchModels(false)">
-                  {{ fetching ? '获取中…' : '从 URL 获取' }}
-                </button>
-              </div>
-              <div class="hint" style="margin-top: 6px">从 {{ draft.apiServer.trim() || 'API 地址' }}/models 拉取可用模型</div>
-              <div v-if="fetchError" class="hint" style="color: var(--error); margin-top: 4px">{{ fetchError }}</div>
-              <div v-if="candidates" class="candidate-box scroll" style="margin-top: 8px">
-                <div v-if="candidates.length === 0" class="candidate-empty">未获取到模型</div>
-                <button
-                  v-for="m in candidates"
-                  :key="m"
-                  class="candidate-item"
-                  :class="{ added: draft.models.includes(m) }"
-                  @click="() => { if (!draft.models.includes(m)) addModel(m); }"
-                >
-                  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ m }}</span>
-                  <span class="add">{{ draft.models.includes(m) ? '✓' : '+' }}</span>
-                </button>
-              </div>
+              <div class="hint" style="margin-top: 6px">模型列表用于输入区切换;上下文上限按模型单独设置,留空自动匹配</div>
             </div>
 
             <div class="section">

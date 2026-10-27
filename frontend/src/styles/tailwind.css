@@ -191,20 +191,6 @@
   .kbd-rec .hint { @apply text-[0.8em] text-text-secondary; }
   .hint { @apply text-[0.85em] text-text-secondary tracking-[0.01em]; }
 
-  /* ---- 模型管理 / 候选列表 ---- */
-  .candidate-box { @apply mt-2 max-h-[140px] overflow-y-auto border border-border rounded bg-bg p-1; }
-  .candidate-item {
-    @apply flex items-center justify-between gap-2 w-full text-left px-2 py-1.5 rounded-[3px] text-xs text-text;
-  }
-  .candidate-item:hover { @apply bg-hover-overlay; }
-  .candidate-item .add {
-    @apply flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-status text-sm leading-none;
-  }
-  .candidate-item .add:hover { background: rgba(0, 122, 204, 0.15); }
-  .candidate-item.added .add { @apply text-text-secondary cursor-default; }
-  .candidate-item.added:hover .add { background: none; }
-  .candidate-empty { @apply p-2.5 text-center text-xs text-text-secondary; }
-
   /* ---- 通用 ---- */
   .grow { @apply flex-1 min-w-0; }
 
@@ -948,9 +934,47 @@
   .mt-btn.on { @apply text-status; }
   .mt-btn:disabled { @apply cursor-default opacity-100; }
   .mt-btn.mt-del:hover { @apply text-error; }
-  .model-add-row { @apply flex gap-2 mt-2 items-center; }
-  .model-add-row .qs-input { @apply flex-1 min-w-0; }
+  .model-add-open { @apply ml-auto self-center; }
+  .model-add-row { @apply flex gap-2 mt-2 mb-2 items-center; }
+  .model-add-row .btn-solid,
   .model-add-row .btn-outline { @apply flex-none whitespace-nowrap; }
+
+  /* ---- 可输入的下拉框(添加模型:输入 ID + 从 /models 列表选择) ---- */
+  .mm-combo { @apply relative flex-1 min-w-0 flex items-center; }
+  .mm-combo-input { @apply w-full pr-[30px]; }
+  .mm-combo-btn {
+    @apply absolute right-0.5 w-6 h-6 inline-flex items-center justify-center border-none bg-transparent rounded text-text-secondary cursor-pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .mm-combo-btn:hover { @apply bg-hover-overlay text-text; }
+  .mm-combo-btn svg { @apply w-3 h-3; transition: transform 0.15s; }
+  .mm-combo-btn.open svg { transform: rotate(180deg); }
+  .mm-combo-mask { @apply fixed inset-0 z-[30]; }
+  .mm-combo-menu {
+    @apply absolute left-0 top-[calc(100%+4px)] z-[31] flex flex-col w-full max-h-[220px] overflow-y-auto p-1 rounded-md border border-border bg-sidebar;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  }
+  .mm-combo-item {
+    @apply flex items-center justify-between gap-2 w-full px-2 py-1.5 rounded border-none bg-transparent text-left text-text cursor-pointer;
+    font-size: 0.92em;
+    transition: background 0.12s;
+  }
+  .mm-combo-item:hover { @apply bg-hover-overlay; }
+  .mm-combo-item.added { @apply text-text-secondary cursor-default; }
+  .mm-combo-item.added:hover { @apply bg-transparent; }
+  .mm-combo-name { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono; font-size: 0.95em; }
+  .mm-combo-mark { @apply flex-none text-[10px]; }
+  .mm-combo-tip {
+    @apply px-2 py-2 text-text-secondary;
+    font-size: 0.86em;
+    line-height: 1.5;
+  }
+  .mm-combo-tip.err { @apply text-error; }
+  .mm-combo-retry {
+    @apply ml-1 px-1.5 py-0.5 rounded border border-border bg-transparent text-text cursor-pointer;
+    font-size: 0.92em;
+  }
+  .mm-combo-retry:hover { @apply bg-hover-overlay; }
 
   /* ---- 设置 v2:MCP 服务器列表 ---- */
   .mcp-toolbar { @apply flex items-center gap-2.5 mb-2.5; }
