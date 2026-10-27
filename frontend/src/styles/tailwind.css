@@ -575,6 +575,13 @@
   .round-tool-chip.entering {
     animation: tool-chip-in 200ms ease-out both;
   }
+  /* 历史气泡(非流式)里的工具条不播动画:直接呈现最终形态。
+   * 打开历史对话时,首次布局会把放不下的旧调用收起——不加这条的话会看到它们"演一遍"
+   * 收起过程;插入动画同理,只在 AI 实时回复期间才有意义。 */
+  .round-tool-strip.no-anim .round-tool-chip {
+    transition: none;
+    animation: none;
+  }
   /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开 */
   .round-tool-chip.running {
     @apply font-semibold;

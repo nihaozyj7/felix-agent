@@ -308,7 +308,8 @@ const onChipEnterEnd = (key: string) => {
   enteringKeys.value = next;
 };
 
-/** 工具序列变化:登记新 key(只有挂载之后新增的才播进场动画)+ 重算布局 */
+/** 工具序列变化:登记新 key(只有挂载之后新增的才播进场动画)+ 重算布局。
+ * 进场动画只在流式回复期间播:历史气泡的段不会变,即便变(重挂载/布局重算)也不该再演一遍。 */
 watch(
   () => stripItems.value.map((t) => t.key).join('|'),
   () => {
@@ -318,7 +319,7 @@ watch(
       seenKeys.add(t.key);
       fresh.push(t.key);
     }
-    if (fresh.length) {
+    if (fresh.length && props.streaming) {
       const next = new Set(enteringKeys.value);
       fresh.forEach((k) => next.add(k));
       enteringKeys.value = next;
@@ -383,7 +384,11 @@ onBeforeUnmount(() => {
       @keydown.space.prevent="toggle"
     >
       <span class="round-tools-icon"><ToolIcon /></span>
-      <span ref="stripRef" class="round-tool-strip">
+      <span
+        ref="stripRef"
+        class="round-tool-strip"
+        :class="{ 'no-anim': !streaming }"
+      >
         <span
           v-for="t in stripItems"
           :key="t.key"
