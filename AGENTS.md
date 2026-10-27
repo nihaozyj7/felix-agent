@@ -7,7 +7,7 @@
 - 桌面壳:Go + WebView2(Wails v2.13,frameless 自定义标题栏),入口 `main.go`
 - 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite,纯 CSS 变量双主题(深/浅);入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
-- 数据持久化:`%AppData%\Felix\`(settings.json + workspace\<对话id>\);首次启动会把旧的 `%AppData%\bee\` 目录整体迁移过来;前端状态在 localStorage(`wrc-*` key)
+- 数据持久化:`%AppData%\Felix\`(settings.json + uistate\ + workspace\<对话id>\);首次启动会把旧的 `%AppData%\bee\` 目录整体迁移过来;前端状态(对话索引与界面偏好,`wrc-*` key)存后端 `uistate\`(`UIStateLoad/UIStateSave`,启动预热内存镜像),不用 WebView2 的 localStorage(按 exe 名隔离,改名即丢)
 
 ## Commands
 
