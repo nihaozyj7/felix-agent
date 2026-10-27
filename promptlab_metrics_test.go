@@ -295,6 +295,7 @@ func (g *labAgg) summary(t *testing.T) {
 	t.Helper()
 	t.Logf("---- %s (n=%d) ----", g.Label, len(g.Runs))
 	t.Logf("  工具调用中位数      = %d", g.medianInt(func(m labMetrics) int { return m.ToolCalls }))
+	t.Logf("  工具轮数中位数      = %d(正文成本 ≈ 正文token × 轮数)", g.medianInt(func(m labMetrics) int { return m.Rounds }))
 	t.Logf("  ls/grep/glob/read   = %d/%d/%d/%d(中位)",
 		g.medianInt(func(m labMetrics) int { return m.LsCount }),
 		g.medianInt(func(m labMetrics) int { return m.GrepCount }),
