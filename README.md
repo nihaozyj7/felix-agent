@@ -191,7 +191,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色)。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧;弹层打开即自动拉取并显示加载动画,无刷新按钮),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成**本轮文件变更 diff**,以折叠卡片(`FileChangesCard`)展示在回复末尾(+新增/-删除逐行着色);文件列表默认只列**前 3 个**文件,其余折叠在卡片底部的「展开其余 N 个文件 / 收起」按钮里(文件不多于 3 个时该按钮不出现);单个文件可再展开看 unified diff。聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧;弹层打开即自动拉取并显示加载动画,无刷新按钮),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
