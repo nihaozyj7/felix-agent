@@ -153,7 +153,6 @@ const testing = ref(false);
 const mcpStatus = ref<MCPStatus[] | null>(null);
 const mcpDraft = ref<MCPServerDraft>(emptyServerDraft());
 const editingServer = ref<string | null>(null);
-const mcpBusy = ref(false);
 const mcpError = ref<string | null>(null);
 const mcpModalOpen = ref(false);
 
@@ -177,12 +176,78 @@ const recText = ref<string | null>(null);
 /* 工具 tab:MCP 服务器展开集合(服务器名 → 是否展开) */
 const expandedMCP = ref<Record<string, boolean>>({});
 
+/* ================= 自动扫描(MCP 状态 + 技能列表) ================= */
+
+/* 定时静默比对的间隔:设置页打开期间生效,数据无变化时不触发任何重渲染 */
+const AUTO_SCAN_MS = 5000;
+let autoScanTimer: number | null = null;
+
+/** 粗粒度深比较:结果相同就不更新,避免无谓的界面抖动 */
+const sameJSON = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** 静默扫描技能(默认目录 + 用户目录) */
+const scanSkillsQuiet = async () => {
+  try {
+    const [list, dir] = await Promise.all([props.onListSkills(), props.onDefaultSkillDir()]);
+    if (!sameJSON(list, skills.value)) skills.value = Array.isArray(list) ? list : [];
+    if (dir !== defaultSkillDir.value) defaultSkillDir.value = dir;
+    skillError.value = null;
+  } catch (e) {
+    skillError.value = e instanceof Error ? e.message : String(e);
+  }
+};
+
+/** 静默读取 MCP 连接状态(只读,不触发重连) */
+const scanMCPQuiet = async () => {
+  try {
+    const api = window.go?.main?.App;
+    if (!api?.MCPStatusList) return;
+    const st = await api.MCPStatusList();
+    if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
+  } catch {
+    /* 轮询失败静默忽略:界面保留上一次结果 */
+  }
+};
+
+/** 一次扫描:full=true 时先按当前设置重连/校验 MCP(进入设置时用) */
+const autoScan = async (full: boolean) => {
+  if (full) {
+    try {
+      const st = await props.onRefreshMCP();
+      if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
+      mcpError.value = null;
+    } catch (e) {
+      mcpError.value = e instanceof Error ? e.message : String(e);
+    }
+  } else {
+    await scanMCPQuiet();
+  }
+  await scanSkillsQuiet();
+};
+
+/** 设置页打开期间自动扫描(进入即扫 + 定时比对) */
+const startAutoScan = () => {
+  stopAutoScan();
+  void autoScan(true);
+  autoScanTimer = window.setInterval(() => void autoScan(false), AUTO_SCAN_MS);
+};
+
+const stopAutoScan = () => {
+  if (autoScanTimer !== null) {
+    window.clearInterval(autoScanTimer);
+    autoScanTimer = null;
+  }
+};
+
 /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入)。
  * immediate:组件由外层 v-if 控制、仅在打开时创建,创建瞬间即执行重置。 */
 watch(
   () => props.open,
   (open) => {
-    if (!open) return;
+    if (!open) {
+      stopAutoScan();
+      return;
+    }
     /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
     draft.value = { ...props.initial };
     activeTab.value = 'appearance';
@@ -215,9 +280,8 @@ watch(
       .catch(() => {
         sysFonts.value = [];
       });
-    if (props.initial.mcpServers.some((s) => s.enabled)) {
-      props.onRefreshMCP().then((st) => { mcpStatus.value = st; }).catch(() => undefined);
-    }
+    /* 打开即自动扫描(重连/校验 MCP + 重扫技能),之后定时静默比对,有变化才刷新界面 */
+    startAutoScan();
   },
   { immediate: true }
 );
@@ -241,9 +305,10 @@ watch(
   { immediate: true }
 );
 
-/* 卸载时清理保存状态定时器 */
+/* 卸载时清理保存状态定时器与自动扫描 */
 onBeforeUnmount(() => {
   if (saveTimer !== null) window.clearTimeout(saveTimer);
+  stopAutoScan();
 });
 
 /* 录制自定义快捷键:在全局 keydown 捕获阶段处理(设置面板打开且录制中才生效)。
@@ -549,19 +614,6 @@ const editMCPServer = (s: MCPServer) => {
     url: s.url || '',
     headers: kvToText(s.headers),
   };
-};
-
-const refreshMCP = async () => {
-  mcpBusy.value = true;
-  mcpError.value = null;
-  try {
-    const st = await props.onRefreshMCP();
-    mcpStatus.value = st;
-  } catch (e) {
-    mcpError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    mcpBusy.value = false;
-  }
 };
 
 const openNewMCP = () => {
@@ -1243,13 +1295,11 @@ const sendHint = computed(
             <div class="mcp-toolbar">
               <span class="hint">
                 已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器 · 配置存于 <span class="mono">settings.json</span>
+                <span class="auto-scan-note">· 状态自动刷新</span>
               </span>
               <button class="btn-solid" @click="openNewMCP">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="13" height="13"><path d="M12 5v14M5 12h14" /></svg>
                 创建 MCP 服务器
-              </button>
-              <button class="btn-outline" :disabled="mcpBusy" @click="() => void refreshMCP()">
-                {{ mcpBusy ? '连接中…' : '刷新连接' }}
               </button>
             </div>
 
@@ -1294,7 +1344,7 @@ const sendHint = computed(
           <!-- ===== 技能 ===== -->
           <section id="set-sec-skills" class="set-section">
             <div class="mcp-toolbar">
-              <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描。</span>
+              <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描,新增/删除后自动更新。</span>
               <button class="btn-outline" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
                 打开技能目录
@@ -1312,7 +1362,6 @@ const sendHint = computed(
               />
               <button class="btn-outline" @click="browseSkillDir">浏览</button>
               <button class="btn-outline" :disabled="!newSkillDir.trim()" @click="() => void addSkillDir(newSkillDir)">添加</button>
-              <button class="btn-outline" @click="() => void loadSkills()">扫描</button>
             </div>
             <div class="skill-dirs" style="margin-top: 8px">
               <div v-if="defaultSkillDir" class="agent-item">
