@@ -4,6 +4,7 @@ import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../t
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
+import { useSettingsScan } from '../composables/useSettingsScan';
 import type { SoundStyle } from '../utils/notification';
 
 const props = defineProps<{
@@ -151,18 +152,21 @@ const customModel = ref('');
 const connState = ref<{ text: string; ok: boolean | null }>({ text: '— 未测试', ok: null });
 const testing = ref(false);
 
-/* MCP tab 状态 */
-const mcpStatus = ref<MCPStatus[] | null>(null);
+/* MCP 状态与技能列表由 composables/useSettingsScan 持有(getter 注入避免 props 循环依赖) */
+const scan = useSettingsScan({
+  onRefreshMCP: () => props.onRefreshMCP(),
+  onListSkills: () => props.onListSkills(),
+  onDefaultSkillDir: () => props.onDefaultSkillDir(),
+});
+const { mcpStatus, mcpError, skills, defaultSkillDir, skillError, startAutoScan, stopAutoScan } = scan;
+
+/* MCP 编辑表单 */
 const mcpDraft = ref<MCPServerDraft>(emptyServerDraft());
 const editingServer = ref<string | null>(null);
-const mcpError = ref<string | null>(null);
 const mcpModalOpen = ref(false);
 
-/* 技能 tab 状态 */
-const skills = ref<Skill[]>([]);
-const defaultSkillDir = ref('');
+/* 技能:待添加的目录输入框 */
 const newSkillDir = ref('');
-const skillError = ref<string | null>(null);
 
 /* 底部保存状态 */
 const saveState = ref('● 已保存');
@@ -177,69 +181,6 @@ const recText = ref<string | null>(null);
 
 /* 工具 tab:MCP 服务器展开集合(服务器名 → 是否展开) */
 const expandedMCP = ref<Record<string, boolean>>({});
-
-/* ================= 自动扫描(MCP 状态 + 技能列表) ================= */
-
-/* 定时静默比对的间隔:设置页打开期间生效,数据无变化时不触发任何重渲染 */
-const AUTO_SCAN_MS = 5000;
-let autoScanTimer: number | null = null;
-
-/** 粗粒度深比较:结果相同就不更新,避免无谓的界面抖动 */
-const sameJSON = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-/** 静默扫描技能(默认目录 + 用户目录) */
-const scanSkillsQuiet = async () => {
-  try {
-    const [list, dir] = await Promise.all([props.onListSkills(), props.onDefaultSkillDir()]);
-    if (!sameJSON(list, skills.value)) skills.value = Array.isArray(list) ? list : [];
-    if (dir !== defaultSkillDir.value) defaultSkillDir.value = dir;
-    skillError.value = null;
-  } catch (e) {
-    skillError.value = e instanceof Error ? e.message : String(e);
-  }
-};
-
-/** 静默读取 MCP 连接状态(只读,不触发重连) */
-const scanMCPQuiet = async () => {
-  try {
-    const api = window.go?.main?.App;
-    if (!api?.MCPStatusList) return;
-    const st = await api.MCPStatusList();
-    if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
-  } catch {
-    /* 轮询失败静默忽略:界面保留上一次结果 */
-  }
-};
-
-/** 一次扫描:full=true 时先按当前设置重连/校验 MCP(进入设置时用) */
-const autoScan = async (full: boolean) => {
-  if (full) {
-    try {
-      const st = await props.onRefreshMCP();
-      if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
-      mcpError.value = null;
-    } catch (e) {
-      mcpError.value = e instanceof Error ? e.message : String(e);
-    }
-  } else {
-    await scanMCPQuiet();
-  }
-  await scanSkillsQuiet();
-};
-
-/** 设置页打开期间自动扫描(进入即扫 + 定时比对) */
-const startAutoScan = () => {
-  stopAutoScan();
-  void autoScan(true);
-  autoScanTimer = window.setInterval(() => void autoScan(false), AUTO_SCAN_MS);
-};
-
-const stopAutoScan = () => {
-  if (autoScanTimer !== null) {
-    window.clearInterval(autoScanTimer);
-    autoScanTimer = null;
-  }
-};
 
 /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入)。
  * immediate:组件由外层 v-if 控制、仅在打开时创建,创建瞬间即执行重置。 */
