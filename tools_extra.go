@@ -368,11 +368,14 @@ func init() {
 			if err != nil {
 				return "", err
 			}
+			if err := requireUTF8Text(full, data); err != nil {
+				return "", err
+			}
 			replaced, _, count, aerr := applyReplace(string(data), p.Old, p.New, p.ReplaceAll)
 			if aerr != nil {
 				return "", aerr
 			}
-			if err := os.WriteFile(full, []byte(replaced), 0o644); err != nil {
+			if err := atomicWriteFile(full, []byte(replaced), info.Mode().Perm()); err != nil {
 				return "", fmt.Errorf("%s 写入失败: %v", p.Path, err)
 			}
 			noteChangedFile(ctx, full)

@@ -292,7 +292,7 @@ func init() {
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 				return "", fmt.Errorf("建目录失败: %v", err)
 			}
-			if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
+			if err := atomicWriteFile(full, []byte(p.Content), 0o644); err != nil {
 				return "", fmt.Errorf("写入失败: %v", err)
 			}
 			noteChangedFile(ctx, full)
