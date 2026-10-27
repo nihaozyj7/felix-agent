@@ -19,6 +19,8 @@ export interface WailsStreamRequest {
   thinking: string;
   /** 模型上下文窗口上限(按模型表解析 auto 后传入;0 = Go 端兜底默认) */
   maxContextTokens: number;
+  /** 输出上限(tokens;0 = 不注入 max_tokens,由模型自行决定输出长度) */
+  maxOutputTokens?: number;
   /** 早期对话已压缩为摘要:Go 端直接复用,避免重复压缩(与 Conversation.compacted 对应) */
   compactedSummary?: string;
   compactedCount?: number;

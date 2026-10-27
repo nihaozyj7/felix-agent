@@ -27,7 +27,7 @@ import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
 import { nowTime, short, uid } from './utils/ids';
 import { toolLabel } from './utils/toolNames';
-import { resolveContextLimit } from './utils/context';
+import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 
@@ -728,9 +728,10 @@ const sendPrompt = (
   streamStops.set(convId, doStop);
   markConvStreaming(convId, true);
 
-  /* 上下文预算:按当前模型解析窗口上限(auto 按模型表、数字为自定义),随请求传给
-   * Go 端做预算检查与摘要压缩触发(0 由 Go 端兜底默认) */
+  /* 上下文预算:输入窗口按当前模型解析(设置里按模型设置 → 内置表 → 128K 兜底),
+   * 输出上限仅在「模型列表 → 输出上限」有值时注入 max_tokens(0 = 不限制) */
   const maxContextTokens = resolveContextLimit(model.value, settings.value.modelContexts);
+  const maxOutputTokens = outputLimitFor(model.value, settings.value.modelContexts) ?? 0;
   go.main.App.StartStream({
     prompt,
     history,
@@ -739,6 +740,7 @@ const sendPrompt = (
     requestId,
     thinking,
     maxContextTokens,
+    maxOutputTokens,
     compactedSummary: compacted?.summary || '',
     compactedCount,
     images: (images || []).map((p) => ({ path: p.path, name: p.name })),

@@ -287,7 +287,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					return
 				}
 			}
-			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, round, attempt, StreamIdleTime,
+			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, req.MaxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
