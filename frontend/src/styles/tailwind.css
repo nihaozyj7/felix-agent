@@ -635,16 +635,17 @@
   }
   /* 思考流预览:模型思考中时内联显示该思考段正文(只读、不可交互)。
    * 左侧一条淡竖线 + 次要色小字,与回复正文区分开(不会被误读成答案);
-   * 视口高度固定 3 行(1.625 是 leading-relaxed 的行高倍数),内容在下方向上流动——
-   * 显示内容只在句末标点处推进,滚动由 rAF 缓动追赶,合起来像字幕一样可读;
-   * 渐隐放在顶部:旧内容向上滑出时逐渐淡掉,最新一行始终完整可见。
+   * 高度最多 5 行(1.625 是 leading-relaxed 的行高倍数),内容少时按实际行数收缩——
+   * 用 max-height 而不是固定 height:只有一行内容时不会被撑成一个空框;
+   * 内容在下方向上流动,显示内容只在句末标点处推进,滚动由 rAF 缓动追赶,
+   * 合起来像字幕一样可读;渐隐放在顶部:旧内容向上滑出时逐渐淡掉,最新一行始终完整可见。
    * 完整思考正文仍走工具条展开。 */
   .think-peek {
     @apply text-[12px] leading-relaxed text-text-secondary break-words;
     margin-top: 2px;
     padding-left: 8px;
     border-left: 2px solid var(--border);
-    height: calc(1.625em * 3);
+    max-height: calc(1.625em * 5);
     overflow: hidden;
     -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 34%);
     mask-image: linear-gradient(to bottom, transparent 0, #000 34%);

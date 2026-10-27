@@ -126,6 +126,9 @@ const PEEK_HARD_MARKS = '。！？!?；;…';
 const PEEK_SOFT_MARKS = '，,、：:';
 /** 触发软边界的正文长度阈值:短句仍在生成中就先按兵不动,免得逐字抖动 */
 const PEEK_SOFT_MIN = 120;
+/** 少于这个字数不显示预览:超短思考(只有半句话)在容器里一闪而过,
+ *  反而像界面抖动,不如干脆不显示 */
+const PEEK_MIN_CHARS = 10;
 
 /**
  * 压平思考正文里的换行与连续空白:全部替换成单个空格。
@@ -181,6 +184,8 @@ const thinkPeek = computed(() => {
   const s = runningSeg.value;
   if (!s || s.type !== 'think' || !s.open || !s.text) return '';
   const t = committedPeek(flattenPeek(s.text));
+  /* 内容太短不显示容器:短短半句话既看不清也会让气泡一鼓一瘪 */
+  if (t.length < PEEK_MIN_CHARS) return '';
   return t.length > PEEK_KEEP ? t.slice(-PEEK_KEEP) : t;
 });
 
