@@ -998,12 +998,20 @@
   .mcp-builtin:hover { border-color: var(--status); }
   .mcp-builtin .mcp-row { @apply border-0 rounded-none bg-transparent p-0; }
   .mcp-builtin .mcp-tag { @apply border-status text-status; }
-  .builtin-search-fields {
-    @apply grid items-center gap-x-2.5 gap-y-1.5 mt-2.5 pt-2.5 border-t border-border pl-[18px];
-    grid-template-columns: 68px minmax(0, 1fr);
+  /* 内置 server 的参数行:与上方「服务配置」的 .setting-row 同构
+   * (左标签 + 右控件,label 缩进对齐 mcp-name),宽度与上层保持一致的 340px 上限 */
+  .builtin-search { @apply mt-2.5 pt-2.5 border-t border-border; }
+  .builtin-search-row {
+    @apply flex items-center justify-between gap-4 pl-[18px] min-h-11;
   }
-  .builtin-field-label { @apply text-text-secondary whitespace-nowrap; font-size: 0.86em; }
-  .builtin-search-fields .qs-input { @apply w-full min-w-0; }
+  .builtin-search-label { @apply leading-normal; }
+  .builtin-search-label small { @apply block text-text-secondary mt-px; font-size: 0.82em; }
+  .builtin-search-ctrl { @apply flex-none w-[340px] max-w-full min-w-0 flex items-center gap-2; }
+  .builtin-search-ctrl .pass-field { @apply relative flex flex-1 min-w-0 items-center; }
+  .builtin-search-ctrl .qs-input { @apply flex-1 min-w-0 pr-[30px]; }
+  .builtin-search-ctrl .icon-btn {
+    @apply absolute right-[2px] w-[26px] h-[26px];
+  }
   .builtin-search-note { @apply mt-2 pl-[18px]; line-height: 1.6; }
 
   /* ---- 设置 v2:技能 / 工具行卡片 ---- */
