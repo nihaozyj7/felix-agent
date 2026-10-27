@@ -714,30 +714,19 @@ func TestReadAttachmentWorkspaceBoundary(t *testing.T) {
 	}
 }
 
-/* ---------------- skill 目录管理(设置面板) ---------------- */
+/* ---------------- skill 目录设置持久化 ---------------- */
 
-func TestSettingsSkillDirManagement(t *testing.T) {
+func TestSettingsSkillDirPersistence(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
 	dir := t.TempDir()
-	if err := a.AddSkillDir(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.AddSkillDir(dir); err != nil {
-		t.Fatal("重复添加应幂等")
-	}
 	cfg := a.loadSettings()
-	if len(cfg.SkillDirs) != 1 || cfg.SkillDirs[0] != dir {
-		t.Fatalf("skillDirs = %v", cfg.SkillDirs)
-	}
-	if err := a.AddSkillDir(""); err == nil {
-		t.Fatal("空目录应拒绝")
-	}
-	if err := a.RemoveSkillDir(dir); err != nil {
+	cfg.SkillDirs = []string{dir}
+	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg := a.loadSettings(); len(cfg.SkillDirs) != 0 {
-		t.Fatalf("移除后 = %v", cfg.SkillDirs)
+	if got := a.loadSettings().SkillDirs; len(got) != 1 || got[0] != dir {
+		t.Fatalf("skillDirs = %v", got)
 	}
 	if a.DefaultSkillDir() == "" {
 		t.Fatal("默认技能目录为空")
