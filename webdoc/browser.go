@@ -101,28 +101,7 @@ func browserCandidates() []string {
 	return []string{"microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"}
 }
 
-// fetchViaBrowser 用无头浏览器渲染页面并转成 Markdown。
-func fetchViaBrowser(ctx context.Context, target string, maxChars int) (*Result, error) {
-	bin, err := browserBinary()
-	if err != nil {
-		return nil, err
-	}
-	html, finalURL, err := renderPage(ctx, bin, target)
-	if err != nil {
-		return nil, err
-	}
-	doc := &httpDoc{status: http.StatusOK, finalURL: finalURL, body: html, contentType: "text/html; charset=utf-8"}
-	title, markdown := docToMarkdown(doc)
-	res := &Result{
-		URL:        finalURL,
-		Title:      title,
-		Markdown:   markdown,
-		StatusCode: http.StatusOK,
-		Note:       "已用无头浏览器渲染(执行 JS 后取 DOM)",
-	}
-	clipResult(res, maxChars)
-	return res, nil
-}
+
 
 // renderPage 启动浏览器 → 导航 → 等 DOM 稳定 → 返回 (outerHTML, 最终地址)。
 func renderPage(ctx context.Context, bin, target string) (string, string, error) {
