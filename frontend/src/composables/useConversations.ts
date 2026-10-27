@@ -67,9 +67,12 @@ export function useConversations(opts: UseConversationsOptions) {
     opts.onAfterNew();
   };
 
-  /** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
-  const newConvInWorkspace = () => {
-    const cur = active.value;
+  /** 在指定对话所在的工作区新建对话:复用该工作区的文件夹,但创建全新空对话。
+   *  srcConvId 缺省(或不是字符串,如按钮事件对象)时用当前激活对话;
+   *  历史栏分组模式的「项目组 +」按钮会传入组内任一对话 id。 */
+  const newConvInWorkspace = (srcConvId?: string) => {
+    const cur =
+      (typeof srcConvId === 'string' ? conversations.value.find((c) => c.id === srcConvId) : null) || active.value;
     const id = uid();
     const conv = makeConv(id, { workspace: cur?.workspace || '' });
     opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));

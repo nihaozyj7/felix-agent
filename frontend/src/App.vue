@@ -1373,6 +1373,7 @@ const toggleTheme = () =>
         :on-new="newConv"
         :on-delete="deleteConv"
         :on-mode="(m: HistoryMode) => setHistoryMode(m)"
+        :on-new-in-project="newConvInWorkspace"
       />
       <div
         class="w-[5px] flex-none cursor-col-resize bg-border relative z-[5] transition-colors hover:bg-status"

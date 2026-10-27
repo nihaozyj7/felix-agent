@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, FolderPlusIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -21,6 +21,8 @@ const props = defineProps<{
   onNew: () => void;
   onDelete: (id: string) => void;
   onMode: (m: HistoryMode) => void;
+  /** 在指定对话所在的工作区里新建一个对话(传组内任一对话 id 即可) */
+  onNewInProject: (convId: string) => void;
 }>();
 
 /** 路径最后一段(兼容 \ 与 /),作为项目名 */
@@ -155,6 +157,16 @@ const projectGroups = computed<ProjectGroup[]>(() => {
               <FolderIcon v-if="!p.temp" class="shrink-0 opacity-70" />
               <span class="truncate" :title="p.path || '应用自建的临时工作区'">{{ p.title }}</span>
             </span>
+            <!-- 在该项目的工作区里新建对话(临时对话组每个对话自带独立工作区,故不提供) -->
+            <button
+              v-if="!p.temp"
+              class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
+              :title="`在「${p.title}」新建对话`"
+              :aria-label="`在「${p.title}」新建对话`"
+              @click.stop="onNewInProject(p.items[0].id)"
+            >
+              <FolderPlusIcon />
+            </button>
           </div>
           <SidebarConvItem
             v-for="c in p.items"
