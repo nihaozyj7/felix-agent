@@ -52,16 +52,25 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
 /* ---------- 分批播放视图 ---------- */
 
 /**
- * 从数据段序列构建打字机播放视图:think/text 段截断到已播字符数(chars=0 的段
- * 未轮到,不显示),播放中段 open=true(展开/光标),播完按数据层闭合状态收尾;
- * 工具段按段序排队——前面还有未播完的 think/text 时不显示,等正文播完才随段序出现
+ * 从数据段序列构建打字机播放视图:text 段截断到已播字符数(chars=0 的段未轮到,
+ * 不显示),播放中段 open=true(展开/光标),播完按数据层闭合状态收尾;
+ * 工具段按段序排队——前面还有未播完的 text 时不显示,等正文播完才随段序出现
  * (否则工具行先出现、正文随后插到它上方,工具行被顶下去造成「跳走」重排)。
+ *
+ * 思考段不参与播放排队,原样整段透传:气泡里不渲染思考正文(状态行走数据层、
+ * 思考预览直读数据层、详情面板也读数据层),若让它占用播放队列,一次长思考
+ * (动辄几万字)会把排在它后面的正文全部挡住——表现就是工具调用条已经刷了好几条,
+ * 上方的正文却迟迟不出来,直到这轮快结束才成段补上。
  */
 export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg[] {
   const out: Seg[] = [];
-  let pendingText = false; // 前面是否还有未播完/未开播的 think/text(工具段据此排队)
+  let pendingText = false; // 前面是否还有未播完/未开播的 text(工具段据此排队)
   for (const s of segments) {
-    if (s.type === 'think' || s.type === 'text') {
+    if (s.type === 'think') {
+      out.push(s);
+      continue;
+    }
+    if (s.type === 'text') {
       const len = s.text.length;
       const chars = Math.min(cursor.get(s.id) ?? 0, len);
       if (chars === 0) {

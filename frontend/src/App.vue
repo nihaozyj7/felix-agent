@@ -962,10 +962,12 @@ const sendPrompt = (
 
   /* ---- 实时速率测量:分批节奏跟随本次流式输出的真实到达速率 ----
    * 数据到达速率 ≈ 模型真实生成速度(经网络传输)。按 RATE_WINDOW_MS 滑动窗口
-   * 统计 think/text 增量字符的到达速率,playTick 据此换算「每秒展示多少批」——
-   * 显示与生成基本同步,不再被历史平均速率拖慢(历史平均可能远低于本次)。 */
+   * 统计**正文(text)**增量的到达速率,playTick 据此换算「每秒展示多少批」——
+   * 显示与生成基本同步,不再被历史平均速率拖慢(历史平均可能远低于本次)。
+   * 只统计正文:思考段不参与播放,若把它的字符也算进来(通常占 90% 以上),
+   * 会把这个速率抬得远高于正文真实输出速度,正文就会一坨一坨地蹦出来。 */
   let liveRate = playRate;
-  let rateChars = 0; // 已计入速率采样的字符总数(think+text)
+  let rateChars = 0; // 已计入播放速率采样的正文字符总数
   let ratePoints: Array<{ t: number; chars: number }> = [];
 
   /* ---- 实时 token 速率(状态行「tok/s」) ----
@@ -991,18 +993,20 @@ const sendPrompt = (
   };
   tokRate.value = 0;
 
-  const onRateSample = (deltaLen: number) => {
+  const onRateSample = (deltaLen: number, isText: boolean) => {
     if (deltaLen <= 0) return;
-    rateChars += deltaLen;
     const now = performance.now();
-    ratePoints.push({ t: now, chars: rateChars });
-    const cutoff = now - RATE_WINDOW_MS;
-    while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
-    /* token 估算采样(同一时间基准,窗口为最近一分钟) */
+    /* token 估算采样(think+text 都算,窗口为最近一分钟) */
     tokChars += deltaLen;
     tokPoints.push({ t: now, tok: tokChars * tokRatio });
     const tokCutoff = now - TOKEN_RATE_WINDOW_MS;
     while (tokPoints.length > 1 && tokPoints[0].t < tokCutoff) tokPoints.shift();
+    /* 播放节奏只用正文增量估算 */
+    if (!isText) return;
+    rateChars += deltaLen;
+    ratePoints.push({ t: now, chars: rateChars });
+    const cutoff = now - RATE_WINDOW_MS;
+    while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
     if (ratePoints.length >= 2) {
       const first = ratePoints[0];
       const last = ratePoints[ratePoints.length - 1];
@@ -1034,12 +1038,14 @@ const sendPrompt = (
   let lastFirstMs = 0;
   let lastTotalMs = 0;
 
-  /* 构建播放视图(纯函数,见 streamModel.buildPlayView):think/text 段截断到已播
-   * 字符(未轮到不显示),播放中段 open=true,播完闭合;工具段排队显示。 */
+  /* 构建播放视图(纯函数,见 streamModel.buildPlayView):text 段截断到已播
+   * 字符(未轮到不显示),播放中段 open=true,播完闭合;工具段按段序排队。
+   * 思考段原样透传、不参与排队(气泡不渲染它,让它排队只会把正文挡住)。 */
   const buildPlayViewLocal = () => buildPlayView(smodel.segments, playCursor);
+  /* 待播内容只算正文段:思考段的播放进度与界面无关 */
   const hasPending = (): boolean =>
     smodel.segments.some(
-      (s) => (s.type === 'think' || s.type === 'text') && (playCursor.get(s.id) ?? 0) < s.text.length
+      (s) => s.type === 'text' && (playCursor.get(s.id) ?? 0) < s.text.length
     );
 
   /** 取某段的分批边界;段已闭合(不再增长)时把末尾残余一并作为最后一批 */
@@ -1065,7 +1071,7 @@ const sendPrompt = (
     if (finished) {
       let chars = 0;
       for (const s of smodel.segments) {
-        if (s.type === 'think' || s.type === 'text') {
+        if (s.type === 'text') {
           chars += Math.max(0, s.text.length - (playCursor.get(s.id) ?? 0));
         }
       }
@@ -1154,12 +1160,13 @@ const sendPrompt = (
     flushQueue(convId);
   };
 
-  /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字 */
+  /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字。
+   * 只推正文段——思考段不参与播放(见 buildPlayView 注释)。 */
   const playTick = (ts: number) => {
     playRaf = 0;
-    let pending: Extract<Seg, { type: 'think' | 'text' }> | null = null;
+    let pending: Extract<Seg, { type: 'text' }> | null = null;
     for (const s of smodel.segments) {
-      if (s.type !== 'think' && s.type !== 'text') continue;
+      if (s.type !== 'text') continue;
       if ((playCursor.get(s.id) ?? 0) < s.text.length) {
         pending = s;
         break;
@@ -1273,10 +1280,10 @@ const sendPrompt = (
 
   const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
     if (finished || ev.requestId !== requestId) return;
-    /* 实时速率采样:think/text 增量按实际到达统计(不放在 applyEvent 内,
-     * 避免乱序重放时对同一 delta 重复计数) */
+    /* 实时速率采样:增量按实际到达统计(不放在 applyEvent 内,
+     * 避免乱序重放时对同一 delta 重复计数);播放节奏只跟正文增量走 */
     if ((ev.kind === 'think_delta' || ev.kind === 'text_delta') && ev.delta) {
-      onRateSample(ev.delta.length);
+      onRateSample(ev.delta.length, ev.kind === 'text_delta');
     }
     switch (ev.kind) {
       case 'think_begin':
