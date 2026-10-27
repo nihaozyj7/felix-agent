@@ -10,6 +10,7 @@ import {
   EditIcon,
   ForkIcon,
   RefreshIcon,
+  RestoreIcon,
   TrashIcon,
   UserIcon,
 } from './icons';
@@ -47,6 +48,8 @@ const props = defineProps<{
   onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
+  /** 回退到此回复:截断其后对话,并把工作区代码回退到该回复完成时的版本 */
+  onRevertHere: (convId: string, msgId: string) => void;
   onFork: (convId: string, msgId: string) => void;
   onEditMsg: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
@@ -315,6 +318,12 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
           </ActButton>
           <ActButton title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
             <RefreshIcon />
+          </ActButton>
+          <ActButton
+            title="回退到此回复:删除其后的对话,代码回到这条回复时的状态"
+            :on-click="() => onRevertHere(convId, msg.id)"
+          >
+            <RestoreIcon />
           </ActButton>
           <ActButton title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
             <ForkIcon />

@@ -1271,6 +1271,9 @@ const sendPrompt = (
         if (!convNow) return;
         go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
           .then((res) => {
+            /* 把本次提交(无改动时是当前 HEAD)记到这条回复上:
+             * 气泡「回退到此回复」据此把工作区代码回到这条回复产生时的状态 */
+            if (res.hash) patchMsg(convId, aiMsgId, { headCommit: res.hash });
             if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
           })
           .catch(() => undefined);
@@ -1637,6 +1640,56 @@ const forkFrom = (convId: string, aiMsgId: string) => {
   setChat((s) => ({ conversations: [newConv, ...s.conversations], activeId: id }));
   ensureConvWorkspace(id);
   toastMsg('已分叉到新对话');
+};
+
+/* ---------- 回退到此回复(气泡操作) ---------- */
+
+/** 待确认的回退目标(气泡按钮 → 确认浮层 → 执行) */
+const pendingRevert = ref<{ convId: string; msgId: string; later: number; hasCode: boolean } | null>(null);
+
+/** 气泡「回退到此回复」:先确认(会丢弃该回复之后的内容与代码改动) */
+const askRevertToMsg = (convId: string, msgId: string) => {
+  const conv = conversations.value.find((c) => c.id === convId);
+  if (!conv) return;
+  const idx = conv.messages.findIndex((m) => m.id === msgId);
+  if (idx < 0) return;
+  const msg = conv.messages[idx];
+  const later = conv.messages.length - idx - 1;
+  if (later === 0 && !msg.headCommit) {
+    toastMsg('已经是最后一条回复,无需回退');
+    return;
+  }
+  pendingRevert.value = { convId, msgId, later, hasCode: Boolean(msg.headCommit) };
+};
+
+/** 执行回退:工作区代码回到该回复完成时的版本 + 对话截断到该消息(含) */
+const doRevertToMsg = async () => {
+  const p = pendingRevert.value;
+  pendingRevert.value = null;
+  if (!p) return;
+  stopConvStream(p.convId);
+  const conv = conversations.value.find((c) => c.id === p.convId);
+  if (!conv) return;
+  const idx = conv.messages.findIndex((m) => m.id === p.msgId);
+  if (idx < 0) return;
+  const head = conv.messages[idx].headCommit;
+  let codeOk = false;
+  if (head && window.go?.main?.App?.RevertWorkspaceCode) {
+    try {
+      const res = await window.go.main.App.RevertWorkspaceCode(p.convId, head);
+      codeOk = res.ok;
+      if (!res.ok && res.error) toastMsg(`代码未回退:${res.error}`);
+    } catch {
+      codeOk = false;
+    }
+  }
+  setChat((s) => ({
+    ...s,
+    conversations: s.conversations.map((c) =>
+      c.id === p.convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
+    ),
+  }));
+  toastMsg(codeOk ? '已回退到此回复(对话 + 工作区代码)' : '已回退对话到此回复(该回复没有对应的代码版本)');
 };
 
 /** 版本回退:恢复该提交的对话消息(标题/摘要/消息) */
@@ -2128,6 +2181,7 @@ const toggleTheme = () =>
       :on-answer-form="answerForm"
       :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"
+      :on-revert-here="askRevertToMsg"
       :on-fork="forkFrom"
       :on-edit-msg="editMsgText"
       :on-delete-msg="deleteMsg"
@@ -2190,6 +2244,37 @@ const toggleTheme = () =>
     :truncated="textPreview.truncated"
     :on-close="() => (textPreview = null)"
   />
+
+  <!-- 回退到此回复:确认(其后的对话与代码改动都会丢弃) -->
+  <div v-if="pendingRevert" class="overlay" @click="pendingRevert = null">
+    <div class="dialog w-[440px]" @click.stop>
+      <div class="dialog-head">
+        <span>回退到此回复</span>
+        <button class="icon-btn" aria-label="关闭" @click="pendingRevert = null">
+          <CloseIcon />
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="set-hint">
+          <template v-if="pendingRevert.later > 0">
+            这条回复之后的 <strong class="text-text">{{ pendingRevert.later }} 条消息</strong>会被删除,
+          </template>
+          <template v-else>当前已是最后一条回复,</template>
+          <template v-if="pendingRevert.hasCode">
+            工作区文件同时回退到这条回复完成时的状态,之后的文件改动
+            <strong class="text-text">无法恢复</strong>。
+          </template>
+          <template v-else>
+            该回复没有对应的代码版本,<strong class="text-text">只回退对话</strong>(工作区文件不动)。
+          </template>
+        </p>
+        <div class="flex justify-end gap-2">
+          <button class="btn-outline" @click="pendingRevert = null">取消</button>
+          <button class="btn-danger" @click="() => void doRevertToMsg()">仍要回退</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- 删除对话:内置工作区里还有文件时确认(删除会一并删掉工作内容) -->
   <div v-if="pendingDelete" class="overlay" @click="pendingDelete = null">

@@ -191,6 +191,13 @@ export interface WailsRevertResult {
   snapshot?: WailsConvSnapshot;
 }
 
+/** 只回退工作区代码到指定版本(对话截断由前端按消息处理) */
+export interface WailsRevertCodeResult {
+  hash: string;
+  ok: boolean;
+  error: string;
+}
+
 /** 对话快照(磁盘 %AppData%\bee\conversations\<convId>.json 的镜像,消息正文持久化用) */
 export interface WailsConvSnapshot {
   convId: string;
@@ -281,6 +288,8 @@ declare global {
           LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;
           ListWorkspaceCommits: (convId: string) => Promise<WailsWorkspaceCommit[]>;
           RevertWorkspace: (convId: string, hash: string) => Promise<WailsRevertResult>;
+          /** 只回退工作区代码到指定版本(气泡「回退到此回复」用,不动对话快照) */
+          RevertWorkspaceCode: (convId: string, hash: string) => Promise<WailsRevertCodeResult>;
           GetWorkspaceStatus: (convId: string) => Promise<{ isRepo: boolean; changed: number; files: string[] }>;
         };
       };
