@@ -401,8 +401,8 @@ onBeforeUnmount(() => {
           <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
-      <!-- 实时执行态:思考中 / 等待响应——文案在前,后面跟三球波浪加载动画 -->
-      <span v-if="liveState" class="round-tools-live">
+      <!-- 实时执行态:思考中 / 等待响应——与工具名一样用逗号分隔、文案主色高亮,后面跟三球波浪 -->
+      <span v-if="liveState" class="round-tools-live" :class="{ 'no-sep': !firstVisibleKey }">
         <span class="round-tools-live-text">{{ liveState === 'thinking' ? '思考中' : '等待响应' }}</span>
         <WaveDots />
       </span>
