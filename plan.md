@@ -1,6 +1,6 @@
 # 本轮改造计划
 
-- [ ] F1 dev/loop-detect-strict：循环检测只认「完全重复」（连续同参数 + 同结果），删除同名工具弱检测
+- [x] F1 dev/loop-detect-strict：循环检测只认「完全重复」（连续同参数 + 同结果），删除同名工具弱检测
 - [ ] F2 dev/settings-tabs-anchors：设置页左侧导航改顶部横向锚点 tab，全部设置项同页（加宽）
 - [ ] F3 dev/context-limit-combobox：上下文数量改可输入的下拉输入框（可直接输入/选预设）
 - [ ] F4 dev/settings-auto-scan：进入设置自动扫描技能与 MCP，仅在有变化时更新，移除刷新按钮
