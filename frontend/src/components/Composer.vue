@@ -79,9 +79,9 @@ const sendHintText = computed(
         : 'Shift+Enter 发送 · Enter / Ctrl+Enter 换行'
 );
 
-/** 输入框右下角提示:回复中额外说明「发送会排队」(不打断本轮) */
+/** 输入框右下角提示:回复中说明「按钮此刻是停止,输入内容后变成排队发送」 */
 const hintText = computed(() =>
-  props.streaming ? '回复中发送将排队(本轮结束后自动发送)' : sendHintText.value
+  props.streaming ? '回复中 · 输入内容后发送将排队 · 空输入时按钮为停止' : sendHintText.value
 );
 
 const onKeyDown = (e: KeyboardEvent) => {
@@ -162,10 +162,13 @@ const onKeyDown = (e: KeyboardEvent) => {
       <textarea ref="taRef" rows="2" placeholder="和 Bee 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
-    <!-- 回复中:停止与「排队发送」并列——流式时再点发送不打断本轮,而是入队等本轮结束 -->
+    <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
+     *   有内容 + 空闲    → 发送(主色,不呼吸)
+     *   有内容 + 接收中  → 排队发送(主色,呼吸)本轮不被打断,消息入队等本轮结束自动发出
+     *   无内容 + 接收中  → 停止(错误红,呼吸)已生成的内容保留 -->
     <div class="flex-none flex items-center gap-1.5">
       <button
-        v-if="streaming"
+        v-if="streaming && !trimmed"
         class="composer-busy composer-busy-stop flex-none w-7 h-7 rounded-md bg-error text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95"
         aria-label="停止生成"
         title="停止生成(已生成的内容保留)"
@@ -174,8 +177,9 @@ const onKeyDown = (e: KeyboardEvent) => {
         <StopIcon />
       </button>
       <button
+        v-else
         class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-        :class="{ 'composer-busy composer-busy-send': streaming && !!trimmed }"
+        :class="{ 'composer-busy composer-busy-send': streaming }"
         :aria-label="streaming ? '排队发送' : '发送消息'"
         :title="streaming ? '排队发送:本轮回复全部结束后自动发送这条消息' : '发送'"
         :disabled="!trimmed"
