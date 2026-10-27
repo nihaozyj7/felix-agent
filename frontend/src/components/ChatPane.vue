@@ -97,6 +97,8 @@ const props = defineProps<{
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
+  /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
+  alignTarget?: { id: string; seq: number } | null;
 }>();
 
 /* 对话导航浮层开关 */
@@ -229,6 +231,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :streaming="streaming"
       :stream-rate="streamRate"
       :tok-rate="tokRate"
+      :align-target="alignTarget"
       :on-save-attachment="onSaveAttachment"
       :on-read-attachment="onReadAttachment"
       :on-read-inline-html="onReadInlineHtml"
