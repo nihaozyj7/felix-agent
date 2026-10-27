@@ -192,6 +192,12 @@ export interface WailsConvSnapshot {
   messages: unknown; // 前端 ChatMessage[]
 }
 
+/** UI 状态存储(localStorage 的后端替代):一次性读取的全部键值 */
+export interface WailsUIStateSnapshot {
+  values: Record<string, string>;
+  error?: string;
+}
+
 declare global {
   interface Window {
     runtime?: {
@@ -270,6 +276,13 @@ declare global {
           LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;
           /** 只回退工作区代码到指定版本(气泡「回退到此回复」用,不动对话快照) */
           RevertWorkspaceCode: (convId: string, hash: string) => Promise<WailsRevertCodeResult>;
+          /* UI 状态存储(localStorage 的后端替代,%AppData%\Felix\uistate\) */
+          /** 一次性读出全部键值(启动预热内存镜像) */
+          UIStateLoad: () => Promise<WailsUIStateSnapshot>;
+          /** 写入一个键值;返回空串表示成功,否则为错误信息 */
+          UIStateSave: (key: string, value: string) => Promise<string>;
+          /** 删除一个键;返回空串表示成功 */
+          UIStateDelete: (key: string) => Promise<string>;
         };
       };
     };
