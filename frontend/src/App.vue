@@ -19,6 +19,7 @@ import { useLocalStorage } from './composables/useLocalStorage';
 import { useConversations } from './composables/useConversations';
 import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { useSearch } from './composables/useSearch';
+import { createStreamPlayer } from './composables/useStreamPlayer';
 import { useSendQueue } from './composables/useSendQueue';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { normalizeSettings, useSettings } from './composables/useSettings';
@@ -26,30 +27,14 @@ import { fontCss } from './utils/fonts';
 import { nowTime, short, uid } from './utils/ids';
 import { toolLabel } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
-import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
-import { nextStopAfter, scanBatchStops } from './utils/sentences';
-import { blocksToText } from './utils/markdown';
+import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 
-import {
-  applyStreamEvent,
-  buildPlayView,
-  closeStreamModel,
-  emptyStreamModel,
-  replayEvents,
-  segmentsToFullText,
-  segmentsToText,
-  segmentsToThink,
-} from './streamModel';
-import type { ReplyStreamModel } from './streamModel';
 import type {
   ChatMessage,
   Conversation,
   PathInspect,
   PickedImage,
-  QueuedSend,
-  ReplyStats,
-  Seg,
   Settings,
   TextPreview,
   ThinkingLevel,
@@ -59,8 +44,6 @@ import type {
   WailsChatMessage,
   WailsMCPStatus,
   WailsStreamEvent,
-  WailsUsage,
-  WailsWorkspaceDeleteImpact,
 } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
@@ -75,21 +58,6 @@ const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const MIN_W = 220;
 const MAX_W = 400;
-/** 流式渲染速率:播放节奏实时跟随本次流式输出的到达速率(字符/秒)
- *  RATE_WINDOW_MS:实时速率滑动窗口(ms)——窗口内平均到达速率即播放速率,
- *    窗口越短响应越快、越易受网络突发影响;2s 兼顾平滑与实时。
- *  MIN_RATE_SAMPLE_MS:速率采样最小时间跨度(过短忽略,防瞬时尖峰)。
- *  MAX_STREAM_RATE:实时速率钳制上限(防止大 chunk 涌入时瞬间吐字)。
- *  MIN_BPS/MAX_BPS:每秒展示的「批」数上下限——太慢跟不上生成、太快会闪。
- *  CATCHUP_BUDGET_MS:流结束(done)后剩余批次的补完时间预算。
- *  TOKEN_RATE_WINDOW_MS:状态行「每秒平均 token 数」的统计窗口(最近 1 分钟)。 */
-const RATE_WINDOW_MS = 2000;
-const MIN_RATE_SAMPLE_MS = 200;
-const MAX_STREAM_RATE = 1200;
-const MIN_BPS = 1.5;
-const MAX_BPS = 30;
-const CATCHUP_BUDGET_MS = 1500;
-const TOKEN_RATE_WINDOW_MS = 60000;
 
 /** 归一化对话思考强度:兼容旧数据(boolean:true→medium, false→off);非法值 → undefined(跟随设置默认) */
 function normalizeThinking(v: unknown): ThinkingLevel | undefined {
@@ -560,289 +528,18 @@ const sendPrompt = (
    * 速度样本仍记到发起请求的模型上 */
   const reqModel = model.value;
 
-  /* ---- 实时速率测量:分批节奏跟随本次流式输出的真实到达速率 ----
-   * 数据到达速率 ≈ 模型真实生成速度(经网络传输)。按 RATE_WINDOW_MS 滑动窗口
-   * 统计**正文(text)**增量的到达速率,playTick 据此换算「每秒展示多少批」——
-   * 显示与生成基本同步,不再被历史平均速率拖慢(历史平均可能远低于本次)。
-   * 只统计正文:思考段不参与播放,若把它的字符也算进来(通常占 90% 以上),
-   * 会把这个速率抬得远高于正文真实输出速度,正文就会一坨一坨地蹦出来。 */
-  let liveRate = playRate;
-  let rateChars = 0; // 已计入播放速率采样的正文字符总数
-  let ratePoints: Array<{ t: number; chars: number }> = [];
-
-  /* ---- 实时 token 速率(状态行「tok/s」) ----
-   * 真实 usage 只在回复结束时返回,流式中用「每模型 token/字符 比」把到达字符数换算
-   * 为估算 token,再按 TOKEN_RATE_WINDOW_MS 滑动窗口算「最近一分钟平均每秒 token 数」。
-   * 计时器每秒重算一次,使窗口内老样本过期后数值自然回落。 */
-  const tokRatio = tokenRatio(reqModel);
-  let tokChars = 0;
-  let tokPoints: Array<{ t: number; tok: number }> = [];
-  const recomputeTokRate = () => {
-    if (tokPoints.length < 2) return;
-    const a = tokPoints[0];
-    const b = tokPoints[tokPoints.length - 1];
-    const dt = (b.t - a.t) / 1000;
-    if (dt >= 1) tokRate.value = (b.tok - a.tok) / dt;
-  };
-  let tokTimer = window.setInterval(recomputeTokRate, 1000);
-  const stopTokTimer = () => {
-    if (tokTimer) {
-      window.clearInterval(tokTimer);
-      tokTimer = 0;
-    }
-  };
-  tokRate.value = 0;
-
-  const onRateSample = (deltaLen: number, isText: boolean) => {
-    if (deltaLen <= 0) return;
-    const now = performance.now();
-    /* token 估算采样(think+text 都算,窗口为最近一分钟) */
-    tokChars += deltaLen;
-    tokPoints.push({ t: now, tok: tokChars * tokRatio });
-    const tokCutoff = now - TOKEN_RATE_WINDOW_MS;
-    while (tokPoints.length > 1 && tokPoints[0].t < tokCutoff) tokPoints.shift();
-    /* 播放节奏只用正文增量估算 */
-    if (!isText) return;
-    rateChars += deltaLen;
-    ratePoints.push({ t: now, chars: rateChars });
-    const cutoff = now - RATE_WINDOW_MS;
-    while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
-    if (ratePoints.length >= 2) {
-      const first = ratePoints[0];
-      const last = ratePoints[ratePoints.length - 1];
-      const dt = (last.t - first.t) / 1000;
-      if (dt >= MIN_RATE_SAMPLE_MS / 1000) {
-        const r = (last.chars - first.chars) / dt;
-        if (r >= 1) liveRate = Math.min(r, MAX_STREAM_RATE);
-      }
-    }
-  };
-  /* 数据层:段模型由事件驱动累积(append-only,多块收多快,不阻塞界面);
-   * eventLog 保留全部事件,乱序到达(seq 倒退)时按 seq 排序全量重放,自愈重建。 */
-  let smodel: ReplyStreamModel = emptyStreamModel();
-  let eventLog: WailsStreamEvent[] = [];
-  let lastSeq = 0; // 已处理的最大事件序号
-  let finished = false; // 已结束(不再接收新事件)
-
-  /* ---- 分批播放(严格段序,句/短句为一批) ----
-   * 数据层(smodel.segments)保持纯净;播放进度是渲染层视图 view:按「批」推进而不是
-   * 逐字——段内文本按句子/短句切分(见 utils/sentences),一次揭示一整批,批内不出现
-   * 半句;节奏跟随本次流式输出的真实到达速率。思考段播完才轮到下一段。 */
-  const playCursor = new Map<string, number>(); // segId -> 已显示字符数(总是落在批边界上)
-  const playScans = new Map<string, { scanned: number; stops: number[] }>(); // segId -> 分批扫描状态
-  let playRaf = 0;
-  let lastReveal = 0; // 上一批揭示的时间戳(节奏控制)
-  let playCompleted = false; // 播放已结束(收尾或打断)
-  /* done 事件的收尾数据(播放完/打断时统一使用) */
-  let lastUsage: WailsUsage | undefined;
-  let lastFirstMs = 0;
-  let lastTotalMs = 0;
-
-  /* 构建播放视图(纯函数,见 streamModel.buildPlayView):text 段截断到已播
-   * 字符(未轮到不显示),播放中段 open=true,播完闭合;工具段按段序排队。
-   * 思考段原样透传、不参与排队(气泡不渲染它,让它排队只会把正文挡住)。 */
-  const buildPlayViewLocal = () => buildPlayView(smodel.segments, playCursor);
-  /* 待播内容只算正文段:思考段的播放进度与界面无关 */
-  const hasPending = (): boolean =>
-    smodel.segments.some(
-      (s) => s.type === 'text' && (playCursor.get(s.id) ?? 0) < s.text.length
-    );
-
-  /** 取某段的分批边界;段已闭合(不再增长)时把末尾残余一并作为最后一批 */
-  const stopsFor = (seg: Extract<Seg, { type: 'think' | 'text' }>): number[] => {
-    let st = playScans.get(seg.id);
-    if (!st) {
-      st = { scanned: 0, stops: [] };
-      playScans.set(seg.id, st);
-    }
-    st.scanned = scanBatchStops(seg.text, st.scanned, st.stops);
-    const tail = st.stops.length > 0 ? st.stops[st.stops.length - 1] : 0;
-    if (!seg.open && tail < seg.text.length) return [...st.stops, seg.text.length];
-    return st.stops;
-  };
-
-  /** 下一批的间隔(ms):跟随实时生成速率换算为「批/秒」;done 后在预算内补完剩余批次 */
-  const batchIntervalMs = (stops: number[]): number => {
-    const k = stops.length;
-    const from = Math.max(0, k - 9);
-    const gap = k >= 2 ? (stops[k - 1] - stops[from]) / (k - 1 - from) : 24;
-    const bps = Math.min(MAX_BPS, Math.max(MIN_BPS, liveRate / Math.max(gap, 8)));
-    let interval = 1000 / bps;
-    if (finished) {
-      let chars = 0;
-      for (const s of smodel.segments) {
-        if (s.type === 'text') {
-          chars += Math.max(0, s.text.length - (playCursor.get(s.id) ?? 0));
-        }
-      }
-      const remain = Math.max(1, Math.ceil(chars / Math.max(gap, 8)));
-      interval = Math.min(interval, Math.max(16, CATCHUP_BUDGET_MS / remain));
-    }
-    return interval;
-  };
-
-  /* ---- 渲染合批:每帧最多 patchMsg 一次 ----
-   * 原实现:每个段事件(applyEvent)与每一播放帧(playTick)各自 patchMsg,高速输出
-   * 时一帧内可能 patch 多次(事件到达 + 播放推进叠加),每次都重建 conversations
-   * 数组并触发整个消息列表 diff。合批后统一走 rAF,一帧只刷一次界面。
-   * streaming 用 !playCompleted:接收中与 done 后收尾播放期间都保持 true,
-   * 只在 onPlayComplete / fastFinish(直接 patch)时落 false。 */
-  let renderRaf = 0;
-  let renderDirty = false;
-  const scheduleRender = () => {
-    if (renderDirty) return;
-    renderDirty = true;
-    renderRaf = requestAnimationFrame(() => {
-      renderRaf = 0;
-      renderDirty = false;
-      patchMsg(convId, aiMsgId, {
-        segments: smodel.segments,
-        view: buildPlayViewLocal(),
-        streaming: !playCompleted,
-      });
-    });
-  };
-  const cancelRender = () => {
-    if (renderRaf) {
-      cancelAnimationFrame(renderRaf);
-      renderRaf = 0;
-    }
-    renderDirty = false;
-  };
-
-  /* 播放完成(仅 done 后调用):最终收尾——全量闭合视图、落 text/think/stats、
-   * 记录速度样本、标题生成与 git 提交 */
-  const onPlayComplete = () => {
-    if (playCompleted || !finished) return;
-    playCompleted = true;
-    streamStops.delete(convId);
-    cancelRender();
-    const closed = closeStreamModel(smodel);
-    const stats: ReplyStats | undefined = lastUsage
-      ? {
-          promptTokens: lastUsage.promptTokens,
-          completionTokens: lastUsage.completionTokens,
-          cacheHitTokens: lastUsage.cacheHitTokens,
-          cacheMissTokens: lastUsage.cacheMissTokens,
-          thinkingTokens: lastUsage.reasoningTokens || 0,
-          firstMs: lastFirstMs,
-          totalMs: lastTotalMs,
-        }
-      : undefined;
-    patchMsg(convId, aiMsgId, {
-      segments: closed.segments,
-      view: undefined,
-      /* 冗余落 text/think:复制按钮与旧数据/持久化兼容 */
-      text: segmentsToFullText(closed.segments),
-      think: segmentsToThink(closed.segments),
-      streaming: false,
-      ...(stats ? { stats } : {}),
-    });
-    /* 记录本次回复输出速度(字符/秒):供下一次该模型的气泡渲染播放速率 */
-    if (lastTotalMs > 0) {
-      recordSpeed(
-        reqModel,
-        segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length,
-        lastTotalMs
-      );
-    }
-    /* 收尾:停止 token 速率采样,用真实 usage 校准「token/字符 比」并把状态行
-     * 的 tok/s 定格为本次回复的整体输出速率 */
-    stopTokTimer();
-    if (lastUsage && lastTotalMs > 0 && lastUsage.completionTokens > 0) {
-      const outChars =
-        segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length;
-      if (outChars > 0) recordTokenRatio(reqModel, lastUsage.completionTokens, outChars);
-      tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
-    }
-    finishDone(); /* 标题生成 + git 提交 */
-    /* 本轮「全部结束」(接收完 + 播放完):若用户在此期间的发送已排队,自动发出队首 */
-    flushQueue(convId);
-  };
-
-  /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字。
-   * 只推正文段——思考段不参与播放(见 buildPlayView 注释)。 */
-  const playTick = (ts: number) => {
-    playRaf = 0;
-    let pending: Extract<Seg, { type: 'text' }> | null = null;
-    for (const s of smodel.segments) {
-      if (s.type !== 'text') continue;
-      if ((playCursor.get(s.id) ?? 0) < s.text.length) {
-        pending = s;
-        break;
-      }
-    }
-    if (!pending) {
-      onPlayComplete();
-      return;
-    }
-    const stops = stopsFor(pending);
-    const cur = playCursor.get(pending.id) ?? 0;
-    const next = nextStopAfter(stops, cur);
-    /* 到点才揭示下一批;当前段尚无完整句可显时保持等待(新内容到达后自然推进) */
-    if (next !== undefined && ts - lastReveal >= batchIntervalMs(stops)) {
-      playCursor.set(pending.id, next);
-      lastReveal = ts;
-      scheduleRender();
-    }
-    if (hasPending()) {
-      playRaf = requestAnimationFrame(playTick);
-    } else {
-      onPlayComplete();
-    }
-  };
-
-  /* 启动播放:有未播完段则开始逐字播放;否则(done 已到且内容已播完)直接收尾 */
-  const ensurePlay = () => {
-    if (playCompleted) return;
-    if (hasPending()) {
-      if (!playRaf) {
-        lastReveal = 0;
-        playRaf = requestAnimationFrame(playTick);
-      }
-    } else if (finished) {
-      onPlayComplete();
-    }
-  };
-
-  /* 立即收尾(停止/异常):剩余内容瞬间全显,不再逐字播放。
-   * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
-  const fastFinish = () => {
-    playCompleted = true;
-    streamStops.delete(convId);
-    stopTokTimer();
-    cancelRender();
-    if (playRaf) {
-      cancelAnimationFrame(playRaf);
-      playRaf = 0;
-    }
-    const closed = closeStreamModel(smodel);
-    patchMsg(convId, aiMsgId, {
-      segments: closed.segments,
-      view: undefined,
-      text: segmentsToFullText(closed.segments),
-      think: segmentsToThink(closed.segments),
-      streaming: false,
-    });
-  };
-
-  /* 应用一个段事件到模型并同步界面(数据到多少收多少,不阻塞) */
-  const applyEvent = (ev: WailsStreamEvent) => {
-    const seq = ev.seq ?? 0;
-    eventLog.push(ev);
-    if (seq > 0 && seq < lastSeq) {
-      // 乱序到达:按 seq 排序全量重放,保证段序列正确
-      smodel = replayEvents(eventLog);
-    } else {
-      lastSeq = seq;
-      smodel = applyStreamEvent(smodel, ev);
-    }
-    /* 渲染视图由播放器推进;这里同步 view:若前面的文本段已播完(hasPending 为空),
-     * 播放器不会启动,工具段/新内容需随数据到达立即显示,不能等 done 才出现。
-     * 合批:只标记「需要刷新」,由 scheduleRender 每帧最多 patchMsg 一次。 */
-    scheduleRender();
-    ensurePlay();
-  };
+  /* 渲染播放器:数据层(段模型)与播放层(分批揭示)都在 composables/useStreamPlayer 内,
+   * 这里只负责发起请求、分派事件与收尾回调 */
+  const player = createStreamPlayer({
+    msgId: aiMsgId,
+    model: reqModel,
+    initialRate: playRate,
+    tokRate,
+    patch: (p: Partial<ChatMessage>) => patchMsg(convId, aiMsgId, p),
+    onFinished: () => finishDone(),
+    onIdle: () => flushQueue(convId),
+    clearStopHandle: () => streamStops.delete(convId),
+  });
 
   /* 流式结束收尾:标题生成(首条消息)与自动 git 提交(对话快照 + 工作区改动) */
   const finishDone = () => {
@@ -882,11 +579,11 @@ const sendPrompt = (
   };
 
   const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
-    if (finished || ev.requestId !== requestId) return;
-    /* 实时速率采样:增量按实际到达统计(不放在 applyEvent 内,
+    if (player.isFinished() || ev.requestId !== requestId) return;
+    /* 实时速率采样:增量按实际到达统计(不放在 feed 内,
      * 避免乱序重放时对同一 delta 重复计数);播放节奏只跟正文增量走 */
     if ((ev.kind === 'think_delta' || ev.kind === 'text_delta') && ev.delta) {
-      onRateSample(ev.delta.length, ev.kind === 'text_delta');
+      player.sampleRate(ev.delta.length, ev.kind === 'text_delta');
     }
     switch (ev.kind) {
       case 'think_begin':
@@ -898,7 +595,7 @@ const sendPrompt = (
       case 'tool_begin':
       case 'tool_result':
         /* 段事件:更新段模型并同步界面(顺序由段序列保证,数据多快界面多快) */
-        applyEvent(ev);
+        player.feed(ev);
         break;
       case 'usage':
         /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
@@ -907,40 +604,27 @@ const sendPrompt = (
         if (ev.usage) accumulateUsage(convId, ev.usage);
         break;
       case 'done': {
-        finished = true; // 停止接收新事件
         unsub?.();
-        /* 停止句柄保留到播放结束(onPlayComplete/fastFinish 才移除):
-         * done 后气泡还在逐字播放,此时用户「立即发送」排队消息或点停止,
+        /* 停止句柄保留到播放结束(fastFinish 才移除):
+         * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
          * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
         markConvStreaming(convId, false);
-        /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器逐字播完
-         * (严格段序不跳过);播放完成回调 onPlayComplete 统一收尾。
-         * 注意:不能走 applyEvent(它会 patch streaming:false 造成一帧全显闪烁),
-         * 这里直接更新模型,streaming 由播放器保持 true 直到播完。 */
-        eventLog.push(ev);
-        smodel = applyStreamEvent(smodel, ev);
-        lastUsage = ev.usage;
-        lastFirstMs = ev.firstMs ?? 0;
-        lastTotalMs = ev.totalMs ?? 0;
-        /* 流结束收尾:剩余批次由 batchIntervalMs(finished=true) 在 CATCHUP_BUDGET_MS
-         * 预算内补完,既不会瞬间全量跳变,也不会无限拖。 */
-        ensurePlay();
+        /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器播完
+         * (严格段序不跳过),播放完成回调 player 内部统一收尾。
+         * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
+        player.markDone(ev);
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle);
         break;
       }
       case 'error': {
-        finished = true;
         unsub?.();
         streamStops.delete(convId);
         markConvStreaming(convId, false);
         clearConvAsks(convId);
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
-         * 异常结束 → 已生成内容瞬间全显(fastFinish),不再逐字播放。
-         * 不走 applyEvent:避免 patch 与播放器竞争。 */
-        eventLog.push(ev);
-        smodel = applyStreamEvent(smodel, ev);
-        fastFinish();
+         * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
+        player.abort(ev);
         toastMsg(ev.error || '模型调用失败');
         /* 异常也算本轮结束:排队消息继续发(避免用户排队的消息永远卡住) */
         flushQueue(convId);
@@ -1033,16 +717,16 @@ const sendPrompt = (
    * done 已到达但气泡仍在播放时也允许「停止」——此时不再取消请求,
    * 直接把剩余内容瞬间全显收尾(否则消息会停在 streaming 态)。 */
   const doStop = () => {
-    if (playCompleted) return; // 已收尾过,无需重复
-    if (!finished) {
-      finished = true;
+    if (player.isCompleted()) return; // 已收尾过,无需重复
+    if (!player.isFinished()) {
+      player.markFinished();
       unsub?.();
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
     }
-    /* 用户主动停止 → 已生成内容瞬间全显,不再逐字播放 */
-    fastFinish();
+    /* 用户主动停止 → 已生成内容瞬间全显,不再逐批播放 */
+    player.fastFinish();
   };
   streamStops.set(convId, doStop);
   markConvStreaming(convId, true);
