@@ -322,10 +322,29 @@ const firstVisibleKey = computed(() => {
   return '';
 });
 
-/** 中文逗号分隔符宽度(≈1em)::::before 伪元素量不到,按字号估算 */
-const SEP_RATIO = 0.95;
+/** 中文逗号分隔符宽度(全角标点,≈1em):伪元素量不到,只能按字号估算 */
+const SEP_EM = 1;
 /** 单条工具名的最大宽度(em),与 tailwind.css 里 .round-tool-chip 的 max-width 保持一致 */
 const CHIP_MAX_EM = 12;
+
+/** 一条 chip 左侧那组分隔(伪元素「，」+ chip 内 columnGap)的真实宽度。
+ *  伪元素与工具名是 chip(inline-flex)里的两个 flex item,中间还有 gap-1 的间距,
+ *  所以相邻两条工具名之间的实际空间 = 逗号宽 + gap(实测 11.5 字号下 15.5px)。
+ *  首条可见(first-visible 去掉了伪元素)/ 已收起(stripped)的 chip 不带分隔。 */
+function chipSepWidth(el: HTMLElement): number {
+  if (el.classList.contains('first-visible') || el.classList.contains('stripped')) return 0;
+  const cs = getComputedStyle(el);
+  return (parseFloat(cs.fontSize) || 11.5) * SEP_EM + (parseFloat(cs.columnGap || '0') || 0);
+}
+
+/** 相邻两条都可见时的分隔宽度(取第一条 chip 的样式;没有 chip 时退回 strip 字号) */
+function sepUnit(strip: HTMLElement): number {
+  const first = stripItems.value[0];
+  const el = first ? chipEls.get(first.key) : null;
+  if (!el) return (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_EM;
+  const cs = getComputedStyle(el);
+  return (parseFloat(cs.fontSize) || 11.5) * SEP_EM + (parseFloat(cs.columnGap || '0') || 0);
+}
 
 function sameSet(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false;
@@ -343,11 +362,17 @@ function sumSides(el: HTMLElement | null, props: string[]): number {
 /** 量一条 chip 的宽度:能被量到就用「真实布局宽」,被收起(max-width:0)时退回 Range 取文本自然宽
  *  (实测:收起后元素矩形宽是 0,但文本的 Range 宽仍是自然宽)。两者取大,避免
  *  模板里插值两侧的空白让实际布局比 Range 宽出几像素,sum 刚好卡在边界上时被裁掉半条。 */
+/** 量一条 chip 的「裸宽」——只算工具名本身,不含左侧伪元素「，」与 chip 内 gap。
+ *  **这一点是关键**:getBoundingClientRect() 的宽度已经把伪元素逗号和 gap 算进去了
+ *  (实测 11.5px 字号「读取文件」:element 宽 61.5,纯文本 46,差 15.5),而 layoutStrip /
+ *  measureAvail 累加时还会按条数单独加分隔宽度 —— 若这里返回含分隔的宽度,就重复计数了,
+ *  每条约高估 11px,3 条工具就够把一条 46px 的工具名整体挤掉(用户反馈「3 个调用只显示 2 个」)。
+ *  收起的 chip(max-width:0)布局宽是 0,退回 Range 取文本自然宽。 */
 function measureChip(el: HTMLElement): number {
   const range = document.createRange();
   range.selectNodeContents(el);
   const rangeW = range.getBoundingClientRect().width;
-  const rectW = el.getBoundingClientRect().width;
+  const rectW = el.getBoundingClientRect().width - chipSepWidth(el);
   /* 工具名过长时 chip 自己会被 max-width:12em 截断,按截断后的宽度算,别高估 */
   const fontSize = parseFloat(getComputedStyle(el).fontSize) || 11.5;
   return Math.min(Math.max(rangeW, rectW), fontSize * CHIP_MAX_EM);
@@ -395,7 +420,7 @@ function measureAvail(row: HTMLElement, strip: HTMLElement): number {
   }
   /* 图标 / 执行态徽标 / 统计 / 箭头之间也要占间距,要从可用宽度里扣掉 */
   const gaps = gap * Math.max(0, count - 1);
-  const sepW = (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_RATIO;
+  const sepW = sepUnit(strip);
   let stripNatural = 0;
   stripItems.value.forEach((t, i) => {
     const el = chipEls.get(t.key);
@@ -426,7 +451,7 @@ function layoutStrip() {
     return;
   }
   const avail = measureAvail(row, strip);
-  const sepW = (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_RATIO;
+  const sepW = sepUnit(strip);
   /* 从右往左累加:最新的一定留下,放不下的(更早的)整体收起,不会露出半个名字。
    *
    * 逗号数量要和实际渲染一致(见 .round-tool-chip + .round-tool-chip::before +
