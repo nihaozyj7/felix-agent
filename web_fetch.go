@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"bee/webdoc"
+	"felix/webdoc"
 )
 
 const (

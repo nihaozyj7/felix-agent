@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"bee/builtinmcp"
+	"felix/builtinmcp"
 )
 
 /* ================= 内置 MCP(DeepSeek 网页搜索)接入测试 ================= */

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 /* ================= 上下文管理测试:价值分级回填 + 摘要压缩 ================= */

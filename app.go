@@ -15,8 +15,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/server"
 
-	"bee/agent"
-	"bee/builtinmcp"
+	"felix/agent"
+	"felix/builtinmcp"
 )
 
 type App struct {

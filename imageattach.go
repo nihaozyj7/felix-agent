@@ -13,7 +13,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 /* ================= 图片附件:选择与读取 =================
