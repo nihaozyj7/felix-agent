@@ -16,7 +16,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"bee/builtinmcp"
+	"felix/builtinmcp"
 )
 
 /* ================= MCP:模型接入外部能力(接入入口,不内置任何 server) =================

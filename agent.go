@@ -8,7 +8,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 /* ================= Agent 引擎:模型工具调用循环 =================

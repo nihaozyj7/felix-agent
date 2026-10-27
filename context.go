@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 /* ================= 上下文管理:工具结果价值分级 + 摘要压缩 =================

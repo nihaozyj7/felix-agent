@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 // 编译期断言:*App 实现 agent.Host(依赖倒置边界,后续引擎经此调用宿主能力)。

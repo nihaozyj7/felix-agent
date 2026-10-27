@@ -1,4 +1,4 @@
-module bee
+module felix
 
 go 1.25.5
 

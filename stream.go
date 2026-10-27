@@ -6,7 +6,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"bee/agent"
+	"felix/agent"
 )
 
 /* ================= 流式对话(SSE → EventsEmit,支持思考过程与取消) ================= */
