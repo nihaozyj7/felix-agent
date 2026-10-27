@@ -5,8 +5,8 @@
 ## 功能亮点
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
-- 🤖 **对话即 agent**:模型可自主调用工具(17 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **17 个内置工具**:文件读写 / 搜索 / 精确替换 / 原子多编辑 / 命令执行 / 后台任务 / 记忆 / 技能加载 / JS 沙箱 / 附件展示
+- 🤖 **对话即 agent**:模型可自主调用工具(18 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **18 个内置工具**:文件读写 / 搜索 / 精确替换 / 原子多编辑 / 命令执行 / 后台任务 / 网页抓取(JS 渲染) / 记忆 / 技能加载 / JS 沙箱 / 附件展示
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外部能力即插即用(接入入口,不内置任何 server)
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -43,6 +43,7 @@
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
+├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
 ├── mcp.go              # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── fonts_windows.go    # ListSystemFonts:读注册表返回系统已安装字体(内容字体下拉)
 ├── workspace.go        # 工作区:对话专属文件夹、index.json 映射、路径安全、附件保存/HTML 读取
@@ -60,6 +61,12 @@
 ├── *.go 测试文件        # 表驱动测试(httptest 模拟 LLM API,无需真实 key)
 ├── promptlab_test.go    # 提示词行为实验室(夹具 + 真实模型会话驱动;需 -tags promptlab)
 ├── promptlab_metrics_test.go # 实验室指标与 A/B、消融实验(build tag promptlab)
+├── webdoc/             # 独立包:网页抓取与正文提取
+│   ├── webdoc.go       #   抓取主流程:URL 规范化、HTTP 直取、auto 模式判定与浏览器回退
+│   ├── html.go         #   抓取结果 → Markdown 的入口、文本提取与空行压缩
+│   ├── markdown.go     #   HTML→Markdown:结构化标签、噪音剪枝、主体定位、链接地址补全
+│   ├── browser.go      #   无头 Edge/Chrome 渲染:最小 CDP 客户端、等待 DOM 稳定、取 outerHTML
+│   └── proc_windows.go / proc_other.go  # 浏览器进程静默启动(CREATE_NO_WINDOW)与进程树清理
 ├── docs/promptlab/      # 实验室用法、两种失败模式、explore 技能实测数据与调优记录
 └── frontend/           # Vue 3 前端(Vite + TypeScript,纯 CSS 变量双主题)
     ├── src/App.vue           # 根组件:装配各 composable、事件分派、快捷键与模板
@@ -142,7 +149,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / **上下文数量**(可输入的下拉输入框:留空 = `auto` 按内置模型表自动匹配,也可直接输入 token 数——支持 `128k`、`1m` 简写,或从下拉选 128K/256K/512K/1M 预设)/ 压缩阈值(默认 70%);
 - **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
 - **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\bee\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供。技能列表同样**进入设置自动扫描 + 定时增量刷新**(新增/删除技能目录内容后无需点「扫描」);
-- **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 17 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema;
+- **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 18 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema;
 
 > **按钮布局**(`frontend/src/styles/tailwind.css`):`.btn-solid` / `.btn-outline` / `.btn-ghost` / `.btn-primary` / `.btn-danger` 统一为 `inline-flex + items-center + justify-center + gap(6px) + whitespace-nowrap + flex:none`,按钮内 SVG 另加 `flex:none`。按钮内常见「图标 + 文字」组合(如 MCP 分区的「创建 MCP 服务器」、技能分区的「打开技能目录」):若按钮仍是行内流,被同一行的长提示文字挤压时文字会折到第二行、图标独自留在首行,看起来「错位」;`flex:none` 让按钮不被压窄、`whitespace-nowrap` 让按钮整块不折行(挤压时由同行的 `.hint` 换行吸收),图标与文字恒在同一行居中、间距一致。
 
@@ -158,7 +165,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工具调用循环(agent.go)
 
-模型可调用 17 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
+模型可调用 18 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
 
 - **回复卡片**(`MessageItem.vue` + `RoundBlock.vue`):一个 AI 回复 = **一张卡片**(`.ai-reply`),卡片内**按正文切块**渲染(一段正文一块,**块与块之间画一条细线** `.round-sep` 断开,避免长回复看起来糊成一团;该细线用 **-3px 负外边距**抵消容器 gap,上下各只留约 3px,让「工具调用条」与下一段正文贴得紧凑)。每块的结构是两张行:
   - **正文行**:该块正文按 markdown **完整渲染**,行尾**不挂任何耗时/速率**(统一由气泡右下角外侧的实时耗时承担);
@@ -176,7 +183,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **ask 确认流**:Go 端发 `tool_ask` 事件阻塞等待,前端 `ToolAskBar` 显示 → 前端调 `AnswerToolAsk` 回传;取消或 10 分钟超时视为拒绝。
 - **自动批准**(输入区「对话导航」左侧复选框,仅当前对话生效,状态随对话持久化):勾选后不再逐项打断——`tool_ask` 直接回「允许一次」、`loop_detected` 直接选「继续」;`ask_user` 提问仍展示表单,但面板显示剩余倒计时,5 分钟未填写则自动跳过(回空,模型按「未获得回答」继续)。提交/取消/流式结束/取消勾选都会终止倒计时。
 
-### 内置工具一览(17 个)
+### 内置工具一览(18 个)
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
@@ -193,6 +200,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |
 | `kill_background` | 终止后台任务进程树(返回退出码) | background.go |
 | `wait_background` | 阻塞等待后台任务结束(默认 60s,上限 600s) | background.go |
+| `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
 > `show_files` 不是可调用工具:写工具成功修改文件后,agent 在回复末尾自动以附件卡片形式展示本次变更的文件(前端按 `show_files` 步骤渲染,见 agent.go `attachChangedFiles`)。
 
@@ -213,6 +221,16 @@ npm run dev        # 浏览器打开 http://localhost:5173
 > 探索纪律是「子代理收益」的提示词实现:要解决的真实痛点是「回答一个问题需要读十几个文件,而答案只有几百字」。这些文件细节若留在主上下文里会持续占用后续每一轮的预算,子代理通过独立上下文隔离它们;而探索纪律用「工具调用留过程、回复只留结论」达到同样的**信息压缩**效果,不引入嵌套循环、独立用量口径与事件隔离等复杂度。
 >
 > 相比之下,子代理的独有收益只剩「并行多个子任务」——在单人桌面、串行对话、用户盯着气泡的使用形态下,暂不引入。
+
+### 网页抓取(web_fetch + webdoc/)
+
+`web_fetch` 是唯一出网的工具(只读、默认放行,与 `grep`/`ls` 一致),抓取实现独立成包 `webdoc/`,便于单独维护与测试:
+
+- **两层抓取**:① HTTP 直取(带浏览器 UA/请求头、按 `Content-Type` 与 `meta charset` 嗅探编码,GBK/Big5 等自动转 UTF-8);② 无头浏览器渲染(本机 Edge/Chrome,`--headless=new` + 反自动化指纹参数,通过最小 CDP 客户端执行 JS 后取 `outerHTML`)。
+- **auto 回退判定**(`shouldRender`):HTTP 请求失败 / 正文为空 / 正文只有「加载中·需要 JS」提示 / 命中 JS 挂载点空壳(`<div id="root"></div>` 等)/ 正文 <400 字但 HTML >20KB(疑为 JS 渲染)。命中才启动浏览器,避免每个短页面都等几秒。
+- **正文提取**(`markdown.go`):按标签转 Markdown(标题/段落/列表/表格/代码块/引用/链接/图片,相对地址补全绝对地址);噪音剪枝按 `class`/`id`/`role` **分词后精确匹配**(`blogindex` 不会命中 `login`)+ `nav`/`aside`/`footer` 语义标签;主体定位优先 `<article>`/`<main>`/`role=main`/命中线索的容器(占全页文本 ≥35% 才采用)。
+- **渲染等待**:`readyState=complete` 后固定等 1s 再检测正文长度稳定(连续 3 次不变),兼顾首屏脚本与「不白等」。
+- **结果体积**:`maxChars` 默认 8000(最大 30000)截断并提示;`feedResult` 把 `web_fetch` 归入「已摘要化结果」**全文回填**(不落盘成预览,否则模型只看到前几千字)。
 
 ### 提示词行为实验室(promptlab)
 

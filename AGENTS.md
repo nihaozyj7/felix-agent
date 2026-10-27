@@ -41,6 +41,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
 - `memory.go` — 记忆:工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护,scope=project),全局 `global_memory.md`(scope=global,所有对话共享),均注入 system prompt 稳定前缀
 - `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
+- `web_fetch.go` + `webdoc/` — 唯一出网能力:内置工具 `web_fetch`(参数解析与结果排版在根包),抓取实现独立成 `bee/webdoc` 包:HTTP 直取(编码嗅探)+ 无头 Edge/Chrome 渲染(手写最小 CDP,不引入 chromedp/rod)+ HTML→Markdown(噪音剪枝按 class/id 分词精确匹配、主体定位);`Mode=auto` 按「正文是否疑似 JS 渲染」自动回退浏览器
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse,工具以 `mcp__<server>__<tool>` 暴露;后台自动心跳 + 断线重连(`startAutoReconnect`)
 - `fonts_windows.go` — `ListSystemFonts`:读注册表返回系统已安装字体(内容字体下拉)
 - `openpath.go` — 气泡路径点击打开:InspectPath(目录/exe/文本/其他探测)、OpenExternal(默认程序打开)、ReadTextPreview(文本预览);前端按类型分流:目录→资源管理器、exe→二次确认、文本→自带预览层、其他→默认程序,URL 走 Wails BrowserOpenURL
