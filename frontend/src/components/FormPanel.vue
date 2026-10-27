@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, computed, watch } from 'vue';
+import { reactive, ref, computed, watch } from 'vue';
 import { BotIcon } from './icons';
 
 export interface FormQuestion {
@@ -9,6 +9,8 @@ export interface FormQuestion {
   options?: string[];
   required?: boolean;
   placeholder?: string;
+  /** 默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项 */
+  default?: string;
 }
 
 export interface FormAsk {
@@ -34,17 +36,33 @@ const countdownText = computed(() => {
 /** 单选/输入框的回答(qid -> 值);多选单独存数组 */
 const singleValues = reactive<Record<string, string>>({});
 const multiValues = reactive<Record<string, string[]>>({});
+/** 末尾自由输入框(始终提供,用户可补充任何说明) */
+const extraText = ref('');
 
-/* 表单到达时重置回答 */
+/** 多选默认值拆分:支持中英文逗号、顿号、分号 */
+const splitDefaults = (s: string): string[] =>
+  s
+    .split(/[,，、;；]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/* 表单到达时重置回答(带默认值的项预填 default) */
 watch(
   () => props.form,
   (f) => {
     for (const k of Object.keys(singleValues)) delete singleValues[k];
     for (const k of Object.keys(multiValues)) delete multiValues[k];
+    extraText.value = '';
     if (f) {
       for (const q of f.questions) {
-        if (q.type === 'multi') multiValues[q.id] = [];
-        else singleValues[q.id] = '';
+        const def = (q.default ?? '').trim();
+        if (q.type === 'multi') {
+          // 只保留确实存在于 options 里的默认项
+          const opts = q.options ?? [];
+          multiValues[q.id] = splitDefaults(def).filter((x) => opts.includes(x));
+        } else {
+          singleValues[q.id] = def;
+        }
       }
     }
   },
@@ -89,6 +107,8 @@ const submit = () => {
     const s = singleValues[q.id] ?? '';
     return `${q.title}：${s.trim() || '(未填写)'}`;
   });
+  const extra = extraText.value.trim();
+  if (extra) lines.push(`补充说明：${extra}`);
   props.onAnswer(props.form.callId, lines.join('\n'));
 };
 </script>
@@ -151,6 +171,16 @@ const submit = () => {
           v-model="singleValues[q.id]"
           :placeholder="q.placeholder || ''"
           class="ask-text"
+        />
+      </div>
+      <!-- 末尾自由输入框(始终提供):用户可补充任何没有被题目覆盖的信息 -->
+      <div class="ask-q">
+        <span class="text-[12px] font-medium text-text leading-snug">补充说明</span>
+        <textarea
+          v-model="extraText"
+          rows="2"
+          placeholder="可在此补充任何说明或未被问题覆盖的诉求(可选)"
+          class="ask-text ask-extra"
         />
       </div>
     </div>
@@ -281,6 +311,14 @@ const submit = () => {
 }
 .ask-text:focus {
   border-color: var(--status);
+}
+/* 末尾自由输入框:多行、可纵向拉伸 */
+.ask-extra {
+  height: auto;
+  min-height: 52px;
+  padding: 6px 9px;
+  line-height: 1.5;
+  resize: vertical;
 }
 @keyframes ask-slide {
   from {
