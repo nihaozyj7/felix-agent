@@ -106,14 +106,6 @@ func headPreview(s string, n int) string {
 	return string(r[:n]) + "\n…(已截断,完整内容见上方路径)"
 }
 
-func tailPreview(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return "…(前文已省略)\n" + string(r[len(r)-n:])
-}
-
 func headTailPreview(s string, head, tail int) string {
 	r := []rune(s)
 	if len(r) <= head+tail {
