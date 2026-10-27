@@ -9,7 +9,6 @@ import {
   CodeIcon,
   FolderIcon,
   FolderPlusIcon,
-  NavIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
 } from './icons';
