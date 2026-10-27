@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon, FolderPlusIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, SparkIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -82,7 +82,13 @@ const projectGroups = computed<ProjectGroup[]>(() => {
 
 <template>
   <aside class="w-[280px] flex-none bg-sidebar flex flex-col min-h-0" :style="style">
-    <div class="px-2.5 pt-2.5 pb-1.5 flex gap-2">
+    <!-- 顶部操作区:打开文件夹 / 新建临时对话。
+         高度锁 48px(h-12),底色取 --bg(与右侧对话区标题栏同一水平带),下边框收口:
+         于是这条分隔线与侧栏历史列表(底色 --sidebar)明确分层,且与右侧标题栏下边框共线 -->
+    <div
+      class="flex-none h-12 px-2.5 flex items-center gap-2 border-b border-border"
+      style="background: var(--bg)"
+    >
       <button
         class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
@@ -101,33 +107,42 @@ const projectGroups = computed<ProjectGroup[]>(() => {
         <span>临时对话</span>
       </button>
     </div>
-    <!-- 标题行:左「历史对话」右「列表/分组」模式切换 -->
-    <div class="px-2.5 pb-1.5 flex items-center justify-between gap-2">
-      <span class="text-[11px] tracking-[0.02em] text-text-secondary">历史对话</span>
+    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换 -->
+    <div class="flex-none px-2.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
+      <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">历史对话</span>
       <div
-        class="flex-none flex items-center rounded-[3px] border border-border overflow-hidden text-[11px] leading-none"
+        class="flex-none flex items-center gap-0.5 p-0.5 rounded-[5px] bg-hover-overlay text-[11px] leading-none"
         role="group"
         aria-label="历史对话展示模式"
       >
         <button
-          class="px-1.5 h-[19px] transition-colors"
-          :class="mode === 'list' ? 'bg-active-bg text-text' : 'text-text-secondary hover:bg-hover-overlay'"
+          class="px-2 h-[20px] rounded-[3px] transition-colors"
+          :class="
+            mode === 'list'
+              ? 'bg-active-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
+              : 'text-text-secondary hover:text-text hover:bg-hover-overlay'
+          "
           title="列表模式:按时间分组平铺"
+          :aria-pressed="mode === 'list'"
           @click="mode !== 'list' && onMode('list')"
         >
           列表
         </button>
         <button
-          class="px-1.5 h-[19px] transition-colors"
-          :class="mode === 'group' ? 'bg-active-bg text-text' : 'text-text-secondary hover:bg-hover-overlay'"
+          class="px-2 h-[20px] rounded-[3px] transition-colors"
+          :class="
+            mode === 'group'
+              ? 'bg-active-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
+              : 'text-text-secondary hover:text-text hover:bg-hover-overlay'
+          "
           title="分组模式:按打开的项目/文件夹归类"
+          :aria-pressed="mode === 'group'"
           @click="mode !== 'group' && onMode('group')"
         >
           分组
         </button>
       </div>
     </div>
-    <div class="mx-2.5 h-px bg-border" aria-hidden="true" />
     <nav class="flex-1 overflow-y-auto px-2 pt-1 pb-3 min-h-0 scroll">
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
@@ -155,6 +170,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
           <div class="flex items-center justify-between gap-1 pl-2 pr-0.5 pb-1.5">
             <span class="flex items-center gap-1.5 min-w-0 text-[11px] tracking-[0.02em] text-text-secondary">
               <FolderIcon v-if="!p.temp" class="shrink-0 opacity-70" />
+              <SparkIcon v-else class="shrink-0 opacity-70" />
               <span class="truncate" :title="p.path || '应用自建的临时工作区'">{{ p.title }}</span>
             </span>
             <!-- 在该项目的工作区里新建对话(临时对话组每个对话自带独立工作区,故不提供) -->
