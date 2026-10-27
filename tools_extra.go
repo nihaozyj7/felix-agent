@@ -22,25 +22,174 @@ import (
  * 安全模型与现有工具一致:写入类目标一律经 secureWriteTarget 校验(工作区所有权)。
  */
 
+/* ---------------- 换行符 / BOM 容错辅助 ---------------- */
+
+const (
+	eolLF   = "\n"
+	eolCRLF = "\r\n"
+)
+
+// normalizeEOL 把文本里的 CRLF 统一成 LF,便于与工具入参做稳定比较。
+func normalizeEOL(s string) string {
+	return strings.ReplaceAll(s, "\r\n", "\n")
+}
+
+// expandEOL 把以 LF 表述的文本展开成指定换行风格。
+func expandEOL(s, eol string) string {
+	if eol == eolCRLF {
+		return strings.ReplaceAll(s, "\n", "\r\n")
+	}
+	return s
+}
+
+// detectEOL 探测文本的主换行风格:出现过 CRLF 即按 CRLF 处理,否则按 LF。
+func detectEOL(s string) string {
+	if strings.Contains(s, "\r\n") {
+		return eolCRLF
+	}
+	return eolLF
+}
+
+// eolName 返回换行风格的展示名(用于错误提示)。
+func eolName(eol string) string {
+	if eol == eolCRLF {
+		return "CRLF"
+	}
+	return "LF"
+}
+
 // applyReplace 在 content 上应用一次精确文本替换,返回替换后的内容与替换次数。
 // 供 edit 使用:
 //   - old 为空报错;
-//   - 未找到报错(提示确认原文精确匹配);
+//   - 未找到报错(提示确认原文精确匹配,并给出定位线索);
 //   - 多处匹配时默认只替换第一处(返回 replaced < matched);传 replaceAll 则全部替换。
+//
+// 容错策略(让调用方不必关心文件的行尾风格与 BOM):
+//  1. 换行符:old/new 里写 \n 或 \r\n 都能命中 CRLF 文件与 LF 文件;未改动的字节保持原样,
+//     只有插入的 new 采用文件自身的主换行风格(CRLF 文件仍写 CRLF,LF 文件仍写 LF);
+//  2. BOM:文件开头的 UTF-8 BOM 不参与匹配,写回时原样保留;
+//  3. 行尾空白:多行 old 命中失败时,再做一次逐行(忽略行尾空格/tab)的整行对齐匹配。
 func applyReplace(content, old, new string, replaceAll bool) (out string, matched, replaced int, err error) {
 	if old == "" {
 		return "", 0, 0, fmt.Errorf("old(要替换的原文)不能为空")
 	}
-	matched = strings.Count(content, old)
+	// BOM 不参与匹配,写回时补回(必须 Ordinal 比较,否则 U+FEFF 会被语言学比较忽略)
+	bom := ""
+	if strings.HasPrefix(content, "\ufeff") {
+		bom = "\ufeff"
+		content = strings.TrimPrefix(content, "\ufeff")
+	}
+	oldLF, newLF := normalizeEOL(old), normalizeEOL(new)
+	// 候选换行风格:文件自身风格优先(尽量不动未命中的字节),再退到纯 LF / 纯 CRLF 兜底
+	style := detectEOL(content)
+	usedOld, usedNew := "", ""
+	for _, eol := range []string{style, eolLF, eolCRLF} {
+		cand := expandEOL(oldLF, eol)
+		if n := strings.Count(content, cand); n > 0 {
+			matched, usedOld, usedNew = n, cand, expandEOL(newLF, eol)
+			break
+		}
+	}
 	if matched == 0 {
-		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配)")
+		// 兜底:逐行对齐匹配,忽略行尾空白差异(仅多行 old,避免误伤同行其它内容)
+		if fixed, m, r, ok := replaceIgnoringTrailingSpace(content, old, new, replaceAll, style); ok {
+			return bom + fixed, m, r, nil
+		}
+		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配;文件行尾为 %s,edit 已自动兼容 CRLF/LF%s)", eolName(style), editMissHint(content, old))
 	}
 	if replaceAll || matched == 1 {
-		return strings.ReplaceAll(content, old, new), matched, matched, nil
+		return bom + strings.ReplaceAll(content, usedOld, usedNew), matched, matched, nil
 	}
 	// 多处匹配且未要求全部:只替换第一处
-	idx := strings.Index(content, old)
-	return content[:idx] + new + content[idx+len(old):], matched, 1, nil
+	idx := strings.Index(content, usedOld)
+	return bom + content[:idx] + usedNew + content[idx+len(usedOld):], matched, 1, nil
+}
+
+// replaceIgnoringTrailingSpace 逐行匹配时忽略行尾空白差异,用于容忍原文行尾多/少空格或 tab。
+// 要求整行对齐(匹配段的首行从行首开始、末行到行尾结束),因此不会破坏同行其它内容。
+// 仅在 old 为多行文本时启用(单行 old 的空白差异由普通匹配覆盖)。
+func replaceIgnoringTrailingSpace(content, old, new string, replaceAll bool, style string) (string, int, int, bool) {
+	oldLF := normalizeEOL(old)
+	if !strings.Contains(oldLF, "\n") {
+		return "", 0, 0, false
+	}
+	oldLines := strings.Split(strings.TrimSuffix(oldLF, "\n"), "\n")
+	for i := range oldLines {
+		oldLines[i] = strings.TrimRight(oldLines[i], " \t")
+	}
+	// 把内容切成行,记录每行的字节区间(end 不含 \n,但含 CRLF 里的 \r)
+	type lineSpan struct{ start, end int }
+	var spans []lineSpan
+	start := 0
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\n' {
+			spans = append(spans, lineSpan{start, i})
+			start = i + 1
+		}
+	}
+	spans = append(spans, lineSpan{start, len(content)})
+	lineText := func(k int) string {
+		raw := strings.TrimSuffix(content[spans[k].start:spans[k].end], "\r")
+		return strings.TrimRight(raw, " \t")
+	}
+	// 找出所有整行对齐的命中起点
+	var hits []int
+	for i := 0; i+len(oldLines) <= len(spans); i++ {
+		ok := true
+		for j := range oldLines {
+			if lineText(i+j) != oldLines[j] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			hits = append(hits, i)
+		}
+	}
+	if len(hits) == 0 {
+		return "", 0, 0, false
+	}
+	pick := hits
+	if !replaceAll {
+		pick = hits[:1]
+	}
+	insert := expandEOL(normalizeEOL(new), style)
+	// 末行行尾的 \r 不纳入替换区间,使 CRLF 行尾留在未改动部分(与原样匹配路径语义一致)
+	blockEnd := func(h int) int {
+		last := h + len(oldLines) - 1
+		end := spans[last].end
+		if end > spans[last].start && content[end-1] == '\r' {
+			end--
+		}
+		return end
+	}
+	var b strings.Builder
+	prev := 0
+	for _, h := range pick {
+		b.WriteString(content[prev:spans[h].start])
+		b.WriteString(insert)
+		prev = blockEnd(h)
+	}
+	b.WriteString(content[prev:])
+	return b.String(), len(hits), len(pick), true
+}
+
+// editMissHint 在精确匹配失败时给出定位线索:old 首行(去缩进后)在文件中出现过则报出行号。
+func editMissHint(content, old string) string {
+	first := normalizeEOL(old)
+	if i := strings.Index(first, "\n"); i >= 0 {
+		first = first[:i]
+	}
+	first = strings.TrimSpace(first)
+	if first == "" {
+		return ""
+	}
+	for i, ln := range strings.Split(normalizeEOL(content), "\n") {
+		if strings.TrimSpace(strings.TrimSuffix(ln, "\r")) == first {
+			return fmt.Sprintf(";原文首行出现在第 %d 行,请核对缩进/行尾字符", i+1)
+		}
+	}
+	return ""
 }
 
 /* ---------------- glob:按模式找文件 ---------------- */
@@ -172,7 +321,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "对文件做一处精确文本替换(把 old 替换成 new)。参数传 {path, old, new, replace_all}。old 必须精确匹配原文(含换行用 \\n),否则报错;old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。仅限工作区内文件。需要改多处或改多文件时,在一次回复里并行发起多个 edit 调用即可。",
+		Description: "对文件做一处精确文本替换(把 old 替换成 new)。参数传 {path, old, new, replace_all}。old 必须精确匹配原文(含换行用 \\n),否则报错;换行符已做容错:old 里写 \\n 或 \\r\\n 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格,文件开头的 UTF-8 BOM 也不影响匹配;old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。仅限工作区内文件。需要改多处或改多文件时,在一次回复里并行发起多个 edit 调用即可。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -315,4 +464,3 @@ func parseAskForm(args json.RawMessage) (string, error) {
 	}
 	return string(args), nil
 }
-
