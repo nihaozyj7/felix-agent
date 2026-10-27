@@ -51,7 +51,7 @@ func TestResolveOpenerExeMissing(t *testing.T) {
 // 窗口虽然起来了但不可见 = 用户看到的「点了没反应」。
 func TestOpenDirCmdNoHideWindow(t *testing.T) {
 	dirs := []string{
-		`C:\Users\tester\AppData\Roaming\bee\workspace\conv-1`,
+		`C:\Users\tester\AppData\Roaming\Felix\workspace\conv-1`,
 		os.TempDir(),
 	}
 	for _, dir := range dirs {

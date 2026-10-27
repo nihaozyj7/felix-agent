@@ -36,7 +36,7 @@ type Skill struct {
 	Source      string `json:"source"`      // "default"(AppData) | "user"(用户目录) | "workspace"(工作区)
 }
 
-// defaultSkillDir 默认 skill 目录 %AppData%\bee\skills
+// defaultSkillDir 默认 skill 目录 %AppData%\Felix\skills
 func defaultSkillDir() string {
 	base, err := appDataDir()
 	if err != nil {
@@ -501,7 +501,7 @@ func init() {
 
 /* ---------------- 前端接口 ---------------- */
 
-// DefaultSkillDir 返回默认技能目录(%AppData%\bee\skills,始终参与扫描)
+// DefaultSkillDir 返回默认技能目录(%AppData%\Felix\skills,始终参与扫描)
 func (a *App) DefaultSkillDir() string {
 	return defaultSkillDir()
 }

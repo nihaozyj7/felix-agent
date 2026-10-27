@@ -27,7 +27,7 @@ import (
  * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
-// ToolHandler / Tool 定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容
+// ToolHandler / Tool 定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容
 type ToolHandler = agent.ToolHandler
 type Tool = agent.Tool
 
@@ -573,7 +573,7 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 	return full, nil
 }
 
-// Attachment 附件(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+// Attachment 附件(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)
 type Attachment = agent.Attachment
 
 // ctxChangedFiles 取本次请求写工具成功修改过的文件列表(相对工作区路径)
@@ -605,12 +605,12 @@ func noteChangedFile(ctx context.Context, full string) {
 	*lst = append(*lst, rel)
 }
 
-// attachChangedFiles 委托 agent.AttachChangedFiles(定义已迁移至 bee/agent 包)。
+// attachChangedFiles 委托 agent.AttachChangedFiles(定义已迁移至 felix/agent 包)。
 func attachChangedFiles(ctx context.Context) []Attachment {
 	return agent.AttachChangedFiles(ctx)
 }
 
-// attsNames 委托 agent.AttsNames(定义已迁移至 bee/agent 包)。
+// attsNames 委托 agent.AttsNames(定义已迁移至 felix/agent 包)。
 func attsNames(atts []Attachment) []string {
 	return agent.AttsNames(atts)
 }

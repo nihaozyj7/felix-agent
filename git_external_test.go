@@ -9,7 +9,7 @@ import (
 
 /* ================= 内置回退 git 元数据外置(影子仓库) ================= */
 
-// 工作区不生成 .git,git 元数据位于 %AppData%\bee\git\<convId>,删除对话时一并清理。
+// 工作区不生成 .git,git 元数据位于 %AppData%\Felix\git\<convId>,删除对话时一并清理。
 func TestGitMetadataExternal(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
@@ -86,7 +86,7 @@ func TestGitExternalRevert(t *testing.T) {
 
 /* ================= 对话快照外置 ================= */
 
-// 对话快照不落在工作区,存于 %AppData%\bee\conversations\<convId>.json;
+// 对话快照不落在工作区,存于 %AppData%\Felix\conversations\<convId>.json;
 // 回退按 commit 关联快照恢复对话,删除对话时一并清理。
 func TestConversationSnapshotExternal(t *testing.T) {
 	isolateAppData(t)

@@ -138,7 +138,7 @@ func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
 	return sb.String()
 }
 
-// imageTempDir 返回对话图片临时目录 %AppData%\bee\temp\<convId>(懒创建)。
+// imageTempDir 返回对话图片临时目录 %AppData%\Felix\temp\<convId>(懒创建)。
 func imageTempDir(convId string) (string, error) {
 	base, err := appDataDir()
 	if err != nil {

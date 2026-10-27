@@ -2,7 +2,7 @@ package main
 
 /* 内置工具 web_fetch:抓取网页并转成 Markdown 正文。
  *
- * 具体抓取与转换逻辑在 bee/webdoc 包(HTTP 直取 → 无头浏览器渲染回退 →
+ * 具体抓取与转换逻辑在 felix/webdoc 包(HTTP 直取 → 无头浏览器渲染回退 →
  * HTML 转 Markdown + 噪音剪枝),本文件只负责参数解析与结果排版。
  */
 

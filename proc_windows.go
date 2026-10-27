@@ -10,7 +10,7 @@ import (
 
 /* ================= 子进程静默启动(Windows) =================
  *
- * Bee 是 GUI 程序(没有控制台)。从它启动 cmd.exe 这类控制台程序时,
+ * Felix 是 GUI 程序(没有控制台)。从它启动 cmd.exe 这类控制台程序时,
  * 系统会新建一个黑色控制台窗口,一闪而过或常驻,很不美观。
  *
  * hideWindow 给**控制台**子进程设置 CREATE_NO_WINDOW(0x08000000)+ HideWindow(SW_HIDE),

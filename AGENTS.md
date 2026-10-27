@@ -36,7 +36,8 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 ## Architecture
 
 - `app.go` — App 根对象:LLM 调用(`callLLM`)、`startup` 后台连 MCP + 启动 MCP 自动保活
-- `agent.go` — Agent 引擎:`runAgent` 工具循环(不设轮数上限,循环检测兜底)、权限判定(`permissionDecide`)、ask 确认流、`streamLLMWithTools`
+- `agent.go` — Agent 宿主侧:权限询问与自动批准(`permissionDecide`/`toolAskConfirmed`)、`tool_ask`/`tool_form` 请求与回传(`AnswerToolAsk`/`AnswerForm`)、`executeTool`(内置 + MCP)、`streamLLMWithTools`(委托 `agent.StreamLLM`)
+- `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(`Engine.Run`,轮数不设上限 + 循环检测)、`stream.go` SSE 流式解析、`context.go` system prompt 与 token 估算、`judge.go` 异常结束判定、`host.go`/`toolcontext.go` 宿主接口与工具上下文;`runAgent` 适配在 `host_adapter.go`
 - `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具(ls/read/write/grep/glob/edit/ask_user/show_files/run_command 等)与命令权限策略
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
 - `memory.go` — 记忆:工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护,scope=project),全局 `global_memory.md`(scope=global,所有对话共享),均注入 system prompt 稳定前缀
@@ -53,7 +54,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 
 ## Conventions
 
-- Go:标准库风格,单文件平铺(无子包),注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
+- Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/` 引擎、`webdoc/` 抓取、`builtinmcp/` 内置 MCP server),注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
 - 工具权限:只读默认放行;写操作受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试);`run_command` 必须提供 `command`/`purpose`/`impact` 且需用户确认
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` localStorage key;样式用 CSS 变量,勿硬编码颜色
 - 暴露给前端的功能实现为 `App` 的方法(可放任意 .go 文件,`main.go` 绑定 `app` 实例,前端 `window.go` 自动可见)

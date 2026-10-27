@@ -961,16 +961,16 @@
   .model-tr.on { background: rgba(0, 122, 204, 0.07); }
   .model-tr .mt-col-name { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .model-tr .mt-col-num { @apply min-w-0; }
-  /* 只读单元格:数值居中、等宽字体,未设置时用次要色 */
-  .model-tr .mt-val { @apply text-center font-mono text-text-secondary; font-size: 0.84em; }
+  /* 只读单元格:与表头同为左对齐、等宽字体,未设置时用次要色 */
+  .model-tr .mt-val { @apply text-left font-mono text-text-secondary; font-size: 0.84em; }
   .model-tr.on .mt-val { @apply text-text; }
   .mt-default-tag {
     @apply inline-flex items-center ml-1 px-1 rounded text-[10px];
     background: rgba(0, 122, 204, 0.14);
     color: var(--status);
   }
-  .model-tr .mt-col-vision { @apply flex justify-center; }
-  .model-tr .mt-col-ops { @apply flex items-center justify-end gap-0.5; }
+  .model-tr .mt-col-vision { @apply flex justify-start pl-[2px]; }
+  .model-tr .mt-col-ops { @apply flex items-center justify-start gap-0.5; }
   .mt-btn { @apply w-6 h-6; }
   .mt-btn:disabled { @apply cursor-default opacity-100; }
   .mt-btn.mt-del:hover { @apply text-error; }

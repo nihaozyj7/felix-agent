@@ -23,7 +23,7 @@ import (
 const (
 	agentsFile = "AGENTS.md"
 	memoryFile = "MEMORY.md"
-	// globalMemoryFile 全局记忆文件名(位于 %AppData%\bee\,所有对话共享)
+	// globalMemoryFile 全局记忆文件名(位于 %AppData%\Felix\,所有对话共享)
 	globalMemoryFile = "global_memory.md"
 )
 
@@ -43,7 +43,10 @@ func readWorkspaceFile(ws, name string) string {
 // (固定文本才能命中前缀缓存,改动它会让所有对话的缓存失效一次)。
 const memoryConventionText = "## 记忆约定\n" +
 	"- 探索或排查得到的长期结论(项目结构、模块职责、关键文件位置、踩过的坑)请用 remember 写进 MEMORY.md," +
-	"不要指望靠上下文记住:上下文会被压缩,更早的回合会整体移出。\n"
+	"不要指望靠上下文记住:上下文会被压缩,更早的回合会整体移出。\n" +
+	"- 但记忆每轮全量注入,体积是固定成本:只记长期稳定的结论;同类内容合并为一条;" +
+	"不记代码细节(代码现读文件即可)、不记一次性任务与过程;优先修订旧条目而不是不断追加。\n" +
+	"- MEMORY.md 上限 8KB、全局记忆上限 4KB,超限写入会被拒绝:此时先用 forget 精简再 remember。\n"
 
 // exploreDisciplineText 探索纪律:确定性常驻 system prompt。
 //
@@ -87,6 +90,24 @@ func workspaceMemory(ws string) string {
 	return sb.String()
 }
 
+// 记忆体积预算:记忆全量注入 system prompt(每轮固定成本),必须有硬上限。
+// 超限时拒绝写入并提示先 forget 精简,让模型自己收敛,而不是无限膨胀。
+const (
+	memoryBudgetProject = 8 * 1024 // MEMORY.md 上限 8KB
+	memoryBudgetGlobal  = 4 * 1024 // global_memory.md 上限 4KB(所有对话共享,更严)
+)
+
+// memoryBudget 返回指定记忆文件的字节预算;非记忆文件(AGENTS.md 等)返回 0 表示不限制。
+func memoryBudget(name string) int {
+	switch name {
+	case memoryFile:
+		return memoryBudgetProject
+	case globalMemoryFile:
+		return memoryBudgetGlobal
+	}
+	return 0
+}
+
 // appendMemoryFile 向记忆/指令文件追加内容(自动补换行)
 func appendMemoryFile(ws, name, content string) (string, error) {
 	if ws == "" {
@@ -111,6 +132,9 @@ func appendMemoryFile(ws, name, content string) (string, error) {
 	} else {
 		out = strings.TrimRight(prev, "\n") + "\n" + content + "\n"
 	}
+	if limit := memoryBudget(name); limit > 0 && len(out) > limit {
+		return prev, fmt.Errorf("记忆已达体积上限(%d/%d 字节,当前已用 %d 字节),拒绝写入:记忆每轮全量注入 system prompt,体积必须有界。请先用 forget 删除/合并过时、重复、非长期稳定的条目,再重新 remember", len(out), limit, len(prev))
+	}
 	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 		return prev, err
 	}
@@ -128,7 +152,7 @@ func rewriteMemoryFile(ws, name, content string) error {
 	return os.WriteFile(filepath.Join(ws, name), []byte(content), 0o644)
 }
 
-// globalMemoryText 读全局记忆文本(%AppData%\bee\global_memory.md;所有对话共享)
+// globalMemoryText 读全局记忆文本(%AppData%\Felix\global_memory.md;所有对话共享)
 func globalMemoryText() string {
 	dir, err := settingsDir()
 	if err != nil {
@@ -169,7 +193,7 @@ func removeMemoryLines(dir, name, keyword string) (removed int, remaining string
 func init() {
 	registerTool(&Tool{
 		Name:        "remember",
-		Description: "把一条持久事实追加到记忆,未来每轮对话都会携带。scope 必填:project = 写入当前对话工作区的 MEMORY.md(仅该工作区对话携带);global = 写入全局记忆(所有对话共享)。适合记录用户偏好、项目约束、已完成的工作等。",
+		Description: "把一条持久事实追加到记忆,未来每轮对话都会携带。scope 必填:project = 写入当前对话工作区的 MEMORY.md(仅该工作区对话携带);global = 写入全局记忆(所有对话共享)。适合记录用户偏好、项目约束、已完成的工作等。注意记忆每轮全量注入、体积有硬上限(MEMORY.md 8KB/全局 4KB),只记长期稳定结论,同类合并,超限时先 forget 精简。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",

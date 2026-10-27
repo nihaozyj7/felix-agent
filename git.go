@@ -19,16 +19,16 @@ import (
 /* ================= 版本管理:内置回退 git(影子仓库) =================
  *
  * 每个对话有一个内置回退 git 仓库(懒初始化),元数据(objects/refs 等)位于
- * %AppData%\bee\git\<convId>,工作区目录本身不生成 .git —— 与用户自身的版本管理
+ * %AppData%\Felix\git\<convId>,工作区目录本身不生成 .git —— 与用户自身的版本管理
  * 完全隔离。agent 对话完成(有文件修改)时,前端调用 CommitWorkspace 把工作区文件
- * 改动提交一次,并把对话快照写到 %AppData%\bee\conversations\<convId>.json。
+ * 改动提交一次,并把对话快照写到 %AppData%\Felix\conversations\<convId>.json。
  * 气泡「回退到此回复」通过 RevertWorkspaceCode 把工作区文件硬回退到该版本,
  * 对话截断由前端按消息处理。对话快照与 git 元数据均为程序自身数据,均不落在工作区。
  */
 
 const convSnapshotFile = "conversation.json"
 
-// ConvSnapshot 对话快照(存于 %AppData%\bee\conversations\<convId>.json,工作区外)
+// ConvSnapshot 对话快照(存于 %AppData%\Felix\conversations\<convId>.json,工作区外)
 type ConvSnapshot struct {
 	ConvId   string          `json:"convId"`
 	Title    string          `json:"title"`
@@ -39,7 +39,7 @@ type ConvSnapshot struct {
 
 /* ---------------- git 仓库操作 ---------------- */
 
-// gitDirFor 返回对话内置回退 git 的元数据目录(%AppData%\bee\git\<convId>)。
+// gitDirFor 返回对话内置回退 git 的元数据目录(%AppData%\Felix\git\<convId>)。
 // 与工作区分离:工作区目录内不生成 .git,避免与用户自身的版本管理冲突。
 func gitDirFor(convId string) (string, error) {
 	base, err := appDataDir()
@@ -49,7 +49,7 @@ func gitDirFor(convId string) (string, error) {
 	return filepath.Join(base, "git", safeConvID(convId)), nil
 }
 
-// convSnapshotPath 返回对话消息快照的磁盘路径(%AppData%\bee\conversations\<convId>.json)。
+// convSnapshotPath 返回对话消息快照的磁盘路径(%AppData%\Felix\conversations\<convId>.json)。
 // 快照是程序自身数据,不落在工作区(工作区仅供 agent/用户使用)。
 func convSnapshotPath(convId string) (string, error) {
 	base, err := appDataDir()
@@ -101,7 +101,7 @@ type CommitResult struct {
 
 /* ---------------- 对话持久化:消息正文走磁盘,localStorage 只存索引 ---------------- */
 
-// SaveConversation 把对话消息快照写入 %AppData%\bee\conversations\<convId>.json
+// SaveConversation 把对话消息快照写入 %AppData%\Felix\conversations\<convId>.json
 // (仅写盘,不提交 git,供前端频繁持久化;版本提交仍由 CommitWorkspace 在对话完成时负责)。
 // Ok=true 表示写盘成功;失败时前端不记录"已保存"引用,下次变更可重试。
 func (a *App) SaveConversation(convId, title, summary string, messages json.RawMessage) CommitResult {

@@ -11,7 +11,7 @@ import (
 
 /* ================= 流式对话(SSE → EventsEmit,支持思考过程与取消) ================= */
 
-// StreamRequest / Usage / StreamEvent 定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容
+// StreamRequest / Usage / StreamEvent 定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容
 type StreamRequest = agent.StreamRequest
 type Usage = agent.Usage
 type StreamEvent = agent.StreamEvent
@@ -32,7 +32,7 @@ func (a *App) emitStream(ev StreamEvent) {
 	runtime.EventsEmit(a.ctx, streamEventTopic, ev)
 }
 
-/* 思考模式参数字典:定义迁移至 bee/agent 包,此处保留别名,便于现有代码与测试兼容。 */
+/* 思考模式参数字典:定义迁移至 felix/agent 包,此处保留别名,便于现有代码与测试兼容。 */
 const (
 	thinkingOff    = agent.ThinkingOff
 	thinkingLow    = agent.ThinkingLow
@@ -40,7 +40,7 @@ const (
 	thinkingHigh   = agent.ThinkingHigh
 )
 
-// thinkingParamFor 委托 agent.ThinkingParamFor(定义已迁移至 bee/agent 包)。
+// thinkingParamFor 委托 agent.ThinkingParamFor(定义已迁移至 felix/agent 包)。
 func thinkingParamFor(model, level string) map[string]any {
 	return agent.ThinkingParamFor(model, level)
 }

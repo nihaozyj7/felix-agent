@@ -5,8 +5,8 @@
 ## 功能亮点
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
-- 🤖 **对话即 agent**:模型可自主调用工具(18 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **18 个内置工具**:文件读写 / 搜索 / 精确替换 / 原子多编辑 / 命令执行 / 后台任务 / 网页抓取(JS 渲染) / 记忆 / 技能加载 / JS 沙箱 / 附件展示
+- 🤖 **对话即 agent**:模型可自主调用工具(15 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **15 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、read_background / kill_background / wait_background(后台任务)、web_fetch(网页抓取,JS 渲染回退)、remember / forget(记忆)、use_skill(技能加载)、ask_user(用户提问);变更文件另以 `show_files` 展示段呈现(不是可调用工具)
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -21,7 +21,7 @@
 | 前端 | Vue 3(script setup)+ TypeScript + Vite(运行时仅 vue 一个依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 18 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 15 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -30,8 +30,9 @@
 .
 ├── main.go             # Wails 入口:窗口配置(frameless)、启动/退出钩子
 ├── app.go              # App 根对象:LLM 调用(流式/非流式)、流式取消表、启动连 MCP
-├── agent.go            # Agent 引擎:工具循环(不设轮数上限,循环检测兜底)、权限判定、ask 确认流
-├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
+├── agent.go            # Agent 宿主侧:权限询问/自动批准、tool_ask 与 tool_form 请求回传、executeTool(内置 + MCP)
+├── agent/              # Agent 引擎包(可脱离桌面壳复用):engine.go 会话与停止表 / loop.go 工具循环(轮数不设上限 + 循环检测) / stream.go SSE 解析 / context.go system prompt 与 token 估算 / judge.go 异常结束判定 / toolcontext.go 工具上下文
+├── stream.go           # 流式对话:chat:stream 事件(18 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\Felix\toolcache\(工作区外)
 ├── tools.go            # 内置工具:ls / read / write / grep / run_command
@@ -169,9 +170,9 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 每个对话在 `%AppData%\Felix\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。聊天头部的**打开工作区拆分按钮**——**左段点击直接用当前选用的方式打开,右段箭头展开下拉换打开方式**(按钮上直接显示当前选用的是什么程序)可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);选中某一项后**打开成功**才替换按钮显示(图标 + 名称)并持久化在 localStorage `wrc-workspace-opener`,下次启动沿用,被卸载则自动回退资源管理器;打开失败一律 toast 出原因(不会「点了没反应」),成功后把 Go 端懒创建的工作区路径回填到对话上(状态栏路径随即可点)。Windows 下经 `cmd.exe` 启动 `.cmd`/`.bat` 启动器时用 `CREATE_NO_WINDOW`(`proc_windows.go` 的 `hideWindow`)**静默启动,不会闪出黑色控制台窗口**。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
-### 工具调用循环(agent.go)
+### 工具调用循环(agent/loop.go,宿主侧胶水在 agent.go / host_adapter.go)
 
-模型可调用 18 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
+模型可调用 15 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
 
 - **回复卡片**(`MessageItem.vue` + `RoundBlock.vue`):一个 AI 回复 = **一张卡片**(`.ai-reply`),卡片内**按正文切块**渲染(一段正文一块,**块与块之间画一条细线** `.round-sep` 断开,避免长回复看起来糊成一团;该细线用 **-3px 负外边距**抵消容器 gap,上下各只留约 3px,让「工具调用条」与下一段正文贴得紧凑)。每块的结构是两张行:
   - **正文行**:该块正文按 markdown **完整渲染**,行尾**不挂任何耗时/速率**(统一由气泡右下角外侧的实时耗时承担);
@@ -263,6 +264,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 - 工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`remember`/`forget` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变 + 工具 schema 顺序固定,利于供应商侧 prompt-cache 命中。
 - 记忆段末尾恒常追加一条**记忆约定**提示(固定措辞 + 固定位置,参与前缀缓存;工作区为空时不注入):要求探索/排查得到的长期结论(项目结构、模块职责、关键文件位置、踩过的坑)用 `remember` 写进 `MEMORY.md`——上下文压缩与滑动窗口会把早期回合整体移出,只靠上下文记不住。
+- **记忆体积有硬上限**:记忆是全量注入的固定成本(不是按需检索),所以 `appendMemoryFile` 按文件设预算——`MEMORY.md` 8KB、`global_memory.md` 4KB(全局记忆进每个对话,更严);超限直接**拒绝写入**并提示「先用 `forget` 精简再用 `remember`」,由模型自己合并/删除,避免无限追加到几十 KB。约定措辞同步加了「只记长期稳定结论;同类内容合并为一条;不记代码细节(现读文件即可)、不记一次性任务与过程;优先修订旧条目」,见 `memory_budget_test.go`。
 - 记忆约定之后**恒常追加探索纪律**(同样固定措辞,构成稳定前缀):需要读多个文件才能回答时先用 `grep`/`glob` 定位、再 `read` 传 `start_line`/`end_line` 只读命中区间(禁止整读文件);回复只写结论(≤10 行)、每条带「文件:行号」、不复述代码原文、不列举读过的文件。**常驻而非 `use_skill` 按需加载**的依据见 promptlab 实测(按需加载要多一次约 4k token 的完整往返;常驻只需正文 token × 轮数,且几乎全命中前缀缓存)。
 
 ### 上下文管理(context.go / toolcache.go)

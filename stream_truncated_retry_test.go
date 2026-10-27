@@ -12,7 +12,7 @@ import (
 )
 
 // 集成:上游连接在「只有思考、没有正文」时莫名断开(网关侧常见:上游 TLS 中断,
-// 网关写完就关连接,bee 侧 scanner 无错、没有 [DONE] 也没有 finish_reason),
+// 网关写完就关连接,felix 侧 scanner 无错、没有 [DONE] 也没有 finish_reason),
 // 应把这一轮当作传输层失败自动重试,而不是拿前面累积的正文拼一个"正常结束"。
 func TestRunAgentRetryOnTruncatedEmptyRound(t *testing.T) {
 	old := os.Getenv("APPDATA")

@@ -35,7 +35,7 @@ export function useConversations(opts: UseConversationsOptions) {
 
   const selectConv = (id: string) => opts.setChat((s) => ({ ...s, activeId: id }));
 
-  /** 为新对话登记默认工作区文件夹(Go 端创建 %AppData%\bee\workspace\<id>),回填路径 */
+  /** 为新对话登记默认工作区文件夹(Go 端创建 %AppData%\Felix\workspace\<id>),回填路径 */
   const ensureConvWorkspace = (convId: string) => {
     const go = window.go;
     if (!go?.main?.App?.CreateWorkspace) return;
