@@ -903,8 +903,26 @@
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
   .mono { font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
   .qs-input.w100 { @apply w-full; }
-  .conn-state { @apply font-mono; font-size: 0.85em; }
-  /* 自动刷新提示(设置项旁的灰色小字) */
+  /* 一次性反馈浮层(设置弹窗内,测试连接等):顶部居中悬浮,数秒后由脚本移除 */
+  .set-toast {
+    @apply absolute z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    background: var(--sidebar);
+    color: var(--success);
+    font-size: 0.85em;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+    pointer-events: none;
+    overflow-wrap: anywhere;
+    animation: set-toast-in 160ms ease-out;
+  }
+  .set-toast.err { color: var(--error); }
+  @keyframes set-toast-in {
+    from { opacity: 0; transform: translate(-50%, -4px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+  }
   .auto-scan-note { @apply text-[10px] text-text-secondary opacity-70; }
 
   /* ---- 设置 v2:模型列表表格(见下) ---- */
