@@ -655,7 +655,7 @@ const searchHits = computed<SearchHit[]>(() => {
 });
 
 /** 消息列表实例(经 ChatPane 暴露):搜索命中跳转用 */
-const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void } | null>(null);
+const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void; focusComposer?: () => void } | null>(null);
 
 /** 点击搜索结果:关闭悬浮层,切到对应对话并滚动到该消息 */
 const jumpToSearchHit = (hit: SearchHit) => {
@@ -688,11 +688,15 @@ const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation =
   ...extra,
 });
 
+/** 新建对话后把焦点交给输入框(等输入区渲染完成,直接可打字) */
+const focusComposerAfterNew = () => nextTick(() => chatPaneRef.value?.focusComposer?.());
+
 const newConv = () => {
   const id = uid();
   const conv = makeConv(id);
   setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
   ensureConvWorkspace(id);
+  focusComposerAfterNew();
 };
 
 /** 在当前工作区新建对话:复用当前对话的工作区(同一文件夹),但创建全新空对话 */
@@ -714,6 +718,7 @@ const newConvInWorkspace = () => {
     ensureConvWorkspace(id);
   }
   toastMsg(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
+  focusComposerAfterNew();
 };
 
 /* 删除对话:先探测工作区影响。工作区是内置默认工作区且里面还有文件时,
