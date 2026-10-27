@@ -12,7 +12,6 @@ import {
   NavIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
-  TrashIcon,
 } from './icons';
 import type { WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
@@ -41,7 +40,6 @@ const props = defineProps<{
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  onClear: () => void;
   onNew: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
@@ -210,10 +208,6 @@ defineExpose({ jumpToMsg, focusComposer });
             </div>
           </template>
         </div>
-        <button class="pane-btn" title="清空对话" aria-label="清空对话" @click="onClear">
-          <TrashIcon />
-          <span class="pane-btn-label">清空</span>
-        </button>
         <button class="pane-btn" title="临时对话(使用独立工作区)" aria-label="临时对话" @click="onNew">
           <ChatBubbleIcon />
           <span class="pane-btn-label">临时对话</span>

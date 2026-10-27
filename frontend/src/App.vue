@@ -801,18 +801,6 @@ const openFolder = async () => {
   toastMsg('已打开文件夹,创建了新对话');
 };
 
-const clearActive = () => {
-  const c = active.value;
-  if (!c || c.messages.length === 0) return;
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((x) =>
-      x.id === s.activeId ? withMessagesChanged(x, []) : x
-    ),
-  }));
-  toastMsg('已清空当前对话');
-};
-
 /* ---------- 消息补丁辅助 ---------- */
 
 /** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空;
@@ -2143,7 +2131,6 @@ const toggleTheme = () =>
       :sidebar-collapsed="sidebarCollapsed"
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
-      :on-clear="clearActive"
       :on-new="newConv"
       :on-new-in-workspace="newConvInWorkspace"
       :workspace-openers="workspaceOpeners"
