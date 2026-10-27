@@ -1,4 +1,4 @@
-# Bee · 大模型对话应用
+# Felix · 大模型对话应用
 
 基于 Wails v2 的桌面大模型聊天应用(Go 后端 + Vue 3 前端),对话自身即 agent:工具调用循环、MCP 客户端、Skill 加载、工作区记忆、go-git 版本管理。代码注释与文档均用简体中文。
 
@@ -7,14 +7,14 @@
 - 桌面壳:Go + WebView2(Wails v2.13,frameless 自定义标题栏),入口 `main.go`
 - 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite,纯 CSS 变量双主题(深/浅);入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
-- 数据持久化:`%AppData%\bee\`(settings.json + workspace\<对话id>\);前端状态在 localStorage(`wrc-*` key)
+- 数据持久化:`%AppData%\Felix\`(settings.json + workspace\<对话id>\);首次启动会把旧的 `%AppData%\bee\` 目录整体迁移过来;前端状态在 localStorage(`wrc-*` key)
 
 ## Commands
 
 ```powershell
 wails dev          # 开发模式,热重载(需 Wails CLI;仅桌面窗口)
 cd frontend; npm run dev    # 仅预览 UI(无 window.runtime/window.go,不可对话)
-wails build        # 发布 exe → build/bin/bee.exe
+wails build        # 发布 exe → build/bin/felix.exe
 go vet ./...       # Go 静态检查
 go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
 cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
@@ -41,7 +41,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
 - `memory.go` — 记忆:工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护,scope=project),全局 `global_memory.md`(scope=global,所有对话共享),均注入 system prompt 稳定前缀
 - `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
-- `web_fetch.go` + `webdoc/` — 唯一出网能力:内置工具 `web_fetch`(参数解析与结果排版在根包),抓取实现独立成 `bee/webdoc` 包:HTTP 直取(编码嗅探)+ 无头 Edge/Chrome 渲染(手写最小 CDP,不引入 chromedp/rod)+ HTML→Markdown(噪音剪枝按 class/id 分词精确匹配、主体定位);`Mode=auto` 按「正文是否疑似 JS 渲染」自动回退浏览器
+- `web_fetch.go` + `webdoc/` — 唯一出网能力:内置工具 `web_fetch`(参数解析与结果排版在根包),抓取实现独立成 `felix/webdoc` 包:HTTP 直取(编码嗅探)+ 无头 Edge/Chrome 渲染(手写最小 CDP,不引入 chromedp/rod)+ HTML→Markdown(噪音剪枝按 class/id 分词精确匹配、主体定位);`Mode=auto` 按「正文是否疑似 JS 渲染」自动回退浏览器
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse/builtin,工具以 `mcp__<server>__<tool>` 暴露;后台自动心跳 + 断线重连(`startAutoReconnect`);`type=builtin` 用 `client.NewInProcessClient` 连本进程内的 server
 - `builtinmcp/` — 内置 MCP server(进程内、免安装):`builtinmcp.go` 注册表(`Specs`/`Build`/`IsBuiltin`,配置用 `ConfigFunc` 每次调用读取最新设置),`deepseek.go` DeepSeek 网页搜索工具 `search`(`POST /v1/tools/search`,结果排版 Markdown、错误码分类提示)
 - `fonts_windows.go` — `ListSystemFonts`:读注册表返回系统已安装字体(内容字体下拉)

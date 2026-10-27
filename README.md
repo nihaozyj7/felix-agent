@@ -1,6 +1,6 @@
-# Bee · 大模型对话应用
+# Felix · 大模型对话应用
 
-基于 Wails v2 的桌面大模型聊天应用(Go 后端 + React 前端),界面昵称保留「Bee」。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆、上下文压缩与 go-git 版本管理,所有对话开箱即具自主执行能力。
+基于 Wails v2 的桌面大模型聊天应用(Go 后端 + Vue 3 前端),名称 **Felix** 源自拉丁语「幸运的、成功的」,也是经典猫系名字(与 logo 形象一致)。**对话自身即 agent**:内置工具调用循环、MCP 客户端、Skill 加载、工作区记忆、上下文压缩与 go-git 版本管理,所有对话开箱即具自主执行能力。
 
 ## 功能亮点
 
@@ -18,7 +18,7 @@
 | 层 | 技术 |
 |---|---|
 | 桌面壳 | Go 1.25 + WebView2(Wails v2.13,frameless 自定义标题栏,Win32 窗口状态持久化) |
-| 前端 | React 18 + TypeScript + Vite 5(仅 react/react-dom 两个运行时依赖) |
+| 前端 | Vue 3(script setup)+ TypeScript + Vite(运行时仅 vue 一个依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
 | Agent | 工具调用循环 + 18 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
@@ -33,7 +33,7 @@
 ├── agent.go            # Agent 引擎:工具循环(不设轮数上限,循环检测兜底)、权限判定、ask 确认流
 ├── stream.go           # 流式对话:chat:stream 事件(10 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
-├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\bee\toolcache\(工作区外)
+├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\Felix\toolcache\(工作区外)
 ├── tools.go            # 内置工具:ls / read / write / grep / run_command
 ├── tools_extra.go      # 增强工具:glob / edit
 ├── file_write.go       # 工具写文件:原子写(临时文件+rename)、权限沿用、非 UTF-8 文本校验
@@ -58,7 +58,7 @@
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
-├── build/              # 应用图标与产物:appicon.png(1024,圆角 + 四角透明)/ windows/icon.ico(多尺寸 16–256,同为圆角)/ bin/bee.exe
+├── build/              # 应用图标与产物:appicon.png(1024,圆角 + 四角透明)/ windows/icon.ico(多尺寸 16–256,同为圆角)/ bin/felix.exe
 ├── *.go 测试文件        # 表驱动测试(httptest 模拟 LLM API,无需真实 key)
 ├── promptlab_test.go    # 提示词行为实验室(夹具 + 真实模型会话驱动;需 -tags promptlab)
 ├── promptlab_metrics_test.go # 实验室指标与 A/B、消融实验(build tag promptlab)
@@ -102,7 +102,7 @@ wails dev
 **构建发布 exe**:
 
 ```powershell
-wails build        # 产物:build/bin/bee.exe(内嵌前端资源)
+wails build        # 产物:build/bin/felix.exe(内嵌前端资源)
 ```
 
 **纯浏览器预览前端**(无桌面窗口、无 `window.runtime`/`window.go`,**仅预览 UI,不可对话**):
@@ -115,7 +115,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 接入真实大模型
 
-**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\bee\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
+**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\Felix\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
 
 未配置 API Key 时对话直接报错提示,不提供模拟回复。
 
@@ -127,7 +127,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
-| 顶栏 | 品牌「Bee 小蜜蜂助手」(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
+| 顶栏 | 品牌「Felix」(logo + 名称,无副标题)(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组,项内边距与组间距放宽、留白更松)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示;竖条上下各让出卡片圆角半径 4px,两端贴在卡片左侧直边上,不会被圆角切成歪的);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.vue`、`App.vue`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
 | 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;模型**正在思考**时状态行下方还内联跟一截**实时思考正文预览**(末尾 120 字、限 3 行、底部渐隐,不点开也知道在想什么,思考结束即消失));点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**(展开后工具行**吸顶**,详情再长也能就地收起);另含附件 + 操作按钮(复制 / 重新生成 / **回退到此回复** / 分叉 / 编辑 / 删除)+ 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、**编辑弹层**(操作行的「编辑」不再在气泡里塞小表单,改为打开独占弹层:大尺寸输入区 + 字数与快捷键提示,Ctrl+Enter 保存、Esc 关闭;表单状态放在 `App.vue`,虚拟滚动卸载消息也不会丢草稿)、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
@@ -149,7 +149,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **基本**:主题(深/浅)、界面字号、气泡字号(仅聊天气泡与历史列表)、内容字体(后端获取系统已安装字体)、回复语言(注入 system prompt 强制模型使用)、发送快捷键(Enter/Ctrl+Enter/Shift+Enter)、历史保留条数(超限自动清理最旧会话)、启动时打开的对话、通知提示音开关 + **通知声音风格**(经典 / 和弦铃 / 木琴 / 铃铛 / 柔和,带「试听」按钮)、自定义设置快捷键(默认 Ctrl+Alt+K,键盘录制);
 - **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / **上下文数量**(可输入的下拉输入框:留空 = `auto` 按内置模型表自动匹配,也可直接输入 token 数——支持 `128k`、`1m` 简写,或从下拉选 128K/256K/512K/1M 预设)/ 压缩阈值(默认 70%);
 - **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**内置 server**:列表上方固定一行「DeepSeek 网页搜索」(进程内运行、免安装、不可删除),带开关与搜索专用地址/API Key 输入,工具名 `mcp__deepseek__search`(详见下文「内置 server」)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
-- **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\bee\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供。技能列表同样**进入设置自动扫描 + 定时增量刷新**(新增/删除技能目录内容后无需点「扫描」);
+- **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\Felix\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供。技能列表同样**进入设置自动扫描 + 定时增量刷新**(新增/删除技能目录内容后无需点「扫描」);
 - **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 18 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema;
 
 > **按钮布局**(`frontend/src/styles/tailwind.css`):`.btn-solid` / `.btn-outline` / `.btn-ghost` / `.btn-primary` / `.btn-danger` 统一为 `inline-flex + items-center + justify-center + gap(6px) + whitespace-nowrap + flex:none`,按钮内 SVG 另加 `flex:none`。按钮内常见「图标 + 文字」组合(如 MCP 分区的「创建 MCP 服务器」、技能分区的「打开技能目录」):若按钮仍是行内流,被同一行的长提示文字挤压时文字会折到第二行、图标独自留在首行,看起来「错位」;`flex:none` 让按钮不被压窄、`whitespace-nowrap` 让按钮整块不折行(挤压时由同行的 `.hint` 换行吸收),图标与文字恒在同一行居中、间距一致。
@@ -162,7 +162,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工作区
 
-每个对话在 `%AppData%\bee\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。聊天头部的**打开工作区拆分按钮**——**左段点击直接用当前选用的方式打开,右段箭头展开下拉换打开方式**(按钮上直接显示当前选用的是什么程序)可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);选中某一项后**打开成功**才替换按钮显示(图标 + 名称)并持久化在 localStorage `wrc-workspace-opener`,下次启动沿用,被卸载则自动回退资源管理器;打开失败一律 toast 出原因(不会「点了没反应」),成功后把 Go 端懒创建的工作区路径回填到对话上(状态栏路径随即可点)。Windows 下经 `cmd.exe` 启动 `.cmd`/`.bat` 启动器时用 `CREATE_NO_WINDOW`(`proc_windows.go` 的 `hideWindow`)**静默启动,不会闪出黑色控制台窗口**。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
+每个对话在 `%AppData%\Felix\workspace\<对话id>\` 拥有专属文件夹(对话对文件夹拥有所有权,写类工具默认只能落在此范围;映射表持久化在 `workspace\index.json`)。聊天头部的**打开工作区拆分按钮**——**左段点击直接用当前选用的方式打开,右段箭头展开下拉换打开方式**(按钮上直接显示当前选用的是什么程序)可按**系统资源管理器**或**本机已安装的 IDE/编辑器**(VS Code / Cursor / VS Code Insiders / Trae / Windsurf / Sublime Text / Notepad++ / JetBrains 全家桶)打开当前对话工作区——打开方式由 `openers.go` 在展开下拉时探测(绝对路径 + PATH 命令 + JetBrains Toolbox 通配路径,只列真实存在的,资源管理器恒在首位);选中某一项后**打开成功**才替换按钮显示(图标 + 名称)并持久化在 localStorage `wrc-workspace-opener`,下次启动沿用,被卸载则自动回退资源管理器;打开失败一律 toast 出原因(不会「点了没反应」),成功后把 Go 端懒创建的工作区路径回填到对话上(状态栏路径随即可点)。Windows 下经 `cmd.exe` 启动 `.cmd`/`.bat` 启动器时用 `CREATE_NO_WINDOW`(`proc_windows.go` 的 `hideWindow`)**静默启动,不会闪出黑色控制台窗口**。侧边栏「打开文件夹」可手动选一个外部文件夹 → 自动分叉新对话并设为工作区,所属工作区显示在状态栏左侧。删除对话时:`InspectWorkspaceForDelete` 先探测影响——**内置自动工作区里还有文件时弹确认浮层**,提示删除会一并删掉这些工作内容(外部文件夹、被其它对话复用的共享工作区不提示);确认后对话**立即从列表移除**,磁盘清理(工作区文件夹 + git 元数据 + 消息快照 + toolcache)交给后台 goroutine,索引登记同步移除,不再卡前端。用户手动打开的外部文件夹只移除登记,绝不删除用户数据。
 
 ### 工具调用循环(agent.go)
 
@@ -264,12 +264,12 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 手动上下文管理已移除(画布弹层 / 「发送起点」/ 发送预览收益太小):发给模型的上下文恒为**全部历史中过滤后的非空消息**,更早的回合只由自动压缩处理。
 - **工具描述引导「先定位后精读」**:`ls`/`glob`/`grep`/`read` 的 description 统一写明「先看结构 → 筛候选文件 → 定位符号 → 区间精读」,并明确禁止「为了解结构而通读整个文件」——不改动任何执行逻辑,只靠工具说明降低「探索式通读」造成的上下文污染(与常驻的探索纪律叠加生效);
-- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\bee\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read` 自行翻页;
+- **工具结果价值分级回填**:命令失败 → 完整保留或落盘+头尾预览(错误在尾部);`grep`/`ls`(已摘要化)→ 全文回填;安装/构建类命令成功、大量重复行(噪音)→ 只回填一行状态,完整输出落盘;常规结果 ≤4000 字符直接回填,超限**落盘到 `%AppData%\Felix\toolcache\<对话id>\`**(工作区外,不污染 git;同名同参幂等去重)并回填「已保存路径 + 预览」,模型需要全文时用 `read` 自行翻页;
 - **摘要压缩**(窗口守卫,低频触发):每轮调用前 token 估算(中文字符加权),超过 `上下文上限 × 压缩阈值%` 时:① 免费裁剪旧工具往返组(不调模型)→ ② 仍超预算则调标题模型把最旧完整回合压成摘要(保底保留最近 2 个回合,摘要块永不被再压缩)→ ③ 摘要失败降级直接丢弃(被移除的原始消息直接丢弃,不落盘归档);压缩进度(`compactedSummary`/`compactedCount`)由前端回传,下次请求直接复用摘要,避免重复压缩;
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\Felix\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\Felix\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
@@ -285,7 +285,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 数据与安全
 
-- 数据目录:`%AppData%\bee\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区,仅供 agent/用户使用 + index.json 映射)、`git\`(内置回退 git 元数据与提交快照)、`conversations\`(对话消息快照)、`toolcache\`(工作区外工具结果缓存);
+- 数据目录:`%AppData%\Felix\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区,仅供 agent/用户使用 + index.json 映射)、`git\`(内置回退 git 元数据与提交快照)、`conversations\`(对话消息快照)、`toolcache\`(工作区外工具结果缓存);
 - 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
 - 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、输出捕获有上限(头 256KB + 尾 32KB,溢出提示省略字节数,stdout/stderr 并发写加锁)、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
@@ -309,4 +309,4 @@ wails build                  # 完整构建
 - 视觉:深/浅双主题 CSS 变量、圆角(4/8/999px)、间距(8px 基准)、字号层级,均按 `UI设计规范.md` 复刻;
 - 交互:搜索会话、新建/删除对话、侧栏拖拽调宽(220–400px)、侧栏折叠(Ctrl+B,状态持久化)、Enter 发送 / Shift+Enter 换行、输入自动增高、字符计数、思考模式开关、模型切换、启动自动聚焦输入框、Toast 通知、全局快捷键(Ctrl+B/N/,及自定义设置快捷键 Ctrl+Alt+K);
 - 窗口:关闭时记忆位置/尺寸/最大化状态,下次启动恢复;若上次位置落在显示器外部则自动居中回主屏(`window_state.go`);
-- 持久化:localStorage key 与原型一致(`wrc-*`),刷新不丢数据;消息正文磁盘化(`%AppData%\bee\conversations\`,工作区外)保证长会话性能。
+- 持久化:localStorage key 与原型一致(`wrc-*`),刷新不丢数据;消息正文磁盘化(`%AppData%\Felix\conversations\`,工作区外)保证长会话性能。
