@@ -1,2 +1,2 @@
 - 编译约定(2026,用户明确要求):始终直接执行 `wails build`,产物就是 build/bin/felix.exe,**不要再加 -new / 不要改输出名**;
-- 重要机制结论:write/edit 等内置文件工具默认受工作区约束;**自 v 工作区外写支持起,目标在工作区外不再直接拒绝,而是强制弹一次确认条(任何权限模式,autoApprove 下前端自动应答),允许后本次写入放行**(agent/loop.go OutsideWriteTarget + agent.OutsideWriteKey / tools.go outsideWriteTarget)。run_command 对「工作区外路径」不做阻断——command_policy.go:540 pathEscapesWorkspace 只是把命令升级为高危(需用户确认)。要免确认直接改项目文件,仍推荐用「打开文件夹作为新对话工作区」(workspace.go:528 OpenWorkspaceFolder)或「在当前工作区新建对话」(ReuseWorkspace)。
+
