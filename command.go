@@ -58,12 +58,11 @@ func newShellCommand(command, ws string) (*exec.Cmd, func(), error) {
 			return nil, func() {}, err
 		}
 		cmd = exec.Command("cmd", "/c", script)
-		// 隐藏命令行窗口:应用是 GUI 程序,不让 cmd 派生新控制台窗口闪现
-		// (HideWindow + CREATE_NO_WINDOW 双保险,覆盖从终端启动 wails dev 的场景)
-		cmd.SysProcAttr = &syscall.SysProcAttr{
-			HideWindow:    true,
-			CreationFlags: 0x08000000, // CREATE_NO_WINDOW:子进程不创建控制台窗口
-		}
+		// 隐藏命令行窗口:应用是 GUI 程序,不让 cmd 派生新控制台窗口闪现。
+		// 只设 CREATE_NO_WINDOW(对它自己的控制台生效);**不要**再加 HideWindow,
+		// 那是 STARTF_USESHOWWINDOW + SW_HIDE,会被命令里启动的 GUI 程序继承 →
+		// 程序起来了但窗口不可见(与 openers.go / openpath.go 的坑同源)。
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 		// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8
 		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	} else {
