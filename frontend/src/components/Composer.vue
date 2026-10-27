@@ -95,7 +95,7 @@ const onKeyDown = (e: KeyboardEvent) => {
 <template>
 <div class="flex-none p-1.5 border-t border-border">
   <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
-    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
+    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
       <AttachIcon />
     </button>
     <span class="relative inline-flex items-center">
@@ -115,7 +115,7 @@ const onKeyDown = (e: KeyboardEvent) => {
     <div class="flex-1"></div>
     <label
       class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
-      :class="autoApprove ? 'border-status text-status' : 'border-border text-text-secondary hover:bg-hover-overlay hover:text-text'"
+      :class="autoApprove ? 'border-status text-status' : 'border-border text-text hover:bg-hover-overlay hover:text-text'"
       :title="autoApprove ? '已开启(仅当前对话):自动同意所有审批项,AI 提问 5 分钟后自动跳过。点击取消' : '开启后自动同意所有审批项(工具授权自动允许、循环检测自动继续),AI 提问 5 分钟后自动跳过(仅当前对话)'"
     >
       <input
@@ -128,16 +128,16 @@ const onKeyDown = (e: KeyboardEvent) => {
       />
       自动批准
     </label>
-    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看对话记录,点击跳转到对应消息" aria-label="对话导航" @click="onToggleNav">
+    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看对话记录,点击跳转到对应消息" aria-label="对话导航" @click="onToggleNav">
       <NavIcon />
       对话导航
     </button>
-    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text-secondary transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看发送给模型的上下文,并可从某个回合起截断(更早的回合不再发送)" aria-label="上下文管理" @click="onOpenContext">
+    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看发送给模型的上下文,并可从某个回合起截断(更早的回合不再发送)" aria-label="上下文管理" @click="onOpenContext">
       <ContextIcon />
       上下文管理
     </button>
-    <label class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border border-border bg-default cursor-pointer text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text" title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)">
-      <ThinkIcon class="flex-none text-text-secondary" />
+    <label class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border border-border bg-default cursor-pointer text-text transition-colors hover:bg-hover-overlay hover:text-text" title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)">
+      <ThinkIcon class="flex-none text-text" />
       <select class="h-6 max-w-25 bg-transparent border-none pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none" :value="thinking" @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)" aria-label="思考强度">
         <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>

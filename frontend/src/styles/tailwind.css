@@ -239,14 +239,14 @@
      常驻细边框轮廓:一排按钮各自成块,不至于散落成一堆图标看不清归属 */
   .pane-btn {
     @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[4px] border border-border
-      text-[12px] leading-none text-text-secondary whitespace-nowrap;
+      text-[12px] leading-none text-text whitespace-nowrap;
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
   }
   .pane-btn:hover { @apply bg-hover-overlay text-text; }
   .pane-btn:active { @apply bg-hover-overlay-strong; }
   .pane-btn.is-open { @apply bg-hover-overlay text-text; }
   .pane-btn:disabled { @apply opacity-45 cursor-default; }
-  .pane-btn:disabled:hover { @apply bg-transparent text-text-secondary; }
+  .pane-btn:disabled:hover { @apply bg-transparent text-text; }
   /* 下拉箭头:展开时翻转 */
   .pane-btn-chevron {
     transition: transform 0.15s;
@@ -280,7 +280,7 @@
   }
   /* 顶栏左侧折叠按钮:与同一行的图标+文字按钮同款边框,视觉上连成一组 */
   .pane-btn-icon {
-    @apply border border-border text-text-secondary;
+    @apply border border-border text-text;
   }
 
   /* ---- 「打开工作区」拆分按钮 ----
@@ -294,7 +294,7 @@
   .ws-split-main,
   .ws-split-arrow {
     @apply inline-flex items-center gap-1.5 px-2 bg-transparent border-0 text-[12px] leading-none
-      text-text-secondary whitespace-nowrap cursor-pointer;
+      text-text whitespace-nowrap cursor-pointer;
     transition: background-color 0.15s, color 0.15s;
   }
   .ws-split-main > svg,
