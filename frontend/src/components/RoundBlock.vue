@@ -117,8 +117,15 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
 });
 
 /* ---------- 思考流预览(模型正在思考时在状态行下方内联显示) ---------- */
-/** 预览最多取思考正文末尾的字符数(高度另由 CSS 固定为 3 行,不依赖精确字数) */
-const PEEK_CHARS = 120;
+/** 预览保留的正文上限:超出后从头部丢弃(丢掉的早就滑出可视区,看不出变化) */
+const PEEK_KEEP = 1200;
+
+/** 句末标点:一句话真的说完(硬边界)。换行也算一刀——压平前它确实是一行的结束 */
+const PEEK_HARD_MARKS = '。！？!?；;…';
+/** 次级标点(软边界):只在「还没有任何完整句子、正文却已经很长」时兜底,避免长时间一片空白 */
+const PEEK_SOFT_MARKS = '，,、：:';
+/** 触发软边界的正文长度阈值:短句仍在生成中就先按兵不动,免得逐字抖动 */
+const PEEK_SOFT_MIN = 120;
 
 /**
  * 压平思考正文里的换行与连续空白:全部替换成单个空格。
@@ -133,18 +140,48 @@ function flattenPeek(text: string): string {
 }
 
 /**
- * 思考流预览:模型「正在思考」时,把该思考段正文的末尾一截内联显示在状态行下方,
+ * 句子级采样(D):只取「已经说完」的部分——截到最后一个句末标点之后。
+ *
+ * 为什么不用「末尾 N 字」:模型吐字速度是阅读速度的十倍级,末尾窗口每个 chunk 都在变,
+ * 内容整块替换、还不时把读者正看的那半句换掉,看上去就是「飞快地闪」。
+ * 按句子推进后,一句话生成期间显示内容完全不变(computed 返回同一个字符串,
+ * Vue 连 DOM 都不会碰),只在句号落下时前进一截,频率天然降到「几秒一次」,可以读。
+ *
+ * 还没有任何句末标点时返回空串(宁可先不显示,也不显示正在被切碎的半句);
+ * 但正文已经很长仍无硬边界(模型输出整段无标点)时退回软边界,避免长时间空白。
+ */
+function committedPeek(text: string): string {
+  let end = -1;
+  for (let i = text.length - 1; i >= 0; i--) {
+    if (PEEK_HARD_MARKS.includes(text[i])) {
+      end = i + 1;
+      break;
+    }
+  }
+  if (end < 0 && text.length >= PEEK_SOFT_MIN) {
+    for (let i = text.length - 1; i >= 0; i--) {
+      if (PEEK_SOFT_MARKS.includes(text[i])) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  return end > 0 ? text.slice(0, end) : '';
+}
+
+/**
+ * 思考流预览:模型「正在思考」时,把该思考段已说完的正文内联显示在状态行下方,
  * 让人不必点开详情就能看到模型在想什么。
  *
  * 只在「最后活动的段是仍在输出的思考段」时出现:工具执行、正文输出、回复完成后都自动消失
  * (回看全文仍走工具条展开);已经展开详情时不重复显示(展开区里就是完整思考正文)。
- * 先压平换行再取尾部——末尾才是「此刻在想什么」,且压平后取到的字数才等于实际可见字数。
  */
 const thinkPeek = computed(() => {
   if (!props.streaming || open.value) return '';
   const s = runningSeg.value;
   if (!s || s.type !== 'think' || !s.open || !s.text) return '';
-  return flattenPeek(s.text).slice(-PEEK_CHARS);
+  const t = committedPeek(flattenPeek(s.text));
+  return t.length > PEEK_KEEP ? t.slice(-PEEK_KEEP) : t;
 });
 
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
