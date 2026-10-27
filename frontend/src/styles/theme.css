@@ -164,9 +164,6 @@ body {
   font-family: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   font-size: var(--bubble-font-size, var(--font-size, 14px));
 }
-.composer textarea {
-  font-size: var(--font-size, 14px);
-}
 /* 遮罩与弹窗骨架已迁移到 tailwind.css(@layer components:.overlay/.dialog/.dialog-head/.dialog-body,动画 keyframes 同步迁移) */
 /* ============ 流式回复动画 ============ */
 /* 消息进入动画已迁移到 tailwind.css(keyframes msg-in),模板用 animate-[msg-in_0.2s_ease] */
@@ -312,29 +309,7 @@ body {
   background: rgba(0, 122, 204, 0.06);
   border-radius: 0 4px 4px 0;
 }
-/* 设置面板:开关行不被 .set-row > label 的 60px 固定宽挤压 */
-.set-row>label.thinking-switch {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-/* 设置面板:模型列表区域(独立区域 + 下方操作行) */
-.model-list-box {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-content: flex-start;
-  min-height: 58px;
-  max-height: 96px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  padding: 8px;
-}
-.model-list-box .candidate-empty {
-  width: 100%;
-  padding: 8px;
-}
+/* 设置面板:模型列表添加行 */
 .model-add-row {
   display: flex;
   gap: 8px;
