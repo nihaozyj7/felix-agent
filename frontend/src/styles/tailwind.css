@@ -592,12 +592,22 @@
     content: none;
   }
   /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行。
-   * 文案在前,后面跟三球波浪加载动画(WaveDots)。 */
+   * 文案主色高亮(与运行中的工具名同色,一眼区分「已成灰的那些」),后面跟三球波浪加载动画。 */
   .round-tools-live {
-    @apply flex-none inline-flex items-center gap-1 text-[10.5px] opacity-80 whitespace-nowrap;
+    @apply flex-none inline-flex items-center gap-1 text-[10.5px] whitespace-nowrap;
+    color: var(--status);
     /* 行盒高固定为字号:图形与文字的垂直中心可预期(不受祖先 line-height 影响) */
     line-height: 1;
+    /* 与最后一个工具名之间留一点空隙(仅靠行内 gap 太挤),再靠下面的逗号做语义分隔 */
+    margin-left: 1px;
   }
+  /* 与工具名之间统一用逗号分隔(与 chip 之间的「，」同一视觉,于是「读取文件，思考中 ●●●」
+   * 读起来是工具条的一部分,而不是另起一块)。没有任何可见工具名时(极端窄宽)不带逗号。 */
+  .round-tools-live::before {
+    content: '，';
+    @apply opacity-60;
+  }
+  .round-tools-live.no-sep::before { content: none; }
   .round-tools-live-text { @apply flex-none; }
   .round-tools-meta {
     @apply flex-none ml-auto inline-flex items-center gap-1.5 text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
