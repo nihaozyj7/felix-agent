@@ -15,6 +15,7 @@ const TOOL_LABELS: Record<string, string> = {
   read_background: '读后台任务',
   kill_background: '终止后台任务',
   wait_background: '等待后台任务',
+  web_fetch: '抓取网页',
 };
 
 /**
@@ -55,6 +56,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   read_background: { task_id: '任务id', offset: '偏移', filter: '过滤正则' },
   kill_background: { task_id: '任务id' },
   wait_background: { task_id: '任务id', timeout: '超时(秒)' },
+  web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
 };
 
 const MAX_ARG_VALUE = 200;
