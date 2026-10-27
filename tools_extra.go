@@ -385,7 +385,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "ask_user",
-		Description: "向用户提问收集信息(表单)。参数传对象 {title, questions:[...]},questions 为问题列表,每项 {id, title, type, options, required, placeholder};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options(字符串数组),text 可提供 placeholder(输入提示)。用于需要用户补充信息才能继续的场景(如选择方案、补充参数、确认偏好),调用后暂停等待用户填写并提交。",
+		Description: "向用户提问收集信息(表单)。参数传对象 {title, questions:[...]},questions 为问题列表,每项 {id, title, type, options, required, placeholder, default};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options(字符串数组),text 可提供 placeholder(输入提示)。default 给该项预填默认值(文本/单选取该字符串;多选可用逗号或顿号分隔多个选项),能显著减少用户手输。表单末尾始终提供自由输入框,用户可补充任何说明。用于需要用户补充信息才能继续的场景(如选择方案、补充参数、确认偏好),调用后暂停等待用户填写并提交。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -402,7 +402,8 @@ func init() {
 							"type": { "type": "string", "enum": ["single", "multi", "text"], "description": "题型:single 单选 / multi 多选 / text 输入框" },
 							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)" },
 							"required": { "type": "boolean", "description": "是否必填" },
-							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" }
+							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" },
+							"default": { "type": "string", "description": "默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项(可选,用于预填减少用户输入)" }
 						},
 						"required": ["id", "title", "type"]
 					},
@@ -437,6 +438,7 @@ type askFormQuestion struct {
 	Options     []string `json:"options"`
 	Required    bool     `json:"required"`
 	Placeholder string   `json:"placeholder"`
+	Default     string   `json:"default"`
 }
 
 // parseAskForm 解析并校验 ask_user 的表单参数,返回规范化后的表单 JSON。
