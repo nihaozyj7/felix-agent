@@ -465,3 +465,82 @@ func atoiOr(s string, def int) int {
 }
 
 var _ = context.Background // 保持 import 稳定(消融实验按需使用 ctx)
+
+/* ================= 实验:探索纪律常驻 system prompt ================= */
+
+// TestLabExploreInline 验证「探索纪律常驻 system prompt」是否优于「use_skill 按需加载」。
+//
+// 三臂在同一进程内切换 exploreDisciplineInline,保证除该变量外条件完全一致:
+//
+//	A 常驻前基线:纪律不常驻 + 技能禁用(等价 dev/explore-discipline-inline 之前的配置)
+//	B 常驻纪律  :纪律常驻 + 技能禁用(预期最优:省掉 use_skill 的一次完整往返)
+//	C 常驻+技能 :纪律常驻 + 技能仍启用(验证「常驻后技能变成重复计费」的猜测)
+//
+//	go test -tags promptlab -run TestLabExploreInline -v -timeout 2400s
+func TestLabExploreInline(t *testing.T) {
+	env := loadLabEnv(t)
+	fx := buildLabFixture(t)
+	lineCount := labFileLines(fx)
+
+	prevInline := exploreDisciplineInline
+	defer func() { exploreDisciplineInline = prevInline }()
+
+	t.Logf("夹具=%s", fx.ws)
+	t.Logf("真实调用点(%d 处):%v", len(fx.callSites), fx.callSites)
+	t.Logf("模型=%s 采样=%d", env.model, env.n)
+
+	arms := []struct {
+		label    string
+		inline   bool
+		disabled []string
+	}{
+		{label: "A 常驻前基线(不常驻+禁技能)", inline: false, disabled: []string{"explore"}},
+		{label: "B 常驻纪律(常驻+禁技能)", inline: true, disabled: []string{"explore"}},
+		{label: "C 常驻+技能仍启用", inline: true, disabled: nil},
+	}
+
+	const maxToolCalls = 40
+	aggs := make([]*labAgg, 0, len(arms))
+	for _, am := range arms {
+		exploreDisciplineInline = am.inline
+		a := labSetup(t, env, am.disabled)
+		host := &labHost{App: a}
+		agg := &labAgg{Label: am.label}
+		for i := 0; i < env.n; i++ {
+			run := labRunAgent(t, env, a, host, fx.ws, labQuestion, maxToolCalls)
+			m := measure(run, fx, lineCount)
+			agg.Runs = append(agg.Runs, m)
+			t.Logf("  [%s] #%d 工具=%d 轮=%d 首=%s 整读=%d read字节=%d 答案=%d字 引用=%d 召回=%.0f%% tokens=%d",
+				am.label, i+1, m.ToolCalls, m.Rounds, m.FirstTool, m.FullReadCount, m.ReadBytes,
+				m.AnswerChars, m.CitationCount, m.SiteRecall(), m.PromptTokens)
+			if i == 0 && strings.TrimSpace(run.Final) != "" {
+				t.Logf("      —— 首样本答案(前 600 字) ——\n%s", truncate(run.Final, 600))
+			}
+		}
+		agg.summary(t)
+		aggs = append(aggs, agg)
+	}
+	exploreDisciplineInline = prevInline
+
+	// 对照结论:A → B 是常驻的净收益;B vs C 验证技能是否变成重复计费
+	if len(aggs) == 3 {
+		a, b, c := aggs[0], aggs[1], aggs[2]
+		t.Logf("===== 对照结论 =====")
+		t.Logf("                      A 常驻前   B 常驻    C 常驻+技能")
+		t.Logf("  工具轮数中位      : %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.Rounds }), b.medianInt(func(m labMetrics) int { return m.Rounds }), c.medianInt(func(m labMetrics) int { return m.Rounds }))
+		t.Logf("  prompt tokens 中位: %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.PromptTokens }), b.medianInt(func(m labMetrics) int { return m.PromptTokens }), c.medianInt(func(m labMetrics) int { return m.PromptTokens }))
+		t.Logf("  整读大文件中位    : %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.FullReadCount }), b.medianInt(func(m labMetrics) int { return m.FullReadCount }), c.medianInt(func(m labMetrics) int { return m.FullReadCount }))
+		t.Logf("  read 字节中位     : %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.ReadBytes }), b.medianInt(func(m labMetrics) int { return m.ReadBytes }), c.medianInt(func(m labMetrics) int { return m.ReadBytes }))
+		t.Logf("  答案字数中位      : %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.AnswerChars }), b.medianInt(func(m labMetrics) int { return m.AnswerChars }), c.medianInt(func(m labMetrics) int { return m.AnswerChars }))
+		t.Logf("  引用数中位        : %8d %8d %8d", a.medianInt(func(m labMetrics) int { return m.CitationCount }), b.medianInt(func(m labMetrics) int { return m.CitationCount }), c.medianInt(func(m labMetrics) int { return m.CitationCount }))
+		t.Logf("  召回率中位        : %7.1f%% %7.1f%% %7.1f%%", a.medianFloat(func(m labMetrics) float64 { return m.SiteRecall() }), b.medianFloat(func(m labMetrics) float64 { return m.SiteRecall() }), c.medianFloat(func(m labMetrics) float64 { return m.SiteRecall() }))
+		t.Logf("  耗时中位(s)       : %8.1f %8.1f %8.1f", a.medianFloat(func(m labMetrics) float64 { return m.ElapsedSec }), b.medianFloat(func(m labMetrics) float64 { return m.ElapsedSec }), c.medianFloat(func(m labMetrics) float64 { return m.ElapsedSec }))
+		t.Logf("  加载 explore 比例 : %7.0f%% %7.0f%% %7.0f%%", a.rate(func(m labMetrics) bool { return m.UseSkill }), b.rate(func(m labMetrics) bool { return m.UseSkill }), c.rate(func(m labMetrics) bool { return m.UseSkill }))
+		t.Logf("  B 相对 A: tokens %+d,轮数 %+d,整读 %+d,read字节 %+d,答案 %+d字",
+			b.medianInt(func(m labMetrics) int { return m.PromptTokens })-a.medianInt(func(m labMetrics) int { return m.PromptTokens }),
+			b.medianInt(func(m labMetrics) int { return m.Rounds })-a.medianInt(func(m labMetrics) int { return m.Rounds }),
+			b.medianInt(func(m labMetrics) int { return m.FullReadCount })-a.medianInt(func(m labMetrics) int { return m.FullReadCount }),
+			b.medianInt(func(m labMetrics) int { return m.ReadBytes })-a.medianInt(func(m labMetrics) int { return m.ReadBytes }),
+			b.medianInt(func(m labMetrics) int { return m.AnswerChars })-a.medianInt(func(m labMetrics) int { return m.AnswerChars }))
+	}
+}
