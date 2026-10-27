@@ -167,13 +167,8 @@
   .text-preview-body { @apply flex-1 min-h-0 overflow-y-auto; }
 
   /* ---- 设置布局 ---- */
-  .set-tabs { @apply flex-none flex gap-0.5 px-3.5 border-b border-border; }
-  .set-tab {
-    @apply px-3.5 py-2.5 text-[13px] text-text-secondary border-b-2 border-transparent;
-    transition: color 0.15s, border-color 0.15s;
-  }
-  .set-tab:hover { @apply text-text; }
-  .set-tab.active { @apply text-status border-status; }
+  /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(顶部居中悬浮胶囊条);
+   * 旧的 .set-tabs / .set-tab 横排下划线样式已废弃,留着会覆盖新样式,故删除。 */
   .set-tab-content { @apply flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-3.5; }
   .set-group { @apply p-0; }
   .set-group-title { @apply text-xs mb-2.5 text-text-secondary tracking-[0.02em]; }
@@ -855,25 +850,33 @@
     @apply font-mono text-[10px] text-status tracking-[0.08em];
   }
   .settings-head .icon-btn { @apply ml-auto; }
-  /* 顶部横向导航:竖排变横排,所有设置项在同一页内,点击为锚点滚动 */
-  .settings-body { @apply flex-1 flex flex-col min-h-0; }
+  /* 顶部导航:居中悬浮胶囊条(浮在内容之上、不占布局高度,滚动时内容从下方穿过) */
+  .settings-body { @apply relative flex-1 flex flex-col min-h-0; }
   .settings-tabs {
-    @apply flex-none flex items-center gap-1 px-3 py-1.5 bg-sidebar border-b border-border overflow-x-auto;
+    @apply absolute z-10 flex items-center gap-1 px-1.5 py-1.5 rounded-full
+      border border-border overflow-x-auto;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    background: var(--sidebar);
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3);
+    scrollbar-width: none;
+  }
+  .settings-tabs::-webkit-scrollbar {
+    display: none;
   }
   .set-tab {
-    @apply relative flex-none inline-flex items-center gap-1.5 border border-transparent bg-transparent rounded px-2.5 py-1.5 cursor-pointer text-text whitespace-nowrap;
+    @apply relative flex-none inline-flex items-center gap-1.5 border border-transparent bg-transparent rounded-full px-2.5 py-1.5 cursor-pointer text-text whitespace-nowrap;
     font-size: 0.95em;
     transition: background 0.15s, color 0.15s;
   }
   .set-tab:hover { @apply bg-hover-overlay text-text; }
-  .set-tab.active { @apply bg-active-bg font-semibold text-text border-border; }
-  .set-tab.active::after {
-    content: "";
-    @apply absolute left-2 right-2 bottom-0 h-0.5 bg-active-border rounded-[1px];
-  }
+  .set-tab.active { @apply bg-active-bg font-semibold text-text; }
   .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
   .set-tab.active svg { @apply text-status; }
-  .settings-content { @apply flex-1 overflow-y-auto px-7 pt-5 pb-8; }
+  /* 内容区顶部留出悬浮导航条的高度,首个分区不被遮住 */
+  .settings-content { @apply flex-1 overflow-y-auto px-7 pb-8; padding-top: 56px; }
   .set-section { @apply mb-1; scroll-margin-top: 12px; }
   .set-section + .set-section { @apply mt-7 pt-6 border-t border-border; }
   .section { @apply mb-[22px]; }
