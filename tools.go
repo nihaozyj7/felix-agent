@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,7 +40,7 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 func init() {
 	registerTool(&Tool{
 		Name:        "ls",
-		Description: "列出目录内容(默认不递归,列当前目录的直接子项)。返回条目名称与大小;不显示 git 内部目录(.git)与对话数据(conversation.json);默认按工作区 .gitignore 过滤被排除的文件/路径。传 depth 递归:1=含一层子目录内容,N=含 N 层,负数=无限递归;大目录截断 200 项。",
+		Description: "列出目录内容(默认不递归,列当前目录的直接子项)。返回条目名称与大小;不显示 git 内部目录(.git)与对话数据(conversation.json);默认按工作区 .gitignore 过滤被排除的文件/路径。传 depth 递归:1=含一层子目录内容,N=含 N 层,负数=无限递归;依赖目录(node_modules/.cache/__pycache__ 等)只列自身不展开;大目录截断 200 项。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -90,11 +91,15 @@ func init() {
 			// 大目录只回填前 200 项,避免一次回填海量行
 			const maxEntries = 200
 			names := make([]string, 0, maxEntries)
-			omitted := 0
 			hidden := 0
+			hitLimit := false
 			err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil // 跳过无法访问的条目
+				}
+				// 用户已停止/请求已取消:立刻收工,不再遍历整棵树
+				if walkCanceled(ctx) {
+					return filepath.SkipAll
 				}
 				if path == dir {
 					return nil
@@ -137,11 +142,10 @@ func init() {
 					}
 				}
 				if len(names) >= maxEntries {
-					omitted++
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
+					// 已达上限:直接结束整次遍历(此前只跳过当前子树,
+					// 大目录仍会把整棵树走完,既慢又让 omitted 严重低估)
+					hitLimit = true
+					return filepath.SkipAll
 				}
 				info, _ := d.Info()
 				size := int64(-1)
@@ -157,6 +161,10 @@ func init() {
 				} else {
 					names = append(names, name)
 				}
+				/* 依赖目录(node_modules/.cache 等)本身仍列出,但不展开子树 */
+				if d.IsDir() && isSkipDir(d.Name()) {
+					return filepath.SkipDir
+				}
 				/* 已达最大深度:收下该目录但不进入其子树 */
 				if d.IsDir() && segCount >= depthLimit {
 					return filepath.SkipDir
@@ -168,8 +176,8 @@ func init() {
 			}
 			sort.Strings(names)
 			note := ""
-			if omitted > 0 {
-				note += fmt.Sprintf("…(其余 %d 项省略)", omitted)
+			if hitLimit {
+				note += fmt.Sprintf("…(已达 %d 项上限,其余未列出,可缩小 path 或降低 depth)", maxEntries)
 			}
 			if hidden > 0 {
 				if note != "" {
@@ -294,7 +302,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。返回匹配的文件:行号:内容,上限 60 条。",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;返回匹配的文件:行号:内容,上限 60 条。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -334,9 +342,15 @@ func init() {
 				return "", err
 			}
 			var out []string
+			scannedBytes := int64(0)
+			hitByteLimit := false
 			err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil
+				}
+				// 用户已停止/请求已取消:立刻收工
+				if walkCanceled(ctx) {
+					return filepath.SkipAll
 				}
 				if d.IsDir() {
 					// 跳过 .git / node_modules 等目录,不进入遍历
@@ -352,18 +366,42 @@ func init() {
 				if info != nil && info.Size() > 2<<20 {
 					return nil
 				}
-				data, err := os.ReadFile(path)
-				if err != nil {
+				// 累计扫描量上限:工作区里混着构建产物时不至于把 CPU/IO 拉满
+				if info != nil {
+					scannedBytes += info.Size()
+					if scannedBytes > grepScanBytesLimit {
+						hitByteLimit = true
+						return filepath.SkipAll
+					}
+				}
+				f, ferr := os.Open(path)
+				if ferr != nil {
 					return nil
 				}
-				lines := strings.Split(string(data), "\n")
-				for i, line := range lines {
-					if re.MatchString(line) {
-						rel, _ := filepath.Rel(dir, path)
-						out = append(out, fmt.Sprintf("%s:%d: %s", rel, i+1, truncate(strings.TrimSpace(line), 120)))
-						if len(out) >= 60 {
-							break
-						}
+				defer f.Close()
+				// 二进制嗅探:图片/可执行文件/压缩包直接跳过,别当文本逐行匹配
+				probe := make([]byte, 8192)
+				n, _ := io.ReadFull(f, probe)
+				if looksBinaryBytes(probe[:n]) {
+					return nil
+				}
+				if _, serr := f.Seek(0, io.SeekStart); serr != nil {
+					return nil
+				}
+				// 逐行流式扫描(不再整文件 ReadFile + Split,大文件省一份全量副本)
+				sc := bufio.NewScanner(f)
+				sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+				lineNo := 0
+				for sc.Scan() {
+					lineNo++
+					line := sc.Text()
+					if !re.MatchString(line) {
+						continue
+					}
+					rel, _ := filepath.Rel(dir, path)
+					out = append(out, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncate(strings.TrimSpace(line), 120)))
+					if len(out) >= 60 {
+						break
 					}
 				}
 				return nil
@@ -372,9 +410,16 @@ func init() {
 				return "", err
 			}
 			if len(out) == 0 {
+				if hitByteLimit {
+					return fmt.Sprintf("未找到匹配(已扫描 %d MB 后中止,可缩小 dir 范围)", grepScanBytesLimit>>20), nil
+				}
 				return "未找到匹配", nil
 			}
-			return fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n")), nil
+			result := fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n"))
+			if hitByteLimit {
+				result += fmt.Sprintf("\n…(已扫描 %d MB 后中止,结果可能不完整)", grepScanBytesLimit>>20)
+			}
+			return result, nil
 		},
 	})
 
@@ -570,10 +615,37 @@ func attsNames(atts []Attachment) []string {
 	return agent.AttsNames(atts)
 }
 
+// grepScanBytesLimit 一次 grep 允许扫描的总字节数上限(32MB)。
+// 工作区里混着构建产物/日志时,避免任何一次搜索都把磁盘读满。
+const grepScanBytesLimit = 32 << 20
+
 func isSkipDir(name string) bool {
 	lower := strings.ToLower(name)
 	for _, s := range []string{".git", "node_modules", ".cache", "__pycache__"} {
 		if lower == s {
+			return true
+		}
+	}
+	return false
+}
+
+// walkCanceled 判断遍历是否应中止(用户停止 / 请求超时)。
+// 三个递归遍历工具(ls/grep/glob)在回调里定期检查,保证「停止」按钮真的能停下,
+// 而不是遍历完整棵树才返回。
+func walkCanceled(ctx context.Context) bool {
+	return ctx != nil && ctx.Err() != nil
+}
+
+// looksBinaryBytes 判断内容是否为二进制:前 8KB 出现 NUL 字节即视为二进制
+// (与 git 的启发式一致)。grep 依赖它跳过图片/可执行文件/压缩包,避免把
+// 二进制当文本逐行匹配(既慢又产出乱码结果)。
+func looksBinaryBytes(b []byte) bool {
+	limit := len(b)
+	if limit > 8192 {
+		limit = 8192
+	}
+	for i := 0; i < limit; i++ {
+		if b[i] == 0 {
 			return true
 		}
 	}

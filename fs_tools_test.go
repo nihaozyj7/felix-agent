@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+/* ================= 递归遍历工具(ls / grep / glob)的取消与边界 ================= */
+
+func writeTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLooksBinaryBytes(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []byte
+		want bool
+	}{
+		{"纯文本", []byte("hello 世界\n"), false},
+		{"含NUL", []byte("abc\x00def"), true},
+		{"空内容", nil, false},
+		{"NUL超8KB后", append(bytes.Repeat([]byte("a"), 9000), 0), false},
+	}
+	for _, c := range cases {
+		if got := looksBinaryBytes(c.in); got != c.want {
+			t.Errorf("%s: looksBinaryBytes = %v, 期望 %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestWalkCanceled(t *testing.T) {
+	if walkCanceled(nil) {
+		t.Fatal("nil ctx 不应视为取消")
+	}
+	if walkCanceled(context.Background()) {
+		t.Fatal("未取消的 ctx 不应中止")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !walkCanceled(ctx) {
+		t.Fatal("已取消的 ctx 应中止遍历")
+	}
+}
+
+func TestLsListsDependencyDirButSkipsSubtree(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, "node_modules", "pkg", "index.js"), []byte("x"))
+	writeTestFile(t, filepath.Join(ws, "src", "main.go"), []byte("package main"))
+
+	out, err := callTool(t, "ls", ws, map[string]any{"depth": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "node_modules/") {
+		t.Fatalf("依赖目录本身应列出: %s", out)
+	}
+	if strings.Contains(out, "node_modules/pkg") || strings.Contains(out, "index.js") {
+		t.Fatalf("不应展开依赖目录子树: %s", out)
+	}
+	if !strings.Contains(out, "src/main.go") {
+		t.Fatalf("普通目录应正常递归: %s", out)
+	}
+}
+
+func TestLsStopsAtEntryLimit(t *testing.T) {
+	ws := t.TempDir()
+	for i := 0; i < 260; i++ {
+		writeTestFile(t, filepath.Join(ws, "many", fmt.Sprintf("f%03d.txt", i)), []byte("x"))
+	}
+	out, err := callTool(t, "ls", ws, map[string]any{"path": "many", "depth": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "已达 200 项上限") {
+		t.Fatalf("应提示已达上限: %s", out[:min(200, len(out))])
+	}
+	if strings.Contains(out, "项省略") {
+		t.Fatalf("旧的 omitted 计数文案不应再出现: %s", out)
+	}
+}
+
+func TestGrepSkipsBinaryFiles(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, "a.txt"), []byte("needle here\n"))
+	writeTestFile(t, filepath.Join(ws, "blob.bin"), append([]byte("needle\x00"), 0x01, 0x02))
+
+	out, err := callTool(t, "grep", ws, map[string]any{"pattern": "needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "a.txt") {
+		t.Fatalf("文本文件应命中: %s", out)
+	}
+	if strings.Contains(out, "blob.bin") {
+		t.Fatalf("二进制文件应被跳过: %s", out)
+	}
+}
+
+func TestGrepReportsLineNumbers(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, "a.txt"), []byte("no\nmatch\nneedle\n"))
+
+	out, err := callTool(t, "grep", ws, map[string]any{"pattern": "needle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "a.txt:3: needle") {
+		t.Fatalf("行号应为 3: %s", out)
+	}
+}
+
+func TestGrepCancelledReturnsQuickly(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, "a.txt"), []byte("needle\n"))
+
+	tool := findBuiltinTool("grep")
+	if tool == nil {
+		t.Fatal("grep 未注册")
+	}
+	ctx, cancel := context.WithCancel(toolWorkspaceCtx(ws))
+	cancel()
+	out, err := tool.Handler(ctx, marshalArgs(t, map[string]any{"pattern": "needle"}))
+	if err != nil {
+		t.Fatalf("取消不应报错: %v", err)
+	}
+	if strings.Contains(out, "a.txt") {
+		t.Fatalf("已取消的请求不应继续搜索: %s", out)
+	}
+}
+
+func TestGlobCancelledReturnsQuickly(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, "a.go"), []byte("package main"))
+
+	tool := findBuiltinTool("glob")
+	if tool == nil {
+		t.Fatal("glob 未注册")
+	}
+	ctx, cancel := context.WithCancel(toolWorkspaceCtx(ws))
+	cancel()
+	out, err := tool.Handler(ctx, marshalArgs(t, map[string]any{"pattern": "**/*.go"}))
+	if err != nil {
+		t.Fatalf("取消不应报错: %v", err)
+	}
+	if !strings.Contains(out, "未找到匹配") {
+		t.Fatalf("已取消的请求应立即返回空结果: %s", out)
+	}
+}
