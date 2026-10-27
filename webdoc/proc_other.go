@@ -7,6 +7,9 @@ import "os/exec"
 // configureBrowserCmd 非 Windows 平台无需特殊设置。
 func configureBrowserCmd(cmd *exec.Cmd) {}
 
+// startBrowserCmd 非 Windows 平台直接启动(孤儿清理靠启动时清扫)。
+func startBrowserCmd(cmd *exec.Cmd) error { return cmd.Start() }
+
 // killBrowserCmd 结束浏览器进程。
 func killBrowserCmd(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
