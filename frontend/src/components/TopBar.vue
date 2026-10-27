@@ -26,8 +26,7 @@ const close = () => window.runtime?.Quit();
     <div class="w-6.5 h-6.5 rounded overflow-hidden flex-none">
       <LogoMark />
     </div>
-    <span class="text-[13px] font-semibold tracking-[0.01em]">Bee</span>
-    <span class="text-[11px] tracking-[0.02em] text-text-secondary px-1.5 py-0.5 border border-border rounded-full ml-0.5">小蜜蜂助手</span>
+    <span class="text-[13px] font-semibold tracking-[0.01em]">Felix</span>
   </div>
   <div class="flex-1"></div>
   <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">

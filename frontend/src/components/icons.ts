@@ -16,7 +16,7 @@ const base = {
 /** 由工厂生成图标组件:统一 viewBox 尺寸与基础描边 */
 function makeIcon(width: number, height: number, viewBox: string, attrs: Record<string, unknown>, children: VNode[]) {
   return defineComponent({
-    name: 'BeeIcon',
+    name: 'AppIcon',
     render() {
       return h('svg', { width, height, viewBox, ...attrs }, children);
     },

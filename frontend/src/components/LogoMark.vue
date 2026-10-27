@@ -9,13 +9,13 @@ import logoUrl from '../assets/logo.png';
  * 顶栏是 26px 圆角方块、气泡头像用 rounded-full 裁成圆形、空状态是 52px 圆角方块。
  */
 defineProps<{
-  /** 无障碍替代文本(默认「Bee」) */
+  /** 无障碍替代文本(默认「Felix」) */
   alt?: string;
 }>();
 </script>
 
 <template>
-  <img :src="logoUrl" :alt="alt ?? 'Bee'" class="logo-mark" draggable="false" />
+  <img :src="logoUrl" :alt="alt ?? 'Felix'" class="logo-mark" draggable="false" />
 </template>
 
 <style scoped>
