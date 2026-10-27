@@ -66,6 +66,11 @@ const DEFAULT_H = 160;
 /** 消息之间的间距 px(启动时从模板的实际 row-gap 读取,参与高度模型) */
 const gapPx = ref(16);
 
+/** 尾部锚定:渲染窗口从末尾往前推(跟随到底/刚打开对话时)。
+ *  打开对话时大部分消息还没实测高度,「底部在哪」= totalH - clientHeight 依赖估算,
+ *  天然不准,只能靠多帧收敛去追;锚定尾部后窗口与底部位置解耦,首帧直接就是最终形态。 */
+const tailAnchored = ref(true);
+
 /** 实测高度(msgId → px);未测到的消息以已测平均高度估算 */
 const heights = reactive(new Map<string, number>());
 const viewTop = ref(0);
@@ -104,6 +109,19 @@ const totalH = computed(() => {
 const range = computed(() => {
   const n = props.messages.length;
   if (!virtual.value || n === 0) return { start: 0, end: n };
+  /* 尾部锚定:从末尾往前累加高度,凑够「一屏 + OVERSCAN」为止——
+   * 打开对话即渲染最新消息(用户要看的就是结尾),不依赖尚未实测的高度估出「底部在哪」 */
+  if (tailAnchored.value) {
+    const hs = itemH.value;
+    const need = Math.max(viewH.value, 0) + OVERSCAN;
+    let acc = 0;
+    let start = n;
+    while (start > 0 && acc < need) {
+      start--;
+      acc += hs[start];
+    }
+    return { start, end: n };
+  }
   const off = offsets.value;
   const top = viewTop.value - OVERSCAN;
   const bottom = viewTop.value + viewH.value + OVERSCAN;
@@ -203,6 +221,7 @@ function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
 const scrollToBottom = () => {
   follow = true;
   atBottom.value = true;
+  tailAnchored.value = true;
   settleScroll((el) => el.scrollHeight);
 };
 
@@ -224,6 +243,8 @@ const scrollToMessage = async (id: string) => {
   const idx = props.messages.findIndex((m) => m.id === id);
   if (idx < 0) return;
   if (virtual.value) {
+    /* 跳转目标是中间位置:先解除尾部锚定,再按偏移量把窗口挪过去 */
+    tailAnchored.value = false;
     viewTop.value = Math.max(0, (offsets.value[idx] ?? 0) - OVERSCAN / 2);
     await nextTick();
   }
@@ -236,8 +257,10 @@ watch(
   () => props.convId,
   () => {
     heights.clear();
-    /* 切对话先把视口位置归零再收敛式滚到底:否则会用上一个对话的 scrollTop(可能很大)
-     * 算出错误的渲染窗口,先渲染一批中间消息再被纠正,看起来就是「打开慢/闪一下」 */
+    /* 切对话先把「尾部锚定」打开:渲染窗口直接从末尾往前推,
+     * 首帧就是最终形态。旧做法是先把视口位置归零、再用收敛式滚动逐帧追到底,
+     * 而「底部在哪」依赖尚未实测的高度,追的过程就是「先渲染中间消息再纠正」。 */
+    tailAnchored.value = true;
     viewTop.value = 0;
     scrollToBottom();
   },
@@ -252,6 +275,9 @@ const handleScroll = () => {
   syncViewport();
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   atBottom.value = nearBottom;
+  /* 跟随底部时渲染窗口锚定尾部(与「底部在哪」的估算误差解耦);
+   * 离开底部改用「视口顶部偏移」坐标系,按用户实际位置计算窗口 */
+  tailAnchored.value = nearBottom;
   if (settling) return; // 程序化滚动期间不动跟随状态
   if (nearBottom) follow = true;
   else if (anyLive.value) follow = false;
