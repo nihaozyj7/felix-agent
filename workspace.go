@@ -7,10 +7,8 @@ import (
 	"hash/fnv"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	stdruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -507,12 +505,8 @@ func (a *App) OpenWorkspaceInExplorer(convId string) string {
 	if err != nil || ws == "" {
 		return ""
 	}
-	if stdruntime.GOOS == "windows" {
-		// explorer 启动不等待,避免阻塞
-		_ = exec.Command("explorer", ws).Start()
-	} else {
-		_ = exec.Command("xdg-open", ws).Start()
-	}
+	// 启动不等待,避免阻塞 UI;跨平台分支与隐藏标志统一由 openDirWithSystem 处理
+	openDirWithSystem(ws)
 	return ws
 }
 
@@ -521,14 +515,7 @@ func (a *App) OpenDirInExplorer(path string) bool {
 	if path == "" {
 		return false
 	}
-	switch stdruntime.GOOS {
-	case "windows":
-		_ = exec.Command("explorer", path).Start()
-	case "darwin":
-		_ = exec.Command("open", path).Start()
-	default:
-		_ = exec.Command("xdg-open", path).Start()
-	}
+	openDirWithSystem(path)
 	return true
 }
 
