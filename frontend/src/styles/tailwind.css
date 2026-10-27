@@ -44,39 +44,48 @@
  * 这些类名静态完整,VSCode Tailwind CSS IntelliSense 可识别并悬停查看;
  * 双主题配色经 @theme inline 令牌(bg-*、text-*、border-* 等)自动跟随 */
 @layer components {
-  /* ---- 按钮 ---- */
+  /* ---- 按钮 ----
+   * 基础按钮统一 inline-flex + items-center + gap:按钮内常见「图标 + 文字」组合,
+   * 若保持行内流,按钮被同行内容挤压时文字会折行到第二行、图标独自留在首行(错位);
+   * whitespace-nowrap 让按钮整块不折行,flex-none 防止在 flex 行里被压窄 */
   .btn-solid {
-    @apply bg-status text-white rounded px-3.5 py-1.5 text-xs;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-status text-white rounded px-3.5 py-1.5 text-xs;
     border: none;
     transition: opacity 0.15s;
   }
   .btn-solid:hover { @apply opacity-90; }
   .btn-solid:disabled { @apply opacity-50 cursor-not-allowed; }
   .btn-ghost {
-    @apply bg-hover-overlay text-text rounded px-3.5 py-1.5 text-xs;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-hover-overlay text-text rounded px-3.5 py-1.5 text-xs;
     border: none;
     transition: background-color 0.15s;
   }
   .btn-ghost:hover { @apply bg-hover-overlay-strong; }
   .btn-outline {
-    @apply bg-transparent text-text border border-border rounded px-3.5 py-1.5 text-xs;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-transparent text-text border border-border rounded px-3.5 py-1.5 text-xs;
     transition: background-color 0.15s;
   }
   .btn-outline:hover { @apply bg-hover-overlay; }
   .btn-outline:disabled { @apply opacity-50 cursor-not-allowed; }
   .btn-primary {
-    @apply bg-accent text-white rounded-md px-3.5 py-1.5 text-[12.5px] cursor-pointer;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-accent text-white rounded-md px-3.5 py-1.5 text-[12.5px] cursor-pointer;
     border: 1px solid transparent;
   }
   .btn-primary:hover { filter: brightness(1.1); }
   .btn-danger {
-    @apply bg-transparent text-error rounded-md px-3 py-1.5 text-xs cursor-pointer;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-transparent text-error rounded-md px-3 py-1.5 text-xs cursor-pointer;
     border: 1px solid var(--error);
   }
   .btn-danger:hover { background: color-mix(in srgb, var(--error) 12%, transparent); }
   .btn-outline.small,
   .btn-danger.small { @apply px-[9px] py-[3px] text-[11px]; }
   .btn-text { @apply text-[11.5px]; }
+  /* 按钮内图标不参与收缩(否则窄按钮里 svg 被压扁) */
+  .btn-solid > svg,
+  .btn-ghost > svg,
+  .btn-outline > svg,
+  .btn-primary > svg,
+  .btn-danger > svg { @apply flex-none; }
 
   /* ---- 开关 ---- */
   .switch { @apply relative inline-flex items-center cursor-pointer; }
