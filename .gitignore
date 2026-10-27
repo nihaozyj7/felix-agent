@@ -6,6 +6,8 @@ build/
 frontend/*.tsbuildinfo
 frontend/vite.config.js
 frontend/vite.config.d.ts
+# Wails 判断前端依赖是否变化的缓存,每次构建都会重写,不纳入版本控制
+frontend/package.json.md5
 
 # ---- 编辑器 / 系统文件 ----
 .vscode/
@@ -13,6 +15,10 @@ frontend/vite.config.d.ts
 Thumbs.db
 .DS_Store
 *.log
+
+# ---- 外部工具产生的本地状态(不应提交) ----
+.video_agent/
+out/
 
 # ---- 本地密钥 / 环境配置 ----
 .env
