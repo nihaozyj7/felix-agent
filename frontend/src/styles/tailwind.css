@@ -859,6 +859,35 @@
   .qs-input.w100 { @apply w-full; }
   .conn-state { @apply font-mono; font-size: 0.85em; }
 
+  /* ---- 可输入的下拉输入框(上下文数量等):输入框 + 下拉预设 ---- */
+  .ctx-combo { @apply relative inline-flex items-center; }
+  .ctx-combo .ctx-combo-input {
+    @apply w-[168px] pr-[68px] font-mono;
+  }
+  .ctx-combo-now {
+    @apply absolute right-6 text-[10px] text-text-secondary pointer-events-none whitespace-nowrap;
+  }
+  .ctx-combo-btn {
+    @apply absolute right-0.5 w-6 h-6 inline-flex items-center justify-center border-none bg-transparent rounded text-text-secondary cursor-pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .ctx-combo-btn:hover { @apply bg-hover-overlay text-text; }
+  .ctx-combo-btn svg { @apply w-3 h-3; transition: transform 0.15s; }
+  .ctx-combo-btn.open svg { transform: rotate(180deg); }
+  .ctx-combo-mask { @apply fixed inset-0 z-[30]; }
+  .ctx-combo-menu {
+    @apply absolute right-0 top-[calc(100%+4px)] z-[31] flex flex-col w-[190px] p-1 rounded-md border border-border bg-sidebar;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  }
+  .ctx-combo-item {
+    @apply flex items-center justify-between gap-2 w-full px-2 py-1.5 rounded border-none bg-transparent text-left text-text cursor-pointer;
+    font-size: 0.92em;
+    transition: background 0.12s;
+  }
+  .ctx-combo-item:hover { @apply bg-hover-overlay; }
+  .ctx-combo-item.active { @apply bg-active-bg font-semibold; }
+  .ctx-combo-tokens { @apply font-mono text-[10px] text-text-secondary; }
+
   /* ---- 设置 v2:模型 chips / 候选(依赖 .chip 基类) ---- */
   .chip {
     @apply text-xs px-3 py-1.5 border border-border rounded-full text-text bg-sidebar;

@@ -332,20 +332,66 @@ const onContentScroll = () => {
   activeTab.value = cur;
 };
 
-/* 上下文数量控件:auto / 预设值 / 自定义(自定义时显示数字输入框) */
-const ctxMode = computed<string>(() => {
-  const l = draft.value.contextLimit;
-  if (l === 'auto') return 'auto';
-  return CTX_PRESETS.find((p) => p.value === l)?.key ?? 'custom';
-});
-const setCtxMode = (key: string) => {
-  if (key === 'auto') {
-    set('contextLimit', 'auto');
-  } else {
-    const p = CTX_PRESETS.find((x) => x.key === key);
-    set('contextLimit', p ? p.value : typeof draft.value.contextLimit === 'number' ? draft.value.contextLimit : 131072);
-  }
+/* 上下文数量控件:可输入的下拉输入框(auto / 预设 / 直接输入 token 数,支持 128k、1m 简写) */
+const ctxOpen = ref(false);
+const ctxEditing = ref(false);
+const ctxText = ref(draft.value.contextLimit === 'auto' ? '' : String(draft.value.contextLimit));
+
+watch(
+  () => draft.value.contextLimit,
+  (v) => {
+    /* 正在手动输入时不打断用户(避免刚敲的字符被格式化覆盖) */
+    if (ctxEditing.value) return;
+    ctxText.value = v === 'auto' ? '' : String(v);
+  },
+  { immediate: true }
+);
+
+/** 解析输入:空=自动;支持 128k / 1m 简写与纯数字;无法识别返回 null(中间态不提交) */
+const parseCtxInput = (text: string): number | 'auto' | null => {
+  const t = text.trim().toLowerCase().replace(/[_,\s]/g, '');
+  if (!t) return 'auto';
+  const m = /^(\d+(?:\.\d+)?)([km])?$/.exec(t);
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2] === 'm' ? 1048576 : m[2] === 'k' ? 1024 : 1);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.max(1024, Math.round(n));
 };
+
+/** 输入框实时改写:能解析就立刻生效 */
+const onCtxInput = (raw: string) => {
+  ctxText.value = raw;
+  const v = parseCtxInput(raw);
+  if (v === null) return;
+  set('contextLimit', v);
+};
+
+/** 失焦时把输入框规整为最终生效值(如输入 "128k" → 131072) */
+const onCtxBlur = () => {
+  ctxEditing.value = false;
+  const v = parseCtxInput(ctxText.value);
+  if (v === null) {
+    /* 无法识别:回退到当前生效值 */
+    ctxText.value = draft.value.contextLimit === 'auto' ? '' : String(draft.value.contextLimit);
+    return;
+  }
+  set('contextLimit', v);
+  ctxText.value = v === 'auto' ? '' : String(v);
+};
+
+/** 选择预设值 */
+const pickCtx = (value: number | 'auto') => {
+  set('contextLimit', value);
+  ctxText.value = value === 'auto' ? '' : String(value);
+  ctxOpen.value = false;
+};
+
+/** 当前生效值的可读描述(输入框右侧提示) */
+const ctxCurrentLabel = computed(() => {
+  const l = draft.value.contextLimit;
+  if (l === 'auto') return '自动';
+  return CTX_PRESETS.find((p) => p.value === l)?.label ?? `${l} tokens`;
+});
 
 /** 底部保存状态:保存中… → ● 已保存 */
 const markSaving = () => {
@@ -1116,22 +1162,63 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  上下文数量<small>auto 按内置模型上下文表自动匹配;也可手动设定 token 上限(如 DeepSeek V4 支持 1M)</small>
+                  上下文数量<small>留空按内置模型上下文表自动匹配;也可直接输入 token 上限(支持 128k、1m 简写)</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 150px" :value="ctxMode" @change="setCtxMode(($event.target as HTMLSelectElement).value)" aria-label="上下文数量">
-                    <option value="auto">自动(按模型)</option>
-                    <option v-for="p in CTX_PRESETS" :key="p.key" :value="p.key">{{ p.label }}</option>
-                    <option value="custom">自定义…</option>
-                  </select>
-                  <input
-                    v-if="ctxMode === 'custom'"
-                    type="number" min="1024" step="1024"
-                    style="width: 110px"
-                    :value="typeof draft.contextLimit === 'number' ? draft.contextLimit : 131072"
-                    @input="set('contextLimit', Math.max(1024, Math.round(Number(($event.target as HTMLInputElement).value) || 1024)))"
-                    aria-label="自定义上下文 token 数"
-                  />
+                  <div class="ctx-combo">
+                    <input
+                      class="qs-input ctx-combo-input"
+                      :value="ctxText"
+                      placeholder="自动(按模型)"
+                      spellcheck="false"
+                      aria-label="上下文数量 token 上限"
+                      @focus="ctxEditing = true"
+                      @blur="onCtxBlur"
+                      @input="onCtxInput(($event.target as HTMLInputElement).value)"
+                      @keydown.enter.prevent="onCtxBlur(); ctxOpen = false"
+                      @keydown.esc.prevent="ctxOpen = false"
+                    />
+                    <span class="ctx-combo-now">{{ ctxCurrentLabel }}</span>
+                    <button
+                      class="ctx-combo-btn"
+                      :class="{ open: ctxOpen }"
+                      :aria-expanded="ctxOpen"
+                      aria-label="选择上下文预设"
+                      @click="ctxOpen = !ctxOpen"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                    <div v-if="ctxOpen" class="ctx-combo-mask" @click="ctxOpen = false"></div>
+                    <div v-if="ctxOpen" class="ctx-combo-menu" role="listbox">
+                      <button
+                        type="button"
+                        class="ctx-combo-item"
+                        :class="{ active: draft.contextLimit === 'auto' }"
+                        role="option"
+                        :aria-selected="draft.contextLimit === 'auto'"
+                        @mousedown.prevent
+                        @click="pickCtx('auto')"
+                      >
+                        自动(按模型)
+                      </button>
+                      <button
+                        v-for="p in CTX_PRESETS"
+                        :key="p.key"
+                        type="button"
+                        class="ctx-combo-item"
+                        :class="{ active: draft.contextLimit === p.value }"
+                        role="option"
+                        :aria-selected="draft.contextLimit === p.value"
+                        @mousedown.prevent
+                        @click="pickCtx(p.value)"
+                      >
+                        <span>{{ p.label }}</span>
+                        <span class="ctx-combo-tokens">{{ p.value.toLocaleString() }}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="setting-row">
