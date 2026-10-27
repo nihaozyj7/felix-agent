@@ -1,9 +1,9 @@
 {
-  "name": "bee",
+  "name": "felix",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Bee · 简洁专业稍显可爱的小蜜蜂对话助手(Vue 3 实现)",
+  "description": "Felix · 智能可靠的桌面大模型对话助手(Vue 3 实现)",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",

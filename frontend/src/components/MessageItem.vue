@@ -292,7 +292,7 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
         </div>
       </div>
       <div class="flex items-center gap-2 px-1">
-        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Bee · {{ msg.time }}</span>
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
         <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />

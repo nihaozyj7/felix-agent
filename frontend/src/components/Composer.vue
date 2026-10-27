@@ -157,7 +157,7 @@ const onKeyDown = (e: KeyboardEvent) => {
   </div>
   <div class="flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status">
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Bee 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:

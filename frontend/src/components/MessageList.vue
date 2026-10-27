@@ -407,7 +407,7 @@ watch(
             <LogoMark />
           </div>
           <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
-          <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Bee 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
+          <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Felix 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
         </div>
         <!-- 虚拟滚动上方占位(未渲染消息按已测高度/平均高度撑起) -->
         <div v-if="padTop > 0" :style="{ height: padTop + 'px' }" aria-hidden="true"></div>
