@@ -159,7 +159,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
-| `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);改多处以并行发起多个 `edit` | tools_extra.go |
+| `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;改多处以并行发起多个 `edit` | tools_extra.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;调用后暂停等待用户填写提交 | tools_extra.go |
 | `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |

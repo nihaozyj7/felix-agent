@@ -73,7 +73,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
   { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
   { name: 'write', desc: '写入文件(整体覆盖,传 {path,content},限工作区内)' },
-  { name: 'edit', desc: '精确文本替换(传 {path,old,new,replace_all},old 匹配处替换,限工作区内)' },
+  { name: 'edit', desc: '精确文本替换(传 {path,old,new,replace_all},old 匹配处替换,自动兼容 CRLF/LF 与 BOM,限工作区内)' },
   { name: 'glob', desc: '按模式递归搜索文件(支持 **)', readOnly: true },
   { name: 'grep', desc: '递归搜索文本', readOnly: true },
   { name: 'remember', desc: '记入记忆(scope: project 工作区 / global 全局)' },
