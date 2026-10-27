@@ -153,6 +153,51 @@ type Resp struct {
 	FinishReason string `json:"finishReason"`
 }
 
+// postStream 发一次流式请求(不含 stream_options 降级重试)。
+func postStream(ctx context.Context, client *http.Client, baseURL, apiKey string, payload []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	return client.Do(req)
+}
+
+// pickCacheTokens 从各家网关五花八门的 usage 字段里挑出「缓存命中 / 未命中」
+// 输入 token 数。优先命中/未命中成对给出的(DeepSeek prompt_cache_*),其次
+// 只给命中数的(OpenAI prompt_tokens_details.cached_tokens、顶层 cached_tokens、
+// Anthropic 风格 cache_read_input_tokens),未命中数缺失时按
+// 输入 token 总数 − 命中数 推算,避免前端缓存命中率因缺一半数据而算不出来。
+func pickCacheTokens(prompt, promptHit, promptMiss, cacheHit, cacheMiss, cached, cacheRead int) (int, int) {
+	hit, miss := promptHit, promptMiss
+	if hit == 0 && miss == 0 {
+		hit, miss = cacheHit, cacheMiss
+	}
+	if hit == 0 {
+		for _, cand := range []int{cached, cacheRead} {
+			if cand > 0 {
+				hit = cand
+				break
+			}
+		}
+	}
+	if hit < 0 {
+		hit = 0
+	}
+	if miss == 0 {
+		if prompt > hit {
+			miss = prompt - hit
+		} else if hit == 0 {
+			miss = prompt // 全未命中:输入全算未命中,避免 0/0 无法计算百分比
+		}
+	}
+	if miss < 0 {
+		miss = 0
+	}
+	return hit, miss
+}
+
 // StreamLLM 流式调用(stream:true),通过回调实时推送思考/正文段增量,
 // 同时累积解析 tool_calls 增量(按 index 归组拼接 arguments)。
 // 段语义:思考段与正文段顺序忠实反映到达顺序;段 id 由本函数生成
@@ -190,21 +235,36 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			body[k] = v
 		}
 	}
+	/* 流式用量:OpenAI 兼容接口默认不在流里返回 usage,必须显式索取
+	 * (DeepSeek / OpenAI / vLLM 等均支持 stream_options.include_usage)。
+	 * 不索取时整个用量(输入/输出 token、缓存命中)都拿不到,统计恒为 0。 */
+	body["stream_options"] = map[string]any{"include_usage": true}
 
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
+	resp, err := postStream(ctx, client, baseURL, apiKey, payload)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
+	/* 个别网关不认 stream_options 会直接 400:去掉该字段重试一次,
+	 * 保证对话本身不受影响(只是没有用量统计)。 */
+	if resp.StatusCode == http.StatusBadRequest {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if !strings.Contains(strings.ToLower(string(data)), "stream_options") {
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
+		}
+		delete(body, "stream_options")
+		payload, err = json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		resp, err = postStream(ctx, client, baseURL, apiKey, payload)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -283,13 +343,18 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens            int `json:"prompt_tokens"`
-				CompletionTokens        int `json:"completion_tokens"`
-				PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
-				PromptCacheMissTokens   int `json:"prompt_cache_miss_tokens"`
-				CacheHitTokens          int `json:"cache_hit_tokens"`
-				CacheMissTokens         int `json:"cache_miss_tokens"`
-				ReasoningTokens         int `json:"reasoning_tokens"`
+				PromptTokens          int `json:"prompt_tokens"`
+				CompletionTokens      int `json:"completion_tokens"`
+				PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
+				PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
+				CacheHitTokens        int `json:"cache_hit_tokens"`
+				CacheMissTokens       int `json:"cache_miss_tokens"`
+				CachedTokens          int `json:"cached_tokens"`
+				CacheReadInputTokens  int `json:"cache_read_input_tokens"`
+				ReasoningTokens       int `json:"reasoning_tokens"`
+				PromptTokensDetails   *struct {
+					CachedTokens int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
 				CompletionTokensDetails *struct {
 					ReasoningTokens int `json:"reasoning_tokens"`
 				} `json:"completion_tokens_details"`
@@ -299,10 +364,13 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			continue
 		}
 		if chunk.Usage != nil {
-			hit, miss := chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens
-			if hit == 0 && miss == 0 {
-				hit, miss = chunk.Usage.CacheHitTokens, chunk.Usage.CacheMissTokens
+			cached := chunk.Usage.CachedTokens
+			if cached == 0 && chunk.Usage.PromptTokensDetails != nil {
+				cached = chunk.Usage.PromptTokensDetails.CachedTokens
 			}
+			hit, miss := pickCacheTokens(chunk.Usage.PromptTokens,
+				chunk.Usage.PromptCacheHitTokens, chunk.Usage.PromptCacheMissTokens, chunk.Usage.CacheHitTokens,
+				chunk.Usage.CacheMissTokens, cached, chunk.Usage.CacheReadInputTokens)
 			reasoning := chunk.Usage.ReasoningTokens
 			if reasoning == 0 && chunk.Usage.CompletionTokensDetails != nil {
 				reasoning = chunk.Usage.CompletionTokensDetails.ReasoningTokens
