@@ -105,14 +105,6 @@ export function closeStreamModel(model: ReplyStreamModel): ReplyStreamModel {
   };
 }
 
-/** 消息段模型 → 前端消息字段(AI 消息流式更新用) */
-export function segmentsToMsgFields(model: ReplyStreamModel): {
-  segments: Seg[];
-  streaming: boolean;
-} {
-  return { segments: model.segments, streaming: !model.done };
-}
-
 /* ---------- 事件应用 ---------- */
 
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
@@ -401,9 +393,4 @@ function nowTime(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/** 工具段类型守卫 */
-export function isToolSeg(s: Seg): s is Extract<Seg, { type: 'tool' }> {
-  return s.type === 'tool';
 }
