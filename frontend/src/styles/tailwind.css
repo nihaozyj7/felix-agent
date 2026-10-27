@@ -702,55 +702,7 @@
   .step.compact .step-content {
     @apply px-3 pt-2 pb-2.5;
   }
-  /* 工具组内被聚合的中间思考段(紧凑模式跨思考段合并同类工具时) */
-  .tool-group-thinks {
-    @apply flex flex-col gap-2 mb-2 pb-2;
-    border-bottom: 1px dashed var(--border);
-  }
-  .tool-group-think .thought-text { @apply max-h-[160px]; }
-  /* ---- 步骤卡片内 markdown 排版(BodyStep/MdBlocks 渲染内容) ---- */
-  .step-markdown { @apply text-sm leading-[1.75] text-text max-h-[320px] overflow-y-auto; }
-  .step-markdown h2 {
-    @apply text-[15px] font-semibold tracking-[0.01em] mt-3 mb-1.5 pt-2.5;
-    border-top: 1px solid var(--border);
-  }
-  .step-markdown h2:first-child { @apply mt-0 pt-0; border-top: none; }
-  .step-markdown h3 { @apply text-sm font-semibold mt-[11px] mb-1; }
-  .step-markdown h4 { @apply text-[13px] font-semibold mt-2.5 mb-1; }
-  .step-markdown p { @apply my-1.5; }
-  .step-markdown p:last-child { @apply mb-0; }
-  .step-markdown ul,
-  .step-markdown ol { @apply my-1.5 pl-5; }
-  .step-markdown ul:last-child,
-  .step-markdown ol:last-child { @apply mb-0; }
-  .step-markdown li { @apply my-[3px]; }
-  .step-markdown li:last-child { @apply mb-0; }
-  .step-markdown strong { @apply font-semibold; }
-  .step-markdown code.inline {
-    @apply text-[11.5px] bg-default border border-border rounded-[3px] px-1.5 py-px;
-    color: inherit;
-  }
-  .step-markdown blockquote {
-    @apply px-3 py-0.5 my-2 text-text-secondary;
-    border-left: 2px solid var(--status);
-    background: rgba(0, 122, 204, 0.06);
-    border-radius: 0 4px 4px 0;
-  }
-  .step-markdown pre {
-    @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
-  }
-  .step-markdown pre:last-child { @apply mb-0; }
-  .step-markdown .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
-  .step-markdown .md-table:last-child { @apply mb-0; }
-  .step-markdown .md-table th,
-  .step-markdown .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
-  .step-markdown .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
-  .step-markdown .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
-  .step-markdown a { color: var(--link); text-decoration: none; }
-  .step-markdown a:hover { text-decoration: underline; }
-  .step-markdown hr { @apply border-none my-2.5; border-top: 1px solid var(--border); }
 
-  /* ---- 工具步骤卡(ToolStep:名称/参数/结果/附件) ---- */
   .tool-name {
     @apply text-xs text-status font-semibold flex-none;
     font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
@@ -770,28 +722,6 @@
   .tool-files { @apply flex flex-wrap gap-1.5; }
   .tool-file {
     @apply text-[11.5px] text-text bg-default border border-border px-2 py-0.5 rounded whitespace-nowrap;
-  }
-  /* ---- 工具组(ToolGroup:同回合模型并行的多次调用合并展示) ---- */
-  .tool-group .step-label {
-    @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-  }
-  .tool-group.running .step-icon {
-    animation: tpulse 1s infinite ease-in-out;
-  }
-  .tool-group-item {
-    @apply mb-2.5 pb-2.5 border-b border-border/50;
-  }
-  .tool-group-item.is-last {
-    @apply mb-0 pb-0 border-b-0;
-  }
-  .tool-group-item-head {
-    @apply flex items-center gap-2 mb-1.5;
-  }
-  .tool-group-item-head .tool-name {
-    @apply text-[12px];
-  }
-  .tool-group-state {
-    @apply text-[11px] text-text-secondary whitespace-nowrap;
   }
 
   /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
