@@ -38,12 +38,15 @@ func mustSettingsDir(t *testing.T) string {
 // newTestApp 构造带齐全字段的 App(测试注入 emitHook)
 func newTestApp(t *testing.T) *App {
 	t.Helper()
-	return &App{
+	a := &App{
 		ctx:        context.Background(),
 		toolAskMap: map[string]*toolAskEntry{},
 		loopAskMap: map[string]chan bool{},
 		mcp:        newMCPManager(),
 	}
+	// 与 NewApp 一致:注入内置 MCP server 构造器
+	a.mcp.builtin = a.builtinMCPServer
+	return a
 }
 
 // testWorkspacePath 返回对话已登记的工作区路径(未登记返回空)。

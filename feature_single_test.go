@@ -742,6 +742,7 @@ func TestMCPFailedConnectStatus(t *testing.T) {
 	a := newTestApp(t)
 	cfg := defaultSettings()
 	cfg.MCPServers = []MCPServerConfig{{Name: "ghost", Type: "stdio", Command: "definitely-not-exist-cmd-xyz", Enabled: true}}
+	cfg.DisableBuiltinSearch = true // 本用例只验证用户配置的 server,排除内置 server
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -759,12 +760,16 @@ func TestMCPFailedConnectStatus(t *testing.T) {
 func TestMCPDisabledAndEmptyStatus(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
-	// 空配置:无 server
+	// 空配置:无 server(关闭内置搜索,只验证用户配置)
+	if err := a.SaveConfig(Settings{DisableBuiltinSearch: true}); err != nil {
+		t.Fatal(err)
+	}
 	if st := a.MCPStatusList(); len(st) != 0 {
 		t.Fatalf("空配置状态 = %+v", st)
 	}
 	// 禁用的 stdio server:RefreshMCP 不连接,状态 disabled
 	cfg := defaultSettings()
+	cfg.DisableBuiltinSearch = true
 	cfg.MCPServers = []MCPServerConfig{{Name: "ghost", Type: "stdio", Command: "definitely-not-exist-cmd-xyz", Enabled: false}}
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
