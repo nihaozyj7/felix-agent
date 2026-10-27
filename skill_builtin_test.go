@@ -58,18 +58,24 @@ func TestEnsureBuiltinExploreSkill(t *testing.T) {
 	}{
 		{"frontmatter 名称", "name: explore"},
 		{"use_skill 触发词", "use_skill"},
-		{"探索第一步 ls", "看结构"},
-		{"grep 定位符号", "定位符号"},
+		{"先定位后精读", "grep / glob 定位"},
 		{"read 区间精读", "start_line/end_line"},
+		{"禁止整读文件", "不要整读文件"},
 		{"信息压缩纪律", "只写结论"},
 		{"结论需带行号引用", "文件:行号"},
-		{"记忆沉淀", "remember"},
-		{"停下来问用户", "ask_user"},
+		{"不复述代码", "不复述代码原文"},
+		{"不列举读过的文件", "不列举读过的文件"},
 	}
 	for _, c := range checks {
 		if !strings.Contains(content, c.want) {
 			t.Errorf("%s:正文缺少 %q", c.name, c.want)
 		}
+	}
+	// 正文长度回归护栏:promptlab 实测「技能正文的成本 = 正文长度 × 轮数」,
+	// 正文每多 1000 字,一次 3 轮探索就多烧约 3000 token,而少读几 KB 只省几百 token。
+	// 因此正文必须保持极简(见 docs/promptlab/README.md 的实测数据)。
+	if n := len([]rune(content)); n > 400 {
+		t.Errorf("explore 正文过长(%d 字,上限 400):技能正文成本按「字数 × 轮数」累积,应只保留最高价值的纪律", n)
 	}
 	// raw string 内不得出现反引号(否则 Go 源码编译失败),此处顺带守住正文风格
 	if strings.Contains(content, "```") {
