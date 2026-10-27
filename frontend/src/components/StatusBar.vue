@@ -105,7 +105,7 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
               : ctxState === 'warn'
                 ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${compressThreshold}%)`
                 : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)` +
-                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「上下文数量」中指定具体值` : '')
+                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '')
           "
         >
           <ContextGaugeIcon />
