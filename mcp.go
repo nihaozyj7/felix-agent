@@ -49,6 +49,10 @@ type mcpConn struct {
 	status string
 	err    string
 	tools  []mcp.Tool
+	// schemas 是 tools 对应的 OpenAI function schema 缓存:连接成功时构建一次。
+	// 这两个字段在 connectServer 里赋值后不再变化,可以在锁外安全读取;
+	// 避免每轮对话都持锁对全部工具做一遍 json.Marshal→Unmarshal。
+	schemas []map[string]any
 }
 
 // mcpManager 管理全部已连接 server(单例挂在 App 上)
@@ -218,14 +222,28 @@ func (m *mcpManager) autoReconnectLoop(a *App, stop <-chan struct{}) {
 	}
 }
 
+// mcpPingTimeout 心跳超时:10s 内无响应视为断线
+const mcpPingTimeout = 10 * time.Second
+
 // ensureConnections 后台保活探测:对每个已启用 server,
 // 已连接 → Ping 心跳(失败视为断线);未连接/失败 → 摘除并重连。
 // 与 RefreshMCP 共用 refreshMu 串行化,避免并发连接互相覆盖。
+//
+// 锁粒度:先在锁内快照待探测的连接,再在**锁外**逐个 Ping。
+// 原实现在持 mcp.mu 的情况下做最长 10s/server 的网络 IO,而每轮对话组装工具
+// schema 都要取同一把锁 → 心跳窗口内发消息会被卡住(多 server 时最坏 10s×N)。
 func (a *App) ensureConnections() {
 	a.mcp.refreshMu.Lock()
 	defer a.mcp.refreshMu.Unlock()
 	cfg := a.loadSettings()
 
+	// 快照阶段(短锁):区分「需重连」与「需心跳」两类
+	type pingTarget struct {
+		sc   MCPServerConfig
+		name string
+		conn *mcpConn
+	}
+	var targets []pingTarget
 	var toReconnect []MCPServerConfig
 	a.mcp.mu.Lock()
 	for _, sc := range cfg.MCPServers {
@@ -240,16 +258,26 @@ func (a *App) ensureConnections() {
 			toReconnect = append(toReconnect, sc)
 			continue
 		}
-		// 心跳探测:10s 内无响应视为断线
-		pingCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := conn.client.Ping(pingCtx)
-		cancel()
-		if err != nil {
-			a.mcp.closeLocked(name)
-			toReconnect = append(toReconnect, sc)
-		}
+		targets = append(targets, pingTarget{sc: sc, name: name, conn: conn})
 	}
 	a.mcp.mu.Unlock()
+
+	// 心跳阶段(锁外网络 IO)
+	for _, t := range targets {
+		pingCtx, cancel := context.WithTimeout(context.Background(), mcpPingTimeout)
+		err := t.conn.client.Ping(pingCtx)
+		cancel()
+		if err == nil {
+			continue
+		}
+		a.mcp.mu.Lock()
+		// 仅在连接仍是同一条时摘除:并发重连可能已经换了新连接
+		if cur, ok := a.mcp.conns[t.name]; ok && cur == t.conn {
+			a.mcp.closeLocked(t.name)
+		}
+		a.mcp.mu.Unlock()
+		toReconnect = append(toReconnect, t.sc)
+	}
 
 	for _, sc := range toReconnect {
 		conn := a.mcp.connectServer(context.Background(), sc)
@@ -320,6 +348,7 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 			err = lerr
 		} else {
 			conn.tools = res.Tools
+			conn.schemas = buildMCPToolSchemas(strings.TrimSpace(sc.Name), res.Tools)
 		}
 	}
 	if err != nil {
@@ -353,38 +382,50 @@ func toolReadOnlyHint(t mcp.Tool) bool {
 
 /* ---------------- 供 agent 引擎使用 ---------------- */
 
-// mcpToolSchemas 返回全部已连接 MCP 工具的 OpenAI function schema
+// buildMCPToolSchemas 把某个 server 的工具列表转成 OpenAI function schema(连接时构建一次)。
+func buildMCPToolSchemas(serverName string, tools []mcp.Tool) []map[string]any {
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		var params map[string]any
+		if len(t.InputSchema.Properties) > 0 || t.InputSchema.Type != "" {
+			b, _ := json.Marshal(t.InputSchema)
+			_ = json.Unmarshal(b, &params)
+		}
+		if params == nil {
+			params = map[string]any{"type": "object"}
+		}
+		desc := t.Description
+		if desc == "" {
+			desc = "MCP 工具(server: " + serverName + ")"
+		}
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        mcpToolName(serverName, t.Name),
+				"description": desc,
+				"parameters":  params,
+			},
+		})
+	}
+	return out
+}
+
+// mcpToolSchemas 返回全部已连接 MCP 工具的 OpenAI function schema。
+// 锁内只做连接快照(JSON 编解码与排序都在锁外),避免心跳/工具调用持锁时
+// 每轮对话都被卡住。
 func (a *App) mcpToolSchemas() []map[string]any {
 	a.mcp.mu.Lock()
-	defer a.mcp.mu.Unlock()
+	conns := make([]*mcpConn, 0, len(a.mcp.conns))
+	for _, conn := range a.mcp.conns {
+		if conn.status == "connected" {
+			conns = append(conns, conn)
+		}
+	}
+	a.mcp.mu.Unlock()
+
 	var out []map[string]any
-	for name, conn := range a.mcp.conns {
-		if conn.status != "connected" {
-			continue
-		}
-		for _, t := range conn.tools {
-			var params map[string]any
-			if len(t.InputSchema.Properties) > 0 || t.InputSchema.Type != "" {
-				b, _ := json.Marshal(t.InputSchema)
-				_ = json.Unmarshal(b, &params)
-			}
-			if params == nil {
-				params = map[string]any{"type": "object"}
-			}
-			full := mcpToolName(name, t.Name)
-			desc := t.Description
-			if desc == "" {
-				desc = "MCP 工具(server: " + name + ")"
-			}
-			out = append(out, map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        full,
-					"description": desc,
-					"parameters":  params,
-				},
-			})
-		}
+	for _, conn := range conns {
+		out = append(out, conn.schemas...)
 	}
 	// 按工具名排序:工具 schema 顺序固定 → 请求字节稳定 → 供应商 prompt-cache
 	// 命中率更高(MCP 工具随连接时序变化会打乱顺序,导致前缀缓存 miss)

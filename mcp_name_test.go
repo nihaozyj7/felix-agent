@@ -36,23 +36,26 @@ func TestSanitizeMCPName(t *testing.T) {
 // MCP 工具 schema 必须按工具名排序:请求体 tools 顺序稳定 → 前缀缓存命中率更高
 func TestMCPToolSchemasSorted(t *testing.T) {
 	app := &App{mcp: newMCPManager()}
+	tools := []mcp.Tool{
+		{Name: "zeta", Description: "z", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+		{Name: "alpha", Description: "a", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+		{Name: "mid", Description: "m", InputSchema: mcp.ToolInputSchema{Type: "object"}},
+	}
 	app.mcp.mu.Lock()
 	app.mcp.conns["srv"] = &mcpConn{
 		status: "connected",
-		tools: []mcp.Tool{
-			{Name: "zeta", Description: "z", InputSchema: mcp.ToolInputSchema{Type: "object"}},
-			{Name: "alpha", Description: "a", InputSchema: mcp.ToolInputSchema{Type: "object"}},
-			{Name: "mid", Description: "m", InputSchema: mcp.ToolInputSchema{Type: "object"}},
-		},
+		tools:  tools,
+		// schemas 与 tools 由 connectServer 成对构建,这里保持一致
+		schemas: buildMCPToolSchemas("srv", tools),
 	}
 	app.mcp.mu.Unlock()
 
-	tools := app.mcpToolSchemas()
-	if len(tools) != 3 {
-		t.Fatalf("schema 数 = %d, want 3", len(tools))
+	out := app.mcpToolSchemas()
+	if len(out) != 3 {
+		t.Fatalf("schema 数 = %d, want 3", len(out))
 	}
-	names := make([]string, 0, len(tools))
-	for _, s := range tools {
+	names := make([]string, 0, len(out))
+	for _, s := range out {
 		names = append(names, s["function"].(map[string]any)["name"].(string))
 	}
 	want := []string{"mcp__srv__alpha", "mcp__srv__mid", "mcp__srv__zeta"}
