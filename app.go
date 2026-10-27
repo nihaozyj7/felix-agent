@@ -105,18 +105,6 @@ func (a *App) startup(ctx context.Context) {
 // ChatMsg 对话消息(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
 type ChatMsg = agent.ChatMsg
 
-type ChatRequest struct {
-	Prompt  string    `json:"prompt"`
-	History []ChatMsg `json:"history"`
-	Model   string    `json:"model"`
-}
-
-type ChatResult struct {
-	Reply  string `json:"reply"`
-	Source string `json:"source"` // "llm" = 真实模型回复;"fallback" = 未配置,由前端本地模拟
-	Model  string `json:"model"`
-}
-
 // resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;
 // 未指定时用默认模型,再回退模型列表第一个;都为空时返回空串(由前端保证配置)。
 func resolveModel(requested string, cfg Settings) string {

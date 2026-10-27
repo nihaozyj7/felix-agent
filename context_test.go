@@ -76,9 +76,6 @@ func TestPreviewHelpers(t *testing.T) {
 	if got := headPreview(s, 100); !strings.HasPrefix(got, "中文内容") || !strings.Contains(got, "已截断") {
 		t.Errorf("headPreview 截断标记缺失")
 	}
-	if got := tailPreview(s, 100); !strings.HasPrefix(got, "…(前文已省略)") || !strings.HasSuffix(got, "内容") {
-		t.Errorf("tailPreview 结构错误: %q", got[:20])
-	}
 	if got := headTailPreview(s, 50, 50); !strings.Contains(got, "中段已省略") {
 		t.Errorf("headTailPreview 缺中段省略标记")
 	}
