@@ -62,15 +62,21 @@
 ├── promptlab_metrics_test.go # 实验室指标与 A/B、消融实验(build tag promptlab)
 ├── docs/promptlab/      # 实验室用法、两种失败模式、explore 技能实测数据与调优记录
 └── frontend/           # Vue 3 前端(Vite + TypeScript,纯 CSS 变量双主题)
-    ├── src/App.vue           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
+    ├── src/App.vue           # 根组件:装配各 composable、事件分派、快捷键与模板
     ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / MessageItem / RoundBlock
     │                         # / Composer / SendQueue / StatusBar / SettingsModal / EditMessageModal
     │                         # / ToolAskBar / FormPanel / ProcessStatus / ThinkingStep / StepCard
     │                         # / ToolStep / Attachments / CodeBlock / MdBlocks / FinalAnswer / WaveDots
     │                         # / LogoMark / HtmlPreview / TextPreview / SearchOverlay / Toast / Portal / icons
     ├── src/composables/      # useChatStore(会话状态)/ useLocalStorage
+    │                         # / useSettings(设置状态与持久化)/ useConversations(会话增删改与消息补丁)
+    │                         # / useStreamPlayer(流式播放器:段模型、分批播放、速率)/ useSendQueue(排队发送)
+    │                         # / useFormAutoSkip(表单倒计时)/ useSearch(消息搜索)/ useWorkspaceOpeners(打开工作区)
+    │                         # / useSettingsScan(设置页自动扫描)/ useSectionNav(设置分区锚点)
+    │                         # / useContextCombo(上下文数量组合控件)
     ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名与参数摘要 / toolTokens
     │                         # / 模型上下文表 / 耗时格式化 / 速度估算 / 字体 / 通知提示音(notification.ts)
+    │                         # / ids(uid、时间、截断)
     ├── src/streamModel.ts    # 段事件 → 播放视图(按句分批)
     ├── src/types.ts          # 前端类型(会话/消息/段/附件/Settings 镜像)
     ├── src/styles/           # tailwind.css(组件原子类)+ theme.css(双主题 CSS 变量)
@@ -107,12 +113,14 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 主界面功能地图(UI → 代码)
 
-界面框架在 `frontend/src/App.tsx`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 2 个懒加载弹窗(设置 / 编辑回复;气泡文本预览复用 `TextPreview` 组件)。
+界面框架在 `frontend/src/App.vue`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 2 个懒加载弹窗(设置 / 编辑回复;气泡文本预览复用 `TextPreview` 组件)。
+
+**状态与逻辑分层**(`frontend/src/composables/`,App.vue 只做装配与事件分派):`useChatStore`(会话状态与落盘)/ `useSettings`(设置状态与持久化)/ `useConversations`(会话增删改、工作区登记、消息补丁与用量累计)/ `useStreamPlayer`(一次流式回复的播放器:段模型累积、分批播放、实时速率与 token 速率、收尾)/ `useSendQueue`(排队发送)/ `useFormAutoSkip`(自动批准的表单倒计时)/ `useSearch`(消息搜索)/ `useWorkspaceOpeners`(探测与打开工作区);设置页另有 `useSettingsScan`(MCP 与技能自动扫描)、`useSectionNav`(分区锚点与高亮)、`useContextCombo`(上下文数量组合输入)。
 
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
 | 顶栏 | 品牌「Bee 小蜜蜂助手」(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
-| 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组,项内边距与组间距放宽、留白更松)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示;竖条上下各让出卡片圆角半径 4px,两端贴在卡片左侧直边上,不会被圆角切成歪的);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
+| 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组,项内边距与组间距放宽、留白更松)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示;竖条上下各让出卡片圆角半径 4px,两端贴在卡片左侧直边上,不会被圆角切成歪的);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.vue`、`App.vue`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
 | 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;模型**正在思考**时状态行下方还内联跟一截**实时思考正文预览**(末尾 120 字、限 3 行、底部渐隐,不点开也知道在想什么,思考结束即消失));点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**;另含附件 + 操作按钮(复制 / 重新生成 / **回退到此回复** / 分叉 / 编辑 / 删除)+ 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、**编辑弹层**(操作行的「编辑」不再在气泡里塞小表单,改为打开独占弹层:大尺寸输入区 + 字数与快捷键提示,Ctrl+Enter 保存、Esc 关闭;表单状态放在 `App.vue`,虚拟滚动卸载消息也不会丢草稿)、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
@@ -120,9 +128,9 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
 | 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限统一走 `resolveContextLimit` 兜底 128K——模型名为空或 auto 表内未收录时也恒显示进度与统计**,tooltip 标注「估算」并提示可在设置指定具体值)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
-**消息流渲染**(`MessageList.vue`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率(**只统计正文增量**——思考段占字符数 90% 以上,算进去会把速率抬得虚高);**只有正文参与播放排队,思考段整段透传不排队**(气泡不渲染思考正文,让它排队会把后面的正文全挡住:工具条已刷好几条、上方正文却迟迟不出);正文段及其间的工具段严格段序(工具段等前面正文播完才显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
+**消息流渲染**(`MessageList.vue` + `composables/useStreamPlayer.ts`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率(**只统计正文增量**——思考段占字符数 90% 以上,算进去会把速率抬得虚高);**只有正文参与播放排队,思考段整段透传不排队**(气泡不渲染思考正文,让它排队会把后面的正文全挡住:工具条已刷好几条、上方正文却迟迟不出);正文段及其间的工具段严格段序(工具段等前面正文播完才显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
 
-**消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.tsx` 中实现;编辑用弹层(懒加载 `EditMessageModal.vue`,经 `Portal` 挂 body,打开才挂载)。
+**消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.vue` 中实现;编辑用弹层(懒加载 `EditMessageModal.vue`,经 `Portal` 挂 body,打开才挂载)。
 
 **回退到此回复**(AI 气泡操作行的回旋箭头按钮,`RevertWorkspaceCode`):确认后把**对话截断到该条回复**(其后的消息全部删除)并把**工作区文件硬回退到这条回复完成时的版本**。每条 AI 回复完成后前端把当时的版本库 HEAD 记在消息上(`ChatMessage.headCommit`,`CommitWorkspace` 无改动时也返回当前完整 HEAD),回退据此精确 reset;旧数据没有该字段时只截断对话、不动文件,并在确认框里说明。原先聊天头部的「历史」按钮与工作区版本历史弹层已移除(回退改绑到对话上更直观)。
 
