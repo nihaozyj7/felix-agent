@@ -256,3 +256,16 @@ export const CompressIcon = makeIcon(11, 11, '0 0 16 16', { ...base, strokeWidth
   h('path', { d: 'M4 7.5h8M8 4v4' }),
   h('path', { d: 'M2.5 12.5h11' }),
 ]);
+
+/** 代码(尖括号,「打开工作区」下拉里的 IDE 项) */
+export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
+  h('path', { d: 'M16 18l6-6-6-6' }),
+  h('path', { d: 'M8 6l-6 6 6 6' }),
+]);
+
+/** 外部打开(方框 + 右上箭头,「用其他应用打开」) */
+export const ExternalLinkIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }),
+  h('path', { d: 'M15 3h6v6' }),
+  h('path', { d: 'M10 14L21 3' }),
+]);

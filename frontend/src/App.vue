@@ -54,6 +54,7 @@ import type {
   WailsStreamEvent,
   WailsUsage,
   WailsWorkspaceDeleteImpact,
+  WailsWorkspaceOpener,
 } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
@@ -1812,6 +1813,34 @@ const openWorkspaceInExplorer = () => {
   go.main.App.OpenWorkspaceInExplorer(active.value.id).catch(() => undefined);
 };
 
+/* 「打开工作区」下拉:可选方式列表由 Go 端探测本机环境后返回,首次展开才请求并缓存 */
+const workspaceOpeners = ref<WailsWorkspaceOpener[] | null>(null);
+const loadWorkspaceOpeners = async () => {
+  if (workspaceOpeners.value) return;
+  const go = window.go;
+  if (!go?.main?.App?.ListWorkspaceOpeners) {
+    workspaceOpeners.value = [];
+    return;
+  }
+  try {
+    workspaceOpeners.value = await go.main.App.ListWorkspaceOpeners();
+  } catch {
+    workspaceOpeners.value = [];
+  }
+};
+
+/** 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区 */
+const openWorkspaceWith = async (openerId: string) => {
+  const go = window.go;
+  if (!go?.main?.App?.OpenWorkspaceWith || !active.value) return;
+  try {
+    const res = await go.main.App.OpenWorkspaceWith(active.value.id, openerId);
+    if (res.error) toastMsg(res.error);
+  } catch {
+    toastMsg('打开工作区失败');
+  }
+};
+
 /* ---------- 设置面板的 MCP / 技能回调 ---------- */
 const refreshMCP = async (): Promise<WailsMCPStatus[]> => {
   const go = window.go;
@@ -1990,6 +2019,10 @@ const toggleTheme = () =>
       :on-clear="clearActive"
       :on-new="newConv"
       :on-new-in-workspace="newConvInWorkspace"
+      :has-workspace="!!active?.workspace"
+      :workspace-openers="workspaceOpeners"
+      :on-load-workspace-openers="loadWorkspaceOpeners"
+      :on-open-workspace-with="openWorkspaceWith"
       :on-model-change="changeModel"
       :on-thinking-change="changeThinking"
       :auto-approve="activeAutoApprove"

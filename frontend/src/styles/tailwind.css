@@ -240,6 +240,26 @@
   .pane-btn:hover { @apply bg-hover-overlay text-text border-border; }
   .pane-btn:active { @apply bg-hover-overlay-strong; }
   .pane-btn.is-open { @apply bg-hover-overlay text-text border-border; }
+  .pane-btn:disabled { @apply opacity-45 cursor-default; }
+  .pane-btn:disabled:hover { @apply bg-transparent text-text-secondary border-transparent; }
+  /* 下拉箭头:展开时翻转 */
+  .pane-btn-chevron {
+    transition: transform 0.15s;
+  }
+  .pane-btn-chevron.is-open {
+    transform: rotate(180deg);
+  }
+
+  /* ---- 下拉菜单项(打开工作区等) ---- */
+  .ws-opener-item {
+    @apply flex items-center gap-2 w-full px-2.5 py-1.5 text-[12px] text-text text-left;
+  }
+  .ws-opener-item:hover {
+    @apply bg-hover-overlay;
+  }
+  .ws-opener-hint {
+    @apply px-2.5 pt-1.5 pb-1 mt-1 text-[10.5px] text-text-secondary border-t border-border;
+  }
   /* 窄窗口只留图标,省出标题空间 */
   @media (max-width: 980px) {
     .pane-btn-label {
