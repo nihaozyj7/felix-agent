@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -173,16 +172,6 @@ func (a *App) CreateWorkspace(convId string) string {
 	}
 	_ = idx.set(convId, path)
 	return path
-}
-
-// GetWorkspace 返回对话的工作区路径(未登记时返回空)
-func (a *App) GetWorkspace(convId string) string {
-	idx, err := loadWorkspaceIndex()
-	if err != nil {
-		return ""
-	}
-	p, _ := idx.get(convId)
-	return p
 }
 
 // ReuseWorkspace 把 fromConvId 的工作区路径复用给 toConvId(新对话复用同一工作区,
@@ -564,35 +553,6 @@ func (a *App) OpenWorkspaceFolder() WorkspaceOpenResult {
 	convId := fmt.Sprintf("ws-%d", time.Now().UnixNano())
 	_ = idx.set(convId, abs)
 	return WorkspaceOpenResult{ConvId: convId, Path: abs}
-}
-
-// WorkspaceListResult 对话工作区概览
-type WorkspaceListResult struct {
-	ConvId string `json:"convId"`
-	Path   string `json:"path"`
-}
-
-// ListWorkspaces 列出全部登记的工作区(设置/调试用)
-func (a *App) ListWorkspaces() []WorkspaceListResult {
-	idx, err := loadWorkspaceIndex()
-	if err != nil {
-		return nil
-	}
-	idx.mu.Lock()
-	keys := make([]string, 0, len(idx.Workspaces))
-	for k := range idx.Workspaces {
-		keys = append(keys, k)
-	}
-	idx.mu.Unlock()
-	sort.Strings(keys)
-	out := make([]WorkspaceListResult, 0, len(keys))
-	for _, k := range keys {
-		p, _ := idx.get(k)
-		if p != "" {
-			out = append(out, WorkspaceListResult{ConvId: k, Path: p})
-		}
-	}
-	return out
 }
 
 // workspaceFor 供 agent 工具层使用:取对话工作区;未登记(老对话)时懒创建默认工作区

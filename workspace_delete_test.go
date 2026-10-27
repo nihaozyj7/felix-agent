@@ -31,7 +31,7 @@ func TestDeleteWorkspaceAsync(t *testing.T) {
 	a.DeleteWorkspace(conv)
 
 	// 登记必须同步移除,否则期间新建对话可能复用到即将被删除的路径
-	if got := a.GetWorkspace(conv); got != "" {
+	if got := testWorkspacePath(conv); got != "" {
 		t.Fatalf("删除返回后登记应已移除, got %q", got)
 	}
 
@@ -63,7 +63,7 @@ func TestDeleteWorkspaceAsync(t *testing.T) {
 	if _, err := os.Stat(ext); err != nil {
 		t.Fatal("外部文件夹被误删")
 	}
-	if got := a.GetWorkspace("conv-async-ext"); got != "" {
+	if got := testWorkspacePath("conv-async-ext"); got != "" {
 		t.Fatalf("外部目录登记应已移除, got %q", got)
 	}
 }

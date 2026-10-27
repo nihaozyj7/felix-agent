@@ -16,7 +16,7 @@ func TestCommitWorkspaceReturnsDiff(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-diff"
 	a.CreateWorkspace(conv)
-	ws := a.GetWorkspace(conv)
+	ws := testWorkspacePath(conv)
 
 	// 首次提交:先写一个文件;无父提交 → 无对比基准,不应有 diff
 	if err := os.WriteFile(filepath.Join(ws, "init.txt"), []byte("init\n"), 0o644); err != nil {

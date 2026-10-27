@@ -46,6 +46,17 @@ func newTestApp(t *testing.T) *App {
 	}
 }
 
+// testWorkspacePath 返回对话已登记的工作区路径(未登记返回空)。
+// 供测试替代已删除的 App.GetWorkspace:两者语义一致(只查询、不懒创建)。
+func testWorkspacePath(convId string) string {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return ""
+	}
+	p, _ := idx.get(convId)
+	return p
+}
+
 // writeAppConfig 向隔离 APPDATA 写入指向 mock 服务器的设置
 func writeAppConfig(t *testing.T, a *App, apiServer string, mutate func(*Settings)) {
 	t.Helper()
@@ -199,7 +210,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 		t.Fatalf("done.Usage = %+v", done.Usage)
 	}
 	// 文件确实写进工作区
-	ws := a.GetWorkspace(conv)
+	ws := testWorkspacePath(conv)
 	data, err := os.ReadFile(filepath.Join(ws, "notes.md"))
 	if err != nil || string(data) != "hello agent" {
 		t.Fatalf("notes.md = %q err=%v", string(data), err)
@@ -256,7 +267,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	if !collector.waitEnded(5 * time.Second) {
 		t.Fatal("流未结束")
 	}
-	ws := a.GetWorkspace(conv)
+	ws := testWorkspacePath(conv)
 	if data, err := os.ReadFile(filepath.Join(ws, "secret.txt")); err != nil || string(data) != "data" {
 		t.Fatalf("允许后文件 = %q err=%v", string(data), err)
 	}
@@ -275,7 +286,7 @@ func TestCascadeAskPermissionWrite(t *testing.T) {
 	if !collector2.waitEnded(5 * time.Second) {
 		t.Fatal("第二次流未结束")
 	}
-	ws2 := a.GetWorkspace(conv2)
+	ws2 := testWorkspacePath(conv2)
 	if _, err := os.Stat(filepath.Join(ws2, "secret.txt")); !os.IsNotExist(err) {
 		t.Fatal("拒绝后文件仍被写入")
 	}
@@ -354,7 +365,7 @@ func TestCascadeDisabledToolRejected(t *testing.T) {
 	a.emitHook = collector.hook()
 	a.StartStream(StreamRequest{Prompt: "写", ConvId: conv, RequestId: "req-dis", Model: "mock-model"})
 	// 文件未被写入
-	ws := a.GetWorkspace(conv)
+	ws := testWorkspacePath(conv)
 	if _, err := os.Stat(filepath.Join(ws, "x.txt")); !os.IsNotExist(err) {
 		t.Fatal("禁用工具仍执行了写入")
 	}
@@ -426,7 +437,7 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	if !collector.waitEnded(5 * time.Second) {
 		t.Fatal("流未结束")
 	}
-	ws := a.GetWorkspace(conv)
+	ws := testWorkspacePath(conv)
 	data, err := os.ReadFile(filepath.Join(ws, memoryFile))
 	if err != nil || !strings.Contains(string(data), "使用简体中文") {
 		t.Fatalf("MEMORY.md = %q err=%v", string(data), err)

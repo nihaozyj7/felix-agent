@@ -216,7 +216,6 @@ declare global {
           PickImages: () => Promise<PickedImage[]>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
-          GetWorkspace: (convId: string) => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;
           /** 删除对话前探测工作区影响(是否内置工作区/共享/文件数),用于提示用户 */
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
