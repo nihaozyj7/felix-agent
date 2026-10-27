@@ -10,6 +10,16 @@ const props = defineProps<{
   messages: ChatMessage[];
   /** 当前是否有流式回复在接收(自动滚动跟随仅流式期间生效) */
   streaming: boolean;
+  /**
+   * 用户发送新消息时的显式对齐信号:{ id: 本次 AI 占位消息 id, seq: 自增序号 }。
+   *
+   * 为什么需要显式信号:判断「用户是否刚发送」不能靠「消息数组变长且含 user 消息」——
+   * 历史对话是启动后后台异步 LoadConversation 批量注入的,那一刻同样是「变长且含 user」,
+   * 于是被误判成发送,把视口顶到对话的第 2 条(第一条 AI 回复)上,看起来就是「没打开到底」。
+   * 改用父组件在真正发送时设置的信号,历史注入与自己回落到底彻底分开。
+   * 用 seq(而非 id)作为 watch 源:连续两次对齐到同一条消息也能触发。
+   */
+  alignTarget?: { id: string; seq: number } | null;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
@@ -201,7 +211,9 @@ const alignMsgTop = (msgId: string, pad = 8) => {
   follow = true;
   settleScroll((el) => {
     const node = el.querySelector<HTMLElement>(`#msg-${CSS.escape(msgId)}`);
-    if (!node) return el.scrollTop;
+    /* 虚拟滚动下目标消息可能不在渲染窗口内(例如用户上滑到历史再发送):
+     * 此时退回「滚到底部」——最新消息一定在末尾,滚到底即可看到它 */
+    if (!node) return el.scrollHeight;
     const top = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     return Math.max(0, top - pad);
   });
@@ -294,19 +306,36 @@ watch(
   { flush: 'post' }
 );
 
-/* 用户发送消息(user 消息与 AI 占位同批加入,需检查新增项中是否含 user):
- * 把紧随其后的 AI 气泡对齐到视口顶部,回复自上而下生长;
- * 内容长到超出视口后由 ResizeObserver 跟随到底部。 */
+/* 消息数组变长有两种来源,必须分开处理:
+ *  1) 用户发送(user 消息 + AI 占位同批加入)→ 由 alignTarget 显式信号负责对齐顶部;
+ *  2) 历史对话后台异步加载(整个对话一次性注入)→ 直接滚到底,看最新内容。
+ * 旧实现用「变长且含 user 消息」区分,对来源 2 同样成立,于是打开未加载完的历史对话
+ * 会被对齐到第 2 条消息(第一条 AI 回复),表现就是「打开没到底」。 */
 watch(
   () => props.messages,
   (msgs, old) => {
     const oldLen = old ? old.length : 0;
     if (msgs.length <= oldLen) return;
+    /* 本次新增里包含待对齐的 AI 消息 → 交给下面的 alignTarget watch 处理 */
+    const alignId = props.alignTarget?.id;
     const added = msgs.slice(oldLen);
-    if (!added.some((m) => m.role === 'user')) return;
-    const ai = added.find((m) => m.role === 'ai');
-    if (ai) alignMsgTop(ai.id);
-    else scrollToBottom();
+    if (alignId && added.some((m) => m.id === alignId)) return;
+    scrollToBottom();
+  },
+  { flush: 'post' }
+);
+
+/* 用户发送消息:把紧随其后的 AI 气泡对齐到视口顶部,回复自上而下生长;
+ * 内容长到超出视口后由 ResizeObserver 跟随到底部。
+ * 只认父组件的显式信号,不做任何启发式推断。 */
+watch(
+  () => props.alignTarget?.seq,
+  (seq) => {
+    if (seq === undefined) return;
+    const id = props.alignTarget?.id;
+    if (!id) return;
+    /* 等本轮 patch 完成、节点挂载后再测量(虚拟滚动窗口也已在 post 阶段更新) */
+    nextTick(() => alignMsgTop(id));
   },
   { flush: 'post' }
 );

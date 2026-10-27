@@ -239,6 +239,15 @@ const streamStops = new Map<string, () => void>();
 const streamingConvIds = ref<Set<string>>(new Set());
 const contextOpen = ref(false);
 
+/* 用户发送消息时给消息列表的显式对齐信号(把紧随其后的 AI 气泡对齐到视口顶部)。
+ * 用显式信号而非「消息数组变长」推断:历史对话由后台异步批量加载,
+ * 那种变长不该触发对齐(否则打开对话会被顶到第 2 条消息上)。 */
+const alignTarget = ref<{ id: string; seq: number } | null>(null);
+let alignSeq = 0;
+const requestAlign = (id: string) => {
+  alignTarget.value = { id, seq: ++alignSeq };
+};
+
 /* agent:工具权限确认 / ask_user 表单——按对话隔离(并发下多个对话可各自等待确认)。
  * key 为 convId;同一对话同一时刻至多一个 pending 确认(Go 端串行阻塞等待)。 */
 const toolAsks = ref<Record<string, ToolAsk>>({});
@@ -938,6 +947,9 @@ const sendPrompt = (
         : c
     ),
   }));
+
+  /* 显式告知消息列表:把这条 AI 气泡对齐到视口顶部(回复自上而下生长) */
+  requestAlign(aiMsgId);
 
   const requestId = uid();
   /* 渲染播放速率:初始取该模型最近 3 条回复的平均输出速度(字符/秒),仅作
@@ -2070,6 +2082,7 @@ const toggleTheme = () =>
       :messages="active ? active.messages : []"
       :thinking="convThinking"
       :streaming="activeConvStreaming"
+      :align-target="alignTarget"
       :stream-rate="streamRate"
       :tok-rate="tokRate"
       :context-tokens="contextTokens"
