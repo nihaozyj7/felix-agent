@@ -58,6 +58,7 @@ type mcpManager struct {
 	conns     map[string]*mcpConn
 
 	autoOnce sync.Once
+	autoMu   sync.Mutex  // 保护 autoStop 的读取/关闭,避免重复 close panic
 	autoStop chan struct{} // 关闭后后台保活循环退出
 }
 
@@ -182,25 +183,34 @@ func (m *mcpManager) closeLocked(name string) {
 // 幂等:重复调用只启动一次。
 func (m *mcpManager) startAutoReconnect(a *App) {
 	m.autoOnce.Do(func() {
-		m.autoStop = make(chan struct{})
-		go m.autoReconnectLoop(a)
+		stop := make(chan struct{})
+		m.autoMu.Lock()
+		m.autoStop = stop
+		m.autoMu.Unlock()
+		// panic 兜底:保活循环是常驻 goroutine,任何 panic 都会让整个应用闪退。
+		// 循环持有自己的 stop 通道引用,所以 stopAutoReconnect 置 nil 后它仍能正常退出。
+		safeGo("MCP 保活循环", func() { m.autoReconnectLoop(a, stop) })
 	})
 }
 
-// stopAutoReconnect 停止后台保活(应用退出时调用)
+// stopAutoReconnect 停止后台保活(应用退出时调用)。幂等:重复调用安全,
+// 退出流程(Wails OnBeforeClose 可能多次触发)不会再因 close 已关闭通道而 panic。
 func (m *mcpManager) stopAutoReconnect() {
+	m.autoMu.Lock()
+	defer m.autoMu.Unlock()
 	if m.autoStop != nil {
 		close(m.autoStop)
+		m.autoStop = nil
 	}
 }
 
 // autoReconnectLoop 保活主循环:每 60s 探测一次(轻量,仅在失败/断线时重连)。
-func (m *mcpManager) autoReconnectLoop(a *App) {
+func (m *mcpManager) autoReconnectLoop(a *App, stop <-chan struct{}) {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-m.autoStop:
+		case <-stop:
 			return
 		case <-ticker.C:
 			a.ensureConnections()

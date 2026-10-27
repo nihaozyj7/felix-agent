@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os/exec"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -283,7 +285,19 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 	host.RegisterBgTask(t)
 
 	// 等待退出:收尾输出 → 清理临时脚本 → 标记退出 → 关 done
+	// panic 兜底:该 goroutine 若 panic,未捕获会直接终止整个应用;
+	// 且 done 不关闭会让 wait_background 永远挂住,所以在 defer 里统一收尾。
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[panic] 后台任务 %s 等待: %v\n%s", t.id, r, debug.Stack())
+				t.mu.Lock()
+				t.exited = true
+				t.exitCode = -1
+				t.mu.Unlock()
+			}
+			close(t.done)
+		}()
 		waitErr := cmd.Wait()
 		w.Flush()
 		cleanup()
@@ -298,7 +312,6 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 			}
 		}
 		t.mu.Unlock()
-		close(t.done)
 	}()
 
 	return fmt.Sprintf("后台任务已启动:\n任务 id: %s\npid: %d\n命令: %s\n\n后续用 read_background(task_id=%s) 读取输出,kill_background 终止,wait_background 等待结束。",
