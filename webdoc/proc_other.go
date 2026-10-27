@@ -4,6 +4,9 @@ package webdoc
 
 import "os/exec"
 
+// hideConsole 非 Windows 平台无需特殊设置。
+func hideConsole(cmd *exec.Cmd) {}
+
 // configureBrowserCmd 非 Windows 平台无需特殊设置。
 func configureBrowserCmd(cmd *exec.Cmd) {}
 
