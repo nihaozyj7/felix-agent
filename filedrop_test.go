@@ -1,0 +1,73 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// TestHandleDroppedPaths 拖放分流:图片进附件、目录与其它文件转路径、异常路径报错。
+func TestHandleDroppedPaths(t *testing.T) {
+	a := newTestApp(t)
+	dir := t.TempDir()
+
+	img := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(img, []byte("\x89PNG\r\n\x1a\nfake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "folder")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	txt := filepath.Join(dir, "notes.md")
+	if err := os.WriteFile(txt, []byte("# hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "ghost.txt")
+
+	res := a.HandleDroppedPaths([]string{img, sub, txt, missing, img, "  "})
+
+	if len(res.Images) != 1 || res.Images[0].Path != img {
+		t.Fatalf("图片应作为附件且只出现一次,实际 %+v", res.Images)
+	}
+	if res.Images[0].DataURI == "" {
+		t.Fatalf("图片应带预览 data URI,实际 %+v", res.Images[0])
+	}
+	if len(res.Paths) != 2 || res.Paths[0] != sub || res.Paths[1] != txt {
+		t.Fatalf("目录与普通文件应作为路径返回,实际 %v", res.Paths)
+	}
+	if len(res.Errors) != 1 {
+		t.Fatalf("不存在的路径应报一条错误,实际 %v", res.Errors)
+	}
+}
+
+// TestHandleDroppedPathsLimit 拖入条目超过上限时截断并提示。
+func TestHandleDroppedPathsLimit(t *testing.T) {
+	a := newTestApp(t)
+	dir := t.TempDir()
+	paths := make([]string, 0, maxDropItems+5)
+	for i := 0; i < maxDropItems+5; i++ {
+		paths = append(paths, filepath.Join(dir, "f"+strconv.Itoa(i)+".txt"))
+	}
+	res := a.HandleDroppedPaths(paths)
+	if len(res.Paths)+len(res.Images) > maxDropItems {
+		t.Fatalf("处理条目不应超过上限 %d,实际 %d", maxDropItems, len(res.Paths)+len(res.Images))
+	}
+	if len(res.Errors) == 0 {
+		t.Fatal("超过上限应有提示")
+	}
+}
+
+// TestIsImagePath 扩展名判定(大小写不敏感)。
+func TestIsImagePath(t *testing.T) {
+	cases := map[string]bool{
+		"a.png": true, "b.JPG": true, "c.jpeg": true, "d.gif": true, "e.webp": true,
+		"f.bmp": true, "g.txt": false, "h": false, "i.webm": false,
+	}
+	for name, want := range cases {
+		if got := isImagePath(name); got != want {
+			t.Errorf("isImagePath(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

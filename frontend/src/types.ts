@@ -187,12 +187,19 @@ export interface TextPreview {
   error: string;
 }
 
-/** 输入区附加的图片(Go PickImages 返回;path 用于发送,dataUri 用于预览) */
+/** 输入区附件(Go PickImages / 拖放 / 粘贴返回;path 用于发送,dataUri 用于预览) */
 export interface PickedImage {
   path: string;
   name: string;
   dataUri: string;
   error: string;
+}
+
+/** 一次拖放的分流结果(Go HandleDroppedPaths):图片进附件、其它文件与文件夹转路径 */
+export interface DroppedPaths {
+  images: PickedImage[];
+  paths: string[];
+  errors: string[];
 }
 
 /** 排队待发送的消息:AI 正在回复时用户再次发送,不打断本轮,先入队,

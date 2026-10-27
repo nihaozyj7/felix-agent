@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { THINKING_LEVELS, type ThinkingLevel, type PickedImage } from '../types';
 import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
@@ -28,6 +28,8 @@ const props = defineProps<{
   onStop: () => void;
   onAttach: () => void;
   onRemoveAttachment: (path: string) => void;
+  /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
+  onDropPaths: (paths: string[]) => Promise<string[]>;
 }>();
 
 const text = ref('');
@@ -53,8 +55,47 @@ watch(text, syncHeight, { flush: 'post' });
 /** 聚焦输入框(打开应用、新建对话时用,父组件经 ref 调用) */
 const focusInput = () => taRef.value?.focus();
 
-/* 打开应用时自动聚焦输入框 */
-onMounted(focusInput);
+/** 把一批路径按行追加到输入框末尾(光标落到末尾,方便接着输入) */
+const insertPaths = (paths: string[]) => {
+  const list = paths.filter((p) => p && p.trim());
+  if (!list.length) return;
+  const cur = text.value;
+  const sep = !cur ? '' : cur.endsWith('\n') ? '' : '\n';
+  text.value = cur + sep + list.map((p) => p.trim()).join('\n');
+  void nextTick(() => {
+    focusInput();
+    const ta = taRef.value;
+    if (ta) ta.setSelectionRange(ta.value.length, ta.value.length);
+  });
+};
+
+/** 处理一次文件拖放(路径由宿主 wails:file-drop 事件给出,JS 本身拿不到) */
+const handleDropped = async (paths: string[]) => {
+  if (!paths?.length) return;
+  try {
+    const toInsert = await props.onDropPaths(paths);
+    insertPaths(toInsert);
+  } catch {
+    insertPaths(paths); // 宿主处理失败时退化为原样插入路径
+  }
+};
+
+/* 监听宿主文件拖放(开启 Options.DragAndDrop.EnableFileDrop 后 wails:file-drop 事件才存在) */
+let unsubDrop: (() => void) | undefined;
+
+/* 打开应用时自动聚焦输入框;顺带挂上拖放监听 */
+onMounted(() => {
+  focusInput();
+  const rt = window.runtime;
+  if (!rt?.OnFileDrop) return;
+  rt.OnFileDrop((_x, _y, paths) => void handleDropped(paths));
+  unsubDrop = () => window.runtime?.OnFileDropOff?.();
+});
+
+onBeforeUnmount(() => {
+  unsubDrop?.();
+  unsubDrop = undefined;
+});
 
 defineExpose({ focusInput });
 

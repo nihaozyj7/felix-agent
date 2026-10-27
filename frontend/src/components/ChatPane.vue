@@ -67,6 +67,8 @@ const props = defineProps<{
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
   onRemoveAttachment: (path: string) => void;
+  /** 文件/文件夹拖放到窗口(透传给输入区,返回需插入输入框的路径) */
+  onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
   /** 读取附件内容(HTML 预览) */
@@ -276,6 +278,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-attach="onAttach"
       :attachments="attachments"
       :on-remove-attachment="onRemoveAttachment"
+      :on-drop-paths="onDropPaths"
     />
   </main>
 </template>
