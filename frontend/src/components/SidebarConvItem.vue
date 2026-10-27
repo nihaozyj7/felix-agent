@@ -1,0 +1,167 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { Conversation } from '../types';
+import { XSmallIcon } from './icons';
+
+/**
+ * 历史栏里的单个对话项(列表模式与分组模式共用)。
+ *
+ * 状态表达:
+ * - 运行中(消息在流式接收/打字机播放中):左侧流动光条 + 时间前呼吸圆点;
+ * - 等待你操作(工具授权确认 / ask_user 表单待回答):琥珀色呼吸竖条 + 琥珀圆点,
+ *   语义优先于运行中(卡在等你比"自己在跑"更需要被注意到)。
+ */
+const props = defineProps<{
+  conv: Conversation;
+  active: boolean;
+  /** 是否在等待用户操作(工具授权确认 / ask_user 表单待回答) */
+  waiting?: boolean;
+  /** 组内缩进(分组模式下表示隶属某个工作区项目) */
+  indent?: boolean;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+}>();
+
+/** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
+const running = computed(() => !!props.conv.messages?.some((m) => m.streaming));
+/** 等待态优先于运行态 */
+const waiting = computed(() => !!props.waiting);
+</script>
+
+<template>
+  <button
+    class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors"
+    :class="[
+      active ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
+      waiting ? 'conv-waiting' : running ? 'conv-running' : '',
+      indent ? 'pl-[22px]' : '',
+    ]"
+    @click="onSelect(conv.id)"
+  >
+    <!-- 运行中:左侧流动光条(表达持续进行中) -->
+    <span v-if="running && !waiting" class="conv-run-bar" title="正在生成" aria-hidden="true" />
+    <!-- 等待用户操作:琥珀色呼吸竖条(表达卡在等你) -->
+    <span v-if="waiting" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
+    <div class="flex items-center justify-between gap-2 w-full min-w-0">
+      <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ conv.title }}</span>
+      <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
+        <span class="conv-status-dot" :class="waiting ? 'wait' : running ? 'run' : ''" aria-hidden="true" />
+        {{ conv.time }}
+      </span>
+    </div>
+    <span
+      class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-[rgba(255,0,0,0.12)] hover:text-error"
+      role="button"
+      tabindex="0"
+      aria-label="删除对话"
+      @click.stop="onDelete(conv.id)"
+      @keydown.enter.prevent.stop="onDelete(conv.id)"
+      @keydown.space.prevent.stop="onDelete(conv.id)"
+    >
+      <XSmallIcon />
+    </span>
+  </button>
+</template>
+
+<style scoped>
+/* 运行中对话项:左侧「流动光条」+ 时间前呼吸圆点。
+ * 光条:2px 竖条压在对话项预留的左边缘(border-l-2 的位置),底色是低饱和状态色,
+ *       一段更亮的光带自上而下匀速流过 —— 读作"正在进行中",余光也能注意到;
+ * 圆点:6px,--status 色,与执行步骤进行中点(.step-meta .dot.running)同色,
+ *       脉冲同源(缩放 + 淡出,同 .ask-wait-dot / .stream-cursor)。
+ * 颜色全部取自主题变量(--status),深浅主题自动适配,不写死颜色。 */
+.conv-running {
+  position: relative;
+}
+.conv-run-bar {
+  position: absolute;
+  left: -2px;
+  /* 上下各让出卡片圆角半径(rounded = 4px):竖条两端正好落在卡片左侧的直边上。
+   * 原来 top/bottom 为 0 会跨进卡片上下圆角的弯曲区,视觉上像被圆角削掉一截、不直 */
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--status) 32%, transparent);
+  pointer-events: none;
+}
+/* 流动光带:高度略小于竖条、两端透明(进出都不生硬);linear 保证匀速无停顿 */
+.conv-run-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 45%;
+  background: linear-gradient(to bottom, transparent, var(--status) 60%, transparent);
+  animation: run-sweep 1.5s linear infinite;
+}
+@keyframes run-sweep {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(222%);
+  }
+}
+/* 时间前的状态圆点:空闲/运行中/等待操作共用同一占位(空闲时透明),
+ * 避免状态来去时时间文字左右跳动 */
+.conv-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0;
+}
+.conv-status-dot.run {
+  background: var(--status);
+  animation: conv-breathe 1.2s ease-in-out infinite;
+}
+/* 圆点呼吸:缩放 + 透明度,与工具授权条/表单面板的等待点同参数 */
+@keyframes conv-breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.55);
+  }
+}
+
+/* 等待用户操作(工具授权确认 / ask_user 表单待回答):琥珀色呼吸竖条 + 时间前琥珀圆点。
+ * 竖条压在对话项预留的左边缘(与运行中同一位置),只做缓慢呼吸、不做流动 ——
+ * 语义上区分:运行中是"自己在动"(光带流动),等待是"卡住等你"(静止呼吸);
+ * 琥珀色是全应用统一的"需要你处理"色(执行步骤 dot.denied、工具授权条、表单面板同色),
+ * 柔光让它在余光里也能被注意到,但不像原方案那样铺满整条边框(过重)。 */
+.conv-waiting {
+  position: relative;
+}
+.conv-wait-bar {
+  position: absolute;
+  left: -2px;
+  /* 与运行中光条同一几何:上下各让出卡片圆角半径,两端贴在卡片左侧直边上 */
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--warning);
+  box-shadow: 0 0 6px 0 color-mix(in srgb, var(--warning) 55%, transparent);
+  animation: wait-breathe 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+/* 等待态圆点:与运行中圆点同一呼吸动画,只换色;周期与竖条同步(1.6s),读作一个整体 */
+.conv-status-dot.wait {
+  background: var(--warning);
+  animation: conv-breathe 1.6s ease-in-out infinite;
+}
+@keyframes wait-breathe {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+</style>

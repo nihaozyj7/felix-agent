@@ -154,7 +154,7 @@ defineExpose({ jumpToMsg, focusComposer });
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
       <div class="flex-none flex items-center gap-1">
-        <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
+        <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace()">
           <FolderPlusIcon />
           <span class="pane-btn-label">新对话</span>
         </button>
