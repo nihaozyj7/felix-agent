@@ -2,7 +2,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, Settings, ShortcutConfig, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
-import { CheckIcon, CloseIcon, EyeIcon, EyeOffIcon, XSmallIcon } from './icons';
+import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { useSectionNav } from '../composables/useSectionNav';
@@ -323,24 +323,92 @@ const ctxOf = (m: string): { input: number; output: number } => {
   return { input: mc?.input || 0, output: mc?.output || 0 };
 };
 
-/** 写某模型的上下文配置:两项都为 0 时删除该条目,避免配置里堆积空壳 */
-const setModelCtx = (m: string, patch: Partial<{ input: number; output: number }>) => {
-  const next = { ...ctxOf(m), ...patch };
+/* ---- 模型编辑弹层(表格只读,编辑/删除走操作列) ---- */
+const modelEditOpen = ref(false);
+/** 正在编辑的模型名(保存时据此定位原条目并改名) */
+const modelEditName = ref('');
+const modelEditDraft = ref({ name: '', input: '', output: '', vision: false });
+const modelEditErr = ref<string | null>(null);
+
+/** 打开编辑弹层:用当前模型配置回填草稿(输入/输出按原始数字回填,便于二次编辑) */
+const openEditModel = (m: string) => {
+  const c = ctxOf(m);
+  modelEditName.value = m;
+  modelEditDraft.value = {
+    name: m,
+    input: c.input > 0 ? String(c.input) : '',
+    output: c.output > 0 ? String(c.output) : '',
+    vision: draft.value.visionModels.includes(m),
+  };
+  modelEditErr.value = null;
+  modelEditOpen.value = true;
+};
+
+const closeEditModel = () => {
+  modelEditOpen.value = false;
+  modelEditName.value = '';
+  modelEditErr.value = null;
+};
+
+/**
+ * 保存模型编辑:名称(含引用同步)/输入上下文/输出上限/图片输入。
+ *
+ * 校验失败时留在弹层并给出行内提示(不再像内联输入那样把非法值静默清零);
+ * 名称改动时同步默认模型、标题模型、图片标记与上下文配置的键。
+ */
+const saveModelEdit = () => {
+  const origin = modelEditName.value;
+  const name = modelEditDraft.value.name.trim();
+  if (!origin) return;
+  if (!name) {
+    modelEditErr.value = '模型名称不能为空';
+    return;
+  }
+  if (name !== origin && draft.value.models.includes(name)) {
+    modelEditErr.value = `模型「${name}」已在列表中`;
+    return;
+  }
+  const rawIn = modelEditDraft.value.input.trim();
+  const rawOut = modelEditDraft.value.output.trim();
+  const input = parseTokenCount(rawIn);
+  const output = parseTokenCount(rawOut);
+  if (rawIn && !input) {
+    modelEditErr.value = '输入上下文无法识别:可填 128k、1m 或具体 token 数';
+    return;
+  }
+  if (rawOut && !output) {
+    modelEditErr.value = '输出上限无法识别:可填 128k、1m 或具体 token 数';
+    return;
+  }
+  if (input > 0 && input < 1024) {
+    modelEditErr.value = '输入上下文至少 1024 tokens(留空 = 按内置表自动匹配)';
+    return;
+  }
+  const models = draft.value.models.map((x) => (x === origin ? name : x));
+  const visionModels = draft.value.visionModels.filter((x) => x !== origin);
+  if (modelEditDraft.value.vision) visionModels.push(name);
   const map: ModelContexts = { ...(draft.value.modelContexts || {}) };
-  if (!next.input && !next.output) delete map[m];
-  else map[m] = { input: next.input, output: next.output };
-  set('modelContexts', map);
+  delete map[origin];
+  if (input || output) map[name] = { input, output };
+  let next: Settings = { ...draft.value, models, visionModels, modelContexts: map };
+  if (draft.value.defaultModel === origin) next = { ...next, defaultModel: name };
+  if (draft.value.titleModel === origin) next = { ...next, titleModel: name };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+  closeEditModel();
 };
 
-/** 单元格输入(失焦/回车提交):支持 128k、1m 简写与纯数字,空 = 未设置 */
-const onModelCtxChange = (m: string, field: 'input' | 'output', raw: string) => {
-  setModelCtx(m, { [field]: parseTokenCount(raw) });
-};
-
-/** 表格里展示的输入上下文:已设置 → 内置表 → 空(自动按 128K 兜底) */
-const modelCtxText = (m: string): string => {
+/** 表格里展示的输入上下文:已设置 → 具体值,未设置 → 「自动」 */
+const modelCtxLabel = (m: string): string => {
   const v = ctxOf(m).input;
-  return v > 0 ? String(v) : '';
+  return v > 0 ? fmtTokens(v) : '自动';
+};
+
+/** 表格里展示的输出上限:未设置 → 「不限」 */
+const outputLabel = (m: string): string => {
+  const v = ctxOf(m).output;
+  return v > 0 ? fmtTokens(v) : '不限';
 };
 
 /** 输入上下文的来源提示(表格单元格 title) */
@@ -435,15 +503,6 @@ const confirmAddModel = () => {
   if (!canAddModel.value) return;
   addModel(modelNameInput.value);
   cancelAddModel();
-};
-
-/** 切换模型「图片输入」标记:标识该模型支持图片输入,发送图片附件时据此决定是否直发图片 */
-const toggleVision = (m: string) => {
-  const has = draft.value.visionModels.includes(m);
-  const visionModels = has
-    ? draft.value.visionModels.filter((x) => x !== m)
-    : [...draft.value.visionModels, m];
-  set('visionModels', visionModels);
 };
 
 const fetchModels = async (asTest = false) => {
@@ -1201,48 +1260,24 @@ const sendHint = computed(
                   class="model-tr"
                   :class="{ on: m === draft.defaultModel }"
                 >
-                  <span class="mt-col-name" :title="m">{{ m }}</span>
-                  <span class="mt-col-num">
-                    <input
-                      class="qs-input mt-input"
-                      :value="modelCtxText(m)"
-                      :title="modelCtxHint(m)"
-                      :aria-label="`${m} 的输入上下文上限`"
-                      placeholder="自动"
-                      spellcheck="false"
-                      @change="onModelCtxChange(m, 'input', ($event.target as HTMLInputElement).value)"
-                    />
+                  <span class="mt-col-name" :title="m">
+                    {{ m }}
+                    <span v-if="m === draft.defaultModel" class="mt-default-tag">默认</span>
                   </span>
-                  <span class="mt-col-num">
-                    <input
-                      class="qs-input mt-input"
-                      :value="ctxOf(m).output || ''"
-                      title="输出 token 上限;留空 = 不限制(请求不注入 max_tokens)"
-                      :aria-label="`${m} 的输出上限`"
-                      placeholder="不限制"
-                      spellcheck="false"
-                      @change="onModelCtxChange(m, 'output', ($event.target as HTMLInputElement).value)"
-                    />
-                  </span>
-                  <span class="mt-col-vision">
-                    <input
-                      type="checkbox"
-                      :checked="draft.visionModels.includes(m)"
-                      :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '勾选后标记该模型支持图片输入'"
-                      :aria-label="`${m} 支持图片输入`"
-                      @change="toggleVision(m)"
-                    />
-                  </span>
+                  <span class="mt-col-num mt-val" :title="modelCtxHint(m)">{{ modelCtxLabel(m) }}</span>
+                  <span class="mt-col-num mt-val" title="输出 token 上限;未设置 = 不限制(请求不注入 max_tokens)">{{ outputLabel(m) }}</span>
+                  <span
+                    class="mt-col-vision mt-val"
+                    :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '未标记:该模型不支持图片输入'"
+                  >{{ draft.visionModels.includes(m) ? '✓' : '—' }}</span>
                   <span class="mt-col-ops">
                     <button
                       class="icon-btn mt-btn"
-                      :class="{ on: m === draft.defaultModel }"
-                      :disabled="m === draft.defaultModel"
-                      :title="m === draft.defaultModel ? '当前默认对话模型' : '设为默认对话模型'"
-                      :aria-label="`设为默认模型 ${m}`"
-                      @click="setDefault(m)"
+                      :title="`编辑模型 ${m}`"
+                      :aria-label="`编辑模型 ${m}`"
+                      @click="openEditModel(m)"
                     >
-                      <CheckIcon />
+                      <EditIcon />
                     </button>
                     <button
                       class="icon-btn mt-btn mt-del"
@@ -1255,7 +1290,9 @@ const sendHint = computed(
                   </span>
                 </div>
               </div>
-              <div class="hint" style="margin-top: 6px">模型列表用于输入区切换;上下文上限按模型单独设置,留空自动匹配</div>
+              <div class="hint" style="margin-top: 6px">
+                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限与图片支持
+              </div>
             </div>
 
             <div class="section">
@@ -1733,6 +1770,83 @@ const sendHint = computed(
           <button class="btn-solid" @click="saveMCPServer">
             {{ editingServer ? '保存修改' : '创建并连接' }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 编辑模型(表格操作列的「编辑」入口) -->
+    <div v-if="modelEditOpen" class="overlay" style="z-index: 95" @click="closeEditModel">
+      <div class="dialog model-dialog" @click.stop>
+        <div class="dlg-head">
+          <span class="dlg-title">
+            <span class="mono">EDIT MODEL</span>
+            编辑模型
+          </span>
+          <button class="icon-btn" aria-label="关闭" @click="closeEditModel">
+            <XSmallIcon />
+          </button>
+        </div>
+        <div class="dlg-body">
+          <div class="dlg-section">
+            <div class="dlg-label"><span class="section-no">01</span>模型名称</div>
+            <input
+              class="qs-input w100 mono"
+              type="text"
+              placeholder="例如 deepseek-chat"
+              v-model="modelEditDraft.name"
+              spellcheck="false"
+              @keydown.enter.prevent="saveModelEdit"
+            />
+            <div class="dlg-label sub" style="margin-top: 6px">
+              改名会同步默认模型、标题模型、图片支持与上下文设置的引用
+            </div>
+          </div>
+          <div class="dlg-section">
+            <div class="dlg-label"><span class="section-no">02</span>上下文上限</div>
+            <div class="model-edit-row">
+              <label class="dlg-label sub" for="model-edit-input">最大输入</label>
+              <input
+                id="model-edit-input"
+                class="qs-input mono"
+                type="text"
+                placeholder="留空 = 自动匹配"
+                v-model="modelEditDraft.input"
+                spellcheck="false"
+              />
+            </div>
+            <div class="model-edit-row">
+              <label class="dlg-label sub" for="model-edit-output">最大输出</label>
+              <input
+                id="model-edit-output"
+                class="qs-input mono"
+                type="text"
+                placeholder="留空 = 不限制"
+                v-model="modelEditDraft.output"
+                spellcheck="false"
+              />
+            </div>
+            <div class="dlg-label sub" style="margin-top: 6px">
+              支持 128k / 1m 简写或具体 token 数;输入留空时按内置模型表自动匹配(未收录按 128K 估算)
+            </div>
+          </div>
+          <div class="dlg-section">
+            <div class="dlg-label"><span class="section-no">03</span>图片输入</div>
+            <div class="approval-row" style="margin-bottom: 0">
+              <div class="approval-main">
+                <span class="approval-name">支持图片输入</span>
+                <span class="approval-desc">开启后,发送图片附件时直接以图片消息投递给该模型</span>
+              </div>
+              <label class="switch" title="点击切换">
+                <input type="checkbox" v-model="modelEditDraft.vision" aria-label="支持图片输入" />
+                <span></span>
+              </label>
+            </div>
+          </div>
+          <div v-if="modelEditErr" class="hint" style="color: var(--error); margin-bottom: 8px">{{ modelEditErr }}</div>
+        </div>
+        <div class="dlg-foot">
+          <button class="btn-ghost" @click="closeEditModel">取消</button>
+          <button class="btn-solid" @click="saveModelEdit">保存</button>
         </div>
       </div>
     </div>
