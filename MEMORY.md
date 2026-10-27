@@ -1,2 +1,2 @@
 - 编译约定(2026,用户明确要求):始终直接执行 `wails build`,产物就是 build/bin/felix.exe,**不要再加 -new / 不要改输出名**;
-
+- 提示词外置已实现(2026,方案来自用户需求):系统内置提示词统一抽成「片段」——出厂默认 `prompts/*.md`(宿主侧 memory_convention/explore_discipline/meta/compaction/image_attach)与 `agent/prompts/*.md`(引擎侧 identity/judge/auto_continue),均 //go:embed;用户覆盖 `%AppData%\Felix\prompts\<key>.md` 同名即覆盖、删除即还原;text/template 渲染(变量 Workspace/Language/Reason/Text/Conversation/Images,缺失变量渲染为空),解析或渲染失败一律回落默认(promptstore.go promptRender)。引擎侧经 agent.Config.PromptFunc 注入(agent/prompt.go,为 nil 时自渲染);内置工具描述用片段 `tool.<工具名>` 整段覆盖(tools.go builtinToolSchemas → promptstore.go toolDescription)。编辑入口:prompts_api.go(ListPrompts/SavePrompt/ResetPrompt/PreviewPrompt/PromptDir)+ frontend PromptsPanel.vue(设置 → 提示词)。改片段会让 prompt-cache 前缀失效一次。
