@@ -206,7 +206,7 @@ func pickCacheTokens(prompt, promptHit, promptMiss, cacheHit, cacheMiss, cached,
 // idleTimeout 为流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
 // 无任何数据到达视为连接卡死,主动断开(替代总时长超时,长思考不断流)。
 func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round, attempt int,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, maxOutput int, round, attempt int,
 	idleTimeout time.Duration,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*Resp, error) {
@@ -223,8 +223,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
 	}
-	// 输出上限不设硬性限制:由模型按内容自行决定输出长度
-	// (不再注入 max_tokens / max_completion_tokens)
+	// 输出上限:用户在「模型列表 → 输出上限」显式设置时才注入 max_tokens,
+	// 未设置(0)保持不限制,由模型按内容自行决定输出长度。
+	if maxOutput > 0 {
+		body["max_tokens"] = maxOutput
+	}
 	/* 温度:仅当用户显式调整(≠默认)时才注入,保持默认行为与升级前一致
 	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
 	if temperature >= 0 && temperature != DefaultTemperature {

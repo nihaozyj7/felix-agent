@@ -30,6 +30,9 @@ type StreamRequest struct {
 	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = 宿主兜底默认)
 	// 用于上下文预算检查与摘要压缩触发
 	MaxContextTokens int `json:"maxContextTokens"`
+	// 模型输出上限(tokens;前端按「模型列表 → 输出上限」传入,0 = 不注入 max_tokens,
+	// 由模型自行决定输出长度)
+	MaxOutputTokens int `json:"maxOutputTokens"`
 	// 早期对话已被压缩为摘要的部分(前端 compacted 回传):
 	// CompactedSummary 为摘要文本,CompactedCount 为其覆盖的前端历史条数。
 	// 引擎直接用摘要替换该段历史,避免每轮重复压缩同样的旧内容(A1)。
