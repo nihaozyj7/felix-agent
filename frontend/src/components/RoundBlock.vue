@@ -116,6 +116,25 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
   return null;
 });
 
+/* ---------- 思考流预览(模型正在思考时在状态行下方内联显示) ---------- */
+/** 预览最多取思考正文末尾的字符数(约 3 行;CSS 再用 max-height 兜底,不依赖精确字数) */
+const PEEK_CHARS = 120;
+
+/**
+ * 思考流预览:模型「正在思考」时,把该思考段正文的末尾一截内联显示在状态行下方,
+ * 让人不必点开详情就能看到模型在想什么。
+ *
+ * 只在「最后活动的段是仍在输出的思考段」时出现:工具执行、正文输出、回复完成后都自动消失
+ * (回看全文仍走工具条展开);已经展开详情时不重复显示(展开区里就是完整思考正文)。
+ * 取尾部而不是开头——思考内容持续增长,末尾才是「此刻在想什么」。
+ */
+const thinkPeek = computed(() => {
+  if (!props.streaming || open.value) return '';
+  const s = runningSeg.value;
+  if (!s || s.type !== 'think' || !s.open || !s.text) return '';
+  return s.text.slice(-PEEK_CHARS);
+});
+
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
  * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中转圈 + 思考中/等待响应徽标),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
@@ -432,6 +451,10 @@ onBeforeUnmount(() => {
         :on-open="hasDetail ? toggle : undefined"
       />
     </div>
+
+    <!-- 思考流预览:模型正在思考时,状态行下方跟一截实时思考正文(限 3 行、底部渐隐);
+         工具执行 / 正文输出 / 回复完成后自动消失,不占后续空间 -->
+    <div v-if="thinkPeek" class="think-peek">{{ thinkPeek }}</div>
 
     <!-- 展开区:本轮思考过程 + 工具调用详情(未展开时完全不挂载) -->
     <div v-if="open" class="round-detail">

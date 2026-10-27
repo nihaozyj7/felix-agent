@@ -633,6 +633,19 @@
   .round-status {
     @apply px-1.5 pt-0.5;
   }
+  /* 思考流预览:模型思考中时内联显示该思考段末尾正文(只读、不可交互)。
+   * 左侧一条淡竖线 + 次要色小字,与回复正文区分开(不会被误读成答案);
+   * 限 3 行高度,底部渐隐表示「还在往下想」——完整内容仍走工具条展开。 */
+  .think-peek {
+    @apply text-[12px] leading-relaxed text-text-secondary whitespace-pre-wrap break-words;
+    margin-top: 2px;
+    padding-left: 8px;
+    border-left: 2px solid var(--border);
+    max-height: 4.9em;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  }
   /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */
   .round-detail {
     @apply pt-1 pb-0.5;
