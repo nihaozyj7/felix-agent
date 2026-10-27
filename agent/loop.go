@@ -209,6 +209,16 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	if ctxLimit <= 0 {
 		ctxLimit = DefaultContextTokens
 	}
+	// 预算修正:每次请求除消息外还固定携带 system prompt 与工具 schema,
+	// 它们同样占用上下文窗口。若只按「消息」估算,阈值判定会严重偏乐观
+	// (工作区 MEMORY.md / AGENTS.md 很大时稳定前缀可达数万 token),
+	// 表现为「进度条已过压缩阈值,却迟迟不触发压缩,直到超上限报错」。
+	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
+	msgBudget := ctxLimit - fixedTokens
+	// 固定开销过大时保底留 20% 窗口给对话,避免压缩后立刻又超阈值、反复空转
+	if floor := ctxLimit / 5; msgBudget < floor {
+		msgBudget = floor
+	}
 
 	var totalUsage Usage
 	start := time.Now()
@@ -244,9 +254,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				hasOpenText = false
 			}
 		}
-		// 上下文预算检查:每轮调用前估算一次;超过阈值才触发摘要压缩(低频)
-		if est := EstimateMessagesTokens(messages); est > int(float64(ctxLimit)*cfg.CompressThreshold/100) {
-			if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, ctxLimit); removed > 0 {
+		// 上下文预算检查:每轮调用前估算一次;超过阈值才触发摘要压缩(低频)。
+		// 判定与压缩都用「去掉固定开销后的消息预算」,与模型实际看到的输入口径一致。
+		if est := EstimateMessagesTokens(messages); est > int(float64(msgBudget)*cfg.CompressThreshold/100) {
+			if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
