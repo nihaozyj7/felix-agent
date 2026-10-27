@@ -51,19 +51,19 @@ const convWaiting = (c: Conversation) => !!props.waitingIds?.has(c.id);
         <span>新对话</span>
       </button>
     </div>
-    <nav class="flex-1 overflow-y-auto px-1.5 pb-2.5 min-h-0 scroll">
+    <nav class="flex-1 overflow-y-auto px-2 pb-3 min-h-0 scroll">
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
       </div>
       <template v-else>
-        <div v-for="g in groups" :key="g.name" class="mt-2.5 first:mt-1">
-          <div class="flex items-center justify-between px-1.5 pb-1 text-[11px] tracking-[0.02em] text-text-secondary">
+        <div v-for="g in groups" :key="g.name" class="mt-3.5 first:mt-1.5">
+          <div class="flex items-center justify-between px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
             <span>{{ g.name }}</span>
           </div>
           <button
             v-for="c in g.items"
             :key="c.id"
-            class="group relative flex flex-col gap-0.5 w-full text-left px-2 py-1.5 mb-0.5 rounded border-l-2 border-transparent font-bubble transition-colors"
+            class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors"
             :class="[
               c.id === activeId ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
               convWaiting(c) ? 'conv-waiting' : convActive(c) ? 'conv-running' : '',
