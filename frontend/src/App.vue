@@ -19,7 +19,6 @@ import { useLocalStorage } from './composables/useLocalStorage';
 import { fontCss } from './utils/fonts';
 import { toolLabel } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
-import { cutoffStart } from './utils/contextCanvas';
 import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
 import { nextStopAfter, scanBatchStops } from './utils/sentences';
 import { blocksToText } from './utils/markdown';
@@ -61,10 +60,9 @@ import type {
 } from './wails.d';
 
 /* 弹窗组件懒加载(首屏不下载,打开时才拉取):
- * SettingsModal/ContextManagerModal 仅在打开时渲染,拆成独立 chunk 可显著
+ * SettingsModal 仅在打开时渲染,拆成独立 chunk 可显著
  * 减少首屏 JS 解析量。 */
 const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'));
-const ContextManagerModal = defineAsyncComponent(() => import('./components/ContextManagerModal.vue'));
 /** 编辑回复内容弹层(懒加载:只在点「编辑」时才加载/挂载) */
 const EditMessageModal = defineAsyncComponent(() => import('./components/EditMessageModal.vue'));
 
@@ -238,7 +236,6 @@ const streamStops = new Map<string, () => void>();
  * 与消息的 streaming 字段(接收+播放)不同,这里只表达「接收中」,
  * 与原 streamingActive 语义一致,供停止按钮/输入区按对话切换。 */
 const streamingConvIds = ref<Set<string>>(new Set());
-const contextOpen = ref(false);
 
 /* 用户发送消息时给消息列表的显式对齐信号(把紧随其后的 AI 气泡对齐到视口顶部)。
  * 用显式信号而非「消息数组变长」推断:历史对话由后台异步批量加载,
@@ -803,11 +800,9 @@ const openFolder = async () => {
 
 /* ---------- 消息补丁辅助 ---------- */
 
-/** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空;
- *  发送起点(cutoffMsgId)指向的消息若已不在,一并清除,避免残留无效 id */
+/** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空 */
 const withMessagesChanged = (c: Conversation, messages: ChatMessage[]): Conversation => {
-  const keepCutoff = Boolean(c.cutoffMsgId && messages.some((m) => m.id === c.cutoffMsgId));
-  return { ...c, messages, compacted: undefined, ...(keepCutoff ? {} : { cutoffMsgId: undefined }) };
+  return { ...c, messages, compacted: undefined };
 };
 
 const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
@@ -860,21 +855,16 @@ const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
       : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
 });
 
-/** 构建发送给模型的上下文:cutoffMsgId 为画布发送起点(更早的回合被用户移出
- *  上下文,与 utils/contextCanvas 口径一致);再只取未被排除(inContext !== false)
- *  且非空的消息。
+/** 构建发送给模型的上下文:只取非空消息(inContext === false 仅作旧数据兼容,
+ *  新的手动上下文管理已移除,不再产生该字段)。
  *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
  *  否则 compacted.count 的「过滤后条数」口径会错位。 */
-const toHistory = (msgs: ChatMessage[], cutoffMsgId?: string): WailsChatMessage[] =>
+const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
   msgs
-    .slice(cutoffStart(msgs, cutoffMsgId))
     .filter(
       (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
     )
     .map(toWailsMsg);
-
-/** 上下文画布「发送预览」:与发送时同源的 history 构建结果(不含系统提示/记忆注入) */
-const previewHistory = computed(() => toHistory(active.value?.messages || [], active.value?.cutoffMsgId));
 
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
@@ -1533,7 +1523,7 @@ const dispatchSend = (convId: string, text: string, images: PickedImage[]) => {
   const prev = conversations.value.find((c) => c.id === convId);
   /* A1:早期对话已被压缩为摘要时直接复用——前端全量传历史 + compactedCount,
    * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史 */
-  const history = toHistory(prev?.messages || [], prev?.cutoffMsgId);
+  const history = toHistory(prev?.messages || []);
   const compacted =
     prev?.compacted && prev.compacted.summary
       ? { summary: prev.compacted.summary, count: Math.min(prev.compacted.count, history.length) }
@@ -1584,7 +1574,7 @@ const regenerate = (convId: string, aiMsgId: string) => {
     }
   }
   if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx), conv.cutoffMsgId);
+  const history = toHistory(conv.messages.slice(0, idx));
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
@@ -1603,7 +1593,7 @@ const reanswer = (convId: string, userMsgId: string) => {
   if (idx < 0) return;
   const prompt = conv.messages[idx].text || '';
   if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx + 1), conv.cutoffMsgId);
+  const history = toHistory(conv.messages.slice(0, idx + 1));
   setChat((s) => ({
     ...s,
     conversations: s.conversations.map((c) =>
@@ -1714,19 +1704,6 @@ const deleteMsg = (convId: string, msgId: string) => {
       c.id === convId ? withMessagesChanged(c, c.messages.filter((m) => m.id !== msgId)) : c
     ),
   }));
-};
-
-/* ---------- 上下文管理(发送起点) ---------- */
-
-/** 设置发送起点:该回合及其后进入后续请求,更早的回合被移出上下文。
- *  起点变化会改变 compacted.count 的口径,故一并清除摘要(下一轮重新压缩)。 */
-const setCutoff = (convId: string, msgId: string) => {
-  patchConv(convId, { cutoffMsgId: msgId, compacted: undefined });
-};
-
-/** 取消发送起点(恢复全部发送) */
-const clearCutoff = (convId: string) => {
-  patchConv(convId, { cutoffMsgId: undefined, compacted: undefined });
 };
 
 /* ---------- 模型 / 思考 ---------- */
@@ -2141,7 +2118,6 @@ const toggleTheme = () =>
       :on-thinking-change="changeThinking"
       :auto-approve="activeAutoApprove"
       :on-auto-approve-change="changeAutoApprove"
-      :on-open-context="() => (contextOpen = true)"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :queued="activeId ? queuedFor(activeId) : []"
@@ -2182,7 +2158,7 @@ const toggleTheme = () =>
   />
   <Toast :message="toast" />
 
-  <!-- 设置 / 上下文管理(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
+  <!-- 设置(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
   <SettingsModal
     v-if="settingsOpen"
     :open="settingsOpen"
@@ -2195,18 +2171,6 @@ const toggleTheme = () =>
     :onDefaultSkillDir="defaultSkillDir"
     :onBrowseFolder="browseFolder"
     :onOpenDir="openSkillDir"
-  />
-  <ContextManagerModal
-    v-if="contextOpen"
-    :open="contextOpen"
-    :messages="active ? active.messages : []"
-    :ctxLimit="resolveContextLimit(model, settings.contextLimit)"
-    :compressThreshold="settings.compressThreshold"
-    :cutoffMsgId="active?.cutoffMsgId"
-    :preview="previewHistory"
-    :onClose="() => (contextOpen = false)"
-    :onSetCutoff="(msgId) => active && setCutoff(active.id, msgId)"
-    :onClearCutoff="() => active && clearCutoff(active.id)"
   />
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog

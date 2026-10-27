@@ -263,10 +263,6 @@ export interface Conversation {
    *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过。
    *  undefined/false = 关闭(手动确认)。随 localStorage 索引持久化。 */
   autoApprove?: boolean;
-  /** 发送起点消息 id(上下文画布):该消息及其后才进入后续请求,更早的回合被用户
-   *  移出上下文;undefined = 全部发送。id 失效(消息已删除)时按全部发送处理。
-   *  随 localStorage 索引持久化。 */
-  cutoffMsgId?: string;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。

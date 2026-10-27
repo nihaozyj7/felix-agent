@@ -53,7 +53,6 @@ const props = defineProps<{
   onOpenWorkspaceWith: (openerId: string) => void;
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
-  onOpenContext: () => void;
   /** 自动批准开关(仅当前对话,透传给输入区) */
   autoApprove: boolean;
   onAutoApproveChange: (on: boolean) => void;
@@ -270,7 +269,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :send-shortcut="sendShortcut"
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
-      :on-open-context="onOpenContext"
       :auto-approve="autoApprove"
       :on-auto-approve-change="onAutoApproveChange"
       :on-toggle-nav="() => (navOpen = !navOpen)"

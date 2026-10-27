@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue';
 import { THINKING_LEVELS, type ThinkingLevel, type PickedImage } from '../types';
-import { AttachIcon, ChevronDownIcon, ContextIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
+import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -19,7 +19,6 @@ const props = defineProps<{
   attachments: PickedImage[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
-  onOpenContext: () => void;
   /** 对话导航浮层开关 */
   onToggleNav: () => void;
   /** 自动批准开关(仅当前对话):勾选后自动同意所有审批项,AI 提问 5 分钟后自动跳过 */
@@ -134,10 +133,6 @@ const onKeyDown = (e: KeyboardEvent) => {
     <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看对话记录,点击跳转到对应消息" aria-label="对话导航" @click="onToggleNav">
       <NavIcon />
       对话导航
-    </button>
-    <button class="inline-flex items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看发送给模型的上下文,并可从某个回合起截断(更早的回合不再发送)" aria-label="上下文管理" @click="onOpenContext">
-      <ContextIcon />
-      上下文管理
     </button>
     <label class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border border-border bg-default cursor-pointer text-text transition-colors hover:bg-hover-overlay hover:text-text" title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)">
       <ThinkIcon class="flex-none text-text" />
