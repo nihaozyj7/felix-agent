@@ -178,6 +178,21 @@ func promptRender(key, def string, vars map[string]any) string {
 	return strings.TrimSpace(def)
 }
 
+/* ---------------- 工具描述片段(tool.<工具名>) ---------------- */
+
+// toolDescKey 内置工具描述对应的片段名:tool.<工具名>。
+func toolDescKey(toolName string) string { return "tool." + toolName }
+
+// toolDescription 返回内置工具当前生效的描述文本:
+// 用户在 prompts/tool.<工具名>.md 写的内容整段替换原描述,否则用代码内默认。
+// 工具描述不做模板渲染(无变量),避免用户误写 {{ }} 影响 schema。
+func toolDescription(t *agent.Tool) string {
+	if override, ok := readPromptOverride(toolDescKey(t.Name)); ok {
+		return strings.TrimSpace(override)
+	}
+	return t.Description
+}
+
 // promptText 宿主侧便捷入口:渲染出厂默认在 prompts/<key>.md 的片段。
 func promptText(key string, vars map[string]any) string {
 	return promptRender(key, builtinPromptDefault(key), vars)
