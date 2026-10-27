@@ -98,7 +98,15 @@ const openPreview = async (a: Attachment) => {
       <!-- 多文件:以文件夹分组卡片展示,提供整体另存为文件夹 -->
       <div v-else class="attach-group-card">
         <div class="attach-group-head">
-          <span class="attach-group-title">📁 {{ b.group || '文件' }}</span>
+          <div class="attach-group-head-row">
+            <span class="attach-group-title">📁 {{ b.group || '文件' }}</span>
+            <div class="attach-group-head-ops">
+              <span class="attach-group-count">{{ b.files.length }} 个文件</span>
+              <button class="btn-outline small" @click="onSaveFolder(b.group, b.files.map((f) => f.path))">
+                💾 另存为整个文件夹
+              </button>
+            </div>
+          </div>
           <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
         </div>
         <div class="attach-group-files">
@@ -136,13 +144,6 @@ const openPreview = async (a: Attachment) => {
           <span>{{ isExpanded(bi) ? '收起' : `展开其余 ${hiddenCount(b)} 个文件` }}</span>
           <span class="attach-more-chevron" :class="{ open: isExpanded(bi) }">▸</span>
         </button>
-        <div class="attach-group-foot">
-          <div class="spacer"></div>
-          <span class="attach-group-count">{{ b.files.length }} 个文件</span>
-          <button class="btn-outline small" @click="onSaveFolder(b.group, b.files.map((f) => f.path))">
-            💾 另存为整个文件夹
-          </button>
-        </div>
       </div>
     </div>
   </div>
