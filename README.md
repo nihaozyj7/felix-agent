@@ -36,6 +36,8 @@
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\bee\toolcache\(工作区外)
 ├── tools.go            # 内置工具:ls / read / write / grep / run_command
 ├── tools_extra.go      # 增强工具:glob / edit
+├── file_write.go       # 工具写文件:原子写(临时文件+rename)、权限沿用、非 UTF-8 文本校验
+├── panic_guard.go      # 常驻 goroutine 的 panic 隔离(safeGo),避免单个 panic 让应用闪退
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
 ├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
@@ -50,6 +52,7 @@
 ├── openpath.go         # 气泡路径点击打开:InspectPath / OpenExternal / ReadTextPreview
 ├── openers.go          # 「打开工作区」下拉:探测本机资源管理器与常用 IDE,按所选方式打开工作区
 ├── proc_windows.go     # 子进程静默启动:CREATE_NO_WINDOW,打开工作区不弹控制台窗口(非 Windows 见 proc_other.go)
+├── proc_other.go       # 非 Windows 平台实现:configureShellCommand 空实现、killProcessTree 用 pkill/SIGKILL
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
@@ -159,13 +162,13 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
-| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;大目录截断 200 项) | tools.go |
+| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历) | tools.go |
 | `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件 | tools.go |
-| `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;写多文件可并行发起多个 `write` | tools.go |
-| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules;上限 60 条) | tools.go |
-| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
+| `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
+| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
+| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
-| `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;改多处以并行发起多个 `edit` | tools_extra.go |
+| `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;调用后暂停等待用户填写提交 | tools_extra.go |
 | `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
@@ -177,7 +180,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### MCP(接入入口)
 
-应用是 MCP 客户端:设置界面配置 server,启动时后台连接已启用的 server(不阻塞界面),并启动**自动保活**(每 60s 心跳探测,断线自动重连);工具以 `mcp__<server>__<tool>` 暴露给模型。连接超时 30s、调用超时 5min、结果截断 8000 字符;server/工具名含非法字符时在拼装工具名时自动 base64 编码(`b64_` 前缀),展示层还原原名(**配置落盘保留原始名**);启用但未连接的状态统一上报 `error`。MCP 工具的只读性按其 `Annotations.ReadOnlyHint` 参与权限判定。
+应用是 MCP 客户端:设置界面配置 server,启动时后台连接已启用的 server(不阻塞界面),并启动**自动保活**(每 60s 心跳探测,断线自动重连);工具以 `mcp__<server>__<tool>` 暴露给模型。连接超时 30s、调用超时 5min、结果截断 8000 字符;server/工具名含非法字符时在拼装工具名时自动 base64 编码(`b64_` 前缀),展示层还原原名(**配置落盘保留原始名**);启用但未连接的状态统一上报 `error`。MCP 工具的只读性按其 `Annotations.ReadOnlyHint` 参与权限判定。工具 schema 在连接成功时构建一次并缓存;心跳 Ping 在全局锁外执行,避免每轮对话组装工具时被心跳窗口卡住。
 
 ### Skill(用户提供的可复用能力)
 
@@ -215,7 +218,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 - 数据目录:`%AppData%\bee\` — `settings.json`(密钥 DPAPI 加密)、`window.json`(窗口状态)、`workspace\`(对话工作区,仅供 agent/用户使用 + index.json 映射)、`git\`(内置回退 git 元数据与提交快照)、`conversations\`(对话消息快照)、`toolcache\`(工作区外工具结果缓存);
 - 工作区所有权:写工具经 `secureWriteTarget` 校验(词法 + symlink/符号链接真实路径双重防逃逸);`ls` 拒绝列出 git 内部目录;MCP 工具名非法字符自动清洗,防上游网关 400;
-- 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
+- 命令执行:隐藏窗口、超时强杀进程树、GBK→UTF-8 输出容错、输出捕获有上限(头 256KB + 尾 32KB,溢出提示省略字节数,stdout/stderr 并发写加锁)、临时批处理写系统 %TEMP% 不进工作区;危险命令静态分类(黑名单 + 敏感组合 + 路径/重定向越界 + 包装器递归),解析不了一律按高危确认;
 - 后台任务按对话隔离(跨对话不可操控),应用退出统一清理;输出环形缓冲 200K 字符。
 
 ## 验证
