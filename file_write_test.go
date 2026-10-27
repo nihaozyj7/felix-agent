@@ -34,7 +34,7 @@ func TestAtomicWriteFileCreatesAndOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".bee-tmp-") {
+		if strings.HasPrefix(e.Name(), ".felix-tmp-") {
 			t.Fatalf("临时文件残留: %s", e.Name())
 		}
 	}

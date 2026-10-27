@@ -23,7 +23,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		perm = info.Mode().Perm()
 	}
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".bee-tmp-*")
+	tmp, err := os.CreateTemp(dir, ".felix-tmp-*")
 	if err != nil {
 		return err
 	}

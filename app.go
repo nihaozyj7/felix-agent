@@ -115,7 +115,7 @@ func (a *App) startup(ctx context.Context) {
 
 /* ================= 大模型对话 ================= */
 
-// ChatMsg 对话消息(定义迁移至 bee/agent 包,此处保留别名便于现有代码兼容)
+// ChatMsg 对话消息(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)
 type ChatMsg = agent.ChatMsg
 
 // resolveModel 解析请求的模型:设置列表中的真实模型 ID 直接使用;

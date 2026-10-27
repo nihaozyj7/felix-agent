@@ -82,7 +82,7 @@ type WindowState struct {
 // findMainWindow 通过 Wails 窗口类名 + 标题定位主窗口句柄;
 // 找不到时回退为仅按标题查找(类名 nil)。
 func findMainWindow() uintptr {
-	title, _ := windows.UTF16PtrFromString("Bee")
+	title, _ := windows.UTF16PtrFromString("Felix")
 	if title == nil {
 		return 0
 	}

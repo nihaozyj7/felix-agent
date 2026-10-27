@@ -256,7 +256,7 @@ func TestInProcessEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	if _, err := c.Initialize(ctx, mcp.InitializeRequest{Params: mcp.InitializeParams{
 		ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
-		ClientInfo:      mcp.Implementation{Name: "bee-test", Version: "0.1.0"},
+		ClientInfo:      mcp.Implementation{Name: "felix-test", Version: "0.1.0"},
 	}}); err != nil {
 		t.Fatalf("握手失败: %v", err)
 	}

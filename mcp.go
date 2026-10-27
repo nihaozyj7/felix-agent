@@ -380,7 +380,7 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 			Params: mcp.InitializeParams{
 				ProtocolVersion: mcp.LATEST_PROTOCOL_VERSION,
 				Capabilities:    mcp.ClientCapabilities{},
-				ClientInfo:      mcp.Implementation{Name: "bee", Version: "0.1.0"},
+				ClientInfo:      mcp.Implementation{Name: "felix", Version: "0.1.0"},
 			},
 		})
 	}
