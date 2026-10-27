@@ -10,7 +10,7 @@
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外部能力即插即用(接入入口,不内置任何 server)
 - 🧠 **上下文管理**:上下文占用实时监控、回合级「发送起点」(一键把更早的回合移出上下文)、发送内容预览、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
-- 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交(对话快照 + 文件改动),支持历史查看、一键回退
+- 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交(对话快照 + 文件改动),可**回退到任意一条 AI 回复**(对话截断 + 代码回到该版本)
 - 🎨 **深浅双主题**:纯 CSS 变量,按 `UI设计规范.md` 复刻 VS Code 深色工作台视觉
 
 ## 技术栈
@@ -64,7 +64,7 @@
 └── frontend/           # React 前端(Vite)
     ├── src/App.tsx           # 根组件:全部状态、流式渲染引擎、消息操作、快捷键
     ├── src/components/       # TopBar / Sidebar / ChatPane / MessageList / Composer / StatusBar
-    │                         # / SettingsModal / ContextManagerModal / WorkspaceHistoryModal
+    │                         # / SettingsModal / ContextManagerModal
     │                         # / ToolAskBar / ToolStepsDialog / Attachments / CodeBlock
     │                         # / HtmlPreview / TextPreview / FileChangesCard / Toast / Portal / icons
     ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名映射 / toolTokens / 模型上下文表 / 字体 / 通知提示音(notification.ts)
@@ -103,14 +103,14 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 主界面功能地图(UI → 代码)
 
-界面框架在 `frontend/src/App.tsx`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 3 个懒加载弹窗(设置/上下文管理/版本历史;气泡文本预览复用 `TextPreview` 组件)。
+界面框架在 `frontend/src/App.tsx`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 2 个懒加载弹窗(设置/上下文管理;气泡文本预览复用 `TextPreview` 组件)。
 
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
 | 顶栏 | 品牌「Bee 小蜜蜂助手」(logo 为位图 `LogoMark.vue` ← `src/assets/logo.png`,与 exe 图标同源)、主题切换、设置入口、最小化/最大化/关闭(frameless 自绘) | `TopBar.vue` | `window.runtime.WindowMinimise/WindowToggleMaximise/Quit`;窗口状态恢复见 `main.go` + `window_state.go` |
 | 侧边栏 | 会话搜索(按标题/摘要)、新建对话、会话列表(今天/昨天/更早/其他分组,项内边距与组间距放宽、留白更松)、悬停删除、会话状态指示(运行中 = 左侧状态色流动光条 + 时间前呼吸圆点;等待你的操作 = 琥珀呼吸竖条 + 琥珀圆点,优先显示;竖条上下各让出卡片圆角半径 4px,两端贴在卡片左侧直边上,不会被圆角切成歪的);拖拽调宽(220–400px,Ctrl+B 折叠,均持久化) | `Sidebar.tsx`、`App.tsx`(startResize/快捷键) | localStorage `wrc-sidebar-w` / `wrc-sidebar-collapsed` |
-| 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、历史(版本回退)、清空、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go)、`ListWorkspaceCommits`(git.go) |
-| 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;模型**正在思考**时状态行下方还内联跟一截**实时思考正文预览**(末尾 120 字、限 3 行、底部渐隐,不点开也知道在想什么,思考结束即消失));点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**;另含附件 + 操作按钮 + 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
+| 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、清空、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go) |
+| 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;模型**正在思考**时状态行下方还内联跟一截**实时思考正文预览**(末尾 120 字、限 3 行、底部渐隐,不点开也知道在想什么,思考结束即消失));点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**;另含附件 + 操作按钮(复制 / 重新生成 / **回退到此回复** / 分叉 / 编辑 / 删除)+ 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、编辑模式、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
 | 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、上下文管理、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go) |
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
@@ -119,6 +119,8 @@ npm run dev        # 浏览器打开 http://localhost:5173
 **消息流渲染**(`MessageList.vue`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率(**只统计正文增量**——思考段占字符数 90% 以上,算进去会把速率抬得虚高);**只有正文参与播放排队,思考段整段透传不排队**(气泡不渲染思考正文,让它排队会把后面的正文全挡住:工具条已刷好几条、上方正文却迟迟不出);正文段及其间的工具段严格段序(工具段等前面正文播完才显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
 
 **消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.tsx` 中实现。
+
+**回退到此回复**(AI 气泡操作行的回旋箭头按钮,`RevertWorkspaceCode`):确认后把**对话截断到该条回复**(其后的消息全部删除)并把**工作区文件硬回退到这条回复完成时的版本**。每条 AI 回复完成后前端把当时的版本库 HEAD 记在消息上(`ChatMessage.headCommit`,`CommitWorkspace` 无改动时也返回当前完整 HEAD),回退据此精确 reset;旧数据没有该字段时只截断对话、不动文件,并在确认框里说明。原先聊天头部的「历史」按钮与工作区版本历史弹层已移除(回退改绑到对话上更直观)。
 
 ## 设置面板(顶部居中悬浮胶囊导航)
 
@@ -229,7 +231,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片);聊天头部 🕐 查看提交历史(`ListWorkspaceCommits`,新→旧;弹层打开即自动拉取并显示加载动画,无刷新按钮),可**回退到任一版本**(`RevertWorkspace` 硬回退,同时恢复当时的代码与对话消息快照)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\bee\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次,并把对话快照关联到该提交(存于 git 目录 `snapshots\<hash>.json`);无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成;聊天头部的「历史」按钮与版本历史弹层(`ListWorkspaceCommits` / `RevertWorkspace` 的弹层调用)已移除,两个 Go 方法保留。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\bee\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 
