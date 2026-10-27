@@ -633,19 +633,21 @@
   .round-status {
     @apply px-1.5 pt-0.5;
   }
-  /* 思考流预览:模型思考中时内联显示该思考段末尾正文(只读、不可交互)。
+  /* 思考流预览:模型思考中时内联显示该思考段正文(只读、不可交互)。
    * 左侧一条淡竖线 + 次要色小字,与回复正文区分开(不会被误读成答案);
-   * 高度固定为 3 行(1.625 是 leading-relaxed 的行高倍数,乘以 3 即恰好三行),
-   * 底部渐隐表示「还在往下想」——完整内容仍走工具条展开。 */
+   * 视口高度固定 3 行(1.625 是 leading-relaxed 的行高倍数),内容在下方向上流动——
+   * 显示内容只在句末标点处推进,滚动由 rAF 缓动追赶,合起来像字幕一样可读;
+   * 渐隐放在顶部:旧内容向上滑出时逐渐淡掉,最新一行始终完整可见。
+   * 完整思考正文仍走工具条展开。 */
   .think-peek {
     @apply text-[12px] leading-relaxed text-text-secondary break-words;
     margin-top: 2px;
     padding-left: 8px;
     border-left: 2px solid var(--border);
-    max-height: calc(1.625em * 3);
+    height: calc(1.625em * 3);
     overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 34%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 34%);
   }
   /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */
   .round-detail {
