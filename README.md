@@ -7,7 +7,7 @@
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
 - 🤖 **对话即 agent**:模型可自主调用工具(18 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
 - 🧰 **18 个内置工具**:文件读写 / 搜索 / 精确替换 / 原子多编辑 / 命令执行 / 后台任务 / 网页抓取(JS 渲染) / 记忆 / 技能加载 / JS 沙箱 / 附件展示
-- 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外部能力即插即用(接入入口,不内置任何 server)
+- 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
 - 🕐 **版本管理**:工作区即 git 仓库,对话完成自动提交文件改动,可**回退到任意一条 AI 回复**(对话截断 + 代码回到该版本)
@@ -21,7 +21,7 @@
 | 前端 | React 18 + TypeScript + Vite 5(仅 react/react-dom 两个运行时依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 14 个内置工具 + MCP 客户端(mcp-go)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 18 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -44,7 +44,8 @@
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
 ├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
-├── mcp.go              # MCP 客户端:stdio/http/sse 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
+├── mcp.go              # MCP 客户端:stdio/http/sse/builtin 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
+├── builtinmcp/         # 内置 MCP server(进程内运行,免安装):DeepSeek 网页搜索(search 工具)
 ├── fonts_windows.go    # ListSystemFonts:读注册表返回系统已安装字体(内容字体下拉)
 ├── workspace.go        # 工作区:对话专属文件夹、index.json 映射、路径安全、附件保存/HTML 读取
 ├── git.go              # 版本管理:go-git 自动提交、对话快照 conversation.json、代码回退/diff
@@ -147,7 +148,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 - **基本**:主题(深/浅)、界面字号、气泡字号(仅聊天气泡与历史列表)、内容字体(后端获取系统已安装字体)、回复语言(注入 system prompt 强制模型使用)、发送快捷键(Enter/Ctrl+Enter/Shift+Enter)、历史保留条数(超限自动清理最旧会话)、启动时打开的对话、通知提示音开关 + **通知声音风格**(经典 / 和弦铃 / 木琴 / 铃铛 / 柔和,带「试听」按钮)、自定义设置快捷键(默认 Ctrl+Alt+K,键盘录制);
 - **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / **上下文数量**(可输入的下拉输入框:留空 = `auto` 按内置模型表自动匹配,也可直接输入 token 数——支持 `128k`、`1m` 简写,或从下拉选 128K/256K/512K/1M 预设)/ 压缩阈值(默认 70%);
-- **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
+- **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**内置 server**:列表上方固定一行「DeepSeek 网页搜索」(进程内运行、免安装、不可删除),带开关与搜索专用地址/API Key 输入,工具名 `mcp__deepseek__search`(详见下文「内置 server」)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
 - **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\bee\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供。技能列表同样**进入设置自动扫描 + 定时增量刷新**(新增/删除技能目录内容后无需点「扫描」);
 - **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 18 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema;
 
@@ -208,6 +209,15 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 应用是 MCP 客户端:设置界面配置 server,启动时后台连接已启用的 server(不阻塞界面),并启动**自动保活**(每 60s 心跳探测,断线自动重连);工具以 `mcp__<server>__<tool>` 暴露给模型。连接超时 30s、调用超时 5min、结果截断 8000 字符;server/工具名含非法字符时在拼装工具名时自动 base64 编码(`b64_` 前缀),展示层还原原名(**配置落盘保留原始名**);启用但未连接的状态统一上报 `error`。MCP 工具的只读性按其 `Annotations.ReadOnlyHint` 参与权限判定。工具 schema 在连接成功时构建一次并缓存;心跳 Ping 在全局锁外执行,避免每轮对话组装工具时被心跳窗口卡住。
 
+#### 内置 server(`builtinmcp/`,进程内运行)
+
+除用户配置的外部 server,应用还内置 **DeepSeek 网页搜索**(`type=builtin`):根包用 `client.NewInProcessClient` 连接本进程内构造的 mcp-go server,因此**无需安装任何东西**,握手/工具列表/调用/状态/权限判定与外部 server 完全同一套链路。工具名 `mcp__deepseek__search`(只读,默认放行)。
+
+- **接口**:`POST <base>/v1/tools/search`(默认 `https://api.deepseek.com`),Bearer 鉴权;参数 `query`(1~128 字符,支持 `site:` / `-site:` / `"精确短语"` / `lang:zh,en` / `after:2025` 等语法)、`count`(1~50,默认 8)、`ori_question`、`need_content`;结果排版成「标题 + 链接 + 站点·日期·评分 + 摘要」列表。
+- **配置**:设置 → MCP 的「DeepSeek 网页搜索」行填写**独立的**服务地址与 API Key(与对话密钥分开,同样 DPAPI 加密落盘);开关可关闭(按成功请求计费,约 5 元 / 1000 次)。密钥/地址在**每次工具调用时读取**,改完即时生效,不需要重连;只有开关需要 `RefreshMCP`。
+- **不写入 `settings.json` 的 `mcpServers`**:内置 server 由 `mergeBuiltinServers` 合并进连接与状态汇总,避免被误删;用户若自行配置了同名 `deepseek` server,则不重复添加。
+- **上下文策略**:内置 MCP 工具(如搜索结果)走 `feedResult` 的**全文回填**白名单,不落盘成预览,避免模型为看完整结果再读一次文件。
+
 ### Skill(用户提供的可复用能力)
 
 扫描优先级从低到高:默认目录(AppData,永远扫描)→ 用户添加目录 → 工作区 `skills/`(同名后者覆盖前者);`DisabledSkills` 过滤停用。扫描结果以「名称 + 描述」一行式索引注入 system prompt(≤4000 字符,正文永不进前缀),模型用 `use_skill` 按需加载正文到当前回合。
@@ -224,7 +234,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 网页抓取(web_fetch + webdoc/)
 
-`web_fetch` 是唯一出网的工具(只读、默认放行,与 `grep`/`ls` 一致),抓取实现独立成包 `webdoc/`,便于单独维护与测试:
+`web_fetch` 是唯一的**本地网页抓取**工具(只读、默认放行,与 `grep`/`ls` 一致;另一条出网通道是内置 MCP 的 DeepSeek 搜索,见上文),抓取实现独立成包 `webdoc/`,便于单独维护与测试:
 
 - **两层抓取**:① HTTP 直取(带浏览器 UA/请求头、按 `Content-Type` 与 `meta charset` 嗅探编码,GBK/Big5 等自动转 UTF-8);② 无头浏览器渲染(本机 Edge/Chrome,`--headless=new` + 反自动化指纹参数,通过最小 CDP 客户端执行 JS 后取 `outerHTML`)。
 - **auto 回退判定**(`shouldRender`):HTTP 请求失败 / 正文为空 / 正文只有「加载中·需要 JS」提示 / 命中 JS 挂载点空壳(`<div id="root"></div>` 等)/ 正文 <400 字但 HTML >20KB(疑为 JS 渲染)。命中才启动浏览器,避免每个短页面都等几秒。
