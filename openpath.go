@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 )
 
 /* ================= 气泡内路径/链接点击打开 =================
@@ -75,9 +74,10 @@ func (a *App) OpenExternal(path string) string {
 		return "路径为空"
 	}
 	if runtime.GOOS == "windows" {
-		cmd := exec.Command("explorer.exe", path)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
-		if err := cmd.Start(); err != nil {
+		// explorer.exe 是 GUI 程序,不能设 HideWindow:
+		// STARTF_USESHOWWINDOW + SW_HIDE 会被继承,关联程序启动后窗口不可见
+		// (与「打开工作区点了没反应」同一个坑,见 openers.go 的 openDirWithSystem)。
+		if err := exec.Command("explorer.exe", path).Start(); err != nil {
 			return err.Error()
 		}
 		return ""
