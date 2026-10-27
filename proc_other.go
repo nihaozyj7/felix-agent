@@ -2,7 +2,11 @@
 
 package main
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+	"strconv"
+)
 
 /* ================= 子进程静默启动(非 Windows) =================
  *
@@ -12,3 +16,18 @@ import "os/exec"
 
 // hideWindow 非 Windows 平台无需处理(空实现)
 func hideWindow(cmd *exec.Cmd) {}
+
+// configureShellCommand 非 Windows 平台无需额外进程属性(空实现)
+func configureShellCommand(cmd *exec.Cmd) {}
+
+// killProcessTree 终止 pid 及其子进程:先 pkill -TERM 杀直接子进程,
+// 再对主进程发 SIGKILL,避免孤儿进程残留。
+func killProcessTree(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = exec.Command("pkill", "-TERM", "-P", strconv.Itoa(pid)).Run()
+	if p, err := os.FindProcess(pid); err == nil {
+		_ = p.Kill()
+	}
+}
