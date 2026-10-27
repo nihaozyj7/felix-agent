@@ -81,9 +81,10 @@ const rateText = computed(() =>
     @keydown.enter.prevent="onOpen && onOpen()"
     @keydown.space.prevent="onOpen && onOpen()"
   >
-    <!-- 等待首个响应(尚无任何段):文案 + 三球波浪加载 -->
+    <!-- 等待首个响应(尚无任何段):文案 + 三球波浪加载
+         (文案不带省略号——后面的三球本身就是「…」,两者叠加显得重复) -->
     <template v-if="state === 'waiting'">
-      <span class="proc-status-text">正在等待回复…</span>
+      <span class="proc-status-text">正在等待回复</span>
       <WaveDots />
       <span v-if="rateText" class="proc-status-meta">
         <span class="proc-status-rate">{{ rateText }}</span>
