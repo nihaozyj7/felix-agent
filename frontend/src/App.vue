@@ -17,6 +17,7 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { useFormAutoSkip } from './composables/useFormAutoSkip';
+import { useSearch } from './composables/useSearch';
 import { useSendQueue } from './composables/useSendQueue';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { normalizeSettings, useSettings } from './composables/useSettings';
@@ -153,10 +154,6 @@ const requestAlign = (id: string) => {
 const toolAsks = ref<Record<string, ToolAsk>>({});
 const formAsks = ref<Record<string, FormAsk>>({});
 
-/* 搜索悬浮层(从 TopBar 搜索按钮呼出) */
-const searchOpen = ref(false);
-const searchQuery = ref('');
-const searchScope = ref<'current' | 'all'>('current');
 
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
@@ -455,46 +452,18 @@ const { formCountdowns, stopFormAutoSkip, stopAllFormAutoSkips, startFormAutoSki
   },
 });
 
-/* ---------- 搜索(悬浮层) ---------- */
-/** 按关键词搜索消息内容:scope=current 只搜当前对话,all 搜全部对话 */
-const searchHits = computed<SearchHit[]>(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return [];
-  const convs = searchScope.value === 'current' ? (active.value ? [active.value] : []) : conversations.value;
-  const hits: SearchHit[] = [];
-  for (const c of convs) {
-    for (const m of c.messages) {
-      const text = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
-      if (!text) continue;
-      const idx = text.toLowerCase().indexOf(q);
-      if (idx < 0) continue;
-      const start = Math.max(0, idx - 40);
-      const end = Math.min(text.length, idx + q.length + 40);
-      hits.push({
-        convId: c.id,
-        convTitle: c.title,
-        msgId: m.id,
-        role: m.role,
-        before: (start > 0 ? '…' : '') + text.slice(start, idx),
-        match: text.slice(idx, idx + q.length),
-        after: text.slice(idx + q.length, end) + (end < text.length ? '…' : ''),
-      });
-    }
-  }
-  return hits;
-});
 
-/** 消息列表实例(经 ChatPane 暴露):搜索命中跳转用 */
+/** 消息列表实例(经 ChatPane 暴露):搜索命中跳转、新建对话后聚焦输入框 */
 const chatPaneRef = ref<{ jumpToMsg?: (id: string) => void; focusComposer?: () => void } | null>(null);
 
-/** 点击搜索结果:关闭悬浮层,切到对应对话并滚动到该消息 */
-const jumpToSearchHit = (hit: SearchHit) => {
-  searchOpen.value = false;
-  if (hit.convId !== activeId.value) selectConv(hit.convId);
-  nextTick(() => {
-    chatPaneRef.value?.jumpToMsg?.(hit.msgId);
-  });
-};
+/* ---------- 搜索(悬浮层,逻辑见 composables/useSearch) ---------- */
+const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = useSearch({
+  conversations: () => conversations.value,
+  active: () => active.value,
+  activeId: () => activeId.value,
+  onSelectConv: (id) => selectConv(id),
+  onJumpToMsg: (msgId) => chatPaneRef.value?.jumpToMsg?.(msgId),
+});
 
 /** 为新对话登记默认工作区文件夹(G 端创建 %AppData%\bee\workspace\<id>),回填路径 */
 const ensureConvWorkspace = (convId: string) => {
