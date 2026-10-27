@@ -184,6 +184,64 @@ const thinkPeek = computed(() => {
   return t.length > PEEK_KEEP ? t.slice(-PEEK_KEEP) : t;
 });
 
+/* ---------- 预览视口:固定 3 行 + rAF 缓动滚动(B) ---------- */
+/** 预览视口元素(高度固定 3 行,内容在其中向上流动) */
+const peekViewport = ref<HTMLElement | null>(null);
+let peekRaf = 0;
+
+/**
+ * 把预览视口的 scrollTop 缓动追赶到底部,而不是直接跳到位。
+ *
+ * 句子级采样让内容一次「长高」一截(可能一两行),若直接滚到底,视觉上仍是一次硬跳;
+ * 每帧只走剩余距离的 18%,约 0.2s 走完大半,读起来是文字被缓缓向上推的字幕感,
+ * 视线可以跟着同一行往上走,不会丢位置。
+ *
+ * 内容变短(换了一个思考段、或头部超出上限被丢弃)时直接落位、不做缓动——
+ * 否则会看到内容倒着往回滚;被丢弃的部分本来就在可视区上方,看不出跳变。
+ */
+function settlePeekScroll() {
+  const el = peekViewport.value;
+  if (!el) return;
+  const target = Math.max(0, el.scrollHeight - el.clientHeight);
+  if (el.scrollTop > target + 1) {
+    el.scrollTop = target;
+    return;
+  }
+  cancelAnimationFrame(peekRaf);
+  const step = () => {
+    const box = peekViewport.value;
+    if (!box) {
+      peekRaf = 0;
+      return;
+    }
+    const goal = Math.max(0, box.scrollHeight - box.clientHeight);
+    const diff = goal - box.scrollTop;
+    if (Math.abs(diff) < 0.5) {
+      box.scrollTop = goal;
+      peekRaf = 0;
+      return;
+    }
+    box.scrollTop += diff * 0.18;
+    peekRaf = requestAnimationFrame(step);
+  };
+  peekRaf = requestAnimationFrame(step);
+}
+
+watch(thinkPeek, (text) => {
+  if (!text) {
+    /* 预览消失(工具开始 / 正文开始 / 回复结束):停掉未走完的缓动 */
+    cancelAnimationFrame(peekRaf);
+    peekRaf = 0;
+    return;
+  }
+  nextTick(settlePeekScroll);
+});
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(peekRaf);
+  peekRaf = 0;
+});
+
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
  * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中转圈 + 思考中/等待响应徽标),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
@@ -501,9 +559,10 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <!-- 思考流预览:模型正在思考时,状态行下方跟一截实时思考正文(限 3 行、底部渐隐);
+    <!-- 思考流预览:模型正在思考时,状态行下方跟一截实时思考正文。
+         固定 3 行视口 + 句子级推进 + rAF 缓动滚动(文字缓缓上推,像字幕);
          工具执行 / 正文输出 / 回复完成后自动消失,不占后续空间 -->
-    <div v-if="thinkPeek" class="think-peek">{{ thinkPeek }}</div>
+    <div v-if="thinkPeek" ref="peekViewport" class="think-peek">{{ thinkPeek }}</div>
 
     <!-- 展开区:本轮思考过程 + 工具调用详情(未展开时完全不挂载) -->
     <div v-if="open" class="round-detail">
