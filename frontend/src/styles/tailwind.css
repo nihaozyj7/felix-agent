@@ -1109,6 +1109,12 @@
   }
   .mcp-server-head.open .chev { transform: rotate(90deg); }
   .mcp-server-head .mcp-main { @apply flex-1; }
+  /* 服务器状态提示(启停入口只在「MCP」分区,这里不重复放开关) */
+  .mcp-server-note {
+    @apply flex-none inline-flex items-center text-text-secondary whitespace-nowrap;
+    font-size: 0.8em;
+  }
+  .mcp-server-note.err { color: var(--error); opacity: 0.85; }
   .mcp-tools {
     @apply hidden border-t border-border bg-bg py-1;
   }
