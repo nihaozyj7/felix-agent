@@ -49,6 +49,12 @@ func ensureBrowserJob() (windows.Handle, error) {
 	return browserJobH, browserJobErr
 }
 
+// hideConsole 给控制台子进程设置 CREATE_NO_WINDOW,避免闪出黑窗。
+// 同上:只加 CREATE_NO_WINDOW,不设 HideWindow。
+func hideConsole(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+}
+
 // configureBrowserCmd 给浏览器进程设置无控制台窗口。
 func configureBrowserCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}

@@ -3,7 +3,6 @@
 package webdoc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -17,7 +16,7 @@ func sweepOrphanProcs() int {
 Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe' or Name='chromium.exe'" |
   Where-Object { $_.CommandLine -like '*` + leftoverProfilePrefix + `*' -and $_.CreationDate -ne $null -and $_.CreationDate -lt $cut } |
   ForEach-Object { $_.ProcessId }`
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	out, err := runHidden("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 	if err != nil {
 		return 0
 	}
@@ -28,7 +27,7 @@ Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe' or
 			continue
 		}
 		// 整棵树一起结束(渲染进程是子进程)
-		if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)).Run(); err == nil {
+		if err := runHiddenOK("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)); err == nil {
 			killed++
 		}
 	}
