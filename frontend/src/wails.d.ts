@@ -3,7 +3,15 @@
  * 在 WebView2(Wails 环境)中注入 window.runtime 与 window.go;
  * 纯浏览器模式(普通 vite dev)下两者都不存在,代码需做可选判断。
  */
-import type { MCPServer, PathInspect, PickedImage, Settings, Skill, TextPreview } from './types';
+import type {
+  DroppedPaths,
+  MCPServer,
+  PathInspect,
+  PickedImage,
+  Settings,
+  Skill,
+  TextPreview,
+} from './types';
 
 export interface WailsChatMessage {
   role: 'user' | 'assistant' | 'system';
@@ -208,6 +216,10 @@ declare global {
       WindowIsMaximised: () => Promise<boolean>;
       Quit: () => void;
       BrowserOpenURL: (url: string) => void;
+      /** 监听文件拖放结束(宿主接管拖放后才有效):坐标 + 真实路径列表 */
+      OnFileDrop?: (cb: (x: number, y: number, paths: string[]) => void, useDropTarget?: boolean) => void;
+      /** 移除文件拖放监听 */
+      OnFileDropOff?: () => void;
       EventsOn: (topic: 'chat:stream', callback: (data: WailsStreamEvent) => void) => () => void;
       EventsOff: (topic: string, ...more: string[]) => void;
     };
@@ -222,6 +234,8 @@ declare global {
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(多选图片),返回路径 + 预览 data URI */
           PickImages: () => Promise<PickedImage[]>;
+          /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
+          HandleDroppedPaths: (paths: string[]) => Promise<DroppedPaths>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;

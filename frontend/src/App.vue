@@ -1038,6 +1038,24 @@ const removePickedImage = (path: string): void => {
   pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
 };
 
+/** 文件/文件夹拖放到窗口:交给 Go 分流——图片追加为附件,其它文件与文件夹返回给输入框插入路径。
+ *  JS 侧拿不到拖入文件的真实路径(File 无 path),路径来自宿主 wails:file-drop 事件。 */
+const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
+  const go = window.go;
+  if (!go?.main?.App?.HandleDroppedPaths) return paths; // 浏览器预览模式:无宿主,原样插入
+  try {
+    const res = await go.main.App.HandleDroppedPaths(paths);
+    const known = new Set(pickedImages.value.map((p) => p.path));
+    const added = (res.images || []).filter((p) => !p.error && !known.has(p.path));
+    if (added.length > 0) pickedImages.value = [...pickedImages.value, ...added];
+    if (res.errors?.length) toastMsg(res.errors.join('\n'));
+    return res.paths || [];
+  } catch (e) {
+    toastMsg(e instanceof Error ? e.message : '处理拖入内容失败');
+    return paths;
+  }
+};
+
 /** 保存附件到用户选择位置 */
 const saveAttachment = async (path: string): Promise<void> => {
   const go = window.go;
@@ -1297,6 +1315,7 @@ const toggleTheme = () =>
       :on-attach="pickImages"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
+      :on-drop-paths="handleDroppedPaths"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"

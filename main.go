@@ -29,6 +29,11 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 30, G: 30, B: 30, A: 255},
+		// 文件拖放:开启后宿主接管拖放,拖入结束通过 wails:file-drop 事件把真实路径交给前端
+		// (WebView 里的 JS 拿不到 File.path,所以路径必须由 Go 侧提供)
+		DragAndDrop: &options.DragAndDrop{
+			EnableFileDrop: true,
+		},
 		OnStartup: func(ctx context.Context) {
 			app.startup(ctx)
 			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
