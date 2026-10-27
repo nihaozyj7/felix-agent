@@ -454,6 +454,57 @@ const toggleMCPServer = (name: string, enabled: boolean) => {
   markSaving();
 };
 
+/* ---- 内置 MCP server:DeepSeek 网页搜索(进程内运行,不写入 mcpServers) ---- */
+
+/** 内置 server 名(工具全名 mcp__deepseek__search,与 Go 端 builtinmcp.DeepSeekName 一致) */
+const BUILTIN_SEARCH_NAME = 'deepseek';
+
+const builtinSearchOn = computed(() => !draft.value.disableBuiltinSearch);
+const builtinSearchStatus = computed<MCPStatus | null>(
+  () => (mcpStatus.value || []).find((x) => x.name === BUILTIN_SEARCH_NAME) || null,
+);
+const builtinStatusClass = computed(() => {
+  if (!builtinSearchOn.value) return 'idle';
+  const st = builtinSearchStatus.value;
+  if (!st) return 'idle';
+  return st.status === 'connected' ? 'ok' : st.status === 'error' ? 'err' : 'idle';
+});
+const builtinStatusText = computed(() => {
+  if (!builtinSearchOn.value) return '已停用';
+  const st = builtinSearchStatus.value;
+  if (!st) return '未连接(保存后自动连接)';
+  if (st.status === 'connected') return `已连接 · ${st.toolCount} 个工具`;
+  if (st.status === 'error') return st.error || '连接失败';
+  return '未连接';
+});
+
+/** 切换内置搜索:连接/断开由该开关驱动,需要立即重连 */
+const toggleBuiltinSearch = (on: boolean) => {
+  const next = { ...draft.value, disableBuiltinSearch: !on };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+  void props
+    .onRefreshMCP()
+    .then((st) => {
+      mcpStatus.value = st;
+      mcpError.value = null;
+    })
+    .catch((e) => {
+      mcpError.value = e instanceof Error ? e.message : String(e);
+    });
+};
+
+/** 搜索地址/密钥:密钥在每次工具调用时读取,改动即时生效(无需重连) */
+const updateBuiltinSearchField = (key: 'searchBaseURL' | 'searchAPIKey', value: string) => {
+  const v = value.trim();
+  if (draft.value[key] === v) return;
+  const next = { ...draft.value, [key]: v };
+  draft.value = next;
+  props.onSave(next);
+  markSaving();
+};
+
 const editMCPServer = (s: MCPServer) => {
   editingServer.value = s.name;
   mcpError.value = null;
@@ -1184,6 +1235,51 @@ const sendHint = computed(
             </div>
 
             <div v-if="mcpError" class="hint" style="color: var(--error); margin: 0 0 8px">{{ mcpError }}</div>
+
+            <!-- 内置 server:进程内运行,无需安装(可关闭) -->
+            <div class="mcp-builtin">
+              <div class="mcp-row">
+                <span class="mcp-status" :class="builtinStatusClass" :title="builtinStatusText"></span>
+                <div class="mcp-main">
+                  <span class="mcp-name">
+                    DeepSeek 网页搜索
+                    <span class="mcp-tag">内置</span>
+                  </span>
+                  <span class="mcp-sub">{{ builtinStatusText }}</span>
+                </div>
+                <div class="mcp-ops">
+                  <label class="switch" :title="builtinSearchOn ? '点击停用' : '点击启用'">
+                    <input
+                      type="checkbox"
+                      :checked="builtinSearchOn"
+                      aria-label="启用 DeepSeek 网页搜索"
+                      @change="toggleBuiltinSearch(($event.target as HTMLInputElement).checked)"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+              <div v-if="builtinSearchOn" class="builtin-search-fields">
+                <input
+                  class="qs-input grow"
+                  :value="draft.searchBaseURL"
+                  placeholder="搜索服务地址(留空 = https://api.deepseek.com)"
+                  spellcheck="false"
+                  @change="updateBuiltinSearchField('searchBaseURL', ($event.target as HTMLInputElement).value)"
+                />
+                <input
+                  class="qs-input grow"
+                  type="password"
+                  :value="draft.searchAPIKey"
+                  placeholder="搜索用 API Key(DeepSeek)"
+                  spellcheck="false"
+                  @change="updateBuiltinSearchField('searchAPIKey', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+              <p class="hint builtin-search-note">
+                进程内运行,无需安装:模型可调用 <span class="mono">mcp__deepseek__search</span> 检索网页,只读工具默认放行。密钥独立于对话密钥;搜索按成功请求计费(约 5 元 / 1000 次)。
+              </p>
+            </div>
 
             <div class="mcp-list">
               <div v-if="draft.mcpServers.length === 0" class="mcp-empty">

@@ -987,6 +987,12 @@
   }
   .mcp-empty .btn-outline { @apply mt-2.5; }
 
+  /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ---- */
+  .mcp-builtin { @apply mb-2; }
+  .mcp-builtin .mcp-tag { @apply border-status text-status; }
+  .builtin-search-fields { @apply flex flex-col gap-1.5 mt-1.5 pl-[18px]; }
+  .builtin-search-note { @apply mt-1.5 pl-[18px]; line-height: 1.6; }
+
   /* ---- 设置 v2:技能 / 工具行卡片 ---- */
   .skill-row,
   .tool-row {
