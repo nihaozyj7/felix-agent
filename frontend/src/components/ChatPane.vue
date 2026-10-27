@@ -148,7 +148,7 @@ defineExpose({ jumpToMsg });
       <div class="flex-none flex items-center gap-1">
         <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
           <FolderPlusIcon />
-          <span class="pane-btn-label">新建</span>
+          <span class="pane-btn-label">新对话</span>
         </button>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">
@@ -210,9 +210,9 @@ defineExpose({ jumpToMsg });
           <TrashIcon />
           <span class="pane-btn-label">清空</span>
         </button>
-        <button class="pane-btn" title="新建对话" aria-label="新建对话" @click="onNew">
+        <button class="pane-btn" title="临时对话(使用独立工作区)" aria-label="临时对话" @click="onNew">
           <ChatBubbleIcon />
-          <span class="pane-btn-label">新对话</span>
+          <span class="pane-btn-label">临时对话</span>
         </button>
       </div>
     </div>
