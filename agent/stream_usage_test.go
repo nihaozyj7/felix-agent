@@ -51,6 +51,12 @@ func TestStreamLLMUsageCacheFields(t *testing.T) {
 			wantMiss: 16,
 		},
 		{
+			name:     "网关 opencode 扩展块 opencode.tokens.cache_read",
+			usage:    `{"prompt_tokens":7239,"completion_tokens":56,"prompt_tokens_details":{"cached_tokens":0},"opencode":{"tokens":{"input":199,"output":56,"cache_read":7040}}}`,
+			wantHit:  7040,
+			wantMiss: 199,
+		},
+		{
 			name:     "无缓存字段时全部算未命中",
 			usage:    `{"prompt_tokens":50,"completion_tokens":5}`,
 			wantHit:  0,
