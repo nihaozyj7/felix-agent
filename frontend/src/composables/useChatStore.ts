@@ -1,11 +1,14 @@
 import { ref, shallowRef, watch, onMounted } from 'vue';
 import type { ChatMessage, Conversation } from '../types';
+import { getItem, setItem, flushUIStore } from '../utils/uiStore';
 
 /**
  * 对话状态持久化 composable(React useChatStore 的 Vue 版,P0 状态分层):
  *
- *  - localStorage 只存轻量索引 `wrc-chat-index-v1`(conversations 剥离 messages)
- *  - 消息正文走 Go 磁盘:变更时 debounce 调 SaveConversation 落盘(%AppData%\bee\conversations\,工作区外),
+ *  - 轻量索引 `wrc-chat-index-v1`(conversations 剥离 messages)存后端 UI 状态存储
+ *    (%AppData%\Felix\uistate\,见 utils/uiStore.ts)——不再用 WebView2 的 localStorage,
+ *    避免换 exe 名后索引「消失」
+ *  - 消息正文走 Go 磁盘:变更时 debounce 调 SaveConversation 落盘(%AppData%\Felix\conversations\,工作区外),
  *    启动/恢复时按需 LoadConversation 读回(优先 active 对话,其余后台补全)
  *  - 内存中仍保持全部对话(含消息),与旧行为一致——所有 setChat 调用点零改动
  */
@@ -34,10 +37,11 @@ export function useChatStore() {
   onMounted(() => {
     const go = window.go;
     (async () => {
-      /* 1) 读索引(桌面环境必有 Go;无 Go 时消息无从读写,仅空会话) */
+      /* 1) 读索引(桌面环境必有 Go;无 Go 时消息无从读写,仅空会话)。
+       * 索引由 uiStore 提供:启动时已从后端预热(首次升级会自动迁移旧 localStorage)。 */
       let index: ChatState | null = null;
       try {
-        const raw = window.localStorage.getItem(INDEX_KEY);
+        const raw = getItem(INDEX_KEY);
         if (raw) index = JSON.parse(raw) as ChatState;
       } catch {
         /* ignore */
@@ -86,7 +90,7 @@ export function useChatStore() {
     })();
   });
 
-  /* ---------- 变更 → debounce 持久化(索引→localStorage,消息→Go 磁盘) ---------- */
+  /* ---------- 变更 → debounce 持久化(索引→后端 UI 状态,消息→Go 磁盘) ---------- */
   let persistTimer: number | undefined;
   watch(chat, () => {
     if (!restored.value) return;
@@ -99,9 +103,10 @@ export function useChatStore() {
     /* 无 Go(纯浏览器预览):消息无从读写,跳过持久化 */
     if (!go?.main?.App?.SaveConversation) return;
 
-    /* 索引(剥离消息)写 localStorage —— 轻量,供启动秒恢复侧栏 */
+    /* 索引(剥离消息)写 UI 状态存储(后端 %AppData%\Felix\uistate\)——
+     * 轻量,供启动恢复侧栏;与 exe 名无关,改名/换 exe 不会丢。 */
     try {
-      window.localStorage.setItem(
+      setItem(
         INDEX_KEY,
         JSON.stringify({
           conversations: state.conversations.map((c) => ({ ...c, messages: [] })),
@@ -132,6 +137,16 @@ export function useChatStore() {
         .catch(() => undefined);
     }
   };
+
+  /* 关闭窗口/切后台:跳过 400ms debounce 立即写一次索引,并让 uiStore 立刻落盘,
+   * 避免「刚改完标题/新建对话就关窗口」丢掉最后一次索引变更。 */
+  const flushOnHide = () => {
+    if (!restored.value) return;
+    window.clearTimeout(persistTimer);
+    persist(chat.value);
+    flushUIStore();
+  };
+  window.addEventListener('pagehide', flushOnHide);
 
   /** setChat 与 useState 的 setter 签名一致(可传函数或值),仅替换持久化层 */
   const setChat = (updater: ChatState | ((prev: ChatState) => ChatState)) => {
