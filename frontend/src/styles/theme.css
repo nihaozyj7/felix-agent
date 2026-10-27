@@ -309,20 +309,7 @@ body {
   background: rgba(0, 122, 204, 0.06);
   border-radius: 0 4px 4px 0;
 }
-/* 设置面板:模型列表添加行 */
-.model-add-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-.model-add-row .qs-input {
-  flex: 1;
-  min-width: 0;
-}
-.model-add-row .btn-outline {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
+/* 设置面板:模型列表添加行(布局在 tailwind.css 的 .model-add-row,此处不再重复定义) */
 /* ============ 玻璃拟态增强(弹窗磨砂) ============ */
 /* 弹窗磨砂面板 + 更柔和投影;遮罩调浅(深浅主题通用) */
 .dialog {

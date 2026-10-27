@@ -82,7 +82,6 @@
     │                         # / useStreamPlayer(流式播放器:段模型、分批播放、速率)/ useSendQueue(排队发送)
     │                         # / useFormAutoSkip(表单倒计时)/ useSearch(消息搜索)/ useWorkspaceOpeners(打开工作区)
     │                         # / useSettingsScan(设置页自动扫描)/ useSectionNav(设置分区锚点)
-    │                         # / useContextCombo(上下文数量组合控件)
     ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名与参数摘要 / toolTokens
     │                         # / 模型上下文表 / 耗时格式化 / 速度估算 / 字体 / 通知提示音(notification.ts)
     │                         # / uiStore(UI 状态存储:localStorage 的后端替代,启动预热 + 旧数据迁移)
@@ -118,7 +117,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ## 接入真实大模型
 
-**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」/「从 URL 获取模型列表」→ 选择/手动输入模型加入列表 → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\Felix\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
+**① 界面配置(推荐)**:顶栏 ⚙ 设置 →「模型」页签填写 API 地址与密钥 →「测试连接」→ 点「添加模型」(模型名是可输入下拉,点击即从 `{API}/models` 拉取候选、也可直接手输)加入列表 → 为每个模型设置**输入上下文 / 输出上限**(留空 = 输入按内置上下文表自动匹配、输出不限制) → 指定默认对话模型与标题生成模型 → 保存。配置持久化在 `%AppData%\Felix\settings.json`(密钥以 DPAPI 密文 `enc:v1:` 落盘,见 `dpapi_windows.go`)。
 
 未配置 API Key 时对话直接报错提示,不提供模拟回复。
 
@@ -126,7 +125,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 界面框架在 `frontend/src/App.vue`:`TopBar`(顶栏)→ `Sidebar`(左)+ 拖拽分隔条 + `ChatPane`(右)→ `StatusBar`(底),外加 Toast 通知与 2 个懒加载弹窗(设置 / 编辑回复;气泡文本预览复用 `TextPreview` 组件)。
 
-**状态与逻辑分层**(`frontend/src/composables/`,App.vue 只做装配与事件分派):`useChatStore`(会话状态与落盘)/ `useSettings`(设置状态与持久化)/ `useConversations`(会话增删改、工作区登记、消息补丁与用量累计)/ `useStreamPlayer`(一次流式回复的播放器:段模型累积、分批播放、实时速率与 token 速率、收尾)/ `useSendQueue`(排队发送)/ `useFormAutoSkip`(自动批准的表单倒计时)/ `useSearch`(消息搜索)/ `useWorkspaceOpeners`(探测与打开工作区);设置页另有 `useSettingsScan`(MCP 与技能自动扫描)、`useSectionNav`(分区锚点与高亮)、`useContextCombo`(上下文数量组合输入)。
+**状态与逻辑分层**(`frontend/src/composables/`,App.vue 只做装配与事件分派):`useChatStore`(会话状态与落盘)/ `useSettings`(设置状态与持久化)/ `useConversations`(会话增删改、工作区登记、消息补丁与用量累计)/ `useStreamPlayer`(一次流式回复的播放器:段模型累积、分批播放、实时速率与 token 速率、收尾)/ `useSendQueue`(排队发送)/ `useFormAutoSkip`(自动批准的表单倒计时)/ `useSearch`(消息搜索)/ `useWorkspaceOpeners`(探测与打开工作区);设置页另有 `useSettingsScan`(MCP 与技能自动扫描)、`useSectionNav`(分区锚点与高亮)。
 
 | 区域 | 功能 | 组件 | 后端对应 |
 |---|---|---|---|
@@ -137,7 +136,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
 | 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、思考模式开关、附件按钮(即将上线)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go) |
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
-| 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限统一走 `resolveContextLimit` 兜底 128K——模型名为空或 auto 表内未收录时也恒显示进度与统计**,tooltip 标注「估算」并提示可在设置指定具体值)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
+| 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限按模型解析**:设置里该模型的输入上下文 → 内置上下文表 → 128K 兜底,模型名为空或未收录时也恒显示进度与统计,tooltip 标注「估算」并提示可在设置 → 模型列表里为该模型填写)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
 **消息流渲染**(`MessageList.vue` + `composables/useStreamPlayer.ts`):数据驱动双层架构——Go 端经 `chat:stream` 推送**段事件**(每个事件带全局 `seq`),前端把事件追加到事件日志并经纯函数 reducer(`streamModel.ts`)派生出有序段序列 `segments`(think 思考段 / text 正文段 / tool 工具段),气泡按段序渲染,工具位置由段序决定(不依赖文本锚点);乱序到达按 seq 排序重放,增量丢失自愈。事件 kind: `start` / `think_begin|think_delta|think_end`(每轮独立思考段)/ `text_begin|text_delta|text_end`(每轮独立正文段)/ `tool_begin`(工具占位,幂等合并)/ `tool_result`(终态,可异步晚到)/ `usage`(每轮工具调用结束即时上报,实时刷新会话统计与上下文占用)/ `tool_ask`(工具授权条)/ `loop_detected`(循环检测弹窗)/ `context_compacted`(压缩提示)/ `done` / `error`。**分批播放**:数据到多少收多少(不阻塞),段内文本按**句子/短句**切分(`utils/sentences.ts`——句末标点与换行硬切,逗号/顿号/冒号等软切点在距上一批累计到一定长度后才切,超长无标点片段按长度兜底),一次揭示一整批(批内不会出现半句),节奏跟随本次流式输出的实时速率(**只统计正文增量**——思考段占字符数 90% 以上,算进去会把速率抬得虚高);**只有正文参与播放排队,思考段整段透传不排队**(气泡不渲染思考正文,让它排队会把后面的正文全挡住:工具条已刷好几条、上方正文却迟迟不出);正文段及其间的工具段严格段序(工具段等前面正文播完才显示,避免工具行先出现、正文随后插入把工具行顶下去造成重排;状态行与统计走数据层不受此影响);done 后剩余批次在约 1.5s 预算内补完,停止/异常立即全显。
 
@@ -150,8 +149,8 @@ npm run dev        # 浏览器打开 http://localhost:5173
 顶部一排横向 tab「基本 / 模型 / MCP / 技能 / 工具」是**居中的悬浮胶囊条**,同时也是**锚点导航而非分页**——**所有设置项都在同一页**里纵向排布,点 tab 平滑滚动到对应分区(tab 浮在内容之上,内容从其下方穿过;内容区顶部留出 56px,锚点定位与高亮反推都减掉 `NAV_OFFSET` 52px,分区标题不会被胶囊盖住),滚动时胶囊内高亮自动跟随当前所在分区(点击后 600ms 内不反推,避免高亮来回跳)。弹窗加宽到 940×660,每行设置项因此有更充裕的宽度。全部设置**即时生效并自动持久化**(无保存/取消按钮):
 
 - **基本**:主题(深/浅)、界面字号、气泡字号(仅聊天气泡与历史列表)、内容字体(后端获取系统已安装字体)、回复语言(注入 system prompt 强制模型使用)、发送快捷键(Enter/Ctrl+Enter/Shift+Enter)、历史保留条数(超限自动清理最旧会话)、启动时打开的对话、通知提示音开关 + **通知声音风格**(经典 / 和弦铃 / 木琴 / 铃铛 / 柔和,带「试听」按钮)、自定义设置快捷键(默认 Ctrl+Alt+K,键盘录制);
-- **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / 从 URL 获取模型列表(`{API}/models`)/ 模型列表增删 / 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / **上下文数量**(可输入的下拉输入框:留空 = `auto` 按内置模型表自动匹配,也可直接输入 token 数——支持 `128k`、`1m` 简写,或从下拉选 128K/256K/512K/1M 预设)/ 压缩阈值(默认 70%);
-- **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**内置 server**:列表上方固定一行「DeepSeek 网页搜索」(进程内运行、免安装、不可删除),带开关与搜索专用地址/API Key 输入,工具名 `mcp__deepseek__search`(详见下文「内置 server」)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
+- **模型服务**(OpenAI 兼容):API 地址 / 密钥(可显隐,DPAPI 加密)/ 测试连接 / **模型列表表格**(列:模型名称、输入上下文、输出上限、图片支持、操作(设为默认、删除);标题行右侧「添加模型」按钮展开添加区,模型名是**可输入下拉**——点击即从 `{API}/models` 拉取候选(带加载态、失败重试、关键字过滤、已添加置灰),也可直接手输;新增模型时按内置上下文表自动带出其输入上下文)/ 默认对话模型 / 标题生成模型(自动生成标题与摘要,建议低成本)/ 深度思考默认值 / 温度 / **上下文上限按模型设置**(输入上下文留空 = 按内置模型表自动匹配、再兜底 128K;输出上限留空 = 请求不注入 `max_tokens`,填了才随请求发送;两处均支持 `128k`、`1m` 简写)/ 压缩阈值(默认 70%);
+- **MCP**:管理外部能力服务器(添加/编辑/启用/删除)。三种传输:`stdio`(本地子进程:命令+参数+环境变量)、`http`(Streamable HTTP)、`sse`(旧版 HTTP+SSE),均可配请求头;已连接 server 的工具以 `mcp__<server>__<tool>` 暴露(非法字符自动 base64 编码清洗,展示层还原原名)。**内置 server**:列表上方固定一行「DeepSeek 网页搜索」(进程内运行、免安装、不可删除),带开关与搜索密钥输入(地址固定官方,无需填写),工具名 `mcp__deepseek__search`(详见下文「内置 server」)。**连接状态不再需要手动刷新**:进入设置即自动按当前配置重连/校验一次,之后每 5 秒只读比对状态,有变化才更新界面(`AUTO_SCAN_MS`);
 - **技能**:管理 skill 目录(添加/浏览/移除,默认目录 `%AppData%\Felix\skills` 永远扫描),扫描 `<目录>/*/SKILL.md`(frontmatter:`name`/`description`),应用只提供加载机制,技能由用户自行提供。技能列表同样**进入设置自动扫描 + 定时增量刷新**(新增/删除技能目录内容后无需点「扫描」);
 - **工具**:工具权限模式(`auto` 自动执行 / `ask` 写操作前询问 / `yolo` 全部直接执行)+ 18 个内置工具逐个启用/禁用 + 单工具权限覆盖(仅写工具生效),已连接 MCP 工具同样可管理。禁用的工具不暴露给模型 schema;
 
@@ -217,7 +216,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 除用户配置的外部 server,应用还内置 **DeepSeek 网页搜索**(`type=builtin`):根包用 `client.NewInProcessClient` 连接本进程内构造的 mcp-go server,因此**无需安装任何东西**,握手/工具列表/调用/状态/权限判定与外部 server 完全同一套链路。工具名 `mcp__deepseek__search`(只读,默认放行)。
 
 - **接口**:`POST <base>/v1/tools/search`(默认 `https://api.deepseek.com`),Bearer 鉴权;参数 `query`(1~128 字符,支持 `site:` / `-site:` / `"精确短语"` / `lang:zh,en` / `after:2025` 等语法)、`count`(1~50,默认 8)、`ori_question`、`need_content`;结果排版成「标题 + 链接 + 站点·日期·评分 + 摘要」列表。
-- **配置**:设置 → MCP 的「DeepSeek 网页搜索」行填写**独立的**服务地址与 API Key(与对话密钥分开,同样 DPAPI 加密落盘);开关可关闭(按成功请求计费,约 5 元 / 1000 次)。密钥/地址在**每次工具调用时读取**,改完即时生效,不需要重连;只有开关需要 `RefreshMCP`。
+- **配置**:设置 → MCP 的「DeepSeek 网页搜索」行填写**搜索密钥**(服务地址固定为 DeepSeek 官方、无需填写,与对话密钥分开,同样 DPAPI 加密落盘);开关可关闭(按成功请求计费,约 5 元 / 1000 次)。密钥/地址在**每次工具调用时读取**,改完即时生效,不需要重连;只有开关需要 `RefreshMCP`。
 - **不写入 `settings.json` 的 `mcpServers`**:内置 server 由 `mergeBuiltinServers` 合并进连接与状态汇总,避免被误删;用户若自行配置了同名 `deepseek` server,则不重复添加。
 - **上下文策略**:内置 MCP 工具(如搜索结果)走 `feedResult` 的**全文回填**白名单,不落盘成预览,避免模型为看完整结果再读一次文件。
 
