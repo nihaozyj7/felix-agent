@@ -295,7 +295,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	}
 	// 超时/取消时强制杀死整个进程树,释放管道让 Wait 返回
 	done := make(chan struct{})
-	go func() {
+	safeGo("命令超时看门狗", func() {
 		select {
 		case <-runCtx.Done():
 			if cmd.Process != nil {
@@ -303,7 +303,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 			}
 		case <-done:
 		}
-	}()
+	})
 
 	waitErr := cmd.Wait()
 	close(done)
