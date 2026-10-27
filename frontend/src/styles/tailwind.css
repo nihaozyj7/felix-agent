@@ -520,8 +520,37 @@
     @apply bg-hover-overlay;
     color: var(--text);
   }
+  /* 展开态:工具行吸顶(sticky)。
+   * 详情区可能很长,滚到下面后不必再滚回来才能收起——工具行始终黏在视口顶部,点它即刻收起;
+   * 粘性只在 .round-block 范围内生效,整块滚出视口后自然解除。
+   * 吸顶时下方内容会滚到它身上,所以必须有完全不透明底色:卡片色 --weak-card 本身是半透明,
+   * 单用它会透出滚动的正文,这里用「半透明卡片色叠在页面底色 --bg 上」两层背景渐变。
+   * 底色铺在 ::before 上(左右各外扩 12px = 卡片内边距,避免从两侧缝隙透出正文),
+   * 而不是元素自身 background —— 负 z-index 的伪元素绘制在父背景之上,会把父背景盖掉,
+   * 所以 hover 反馈也一并交给 ::before 的第二套渐变。 */
   .round-tools.open {
     color: var(--text);
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .round-tools.open::before {
+    content: '';
+    pointer-events: none;
+    position: absolute;
+    inset: -3px -12px;
+    z-index: -1;
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--weak-card), var(--weak-card));
+  }
+  .round-tools.open:hover {
+    /* 父背景在伪元素之下会被遮住,展开态的 hover 底色改由下面的伪元素渐变表达 */
+    background: transparent;
+  }
+  .round-tools.open:hover::before {
+    background-image:
+      linear-gradient(var(--hover-overlay), var(--hover-overlay)),
+      linear-gradient(var(--weak-card), var(--weak-card));
   }
   .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
   /* 工具调用条:一行逐条列出本轮(两段正文之间)的工具调用,时间序(最早在左、最新在右)。
