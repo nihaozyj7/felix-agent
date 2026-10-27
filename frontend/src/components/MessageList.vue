@@ -62,7 +62,12 @@ const anyLive = computed(() => props.streaming || props.messages.some((m) => m.s
  * 打开大对话不再一次性挂载全部历史消息。 */
 const THRESHOLD = 12;
 const OVERSCAN = 900;
-const DEFAULT_H = 160;
+/** 没有实测高度时的兜底估算参数(见 estimateH) */
+const EST_CHARS_PER_LINE = 40; // 气泡最宽 78%、13px 中文约 40 字/行
+const EST_LINE_H = 22; // 行高(leading-relaxed × 13px ≈ 21px)
+const EST_BASE = 64; // 卡片头部/内边距/底部按钮等固定开销
+const EST_MIN = 72;
+const EST_MAX = 6000;
 /** 消息之间的间距 px(启动时从模板的实际 row-gap 读取,参与高度模型) */
 const gapPx = ref(16);
 
@@ -71,23 +76,40 @@ const gapPx = ref(16);
  *  天然不准,只能靠多帧收敛去追;锚定尾部后窗口与底部位置解耦,首帧直接就是最终形态。 */
 const tailAnchored = ref(true);
 
-/** 实测高度(msgId → px);未测到的消息以已测平均高度估算 */
+/** 实测高度(msgId → px);未测到的消息按正文量估算(见 estimateH) */
 const heights = reactive(new Map<string, number>());
 const viewTop = ref(0);
 const viewH = ref(0);
 const virtual = computed(() => props.messages.length > THRESHOLD);
 
-/** 每条消息占位高度(含间距) */
-const itemH = computed(() => {
-  let sum = 0;
-  let cnt = 0;
-  for (const h of heights.values()) {
-    sum += h;
-    cnt++;
+/** 一条消息的正文量(字符):优先段模型(流式/新数据),其次旧的 text/think 字段 */
+function contentChars(m: ChatMessage): number {
+  const segs = m.view ?? m.segments;
+  if (segs && segs.length) {
+    let n = 0;
+    for (const s of segs) {
+      /* 工具段没有正文,按一行工具条的量估算 */
+      n += s.type === 'tool' ? EST_CHARS_PER_LINE : (s.text ?? '').length;
+    }
+    return n;
   }
-  const avg = cnt > 0 ? sum / cnt : DEFAULT_H;
-  return props.messages.map((m) => (heights.get(m.id) ?? avg) + gapPx.value);
-});
+  return (m.text ?? '').length || (m.think ?? '').length;
+}
+
+/** 未实测消息的高度估算:按正文量粗估,比统一给一个常数更接近真实高度。
+ *  只影响「还没进过视口」的消息撑起的滚动高度,进入视口后立刻被实测值取代;
+ *  估得准的好处是滚动条长度、缩略位置更稳定,不会被虚高虚低反复调整。 */
+function estimateH(m: ChatMessage): number {
+  const chars = contentChars(m);
+  if (chars <= 0) return EST_BASE + EST_MIN / 2;
+  const lines = Math.ceil(chars / EST_CHARS_PER_LINE);
+  return Math.min(EST_MAX, Math.max(EST_MIN, EST_BASE + lines * EST_LINE_H));
+}
+
+/** 每条消息占位高度(含间距) */
+const itemH = computed(() =>
+  props.messages.map((m) => (heights.get(m.id) ?? estimateH(m)) + gapPx.value)
+);
 /** 前缀偏移(offsets[i] = 第 i 条消息顶部相对内容顶部的距离) */
 const offsets = computed(() => {
   const hs = itemH.value;
