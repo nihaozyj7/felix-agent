@@ -270,7 +270,11 @@ function measureAvail(row: HTMLElement, strip: HTMLElement): number {
   const natural = others + gaps + stripNatural;
   const cap = measureCapW(row);
   const rowMax = Number.isFinite(cap) ? Math.min(natural, cap - measureInsets(row)) : natural;
-  return Math.max(0, rowMax - others - gaps - 2);
+  /* 可用宽度不能超过「全部工具都显示时的自然宽」:气泡未被列宽上限限制时本来就不用藏任何一条。
+   * 缺了这个上限会出「工具行看起来是空的、点开却有一个工具」的怪象——末尾 2px 安全余量
+   * 让 avail 比 stripNatural 小 2px,只有 1 条工具时 sum(约 46px) > avail(约 44px) 被误判放不下,
+   * 唯一的 chip 被整个收起,行里只剩图标和「1 个工具调用」。 */
+  return Math.max(0, Math.min(stripNatural, rowMax - others - gaps - 2));
 }
 
 /** 重新计算「哪些调用放得下」 */
