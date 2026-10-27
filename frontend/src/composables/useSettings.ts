@@ -40,7 +40,6 @@ export const DEFAULT_SETTINGS: Settings = {
   disabledSkills: [],
   mcpServers: [],
   skillDirs: [],
-  searchBaseURL: '',
   searchAPIKey: '',
   disableBuiltinSearch: false,
   notifySound: false,
@@ -99,8 +98,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.disabledSkills) base.disabledSkills = [];
   if (!base.mcpServers) base.mcpServers = [];
   if (!base.skillDirs) base.skillDirs = [];
-  /* 内置 MCP(DeepSeek 网页搜索):地址/密钥兜底为空串,开关兜底为布尔 */
-  if (typeof base.searchBaseURL !== 'string') base.searchBaseURL = '';
+  /* 内置 MCP(DeepSeek 网页搜索):密钥兜底为空串,开关兜底为布尔 */
   if (typeof base.searchAPIKey !== 'string') base.searchAPIKey = '';
   if (typeof base.disableBuiltinSearch !== 'boolean') base.disableBuiltinSearch = false;
   return base;

@@ -495,11 +495,11 @@ const toggleBuiltinSearch = (on: boolean) => {
     });
 };
 
-/** 搜索地址/密钥:密钥在每次工具调用时读取,改动即时生效(无需重连) */
-const updateBuiltinSearchField = (key: 'searchBaseURL' | 'searchAPIKey', value: string) => {
+/** 搜索密钥:只走 DeepSeek 官方接口(无需服务地址);每次工具调用时读取,改动即时生效(无需重连) */
+const updateBuiltinSearchField = (value: string) => {
   const v = value.trim();
-  if (draft.value[key] === v) return;
-  const next = { ...draft.value, [key]: v };
+  if (draft.value.searchAPIKey === v) return;
+  const next = { ...draft.value, searchAPIKey: v };
   draft.value = next;
   props.onSave(next);
   markSaving();
@@ -1262,18 +1262,11 @@ const sendHint = computed(
               <div v-if="builtinSearchOn" class="builtin-search-fields">
                 <input
                   class="qs-input grow"
-                  :value="draft.searchBaseURL"
-                  placeholder="搜索服务地址(留空 = https://api.deepseek.com)"
-                  spellcheck="false"
-                  @change="updateBuiltinSearchField('searchBaseURL', ($event.target as HTMLInputElement).value)"
-                />
-                <input
-                  class="qs-input grow"
                   type="password"
                   :value="draft.searchAPIKey"
-                  placeholder="搜索用 API Key(DeepSeek)"
+                  placeholder="搜索用 API Key(DeepSeek 官方)"
                   spellcheck="false"
-                  @change="updateBuiltinSearchField('searchAPIKey', ($event.target as HTMLInputElement).value)"
+                  @change="updateBuiltinSearchField(($event.target as HTMLInputElement).value)"
                 />
               </div>
               <p class="hint builtin-search-note">

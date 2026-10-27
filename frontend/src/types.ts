@@ -311,8 +311,7 @@ export interface Settings {
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
   /* ---- 内置 MCP:DeepSeek 网页搜索(进程内运行,按次计费) ---- */
-  searchBaseURL: string; // 搜索服务地址(空 = 官方默认 https://api.deepseek.com)
-  searchAPIKey: string; // 搜索用密钥(独立于对话密钥)
+  searchAPIKey: string; // 搜索用密钥(独立于对话密钥;服务地址固定为 DeepSeek 官方)
   disableBuiltinSearch: boolean; // 关闭内置「DeepSeek 网页搜索」
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
   notifySound: boolean;
