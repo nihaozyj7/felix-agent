@@ -46,19 +46,12 @@ func safeConvID(convId string) string {
 	return fmt.Sprintf("x-%x", h.Sum32())
 }
 
+// appDataDir 返回应用数据目录(%AppData%\Felix),与 settingsDir 同源
 func appDataDir() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	dir = filepath.Join(dir, "bee")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return dir, nil
+	return appDir()
 }
 
-// workspaceRoot 返回全部对话工作区的根目录 %AppData%\bee\workspace
+// workspaceRoot 返回全部对话工作区的根目录 %AppData%\Felix\workspace
 func workspaceRoot() (string, error) {
 	base, err := appDataDir()
 	if err != nil {

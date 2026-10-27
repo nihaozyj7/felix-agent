@@ -87,16 +87,9 @@ const settingsFile = "settings.json"
  * 避免 deepseek-reasoner 等推理模型/第三方网关拒绝 temperature 参数(400)。 */
 const defaultTemperature = agent.DefaultTemperature
 
+// settingsDir 返回设置与数据所在的应用目录(%AppData%\Felix)
 func settingsDir() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	dir = filepath.Join(dir, "bee")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return dir, nil
+	return appDir()
 }
 
 func defaultSettings() Settings {
