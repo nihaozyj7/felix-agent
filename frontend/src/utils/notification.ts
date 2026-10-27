@@ -1,66 +1,135 @@
 /**
  * 通知提示音:Web Audio API 合成,无需音频资源文件。
- * 三种事件三种音色:授权请求(低-高双音)、问卷提问(高-低双音)、任务完成(上行三连音)。
+ *
+ * 三类事件有各自不同的音高序列(便于听感上区分「需要决策 / 需要填写 / 已完成」):
+ *   - auth:授权请求,低→高双音
+ *   - form:问卷提问,高→低双音
+ *   - done:任务完成,上行三连音
+ *
+ * 音色(波形、包络、音量)由用户在设置里选择的「通知声音」风格决定,见 SOUND_STYLES。
  * AudioContext 惰性创建(首次播放时),失败静默忽略——提示音不应影响主流程。
  */
 
 let ctx: AudioContext | null = null;
+/** 主音量节点:所有音都经它输出,便于统一调整响度 */
+let master: GainNode | null = null;
 
-/** 播放单个音:频率 Hz、起始偏移 s、时长 s、波形、音量 0-1 */
-function playTone(
-  audio: AudioContext,
-  freq: number,
-  startAt: number,
-  dur: number,
-  type: OscillatorType,
-  gain: number
-) {
+/** 通知声音风格(设置项 notifySoundStyle) */
+export type SoundStyle = 'classic' | 'chime' | 'marimba' | 'bell' | 'soft';
+
+/** 设置界面展示用的风格清单 */
+export const SOUND_STYLES: { key: SoundStyle; label: string; desc: string }[] = [
+  { key: 'classic', label: '经典', desc: '正弦波双音,干净清晰(默认)' },
+  { key: 'chime', label: '和弦铃', desc: '余音更长的和弦感,偏柔' },
+  { key: 'marimba', label: '木琴', desc: '三角波短促清脆,穿透力强' },
+  { key: 'bell', label: '铃铛', desc: '长衰减叮声,适合安静环境' },
+  { key: 'soft', label: '柔和', desc: '起音更缓、音量略低,不打扰' },
+];
+
+/** 音色参数:波形 / 单音音量 / 起音时长 / 衰减系数(>1 更长) */
+interface Timbre {
+  type: OscillatorType;
+  gain: number;
+  attack: number;
+  decayScale: number;
+}
+
+/* 音量基准说明:旧实现单音 gain 约 0.15,实际听起来非常小声(相当于系统音量的 15%),
+ * 现在按「用户系统音量给多少,提示音就用多少」的思路把单音 gain 提到 0.5~0.72,
+ * 再经 master(0.95)输出,整体接近满量程;包络仍保留快速起音 + 指数衰减以避免爆音。 */
+const TIMBRES: Record<SoundStyle, Timbre> = {
+  classic: { type: 'sine', gain: 0.72, attack: 0.012, decayScale: 1 },
+  chime: { type: 'sine', gain: 0.6, attack: 0.01, decayScale: 1.7 },
+  marimba: { type: 'triangle', gain: 0.72, attack: 0.005, decayScale: 0.7 },
+  bell: { type: 'sine', gain: 0.62, attack: 0.006, decayScale: 2.3 },
+  soft: { type: 'triangle', gain: 0.5, attack: 0.035, decayScale: 1.35 },
+};
+
+const MASTER_GAIN = 0.95;
+
+/** 音符:频率 Hz、起始偏移 s、时长 s */
+interface Note {
+  freq: number;
+  at: number;
+  dur: number;
+}
+
+function ensureCtx(): AudioContext | null {
+  try {
+    if (!ctx) {
+      ctx = new AudioContext();
+      master = ctx.createGain();
+      master.gain.value = MASTER_GAIN;
+      master.connect(ctx.destination);
+    }
+    /* 浏览器策略:未交互创建的 context 处于 suspended,先恢复 */
+    if (ctx.state === 'suspended') void ctx.resume();
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+/** 播放单个音 */
+function playTone(audio: AudioContext, out: GainNode, n: Note, t: Timbre) {
   const osc = audio.createOscillator();
   const g = audio.createGain();
-  osc.type = type;
-  osc.frequency.value = freq;
+  osc.type = t.type;
+  osc.frequency.value = n.freq;
+  const dur = n.dur * t.decayScale;
+  const start = audio.currentTime + n.at;
   /* 音量包络:快速起音 → 指数衰减,避免爆音与生硬截断 */
-  g.gain.setValueAtTime(0, audio.currentTime + startAt);
-  g.gain.linearRampToValueAtTime(gain, audio.currentTime + startAt + 0.015);
-  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + startAt + dur);
-  osc.connect(g).connect(audio.destination);
-  osc.start(audio.currentTime + startAt);
-  osc.stop(audio.currentTime + startAt + dur + 0.05);
+  g.gain.setValueAtTime(0.0001, start);
+  g.gain.linearRampToValueAtTime(t.gain, start + t.attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  osc.connect(g).connect(out);
+  osc.start(start);
+  osc.stop(start + dur + 0.05);
 }
 
 /** 依次播放一组音 */
-function playNotes(notes: { freq: number; at: number; dur: number; type: OscillatorType; gain: number }[]) {
+function playNotes(notes: Note[], style: SoundStyle) {
+  const audio = ensureCtx();
+  if (!audio || !master) return;
+  const t = TIMBRES[style] ?? TIMBRES.classic;
   try {
-    if (!ctx) ctx = new AudioContext();
-    /* 浏览器策略:未交互创建的 context 处于 suspended,先恢复 */
-    if (ctx.state === 'suspended') void ctx.resume();
-    for (const n of notes) playTone(ctx, n.freq, n.at, n.dur, n.type, n.gain);
+    for (const n of notes) playTone(audio, master, n, t);
   } catch {
     /* 忽略:音频不可用(如无音频设备)时不影响主流程 */
   }
 }
 
-/** 授权请求:双音"叮-咚"(低→高),提示需要决策 */
-export function playAuthSound() {
-  playNotes([
-    { freq: 587, at: 0, dur: 0.14, type: 'sine', gain: 0.16 },
-    { freq: 880, at: 0.14, dur: 0.2, type: 'sine', gain: 0.16 },
-  ]);
+/* 三类事件的音高序列(风格只换音色,不改旋律) */
+const AUTH_NOTES: Note[] = [
+  { freq: 587, at: 0, dur: 0.14 },
+  { freq: 880, at: 0.14, dur: 0.22 },
+];
+const FORM_NOTES: Note[] = [
+  { freq: 784, at: 0, dur: 0.13 },
+  { freq: 523, at: 0.13, dur: 0.22 },
+];
+const DONE_NOTES: Note[] = [
+  { freq: 523, at: 0, dur: 0.12 },
+  { freq: 659, at: 0.1, dur: 0.12 },
+  { freq: 784, at: 0.2, dur: 0.3 },
+];
+
+/** 授权请求:低→高双音,提示需要决策 */
+export function playAuthSound(style: SoundStyle = 'classic') {
+  playNotes(AUTH_NOTES, style);
 }
 
-/** 问卷提问:高-低双音,音色更柔和(triangle),与授权音区分 */
-export function playFormSound() {
-  playNotes([
-    { freq: 784, at: 0, dur: 0.13, type: 'triangle', gain: 0.18 },
-    { freq: 523, at: 0.13, dur: 0.2, type: 'triangle', gain: 0.18 },
-  ]);
+/** 问卷提问:高→低双音,与授权音区分 */
+export function playFormSound(style: SoundStyle = 'classic') {
+  playNotes(FORM_NOTES, style);
 }
 
-/** 任务完成:上行三连音(C5-E5-G5),轻快收尾感 */
-export function playDoneSound() {
-  playNotes([
-    { freq: 523, at: 0, dur: 0.12, type: 'sine', gain: 0.15 },
-    { freq: 659, at: 0.1, dur: 0.12, type: 'sine', gain: 0.15 },
-    { freq: 784, at: 0.2, dur: 0.26, type: 'sine', gain: 0.15 },
-  ]);
+/** 任务完成:上行三连音,轻快收尾感 */
+export function playDoneSound(style: SoundStyle = 'classic') {
+  playNotes(DONE_NOTES, style);
+}
+
+/** 试听:播放该风格的「完成」提示音 */
+export function previewSound(style: SoundStyle) {
+  playDoneSound(style);
 }

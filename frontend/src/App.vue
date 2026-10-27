@@ -23,7 +23,10 @@ import { cutoffStart } from './utils/contextCanvas';
 import { avgSpeed, recordSpeed, recordTokenRatio, SPEED_FALLBACK, tokenRatio } from './utils/speed';
 import { nextStopAfter, scanBatchStops } from './utils/sentences';
 import { blocksToText } from './utils/markdown';
-import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
+import { playAuthSound, playFormSound, playDoneSound, SOUND_STYLES } from './utils/notification';
+
+/** 合法的提示音风格 key(用于旧数据兜底) */
+const SOUND_STYLE_KEYS: string[] = SOUND_STYLES.map((s) => s.key);
 import {
   applyStreamEvent,
   buildPlayView,
@@ -134,6 +137,7 @@ const DEFAULT_SETTINGS: Settings = {
   mcpServers: [],
   skillDirs: [],
   notifySound: false,
+  notifySoundStyle: 'classic',
   autoContinue: true,
 };
 
@@ -152,6 +156,7 @@ function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings 
   if (base.titleModel && !base.models.includes(base.titleModel)) base.titleModel = '';
   if (base.startMode !== 'last') base.startMode = 'new';
   if (typeof base.notifySound !== 'boolean') base.notifySound = false;
+  if (!SOUND_STYLE_KEYS.includes(base.notifySoundStyle)) base.notifySoundStyle = 'classic';
   if (typeof base.autoContinue !== 'boolean') base.autoContinue = true;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
@@ -1294,7 +1299,7 @@ const sendPrompt = (
          * 预算内补完,既不会瞬间全量跳变,也不会无限拖。 */
         ensurePlay();
         /* 任务完成提示音(开关开启时) */
-        if (settings.value.notifySound) playDoneSound();
+        if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle);
         break;
       }
       case 'error': {
@@ -1329,7 +1334,7 @@ const sendPrompt = (
           };
         }
         /* 授权请求提示音(开关开启时) */
-        if (settings.value.notifySound) playAuthSound();
+        if (settings.value.notifySound) playAuthSound(settings.value.notifySoundStyle);
         break;
       case 'tool_form':
         /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
@@ -1353,7 +1358,7 @@ const sendPrompt = (
             };
           }
           /* 问卷提问提示音(开关开启时) */
-          if (settings.value.notifySound) playFormSound();
+          if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle);
           /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
           if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
         }
