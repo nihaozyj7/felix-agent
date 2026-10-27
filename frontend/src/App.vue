@@ -37,6 +37,7 @@ import type {
   PastedImage,
   PathInspect,
   PickedImage,
+  PromptInfo,
   Settings,
   TextPreview,
   ThinkingLevel,
@@ -1199,6 +1200,42 @@ const openSkillDir = (path: string): void => {
   go?.main?.App?.OpenDirInExplorer?.(path);
 };
 
+/* ---------- 设置面板的提示词片段回调 ---------- */
+const listPrompts = async (): Promise<PromptInfo[]> => {
+  const go = window.go;
+  if (!go?.main?.App?.ListPrompts) {
+    throw new Error('浏览器预览模式不支持编辑提示词,请运行 wails dev 后使用');
+  }
+  return go.main.App.ListPrompts();
+};
+
+const savePrompt = async (key: string, text: string): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.SavePrompt) throw new Error('浏览器预览模式不支持编辑提示词');
+  await go.main.App.SavePrompt(key, text);
+};
+
+const resetPrompt = async (key: string): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.ResetPrompt) throw new Error('浏览器预览模式不支持编辑提示词');
+  await go.main.App.ResetPrompt(key);
+};
+
+const previewPrompt = async (key: string, text: string): Promise<string> => {
+  const go = window.go;
+  if (!go?.main?.App?.PreviewPrompt) throw new Error('浏览器预览模式不支持编辑提示词');
+  return go.main.App.PreviewPrompt(key, text);
+};
+
+/** 提示词片段目录(%AppData%\Felix\prompts):设置面板展示与「打开目录」用 */
+const promptDir = ref('');
+const loadPromptDir = async (): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.PromptDir) return;
+  promptDir.value = await go.main.App.PromptDir();
+};
+loadPromptDir();
+
 /* ---------- 全局快捷键 ---------- */
 const onKeyB = (e: KeyboardEvent) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
@@ -1395,6 +1432,11 @@ const toggleTheme = () =>
     :onDefaultSkillDir="defaultSkillDir"
     :onBrowseFolder="browseFolder"
     :onOpenDir="openSkillDir"
+    :onListPrompts="listPrompts"
+    :onSavePrompt="savePrompt"
+    :onResetPrompt="resetPrompt"
+    :onPreviewPrompt="previewPrompt"
+    :promptDir="promptDir"
   />
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog
