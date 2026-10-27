@@ -70,10 +70,7 @@ func TestGitExternalRevert(t *testing.T) {
 	if r2 := a.CommitWorkspace(conv, "第二次", "", msgs); !r2.Committed {
 		t.Fatalf("第二次提交失败: %+v", r2)
 	}
-	if got := len(a.ListWorkspaceCommits(conv)); got != 2 {
-		t.Fatalf("提交历史数 = %d, want 2", got)
-	}
-	rv := a.RevertWorkspace(conv, r1.Hash)
+	rv := a.RevertWorkspaceCode(conv, r1.Hash)
 	if !rv.Ok {
 		t.Fatalf("回退失败: %+v", rv)
 	}
@@ -118,31 +115,6 @@ func TestConversationSnapshotExternal(t *testing.T) {
 	// LoadConversation 读回
 	if got := a.LoadConversation(conv); got.Title != "标题" {
 		t.Fatalf("LoadConversation title = %q", got.Title)
-	}
-
-	// 提交 + 回退:快照按 commit 关联
-	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r1 := a.CommitWorkspace(conv, "第一次", "", json.RawMessage(`[{"role":"user","content":"one"}]`))
-	if !r1.Committed {
-		t.Fatalf("首次提交失败: %+v", r1)
-	}
-	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if r2 := a.CommitWorkspace(conv, "第二次", "", json.RawMessage(`[{"role":"user","content":"two"}]`)); !r2.Committed {
-		t.Fatalf("第二次提交失败: %+v", r2)
-	}
-
-	// 回退到第一次 → 恢复第一次关联的快照
-	rv := a.RevertWorkspace(conv, r1.Hash)
-	if !rv.Ok || rv.Snapshot == nil || rv.Snapshot.Title != "第一次" {
-		t.Fatalf("回退应恢复第一次的快照: %+v", rv)
-	}
-	// 当前快照也同步回退
-	if cur := a.LoadConversation(conv); cur.Title != "第一次" {
-		t.Fatalf("当前快照应同步回退, got title=%q", cur.Title)
 	}
 
 	// 删除对话后快照一并清理

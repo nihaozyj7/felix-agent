@@ -176,13 +176,6 @@ export interface WailsWorkspaceDeleteImpact {
   truncated: boolean;
 }
 
-export interface WailsRevertResult {
-  hash: string;
-  ok: boolean;
-  error: string;
-  snapshot?: WailsConvSnapshot;
-}
-
 /** 只回退工作区代码到指定版本(对话截断由前端按消息处理) */
 export interface WailsRevertCodeResult {
   hash: string;
@@ -278,10 +271,8 @@ declare global {
           SaveConversation: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
           /** 对话持久化:按需读回消息正文 */
           LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;
-          RevertWorkspace: (convId: string, hash: string) => Promise<WailsRevertResult>;
           /** 只回退工作区代码到指定版本(气泡「回退到此回复」用,不动对话快照) */
           RevertWorkspaceCode: (convId: string, hash: string) => Promise<WailsRevertCodeResult>;
-          GetWorkspaceStatus: (convId: string) => Promise<{ isRepo: boolean; changed: number; files: string[] }>;
         };
       };
     };

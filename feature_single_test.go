@@ -627,7 +627,7 @@ func TestGenerateMetaAndFetchModels(t *testing.T) {
 
 /* ---------------- git 提交 / 状态 / 回退 ---------------- */
 
-func TestCommitStatusRevert(t *testing.T) {
+func TestCommitAndRevertCode(t *testing.T) {
 	isolateAppData(t)
 	a := &App{}
 	conv := "conv-git"
@@ -648,27 +648,16 @@ func TestCommitStatusRevert(t *testing.T) {
 	if r2.Committed {
 		t.Fatal("无改动仍产生提交")
 	}
-	// 状态干净
-	if st := a.GetWorkspaceStatus(conv); st.Changed != 0 {
-		t.Fatalf("提交后状态应为干净: %+v", st)
-	}
-	// 修改文件 → 状态变化 → 第二次提交
+	// 修改文件 → 第二次提交
 	if err := os.WriteFile(filepath.Join(ws, "plan.md"), []byte("v2"), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	if st := a.GetWorkspaceStatus(conv); st.Changed != 1 {
-		t.Fatalf("修改后 changed = %d", st.Changed)
 	}
 	r3 := a.CommitWorkspace(conv, "第二次", "", msgs)
 	if !r3.Committed {
 		t.Fatalf("第二次提交失败: %+v", r3)
 	}
-	commits := a.ListWorkspaceCommits(conv)
-	if len(commits) != 2 {
-		t.Fatalf("提交历史数 = %d", len(commits))
-	}
-	// 回退到第一次:文件恢复 + 快照返回
-	rv := a.RevertWorkspace(conv, r.Hash)
+	// 回退到第一次:文件恢复
+	rv := a.RevertWorkspaceCode(conv, r.Hash)
 	if !rv.Ok {
 		t.Fatalf("回退失败: %+v", rv)
 	}
@@ -676,11 +665,8 @@ func TestCommitStatusRevert(t *testing.T) {
 	if err != nil || string(data) != "v1" {
 		t.Fatalf("回退后 plan = %q err=%v", string(data), err)
 	}
-	if rv.Snapshot == nil || rv.Snapshot.Title != "第一次" {
-		t.Fatalf("快照未恢复: %+v", rv.Snapshot)
-	}
 	// 非法 hash 回退报错
-	if rv := a.RevertWorkspace(conv, "deadbeef"); rv.Ok {
+	if rv := a.RevertWorkspaceCode(conv, "deadbeef"); rv.Ok {
 		t.Fatal("非法 hash 回退应失败")
 	}
 }

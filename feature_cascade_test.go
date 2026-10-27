@@ -213,7 +213,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "notes.md"), []byte("modified"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rv := a.RevertWorkspace(conv, r.Hash)
+	rv := a.RevertWorkspaceCode(conv, r.Hash)
 	if !rv.Ok {
 		t.Fatalf("回退失败: %+v", rv)
 	}

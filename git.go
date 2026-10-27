@@ -21,9 +21,9 @@ import (
  * 每个对话有一个内置回退 git 仓库(懒初始化),元数据(objects/refs 等)位于
  * %AppData%\bee\git\<convId>,工作区目录本身不生成 .git —— 与用户自身的版本管理
  * 完全隔离。agent 对话完成(有文件修改)时,前端调用 CommitWorkspace 把工作区文件
- * 改动提交一次,并把对话快照关联到该提交(存于 git 目录 snapshots/<hash>.json)。
- * 用户可以查看提交历史并回退——回退同时恢复当时的代码(工作区文件)与对话快照
- * (前端据此恢复对话消息)。对话快照与 git 元数据均为程序自身数据,均不落在工作区。
+ * 改动提交一次,并把对话快照写到 %AppData%\bee\conversations\<convId>.json。
+ * 气泡「回退到此回复」通过 RevertWorkspaceCode 把工作区文件硬回退到该版本,
+ * 对话截断由前端按消息处理。对话快照与 git 元数据均为程序自身数据,均不落在工作区。
  */
 
 const convSnapshotFile = "conversation.json"
@@ -57,17 +57,6 @@ func convSnapshotPath(convId string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "conversations", safeConvID(convId)+".json"), nil
-}
-
-// commitSnapshotPath 返回某提交关联的对话快照路径(%AppData%\bee\git\<convId>\snapshots\<hash>.json)。
-// CommitWorkspace 提交成功后把当次快照写到此处,RevertWorkspace 据此恢复对话。
-// hash 为 CommitWorkspace 生成的提交 hash,或 RevertWorkspace 已通过 Reset 校验的合法提交 hash。
-func commitSnapshotPath(convId, hash string) (string, error) {
-	gitDir, err := gitDirFor(convId)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(gitDir, "snapshots", hash+".json"), nil
 }
 
 // openWorkspaceRepo 以「元数据在 gitDir、工作区在 ws」的方式打开回退仓库。
@@ -218,12 +207,6 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	// 提交成功后计算本轮文件变更(对比父提交),供前端展示在对话末尾
 	diff := workspaceDiffFor(repo, hash)
-	// 把本次对话快照关联到该提交(供回退恢复对话);写失败不阻塞提交结果
-	if csPath, cerr := commitSnapshotPath(convId, hash.String()); cerr == nil {
-		if err := os.MkdirAll(filepath.Dir(csPath), 0o755); err == nil {
-			_ = os.WriteFile(csPath, data, 0o644)
-		}
-	}
 	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg, Diff: diff}
 }
 
@@ -310,100 +293,11 @@ func diffLineCounts(text string) (added, removed int) {
 	return
 }
 
-// WorkspaceCommit 一条提交记录
-type WorkspaceCommit struct {
-	Hash    string `json:"hash"`
-	Short   string `json:"short"`
-	Message string `json:"message"`
-	When    string `json:"when"`
-	Files   int    `json:"files"`
-}
-
-// ListWorkspaceCommits 列出工作区的提交历史(新→旧)
-func (a *App) ListWorkspaceCommits(convId string) []WorkspaceCommit {
-	ws, err := workspaceFor(convId)
-	if err != nil {
-		return nil
-	}
-	gitDir, err := gitDirFor(convId)
-	if err != nil {
-		return nil
-	}
-	repo, err := openWorkspaceRepo(ws, gitDir)
-	if err != nil {
-		return nil // 尚无仓库 → 无提交
-	}
-	iter, err := repo.Log(&git.LogOptions{})
-	if err != nil {
-		return nil
-	}
-	defer iter.Close()
-	var out []WorkspaceCommit
-	_ = iter.ForEach(func(c *object.Commit) error {
-		if len(out) >= 50 {
-			return nil
-		}
-		files := 0
-		if st, err := c.Stats(); err == nil {
-			files = len(st)
-		}
-		out = append(out, WorkspaceCommit{
-			Hash:    c.Hash.String(),
-			Short:   c.Hash.String()[:7],
-			Message: c.Message,
-			When:    c.Committer.When.Local().Format("2006-01-02 15:04"),
-			Files:   files,
-		})
-		return nil
-	})
-	return out
-}
-
 // RevertResult 回退结果
 type RevertResult struct {
-	Hash     string        `json:"hash"` // 回退到的提交 hash
-	Ok       bool          `json:"ok"`
-	Error    string        `json:"error"`
-	Snapshot *ConvSnapshot `json:"snapshot,omitempty"` // 该提交的对话快照(前端恢复对话用)
-}
-
-// RevertWorkspace 把工作区回退到指定提交(硬回退),返回该提交的对话快照。
-func (a *App) RevertWorkspace(convId, hash string) RevertResult {
-	ws, err := workspaceFor(convId)
-	if err != nil {
-		return RevertResult{Error: "工作区不可用"}
-	}
-	gitDir, err := gitDirFor(convId)
-	if err != nil {
-		return RevertResult{Error: "该对话尚无版本历史"}
-	}
-	repo, err := openWorkspaceRepo(ws, gitDir)
-	if err != nil {
-		return RevertResult{Error: "该对话尚无版本历史"}
-	}
-	wt, err := repo.Worktree()
-	if err != nil {
-		return RevertResult{Error: err.Error()}
-	}
-	if err := wt.Reset(&git.ResetOptions{Commit: plumbing.NewHash(hash), Mode: git.HardReset}); err != nil {
-		return RevertResult{Error: "回退失败:" + err.Error()}
-	}
-	// 读取该提交关联的对话快照(工作区外 snapshots/<hash>.json),并同步当前快照
-	var snap *ConvSnapshot
-	if csPath, cerr := commitSnapshotPath(convId, hash); cerr == nil {
-		if data, err := os.ReadFile(csPath); err == nil {
-			var s ConvSnapshot
-			if json.Unmarshal(data, &s) == nil {
-				snap = &s
-				if curPath, _ := convSnapshotPath(convId); curPath != "" {
-					if err := os.MkdirAll(filepath.Dir(curPath), 0o755); err == nil {
-						_ = os.WriteFile(curPath, data, 0o644)
-					}
-				}
-			}
-		}
-	}
-	return RevertResult{Hash: hash, Ok: true, Snapshot: snap}
+	Hash  string `json:"hash"` // 回退到的提交 hash
+	Ok    bool   `json:"ok"`
+	Error string `json:"error"`
 }
 
 // RevertWorkspaceCode 只把工作区文件硬回退到指定版本,不改动对话快照。
@@ -439,41 +333,3 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	return RevertResult{Hash: target.String(), Ok: true}
 }
 
-// WorkspaceStatus 工作区当前 git 状态(未提交改动数)
-type WorkspaceStatus struct {
-	IsRepo  bool     `json:"isRepo"`
-	Changed int      `json:"changed"` // 未提交改动文件数
-	Files   []string `json:"files"`
-}
-
-// GetWorkspaceStatus 返回工作区是否有未提交改动(供前端显示提示)
-func (a *App) GetWorkspaceStatus(convId string) WorkspaceStatus {
-	ws, err := workspaceFor(convId)
-	if err != nil {
-		return WorkspaceStatus{}
-	}
-	gitDir, err := gitDirFor(convId)
-	if err != nil {
-		return WorkspaceStatus{}
-	}
-	repo, err := openWorkspaceRepo(ws, gitDir)
-	if err != nil {
-		return WorkspaceStatus{}
-	}
-	wt, err := repo.Worktree()
-	if err != nil {
-		return WorkspaceStatus{}
-	}
-	st, err := wt.Status()
-	if err != nil {
-		return WorkspaceStatus{IsRepo: true}
-	}
-	var files []string
-	for f, s := range st {
-		if s.Worktree != git.Unmodified || s.Staging != git.Unmodified {
-			files = append(files, f)
-		}
-	}
-	sort.Strings(files)
-	return WorkspaceStatus{IsRepo: true, Changed: len(files), Files: files}
-}
