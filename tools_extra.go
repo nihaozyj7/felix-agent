@@ -240,6 +240,10 @@ func init() {
 				if err != nil {
 					return nil
 				}
+				// 用户已停止/请求已取消:立刻收工
+				if walkCanceled(ctx) {
+					return filepath.SkipAll
+				}
 				if d.IsDir() {
 					// 跳过 .git / node_modules 等目录,不进入遍历(与 grep 一致)
 					if p != dir && isSkipDir(d.Name()) {
