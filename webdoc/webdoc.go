@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -116,13 +117,13 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	// HTTP 直取(单独更短的超时,给浏览器阶段留时间)
 	httpCtx, cancelHTTP := context.WithTimeout(ctx, minDuration(timeout, httpOnlyTimeout))
 	defer cancelHTTP()
-	res, httpErr := fetchViaHTTP(httpCtx, target, opts.MaxChars)
+	res, rawHTML, httpErr := fetchViaHTTP(httpCtx, target, opts.MaxChars)
 	if mode == ModeHTTP {
 		return res, httpErr
 	}
 
 	// auto:判断是否需要浏览器补抓
-	need, reason := shouldRender(res, httpErr)
+	need, reason := shouldRender(res, httpErr, rawHTML)
 	if !need {
 		return res, httpErr
 	}
@@ -145,16 +146,16 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 }
 
 // httpOnlyTimeout 单独 HTTP 直取的超时上限。
-const httpOnlyTimeout = 20 * time.Second
+const httpOnlyTimeout = 12 * time.Second
 
-// fetchViaHTTP 只用 HTTP 抓取并转成 Markdown。
-func fetchViaHTTP(ctx context.Context, target string, maxChars int) (*Result, error) {
+// fetchViaHTTP 只用 HTTP 抓取并转成 Markdown,同时返回原始 HTML(供 JS 渲染判定用)。
+func fetchViaHTTP(ctx context.Context, target string, maxChars int) (*Result, string, error) {
 	doc, err := httpFetch(ctx, target)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if doc.status >= 400 {
-		return nil, fmt.Errorf("HTTP %d %s(%s)", doc.status, http.StatusText(doc.status), doc.finalURL)
+		return nil, doc.body, fmt.Errorf("HTTP %d %s(%s)", doc.status, http.StatusText(doc.status), doc.finalURL)
 	}
 	title, markdown := docToMarkdown(doc)
 	res := &Result{
@@ -163,24 +164,58 @@ func fetchViaHTTP(ctx context.Context, target string, maxChars int) (*Result, er
 		Markdown:   markdown,
 		StatusCode: doc.status,
 	}
-	if looksDynamic(res) {
-		res.Note = "页面正文疑似由 JS 动态渲染,当前内容可能不完整"
+	if dynamic, _ := shouldRender(res, nil, doc.body); dynamic {
+		res.Note = "页面正文疑似由 JS 动态渲染,内容可能不完整(可用 mode=browser 重试)"
 	}
 	clipResult(res, maxChars)
-	return res, nil
+	return res, doc.body, nil
+}
+
+// appShellRe 匹配「JS 挂载点」空容器,如 <div id="root"></div>、<div id="app"> </div>。
+var appShellRe = regexp.MustCompile(`(?is)<(div|main|section)[^>]*(id|class)=["'][^"']*\b(root|app|__next|__nuxt|app-root|mount)\b[^"']*["'][^>]*>\s*</`)
+
+// loadingHints 页面上出现这些提示通常意味着正文由 JS 加载。
+var loadingHints = []string{
+	"enable javascript", "requires javascript", "javascript is disabled",
+	"请开启 javascript", "请启用javascript", "请启用 javascript",
+	"正在加载", "加载中", "loading...", "loading…",
 }
 
 // shouldRender 判断 auto 模式下是否需要改用浏览器渲染,并给出中文原因。
-func shouldRender(res *Result, httpErr error) (bool, string) {
+// rawHTML 是 HTTP 直取到的原始 HTML,用于识别「JS 挂载点空壳」这类信号。
+func shouldRender(res *Result, httpErr error, rawHTML string) (bool, string) {
+	body := ""
+	if res != nil {
+		body = strings.TrimSpace(res.Markdown)
+	}
+	bodyLen := len([]rune(body))
 	switch {
 	case httpErr != nil:
 		return true, "HTTP 直取失败"
-	case res == nil || strings.TrimSpace(res.Markdown) == "":
+	case res == nil || body == "":
 		return true, "HTTP 直取无正文"
-	case looksDynamic(res):
-		return true, "正文疑似 JS 渲染"
+	case hasLoadingHint(body):
+		return true, "页面提示需要 JS 或仍在加载"
+	case bodyLen < 400 && appShellRe.MatchString(rawHTML):
+		return true, "页面主体是 JS 挂载点(需渲染)"
+	case bodyLen < 400 && len(rawHTML) > 20000:
+		return true, "HTML 很大但正文过少(疑为 JS 渲染)"
 	}
 	return false, ""
+}
+
+// hasLoadingHint 检查正文里是否只有"加载中/需要 JS"之类的占位提示。
+func hasLoadingHint(body string) bool {
+	if body == "" {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, hint := range loadingHints {
+		if strings.Contains(lower, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 // minDuration 取较小值。

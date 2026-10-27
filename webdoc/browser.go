@@ -29,13 +29,14 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// 渲染等待参数:页面 readyState 与 DOM 稳定窗口
 const (
 	// browserStartTimeout 等待浏览器打开调试端口的超时。
 	browserStartTimeout = 20 * time.Second
 	// browserLoadTimeout 等待页面 readyState=complete 的超时。
-	browserLoadTimeout = 25 * time.Second
+	browserLoadTimeout = 12 * time.Second
 	// browserStableWindow 页面文本长度保持不变的判定窗口(让 SPA 渲染完)。
-	browserStableWindow = 5 * time.Second
+	browserStableWindow = 2500 * time.Millisecond
 	// browserStableTicks 文本长度连续多少次不变视为渲染完成。
 	browserStableTicks = 3
 )
@@ -392,6 +393,13 @@ func waitPageReady(ctx context.Context, c *cdpConn) error {
 			return loadCtx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
+	}
+
+	// 先固定等 1s,给首屏脚本执行时间(否则 readyState 刚 complete 就判定稳定,拿到空壳)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(minDuration(browserStableWindow/2, time.Second)):
 	}
 
 	// 正文长度连续稳定若干次即认为渲染完成(最多等 browserStableWindow)

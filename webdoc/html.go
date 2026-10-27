@@ -57,17 +57,3 @@ func collapseBlank(s string) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// looksDynamic 判断正文是否疑似"空壳页面"(需要 JS 才有内容)。
-func looksDynamic(res *Result) bool {
-	body := strings.TrimSpace(res.Markdown)
-	if len([]rune(body)) < 400 {
-		return true
-	}
-	lower := strings.ToLower(body)
-	for _, hint := range []string{"enable javascript", "requires javascript", "请开启 javascript", "请启用javascript", "正在加载", "loading..."} {
-		if strings.Contains(lower, hint) {
-			return true
-		}
-	}
-	return false
-}

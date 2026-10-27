@@ -187,7 +187,7 @@ func TestFetchDynamicNote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch 报错: %v", err)
 	}
-	if !looksDynamic(res) || res.Note == "" {
+	if res.Note == "" || !strings.Contains(res.Note, "JS") {
 		t.Fatalf("空壳页面应提示需要 JS 渲染,note=%q", res.Note)
 	}
 }
