@@ -19,6 +19,7 @@ $env:LAB_SKILL_FILE = "docs\promptlab\explore-v3.md"   # 可选:用外部文件�
 go test -tags promptlab -run TestLabSingleStep -v -timeout 900s   # 会不会加载技能
 go test -tags promptlab -run TestLabExplore   -v -timeout 1800s   # 全流程 A/B
 go test -tags promptlab -run TestLabAblation  -v -timeout 1800s   # 消融:强制注入正文
+go test -tags promptlab -run TestLabExploreInline -v -timeout 1800s  # 常驻 vs 按需加载(三臂)
 ```
 
 ## 两种失败模式,必须分开测
@@ -48,7 +49,7 @@ go test -tags promptlab -run TestLabAblation  -v -timeout 1800s   # 消融:强�
 | A 基线(禁用 explore) | 12 | 2 | 9226 | ~1342 | 8 | 100% | ~8970 | ~12s |
 | B explore **v1**(原版,约 1800 字) | 18 | 3 | 7472 | 1067 | 13 | 100% | **13317** | 13.9s |
 | B explore **v2**(约 700 字) | 16 | 3 | 6691 | 900 | 9 | 100% | **11172** | 12.7s |
-| B explore **v3**(约 270 字,现行) | 18 | 3 | 7049 | 887 | 9 | 100% | **10666** | 13.8s |
+| B explore **v3**(约 270 字,已退役) | 18 | 3 | 7049 | 887 | 9 | 100% | **10666** | 13.8s |
 | **C v3 正文强制注入(等价常驻)** | 14 | 2 | 7049 | 991 | 14 | 100% | **8289** | 10.5s |
 
 单步触发率(`TestLabSingleStep`):有 explore 时 5/6 = **83%** 会主动 `use_skill`;禁用后 0%。
@@ -76,14 +77,34 @@ go test -tags promptlab -run TestLabAblation  -v -timeout 1800s   # 消融:强�
 - 因此 explore 技能的边际价值只在**大型探索任务**上才可能为正:只有「整读要花掉
   远超 4k token」的场景,才能抵消一次额外往返。
 
-## 待决事项
+## 待决事项 → 已决策(2026)
 
-- 是否把 v3 的探索纪律改为**常驻 system prompt**(消融数据支持),而不是靠 `use_skill`:
-  常驻会让所有对话多约 130 token/轮(稳定前缀,首次后基本命中缓存),
-  但省掉探索任务的一次完整往返。
-- 换模型(尤其推理模型)必须重测:本结论绑定 `deepseek-flash`。
+**决定:探索纪律改为常驻 system prompt,并退役 `explore` 技能。**
+
+`TestLabExploreInline` 三臂对照(deepseek-flash、temperature 0、n=6;三臂在同一进程内切换
+`exploreDisciplineInline`,除该开关外条件完全一致):
+
+| 组 | 工具轮数 | prompt tokens | read 字节 | 答案字数 | 引用数 | 召回 | 耗时 |
+|---|---|---|---|---|---|---|---|
+| A 常驻前基线(不常驻 + 禁技能) | 2 | **8968** | 9226 | 1418 | 8 | 100% | 14.8s |
+| B **纪律常驻** + 禁技能 | 2 | **8400** | 7203 | 1034 | **13** | 100% | **13.1s** |
+| C 纪律常驻 + 技能仍启用 | 2 | **8610** | 7203 | 811 | 8 | 100% | — |
+
+B 相对 A:`prompt tokens −568(−6.3%)`、`read 字节 −2023(−22%)`、`答案字数 −384(−27%)`、
+`引用数 8 → 13(+62%)`、`耗时 −1.7s(−11%)`、召回率不变。首动作合规率(grep/glob/ls 打头)
+A 与 B 都是 **100%**,C 只有 **50%**(另一半会话把首个动作花在 `use_skill` 上)。
+
+由此得到两条新结论:
+
+- **常驻严格优于按需加载**:省掉 `use_skill` 的一次完整往返,同时答案更短、引用更密。
+- **常驻之后必须退役技能**:同一纪律既常驻又保留技能 = 重复计费(C 组 tokens 比 B 高 2.5%,
+  且出现「先 use_skill 再干活」的无效首步)。故 `explore` 已移入 `retiredBuiltinSkills`,
+  落地过的旧文件在内容与历史内置版本一致(用户未编辑)时自动清理。
+
+仍待注意:换模型(尤其推理模型)必须重测,本结论绑定 `deepseek-flash`。
 
 ## 版本记录
 
 - `explore-v2.md`:中间版本(四步法简化 + 压缩纪律),已废弃,仅作对比留存。
-- `explore-v3.md`:现行版本,与 `skill.go` 中 `builtinSkills["explore"]` 一致。
+- `explore-v3.md`:技能形态的最后一版,现**已退役**;其两条纪律已移入 `memory.go` 的
+  `exploreDisciplineText`,作为常驻 system prompt(见上方「已决策」)。

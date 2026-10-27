@@ -55,8 +55,12 @@ func defaultSkillDir() string {
 // 下次启动恢复默认内容。
 //
 // coding:编程工作流指导,靠 use_skill 按需加载,不常驻 system prompt。
-// explore:代码库探索与信息压缩协议——用最少上下文拿到结论,把细节留在工具调用里。
-// description 写强触发词,模型在对应任务时会主动 use_skill 加载正文。
+//
+// 注:原 explore(代码库探索纪律)已**退役**——promptlab 实测(见 docs/promptlab/README.md)
+// 显示 use_skill 按需加载要多一次完整往返(约 4k token),而同样纪律常驻 system prompt
+// 只需正文 token × 轮数;常驻后若仍保留技能,实测 prompt tokens +2.5%、首动作合规率
+// 从 100% 掉到 50%(一半会话把首个动作花在 use_skill 上)。故纪律已移入 memory.go 的
+// exploreDisciplineText 常驻段,技能本体移到 retiredBuiltinSkills 做清理。
 var builtinSkills = map[string]string{
 	"coding": `---
 name: coding
@@ -224,6 +228,16 @@ description: 编程工作流指导。当需要编写、修改、调试代码,或
 
 - 方便后续轮次续接上下文、避免重复劳动。
 `,
+}
+
+// retiredBuiltinSkills 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文。
+//
+// 退役不等于「用户手里的文件凭空消失」:清理规则是仅当文件内容与该历史正文完全一致
+// (即用户从未编辑)时才删除该技能目录;用户改动过的一律保留,并可在设置界面手动停用。
+//
+// explore 的退役理由见 builtinSkills 上方注释与 docs/promptlab/README.md:
+// 纪律已常驻 system prompt,再用 use_skill 加载属于重复计费。
+var retiredBuiltinSkills = map[string]string{
 	"explore": `---
 name: explore
 description: 代码库探索与信息压缩协议。当问题需要先读多个文件才能回答(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」「这个配置项怎么生效」),或需要摸清陌生项目/模块结构时,务必先用 use_skill 加载本技能。
@@ -259,6 +273,32 @@ func ensureBuiltinSkillsIn(root string) {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			log.Printf("写入内置技能失败 %s: %v", path, err)
 		}
+	}
+	retireBuiltinSkillsIn(root)
+}
+
+// retireBuiltinSkillsIn 清理已退役的内置技能:仅当文件内容与历史内置正文完全一致
+// (用户从未编辑)时删除其目录,避免残留技能继续占用索引、诱导模型多跑一次 use_skill。
+// 用户编辑过的内容一律保留。
+func retireBuiltinSkillsIn(root string) {
+	if root == "" {
+		return
+	}
+	for name, legacy := range retiredBuiltinSkills {
+		dir := filepath.Join(root, name)
+		path := filepath.Join(dir, "SKILL.md")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue // 不存在:无需清理
+		}
+		if normalizeEOL(string(data)) != normalizeEOL(legacy) {
+			continue // 用户编辑过,保留
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("清理已退役技能失败 %s: %v", dir, err)
+			continue
+		}
+		log.Printf("已退役内置技能 %s(其纪律已改为常驻 system prompt)", name)
 	}
 }
 
