@@ -113,20 +113,26 @@ defineExpose({ jumpToMsg });
         <PanelLeftOpenIcon v-if="sidebarCollapsed" />
         <PanelLeftCloseIcon v-else />
       </button>
-      <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis">{{ title }}</span>
-      <div class="flex-1"></div>
-      <button class="icon-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
-        <FolderPlusIcon />
-      </button>
-      <button class="icon-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
-        <HistoryIcon />
-      </button>
-      <button class="icon-btn" title="清空对话" aria-label="清空对话" @click="onClear">
-        <TrashIcon />
-      </button>
-      <button class="icon-btn" title="新建对话" aria-label="新建对话" @click="onNew">
-        <ChatBubbleIcon />
-      </button>
+      <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
+      <div class="flex-1 min-w-2"></div>
+      <div class="flex-none flex items-center gap-1">
+        <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace">
+          <FolderPlusIcon />
+          <span class="pane-btn-label">新建</span>
+        </button>
+        <button class="pane-btn" title="版本历史(回退对话与代码)" aria-label="版本历史" @click="onHistory">
+          <HistoryIcon />
+          <span class="pane-btn-label">历史</span>
+        </button>
+        <button class="pane-btn" title="清空对话" aria-label="清空对话" @click="onClear">
+          <TrashIcon />
+          <span class="pane-btn-label">清空</span>
+        </button>
+        <button class="pane-btn" title="新建对话" aria-label="新建对话" @click="onNew">
+          <ChatBubbleIcon />
+          <span class="pane-btn-label">新对话</span>
+        </button>
+      </div>
     </div>
     <MessageList
       ref="listRef"
