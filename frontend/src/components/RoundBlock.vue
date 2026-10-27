@@ -74,13 +74,12 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/** 概览行右侧 meta(工具调用数 + 失败数;流式中补上已用时长,
- * 因为本轮还没有正文时执行态行不再重复列出工具名,时长信息由这里承担) */
+/** 概览行右侧 meta(只显示工具调用数与失败数,不显示耗时——
+ * 时间信息统一由气泡右下角外侧的 .reply-elapsed 与完成后的 StatsLine 承担) */
 const metaText = computed(() => {
   if (toolSegs.value.length === 0) return '';
   const parts = [`${toolSegs.value.length} 个工具调用`];
   if (failedCount.value > 0) parts.push(`${failedCount.value} 个失败`);
-  if (props.streaming && props.elapsed) parts.push(props.elapsed);
   return parts.join(' · ');
 });
 
