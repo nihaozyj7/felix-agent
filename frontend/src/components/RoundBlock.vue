@@ -73,12 +73,15 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/** 概览行右侧 meta(只有工具调用数,正文行/概览行都不再显示耗时与速率) */
-const metaText = computed(() =>
-  toolSegs.value.length > 0
-    ? `${toolSegs.value.length} 个工具调用${failedCount.value > 0 ? ` · ${failedCount.value} 个失败` : ''}`
-    : ''
-);
+/** 概览行右侧 meta(工具调用数 + 失败数;流式中补上已用时长,
+ * 因为本轮还没有正文时执行态行不再重复列出工具名,时长信息由这里承担) */
+const metaText = computed(() => {
+  if (toolSegs.value.length === 0) return '';
+  const parts = [`${toolSegs.value.length} 个工具调用`];
+  if (failedCount.value > 0) parts.push(`${failedCount.value} 个失败`);
+  if (props.streaming && props.elapsed) parts.push(props.elapsed);
+  return parts.join(' · ');
+});
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
@@ -113,15 +116,22 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
   return null;
 });
 
-/** 执行态行(等待 / 思考中 / 工具执行中)是否显示:
- * 工具调用条已经开始承担展示(本块已有正文)时,执行态改由工具条尾部的徽标表示,
- * 不再额外占一行;正文输出中也不显示(正文本身就在流式增长)。 */
+/** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
+ * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中转圈 + 思考中/等待响应徽标),
+ * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
+ * 其余情况(还没有任何内容可看)必须给出一行状态,否则气泡内容区会整片空白。 */
 const showStatus = computed(() => {
   if (!props.streaming) return false;
-  const st = state.value;
-  if (st !== 'waiting' && st !== 'thinking' && st !== 'tools') return false;
-  return !(showTools.value && bodySegs.value.length > 0);
+  if (showTools.value) return false;
+  if (bodySegs.value.length > 0) return false;
+  return true;
 });
+
+/** 状态行实际用的状态:流式中但没有任何段在进行(上一段已闭合、下一段还没到)时
+ * 按「等待响应」展示——直接给 done 会误报「已回复/已思考」,而此刻回复远未结束。 */
+const effState = computed<ProcessState>(() =>
+  props.streaming && state.value === 'done' ? 'waiting' : state.value
+);
 
 /** 工具名序列(调用顺序)与运行中下标 */
 const toolNames = computed(() => toolSegs.value.map((s) => s.label || toolLabel(s.tool)));
@@ -173,10 +183,11 @@ const detailSteps = computed<ProcessStep[]>(() => {
 
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
          工具条最多占半行宽,更早的被挤出左侧不显示。整行可点开/收起本块详情。
-         本块没有工具调用时整行不出现;本轮还没出正文时改由下面的执行态行承担展示
-         (避免两处重复列工具名)。 -->
+         只要本块有工具调用就显示——包括「本轮还没有正文」的流式阶段:否则工具行被隐藏、
+         执行态行又只在有进行中的段时出现,两者同时缺席时气泡内容区会瞬间变空。
+         本块没有工具调用时整行不出现。 -->
     <div
-      v-if="showTools && (bodySegs.length > 0 || !streaming)"
+      v-if="showTools"
       class="round-tools"
       :class="{ open }"
       role="button"
@@ -203,10 +214,10 @@ const detailSteps = computed<ProcessStep[]>(() => {
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 
-    <!-- 执行态行:等待响应 / 思考中 / 工具执行中(本块还没有正文,或本块没有工具行可挂徽标) -->
+    <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
     <div v-if="showStatus" class="round-status">
       <ProcessStatus
-        :state="state"
+        :state="effState"
         :tools="toolNames"
         :running-idx="runningIdx"
         :tool-calls="toolSegs.length"
