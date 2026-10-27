@@ -65,6 +65,8 @@ import type {
  * 减少首屏 JS 解析量。 */
 const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'));
 const ContextManagerModal = defineAsyncComponent(() => import('./components/ContextManagerModal.vue'));
+/** 编辑回复内容弹层(懒加载:只在点「编辑」时才加载/挂载) */
+const EditMessageModal = defineAsyncComponent(() => import('./components/EditMessageModal.vue'));
 
 const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
@@ -1699,6 +1701,23 @@ const editMsgText = (convId: string, msgId: string, text: string) => {
   });
 };
 
+/** 编辑中的目标(非空即打开编辑弹层);表单状态放在 App 层,
+ *  避免虚拟滚动把消息组件卸载时丢掉草稿 */
+const editTarget = ref<{ convId: string; msgId: string; text: string } | null>(null);
+
+/** 点气泡上的「编辑」:打开弹层 */
+const openEditMsg = (convId: string, msgId: string, text: string) => {
+  editTarget.value = { convId, msgId, text };
+};
+
+/** 弹层保存:写回消息并关闭 */
+const saveEditMsg = (text: string) => {
+  const t = editTarget.value;
+  editTarget.value = null;
+  if (!t) return;
+  editMsgText(t.convId, t.msgId, text);
+};
+
 /** 删除单条消息 */
 const deleteMsg = (convId: string, msgId: string) => {
   setChat((s) => ({
@@ -2157,7 +2176,7 @@ const toggleTheme = () =>
       :on-regenerate="regenerate"
       :on-revert-here="askRevertToMsg"
       :on-fork="forkFrom"
-      :on-edit-msg="editMsgText"
+      :on-start-edit="openEditMsg"
       :on-delete-msg="deleteMsg"
       :on-reanswer="reanswer"
       :on-open-path="openPath"
@@ -2209,6 +2228,13 @@ const toggleTheme = () =>
     :content="textPreview.content"
     :truncated="textPreview.truncated"
     :on-close="() => (textPreview = null)"
+  />
+  <!-- 编辑回复内容:弹层(懒加载,仅在打开时挂载) -->
+  <EditMessageModal
+    v-if="editTarget"
+    :text="editTarget.text"
+    :on-close="() => (editTarget = null)"
+    :on-save="saveEditMsg"
   />
 
   <!-- 回退到此回复:确认(其后的对话与代码改动都会丢弃) -->

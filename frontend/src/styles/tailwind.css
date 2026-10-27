@@ -165,6 +165,11 @@
   .dialog-body { @apply flex-1 min-h-0 overflow-hidden flex flex-col; }
   /* 文本预览弹层内容区:覆盖 dialog-body 的 overflow-hidden,改为可纵向滚动 */
   .text-preview-body { @apply flex-1 min-h-0 overflow-y-auto; }
+  /* 编辑回复弹层的输入区:占满弹层正文,focus 时不要额外轮廓(外层弹窗已足够醒目) */
+  .edit-msg-input {
+    @apply flex-1 min-h-0 w-full resize-none bg-transparent px-4 py-3 text-[13px] leading-relaxed text-text outline-none border-0;
+  }
+  .edit-msg-input:focus-visible { outline: none; }
 
   /* ---- 设置布局 ---- */
   /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(顶部居中悬浮胶囊条);
