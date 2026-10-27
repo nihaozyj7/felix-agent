@@ -21,6 +21,30 @@ function fmtSize(n: number): string {
 
 const isHtml = (name: string) => /\.html?$/i.test(name);
 
+/** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
+const DEFAULT_VISIBLE = 3;
+
+/** 已展开全部分组的批次索引集合(key = 批次下标) */
+const expandedBatches = ref<Set<number>>(new Set());
+
+/** 该批次当前是否展开全部文件 */
+const isExpanded = (bi: number) => expandedBatches.value.has(bi);
+
+/** 被折叠的文件数量(为 0 时不显示底部按钮) */
+const hiddenCount = (b: AttachmentBatch) => Math.max(0, b.files.length - DEFAULT_VISIBLE);
+
+/** 当前实际渲染的文件列表(默认只显示前 DEFAULT_VISIBLE 个) */
+const visibleFiles = (b: AttachmentBatch, bi: number) =>
+  isExpanded(bi) ? b.files : b.files.slice(0, DEFAULT_VISIBLE);
+
+/** 切换该批次的展开/收起 */
+const toggleExpand = (bi: number) => {
+  const next = new Set(expandedBatches.value);
+  if (next.has(bi)) next.delete(bi);
+  else next.add(bi);
+  expandedBatches.value = next;
+};
+
 const preview = ref<{ name: string; html?: string; url?: string } | null>(null);
 const textPreview = ref<{ name: string; path: string } | null>(null);
 const busy = ref(false);
@@ -78,7 +102,7 @@ const openPreview = async (a: Attachment) => {
           <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
         </div>
         <div class="attach-group-files">
-          <div v-for="a in b.files" :key="a.path" class="attach-file-row" :title="a.path">
+          <div v-for="a in visibleFiles(b, bi)" :key="a.path" class="attach-file-row" :title="a.path">
             <span class="attach-file-name">📄 {{ a.name }}</span>
             <span class="attach-file-size">{{ fmtSize(a.size) }}</span>
             <div class="attach-file-ops">
@@ -102,6 +126,16 @@ const openPreview = async (a: Attachment) => {
             </div>
           </div>
         </div>
+        <!-- 文件数超过默认展示条数时,底部提供展开/收起(其余文件折叠) -->
+        <button
+          v-if="hiddenCount(b) > 0"
+          class="attach-more"
+          :title="isExpanded(bi) ? `收起,只显示前 ${DEFAULT_VISIBLE} 个文件` : '展开其余文件'"
+          @click="toggleExpand(bi)"
+        >
+          <span>{{ isExpanded(bi) ? '收起' : `展开其余 ${hiddenCount(b)} 个文件` }}</span>
+          <span class="attach-more-chevron" :class="{ open: isExpanded(bi) }">▸</span>
+        </button>
         <div class="attach-group-foot">
           <div class="spacer"></div>
           <span class="attach-group-count">{{ b.files.length }} 个文件</span>
