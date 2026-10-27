@@ -1546,8 +1546,8 @@ const sendHint = computed(
                 <span class="approval-desc">决定工具调用的默认授权方式;下方单个工具可单独覆盖。</span>
               </div>
               <div class="seg" role="radiogroup" aria-label="统一审批模式">
-                <button type="button" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">询问</button>
-                <button type="button" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">自动</button>
+                <button type="button" title="询问:每次工具调用都先确认" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">ask</button>
+                <button type="button" title="自动:写操作在工作区内直接执行" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">auto</button>
                 <button type="button" :class="{ on: draft.permissionMode === 'yolo' }" @click="set('permissionMode', 'yolo')">YOLO</button>
               </div>
             </div>
