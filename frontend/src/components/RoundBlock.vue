@@ -57,7 +57,7 @@ const toggle = () => {
 };
 
 /** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带转圈。
- * 一行最多占半行宽,更早的会被挤出左侧不显示(点开详情才逐条展开)。 */
+ * 一行能放下多少就显示多少,真放不下时更早的才被挤出左侧(点开详情才逐条展开)。 */
 const stripItems = computed(() =>
   toolSegs.value.map((s) => ({
     key: s.id,
@@ -194,6 +194,8 @@ const firstVisibleKey = computed(() => {
 
 /** 中文逗号分隔符宽度(≈1em)::::before 伪元素量不到,按字号估算 */
 const SEP_RATIO = 0.95;
+/** 单条工具名的最大宽度(em),与 tailwind.css 里 .round-tool-chip 的 max-width 保持一致 */
+const CHIP_MAX_EM = 12;
 
 function sameSet(a: Set<string>, b: Set<string>): boolean {
   if (a.size !== b.size) return false;
@@ -201,29 +203,74 @@ function sameSet(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
-/** 工具条真实可用宽度:两重约束——所在行的 50% 上限,以及同行其他内容(图标/徽标/统计/箭头)挤压后剩下的空间 */
+/** 若干元素某些边的宽度合计(取不到按 0) */
+function sumSides(el: HTMLElement | null, props: string[]): number {
+  if (!el) return 0;
+  const cs = getComputedStyle(el);
+  return props.reduce((n, p) => n + (parseFloat(cs.getPropertyValue(p)) || 0), 0);
+}
+
+/** 量一条 chip 的文本宽度:用 Range 量内容节点——即使它已被 max-width:0 收起也量得到
+ *  (实测:收起后元素矩形宽是 0,但文本的 Range 宽仍是自然宽)。新算法依赖这一点。 */
+function measureChip(el: HTMLElement): number {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const w = range.getBoundingClientRect().width;
+  /* 工具名过长时 chip 自己会被 max-width:12em 截断,按截断后的宽度算,别高估 */
+  const fontSize = parseFloat(getComputedStyle(el).fontSize) || 11.5;
+  return Math.min(w, fontSize * CHIP_MAX_EM);
+}
+
+/** 气泡列的最大宽度(px):向上找第一个 max-width 为百分比的祖先(MessageItem 里的 max-w-[78%]),
+ * 按它的父元素宽度换算成 px;找不到返回 Infinity(不设上限)。 */
+function measureCapW(el: HTMLElement): number {
+  let node: HTMLElement | null = el;
+  for (let i = 0; node && i < 8; i++) {
+    const mw = getComputedStyle(node).maxWidth;
+    if (mw && mw.endsWith('%')) {
+      const base = node.parentElement?.clientWidth ?? 0;
+      if (base > 0) return (base * parseFloat(mw)) / 100;
+    }
+    node = node.parentElement;
+  }
+  return Infinity;
+}
+
+/** 卡片边框 + 卡片体内边距 + 工具行自身内边距合计:把「气泡列宽」换算成「工具行内容宽」 */
+function measureInsets(el: HTMLElement): number {
+  return (
+    sumSides(el.closest('.ai-reply') as HTMLElement | null, ['borderLeftWidth', 'borderRightWidth']) +
+    sumSides(el.closest('.ai-reply-body') as HTMLElement | null, ['paddingLeft', 'paddingRight']) +
+    sumSides(el, ['paddingLeft', 'paddingRight'])
+  );
+}
+
+/** 工具条可用的内容宽度 = min(全部工具都显示时的自然宽, 气泡列宽度上限) - 同行其它元素 - 间距。
+ *
+ *  关键:这个值只由「自然宽」与「气泡列上限」决定,与「当前隐藏了谁」无关。
+ *  气泡是内容自适应宽度(fit-content,上限 78%),若拿「当前行宽」去算可用宽度,隐藏旧工具会让
+ *  气泡跟着变窄 → 可用宽度变小 → 又得隐藏更多,一路自激收缩到最后只剩一条(实测 7 条只显示 1~3 条)。 */
 function measureAvail(row: HTMLElement, strip: HTMLElement): number {
   const cs = getComputedStyle(row);
   const gap = parseFloat(cs.columnGap || '0') || 0;
-  /* max-width:50% 与 flex 布局参照的都是内容盒,先把左右内边距去掉 */
-  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-  const contentW = Math.max(0, row.clientWidth - padX);
   let others = 0;
   let count = 0;
   for (const el of Array.from(row.children)) {
     count++;
     if (el !== strip) others += el.getBoundingClientRect().width;
   }
-  const byRow = contentW - others - gap * Math.max(0, count - 1);
-  const byMax = contentW * 0.5;
-  return Math.max(0, Math.min(byRow, byMax) - 2);
-}
-
-/** 量一条 chip 的文本宽度:用 Range 量内容,即使它已被 max-width:0 收起也仍然量得到 */
-function measureChip(el: HTMLElement): number {
-  const range = document.createRange();
-  range.selectNodeContents(el);
-  return range.getBoundingClientRect().width;
+  /* 图标 / 执行态徽标 / 统计 / 箭头之间也要占间距,要从可用宽度里扣掉 */
+  const gaps = gap * Math.max(0, count - 1);
+  const sepW = (parseFloat(getComputedStyle(strip).fontSize) || 11.5) * SEP_RATIO;
+  let stripNatural = 0;
+  stripItems.value.forEach((t, i) => {
+    const el = chipEls.get(t.key);
+    stripNatural += (el ? measureChip(el) : 0) + (i > 0 ? sepW : 0);
+  });
+  const natural = others + gaps + stripNatural;
+  const cap = measureCapW(row);
+  const rowMax = Number.isFinite(cap) ? Math.min(natural, cap - measureInsets(row)) : natural;
+  return Math.max(0, rowMax - others - gaps - 2);
 }
 
 /** 重新计算「哪些调用放得下」 */
@@ -316,7 +363,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
-         工具条最多占半行宽,更早的被挤出左侧不显示。整行可点开/收起本块详情。
+         工具条一行装得下多少条就显示多少条,放不下的更早调用才收起。整行可点开/收起本块详情。
          只要本块有工具调用就显示——包括「本轮还没有正文」的流式阶段:否则工具行被隐藏、
          执行态行又只在有进行中的段时出现,两者同时缺席时气泡内容区会瞬间变空。
          本块没有工具调用时整行不出现。 -->

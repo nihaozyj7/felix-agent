@@ -547,14 +547,15 @@
   }
   .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
   /* 工具调用条:一行逐条列出本轮(两段正文之间)的工具调用,时间序(最早在左、最新在右)。
-   * 最多占半行宽,内容更长时向左溢出——overflow:hidden 裁掉的正是左侧更早的调用,
-   * 于是「最新的永远可见」,想逐条回看就点开详情。 */
+   * 宽度由 RoundBlock 的 layoutStrip 控制:放得下就全部显示,真放不下时更早的条目才整体收起
+   * (max-width 收到 0 + 淡出)。这里**不能再限 50% 宽**——限宽会让「隐藏旧工具 → 气泡变窄 →
+   * 可用宽度更小 → 又得隐藏更多」自激收缩,最后只剩一条(2026 年「只能显示一个工具」的根因)。
+   * overflow:hidden 只是首帧尚未测量时的兜底:向左溢出被裁掉的正是更早的调用。 */
   .round-tool-strip {
     @apply flex items-center justify-end overflow-hidden whitespace-nowrap;
-    /* 允许收缩(min-width:0):右侧 meta 很长时也不会把整行撑破,只会让更早的工具名更早被裁掉 */
+    /* 允许收缩(min-width:0):右侧 meta 很长时也不会把整行撑破 */
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 50%;
     margin-left: 0; /* 紧贴左侧图标左对齐(左侧不留空),行尾剩余空间由 .round-tools-meta 的 ml-auto 吃掉 */
   }
   .round-tool-chip {
