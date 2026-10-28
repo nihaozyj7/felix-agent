@@ -143,3 +143,37 @@ func TestPrepareImagesRejectsOversized(t *testing.T) {
 		t.Fatalf("超上限图片不应进入 VisionImages,实际 %d 张", len(req.VisionImages))
 	}
 }
+
+// TestPrepareImagesPartialFailureNoted 校验部分图片处理失败时:其余图片照常附加,
+// 且 prompt 里注明失败张数与文件名(否则用户附的图会静默消失)。
+func TestPrepareImagesPartialFailureNoted(t *testing.T) {
+	dir := t.TempDir()
+	okPath := writeTestPNG(t, dir, "ok.png", 40, 30)
+	badPath := filepath.Join(dir, "bad.png")
+	f, err := os.Create(badPath)
+	if err != nil {
+		t.Fatalf("创建文件失败:%v", err)
+	}
+	if err := f.Truncate(maxImageBytes + 1); err != nil {
+		f.Close()
+		t.Fatalf("扩容失败:%v", err)
+	}
+	f.Close()
+
+	req := &agent.StreamRequest{
+		Prompt: "看这两张",
+		Images: []agent.ImageInput{{Path: okPath, Name: "ok.png"}, {Path: badPath, Name: "bad.png"}},
+	}
+	a := &App{}
+	a.prepareImages(req, Settings{VisionModels: []string{"m1"}}, "m1")
+
+	if len(req.VisionImages) != 1 {
+		t.Fatalf("正常图片应仍被附加,VisionImages = %d 张, 期望 1", len(req.VisionImages))
+	}
+	if !strings.Contains(req.Prompt, "看这两张") {
+		t.Errorf("原 prompt 丢失:%q", req.Prompt)
+	}
+	if !strings.Contains(req.Prompt, "有 1 张图片处理失败") || !strings.Contains(req.Prompt, "bad.png") {
+		t.Errorf("prompt 未注明失败图片,实际 %q", req.Prompt)
+	}
+}
