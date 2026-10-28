@@ -663,7 +663,7 @@ const sendPrompt = (
         /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
         generateMeta();
         /* 任务完成提示音(开关开启时) */
-        if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle);
+        if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
         break;
       }
       case 'error': {
@@ -694,7 +694,7 @@ const sendPrompt = (
           };
         }
         /* 授权请求提示音(开关开启时) */
-        if (settings.value.notifySound) playAuthSound(settings.value.notifySoundStyle);
+        if (settings.value.notifySound) playAuthSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
         break;
       case 'tool_form':
         /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
@@ -718,7 +718,7 @@ const sendPrompt = (
             };
           }
           /* 问卷提问提示音(开关开启时) */
-          if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle);
+          if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
           /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
           if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
         }

@@ -63,6 +63,8 @@ type Settings struct {
 	NotifySound bool `json:"notifySound"`
 	// 提示音风格(音色):classic | chime | marimba | bell | soft(空 = classic)
 	NotifySoundStyle string `json:"notifySoundStyle"`
+	// 提示音响度(百分比 20~150,100 = 标准):混在音乐/视频里听不清时可调大
+	NotifyVolume int `json:"notifyVolume"`
 	/* ---- 生成参数 ---- */
 	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
@@ -123,6 +125,7 @@ func defaultSettings() Settings {
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
 		CompressThreshold: 70,
+		NotifyVolume:      100,
 		Models:            []string{},
 		VisionModels:      []string{},
 		CodeCollapsed:     true,
@@ -253,6 +256,10 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
 		cfg.CompressThreshold = 70
+	}
+	// 提示音响度:20~150 之间有效;0(旧配置缺字段)与越界值回退标准音量 100
+	if cfg.NotifyVolume < 20 || cfg.NotifyVolume > 150 {
+		cfg.NotifyVolume = 100
 	}
 	normalizeModelContexts(cfg)
 }

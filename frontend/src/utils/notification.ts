@@ -6,13 +6,21 @@
  *   - form:问卷提问,高→低双音
  *   - done:任务完成,上行三连音
  *
- * 音色(波形、包络、音量)由用户在设置里选择的「通知声音」风格决定,见 SOUND_STYLES。
+ * 音色(波形、包络、音量)由用户在设置里选择的「通知声音」风格决定,见 SOUND_STYLES;
+ * 整体响度另由设置项 notifyVolume(0~150%,100 为标准)缩放。
+ *
+ * 输出链:音符 → master(音量) → compressor(压限) → destination
+ *   - master:按 notifyVolume 缩放,>100% 允许超过满量程;
+ *   - compressor:阈值低、比率高、起音极快,把冲上去的峰值压平,
+ *     于是「听起来更响」而不削波失真 —— 混在其他声音(音乐/视频)里也能听到。
  * AudioContext 惰性创建(首次播放时),失败静默忽略——提示音不应影响主流程。
  */
 
 let ctx: AudioContext | null = null;
 /** 主音量节点:所有音都经它输出,便于统一调整响度 */
 let master: GainNode | null = null;
+/** 压限器:提升可感知响度(把峰值压平,替代单纯放大导致削波) */
+let compressor: DynamicsCompressorNode | null = null;
 
 /** 通知声音风格(设置项 notifySoundStyle) */
 export type SoundStyle = 'classic' | 'chime' | 'marimba' | 'bell' | 'soft';
@@ -47,6 +55,17 @@ const TIMBRES: Record<SoundStyle, Timbre> = {
 
 const MASTER_GAIN = 0.95;
 
+/** 设置项 notifyVolume 的合法范围(百分比) */
+export const MIN_VOLUME = 0;
+export const MAX_VOLUME = 150;
+export const DEFAULT_VOLUME = 100;
+
+/** 把设置里的音量百分比换算成 master 增益(100% → 0.95;150% → 1.425,由压限器接住不爆音) */
+function volumeToGain(volume: number): number {
+  const v = Number.isFinite(volume) ? Math.max(MIN_VOLUME, Math.min(MAX_VOLUME, volume)) : DEFAULT_VOLUME;
+  return (MASTER_GAIN * v) / 100;
+}
+
 /** 音符:频率 Hz、起始偏移 s、时长 s */
 interface Note {
   freq: number;
@@ -59,8 +78,17 @@ function ensureCtx(): AudioContext | null {
     if (!ctx) {
       ctx = new AudioContext();
       master = ctx.createGain();
-      master.gain.value = MASTER_GAIN;
-      master.connect(ctx.destination);
+      master.gain.value = volumeToGain(DEFAULT_VOLUME);
+      /* 压限器:阈值 -24dB、比率 8:1、起音 3ms —— 快速咬住峰值,
+       * 让提示音的平均响度贴近满量程(混在其他声音里也听得出),而不削波。 */
+      compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 8;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.18;
+      master.connect(compressor);
+      compressor.connect(ctx.destination);
     }
     /* 浏览器策略:未交互创建的 context 处于 suspended,先恢复 */
     if (ctx.state === 'suspended') void ctx.resume();
@@ -78,21 +106,27 @@ function playTone(audio: AudioContext, out: GainNode, n: Note, t: Timbre) {
   osc.frequency.value = n.freq;
   const dur = n.dur * t.decayScale;
   const start = audio.currentTime + n.at;
-  /* 音量包络:快速起音 → 指数衰减,避免爆音与生硬截断 */
+  /* 音量包络:快速起音 → 保持满幅一小段 → 指数衰减,避免爆音与生硬截断。
+   * 保持段(占时长的 45%)是关键:短促的「叮」在混音里极易被盖住,
+   * 让声音在中段维持满幅,可感知响度显著提高。 */
+  const holdEnd = start + Math.max(t.attack + 0.01, dur * 0.45);
   g.gain.setValueAtTime(0.0001, start);
   g.gain.linearRampToValueAtTime(t.gain, start + t.attack);
+  g.gain.setValueAtTime(t.gain, holdEnd);
   g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
   osc.connect(g).connect(out);
   osc.start(start);
   osc.stop(start + dur + 0.05);
 }
 
-/** 依次播放一组音 */
-function playNotes(notes: Note[], style: SoundStyle) {
+/** 依次播放一组音(volume = 设置项 notifyVolume 的百分比) */
+function playNotes(notes: Note[], style: SoundStyle, volume: number = DEFAULT_VOLUME) {
   const audio = ensureCtx();
   if (!audio || !master) return;
   const t = TIMBRES[style] ?? TIMBRES.classic;
   try {
+    /* 每次播放前按最新设置应用音量(设置可能刚被改过) */
+    master.gain.setValueAtTime(volumeToGain(volume), audio.currentTime);
     for (const n of notes) playTone(audio, master, n, t);
   } catch {
     /* 忽略:音频不可用(如无音频设备)时不影响主流程 */
@@ -115,21 +149,21 @@ const DONE_NOTES: Note[] = [
 ];
 
 /** 授权请求:低→高双音,提示需要决策 */
-export function playAuthSound(style: SoundStyle = 'classic') {
-  playNotes(AUTH_NOTES, style);
+export function playAuthSound(style: SoundStyle = 'classic', volume: number = DEFAULT_VOLUME) {
+  playNotes(AUTH_NOTES, style, volume);
 }
 
 /** 问卷提问:高→低双音,与授权音区分 */
-export function playFormSound(style: SoundStyle = 'classic') {
-  playNotes(FORM_NOTES, style);
+export function playFormSound(style: SoundStyle = 'classic', volume: number = DEFAULT_VOLUME) {
+  playNotes(FORM_NOTES, style, volume);
 }
 
 /** 任务完成:上行三连音,轻快收尾感 */
-export function playDoneSound(style: SoundStyle = 'classic') {
-  playNotes(DONE_NOTES, style);
+export function playDoneSound(style: SoundStyle = 'classic', volume: number = DEFAULT_VOLUME) {
+  playNotes(DONE_NOTES, style, volume);
 }
 
 /** 试听:播放该风格的「完成」提示音 */
-export function previewSound(style: SoundStyle) {
-  playDoneSound(style);
+export function previewSound(style: SoundStyle, volume: number = DEFAULT_VOLUME) {
+  playDoneSound(style, volume);
 }
