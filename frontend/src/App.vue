@@ -36,6 +36,7 @@ import type {
   Conversation,
   HistoryMode,
   PastedImage,
+  PastedVideo,
   PathInspect,
   PickedImage,
   PickedVideo,
@@ -1369,6 +1370,31 @@ const addPastedImages = async (items: PastedImage[]): Promise<void> => {
   if (errors.length > 0) toastMsg(errors.join('\n'));
 };
 
+/** 剪贴板视频(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入视频附件 */
+const addPastedVideos = async (items: PastedVideo[]): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.SavePastedVideo) {
+    toastMsg('当前为浏览器预览模式,不支持粘贴视频');
+    return;
+  }
+  const errors: string[] = [];
+  const picked: PickedVideo[] = [];
+  for (const it of items) {
+    try {
+      const pv = await go.main.App.SavePastedVideo(it.dataUri, it.name);
+      if (pv.error) {
+        errors.push(`${pv.name || '粘贴视频'}: ${pv.error}`);
+        continue;
+      }
+      picked.push(pv);
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : '粘贴视频失败');
+    }
+  }
+  appendPickedVideos(picked);
+  if (errors.length > 0) toastMsg(errors.join('\n'));
+};
+
 /** 文件/文件夹拖放到窗口:交给 Go 分流——图片与视频追加为附件,其它文件与文件夹返回给输入框插入路径。
  *  JS 侧拿不到拖入文件的真实路径(File 无 path),路径来自宿主 wails:file-drop 事件。 */
 const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
@@ -1693,6 +1719,7 @@ const toggleTheme = () =>
       :on-remove-video="removePickedVideo"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
+      :on-paste-videos="addPastedVideos"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"

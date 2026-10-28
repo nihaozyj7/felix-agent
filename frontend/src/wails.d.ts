@@ -263,6 +263,8 @@ declare global {
           HandleDroppedPaths: (paths: string[]) => Promise<DroppedPaths>;
           /** 把剪贴板图片(data URI)落盘为临时文件,返回附件信息 */
           SavePastedImage: (dataUri: string, name: string) => Promise<PickedImage>;
+          /** 把剪贴板视频(data URI)落盘为临时文件,返回附件信息(含首帧缩略图与时长) */
+          SavePastedVideo: (dataUri: string, name: string) => Promise<PickedVideo>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           /* 工具显示名与附图上限(前端兜底表的单一来源) */
