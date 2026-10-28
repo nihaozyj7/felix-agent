@@ -1,0 +1,89 @@
+package video
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestFitSize 校验尺寸等比缩放:超 480 高时缩到 480,宽高都取偶数。
+func TestFitSize(t *testing.T) {
+	cases := []struct {
+		w, h, wantW, wantH int
+	}{
+		{1920, 1080, 854, 480}, // 16:9 → 853.3 取偶 854
+		{640, 360, 640, 360},   // 本来就在 480P 内
+		{100, 401, 100, 400},   // 高在 480 内,只把奇数高取偶
+		{0, 0, 0, 0},           // 无效尺寸
+	}
+	for _, c := range cases {
+		w, h := fitSize(c.w, c.h, MaxHeight)
+		if w != c.wantW || h != c.wantH {
+			t.Fatalf("fitSize(%d,%d) = %d×%d, 期望 %d×%d", c.w, c.h, w, h, c.wantW, c.wantH)
+		}
+		if w%2 != 0 || h%2 != 0 {
+			t.Fatalf("fitSize(%d,%d) 结果 %d×%d 不是偶数", c.w, c.h, w, h)
+		}
+	}
+}
+
+// TestFormatFps 校验帧率文本化去掉多余小数。
+func TestFormatFps(t *testing.T) {
+	cases := map[float64]string{2: "2", 0.5: "0.5", 1.5: "1.5", 0.1: "0.1"}
+	for in, want := range cases {
+		if got := formatFps(in); got != want {
+			t.Fatalf("formatFps(%v) = %q, 期望 %q", in, got, want)
+		}
+	}
+}
+
+// TestResolveToolInvalidHint 校验显式给出但无效的 ffmpeg 路径会报错(而不是静默回退)。
+func TestResolveToolInvalidHint(t *testing.T) {
+	if _, err := resolveTool(filepath.Join(t.TempDir(), "not-exist", "ffmpeg"), "ffmpeg"); err == nil {
+		t.Fatal("无效路径应报错")
+	}
+}
+
+// TestDataURILimits 校验 DataURI 的体积与目录检查。
+func TestDataURILimits(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := DataURI(dir); err == nil {
+		t.Fatal("目录应报错")
+	}
+	// 小文件:正常产出 data URI 前缀
+	p := filepath.Join(dir, "a.mp4")
+	if err := os.WriteFile(p, []byte("fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	uri, err := DataURI(p)
+	if err != nil {
+		t.Fatalf("小文件应成功:%v", err)
+	}
+	if !strings.HasPrefix(uri, "data:video/mp4;base64,") {
+		t.Fatalf("data URI 前缀不对:%s", uri[:20])
+	}
+}
+
+// TestComposeImagesEmpty 校验空图片序列直接报错。
+func TestComposeImagesEmpty(t *testing.T) {
+	tool := Tool{FFmpeg: "ffmpeg"}
+	if err := tool.ComposeImages(context.Background(), nil, filepath.Join(t.TempDir(), "a.mp4"), 0.5); err == nil {
+		t.Fatal("空图片序列应报错")
+	}
+}
+
+// TestIsVideoExt 校验视频扩展名判定。
+func TestIsVideoExt(t *testing.T) {
+	for _, f := range []string{"a.mp4", "b.MOV", "c.mkv", "d.webm"} {
+		if !IsVideoExt(f) {
+			t.Fatalf("%s 应识别为视频", f)
+		}
+	}
+	for _, f := range []string{"a.png", "b.txt", "c"} {
+		if IsVideoExt(f) {
+			t.Fatalf("%s 不应识别为视频", f)
+		}
+	}
+}
