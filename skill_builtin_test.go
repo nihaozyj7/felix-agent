@@ -36,8 +36,8 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "签收") {
 		t.Errorf("正文缺少任务签收指导")
 	}
-	if !strings.Contains(content, "remember") {
-		t.Errorf("正文缺少写入记忆 remember 指导")
+	if !strings.Contains(content, "管理记忆") {
+		t.Errorf("正文缺少管理记忆指导")
 	}
 }
 
