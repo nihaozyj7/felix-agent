@@ -46,6 +46,14 @@ const pct = computed(() => {
 /* 阈值附近(阈值-10% 至阈值)为警示区,达到阈值进入超限态 */
 /* 警示区 = 触发点前 10 个百分点(见 triggerPct) */
 /* 后端触发点换算成窗口占比:固定开销 + 消息预算×阈值%,与真实占用(lastInputTokens)同口径 */ const triggerPct = computed(() => { const b = props.ctxBudget; const l = limit.value; if (b && l > 0 && b.trigger > 0) return Math.min(100, ((b.fixed + b.trigger) / l) * 100); return props.compressThreshold; });
+/* 换算说明:设置里的阈值是「相对消息预算」的,窗口里还要留出输出预留、固定开销与安全余量,
+ * 因此换算成窗口占比会明显小于阈值本身(刻度线位置按后者画)。文案在 tooltip 里解释,避免「设 70% 却显示 33%」的困惑。 */
+const budgetNote = computed(() => {
+  if (!props.ctxBudget || !props.ctxBudget.trigger) return '';
+  const p = Math.round(triggerPct.value);
+  if (Math.abs(p - props.compressThreshold) < 1) return '';
+  return `\n阈值 ${Math.round(props.compressThreshold)}% 是相对「消息预算」的:窗口扣掉固定开销/输出预留/余量后,该阈值换算成窗口占用约 ${p}%(进度条上的刻度线位置)`;
+});
 const ctxState = computed(() => {
   const p = pct.value;
   if (p === null) return null;
@@ -103,11 +111,11 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
           :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''"
           :title="
             ctxState === 'over'
-              ? `上下文占用已达压缩阈值 ${Math.round(triggerPct)}%,继续对话将自动压缩旧消息`
+              ? `上下文占用已达压缩阈值 ${Math.round(compressThreshold)}%,继续对话将自动压缩旧消息`
               : ctxState === 'warn'
-                ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${Math.round(triggerPct)}%)`
+                ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${Math.round(compressThreshold)}%)`
                 : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)` +
-                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') + (props.ctxBudget ? `\n后端口径:固定开销 ${fmtTokens(props.ctxBudget.fixed)} / 消息预算 ${fmtTokens(props.ctxBudget.budget)} / 本轮估算 ${fmtTokens(props.ctxBudget.est)}` : '')
+                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') + (props.ctxBudget ? `\n后端口径:固定开销 ${fmtTokens(props.ctxBudget.fixed)} / 消息预算 ${fmtTokens(props.ctxBudget.budget)} / 本轮估算 ${fmtTokens(props.ctxBudget.est)}` : '') + budgetNote
           "
         >
           <ContextGaugeIcon />
@@ -120,7 +128,7 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
             />
             <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-[1px]" :style="{ left: `${triggerPct}%` }" />
           </span>
-          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2">{{ Math.round(triggerPct) }}%</span>
+          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2">{{ Math.round(compressThreshold) }}%</span>
           <span
             class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite]"
             :class="ctxState === 'over' ? 'block' : 'hidden'"
