@@ -178,7 +178,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	for _, d := range cfg.DisabledTools {
 		disabled[strings.TrimSpace(d)] = true
 	}
-	tools := e.host.ToolSchemas(disabled)
+	tools := e.host.ToolSchemas(disabled, model)
 
 	// 会话取消(先建:工具执行上下文也挂在此 cancel 下,StopStream 可中断正在执行的工具)
 	parent := e.baseCtx

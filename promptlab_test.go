@@ -721,7 +721,7 @@ func TestLabSingleStep(t *testing.T) {
 		host := &labHost{App: a}
 		cfg := a.labAgentConfig()
 		system := agent.BuildAgentSystem(cfg, fx.ws, host)
-		tools := a.ToolSchemas(map[string]bool{"write": true, "edit": true, "run_command": true})
+		tools := a.ToolSchemas(map[string]bool{"write": true, "edit": true, "run_command": true}, "")
 
 		var hits int
 		var firstTools []string

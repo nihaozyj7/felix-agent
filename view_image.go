@@ -16,27 +16,64 @@ import (
  * read 只能返回文本,图片必须走视觉通道。本工具由模型自己决定「要不要看、
  * 看哪一张」,而不是把图片无脑塞进上下文(否则一轮几十张截图会直接撑爆预算)。
  *
- * 双模:
+ * 双模(说明与参数按当前模型能力动态渲染,见 Tool.Dynamic):
  *   - 当前模型支持图片输入 → 图片作为 vision part 附加进本轮上下文,看完即降级为地址文本;
- *   - 当前模型不支持 → 转调设置里的「读图模型」,由它描述,再把文字结论回填给当前模型。
+ *   - 当前模型不支持 → 传 prompt,转调设置里的「读图模型」,把它的文字结论回填给当前模型。
  */
+
+// view_image 三种能力视图下的描述文本。
+const (
+	viewImageDescSelf = "查看一张图片的真实内容(不是只看文件名)。read 只能读文本,看图片必须用本工具。" +
+		"当前模型支持图片输入:调用后图片会作为视觉输入直接附加到你的上下文,由你自己看,不需要额外描述。" +
+		"图片只在本轮可见、不会持久保存,需要再次查看时重新调用本工具。"
+	viewImageDescHelperPrefix = "查看一张图片的真实内容(不是只看文件名)。当前模型不支持图片输入:" +
+		"本工具会把图片交给读图模型("
+	viewImageDescHelperSuffix = ")代看,你必须同时传 prompt 说明想从图中获取什么信息(如「描述画面内容」「读出图中的报错文字」)," +
+		"返回的是它的文字描述;描述会留在对话里,但图片本身不会被持久保存。"
+	viewImageDescNoHelper = "查看一张图片的真实内容。当前模型不支持图片输入,且尚未配置读图模型,调用本工具会失败。" +
+		"如需看图,请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。"
+)
+
+// viewImageSchema 返回 view_image 的参数 schema:需要 prompt 时(读图模型代看)列为必填。
+func viewImageSchema(needPrompt bool) json.RawMessage {
+	if !needPrompt {
+		return json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" }
+			},
+			"required": ["path"]
+		}`)
+	}
+	return json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" },
+			"prompt": { "type": "string", "description": "你想从图中获取的信息(必填,如「描述画面内容」「读出图中的报错文字」)" }
+		},
+		"required": ["path", "prompt"]
+	}`)
+}
 
 func init() {
 	registerTool(&Tool{
 		Name: "view_image",
 		Description: "查看一张图片的真实内容(不是只看文件名)。read 只能读文本,看图片必须用本工具。" +
 			"当前模型支持图片输入时,图片会直接附加到你的上下文,由你自己看;" +
-			"当前模型不支持图片输入时,本工具会把图片交给设置中的「读图模型」,请同时传 prompt 说明你想从图中知道什么。" +
-			"图片只在本轮可见,不会被持久保存:需要再次查看时重新调用本工具。",
+			"当前模型不支持图片输入时,本工具会把图片交给设置中的「读图模型」,请同时传 prompt 说明你想从图中知道什么。",
 		ReadOnly: true,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" },
-				"prompt": { "type": "string", "description": "可选:当前模型不支持图片输入时,说明想从图中获取什么信息(如「描述画面内容」「读出图中的报错文字」)" }
-			},
-			"required": ["path"]
-		}`),
+		Schema:   viewImageSchema(false),
+		// 按当前模型能力切换「说明 + 参数」:支持读图的模型只需 path;
+		// 不支持的模型必须带 prompt(交给读图模型),未配置读图模型时明确劝阻调用。
+		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
+			if v.VisionCapable {
+				return viewImageDescSelf, viewImageSchema(false)
+			}
+			if v.HelperModel != "" {
+				return viewImageDescHelperPrefix + v.HelperModel + viewImageDescHelperSuffix, viewImageSchema(true)
+			}
+			return viewImageDescNoHelper, viewImageSchema(true)
+		},
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
 				Path   string `json:"path"`
@@ -57,15 +94,30 @@ func init() {
 				return "", fmt.Errorf("%s 是目录,不是图片", p.Path)
 			}
 			name := relToWorkspace(ctx, full)
-			if !agent.VisionCapable(ctx) {
-				return "", fmt.Errorf("当前模型 %s 不支持图片输入,请在设置 → 模型里指定「读图模型」后再调用本工具", agent.Model(ctx))
-			}
 			uri, err := imageDataURI(full)
 			if err != nil {
 				return "", fmt.Errorf("%s 无法作为图片读取:%v", name, err)
 			}
-			agent.AttachImage(ctx, agent.VisionImage{DataURI: uri, Name: name})
-			return fmt.Sprintf("已把图片 %s 附加到你的上下文(本轮可见),请直接查看图片内容。", name), nil
+
+			// 当前模型能直接看图:把图片附带进本轮上下文,由模型自己看
+			if agent.VisionCapable(ctx) {
+				agent.AttachImage(ctx, agent.VisionImage{DataURI: uri, Name: name})
+				return fmt.Sprintf("已把图片 %s 附加到你的上下文(本轮可见),请直接查看图片内容。", name), nil
+			}
+			// 不能看图:交给读图模型,要求模型说明想知道什么
+			prompt := strings.TrimSpace(p.Prompt)
+			if prompt == "" {
+				return "", fmt.Errorf("当前模型不支持图片输入,必须传 prompt 说明想从图中获取什么信息(如「描述画面内容」),由读图模型代看")
+			}
+			host := agent.HostFrom(ctx)
+			if host == nil {
+				return "", fmt.Errorf("读图能力不可用(宿主未就绪)")
+			}
+			desc, err := host.VisionDescribe(ctx, uri, prompt)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("图片 %s 已由读图模型查看,结论如下:\n%s", name, desc), nil
 		},
 	})
 }

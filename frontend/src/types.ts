@@ -311,6 +311,8 @@ export interface Settings {
   models: string[];
   /** 支持图片输入的模型列表(models 的子集) */
   visionModels: string[];
+  /** 读图专用模型:当前模型不支持图片输入时,由它代看图片(取值必须在 visionModels 内;空 = 未配置) */
+  visionHelperModel: string;
   theme: 'dark' | 'light';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */

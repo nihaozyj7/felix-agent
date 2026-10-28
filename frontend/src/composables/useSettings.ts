@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   titleModel: '',
   models: [],
   visionModels: [],
+  visionHelperModel: '',
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
@@ -58,6 +59,9 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 图片输入模型列表:兜底缺字段,并只保留 models 中实际存在的项 */
   if (!Array.isArray(base.visionModels)) base.visionModels = [];
   base.visionModels = base.visionModels.filter((m) => typeof m === 'string' && base.models.includes(m));
+  /* 读图模型必须仍支持图片输入,否则清空(Go 侧 normalizeVisionHelper 同规则) */
+  if (typeof base.visionHelperModel !== 'string') base.visionHelperModel = '';
+  if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';

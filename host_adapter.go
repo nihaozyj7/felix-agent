@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"felix/agent"
@@ -37,9 +38,16 @@ func (a *App) AskForm(ctx context.Context, convId, requestId, callId, formJSON s
 }
 
 // ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
-func (a *App) ToolSchemas(disabled map[string]bool) []map[string]any {
+// model 决定工具看到的「自身能力说明」(view_image 在支持读图的模型下只要 path)。
+func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]any {
+	cfg := a.loadSettings()
+	view := agent.ToolView{
+		Model:         model,
+		VisionCapable: slices.Contains(cfg.VisionModels, model),
+		HelperModel:   cfg.VisionHelperModel,
+	}
 	tools := make([]map[string]any, 0)
-	for _, t := range builtinToolSchemas() {
+	for _, t := range builtinToolSchemasFor(view) {
 		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
 			continue
 		}

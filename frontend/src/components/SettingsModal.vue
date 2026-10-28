@@ -412,6 +412,11 @@ const saveModelEdit = () => {
   let next: Settings = { ...draft.value, models, visionModels, modelContexts: map };
   if (draft.value.defaultModel === origin) next = { ...next, defaultModel: name };
   if (draft.value.titleModel === origin) next = { ...next, titleModel: name };
+  /* 读图模型跟随改名;取消图片标记则清空(它必须真能看图) */
+  let helper = draft.value.visionHelperModel;
+  if (helper === origin) helper = modelEditDraft.value.vision ? name : '';
+  if (helper && !visionModels.includes(helper)) helper = '';
+  next = { ...next, visionHelperModel: helper };
   draft.value = next;
   props.onSave(next);
   markSaving();
@@ -465,6 +470,7 @@ const removeModel = (m: string) => {
   const modelContexts: ModelContexts = { ...(draft.value.modelContexts || {}) };
   delete modelContexts[m];
   let next: Settings = { ...draft.value, models, visionModels, modelContexts };
+  if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
@@ -1326,6 +1332,17 @@ const sendHint = computed(
                   <select class="qs-input" style="width: 220px" :value="draft.titleModel" @change="set('titleModel', ($event.target as HTMLSelectElement).value)" aria-label="标题生成模型">
                     <option value="">(不生成,用文本截断)</option>
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  读图模型<small>当前模型不支持图片输入时,由它代看图片;候选限「支持图片输入」的模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 220px" :value="draft.visionHelperModel" @change="set('visionHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="读图模型">
+                    <option value="">(未配置:不支持看图的模型无法读图)</option>
+                    <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
                   </select>
                 </div>
               </div>
