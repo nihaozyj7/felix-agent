@@ -52,6 +52,8 @@ type StreamRequest struct {
 	Images []ImageInput `json:"images,omitempty"`
 	// 已预处理好的图片 data URI(宿主填充;非空时最后一条 user 消息 content 用 vision 数组)
 	VisionImages []VisionImage `json:"visionImages,omitempty"`
+	// 已预处理好的视频 data URI(宿主填充;非空时随图片一起进同一条 user 消息)
+	VisionVideos []VisionVideo `json:"visionVideos,omitempty"`
 }
 
 // ImageInput 一次请求附加图片的引用(本地绝对路径)。
@@ -64,6 +66,17 @@ type ImageInput struct {
 type VisionImage struct {
 	DataURI string `json:"dataUri"` // data:image/png;base64,...
 	Name    string `json:"name"`
+}
+
+// VisionVideo 已转成 data URI 的视频(OpenAI 兼容扩展的 video_url part)。
+// 服务端按 FPS 自行抽帧理解,因此这里只带「帧率 + 精度档位 + 时长」这三样元信息,
+// 不携带帧图片本身(帧只在本机合成视频时用)。
+type VisionVideo struct {
+	DataURI     string  `json:"dataUri"`               // data:video/mp4;base64,...
+	Name        string  `json:"name"`                  // 展示名(工作区相对路径或文件名)
+	FPS         float64 `json:"fps,omitempty"`         // 每秒抽帧数(0 = 用服务端默认)
+	Resolution  string  `json:"resolution,omitempty"`  // 单帧精度档位:""(default) | "max"
+	DurationSec float64 `json:"durationSec,omitempty"` // 时长(秒),仅用于 token 估算
 }
 
 // Usage 一次模型调用的用量统计。
@@ -147,4 +160,6 @@ type ToolView struct {
 	Model         string // 本轮使用的模型名
 	VisionCapable bool   // 该模型是否支持图片输入
 	HelperModel   string // 设置中的读图模型(空 = 未配置)
+	VideoCapable  bool   // 该模型是否支持视频输入
+	VideoHelper   string // 设置中的视频代看模型(空 = 未配置)
 }

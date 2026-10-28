@@ -45,6 +45,8 @@ func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]a
 		Model:         model,
 		VisionCapable: slices.Contains(cfg.VisionModels, model),
 		HelperModel:   cfg.VisionHelperModel,
+		VideoCapable:  slices.Contains(cfg.VideoModels, model),
+		VideoHelper:   cfg.VideoHelperModel,
 	}
 	tools := make([]map[string]any, 0)
 	for _, t := range builtinToolSchemasFor(view) {
@@ -122,6 +124,7 @@ func (s Settings) agentConfig() agent.Config {
 		DisabledTools:     s.DisabledTools,
 		AutoContinue:      s.AutoContinue,
 		VisionModels:      s.VisionModels,
+		VideoModels:       s.VideoModels,
 		PromptFunc:        agentPromptFunc,
 	}
 }
