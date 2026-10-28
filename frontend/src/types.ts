@@ -341,6 +341,14 @@ export interface Settings {
   visionModels: string[];
   /** 读图专用模型:当前模型不支持图片输入时,由它代看图片(取值必须在 visionModels 内;空 = 未配置) */
   visionHelperModel: string;
+  /** 支持视频输入的模型列表(models 的子集) */
+  videoModels: string[];
+  /** 视频代看模型:当前模型不支持视频输入时由它代看(取值必须在 videoModels 内;空 = 未配置) */
+  videoHelperModel: string;
+  /** ffmpeg 可执行文件路径(抽帧/合成/转码);空 = 自动探测 PATH */
+  ffmpegPath: string;
+  /** 视频默认抽帧帧率(0.1~10,默认 2) */
+  videoFps: number;
   theme: 'dark' | 'light';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
