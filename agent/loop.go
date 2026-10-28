@@ -218,7 +218,18 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// (工作区 MEMORY.md / AGENTS.md 很大时稳定前缀可达数万 token),
 	// 表现为「进度条已过压缩阈值,却迟迟不触发压缩,直到超上限报错」。
 	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
-	msgBudget := ctxLimit - fixedTokens
+	// 输出预留:模型本轮还要写正文,窗口里必须留出 maxOutputTokens;
+	// 再扣 10% 安全余量(上游对 usage 的计法可能与估算口径有出入)。
+	reservedOutput := req.MaxOutputTokens
+	if reservedOutput < 0 {
+		reservedOutput = 0
+	}
+	msgBudget := ctxLimit - fixedTokens - reservedOutput - ctxLimit/10
+	// 估算精度校准:估算器系统性偏低(bias>1)时按比例缩小预算,
+	// 使「估算值 vs 预算」的判定口径与真实占用一致(见 token_bias.go)。
+	if bias := TokenEstimateBias(); bias > 1 {
+		msgBudget = int(float64(msgBudget) / bias)
+	}
 	// 固定开销过大时保底留 20% 窗口给对话,避免压缩后立刻又超阈值、反复空转
 	if floor := ctxLimit / 5; msgBudget < floor {
 		msgBudget = floor
@@ -264,7 +275,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		}
 		// 上下文预算检查:每轮调用前估算一次;超过阈值才触发摘要压缩(低频)。
 		// 判定与压缩都用「去掉固定开销后的消息预算」,与模型实际看到的输入口径一致。
-		if est := EstimateMessagesTokens(messages); est > int(float64(msgBudget)*cfg.CompressThreshold/100) {
+		estMsgs := EstimateMessagesTokens(messages)
+		if estMsgs > int(float64(msgBudget)*cfg.CompressThreshold/100) {
 			if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
@@ -276,6 +288,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					CoveredCount: covered})
 			}
 		}
+		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器
+		estForCall := EstimateMessagesTokens(messages) + fixedTokens
 		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
@@ -368,6 +382,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			return
+		}
+		// 用真实 usage 校准估算器:本轮实际发送量的估算 vs prompt_tokens。
+		// 带图请求跳过(图片按固定估值计,与真实差异过大,会污染校准)。
+		if !hasVisionContent(messages) {
+			CalibrateTokenEstimate(estForCall, resp.Usage.PromptTokens)
 		}
 		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为「图片地址 + 按需再读」文本,
 		// 后续轮次与下一轮对话都只看到路径,需要时由模型再次调用 view_image。
