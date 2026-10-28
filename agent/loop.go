@@ -257,6 +257,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 
 	// 异常中断自动续跑计数(达到上限后不再续跑,避免无限循环/无限消耗)
 	autoContinues := 0
+	// 上下文超限自救是否已用过(整个 Run 只用一次,见 err 处理处的 forced 分支)
+	overflowRecovered := false
 
 	for round := 0; ; round++ {
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
@@ -372,6 +374,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					break
 				}
 			}
+			// 上下文超限不是瞬时故障(重试必然同样失败),直接跳出交给自救逻辑
+			if IsContextOverflowError(err) {
+				break
+			}
 			if attempt >= modelRetryMax {
 				break
 			}
@@ -379,6 +385,20 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if err != nil {
 			if ctx.Err() != nil {
 				return
+			}
+			// 上下文超限自救:估算没到阈值、上游却判定超窗(用户填的窗口偏大/网关裁剪),
+			// 强制压缩到目标 50% 后重试同一轮。整个 Run 只自救一次,避免反复空转。
+			// Compact 的目标是 ctxLimit×60%,故传 5/6 的消息预算即压到 50%。
+			if !overflowRecovered && IsContextOverflowError(err) {
+				overflowRecovered = true
+				forced := msgBudget * 5 / 6
+				if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
+					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
+						Summary:      summary,
+						CoveredCount: covered})
+					continue
+				}
 			}
 			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			return
