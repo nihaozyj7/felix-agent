@@ -502,7 +502,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 禁用工具检查
 			if disabled[toolName] {
 				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
+					CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "工具已被禁用"})
 				messages = append(messages, map[string]any{

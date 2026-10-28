@@ -101,8 +101,6 @@ func browserCandidates() []string {
 	return []string{"microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"}
 }
 
-
-
 // renderPage 启动浏览器 → 导航 → 等 DOM 稳定 → 返回 (outerHTML, 最终地址)。
 func renderPage(ctx context.Context, bin, target string) (string, string, error) {
 	profileDir, err := os.MkdirTemp("", "bee-webdoc-")
