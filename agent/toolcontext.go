@@ -14,16 +14,16 @@ type CtxKey string
 
 // 工具执行上下文中携带的键(引擎注入,工具 handler 读取)。
 const (
-	WorkspaceKey    CtxKey = "workspace"    // 当前对话工作区绝对路径
-	HostKey         CtxKey = "app"          // 宿主能力接口(工具 handler 经此访问宿主;值沿用历史键名 "app")
-	ConvIdKey       CtxKey = "convId"       // 当前对话 id
-	ChangedFilesKey CtxKey = "changedFiles" // 本次请求写操作变更的文件(*[]string,相对工作区路径)
-	CallIdKey       CtxKey = "callId"       // 当前工具调用 id
-	RequestIdKey    CtxKey = "requestId"    // 当前请求 id
-	OutsideWriteKey CtxKey = "outsideWrite" // 本次调用已获用户授权写工作区外路径(bool)
-	ModelKey        CtxKey = "model"        // 本轮对话使用的模型名(string),工具可据此判断自身能力
+	WorkspaceKey     CtxKey = "workspace"     // 当前对话工作区绝对路径
+	HostKey          CtxKey = "app"           // 宿主能力接口(工具 handler 经此访问宿主;值沿用历史键名 "app")
+	ConvIdKey        CtxKey = "convId"        // 当前对话 id
+	ChangedFilesKey  CtxKey = "changedFiles"  // 本次请求写操作变更的文件(*[]string,相对工作区路径)
+	CallIdKey        CtxKey = "callId"        // 当前工具调用 id
+	RequestIdKey     CtxKey = "requestId"     // 当前请求 id
+	OutsideWriteKey  CtxKey = "outsideWrite"  // 本次调用已获用户授权写工作区外路径(bool)
+	ModelKey         CtxKey = "model"         // 本轮对话使用的模型名(string),工具可据此判断自身能力
 	VisionCapableKey CtxKey = "visionCapable" // 本轮模型是否支持图片输入(bool)
-	AttachImagesKey CtxKey = "attachImages" // 工具主动附图收集器(*[]VisionImage)
+	AttachImagesKey  CtxKey = "attachImages"  // 工具主动附图收集器(*[]VisionImage)
 )
 
 // OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
@@ -147,14 +147,24 @@ func VisionCapable(ctx context.Context) bool {
 	return v
 }
 
+// MaxAttachedImages 单轮工具附图的张数上限。图片是整张进上下文的,单张就按
+// EstimateImageTokens 计入预算,模型一口气看太多张既烧 token 也容易被服务端拒绝;
+// 需要更多时让模型分批查看(看完的图会在下一轮降级为地址文本)。
+const MaxAttachedImages = 4
+
 // AttachImage 登记一张要在本轮附加给模型的图片。
 // 引擎在本轮工具调用结束后,把它们合并成一条 user vision 消息追加到
 // tool 消息之后(Chat Completions 的 tool 消息本身不能带图),并在下一次
 // 模型调用成功后立刻把该消息降级为图片地址文本(图片只存活一轮)。
-func AttachImage(ctx context.Context, img VisionImage) {
+// 返回 false 表示本轮已达张数上限(MaxAttachedImages)或收集器未就绪,图片未被附加。
+func AttachImage(ctx context.Context, img VisionImage) bool {
 	lst, ok := ctx.Value(AttachImagesKey).(*[]VisionImage)
 	if !ok || lst == nil {
-		return
+		return false
+	}
+	if len(*lst) >= MaxAttachedImages {
+		return false
 	}
 	*lst = append(*lst, img)
+	return true
 }
