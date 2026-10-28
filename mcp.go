@@ -520,7 +520,7 @@ func mcpToolName(server, tool string) string {
 	return "mcp__" + sanitizeMCPName(server) + "__" + sanitizeMCPName(tool)
 }
 
-// mcpToolLabel 返回 MCP 工具的可读原名(server / tool);非 MCP 工具返回空
+// mcpToolLabel 返回 MCP 工具的可读显示名(「服务 / 工具」,内置服务与工具已中文化);非 MCP 工具返回空
 func mcpToolLabel(name string) string {
 	if !isMCPTool(name) {
 		return ""
@@ -529,7 +529,7 @@ func mcpToolLabel(name string) string {
 	if len(parts) != 3 {
 		return name
 	}
-	return decodeMCPName(parts[1]) + " / " + decodeMCPName(parts[2])
+	return mcpServerLabel(decodeMCPName(parts[1])) + " / " + mcpToolLabelOf(decodeMCPName(parts[1]), decodeMCPName(parts[2]))
 }
 
 // isMCPTool 判断工具名是否 MCP 工具

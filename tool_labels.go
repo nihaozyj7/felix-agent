@@ -1,0 +1,69 @@
+package main
+
+import "felix/builtinmcp"
+
+/* ================= 工具中文显示名 =================
+ *
+ * 界面上的工具条、权限确认弹窗、事件 label 统一用中文名:用户看不懂 ls / mcp__deepseek__search
+ * 这类内部标识符。前端 frontend/src/utils/toolNames.ts 保留同名映射作为兜底
+ * (历史消息里没有 label 字段的旧数据走前端映射),两处改动需保持一致,
+ * tool_labels_test.go 会校验每个内置工具都有中文名。
+ */
+
+// builtinToolLabels 内置工具的中文显示名
+var builtinToolLabels = map[string]string{
+	"ls":              "列出目录",
+	"read":            "读取文件",
+	"write":           "写入文件",
+	"edit":            "编辑文件",
+	"glob":            "搜索文件",
+	"grep":            "搜索文本",
+	"remember":        "记住",
+	"forget":          "忘记",
+	"use_skill":       "加载技能",
+	"ask_user":        "向你提问",
+	"show_files":      "展示文件",
+	"run_command":     "执行命令",
+	"read_background": "读后台任务",
+	"kill_background": "终止后台任务",
+	"wait_background": "等待后台任务",
+	"view_image":      "读图",
+	"web_fetch":       "网页抓取",
+}
+
+// mcpServerLabels MCP 服务的中文显示名(未登记的沿用服务名本身)
+var mcpServerLabels = map[string]string{
+	builtinmcp.DeepSeekName: "深度求索",
+}
+
+// mcpToolLabels 各 MCP 服务下工具的中文显示名,按服务名分组
+var mcpToolLabels = map[string]map[string]string{
+	builtinmcp.DeepSeekName: {"search": "网页搜索"},
+}
+
+// mcpServerLabel 取 MCP 服务的中文名,未登记则原样返回
+func mcpServerLabel(server string) string {
+	if l, ok := mcpServerLabels[server]; ok {
+		return l
+	}
+	return server
+}
+
+// mcpToolLabelOf 取某个 MCP 服务下工具的中文名,未登记则原样返回
+func mcpToolLabelOf(server, tool string) string {
+	if m, ok := mcpToolLabels[server]; ok {
+		if l, ok := m[tool]; ok {
+			return l
+		}
+	}
+	return tool
+}
+
+// toolDisplayLabel 返回工具的可读显示名:内置工具取中文名,MCP 工具为「服务 / 工具」
+// (内置服务与工具同样中文化),其他名称返回空串(前端据此回落自己的映射表)。
+func toolDisplayLabel(name string) string {
+	if l, ok := builtinToolLabels[name]; ok {
+		return l
+	}
+	return mcpToolLabel(name)
+}
