@@ -573,7 +573,8 @@ const sendPrompt = (
           ? {
               ...c,
               messages: [...c.messages, userMsg],
-              title: short(prompt, 16),
+              /* 用户手动重命名过 → 标题保持用户的名字(自动截断与标题模型都不再覆盖) */
+              ...(c.titleEdited ? {} : { title: short(prompt, 16) }),
               summary: short(prompt, 18),
             }
           : c
