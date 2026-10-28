@@ -694,12 +694,31 @@ func looksBinaryBytes(b []byte) bool {
 	return false
 }
 
-// builtinToolSchemas 返回供模型使用的全部内置工具 schema(OpenAI tools 格式)
+// builtinToolSchemas 返回默认视图(无当前模型信息)下的全部内置工具 schema。
 func builtinToolSchemas() []map[string]any {
+	return builtinToolSchemasFor(agent.ToolView{})
+}
+
+// builtinToolSchemasFor 按当前对话视图渲染内置工具 schema。
+// view 描述当前模型能力:带 Dynamic 的工具据此渲染「当前模型看到什么说明」与参数
+// (如 view_image 在支持读图的模型下只要 path,不支持时还需要 prompt)。
+func builtinToolSchemasFor(view agent.ToolView) []map[string]any {
 	out := make([]map[string]any, 0, len(builtinTools))
 	for _, t := range builtinTools {
+		desc := toolDescription(t)
+		schemaRaw := t.Schema
+		if t.Dynamic != nil {
+			dynDesc, dynSchema := t.Dynamic(view)
+			// 用户用片段 tool.<工具名> 显式覆盖描述时,以用户的为准
+			if _, overridden := readPromptOverride(toolDescKey(t.Name)); !overridden && dynDesc != "" {
+				desc = dynDesc
+			}
+			if len(dynSchema) > 0 {
+				schemaRaw = dynSchema
+			}
+		}
 		var schema map[string]any
-		if err := json.Unmarshal(t.Schema, &schema); err != nil {
+		if err := json.Unmarshal(schemaRaw, &schema); err != nil {
 			schema = map[string]any{"type": "object"}
 		}
 		// 防御:parameters 缺顶层 type 时补 object。DeepSeek V4 等对请求体做
@@ -712,7 +731,7 @@ func builtinToolSchemas() []map[string]any {
 			"type": "function",
 			"function": map[string]any{
 				"name":        t.Name,
-				"description": toolDescription(t),
+				"description": desc,
 				"parameters":  schema,
 			},
 		})

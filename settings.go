@@ -44,6 +44,9 @@ type Settings struct {
 	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
 	Models        []string `json:"models"`        // 模型列表
 	VisionModels  []string `json:"visionModels"`  // 支持图片输入的模型列表(模型列表中的子集)
+	// 读图专用模型:当前对话模型不支持图片输入时,view_image 交给它代看再回填文字结论。
+	// 候选集限定为 VisionModels(必须真能看图);空 = 未配置,view_image 直接报错提示。
+	VisionHelperModel string `json:"visionHelperModel"`
 	Theme         string   `json:"theme"`         // "dark" | "light"
 	FontFamily    string   `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed bool     `json:"codeCollapsed"` // 代码块默认折叠
@@ -298,6 +301,7 @@ func (a *App) loadSettings() Settings {
 		cfg.Models = defaultSettings().Models
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
+	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
@@ -346,6 +350,16 @@ func normalizeVisionModels(vision, models []string) []string {
 	return out
 }
 
+// normalizeVisionHelper 读图模型必须落在 VisionModels 内:它要真能看图,
+// 否则 view_image 转调它只会拿到「我看不了图」的回答。不满足时清空(工具会提示未配置)。
+func normalizeVisionHelper(helper string, vision []string) string {
+	helper = strings.TrimSpace(helper)
+	if helper == "" || !slices.Contains(vision, helper) {
+		return ""
+	}
+	return helper
+}
+
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
 	return a.loadSettings()
@@ -362,6 +376,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 		cfg.Models = []string{}
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
+	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}

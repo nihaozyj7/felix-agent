@@ -121,4 +121,15 @@ type Tool struct {
 	AlwaysAsk   bool            `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
 	Schema      json.RawMessage `json:"schema"`    // OpenAI function parameters JSON Schema
 	Handler     ToolHandler     `json:"-"`
+	// Dynamic 按当前模型能力定制描述与参数 schema(可选;为 nil 时用 Description/Schema)。
+	// 引擎不解释其内容,只把当前视图交给宿主渲染:同一个工具在不同能力模型下
+	// 可以是「附图给我」也可以是「传 prompt 让读图模型代看」。
+	Dynamic func(ToolView) (description string, schema json.RawMessage) `json:"-"`
+}
+
+// ToolView 渲染动态工具说明时的当前对话视图。
+type ToolView struct {
+	Model         string // 本轮使用的模型名
+	VisionCapable bool   // 该模型是否支持图片输入
+	HelperModel   string // 设置中的读图模型(空 = 未配置)
 }

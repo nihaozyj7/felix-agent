@@ -35,7 +35,8 @@ type Host interface {
 	AskForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error)
 
 	// ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
-	ToolSchemas(disabled map[string]bool) []map[string]any
+	// model 为本轮使用的模型名:工具可据此渲染与自身能力相关的说明(view_image 等)。
+	ToolSchemas(disabled map[string]bool, model string) []map[string]any
 	// FindTool 按名查找工具(内置或 MCP);未找到返回 false。
 	FindTool(name string) (*Tool, bool)
 	// ExecuteTool 执行一个工具(内置或 MCP)。
@@ -68,4 +69,7 @@ type Host interface {
 	GetBgTask(ctx context.Context, id string) (BgTask, error)
 	// LoadSkill 加载指定技能的完整指引正文;未找到返回错误。
 	LoadSkill(ctx context.Context, name, ws string) (string, error)
+	// VisionDescribe 用设置中的「读图模型」描述一张图片:当前模型不支持图片输入时,
+	// view_image 经此代看,再把文字结论回填给当前模型。
+	VisionDescribe(ctx context.Context, dataURI, prompt string) (string, error)
 }
