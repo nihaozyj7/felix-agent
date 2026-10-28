@@ -59,7 +59,7 @@ func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]a
 		}
 		tools = append(tools, t)
 	}
-	return tools
+	return compactToolSchemas(tools)
 }
 
 // FindTool 按名查找工具(内置或 MCP)。
