@@ -62,11 +62,12 @@
 ├── proc_other.go       # 非 Windows 平台实现:configureShellCommand 空实现、killProcessTree 用 pkill/SIGKILL
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── imageattach.go      # 输入区图片附件:文件选择(PickImages)、data URI 读取、发送前按模型能力预处理
-├── videoattach.go      # 输入区视频附件:文件选择(PickVideos)、首帧缩略图、发送前抽帧转码与降级
+├── videoattach.go      # 输入区视频附件:文件选择(PickVideos)、首帧缩略图、发送时附路径(由模型按需调 view_video)
+├── pastevideo.go       # 剪贴板视频粘贴:SavePastedVideo 把 data URI 落盘成临时文件换取真实路径
 ├── view_video.go       # 内置工具 view_video:视频文件 / 连续帧+间隔 两路输入,480P 抽帧合成后送入视觉通道
 ├── video_helper.go     # 视频代看模型:当前模型不支持视频时转调设置中的模型并回填文字结论
 ├── video/              # 视频处理子包:ffmpeg/ffprobe 定位与静默执行、抽帧、图片序列合成、480P 转码、base64 输出
-├── filedrop.go         # 文件/文件夹拖放:HandleDroppedPaths 分流(图片转附件、其它与文件夹转路径)
+├── filedrop.go         # 文件/文件夹拖放:HandleDroppedPaths 分流(图片/视频转附件、其它与文件夹转路径)
 ├── pasteimage.go       # 剪贴板图片粘贴:SavePastedImage 把 data URI 落盘成临时文件换取真实路径
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
