@@ -61,6 +61,8 @@ const props = defineProps<{
   /** 继续:本轮回复被中断/停止后,接着已有的内容继续生成 */
   onContinue: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
+  /** 是否为最新一条消息:只有最新一轮的中断才提供「继续」按钮(历史中断视为已过期) */
+  canResume?: boolean;
 }>();
 
 /* 用户附图缩略图:按路径懒加载(结果在 composables/useImageThumbs 里跨实例缓存) */
@@ -319,7 +321,8 @@ const interruptOpen = ref(false);
         <!-- 中断提示条(气泡下方):异常中断 / 用户主动停止 / 应用被关闭 →
          * 常驻一行提示 + 查看详情(展开错误全文);「继续」在一切「回复没跑完」的
          * 中断上都提供(调用出错、用户停止、应用被关闭),重发被中断的那次请求,
-         * 已完成的工具轮次原样保留;正常结束(done)不产生 interrupt,故无按钮 -->
+         * 已完成的工具轮次原样保留;正常结束(done)不产生 interrupt,故无按钮。
+         * 按钮只挂在最新一条消息上(canResume):更早的中断视为已过期,只留提示痕迹 -->
         <div
           v-if="msg.interrupt"
           class="msg-interrupt"
@@ -341,7 +344,7 @@ const interruptOpen = ref(false);
                 {{ interruptOpen ? '收起详情' : '查看详情' }}
               </button>
               <button
-                v-if="msg.interrupt.kind === 'error' || msg.interrupt.kind === 'stopped'"
+                v-if="canResume && (msg.interrupt.kind === 'error' || msg.interrupt.kind === 'stopped')"
                 class="msg-interrupt-btn primary"
                 title="重发被中断的那次请求:已完成的工具步骤保留,只重做被中断的一轮"
                 @click="() => onContinue(convId, msg.id)"
