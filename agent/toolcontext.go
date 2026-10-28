@@ -21,6 +21,9 @@ const (
 	CallIdKey       CtxKey = "callId"       // 当前工具调用 id
 	RequestIdKey    CtxKey = "requestId"    // 当前请求 id
 	OutsideWriteKey CtxKey = "outsideWrite" // 本次调用已获用户授权写工作区外路径(bool)
+	ModelKey        CtxKey = "model"        // 本轮对话使用的模型名(string),工具可据此判断自身能力
+	VisionCapableKey CtxKey = "visionCapable" // 本轮模型是否支持图片输入(bool)
+	AttachImagesKey CtxKey = "attachImages" // 工具主动附图收集器(*[]VisionImage)
 )
 
 // OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
@@ -126,4 +129,32 @@ func AttsNames(atts []Attachment) []string {
 		names = append(names, a.Name)
 	}
 	return names
+}
+
+/* ---------------- 图片附图(view_image 用) ---------------- */
+
+// Model 取本轮对话使用的模型名。
+func Model(ctx context.Context) string {
+	if v, ok := ctx.Value(ModelKey).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// VisionCapable 判断本轮模型是否支持图片输入(能直接把图片带进上下文)。
+func VisionCapable(ctx context.Context) bool {
+	v, _ := ctx.Value(VisionCapableKey).(bool)
+	return v
+}
+
+// AttachImage 登记一张要在本轮附加给模型的图片。
+// 引擎在本轮工具调用结束后,把它们合并成一条 user vision 消息追加到
+// tool 消息之后(Chat Completions 的 tool 消息本身不能带图),并在下一次
+// 模型调用成功后立刻把该消息降级为图片地址文本(图片只存活一轮)。
+func AttachImage(ctx context.Context, img VisionImage) {
+	lst, ok := ctx.Value(AttachImagesKey).(*[]VisionImage)
+	if !ok || lst == nil {
+		return
+	}
+	*lst = append(*lst, img)
 }

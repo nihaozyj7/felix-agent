@@ -113,6 +113,7 @@ func (s Settings) agentConfig() agent.Config {
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
 		AutoContinue:      s.AutoContinue,
+		VisionModels:      s.VisionModels,
 		PromptFunc:        agentPromptFunc,
 	}
 }

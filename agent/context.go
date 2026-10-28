@@ -99,7 +99,35 @@ func userMessageWithImages(prompt string, visionImages []VisionImage) map[string
 	return map[string]any{"role": "user", "content": parts}
 }
 
+/* ---------------- 工具附图(view_image) ---------------- */
+
+// visionAttachMessage 把工具附带的图片打包成一条 user vision 消息:
+// 前置一句说明,随后是各图片的 image_url part。
+func visionAttachMessage(images []VisionImage) map[string]any {
+	names := make([]string, 0, len(images))
+	for _, img := range images {
+		names = append(names, img.Name)
+	}
+	text := "以下是本次调用附加的图片内容(仅本次可见):" + strings.Join(names, "、")
+	return userMessageWithImages(text, images)
+}
+
+// visionImagePlaceholder 图片降级后的文本消息:只保留图片地址,
+// 模型据此知道「这里曾有图片」,需要再次查看时重新调用工具。
+func visionImagePlaceholder(images []VisionImage) map[string]any {
+	items := make([]string, 0, len(images))
+	for _, img := range images {
+		items = append(items, "- "+img.Name)
+	}
+	text := "[图片已从上下文移除(图片不持久保存),以下是图片地址,需要时再次调用 view_image 查看]\n" + strings.Join(items, "\n")
+	return map[string]any{"role": "user", "content": text}
+}
+
 /* ---------------- 消息 token 估算 ---------------- */
+
+// EstimateImageTokens 单张图片的粗略 token 估值(按常见 1024×1024 高细节图约 1105
+// token 取整)。图片无法按字符估算,不单独计数会让附图后的预算检查严重偏低。
+const EstimateImageTokens = 1024
 
 // estimateTextTokens 按字符加权估算文本 token:
 // 非 ASCII(中文等,1 字≈1 token)每字计 1;ASCII(约 4 字符≈1 token)按 ÷4 截断。
@@ -116,11 +144,25 @@ func estimateTextTokens(s string) int {
 }
 
 // EstimateMessagesTokens 粗估消息 token:文本按字符加权,tool_calls 的参数 JSON 一并计入。
+// vision 数组型 content(text part + image_url part)按 part 分别计入:
+// 文本部分照常加权,图片部分按 estimateImageTokens 固定估值,避免附图后严重低估。
 func EstimateMessagesTokens(messages []map[string]any) int {
 	total := 0
 	for _, m := range messages {
-		if c, ok := m["content"].(string); ok {
+		switch c := m["content"].(type) {
+		case string:
 			total += estimateTextTokens(c)
+		case []map[string]any:
+			for _, part := range c {
+				switch part["type"] {
+				case "text":
+					if s, ok := part["text"].(string); ok {
+						total += estimateTextTokens(s)
+					}
+				case "image_url":
+					total += EstimateImageTokens
+				}
+			}
 		}
 		if tcRaw, ok := m["tool_calls"]; ok {
 			switch arr := tcRaw.(type) {
