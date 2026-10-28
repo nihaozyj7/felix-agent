@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PickedImage } from '../types';
-import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
+import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PickedImage, type PickedVideo } from '../types';
+import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -17,6 +17,8 @@ const props = defineProps<{
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 已附加的图片(缩略图 + 可移除) */
   attachments: PickedImage[];
+  /** 已附加的视频(首帧缩略图 + 时长 + 可移除) */
+  videos: PickedVideo[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 对话导航浮层开关 */
@@ -27,7 +29,9 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: () => void;
+  onAttachVideo: () => void;
   onRemoveAttachment: (path: string) => void;
+  onRemoveVideo: (path: string) => void;
   /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
@@ -229,8 +233,11 @@ const onKeyDown = (e: KeyboardEvent) => {
 <template>
 <div class="flex-none p-1.5 border-t border-border">
   <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
-    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text" title="附加文件" aria-label="附加文件" @click="onAttach">
+    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text" title="附加图片" aria-label="附加图片" @click="onAttach">
       <AttachIcon />
+    </button>
+    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text text-[11px]" title="附加视频(自动抽帧并压到 480P)" aria-label="附加视频" @click="onAttachVideo">
+      <VideoIcon />
     </button>
     <span class="relative inline-flex items-center">
       <select class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status" :value="model" @change="onModelChange(($event.target as HTMLSelectElement).value)" aria-label="选择模型">
@@ -282,6 +289,23 @@ const onKeyDown = (e: KeyboardEvent) => {
         :title="`移除 ${img.name}`"
         :aria-label="`移除图片 ${img.name}`"
         @click="onRemoveAttachment(img.path)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
+  <div v-if="videos.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div v-for="v in videos" :key="v.path" class="relative group w-24 h-14 rounded border border-border overflow-hidden bg-sidebar" :title="v.name">
+      <img v-if="v.thumb" :src="v.thumb" :alt="v.name" class="w-full h-full object-cover" />
+      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">无预览</div>
+      <span class="absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/55 text-white text-[10px] leading-tight truncate">
+        {{ v.durationSec > 0 ? `${v.durationSec.toFixed(1)}s · ` : '' }}{{ v.name }}
+      </span>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${v.name}`"
+        :aria-label="`移除视频 ${v.name}`"
+        @click="onRemoveVideo(v.path)"
       >
         ×
       </button>

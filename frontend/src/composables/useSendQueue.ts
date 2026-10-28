@@ -1,5 +1,5 @@
 import { ref, type Ref } from 'vue';
-import type { Conversation, PickedImage, QueuedSend } from '../types';
+import type { Conversation, PickedImage, PickedVideo, QueuedSend } from '../types';
 
 /**
  * 排队发送(从 App.vue 抽出):
@@ -18,7 +18,7 @@ export interface UseSendQueueOptions {
   /** 轻提示 */
   onNotify: (msg: string) => void;
   /** 真正发出请求(由 App 提供,内部走 dispatchSend) */
-  onDispatch: (convId: string, text: string, images: PickedImage[]) => void;
+  onDispatch: (convId: string, text: string, images: PickedImage[], videos: PickedVideo[]) => void;
   /** 打断某对话的流(「立即发送」时用) */
   onStop: (convId: string) => void;
 }
@@ -51,8 +51,8 @@ export function useSendQueue(opts: UseSendQueueOptions) {
   };
 
   /** 入队(返回排在第几位,从 1 开始供提示语使用) */
-  const enqueueSend = (convId: string, text: string, images: PickedImage[]): number => {
-    const list = [...queuedFor(convId), { id: queueId(), text, images }];
+  const enqueueSend = (convId: string, text: string, images: PickedImage[], videos: PickedVideo[] = []): number => {
+    const list = [...queuedFor(convId), { id: queueId(), text, images, videos }];
     setQueue(convId, list);
     return list.length;
   };
@@ -81,7 +81,7 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     if (!head) return;
     takeQueued(convId, head.id);
     const rest = queuedFor(convId).length;
-    opts.onDispatch(convId, head.text, head.images);
+    opts.onDispatch(convId, head.text, head.images, head.videos);
     if (rest > 0) opts.onNotify(`已发送排队消息,还有 ${rest} 条待发送`);
   };
 
@@ -90,7 +90,7 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     const item = takeQueued(convId, queueId);
     if (!item) return;
     if (convBusy(convId)) opts.onStop(convId);
-    opts.onDispatch(convId, item.text, item.images);
+    opts.onDispatch(convId, item.text, item.images, item.videos);
   };
 
   /** 删除对话时一并丢弃它的排队消息 */

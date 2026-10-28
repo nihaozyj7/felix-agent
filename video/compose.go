@@ -68,7 +68,24 @@ func (t Tool) ComposeImages(ctx context.Context, images []string, outPath string
 	return nil
 }
 
-// NormalizeVideo 把视频按 fps 重新抽帧并压到 MaxHeight(480P)重编码,返回输出路径。
+// ExtractStill 抽取一段视频的一帧作为静态图(宽度按 width 等比缩放),写到 outPath。
+// 用于输入区缩略图:失败只是没有预览图,不影响附件本身。
+func (t Tool) ExtractStill(ctx context.Context, src, outPath string, width int) error {
+	if width <= 0 {
+		width = 320
+	}
+	args := []string{
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-i", src,
+		"-frames:v", "1",
+		"-vf", fmt.Sprintf("scale=%d:-2", width),
+		"-q:v", "4",
+		outPath,
+	}
+	return run(ctx, t.FFmpeg, args...)
+}
+
+// NormalizeVideo 把视频按 fps 重新抽帧并压到 MaxHeight(480P)重编码,返回错误。
 // 默认保留音轨(模型能听到声音,对判断动画/游戏场景有帮助);源无音轨时 ffmpeg 自动忽略。
 func (t Tool) NormalizeVideo(ctx context.Context, src, outPath string, fps float64) error {
 	if fps <= 0 {

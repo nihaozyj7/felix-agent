@@ -32,6 +32,7 @@ const visible = computed(() => props.queued.length > 0);
           <span class="flex-1 min-w-0 truncate text-text" :title="q.text">
             {{ q.text }}
             <span v-if="q.images.length" class="text-text-secondary">[{{ q.images.length }} 张图]</span>
+        <span v-if="q.videos && q.videos.length" class="text-text-secondary">[{{ q.videos.length }} 个视频]</span>
           </span>
           <button
             class="flex-none h-5 px-1.5 rounded border border-border text-[11px] text-status transition-colors hover:bg-hover-overlay"

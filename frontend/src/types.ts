@@ -127,6 +127,8 @@ export interface ChatMessage {
   /** 用户消息附带的图片(只存路径与文件名;缩略图渲染时经 App.ImageThumb 懒加载,
    *  不把 base64 写进对话数据,否则 uistate 会膨胀到几十 MB) */
   images?: MessageImage[];
+  /** 用户消息附带的视频(只存路径与文件名;气泡里渲染成视频卡片) */
+  videos?: MessageVideo[];
   /** 正在流式回复中 */
   streaming?: boolean;
   /** 本次回复请求的开始时刻(ms 时间戳):气泡右下角实时耗时的锚点。
@@ -219,6 +221,21 @@ export interface MessageImage {
   name: string;
 }
 
+/** 输入区视频附件(Go PickVideos 返回;thumb 为首帧缩略图 data URI,发送时只带路径) */
+export interface PickedVideo {
+  path: string;
+  name: string;
+  thumb: string;
+  durationSec: number;
+  error: string;
+}
+
+/** 已发送消息里留存的视频引用(气泡展示用) */
+export interface MessageVideo {
+  path: string;
+  name: string;
+}
+
 /** 一次拖放的分流结果(Go HandleDroppedPaths):图片进附件、其它文件与文件夹转路径 */
 export interface DroppedPaths {
   images: PickedImage[];
@@ -241,6 +258,8 @@ export interface QueuedSend {
   text: string;
   /** 入队时输入区的附件快照(出队发送时一并带上) */
   images: PickedImage[];
+  /** 入队时输入区的视频附件快照 */
+  videos: PickedVideo[];
 }
 
 /** MCP server 接入配置(设置界面管理) */

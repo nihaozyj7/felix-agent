@@ -8,6 +8,7 @@ import type {
   MCPServer,
   PathInspect,
   PickedImage,
+  PickedVideo,
   PromptInfo,
   Settings,
   Skill,
@@ -45,6 +46,8 @@ export interface WailsStreamRequest {
   compactedCount?: number;
   /** 本次请求附加的图片(本地路径;Go 端按模型是否支持图片决定直发/落临时目录) */
   images?: { path: string; name: string }[];
+  /** 本次请求附加的视频(本地路径;Go 端按模型是否支持视频决定抽帧直发/落临时目录) */
+  videos?: { path: string; name: string }[];
 }
 
 export interface WailsUsage {
@@ -252,6 +255,8 @@ declare global {
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(多选图片),返回路径 + 预览 data URI */
           PickImages: () => Promise<PickedImage[]>;
+          /** 弹出文件选择框(多选视频),返回路径 + 首帧缩略图与时长 */
+          PickVideos: () => Promise<PickedVideo[]>;
           /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */

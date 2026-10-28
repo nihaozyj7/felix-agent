@@ -62,6 +62,10 @@
 ├── proc_other.go       # 非 Windows 平台实现:configureShellCommand 空实现、killProcessTree 用 pkill/SIGKILL
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── imageattach.go      # 输入区图片附件:文件选择(PickImages)、data URI 读取、发送前按模型能力预处理
+├── videoattach.go      # 输入区视频附件:文件选择(PickVideos)、首帧缩略图、发送前抽帧转码与降级
+├── view_video.go       # 内置工具 view_video:视频文件 / 连续帧+间隔 两路输入,480P 抽帧合成后送入视觉通道
+├── video_helper.go     # 视频代看模型:当前模型不支持视频时转调设置中的模型并回填文字结论
+├── video/              # 视频处理子包:ffmpeg/ffprobe 定位与静默执行、抽帧、图片序列合成、480P 转码、base64 输出
 ├── filedrop.go         # 文件/文件夹拖放:HandleDroppedPaths 分流(图片转附件、其它与文件夹转路径)
 ├── pasteimage.go       # 剪贴板图片粘贴:SavePastedImage 把 data URI 落盘成临时文件换取真实路径
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
@@ -210,6 +214,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |
 | `kill_background` | 终止后台任务进程树(返回退出码) | background.go |
 | `wait_background` | 阻塞等待后台任务结束(默认 60s,上限 600s) | background.go |
+| `view_video` | 查看视频内容。两路输入:`path`(视频文件)或 `images`+`interval`(按时间顺序的一组连续帧与帧间隔);工具内部按 `fps`(0.1~10,默认 2)抽帧、压到 **480P**、必要时合成 mp4,再转 base64 送入视觉通道。当前模型支持视频输入(`VideoModels`)时直接附加进本轮上下文(单轮上限 1 条,用完降级为一行占位);不支持时必须传 `prompt`,由设置中的「视频代看模型」代看并回填文字结论。依赖本机 ffmpeg(设置里可指定路径) | view_video.go + video/ + video_helper.go |
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
 > `show_files` 不是可调用工具:写工具成功修改文件后,agent 在回复末尾自动以附件卡片形式展示本次变更的文件(前端按 `show_files` 步骤渲染,见 agent.go `attachChangedFiles`)。

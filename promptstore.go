@@ -91,6 +91,12 @@ var promptSpecs = []promptSpec{
 		Desc:  "模型不支持视觉时,在提示后追加本地图片路径的说明",
 		Vars:  []string{"Images 图片路径列表(每行一条)"},
 	},
+	{
+		Key:   "video_attach",
+		Title: "视频附件说明",
+		Desc:  "模型不支持视频输入时,在提示后追加本地视频路径的说明(引导调用 view_video)",
+		Vars:  []string{"Videos 视频路径列表(每行一条)"},
+	},
 }
 
 // promptSpecByKey 按片段名查元信息;动态片段(tool.*)返回 (零值, false)。
