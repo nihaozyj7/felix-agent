@@ -749,10 +749,13 @@ const sendPrompt = (
         /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
          * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
         toastMsg(ev.content || '上下文已自动压缩');
-        if (ev.summary && typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
+        /* 只要拿到覆盖条数就回写进度:摘要生成失败时 summary 为空,若不记录,
+         * 下轮请求仍从旧锚点开始 → 同样的旧消息被反复压缩、反复丢弃。
+         * 摘要为空表示这段历史已无摘要可复用,沿用旧摘要(可能也是空)。 */
+        if (typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
           compactedCount += ev.coveredCount;
           patchConv(convId, {
-            compacted: { summary: ev.summary, count: compactedCount },
+            compacted: { summary: ev.summary || compacted?.summary || '', count: compactedCount },
           });
         }
         break;
@@ -818,11 +821,12 @@ const dispatchSend = (convId: string, text: string, images: PickedImage[]) => {
 
   const prev = conversations.value.find((c) => c.id === convId);
   /* A1:早期对话已被压缩为摘要时直接复用——前端全量传历史 + compactedCount,
-   * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史 */
+   * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史。
+   * 判定看 count 而非 summary:摘要生成失败时 count 依然有效(该段历史已丢弃)。 */
   const history = toHistory(prev?.messages || []);
   const compacted =
-    prev?.compacted && prev.compacted.summary
-      ? { summary: prev.compacted.summary, count: Math.min(prev.compacted.count, history.length) }
+    prev?.compacted && prev.compacted.count > 0
+      ? { summary: prev.compacted.summary || '', count: Math.min(prev.compacted.count, history.length) }
       : undefined;
   sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images });
 };
