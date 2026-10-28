@@ -205,7 +205,6 @@ defineExpose({ jumpToMsg, focusComposer });
                   <span class="flex-1 text-left overflow-hidden text-ellipsis whitespace-nowrap">{{ o.name }}</span>
                   <CheckIcon v-if="o.id === workspaceOpener.id" class="ws-opener-check" />
                 </button>
-                <div class="ws-opener-hint">仅列出本机已安装的程序</div>
               </template>
             </div>
           </template>
