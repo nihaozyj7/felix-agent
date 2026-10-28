@@ -92,6 +92,8 @@ func (a *App) startup(ctx context.Context) {
 	// 落地内置技能(仅首次创建,不覆盖用户编辑);失败只记日志,不阻断启动
 	ensureBuiltinSkills()
 	webdoc.SweepLeftoversAsync()
+	// 图片临时文件(temp\<对话id>\ 与 temp\pasted\)从不过期会无限增长,启动时清旧的
+	SweepTempImagesAsync()
 	go func() {
 		// 启动时后台连接已启用的 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃
