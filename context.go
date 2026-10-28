@@ -31,6 +31,9 @@ const (
 	toolCacheThreshold = 4000
 	// defaultPreviewChars 默认回填预览上限(中文≈1 字 1 token,4K 足够判断是否读全文)
 	defaultPreviewChars = 4000
+	// previewMinChars 上下文压力拉满(接近/超出压缩阈值)时的预览下限:
+	// 再短就给不出判断线索了(约两屏代码),此时宁可让模型自己 read 翻页。
+	previewMinChars = 800
 	// noiseOutputChars 噪音判定下限:输出短于该值不判噪音(小输出直接回填)
 	noiseOutputChars = 1000
 	// runCmdPreviewHead / runCmdPreviewTail run_command 预览:结论在尾部,头 500 + 尾 2500
@@ -114,6 +117,29 @@ func headTailPreview(s string, head, tail int) string {
 	return string(r[:head]) + "\n…(中段已省略)\n" + string(r[len(r)-tail:])
 }
 
+// dynamicPreviewChars 按当前上下文压力缩放预览长度:
+// 压力 0(宽松)→ defaultPreviewChars;压力 1(已达/超出消息预算)→ previewMinChars。
+// 压力由 agent 引擎每轮更新(agent.ContextPressure),使回填量与剩余预算挂钩,
+// 而不是恒定 4000 字符——长任务里工具结果正是上下文消耗的最大头。
+func dynamicPreviewChars() int {
+	p := agent.ContextPressure()
+	span := defaultPreviewChars - previewMinChars
+	return defaultPreviewChars - int(float64(span)*p)
+}
+
+// dynamicHeadTail 按预览预算切「头 + 尾」:头部比例沿用 runCmdPreviewHead /
+// runCmdPreviewTail 的 1:5(命令与报错的结论通常在尾部),总长随上下文压力缩放。
+func dynamicHeadTail(s string) string {
+	total := dynamicPreviewChars()
+	ratio := float64(runCmdPreviewHead) / float64(runCmdPreviewHead+runCmdPreviewTail)
+	head := int(float64(total) * ratio)
+	if head < 100 {
+		head = 100
+	}
+	tail := total - head
+	return headTailPreview(s, head, tail)
+}
+
 /* ---------------- 价值分级回填 ---------------- */
 
 // feedResult 决定工具结果回填给模型的文本(价值分级 + 落盘 + 预览)。
@@ -126,7 +152,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		if len([]rune(result)) <= toolCacheThreshold {
 			return result, ""
 		}
-		return a.previewResult(convId, toolName, args, result, headTailPreview(result, 500, 3500))
+		return a.previewResult(convId, toolName, args, result, dynamicHeadTail(result))
 	}
 	// 已摘要化结果:直接全文回填(固有上限已限体积)
 	if toolName == "grep" || toolName == "ls" || toolName == "web_fetch" || isBuiltinMCPTool(toolName) {
@@ -145,9 +171,9 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	}
 	var preview string
 	if toolName == "run_command" {
-		preview = headTailPreview(result, runCmdPreviewHead, runCmdPreviewTail)
+		preview = dynamicHeadTail(result)
 	} else {
-		preview = headPreview(result, defaultPreviewChars)
+		preview = headPreview(result, dynamicPreviewChars())
 	}
 	return a.previewResult(convId, toolName, args, result, preview)
 }
