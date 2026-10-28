@@ -5,8 +5,8 @@ import "felix/builtinmcp"
 /* ================= 工具中文显示名 =================
  *
  * 界面上的工具条、权限确认弹窗、事件 label 统一用中文名:用户看不懂 ls / mcp__deepseek__search
- * 这类内部标识符。前端 frontend/src/utils/toolNames.ts 保留同名映射作为兜底
- * (历史消息里没有 label 字段的旧数据走前端映射),两处改动需保持一致,
+ * 这类内部标识符。本文件的表是唯一来源,启动时经 App.ToolLabelSets 下发给前端
+ * (frontend/src/utils/toolNames.ts 只保留兜底映射,用于纯浏览器预览模式与旧数据),
  * tool_labels_test.go 会校验每个内置工具都有中文名。
  */
 

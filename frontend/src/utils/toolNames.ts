@@ -1,6 +1,7 @@
-/** 工具内部名 → 用户可读中文名(工具条/弹窗/确认框展示用,用户看不懂内部标识符) */
-
-const TOOL_LABELS: Record<string, string> = {
+/** 工具内部名 → 用户可读中文名(工具条/弹窗/确认框展示用,用户看不懂内部标识符)
+ *  仅作兜底:启动时会用 Go 端 App.ToolLabelSets 下发的表覆盖(见 applyToolLabelSets),
+ *  纯浏览器预览模式下没有后端,才依赖这里的内容 */
+let TOOL_LABELS: Record<string, string> = {
   ls: '列出目录',
   read: '读取文件',
   write: '写入文件',
@@ -19,15 +20,37 @@ const TOOL_LABELS: Record<string, string> = {
   web_fetch: '网页抓取',
 };
 
-/** MCP 服务名 → 中文名(GO 端 tool_labels.go 的 mcpServerLabels 与此保持一致) */
+/** MCP 服务名 → 中文名(仅兜底:启动时由 Go 端下发覆盖) */
 const MCP_SERVER_LABELS: Record<string, string> = {
   deepseek: '深度求索',
 };
 
-/** MCP 服务名 → { 工具名: 中文名 }(GO 端 tool_labels.go 的 mcpToolLabels 与此保持一致) */
+/** MCP 服务名 → { 工具名: 中文名 }(仅兜底:启动时由 Go 端下发覆盖) */
 const MCP_TOOL_LABELS: Record<string, Record<string, string>> = {
   deepseek: { search: '网页搜索' },
 };
+
+/** Go 端下发的工具显示名数据(App.ToolLabelSets 的返回值) */
+export interface ToolLabelSetsPayload {
+  builtin?: Record<string, string>;
+  mcpServers?: Record<string, string>;
+  mcpTools?: Record<string, Record<string, string>>;
+}
+
+/**
+ * 用 Go 端下发的表覆盖本地兜底映射:工具中文名的单一来源在后端(tool_labels.go),
+ * 两处各自硬编码容易漂移(后端新增工具、前端漏改),因此启动时以后端为准。
+ */
+export function applyToolLabelSets(sets: ToolLabelSetsPayload | null | undefined): void {
+  if (!sets) return;
+  if (sets.builtin) TOOL_LABELS = { ...TOOL_LABELS, ...sets.builtin };
+  if (sets.mcpServers) Object.assign(MCP_SERVER_LABELS, sets.mcpServers);
+  if (sets.mcpTools) {
+    for (const [server, tools] of Object.entries(sets.mcpTools)) {
+      MCP_TOOL_LABELS[server] = { ...(MCP_TOOL_LABELS[server] || {}), ...tools };
+    }
+  }
+}
 
 /**
  * 把工具内部名转为展示名:
