@@ -331,6 +331,10 @@
     @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
   }
   .bubble pre:last-child { @apply mb-0; }
+  /* 表格外层:宽表横向滚动,避免把气泡撑变形 */
+  .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto; }
+  .md-table-wrap:last-child { @apply mb-0; }
+  .md-table-wrap > .md-table { @apply my-0; }
   .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
   .md-table:last-child { @apply mb-0; }
   .md-table th,
@@ -901,6 +905,9 @@
   .md-body code.inline {
     @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
   }
+  .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto; }
+  .md-body .md-table-wrap:last-child { @apply mb-0; }
+  .md-body .md-table-wrap > .md-table { @apply my-0; }
   .md-body .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
   .md-body .md-table th,
   .md-body .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }

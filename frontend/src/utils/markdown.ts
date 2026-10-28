@@ -77,27 +77,15 @@ export function markdownToBlocks(md: string): Block[] {
     // 表格(表头行 + 分隔行 + 数据行,需在段落判断之前)。
     // 结构判断先剥离内联工具占位符,避免锚点控制字符破坏行形态判断;
     // 单元格内容保留原行(含占位符),渲染时替换为内联工具条。
-    // 数据行行尾的 `|` 可选(与 GFM 规范一致):流式打字机逐字符播放时,
-    // 若要求行尾 `|` 必现,则行尾 `|` 尚未播放的数据行会被误判为段落,
-    // 而增量解析只从最后一个块起点重解析尾部,会切断表头上下文,导致
-    // 数据行永远无法并入表格(表现为表头成表格、数据行是原始 `| ... |` 文本)。
-    if (
-      /^\s*\|.*\|\s*$/.test(stripToolLine(line)) &&
-      i + 1 < lines.length &&
-      /^\s*\|[\s:|-]+\|\s*$/.test(stripToolLine(lines[i + 1]))
-    ) {
-      const splitRow = (l: string) =>
-        l
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((c) => c.trim().replace(/\\\|/g, '|'));
-      const headers = splitRow(line);
+    // 与 GFM 一致:表头/数据行的首尾 `|` 均可省略(模型常输出 `a | b` 形态,
+    // 流式播放时行尾 `|` 也可能尚未播出),判定以「下一行是分隔行」为准;
+    // 数据行行尾的 `|` 同样可选。
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(line);
       i += 2; // 跳过表头与分隔行
       const rows: string[][] = [];
-      while (i < lines.length && /^\s*\|/.test(stripToolLine(lines[i]))) {
-        rows.push(splitRow(lines[i]));
+      while (i < lines.length && isTableDataRow(lines[i])) {
+        rows.push(splitTableRow(lines[i]));
         i++;
       }
       blocks.push({ type: 'table', headers, rows, start });
@@ -130,7 +118,10 @@ export function markdownToBlocks(md: string): Block[] {
         !/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]) &&
         !lines[i].startsWith('>') &&
         !/^\s*[-*]\s+/.test(lines[i]) &&
-        !/^\s*\d+[.)]\s+/.test(lines[i])
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        // 段落紧跟表格(中间无空行)时必须让出:否则整张表格会被吞进段落,
+        // 表现为表格渲染失效、原文 `| ... |` 直接显示
+        !isTableStart(lines, i)
       ) {
         buf.push(lines[i].trim());
         i++;
@@ -148,6 +139,57 @@ export function markdownToBlocks(md: string): Block[] {
 /** 剥离行内工具占位符后再做结构判断(仅表格检测使用) */
 function stripToolLine(l: string): string {
   return stripToolTokens(l);
+}
+
+/** 转义竖线的占位字符(私用区字符,正常文本不会出现) */
+const ESC_PIPE = '\uE000';
+
+/** 拆分表格行:去掉首尾 `|`(可省略)并按未转义的 `|` 切单元格。
+ * 先把 `\|` 换成占位符再切分,避免 `a \| b` 被误切成两个单元格。 */
+function splitTableRow(l: string): string[] {
+  return l
+    .trim()
+    .replace(/\\\|/g, ESC_PIPE)
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim().split(ESC_PIPE).join('|'));
+}
+
+/** 拆分表格分隔行的单元格;不是分隔行时返回 null(如 `---` 分割线只有 1 列) */
+function splitTableDelimiter(rawLine: string): string[] | null {
+  const t = stripToolLine(rawLine).trim();
+  if (!t.includes('-')) return null;
+  const cells = t
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|');
+  if (cells.length === 0) return null;
+  return cells.every((c) => /^\s*:?-+:?\s*$/.test(c)) ? cells : null;
+}
+
+/** 是否表格表头候选行:至少含一个未转义竖线且能切出 ≥2 个单元格 */
+function isTableHeaderCandidate(rawLine: string): boolean {
+  const t = stripToolLine(rawLine).trim();
+  if (!t.includes('|') || t.startsWith('```')) return false;
+  return splitTableRow(t).length >= 2;
+}
+
+/** 是否为表格起点:当前行像表头,且下一行是「列数与表头一致」的分隔行。
+ * 列数一致性是 GFM 的要求,也能防止 `a | b` 后紧跟 `---` 分割线时误判成表格。 */
+function isTableStart(lines: string[], i: number): boolean {
+  if (i + 1 >= lines.length) return false;
+  if (!isTableHeaderCandidate(lines[i])) return false;
+  const delim = splitTableDelimiter(lines[i + 1]);
+  if (!delim) return false;
+  return delim.length === splitTableRow(lines[i]).length;
+}
+
+/** 是否表格数据行:含 `|` 且能切出 ≥2 个单元格(排除围栏代码块) */
+function isTableDataRow(rawLine: string): boolean {
+  const t = stripToolLine(rawLine).trim();
+  if (!t.includes('|') || t.startsWith('```')) return false;
+  return splitTableRow(t).length >= 2;
 }
 
 /**
