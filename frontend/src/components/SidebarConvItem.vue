@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import type { Conversation } from '../types';
 import { XSmallIcon } from './icons';
 
@@ -24,6 +24,10 @@ const props = defineProps<{
   indent?: boolean;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
+  /** 重命名对话(id, 新标题) */
+  onRename: (id: string, title: string) => void;
+  /** 置顶 / 取消置顶 */
+  onPin: (id: string) => void;
 }>();
 
 /** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
@@ -71,17 +75,48 @@ const startTitleScroll = () => {
 const stopTitleScroll = () => {
   titleScrolling.value = false;
 };
+
+/* ---------- 重命名:标题原地变成输入框 ----------
+ * Enter 或失焦提交,Esc 取消;提交走 onRename,会话层把 titleEdited 置位,
+ * 之后首条消息的自动标题生成不会覆盖用户改过的名字。 */
+const renaming = ref(false);
+const renameDraft = ref('');
+const renameInput = ref<HTMLInputElement | null>(null);
+
+const startRename = async () => {
+  if (renaming.value) return;
+  renameDraft.value = props.conv.title;
+  renaming.value = true;
+  await nextTick();
+  renameInput.value?.focus();
+  renameInput.value?.select();
+};
+
+const commitRename = () => {
+  if (!renaming.value) return;
+  const t = renameDraft.value.trim();
+  renaming.value = false;
+  if (t && t !== props.conv.title) props.onRename(props.conv.id, t);
+};
+
+const cancelRename = () => {
+  renaming.value = false;
+};
 </script>
 
 <template>
-  <button
-    class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors"
+  <div
+    class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors cursor-pointer"
     :class="[
       active ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
       indent ? 'pl-[22px]' : '',
     ]"
+    role="button"
+    tabindex="0"
     @click="onSelect(conv.id)"
+    @keydown.enter.prevent="onSelect(conv.id)"
+    @keydown.space.prevent="onSelect(conv.id)"
   >
     <!-- 运行中:左侧流动光条(表达持续进行中) -->
     <span v-if="running && !waiting" class="conv-run-bar" title="正在生成" aria-hidden="true" />
@@ -94,12 +129,29 @@ const stopTitleScroll = () => {
          绝对定位那一层盖上去,不占布局)。
          标题溢出时不显示省略号:悬停时整段横向滚动,把剩下的标题内容看完。 -->
     <div class="flex items-center gap-[10px] w-full min-w-0">
+      <!-- 重命名:原地变输入框(Enter/失焦提交,Esc 取消) -->
+      <input
+        v-if="renaming"
+        ref="renameInput"
+        v-model="renameDraft"
+        class="conv-rename flex-1 min-w-0 text-[13px] font-medium leading-[1.4] bg-transparent text-text outline-none"
+        maxlength="120"
+        aria-label="重命名对话"
+        @click.stop
+        @dblclick.stop
+        @keydown.stop
+        @keydown.enter.prevent="commitRename"
+        @keydown.esc.prevent="cancelRename"
+        @blur="commitRename"
+      />
       <span
+        v-else
         ref="titleRef"
         class="conv-title flex-1 min-w-0 text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden"
         :title="conv.title"
         @mouseenter="startTitleScroll"
         @mouseleave="stopTitleScroll"
+        @dblclick.stop="startRename"
       >
         <span class="conv-title-inner" :class="{ scrolling: titleScrolling }" :style="titleScrollStyle">{{ conv.title }}</span>
       </span>
@@ -110,7 +162,9 @@ const stopTitleScroll = () => {
         {{ conv.time }}
       </span>
     </div>
+    <!-- 悬停操作区:hover 时盖在时间位置上(时间已淡出),重命名中不显示 -->
     <span
+      v-if="!renaming"
       class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-[rgba(255,0,0,0.12)] hover:text-error"
       role="button"
       tabindex="0"
@@ -121,7 +175,7 @@ const stopTitleScroll = () => {
     >
       <XSmallIcon />
     </span>
-  </button>
+  </div>
 </template>
 
 <style scoped>
@@ -245,6 +299,13 @@ const stopTitleScroll = () => {
 .conv-status-dot.done {
   background: var(--success);
   opacity: 1;
+}
+
+/* 重命名输入框:与标题同字号、同位置,只加一条状态色下划线做「正在编辑」的提示,
+ * 背景透明(继承对话项底色),不改变行高以免整列表跳动 */
+.conv-rename {
+  padding: 0 0 1px;
+  border-bottom: 1px solid var(--status);
 }
 
 /* 标题溢出横向滚动:外层宽度固定 + overflow hidden,内层整段平移。

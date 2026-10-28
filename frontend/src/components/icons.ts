@@ -262,3 +262,9 @@ export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.
   h('path', { d: 'M16 18l6-6-6-6' }),
   h('path', { d: 'M8 6l-6 6 6 6' }),
 ]);
+
+/** 置顶(图钉):历史栏置顶分区标题与置顶操作按钮 */
+export const PinIcon = makeIcon(13, 13, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
+  h('path', { d: 'M9 3h6l-1 5 3.5 3.5H5.5L9 8z' }),
+  h('path', { d: 'M12 11.5V21' }),
+]);
