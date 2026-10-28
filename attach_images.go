@@ -29,20 +29,42 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 		return
 	}
 	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
+	failed := make([]string, 0, len(req.Images))
 	if slices.Contains(cfg.VisionModels, model) {
 		for _, img := range req.Images {
 			prepared, err := prepareViewImage(img.Path)
 			if err != nil {
-				continue // 单张失败不影响其它图片;全部失败时下方降级为链接文本
+				// 单张失败不影响其它图片;全部失败时下方降级为链接文本。
+				// 失败原因要记下来:否则用户附的图会凭空消失,模型也不知道少看了什么。
+				failed = append(failed, fmt.Sprintf("%s(%v)", img.Name, err))
+				continue
 			}
 			req.VisionImages = append(req.VisionImages, agent.VisionImage{DataURI: prepared.DataURI, Name: img.Name})
 		}
 		if len(req.VisionImages) > 0 {
+			req.Prompt = withFailedImageNote(req.Prompt, failed)
 			return // 至少一张成功即走 vision 直发
 		}
 		// 全部失败:降级为链接文本(继续走下方逻辑)
 	}
-	req.Prompt = withImageLinks(req.ConvId, req.Prompt, req.Images)
+	// 模型不支持图片输入,或全部图片处理失败:降级为本地路径文本
+	req.Prompt = withFailedImageNote(withImageLinks(req.ConvId, req.Prompt, req.Images), failed)
+}
+
+// withFailedImageNote 在 prompt 末尾注明处理失败的图片(空列表原样返回)。
+// 部分失败时若不说明,用户附的图会静默消失,模型也无从得知少看了什么。
+func withFailedImageNote(prompt string, failed []string) string {
+	if len(failed) == 0 {
+		return prompt
+	}
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString(fmt.Sprintf("(有 %d 张图片处理失败,已跳过:%s;请告知用户,需要时可让其重新提供)",
+		len(failed), strings.Join(failed, "、")))
+	return sb.String()
 }
 
 // limitRequestImages 把一条消息携带的图片截断到 agent.MaxAttachedImages 张(与 view_image 同一上限)。
