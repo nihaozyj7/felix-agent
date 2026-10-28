@@ -292,6 +292,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		}
 		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器
 		estForCall := EstimateMessagesTokens(messages) + fixedTokens
+		// 记录上下文压力(0~1):宿主据此缩放工具结果回填的预览长度,
+		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
+		if msgBudget > 0 {
+			SetContextPressure(float64(estForCall-fixedTokens) / float64(msgBudget))
+		}
 		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
