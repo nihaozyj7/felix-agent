@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PickedImage, type PickedVideo } from '../types';
+import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedImage, type PickedVideo } from '../types';
 import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 
 /** token 预估:每字折算系数 */
@@ -36,6 +36,8 @@ const props = defineProps<{
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
+  /** 剪贴板里的视频(读取为 data URI 后交给宿主落盘成视频附件) */
+  onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
 }>();
 
 const text = ref('');
@@ -172,23 +174,59 @@ const clipboardImages = (dt: DataTransfer): File[] => {
   return out;
 };
 
-/** Ctrl+V 粘贴:剪贴板里有图片就转成附件,纯文本粘贴保持浏览器默认行为 */
+/** 视频扩展名兜底(某些来源粘贴视频时 File.type 为空) */
+const VIDEO_EXTS = ['.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.flv'];
+const isVideoFileName = (name: string): boolean => {
+  const lower = (name || '').toLowerCase();
+  return VIDEO_EXTS.some((ext) => lower.endsWith(ext));
+};
+
+/** 从剪贴板事件里挑出视频(从资源管理器复制文件后粘贴走这条路) */
+const clipboardVideos = (dt: DataTransfer): File[] => {
+  const out: File[] = [];
+  for (const f of Array.from(dt.files || [])) {
+    if (f.type.startsWith('video/') || isVideoFileName(f.name)) out.push(f);
+  }
+  if (out.length === 0) {
+    for (const item of Array.from(dt.items || [])) {
+      if (item.kind !== 'file') continue;
+      const f = item.getAsFile();
+      if (f && (item.type.startsWith('video/') || isVideoFileName(f.name))) out.push(f);
+    }
+  }
+  return out;
+};
+
+/** Ctrl+V 粘贴:剪贴板里有图片/视频就转成附件,纯文本粘贴保持浏览器默认行为 */
 const onPaste = async (e: ClipboardEvent) => {
   const dt = e.clipboardData;
   if (!dt) return;
-  const files = clipboardImages(dt);
-  if (files.length === 0) return;
+  const images = clipboardImages(dt);
+  const videos = clipboardVideos(dt);
+  if (images.length === 0 && videos.length === 0) return;
   e.preventDefault();
-  const items: PastedImage[] = [];
-  for (const f of files) {
-    try {
-      items.push({ dataUri: await readAsDataURL(f), name: f.name || '' });
-    } catch {
-      /* 单张读取失败不影响其它 */
+  if (images.length > 0) {
+    const items: PastedImage[] = [];
+    for (const f of images) {
+      try {
+        items.push({ dataUri: await readAsDataURL(f), name: f.name || '' });
+      } catch {
+        /* 单张读取失败不影响其它 */
+      }
     }
+    if (items.length > 0) await props.onPasteImages(items);
   }
-  if (items.length === 0) return;
-  await props.onPasteImages(items);
+  if (videos.length > 0) {
+    const items: PastedVideo[] = [];
+    for (const f of videos) {
+      try {
+        items.push({ dataUri: await readAsDataURL(f), name: f.name || '' });
+      } catch {
+        /* 单个读取失败不影响其它 */
+      }
+    }
+    if (items.length > 0) await props.onPasteVideos(items);
+  }
   flashComposer();
 };
 
