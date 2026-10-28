@@ -149,13 +149,13 @@ func VisionCapable(ctx context.Context) bool {
 
 // MaxAttachedImages 单轮工具附图的张数上限。图片是整张进上下文的,单张就按
 // EstimateImageTokens 计入预算,模型一口气看太多张既烧 token 也容易被服务端拒绝;
-// 需要更多时让模型分批查看(看完的图会在下一轮降级为地址文本)。
+// 需要更多时让模型分批查看(看完的图会在下一轮降级为一行占位)。
 const MaxAttachedImages = 4
 
 // AttachImage 登记一张要在本轮附加给模型的图片。
 // 引擎在本轮工具调用结束后,把它们合并成一条 user vision 消息追加到
 // tool 消息之后(Chat Completions 的 tool 消息本身不能带图),并在下一次
-// 模型调用成功后立刻把该消息降级为图片地址文本(图片只存活一轮)。
+// 模型调用成功后立刻把该消息降级为一行占位(图片只存活一轮)。
 // 返回 false 表示本轮已达张数上限(MaxAttachedImages)或收集器未就绪,图片未被附加。
 func AttachImage(ctx context.Context, img VisionImage) bool {
 	lst, ok := ctx.Value(AttachImagesKey).(*[]VisionImage)

@@ -112,15 +112,12 @@ func visionAttachMessage(images []VisionImage) map[string]any {
 	return userMessageWithImages(text, images)
 }
 
-// visionImagePlaceholder 图片降级后的文本消息:只保留图片地址,
-// 模型据此知道「这里曾有图片」,需要再次查看时重新调用工具。
+// visionImagePlaceholder 图片降级后的文本消息:只留一句占位。
+// 图片地址不在这里重复——view_image 的调用参数(tool_calls 里的 path)本身
+// 就长期留在上下文中,模型需要再看时照着原参数重调即可,重复列地址纯属浪费。
+// 保留一行占位是因为该消息要顶替原有的 vision 消息,不能直接留空。
 func visionImagePlaceholder(images []VisionImage) map[string]any {
-	items := make([]string, 0, len(images))
-	for _, img := range images {
-		items = append(items, "- "+img.Name)
-	}
-	text := "[图片已从上下文移除(图片不持久保存),以下是图片地址,需要时再次调用 view_image 查看]\n" + strings.Join(items, "\n")
-	return map[string]any{"role": "user", "content": text}
+	return map[string]any{"role": "user", "content": "[图片已查看(图片内容不保留在上下文中)]"}
 }
 
 /* ---------------- 消息 token 估算 ---------------- */

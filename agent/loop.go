@@ -274,7 +274,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
-		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为图片地址文本
+		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为一行占位
 		var roundImages []VisionImage
 		pendingVisionIdx := -1
 		if ctx.Err() != nil {
@@ -448,8 +448,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if !hasVisionContent(messages) {
 			CalibrateTokenEstimate(estForCall, resp.Usage.PromptTokens)
 		}
-		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为「图片地址 + 按需再读」文本,
-		// 后续轮次与下一轮对话都只看到路径,需要时由模型再次调用 view_image。
+		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为一行占位,
+		// 图片内容与地址都不再占用上下文(路径仍留在 tool_calls 的调用参数里,
+		// 模型需要再看时照原参数重调 view_image)。
 		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
 		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
 			messages[pendingVisionIdx] = visionImagePlaceholder(roundImages)
