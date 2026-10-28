@@ -148,8 +148,8 @@ func (a *App) CommandYoloSkip(cfg agent.Config, tool *agent.Tool, args json.RawM
 	return classifyCommandArgs(args, ws) == CommandRiskLow
 }
 
-// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。
-func (a *App) ToolLabel(name string) string { return mcpToolLabel(name) }
+// ToolLabel 返回工具的可读显示名:内置工具取中文名,MCP 工具为「服务 / 工具」;未知工具返回空。
+func (a *App) ToolLabel(name string) string { return toolDisplayLabel(name) }
 
 // runAgent 执行一轮 agent 对话(委托 agent.Engine.Run;保留宿主侧入口,便于测试与兼容)。
 // 测试手工构造 App 时 engine 可能未初始化,此处懒创建。

@@ -15,13 +15,24 @@ const TOOL_LABELS: Record<string, string> = {
   read_background: '读后台任务',
   kill_background: '终止后台任务',
   wait_background: '等待后台任务',
-  web_fetch: '抓取网页',
+  view_image: '读图',
+  web_fetch: '网页抓取',
+};
+
+/** MCP 服务名 → 中文名(GO 端 tool_labels.go 的 mcpServerLabels 与此保持一致) */
+const MCP_SERVER_LABELS: Record<string, string> = {
+  deepseek: '深度求索',
+};
+
+/** MCP 服务名 → { 工具名: 中文名 }(GO 端 tool_labels.go 的 mcpToolLabels 与此保持一致) */
+const MCP_TOOL_LABELS: Record<string, Record<string, string>> = {
+  deepseek: { search: '网页搜索' },
 };
 
 /**
  * 把工具内部名转为展示名:
  *   - 内置工具查中文映射表
- *   - MCP 工具(mcp__server__tool)显示为「server / tool」,去掉 mcp__ 前缀
+ *   - MCP 工具(mcp__server__tool)显示为「服务 / 工具」,内置服务的服务名与工具名同样中文化
  *   - 未知名称原样返回
  */
 export function toolLabel(name: string): string {
@@ -33,7 +44,9 @@ export function toolLabel(name: string): string {
     if (i > 0) {
       const server = rest.slice(0, i);
       const tool = rest.slice(i + 2);
-      return `${server} / ${tool}`;
+      const serverLabel = MCP_SERVER_LABELS[server] || server;
+      const toolLabelText = MCP_TOOL_LABELS[server]?.[tool] || tool;
+      return `${serverLabel} / ${toolLabelText}`;
     }
     return rest;
   }
@@ -56,7 +69,14 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   read_background: { task_id: '任务id', offset: '偏移', filter: '过滤正则' },
   kill_background: { task_id: '任务id' },
   wait_background: { task_id: '任务id', timeout: '超时(秒)' },
+  view_image: { path: '图片路径', prompt: '看图提示词' },
   web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
+  'mcp__deepseek__search': {
+    query: '搜索词',
+    count: '返回条数',
+    ori_question: '原始问题',
+    need_content: '返回正文',
+  },
 };
 
 /** 单个参数 key 的中文标签(未知 key 原样返回),供需要自行拆分布局的组件使用 */
