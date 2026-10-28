@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -21,12 +22,62 @@ func writePNG(t *testing.T, path string, w, h int) {
 			img.SetRGBA(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: uint8((x + y) % 256), A: 255})
 		}
 	}
+	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
+}
+
+// writeFlatPNG 生成 w×h 的纯色(半透明可选) PNG:压缩后极小,用于验证「大图缩放后仍保留 PNG」。
+func writeFlatPNG(t *testing.T, path string, w, h int, alpha uint8) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 20, G: 120, B: 200, A: alpha})
+		}
+	}
+	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
+}
+
+// writeNoisePNG 生成 w×h 的高噪点 PNG(几乎不可压缩),用于验证体积限额的兜底路径。
+func writeNoisePNG(t *testing.T, path string, w, h int) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	seed := uint32(2463534242)
+	next := func() uint8 {
+		seed ^= seed << 13
+		seed ^= seed >> 17
+		seed ^= seed << 5
+		return uint8(seed)
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: next(), G: next(), B: next(), A: 255})
+		}
+	}
+	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
+}
+
+// writeJPEG 生成 w×h 的 JPEG 测试图。
+func writeJPEG(t *testing.T, path string, w, h int) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: uint8(x % 256), G: uint8(y % 256), B: uint8((x + y) % 256), A: 255})
+		}
+	}
+	writeEncodedImage(t, path, func(f *os.File) error {
+		return jpeg.Encode(f, img, &jpeg.Options{Quality: 90})
+	})
+}
+
+func writeEncodedImage(t *testing.T, path string, encode func(*os.File) error) {
+	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatalf("创建测试图片失败:%v", err)
 	}
 	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
+	if err := encode(f); err != nil {
 		t.Fatalf("编码测试图片失败:%v", err)
 	}
 }
@@ -49,7 +100,7 @@ func uriPayload(t *testing.T, uri string) (string, []byte) {
 	return strings.TrimSuffix(meta, ";base64"), data
 }
 
-// TestPrepareViewImage 校验限额处理的三条分支:原样 / 缩放 / 无法解码的格式。
+// TestPrepareViewImage 校验限额处理的各条分支:原样 / 缩放(保持原格式) / 无法解码的格式。
 func TestPrepareViewImage(t *testing.T) {
 	dir := t.TempDir()
 
@@ -57,7 +108,13 @@ func TestPrepareViewImage(t *testing.T) {
 	writePNG(t, smallPath, 120, 80)
 
 	bigPath := filepath.Join(dir, "big.png")
-	writePNG(t, bigPath, 2600, 1800)
+	writeFlatPNG(t, bigPath, 2600, 1800, 255)
+
+	hugeNoisePath := filepath.Join(dir, "noise.png")
+	writeNoisePNG(t, hugeNoisePath, 2600, 1800)
+
+	bigJPEGPath := filepath.Join(dir, "big.jpg")
+	writeJPEG(t, bigJPEGPath, 2600, 1800)
 
 	// 伪造一个无标准库解码器的格式(webp 文件头 + 少量数据)
 	webpPath := filepath.Join(dir, "tiny.webp")
@@ -81,7 +138,7 @@ func TestPrepareViewImage(t *testing.T) {
 		}
 	})
 
-	t.Run("大图缩放", func(t *testing.T) {
+	t.Run("大PNG缩放后仍为PNG", func(t *testing.T) {
 		got, err := prepareViewImage(bigPath)
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
@@ -96,11 +153,62 @@ func TestPrepareViewImage(t *testing.T) {
 			t.Fatalf("短边 = %d,期望等比 %d", got.Height, 1800*maxViewImageSide/2600)
 		}
 		mt, data := uriPayload(t, got.DataURI)
-		if mt != "image/jpeg" {
-			t.Fatalf("MIME = %s,期望 image/jpeg", mt)
+		if mt != "image/png" {
+			t.Fatalf("MIME = %s,期望 image/png(不应对 PNG 强转 JPEG)", mt)
 		}
 		if len(data) > maxViewImageBytes {
 			t.Fatalf("处理后体积 %d 超过上限 %d", len(data), maxViewImageBytes)
+		}
+		if note := got.Note(); !strings.Contains(note, "PNG 原格式保留") {
+			t.Fatalf("说明应提到保留 PNG,实际 %q", note)
+		}
+	})
+
+	t.Run("大PNG保留透明通道", func(t *testing.T) {
+		alphaPath := filepath.Join(dir, "alpha.png")
+		writeFlatPNG(t, alphaPath, 2600, 1800, 128)
+		got, err := prepareViewImage(alphaPath)
+		if err != nil {
+			t.Fatalf("不应报错:%v", err)
+		}
+		_, data := uriPayload(t, got.DataURI)
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("结果不是 PNG:%v", err)
+		}
+		if _, _, _, a := img.At(got.Width/2, got.Height/2).RGBA(); a >= 0xffff {
+			t.Fatalf("半透明区域被合成成不透明(alpha=%d),应保留透明通道", a)
+		}
+	})
+
+	t.Run("高噪点大PNG仍在限额内", func(t *testing.T) {
+		got, err := prepareViewImage(hugeNoisePath)
+		if err != nil {
+			t.Fatalf("不应报错:%v", err)
+		}
+		mt, data := uriPayload(t, got.DataURI)
+		if len(data) > maxViewImageBytes {
+			t.Fatalf("处理后体积 %d 超过上限 %d", len(data), maxViewImageBytes)
+		}
+		if mt != "image/png" && mt != "image/jpeg" {
+			t.Fatalf("MIME = %s,期望 PNG 或 JPEG", mt)
+		}
+		if got.Width > maxViewImageSide || got.Height > maxViewImageSide {
+			t.Fatalf("处理后尺寸 %dx%d 超过长边上限 %d", got.Width, got.Height, maxViewImageSide)
+		}
+		if got.Note() == "" {
+			t.Fatalf("缩放后应给出处理说明")
+		}
+	})
+
+	t.Run("JPEG源保持JPEG", func(t *testing.T) {
+		got, err := prepareViewImage(bigJPEGPath)
+		if err != nil {
+			t.Fatalf("不应报错:%v", err)
+		}
+		mt, _ := uriPayload(t, got.DataURI)
+		if mt != "image/jpeg" {
+			t.Fatalf("MIME = %s,期望 image/jpeg(原格式即 JPEG)", mt)
 		}
 		if got.Note() == "" {
 			t.Fatalf("缩放后应给出处理说明")
@@ -138,6 +246,20 @@ func TestPrepareViewImage(t *testing.T) {
 	})
 }
 
+// TestPreferLossless 校验哪些格式缩放后优先保持原格式。
+func TestPreferLossless(t *testing.T) {
+	cases := map[string]bool{
+		"image/png":  true,
+		"image/gif":  true,
+		"image/jpeg": false,
+	}
+	for mt, want := range cases {
+		if got := preferLossless(mt); got != want {
+			t.Fatalf("preferLossless(%s) = %v,期望 %v", mt, got, want)
+		}
+	}
+}
+
 // TestFitWithin 校验等比缩放尺寸计算(含小于上限时原样返回、极端窄图至少 1 像素)。
 func TestFitWithin(t *testing.T) {
 	cases := []struct {
@@ -157,11 +279,17 @@ func TestFitWithin(t *testing.T) {
 	}
 }
 
-// TestResizeImageWhiteBase 校验透明像素被合成到白底(转 JPEG 后不会变黑)。
-func TestResizeImageWhiteBase(t *testing.T) {
+// TestResizeImageFlatten 校验 flatten 开关:转 JPEG 时透明合成白底,保留 PNG 时 alpha 不丢。
+func TestResizeImageFlatten(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(0, 0, 2, 2)) // 全透明(默认零值)
-	out := resizeImage(src, 1, 1)
-	if got := out.RGBAAt(0, 0); got.R != 255 || got.G != 255 || got.B != 255 {
-		t.Fatalf("透明像素应合成为白色,实际 = %+v", got)
+
+	flat := resizeImage(src, 1, 1, true)
+	if got := flat.NRGBAAt(0, 0); got.R != 255 || got.G != 255 || got.B != 255 || got.A != 255 {
+		t.Fatalf("flatten 时透明像素应合成为白色不透明,实际 = %+v", got)
+	}
+
+	keep := resizeImage(src, 1, 1, false)
+	if got := keep.NRGBAAt(0, 0); got.A != 0 {
+		t.Fatalf("不 flatten 时应保留 alpha=0,实际 = %+v", got)
 	}
 }

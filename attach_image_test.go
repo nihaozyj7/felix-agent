@@ -68,10 +68,10 @@ func TestPrepareImagesSharesViewBudget(t *testing.T) {
 	if len(req.VisionImages) != 2 {
 		t.Fatalf("VisionImages 数量 = %d, 期望 2", len(req.VisionImages))
 	}
-	// 大图:缩到长边 maxViewImageSide 并转 JPEG(与 view_image 的处理结果一致)
+	// 大图:缩到长边 maxViewImageSide(与 view_image 的处理结果一致),PNG 源保持 PNG
 	mt, data := decodeDataURI(t, req.VisionImages[0].DataURI)
-	if mt != "image/jpeg" {
-		t.Errorf("大图 MIME = %s, 期望 image/jpeg(缩放后重编码)", mt)
+	if mt != "image/png" {
+		t.Errorf("大图 MIME = %s, 期望 image/png(缩放后保持原格式)", mt)
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
