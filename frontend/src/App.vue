@@ -1369,7 +1369,7 @@ const addPastedImages = async (items: PastedImage[]): Promise<void> => {
   if (errors.length > 0) toastMsg(errors.join('\n'));
 };
 
-/** 文件/文件夹拖放到窗口:交给 Go 分流——图片追加为附件,其它文件与文件夹返回给输入框插入路径。
+/** 文件/文件夹拖放到窗口:交给 Go 分流——图片与视频追加为附件,其它文件与文件夹返回给输入框插入路径。
  *  JS 侧拿不到拖入文件的真实路径(File 无 path),路径来自宿主 wails:file-drop 事件。 */
 const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
   const go = window.go;
@@ -1377,6 +1377,7 @@ const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
   try {
     const res = await go.main.App.HandleDroppedPaths(paths);
     appendPickedImages(res.images || []);
+    appendPickedVideos(res.videos || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
     return res.paths || [];
   } catch (e) {

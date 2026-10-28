@@ -236,9 +236,10 @@ export interface MessageVideo {
   name: string;
 }
 
-/** 一次拖放的分流结果(Go HandleDroppedPaths):图片进附件、其它文件与文件夹转路径 */
+/** 一次拖放的分流结果(Go HandleDroppedPaths):图片/视频进附件、其它文件与文件夹转路径 */
 export interface DroppedPaths {
   images: PickedImage[];
+  videos: PickedVideo[];
   paths: string[];
   errors: string[];
 }
