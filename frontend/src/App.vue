@@ -236,9 +236,14 @@ onMounted(() => {
   }
 });
 
-/* 启动时清理上次会话残留的 running 工具段:应用在工具执行中被关闭/崩溃时,
- * 收不到流结束事件,持久化的索引里会留下永远转圈的段;此处一次性标记为中断。
- * 需等 useChatStore 恢复(chatRestored)后再执行,否则恢复的数据会覆盖清理结果。 */
+/* 启动时修复上次异常退出(应用被关闭/崩溃)留下的「没跑完的气泡」:
+ * 流没有收尾事件,落盘的气泡可能停在
+ *   ① 工具段 status=running(永远转圈)
+ *   ② think/text 段 open 且 streaming=true(停在半截,连提示都没有)
+ * ③ 气泡刚创建、streaming=true 但还没有任何段
+ * 三种都闭合段 + 在气泡下方补一条中断提示(与流式收尾同一套展示,带「继续」),
+ * 否则用户只看到回复静默停住。需等 useChatStore 恢复(chatRestored)后再执行,
+ * 否则恢复的数据会覆盖清理结果。 */
 watch(chatRestored, (restored) => {
   if (!restored) return;
   setChat((s) => {
@@ -246,37 +251,36 @@ watch(chatRestored, (restored) => {
     const conversations = s.conversations.map((c) => {
       const messages = c.messages.map((m) => {
         const segs = m.segments || [];
-        if (!segs.some((st) => st.type === 'tool' && st.status === 'running')) return m;
+        const runningTool = segs.some((st) => st.type === 'tool' && st.status === 'running');
+        /* 只认「气泡仍在流式中」或「工具段卡在 running」这两种铁证;
+         * 不用「段 open」单独判定,避免正常收尾后的历史气泡被误标中断 */
+        if (!m.streaming && !runningTool) return m;
         dirty = true;
         return {
           ...m,
-          segments: segs.map((st) =>
-            st.type === 'tool' && st.status === 'running'
-              ? { ...st, status: 'interrupted' as const, error: '应用在上次执行中被关闭,工具已中断' }
-              : st
-          ),
-          /* 应用被关掉导致的中断也在气泡下方留下提示(与流式收尾同一套展示) */
+          streaming: false,
+          playFast: false,
+          segments: segs.map((st) => {
+            if (st.type === 'tool' && st.status === 'running')
+              return { ...st, status: 'interrupted' as const, error: '应用在上次执行中被关闭,工具已中断' };
+            if ((st.type === 'think' || st.type === 'text') && st.open) return { ...st, open: false };
+            return st;
+          }),
           ...(m.interrupt
             ? {}
-            : { interrupt: { kind: 'error' as const, message: '应用在上次执行中被关闭,本轮回复已中断', at: Date.now() } }),
+            : {
+                interrupt: {
+                  kind: 'error' as const,
+                  message: '应用在上次执行中被关闭,本轮回复已中断',
+                  detail:
+                    '应用在上次执行中被关闭(或崩溃),这一轮回复没有收到完成/失败事件,已生成的内容保留。\n' +
+                    '点「继续」会重发被中断的那次请求:此前已完成的工具步骤原样保留,不新增对话消息。',
+                  at: Date.now(),
+                },
+              }),
         };
       });
       return { ...c, messages };
-    });
-    return dirty ? { ...s, conversations } : s;
-  });
-});
-
-/* 启动时清理残留的流式占位消息(上次运行中断/重启后不再卡在等待回复)。
- * 同样等 chatRestored,避免恢复数据覆盖清理结果。 */
-watch(chatRestored, (restored) => {
-  if (!restored) return;
-  setChat((s) => {
-    let dirty = false;
-    const conversations = s.conversations.map((c) => {
-      if (!c.messages.some((m) => m.streaming)) return c;
-      dirty = true;
-      return { ...c, messages: c.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)) };
     });
     return dirty ? { ...s, conversations } : s;
   });
