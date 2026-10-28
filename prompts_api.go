@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"felix/agent"
 )
 
 /* ================= 提示词片段编辑 API(设置面板) =================
@@ -56,23 +59,43 @@ func (a *App) ListPrompts() []PromptInfo {
 			Customized: customized,
 		})
 	}
+	view := a.promptToolView()
 	for _, t := range builtinTools {
+		// 默认文本取「模型实际看到的说明」:带 Dynamic 的工具(view_image)会按当前
+		// 默认模型的能力渲染不同文案,直接展示静态 Description 会与生效内容不符。
+		def := t.Description
+		if t.Dynamic != nil {
+			if dynDesc, _ := t.Dynamic(view); dynDesc != "" {
+				def = dynDesc
+			}
+		}
 		override, customized := readPromptOverride(toolDescKey(t.Name))
-		current := t.Description
+		current := def
 		if customized {
 			current = strings.TrimSpace(override)
 		}
 		out = append(out, PromptInfo{
 			Key:        toolDescKey(t.Name),
 			Title:      "工具:" + t.Name,
-			Desc:       "内置工具 " + t.Name + " 提供给模型的描述(整段替换,影响模型何时调用它)",
+			Desc:       "内置工具 " + t.Name + " 提供给模型的描述(整段替换,影响模型何时调用它;默认文本随当前模型能力渲染)",
 			Kind:       "tool",
-			Default:    t.Description,
+			Default:    def,
 			Current:    current,
 			Customized: customized,
 		})
 	}
 	return out
+}
+
+// promptToolView 构造提示词面板展示用的工具视图:按设置里的默认模型判断能力
+// (与 ToolSchemas 组装真实 schema 时同一套字段),让面板显示当前生效的描述。
+func (a *App) promptToolView() agent.ToolView {
+	cfg := a.loadSettings()
+	return agent.ToolView{
+		Model:         cfg.DefaultModel,
+		VisionCapable: slices.Contains(cfg.VisionModels, cfg.DefaultModel),
+		HelperModel:   normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels),
+	}
 }
 
 // promptExists 判断片段名是否对应一个可编辑片段(系统提示词或内置工具描述)。
