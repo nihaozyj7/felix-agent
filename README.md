@@ -225,7 +225,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **接口**:`POST <base>/v1/tools/search`(默认 `https://api.deepseek.com`),Bearer 鉴权;参数 `query`(1~128 字符,支持 `site:` / `-site:` / `"精确短语"` / `lang:zh,en` / `after:2025` 等语法)、`count`(1~50,默认 8)、`ori_question`、`need_content`;结果排版成「标题 + 链接 + 站点·日期·评分 + 摘要」列表。
 - **配置**:设置 → MCP 的「DeepSeek 网页搜索」行填写**搜索密钥**(服务地址固定为 DeepSeek 官方、无需填写,与对话密钥分开,同样 DPAPI 加密落盘);开关可关闭(按成功请求计费,约 5 元 / 1000 次)。密钥/地址在**每次工具调用时读取**,改完即时生效,不需要重连;只有开关需要 `RefreshMCP`。
 - **不写入 `settings.json` 的 `mcpServers`**:内置 server 由 `mergeBuiltinServers` 合并进连接与状态汇总,避免被误删;用户若自行配置了同名 `deepseek` server,则不重复添加。
-- **上下文策略**:内置 MCP 工具(如搜索结果)走 `feedResult` 的**全文回填**白名单,不落盘成预览,避免模型为看完整结果再读一次文件。
+- **上下文策略**:内置 MCP 工具的搜索结果在 `feedResult` 里与 `web_fetch` 同等对待——阈值(4000 字符)内全文回填,超过则落盘成结果文件(`%AppData%\Felix\toolcache\`)并只回填头部预览,模型需要原文时按路径 `read`。
 
 ### Skill(用户提供的可复用能力)
 
@@ -249,7 +249,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **auto 回退判定**(`shouldRender`):HTTP 请求失败 / 正文为空 / 正文只有「加载中·需要 JS」提示 / 命中 JS 挂载点空壳(`<div id="root"></div>` 等)/ 正文 <400 字但 HTML >20KB(疑为 JS 渲染)。命中才启动浏览器,避免每个短页面都等几秒。
 - **正文提取**(`markdown.go`):按标签转 Markdown(标题/段落/列表/表格/代码块/引用/链接/图片,相对地址补全绝对地址);噪音剪枝按 `class`/`id`/`role` **分词后精确匹配**(`blogindex` 不会命中 `login`)+ `nav`/`aside`/`footer` 语义标签;主体定位优先 `<article>`/`<main>`/`role=main`/命中线索的容器(占全页文本 ≥35% 才采用)。
 - **渲染等待**:`readyState=complete` 后固定等 1s 再检测正文长度稳定(连续 3 次不变),兼顾首屏脚本与「不白等」。
-- **结果体积**:`maxChars` 默认 8000(最大 30000)截断并提示;`feedResult` 把 `web_fetch` 归入「已摘要化结果」**全文回填**(不落盘成预览,否则模型只看到前几千字)。
+- **结果体积**:`maxChars` 默认 8000(最大 30000)截断并提示;`feedResult` 把 `web_fetch` 与搜索类结果同等对待——阈值(4000 字符)内全文回填,超过则落盘成结果文件 + 头部预览,需要原文时模型按路径 `read`。
 
 ### 提示词编辑(用户可改的内置提示词)
 

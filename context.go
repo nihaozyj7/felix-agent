@@ -17,6 +17,8 @@ import (
  *   - 关键结果(命令失败):完整保留或落盘 + 尾部预览(错误信息通常在尾部);
  *   - 已摘要化结果(grep / ls):直接全文回填(固有上限已限体积,降级反而
  *     逼模型再去读文件);
+ *   - 抓取/搜索结果(web_fetch、内置 MCP 工具):一次性消费为主,阈值内全文
+ *     回填,超过阈值落盘成结果文件 + 头部预览(要原文再按路径 read);
  *   - 噪音结果(安装/构建类命令成功、或大量重复行):只回填一行状态,完整输出落盘;
  *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read 头部、run_command 头尾)。
  * 预览的定位是「给模型足够线索判断要不要读全文」,不是代替读全文。
@@ -166,8 +168,16 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		return a.previewResult(convId, toolName, args, result, dynamicHeadTail(result))
 	}
 	// 已摘要化结果:直接全文回填(固有上限已限体积)
-	if toolName == "grep" || toolName == "ls" || toolName == "web_fetch" || isBuiltinMCPTool(toolName) {
+	if toolName == "grep" || toolName == "ls" {
 		return result, ""
+	}
+	// 网页抓取 / 搜索类结果以「一次性消费」为主(读完要点就不必再留正文):
+	// 超过阈值同样落盘 + 头部预览,模型需要原文时按路径 read 回来。
+	if toolName == "web_fetch" || isBuiltinMCPTool(toolName) {
+		if len([]rune(result)) <= toolCacheThreshold {
+			return result, ""
+		}
+		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
 	if (toolName == "run_command" && isNoiseCommand(args) && len([]rune(result)) > noiseOutputChars) || isRepeatLineNoise(result) {

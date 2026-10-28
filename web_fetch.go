@@ -100,6 +100,6 @@ func truncateSuffix(truncated bool) string {
 
 /* 设计说明:
  * - 网络抓取属于只读操作,与 grep/ls 同样默认放行(ReadOnly 为 true);
- * - 结果体积由工具自身 maxChars 兜底,故在 feedResult 里视为"已摘要化结果"
- *   全文回填,不再落盘成预览(否则模型只看到前几千字)。
+ * - 结果体积由工具自身 maxChars 兜底;feedResult 里与搜索类结果同等看待:
+ *   阈值内全文回填,超过阈值落盘成结果文件并只回填头部预览(需要原文再 read)。
  */
