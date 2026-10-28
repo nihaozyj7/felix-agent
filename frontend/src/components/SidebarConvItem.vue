@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { Conversation } from '../types';
-import { XSmallIcon } from './icons';
+import { EditIcon, PinIcon, TrashIcon, XSmallIcon } from './icons';
 
 /**
  * 历史栏里的单个对话项(列表模式与分组模式共用)。
@@ -102,6 +102,60 @@ const commitRename = () => {
 const cancelRename = () => {
   renaming.value = false;
 };
+
+/* ---------- 右键菜单(置顶 / 重命名 / 删除) ----------
+ * 菜单 Teleport 到 body 并用 fixed 定位在鼠标处,避免被历史栏的滚动容器裁剪;
+ * 点击别处、滚动列表、按 Esc 都关闭。菜单里点「重命名」直接进原地编辑。 */
+const menu = ref<{ x: number; y: number } | null>(null);
+/** 菜单尺寸估算值(用于贴边时往内收,避免超出窗口) */
+const MENU_W = 156;
+const MENU_H = 124;
+
+const closeMenu = () => {
+  menu.value = null;
+};
+
+const openMenu = (e: MouseEvent) => {
+  e.preventDefault();
+  /* 阻止本次右键冒泡到 window:那里的「点别处关闭」会把刚打开的菜单立刻关掉 */
+  e.stopPropagation();
+  const x = Math.min(e.clientX, Math.max(8, window.innerWidth - MENU_W - 8));
+  const y = Math.min(e.clientY, Math.max(8, window.innerHeight - MENU_H - 8));
+  menu.value = { x, y };
+};
+
+/** 菜单动作:先关菜单再执行(重命名要在标题位置显现输入框) */
+const menuAction = (act: 'pin' | 'rename' | 'delete') => {
+  closeMenu();
+  if (act === 'pin') props.onPin(props.conv.id);
+  else if (act === 'delete') props.onDelete(props.conv.id);
+  else void startRename();
+};
+
+const onGlobalPointerDown = (e: MouseEvent) => {
+  if (!menu.value) return;
+  const el = e.target as HTMLElement | null;
+  if (el && el.closest('.conv-menu')) return;
+  closeMenu();
+};
+const onGlobalKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') closeMenu();
+};
+
+onMounted(() => {
+  /* 冒泡阶段监听:Item 上的 @contextmenu.stop 能挡掉「刚打开就被关」的那一次 */
+  window.addEventListener('click', onGlobalPointerDown);
+  window.addEventListener('contextmenu', onGlobalPointerDown);
+  window.addEventListener('keydown', onGlobalKey);
+  /* scroll 不冒泡,用捕获阶段才能收到历史栏滚动容器的滚动 */
+  window.addEventListener('scroll', closeMenu, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('click', onGlobalPointerDown);
+  window.removeEventListener('contextmenu', onGlobalPointerDown);
+  window.removeEventListener('keydown', onGlobalKey);
+  window.removeEventListener('scroll', closeMenu, true);
+});
 </script>
 
 <template>
@@ -117,6 +171,7 @@ const cancelRename = () => {
     @click="onSelect(conv.id)"
     @keydown.enter.prevent="onSelect(conv.id)"
     @keydown.space.prevent="onSelect(conv.id)"
+    @contextmenu.prevent.stop="openMenu"
   >
     <!-- 运行中:左侧流动光条(表达持续进行中) -->
     <span v-if="running && !waiting" class="conv-run-bar" title="正在生成" aria-hidden="true" />
@@ -163,18 +218,50 @@ const cancelRename = () => {
       </span>
     </div>
     <!-- 悬停操作区:hover 时盖在时间位置上(时间已淡出),重命名中不显示 -->
-    <span
+    <div
       v-if="!renaming"
-      class="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity hover:bg-[rgba(255,0,0,0.12)] hover:text-error"
-      role="button"
-      tabindex="0"
-      aria-label="删除对话"
-      @click.stop="onDelete(conv.id)"
-      @keydown.enter.prevent.stop="onDelete(conv.id)"
-      @keydown.space.prevent.stop="onDelete(conv.id)"
+      class="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
     >
-      <XSmallIcon />
-    </span>
+      <!-- 置顶 / 取消置顶(已置顶时图钉用状态色点亮) -->
+      <button
+        class="conv-act"
+        :class="conv.pinned ? 'text-status' : ''"
+        :title="conv.pinned ? '取消置顶' : '置顶对话'"
+        :aria-label="conv.pinned ? '取消置顶' : '置顶对话'"
+        @click.stop="onPin(conv.id)"
+      >
+        <PinIcon />
+      </button>
+      <button class="conv-act conv-act-danger" title="删除对话" aria-label="删除对话" @click.stop="onDelete(conv.id)">
+        <XSmallIcon />
+      </button>
+    </div>
+
+    <!-- 右键菜单:删除 / 重命名 / 置顶(Teleport 到 body,避免被滚动容器裁剪) -->
+    <Teleport to="body">
+      <div
+        v-if="menu"
+        class="conv-menu"
+        :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+        role="menu"
+        @click.stop
+        @contextmenu.prevent.stop
+      >
+        <button class="conv-menu-item" role="menuitem" @click="menuAction('pin')">
+          <PinIcon />
+          <span>{{ conv.pinned ? '取消置顶' : '置顶' }}</span>
+        </button>
+        <button class="conv-menu-item" role="menuitem" @click="menuAction('rename')">
+          <EditIcon />
+          <span>重命名</span>
+        </button>
+        <div class="conv-menu-sep" aria-hidden="true" />
+        <button class="conv-menu-item conv-menu-danger" role="menuitem" @click="menuAction('delete')">
+          <TrashIcon />
+          <span>删除</span>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -306,6 +393,76 @@ const cancelRename = () => {
 .conv-rename {
   padding: 0 0 1px;
   border-bottom: 1px solid var(--status);
+}
+
+/* 悬停操作区里的图标按钮(置顶 / 删除):20px 见方,hover 反馈用主题浮层色 */
+.conv-act {
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.conv-act:hover {
+  background: var(--hover-overlay);
+  color: var(--text);
+}
+/* 已置顶的图钉:保持状态色点亮,不因 hover 变回普通色 */
+.conv-act.text-status,
+.conv-act.text-status:hover {
+  color: var(--status);
+}
+.conv-act-danger:hover {
+  background: rgba(255, 0, 0, 0.12);
+  color: var(--error);
+}
+
+/* 右键菜单:fixed 定位在鼠标处,配色沿用主题变量(深浅主题自动适配) */
+.conv-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+.conv-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.conv-menu-item:hover {
+  background: var(--hover-overlay);
+}
+.conv-menu-danger {
+  color: var(--error);
+}
+.conv-menu-danger:hover {
+  background: rgba(255, 0, 0, 0.12);
+}
+.conv-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
 }
 
 /* 标题溢出横向滚动:外层宽度固定 + overflow hidden,内层整段平移。
