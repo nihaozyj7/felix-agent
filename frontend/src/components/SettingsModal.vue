@@ -1396,6 +1396,7 @@ const sendHint = computed(
                     aria-label="压缩阈值"
                   />
                   <span class="slider-val">{{ Math.round(draft.compressThreshold) }}%</span>
+              <div class="setting-row"><div class="setting-label">上下文埋点<small>记录每轮上下文占用/压缩/工具回填的量化日志(不含对话正文),写入数据目录 logs,用于诊断压缩效果</small></div><div class="setting-ctrl"><label class="switch" :title="draft.disableCtxLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" /><span></span></label></div></div>
                 </div>
               </div>
             </div>

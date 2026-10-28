@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"felix/agent"
 )
@@ -147,7 +148,11 @@ func dynamicHeadTail(s string) string {
 // feedResult 决定工具结果回填给模型的文本(价值分级 + 落盘 + 预览)。
 // 返回回填文本与缓存文件路径(空表示未落盘)。
 // 注意:此函数只影响「回填给模型」的内容;前端 tool_result 事件仍传完整结果。
-func (a *App) feedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
+func (a *App) feedResult(convId, toolName string, args json.RawMessage, result string, err error) (text, cachePath string) {
+	started := time.Now()
+	defer func() {
+		ctxLogToolResult(convId, toolName, len([]rune(result)), len([]rune(text)), cachePath, err, started)
+	}()
 	if err != nil {
 		// 关键结果:失败输出是调试线索,不裁成一行;超过阈值落盘 + 预览
 		// (命令失败时错误类型在头部、输出细节在尾部 → 头尾预览,避免结论被截掉)
@@ -284,6 +289,9 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 //	记录已压缩进度,下次请求直接复用摘要,避免重复压缩;
 //	summary 生成的摘要(空 = 未生成/未触发)。
 func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey string, cfg Settings, messages *[]map[string]any, ctxLimit int) (removed, coveredFront int, summary string) {
+	started := time.Now()
+	beforeTok := agent.EstimateMessagesTokens(*messages)
+	defer func() { ctxLogCompact(ctx, convId, beforeTok, removed, coveredFront, summary, started) }()
 	if ctxLimit <= 0 {
 		ctxLimit = agent.DefaultContextTokens
 	}

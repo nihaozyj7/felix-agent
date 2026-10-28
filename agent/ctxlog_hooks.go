@@ -1,0 +1,133 @@
+package agent
+
+import (
+	"context"
+	"time"
+
+	"felix/ctxlog"
+)
+
+/* ---------------- 上下文埋点(引擎侧) ----------------
+ *
+ * 目的:用户实际跑一段时间后,能凭日志回答这几个问题——
+ *   - 每轮上下文实际占用多少、离阈值多远、估算与真实 usage 差多少;
+ *   - 压缩是「阈值触发」还是「超窗自救」触发的、压掉了多少、花了多久;
+ *   - 工具结果回填占了多少上下文(动态预览是否真的省下来了);
+ *   - 一个请求里轮数/总量/cache 命中率(压缩是否把缓存前缀打穿)。
+ *
+ * 只记数值与计数,不记对话正文。埋点全部走 ctxlog.Emit(异步、永不阻塞),
+ * 关闭埋点时为空操作。
+ */
+
+// CompactReasonKey 压缩触发原因的 ctx 键:引擎在调用 Host.Compact 前写入
+// "threshold"(阈值触发)或 "overflow"(超窗自救),宿主据此埋点区分。
+type compactReasonKeyType struct{}
+
+var CompactReasonKey = compactReasonKeyType{}
+
+// WithCompactReason 给 ctx 标注本次压缩的触发原因(空串表示未知)。
+func WithCompactReason(ctx context.Context, reason string) context.Context {
+	return context.WithValue(ctx, CompactReasonKey, reason)
+}
+
+// CompactReason 读取压缩触发原因。
+func CompactReason(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(CompactReasonKey).(string)
+	return s
+}
+
+// ctxLogRequest 记录一次请求的上下文预算(请求开始时一次)。
+func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, msgBudget int, threshold float64) {
+	ctxlog.Emit(req.ConvId, "request", map[string]any{
+		"reqId":    req.RequestId,
+		"model":    model,
+		"ctxLimit": ctxLimit,
+		"fixed":    fixedTokens,
+		"msgBudget": msgBudget,
+		"threshold": threshold,
+		"maxOutput": req.MaxOutputTokens,
+		"history":   len(req.History),
+		"compacted": req.CompactedCount,
+		"sumChars":  len([]rune(req.CompactedSummary)),
+		"promptChars": len([]rune(req.Prompt)),
+		"bias":      TokenEstimateBias(),
+	})
+}
+
+// ctxLogRound 记录每轮模型调用前的上下文状态(压缩判定用的同一口径)。
+func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget, toolCount int, estTrigger int) {
+	ctxlog.Emit(req.ConvId, "round", map[string]any{
+		"reqId":    req.RequestId,
+		"round":    round,
+		"msgs":     msgs,
+		"estMsgs":  estMsgs,
+		"estTotal": estTotal,
+		"msgBudget": msgBudget,
+		"tools":    toolCount,
+		"pressure": ContextPressure(),
+		"estTrigger": estTrigger,
+	})
+}
+
+// ctxLogLLM 记录一次真实模型调用的用量与估算偏差。
+func ctxLogLLM(req StreamRequest, round, estSent int, u Usage, finish string, toolCalls int, elapsedMs int64) {
+	ratio := 0.0
+	if estSent > 0 {
+		ratio = float64(u.PromptTokens) / float64(estSent)
+	}
+	hitRate := 0.0
+	if total := u.CacheHitTokens + u.CacheMissTokens; total > 0 {
+		hitRate = float64(u.CacheHitTokens) / float64(total)
+	}
+	ctxlog.Emit(req.ConvId, "llm", map[string]any{
+		"reqId":      req.RequestId,
+		"round":      round,
+		"estSent":    estSent,
+		"promptTok":  u.PromptTokens,
+		"ratio":      ratio,
+		"cacheHit":   u.CacheHitTokens,
+		"cacheMiss":  u.CacheMissTokens,
+		"cacheRate":  hitRate,
+		"completion": u.CompletionTokens,
+		"reasoning":  u.ReasoningTokens,
+		"finish":     finish,
+		"toolCalls":  toolCalls,
+		"ms":         elapsedMs,
+	})
+}
+
+// ctxLogRequestEnd 记录一次请求的整体结果(轮数、累计用量、残留上下文)。
+func ctxLogRequestEnd(req StreamRequest, rounds int, u Usage, msgs []map[string]any, errMsg string, elapsedMs int64) {
+	estMsgs := EstimateMessagesTokens(msgs)
+	hitRate := 0.0
+	if total := u.CacheHitTokens + u.CacheMissTokens; total > 0 {
+		hitRate = float64(u.CacheHitTokens) / float64(total)
+	}
+	ctxlog.Emit(req.ConvId, "request_end", map[string]any{
+		"reqId":      req.RequestId,
+		"rounds":     rounds,
+		"msgs":       len(msgs),
+		"estMsgs":    estMsgs,
+		"promptTok":  u.PromptTokens,
+		"completion": u.CompletionTokens,
+		"reasoning":  u.ReasoningTokens,
+		"cacheRate":  hitRate,
+		"err":        errMsg,
+		"ms":         elapsedMs,
+	})
+}
+
+// ctxLogOverflow 记录一次上下文超窗(模型报错)事件。
+func ctxLogOverflow(req StreamRequest, round int, recovered bool) {
+	ctxlog.Emit(req.ConvId, "overflow", map[string]any{
+		"reqId":     req.RequestId,
+		"round":     round,
+		"recovered": recovered,
+	})
+}
+
+// ctxLogNow 返回当前毫秒时间戳(埋点计时用)。
+func ctxLogNow() int64 { return time.Now().UnixMilli() }

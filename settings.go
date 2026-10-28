@@ -38,18 +38,18 @@ type ShortcutConfig struct {
 }
 
 type Settings struct {
-	APIServer     string   `json:"apiServer"`     // OpenAI 兼容 API 地址
-	APIKey        string   `json:"apiKey"`        // 密钥
-	DefaultModel  string   `json:"defaultModel"`  // 默认对话模型(未显式选择时使用)
-	TitleModel    string   `json:"titleModel"`    // 标题/摘要生成模型(建议低成本)
-	Models        []string `json:"models"`        // 模型列表
-	VisionModels  []string `json:"visionModels"`  // 支持图片输入的模型列表(模型列表中的子集)
+	APIServer    string   `json:"apiServer"`    // OpenAI 兼容 API 地址
+	APIKey       string   `json:"apiKey"`       // 密钥
+	DefaultModel string   `json:"defaultModel"` // 默认对话模型(未显式选择时使用)
+	TitleModel   string   `json:"titleModel"`   // 标题/摘要生成模型(建议低成本)
+	Models       []string `json:"models"`       // 模型列表
+	VisionModels []string `json:"visionModels"` // 支持图片输入的模型列表(模型列表中的子集)
 	// 读图专用模型:当前对话模型不支持图片输入时,view_image 交给它代看再回填文字结论。
 	// 候选集限定为 VisionModels(必须真能看图);空 = 未配置,view_image 直接报错提示。
 	VisionHelperModel string `json:"visionHelperModel"`
-	Theme         string   `json:"theme"`         // "dark" | "light"
-	FontFamily    string   `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
-	CodeCollapsed bool     `json:"codeCollapsed"` // 代码块默认折叠
+	Theme             string `json:"theme"`         // "dark" | "light"
+	FontFamily        string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
+	CodeCollapsed     bool   `json:"codeCollapsed"` // 代码块默认折叠
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
 	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
 	BubbleFontSize int `json:"bubbleFontSize"` // 气泡字号(px):仅聊天气泡与历史列表
@@ -70,6 +70,7 @@ type Settings struct {
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
+	DisableCtxLog     bool    `json:"disableCtxLog"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
@@ -122,16 +123,16 @@ func defaultSettings() Settings {
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
 		CompressThreshold: 70,
-		Models:             []string{},
-		VisionModels:       []string{},
-		CodeCollapsed:      true,
-		PermissionMode:     "auto", // 默认工具自动执行(仅限工作区内写入)
-		ToolPermissions:    map[string]string{},
-		DisabledTools:      []string{},
-		DisabledSkills:     []string{},
-		AutoContinue:       true, // 回复疑似被中断时自动续跑(默认开启)
-		MCPServers:         []MCPServerConfig{},
-		SkillDirs:          []string{},
+		Models:            []string{},
+		VisionModels:      []string{},
+		CodeCollapsed:     true,
+		PermissionMode:    "auto", // 默认工具自动执行(仅限工作区内写入)
+		ToolPermissions:   map[string]string{},
+		DisabledTools:     []string{},
+		DisabledSkills:    []string{},
+		AutoContinue:      true, // 回复疑似被中断时自动续跑(默认开启)
+		MCPServers:        []MCPServerConfig{},
+		SkillDirs:         []string{},
 	}
 }
 

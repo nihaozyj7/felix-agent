@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   temperature: 0.7,
   modelContexts: {},
   compressThreshold: 70,
+  disableCtxLog: false,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -117,6 +118,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 内置 MCP(DeepSeek 网页搜索):密钥兜底为空串,开关兜底为布尔 */
   if (typeof base.searchAPIKey !== 'string') base.searchAPIKey = '';
   if (typeof base.disableBuiltinSearch !== 'boolean') base.disableBuiltinSearch = false;
+  /* 上下文埋点:默认开启(零值 false = 未关闭) */
+  if (typeof base.disableCtxLog !== 'boolean') base.disableCtxLog = false;
   return base;
 }
 
