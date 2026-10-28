@@ -92,8 +92,9 @@ func TestRunWebFetchMaxChars(t *testing.T) {
 	}
 }
 
-// web_fetch 结果不落盘(工具自身已限体积),避免模型只看到预览。
-func TestFeedResultWebFetchNoSpill(t *testing.T) {
+// web_fetch 结果超过阈值时落盘 + 头部预览(结果文件即「输出文件地址」);
+// 阈值内仍全文回填,避免小结果多一次 read 往返。
+func TestFeedResultWebFetchSpill(t *testing.T) {
 	old := os.Getenv("APPDATA")
 	os.Setenv("APPDATA", t.TempDir())
 	defer os.Setenv("APPDATA", old)
@@ -102,13 +103,25 @@ func TestFeedResultWebFetchNoSpill(t *testing.T) {
 	convId := "ct-web-fetch"
 	defer clearToolCache(convId)
 
-	big := strings.Repeat("抓取到的网页正文。", 900) // 远超 toolCacheThreshold
-	feed, path := app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), big, nil)
-	if path != "" {
-		t.Fatalf("web_fetch 结果不应落盘,path=%q", path)
+	small := strings.Repeat("短正文。", 10)
+	feed, path := app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), small, nil)
+	if path != "" || feed != small {
+		t.Fatalf("阈值内的 web_fetch 结果应全文回填,实际 path=%q feed=%q", path, feed)
 	}
-	if feed != big {
-		t.Fatal("web_fetch 结果应全文回填")
+
+	big := strings.Repeat("抓取到的网页正文。", 900) // 远超 toolCacheThreshold
+	feed, path = app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), big, nil)
+	if path == "" {
+		t.Fatal("超阈值的 web_fetch 结果应落盘")
+	}
+	if !strings.Contains(feed, "[结果已保存]") || !strings.Contains(feed, path) {
+		t.Fatalf("回填应给出结果文件路径,实际:%s", feed)
+	}
+	if len([]rune(feed)) >= len([]rune(big)) {
+		t.Fatalf("回填应被压成预览,实际长度 %d", len([]rune(feed)))
+	}
+	if !strings.Contains(feed, "抓取到的网页正文") {
+		t.Fatalf("预览应保留正文头部,实际:%s", feed)
 	}
 }
 

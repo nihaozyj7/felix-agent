@@ -146,10 +146,18 @@ func TestBuiltinSearchEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 结果全文回填(feedResult 不落盘)
+	// 超过阈值:落盘成结果文件 + 头部预览(搜索/抓取结果以一次性消费为主)
 	back, cachePath := a.feedResult("id-builtin-test", searchToolName(), []byte(`{"query":"DeepSeek"}`), strings.Repeat("x", toolCacheThreshold+500), nil)
-	if cachePath != "" || !strings.HasPrefix(back, "xxxx") {
-		t.Errorf("内置 MCP 工具结果应全文回填,实际 cachePath=%q back 前缀=%q", cachePath, truncate(back, 20))
+	if cachePath == "" {
+		t.Error("内置 MCP 工具的超阈值结果应落盘成结果文件")
+	}
+	if !strings.HasPrefix(back, "[结果已保存]") {
+		t.Errorf("落盘后回填应为「已保存 + 预览」,实际前缀=%q", truncate(back, 20))
+	}
+	// 阈值内仍全文回填
+	small := strings.Repeat("y", 100)
+	if back, cachePath := a.feedResult("id-builtin-test", searchToolName(), []byte(`{"query":"DeepSeek"}`), small, nil); cachePath != "" || back != small {
+		t.Errorf("阈值内的内置 MCP 结果应全文回填,实际 cachePath=%q", cachePath)
 	}
 }
 
