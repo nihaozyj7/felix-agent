@@ -44,18 +44,25 @@ func BuildAgentSystem(cfg Config, ws string, host Host) string {
 // [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
 // 末尾整体合并相邻 user 消息,保证发给模型的序列 user/assistant 交替。
 func BuildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string) []map[string]any {
-	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, nil)
+	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, nil, nil)
 }
 
 // BuildAgentMessagesWithImages 同 BuildAgentMessages,但支持图片:
 // 当 visionImages 非空时,最后一条 user 消息的 content 用 OpenAI vision 数组
 // (text part + image_url data URI),而不是纯文本。
 func BuildAgentMessagesWithImages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage) []map[string]any {
-	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, visionImages)
+	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, visionImages, nil)
+}
+
+// BuildAgentMessagesWithMedia 同 BuildAgentMessagesWithImages,额外支持视频:
+// 图片走 image_url part,视频走 video_url part(fps / media_resolution 与 MiMo 等
+// OpenAI 兼容服务端的视频理解约定一致)。
+func BuildAgentMessagesWithMedia(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage, visionVideos []VisionVideo) []map[string]any {
+	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, visionImages, visionVideos)
 }
 
 // buildAgentMessages 消息组装共用实现。
-func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage) []map[string]any {
+func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string, visionImages []VisionImage, visionVideos []VisionVideo) []map[string]any {
 	if compactedCount > 0 {
 		if compactedCount >= len(history) {
 			history = nil
@@ -111,13 +118,13 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 	}
 	/* prompt 为空 = 续跑:历史末尾已是 user / tool 消息,直接把这条序列重发给模型
 	 * (前端「继续」丢弃失败的那一轮请求、复用之前的工具往返,正是这种用法)。 */
-	if strings.TrimSpace(prompt) == "" && len(visionImages) == 0 {
+	if strings.TrimSpace(prompt) == "" && len(visionImages) == 0 && len(visionVideos) == 0 {
 		if needContinuePrompt(messages) {
 			messages = append(messages, map[string]any{"role": "user", "content": ContinuePrompt})
 		}
 		return MergeAdjacentUsers(messages)
 	}
-	messages = append(messages, userMessageWithImages(prompt, visionImages))
+	messages = append(messages, userMessageWithMedia(prompt, visionImages, visionVideos))
 	return MergeAdjacentUsers(messages)
 }
 
@@ -135,10 +142,17 @@ func needContinuePrompt(messages []map[string]any) bool {
 // userMessageWithImages 构造当前 prompt 对应的 user 消息:
 // 有图片时 content 为 vision 数组(text + image_url),否则为纯文本。
 func userMessageWithImages(prompt string, visionImages []VisionImage) map[string]any {
-	if len(visionImages) == 0 {
+	return userMessageWithMedia(prompt, visionImages, nil)
+}
+
+// userMessageWithMedia 构造带媒体的 user 消息:
+// content 为 vision 数组(text part + image_url part + video_url part),
+// 三者都没有时退化为纯文本。
+func userMessageWithMedia(prompt string, visionImages []VisionImage, visionVideos []VisionVideo) map[string]any {
+	if len(visionImages) == 0 && len(visionVideos) == 0 {
 		return map[string]any{"role": "user", "content": prompt}
 	}
-	parts := make([]map[string]any, 0, len(visionImages)+1)
+	parts := make([]map[string]any, 0, len(visionImages)+len(visionVideos)+1)
 	if strings.TrimSpace(prompt) != "" {
 		parts = append(parts, map[string]any{"type": "text", "text": prompt})
 	}
@@ -150,20 +164,63 @@ func userMessageWithImages(prompt string, visionImages []VisionImage) map[string
 			},
 		})
 	}
+	for _, vid := range visionVideos {
+		parts = append(parts, videoPart(vid))
+	}
 	return map[string]any{"role": "user", "content": parts}
 }
 
-/* ---------------- 工具附图(view_image) ---------------- */
+// videoPart 单个视频的 content part(OpenAI 兼容的视频理解扩展):
+// {"type":"video_url","video_url":{"url":...},"fps":2,"media_resolution":"default"}。
+// fps 与 media_resolution 与 url 同级(MiMo 文档的写法),未设置时省略让服务端取默认。
+func videoPart(vid VisionVideo) map[string]any {
+	part := map[string]any{
+		"type":      "video_url",
+		"video_url": map[string]any{"url": vid.DataURI},
+	}
+	if vid.FPS > 0 {
+		part["fps"] = vid.FPS
+	}
+	if vid.Resolution != "" {
+		part["media_resolution"] = vid.Resolution
+	}
+	return part
+}
 
-// visionAttachMessage 把工具附带的图片打包成一条 user vision 消息:
-// 前置一句说明,随后是各图片的 image_url part。
-func visionAttachMessage(images []VisionImage) map[string]any {
-	names := make([]string, 0, len(images))
+/* ---------------- 工具附图(view_image / view_video) ---------------- */
+
+// mediaAttachMessage 把工具附带的图片与视频打包成一条 user vision 消息:
+// 前置一句说明,随后是各图片的 image_url part 与视频的 video_url part。
+func mediaAttachMessage(images []VisionImage, videos []VisionVideo) map[string]any {
+	names := make([]string, 0, len(images)+len(videos))
 	for _, img := range images {
 		names = append(names, img.Name)
 	}
-	text := "以下是本次调用附加的图片内容(仅本次可见):" + strings.Join(names, "、")
-	return userMessageWithImages(text, images)
+	for _, vid := range videos {
+		names = append(names, vid.Name)
+	}
+	text := "以下是本次调用附加的媒体内容(仅本次可见):" + strings.Join(names, "、")
+	return userMessageWithMedia(text, images, videos)
+}
+
+// visionAttachMessage 只附图片时的便捷包装(保留旧签名给已有调用与测试)。
+func visionAttachMessage(images []VisionImage) map[string]any {
+	return mediaAttachMessage(images, nil)
+}
+
+// mediaPlaceholder 媒体降级后的文本消息:只留一句占位。
+// 媒体地址不在这里重复——view_image / view_video 的调用参数(tool_calls 里的 path)
+// 本身长期留在上下文中,模型需要再看时照着原参数重调即可,重复列地址纯属浪费。
+// 保留一行占位是因为该消息要顶替原有的媒体消息,不能直接留空。
+func mediaPlaceholder(images []VisionImage, videos []VisionVideo) map[string]any {
+	what := "图片已查看(图片内容不保留在上下文中)"
+	switch {
+	case len(videos) > 0 && len(images) == 0:
+		what = "视频已查看(视频内容不保留在上下文中)"
+	case len(videos) > 0:
+		what = "图片/视频已查看(媒体内容不保留在上下文中)"
+	}
+	return map[string]any{"role": "user", "content": "[" + what + "]"}
 }
 
 // visionImagePlaceholder 图片降级后的文本消息:只留一句占位。
@@ -171,7 +228,7 @@ func visionAttachMessage(images []VisionImage) map[string]any {
 // 就长期留在上下文中,模型需要再看时照着原参数重调即可,重复列地址纯属浪费。
 // 保留一行占位是因为该消息要顶替原有的 vision 消息,不能直接留空。
 func visionImagePlaceholder(images []VisionImage) map[string]any {
-	return map[string]any{"role": "user", "content": "[图片已查看(图片内容不保留在上下文中)]"}
+	return mediaPlaceholder(images, nil)
 }
 
 /* ---------------- 消息 token 估算 ---------------- */
@@ -179,6 +236,12 @@ func visionImagePlaceholder(images []VisionImage) map[string]any {
 // EstimateImageTokens 单张图片的粗略 token 估值(按常见 1024×1024 高细节图约 1105
 // token 取整)。图片无法按字符估算,不单独计数会让附图后的预算检查严重偏低。
 const EstimateImageTokens = 1024
+
+// EstimateVideoTokens 单个视频的保守固定估值。
+// 视频的真实用量取决于时长与 fps(服务端按帧计),而 part 里不想为估算塞非标准字段,
+// 这里取一个偏高的定值(约等于 2fps × 13 秒的中等长度视频):宁可高估触发压缩,
+// 也不要低估导致超窗报错;估算偏差由 token_bias 的 EMA 长期校准。
+const EstimateVideoTokens = 8000
 
 // estimateTextTokens 按字符加权估算文本 token:
 // 非 ASCII(中文等,1 字≈1 token)每字计 1;ASCII(约 4 字符≈1 token)按 ÷4 截断。
@@ -212,6 +275,8 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 					}
 				case "image_url":
 					total += EstimateImageTokens
+				case "video_url":
+					total += EstimateVideoTokens
 				}
 			}
 		}

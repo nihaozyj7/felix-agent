@@ -24,6 +24,8 @@ const (
 	ModelKey         CtxKey = "model"         // 本轮对话使用的模型名(string),工具可据此判断自身能力
 	VisionCapableKey CtxKey = "visionCapable" // 本轮模型是否支持图片输入(bool)
 	AttachImagesKey  CtxKey = "attachImages"  // 工具主动附图收集器(*[]VisionImage)
+	VideoCapableKey  CtxKey = "videoCapable"  // 本轮模型是否支持视频输入(bool)
+	AttachVideosKey  CtxKey = "attachVideos"  // 工具主动附视频收集器(*[]VisionVideo)
 )
 
 // OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
@@ -166,5 +168,32 @@ func AttachImage(ctx context.Context, img VisionImage) bool {
 		return false
 	}
 	*lst = append(*lst, img)
+	return true
+}
+
+/* ---------------- 视频附图(view_video 用) ---------------- */
+
+// VideoCapable 判断本轮模型是否支持视频输入(能直接把视频带进上下文)。
+func VideoCapable(ctx context.Context) bool {
+	v, _ := ctx.Value(VideoCapableKey).(bool)
+	return v
+}
+
+// MaxAttachedVideos 单轮工具附视频的个数上限。
+// 视频比图片重得多(一帧就要几百 token,2fps 的十秒视频轻松上万),
+// 所以单轮只允许一条;需要更多就让模型看完再重调(用完立即降级为占位)。
+const MaxAttachedVideos = 1
+
+// AttachVideo 登记一个要在本轮附加给模型的视频(与图片共用同一条 user 消息)。
+// 返回 false 表示本轮已达视频个数上限(MaxAttachedVideos)或收集器未就绪。
+func AttachVideo(ctx context.Context, vid VisionVideo) bool {
+	lst, ok := ctx.Value(AttachVideosKey).(*[]VisionVideo)
+	if !ok || lst == nil {
+		return false
+	}
+	if len(*lst) >= MaxAttachedVideos {
+		return false
+	}
+	*lst = append(*lst, vid)
 	return true
 }

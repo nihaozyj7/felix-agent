@@ -75,8 +75,8 @@ func ResetTokenEstimateBias() {
 	tokenBiasValue = 0
 }
 
-// hasVisionContent 判断消息序列里是否含 vision 数组型 content(带图请求)。
-// 图片按固定估值计 token,与真实计费差异大,这类请求的样本不用于校准估算器。
+// hasVisionContent 判断消息序列里是否含 vision 数组型 content(带图/带视频的请求)。
+// 图片与视频都按固定估值计 token,与真实计费差异大,这类请求的样本不用于校准估算器。
 func hasVisionContent(messages []map[string]any) bool {
 	for _, m := range messages {
 		if _, ok := m["content"].([]map[string]any); ok {

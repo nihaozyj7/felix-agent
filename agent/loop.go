@@ -263,9 +263,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
 	// 本轮模型能否直接看图:决定 view_image 走「附图进上下文」还是「转调读图模型」
 	actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
+	// 本轮模型能否直接看视频:决定 view_video / 视频附件走「视频进上下文」还是「代看模型」
+	actx = context.WithValue(actx, VideoCapableKey, slices.Contains(cfg.VideoModels, model))
 
 	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传)。
-	messages := BuildAgentMessagesWithImages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages)
+	messages := BuildAgentMessagesWithMedia(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages, req.VisionVideos)
 
 	// 上下文预算:前端解析模型上下文窗口后传入;0 = 兜底默认
 	ctxLimit := req.MaxContextTokens
@@ -324,6 +326,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
 		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为一行占位
 		var roundImages []VisionImage
+		var roundVideos []VisionVideo
 		pendingVisionIdx := -1
 		if ctx.Err() != nil {
 			return // 用户停止
@@ -510,7 +513,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 模型需要再看时照原参数重调 view_image)。
 		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
 		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-			messages[pendingVisionIdx] = visionImagePlaceholder(roundImages)
+			messages[pendingVisionIdx] = mediaPlaceholder(roundImages, roundVideos)
 			pendingVisionIdx = -1
 		}
 		totalUsage.PromptTokens += resp.Usage.PromptTokens
@@ -711,6 +714,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			toolCtx = context.WithValue(toolCtx, RequestIdKey, req.RequestId)
 			// view_image 等工具把图片登记到本轮收集器(工具调用结束后统一附图)
 			toolCtx = context.WithValue(toolCtx, AttachImagesKey, &roundImages)
+			toolCtx = context.WithValue(toolCtx, AttachVideosKey, &roundVideos)
 			// 工作区外写入已获用户确认:标记放行,写工具据此跳过工作区归属校验
 			if outsideTarget != "" {
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
@@ -744,11 +748,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			roundResults = append(roundResults, ev.Result)
 		}
 
-		// 本轮工具附带的图片:合并成一条 user vision 消息,紧跟在 tool 消息之后
+		// 本轮工具附带的图片/视频:合并成一条 user vision 消息,紧跟在 tool 消息之后
 		// (Chat Completions 的 tool 消息不能带图,只能降级到随后的 user 消息;
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
-		if len(roundImages) > 0 {
-			messages = append(messages, visionAttachMessage(roundImages))
+		if len(roundImages) > 0 || len(roundVideos) > 0 {
+			messages = append(messages, mediaAttachMessage(roundImages, roundVideos))
 			pendingVisionIdx = len(messages) - 1
 		}
 
