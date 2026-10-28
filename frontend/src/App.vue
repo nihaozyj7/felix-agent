@@ -30,6 +30,7 @@ import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
+import { segmentsToText } from './streamModel';
 
 import type {
   ChatMessage,
@@ -255,6 +256,10 @@ watch(chatRestored, (restored) => {
               ? { ...st, status: 'interrupted' as const, error: '应用在上次执行中被关闭,工具已中断' }
               : st
           ),
+          /* 应用被关掉导致的中断也在气泡下方留下提示(与流式收尾同一套展示) */
+          ...(m.interrupt
+            ? {}
+            : { interrupt: { kind: 'error' as const, message: '应用在上次执行中被关闭,本轮回复已中断', at: Date.now() } }),
         };
       });
       return { ...c, messages };
@@ -506,6 +511,25 @@ const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = us
 });
 
 
+/* ---------- 中断提示(异常中断 / 用户主动停止) ---------- */
+
+/** 提示条标题行:错误原文的第一句,过长截断(详情里保留全文) */
+const interruptHeadline = (err?: string): string => {
+  const line =
+    (err || '').split('\n').map((s) => s.trim()).find(Boolean) || '模型调用失败';
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+};
+
+/** 提示条详情:错误原文 + 请求上下文(模型 / 请求 id / 时间),「查看详情」展开时显示 */
+const interruptDetail = (err: string | undefined, modelName: string, requestId: string): string =>
+  [
+    err || '未知错误',
+    '',
+    `模型:${modelName}`,
+    `请求 id:${requestId}`,
+    `时间:${new Date().toLocaleString()}`,
+  ].join('\n');
+
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
   convId: string,
@@ -706,6 +730,16 @@ const sendPrompt = (
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
         player.abort(ev);
+        /* 气泡下方留一条中断提示(可展开详情、可继续):toast 会一闪而过,
+         * 异常中断在对话里必须留下常驻痕迹,否则用户只看到回复突然停住。 */
+        patchMsg(convId, aiMsgId, {
+          interrupt: {
+            kind: 'error',
+            message: interruptHeadline(ev.error),
+            detail: interruptDetail(ev.error, model.value, requestId),
+            at: Date.now(),
+          },
+        });
         toastMsg(ev.error || '模型调用失败');
         /* 异常也算本轮结束:排队消息继续发(避免用户排队的消息永远卡住) */
         flushQueue(convId);
@@ -809,6 +843,16 @@ const sendPrompt = (
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
+      /* 用户主动中断:气泡下方同样留一条提示(可继续),与异常中断同构,
+       * 让「为什么这条回复停在这里」在对话里可查 */
+      patchMsg(convId, aiMsgId, {
+        interrupt: {
+          kind: 'stopped',
+          message: '已停止生成(用户主动中断)',
+          detail: interruptDetail('用户主动中断本次回复,未完成的输出已保留', model.value, requestId),
+          at: Date.now(),
+        },
+      });
     }
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐批播放 */
     player.fastFinish();
@@ -950,6 +994,31 @@ const reanswer = (convId: string, userMsgId: string) => {
   }));
   /* 附件随重发一起带上:气泡里还显示着图,模型却看不到会造成割裂 */
   sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false, images: imagesOf(conv.messages[idx]) });
+};
+
+/** 中断/停止的回复「继续」:把已产出的内容当作助手回复回填进上下文,
+ *  再追加一条「继续」指令重新请求——不重生成已有内容,只接着往下写。
+ *  仅对最后一条回复开放:其后已有新对话时续跑会让上下文错乱。 */
+const continueReply = (convId: string, aiMsgId: string) => {
+  stopConvStream(convId);
+  const conv = conversations.value.find((c) => c.id === convId);
+  if (!conv) return;
+  const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
+  if (idx < 0) return;
+  if (idx !== conv.messages.length - 1) {
+    toastMsg('这条回复之后已有新内容,无法继续;请用「重新生成」');
+    return;
+  }
+  if (streamingConvIds.value.has(convId)) {
+    toastMsg('当前对话还在生成中,请先停止');
+    return;
+  }
+  const msg = conv.messages[idx];
+  const history = toHistory(conv.messages.slice(0, idx));
+  /* 已产出的部分作为本轮助手回复带上(空回复则只发继续指令,避免空 assistant 消息) */
+  const partial = segmentsToText(msg.segments) || msg.text || '';
+  if (partial.trim()) history.push({ role: 'assistant', content: partial });
+  sendPrompt(convId, '继续', { appendUser: true, history, isFirst: false });
 };
 
 /** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活 */
@@ -1519,6 +1588,7 @@ const toggleTheme = () =>
       :on-start-edit="openEditMsg"
       :on-delete-msg="deleteMsg"
       :on-reanswer="reanswer"
+      :on-continue="continueReply"
       :on-open-path="openPath"
     />
   </div>

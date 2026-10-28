@@ -96,6 +96,8 @@ const props = defineProps<{
   onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  /** 继续:中断/停止的回复接着已有内容续跑 */
+  onContinue: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
@@ -233,6 +235,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-start-edit="onStartEdit"
       :on-delete-msg="onDeleteMsg"
       :on-reanswer="onReanswer"
+      :on-continue="onContinue"
       :on-open-path="onOpenPath"
     />
     <template v-if="navOpen">

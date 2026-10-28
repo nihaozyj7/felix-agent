@@ -5,12 +5,14 @@ import { copyText } from '../utils/clipboard';
 import { formatDuration } from '../utils/duration';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import {
+  AlertIcon,
   CheckIcon,
   CopyIcon,
   EditIcon,
   ForkIcon,
   RefreshIcon,
   RestoreIcon,
+  StopIcon,
   TrashIcon,
   UserIcon,
 } from './icons';
@@ -56,6 +58,8 @@ const props = defineProps<{
   onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  /** 继续:本轮回复被中断/停止后,接着已有的内容继续生成 */
+  onContinue: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
 }>();
 
@@ -237,6 +241,10 @@ const startEdit = () => {
 };
 
 const totalChars = computed(() => segmentsToFullText(segs.value).length + segmentsToThink(segs.value).length);
+
+/* ---------- 中断提示(异常中断 / 用户主动停止) ---------- */
+/** 详情展开状态(默认收起:错误原文可能很长) */
+const interruptOpen = ref(false);
 </script>
 
 <template>
@@ -289,8 +297,9 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
          * 思考过程与工具详情(未展开不渲染)。 -->
-        <div class="ai-reply">
-          <div v-if="hasBody" class="ai-reply-body">
+        <!-- 无内容(整轮直接被中断/报错)时不画空气泡,只留下方提示条 -->
+        <div v-if="hasBody" class="ai-reply">
+          <div class="ai-reply-body">
             <template v-for="(grp, gi) in displayGroups" :key="grp.key">
               <div v-if="gi > 0" class="round-sep" />
               <RoundBlock
@@ -306,6 +315,40 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </div>
+        </div>
+        <!-- 中断提示条(气泡下方):异常中断 / 用户主动停止 →
+         * 常驻一行提示 + 查看详情(展开错误全文)+ 继续(用已有内容续跑) -->
+        <div
+          v-if="msg.interrupt"
+          class="msg-interrupt"
+          :class="{ stopped: msg.interrupt.kind === 'stopped' }"
+        >
+          <div class="msg-interrupt-head">
+            <span class="msg-interrupt-icon">
+              <StopIcon v-if="msg.interrupt.kind === 'stopped'" />
+              <AlertIcon v-else />
+            </span>
+            <span class="msg-interrupt-text">{{ msg.interrupt.message }}</span>
+            <div class="msg-interrupt-acts">
+              <button
+                v-if="msg.interrupt.detail"
+                class="msg-interrupt-btn"
+                :title="interruptOpen ? '收起错误详情' : '查看错误详情'"
+                @click="interruptOpen = !interruptOpen"
+              >
+                {{ interruptOpen ? '收起详情' : '查看详情' }}
+              </button>
+              <button
+                class="msg-interrupt-btn primary"
+                title="用已生成的内容接着往下写"
+                @click="() => onContinue(convId, msg.id)"
+              >
+                <RefreshIcon />
+                <span>继续</span>
+              </button>
+            </div>
+          </div>
+          <pre v-if="interruptOpen" class="msg-interrupt-detail">{{ msg.interrupt.detail }}</pre>
         </div>
       </div>
       <div class="flex items-center gap-2 px-1">
