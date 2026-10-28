@@ -66,7 +66,9 @@ func CompactThreshold(ctx context.Context) int {
 }
 
 // ctxLogRequest 记录一次请求的上下文预算(请求开始时一次)。
-func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reservedOutput, msgBudget int, threshold float64) {
+// sysHash 为 system prompt 的指纹:同一次请求前后 sysHash 变化 = 前缀被打断,
+// 可直接解释 cache 全量 miss 的来源(否则只能靠 fixed 数值反推)。
+func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reservedOutput, msgBudget int, threshold float64, sysHash string) {
 	ctxlog.Emit(req.ConvId, "request", map[string]any{
 		"reqId":       req.RequestId,
 		"model":       model,
@@ -81,6 +83,7 @@ func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reser
 		"sumChars":    len([]rune(req.CompactedSummary)),
 		"promptChars": len([]rune(req.Prompt)),
 		"bias":        TokenEstimateBias(),
+		"sysHash":     sysHash,
 	})
 }
 
@@ -170,7 +173,7 @@ func ctxLogNow() int64 { return time.Now().UnixMilli() }
  *   2. 上下文质量——同一工具用同样参数被重复调用多少次(tool_call.dup),
  *      这既是「循环/误用」的信号,也是「旧结果被压掉后重跑命令」的证据。
  *
- * argHash 只对「工具名 + 参数原文」做 fnv64a 取前 12 位十六进制,不可逆、
+ * argHash 只对「工具名 + 参数原文」做 fnv64a 取 16 位十六进制,不可逆、
  * 不含正文,但能跨轮次/跨请求精确识别「同一个调用」。
  */
 
@@ -181,6 +184,32 @@ func argFingerprint(tool string, args json.RawMessage) string {
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write(args)
 	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+// textFingerprint 计算一段文本的稳定短指纹(16 位十六进制),不含原文。
+// 用于 system prompt:前缀哈希一变,该请求之后的历史在 prompt cache 里必然全 miss,
+// 埋点里有它就无需再靠 fixed 数值反推「是我们改了前缀还是上游没命中」。
+func textFingerprint(s string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+// ctxLogRoundEnd 记录一轮的耗时分段:模型调用 vs 工具执行 vs 等用户确认。
+// 用户体感「一轮对话跑很久」时,靠它判断时间花在模型、工具(如 run_command 长命令)
+// 还是权限确认等待上;estMsgs/msgs 同时给出该轮结束时的上下文体积。
+func ctxLogRoundEnd(req StreamRequest, round int, llmMs, toolMs, askMs int64, totalMs int64, tools int, msgs, estMsgs int) {
+	ctxlog.Emit(req.ConvId, "round_end", map[string]any{
+		"reqId":   req.RequestId,
+		"round":   round,
+		"llmMs":   llmMs,
+		"toolMs":  toolMs,
+		"askMs":   askMs,
+		"totalMs": totalMs,
+		"tools":   tools,
+		"msgs":    msgs,
+		"estMsgs": estMsgs,
+	})
 }
 
 // ctxLogToolCall 记录一次工具调用的参数指纹、重复次数与耗时分段。

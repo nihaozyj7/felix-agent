@@ -287,7 +287,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	reservedOutput := resolveOutputReserve(req.MaxOutputTokens)
 	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 
-	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, cfg.CompressThreshold)
+	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, cfg.CompressThreshold, textFingerprint(system))
 	var totalUsage Usage
 	start := time.Now()
 	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
@@ -528,7 +528,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 每轮工具调用结束立即上报本轮用量
 		e.host.Emit(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
 		logRounds = round + 1
-		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), time.Since(roundStart).Milliseconds())
+		llmMs := time.Since(roundStart).Milliseconds()
+		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), llmMs)
 
 		// 无工具调用 → 可能结束;先做异常中断检测(自动续跑)
 		if len(resp.ToolCalls) == 0 {
@@ -613,6 +614,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 逐个执行工具(事件 CallId 用 stream-<round>-<idx>;发给模型的 tool_call_id 用真实 tc.ID)
 		// roundResults 收集本轮各工具的结果文本,供循环检测判断「结果是否也完全一致」。
 		roundResults := make([]string, 0, len(resp.ToolCalls))
+		// 本轮耗时分段:工具自身执行 vs 权限确认等待(见 ctxLogRoundEnd)
+		var roundToolMs, roundAskMs int64
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
@@ -688,6 +691,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
 				})
 				roundResults = append(roundResults, "错误:用户拒绝")
+				roundAskMs += time.Since(toolStart).Milliseconds()
 				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount,
 					time.Since(toolStart).Milliseconds(), 0, true)
 				continue
@@ -715,9 +719,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			result, err := e.host.ExecuteTool(toolCtx, toolName, argsRaw)
 			tCancel()
 			execMs := time.Since(execStart).Milliseconds()
+			askMs := execStart.Sub(toolStart).Milliseconds()
+			roundToolMs += execMs
+			roundAskMs += askMs
 			// 分段耗时:toolStart→execStart 是权限判定 + 等用户确认,execStart 之后是工具自身
-			ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount,
-				execStart.Sub(toolStart).Milliseconds(), execMs, err != nil)
+			ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount, askMs, execMs, err != nil)
 
 			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Result: result, Round: round}
@@ -755,5 +761,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			guard.reset() // 用户选择继续:重新积累,真死循环时再提醒一次
 		}
+
+		// 本轮耗时分段埋点:模型(含请求组装)/工具执行/等用户确认/合计。
+		// 「一轮对话跑很久」时靠它定位是模型慢、命令长还是卡在权限确认上。
+		ctxLogRoundEnd(req, round, llmMs, roundToolMs, roundAskMs,
+			time.Since(roundStart).Milliseconds(), len(resp.ToolCalls), len(messages), EstimateMessagesTokens(messages))
 	}
 }
