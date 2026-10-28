@@ -89,3 +89,24 @@ func TestThresholdTriggersBeforeBudgetFloor(t *testing.T) {
 		}
 	}
 }
+
+// TestCompactReason 验证压缩触发原因可区分:阈值触发与兜底触发分开记录,
+// 否则日志里都写 "threshold",无法判断兜底线是否抢在阈值之前生效。
+func TestCompactReason(t *testing.T) {
+	cases := []struct {
+		name          string
+		overThreshold bool
+		overBudget    bool
+		want          string
+	}{
+		{"阈值触发", true, false, "threshold"},
+		{"兜底触发", false, true, "budget"},
+		{"两者同时满足记阈值", true, true, "threshold"},
+		{"都未满足", false, false, ""},
+	}
+	for _, c := range cases {
+		if got := compactReason(c.overThreshold, c.overBudget); got != c.want {
+			t.Errorf("%s: compactReason(%v,%v) = %q, want %q", c.name, c.overThreshold, c.overBudget, got, c.want)
+		}
+	}
+}
