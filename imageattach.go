@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -96,28 +95,6 @@ func imageMimeType(path string, data []byte) string {
 }
 
 /* ---------------- 图片发送预处理 ---------------- */
-
-// prepareImages 在进入引擎前预处理本次请求附加的图片:
-//   - 模型支持图片输入(VisionModels 含该模型)→ 读取转 data URI 填入 VisionImages;
-//   - 不支持(或全部读取失败)→ 复制到临时目录,把本地文件路径以文本拼入 Prompt,
-//     供模型自行决定是否调用视觉 MCP 读取。
-func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string) {
-	if len(req.Images) == 0 {
-		return
-	}
-	if slices.Contains(cfg.VisionModels, model) {
-		for _, img := range req.Images {
-			if uri, err := imageDataURI(img.Path); err == nil {
-				req.VisionImages = append(req.VisionImages, agent.VisionImage{DataURI: uri, Name: img.Name})
-			}
-		}
-		if len(req.VisionImages) > 0 {
-			return // 至少一张成功即走 vision 直发
-		}
-		// 全部失败:降级为链接文本(继续走下方逻辑)
-	}
-	req.Prompt = withImageLinks(req.ConvId, req.Prompt, req.Images)
-}
 
 // withImageLinks 把图片复制到临时目录,返回在原 prompt 后拼接的链接文本。
 // 说明句式来自可编辑片段 prompts/image_attach.md(变量 .Images 为路径列表)。
