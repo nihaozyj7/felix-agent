@@ -59,6 +59,10 @@ const atBottom = ref(true);
 /* 是否仍有消息在流式接收或播放 */
 const anyLive = computed(() => props.streaming || props.messages.some((m) => m.streaming));
 
+/* 「继续」只属于最新一轮:中断提示条作为历史痕迹常驻,但按钮只挂在最后一条消息上。
+ * 之前的中断视为已过期(用户此时可能已经发了新消息、换了话题,重发旧请求没有意义)。 */
+const resumeMsgId = computed(() => props.messages[props.messages.length - 1]?.id ?? '');
+
 /* ---------- 虚拟滚动(气泡多时不卡顿) ----------
  * 卡顿主因是 DOM 规模(每条消息都要跑 markdown/行内解析并挂载几十个节点),
  * OVERSCAN 像素内的消息,其余用等高占位块撑住滚动高度,因此滚动条长度、
@@ -414,6 +418,7 @@ watch(
           :key="m.id"
           :conv-id="convId"
           :msg="m"
+          :can-resume="m.id === resumeMsgId"
           :stream-rate="streamRate"
           :tok-rate="tokRate"
           :on-save-attachment="onSaveAttachment"
