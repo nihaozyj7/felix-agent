@@ -26,6 +26,7 @@ import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
 import { nowTime, short, uid } from './utils/ids';
+import { getItem, setItem } from './utils/uiStore';
 import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
@@ -63,6 +64,8 @@ const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 /** 历史对话栏展示模式(列表/分组);首次使用默认「分组」 */
 const HISTORY_MODE_KEY = 'wrc-history-mode';
+/** 临时诊断键:标题生成链路埋点(定位「模型标题不落地」问题,定位后删除) */
+const META_DEBUG_KEY = 'wrc-meta-debug';
 const MIN_W = 220;
 const MAX_W = 400;
 
@@ -628,14 +631,38 @@ const sendPrompt = (
    * 在 done 事件里立即发起,不依赖气泡播放完成:窗口最小化/切后台时
    * requestAnimationFrame 会被暂停,播放回调迟迟不触发,标题就会一直停在截断。 */
   const generateMeta = () => {
-    if (!isFirst) return;
+    const dbg = (stage: string, extra: Record<string, unknown> = {}) => {
+      try {
+        const raw = getItem(META_DEBUG_KEY);
+        const list = raw ? (JSON.parse(raw) as unknown[]) : [];
+        list.push({
+          at: new Date().toISOString(),
+          stage,
+          convId,
+          isFirst,
+          titleModel: settings.value.titleModel,
+          titleBefore: chat.value.conversations.find((c) => c.id === convId)?.title ?? null,
+          ...extra,
+        });
+        setItem(META_DEBUG_KEY, JSON.stringify(list.slice(-24)));
+      } catch {
+        /* ignore */
+      }
+    };
+    dbg('enter');
+    if (!isFirst) {
+      dbg('skip:not-first');
+      return;
+    }
     if (!settings.value.titleModel) {
+      dbg('skip:no-title-model');
       console.warn('[meta] 未配置标题生成模型,标题保持文本截断');
       return;
     }
     go.main.App.GenerateMeta(prompt)
       .then((res) => {
         if (res.error) {
+          dbg('error', { error: res.error });
           console.warn('[meta] 标题生成失败:', res.error);
           toastMsg(`标题生成失败:${res.error}`);
           return;
@@ -643,13 +670,18 @@ const sendPrompt = (
         if (res.title || res.summary) {
           /* 用户已手动重命名过 → 标题保持用户的名字,只回填摘要 */
           const convNow = chat.value.conversations.find((c) => c.id === convId);
+          dbg('result', { title: res.title, summary: res.summary, titleEdited: !!convNow?.titleEdited });
           patchConv(convId, {
             ...(res.title && !convNow?.titleEdited ? { title: res.title } : {}),
             ...(res.summary ? { summary: res.summary } : {}),
           });
+          dbg('applied', { titleAfter: chat.value.conversations.find((c) => c.id === convId)?.title ?? null });
+        } else {
+          dbg('empty-result');
         }
       })
       .catch((e) => {
+        dbg('throw', { error: String(e) });
         console.warn('[meta] 标题生成异常:', e);
         toastMsg('标题生成失败:调用出错');
       });
