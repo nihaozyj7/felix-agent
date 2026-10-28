@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"time"
 
 	"felix/ctxlog"
@@ -158,3 +161,40 @@ func ctxLogOverflow(req StreamRequest, round int, recovered bool) {
 
 // ctxLogNow 返回当前毫秒时间戳(埋点计时用)。
 func ctxLogNow() int64 { return time.Now().UnixMilli() }
+
+/* ---------------- 工具调用与耗时分段埋点 ----------------
+ *
+ * 回答两类问题:
+ *   1. 时间花在哪——模型调用(llm.ms)、工具执行(tool_call.execMs)、
+ *      等用户确认(tool_call.askMs)、压缩(compact.ms);
+ *   2. 上下文质量——同一工具用同样参数被重复调用多少次(tool_call.dup),
+ *      这既是「循环/误用」的信号,也是「旧结果被压掉后重跑命令」的证据。
+ *
+ * argHash 只对「工具名 + 参数原文」做 fnv64a 取前 12 位十六进制,不可逆、
+ * 不含正文,但能跨轮次/跨请求精确识别「同一个调用」。
+ */
+
+// argFingerprint 计算「工具名 + 参数」的短指纹(16 位十六进制)。
+func argFingerprint(tool string, args json.RawMessage) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(tool))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(args)
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+// ctxLogToolCall 记录一次工具调用的参数指纹、重复次数与耗时分段。
+// dup = 本请求内此前出现过的相同指纹次数(0 = 首次)。
+// askMs 为「权限判定 + 等待用户确认」耗时,execMs 为工具自身执行耗时。
+func ctxLogToolCall(convId, reqId string, round int, tool, argHash string, dup int, askMs, execMs int64, isErr bool) {
+	ctxlog.Emit(convId, "tool_call", map[string]any{
+		"reqId":   reqId,
+		"round":   round,
+		"tool":    tool,
+		"argHash": argHash,
+		"dup":     dup,
+		"askMs":   askMs,
+		"execMs":  execMs,
+		"isErr":   isErr,
+	})
+}
