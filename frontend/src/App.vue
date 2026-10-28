@@ -855,6 +855,11 @@ const sendMessage = (raw: string) => {
 
 /* ---------- 消息操作 ---------- */
 
+/** 已发送消息里的附图(重新回答/重新生成时随请求重发:气泡里还显示着图,
+ *  模型却看不到会造成割裂)。只需路径与文件名,dataUri 由后端按路径重读。 */
+const imagesOf = (m: ChatMessage): PickedImage[] =>
+  (m.images || []).map((i) => ({ path: i.path, name: i.name, dataUri: '', error: '' }));
+
 /** AI 消息:重新生成(删除该回复及其后,用其前一条用户消息重新请求) */
 const regenerate = (convId: string, aiMsgId: string) => {
   stopConvStream(convId);
@@ -863,9 +868,11 @@ const regenerate = (convId: string, aiMsgId: string) => {
   const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
   if (idx < 0) return;
   let prompt = '';
+  let userMsg: ChatMessage | undefined;
   for (let i = idx - 1; i >= 0; i--) {
     if (conv.messages[i].role === 'user') {
       prompt = conv.messages[i].text || '';
+      userMsg = conv.messages[i];
       break;
     }
   }
@@ -877,7 +884,12 @@ const regenerate = (convId: string, aiMsgId: string) => {
       c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx)) : c
     ),
   }));
-  sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
+  sendPrompt(convId, prompt, {
+    appendUser: false,
+    history,
+    isFirst: false,
+    images: userMsg ? imagesOf(userMsg) : [],
+  });
 };
 
 /** 用户消息:重新回答(保留该用户消息,删除其后回复,重新请求) */
@@ -896,7 +908,8 @@ const reanswer = (convId: string, userMsgId: string) => {
       c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
     ),
   }));
-  sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false });
+  /* 附件随重发一起带上:气泡里还显示着图,模型却看不到会造成割裂 */
+  sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false, images: imagesOf(conv.messages[idx]) });
 };
 
 /** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活 */
