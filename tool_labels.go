@@ -28,6 +28,7 @@ var builtinToolLabels = map[string]string{
 	"kill_background": "终止后台任务",
 	"wait_background": "等待后台任务",
 	"view_image":      "读图",
+	"view_video":      "看视频",
 	"web_fetch":       "网页抓取",
 }
 

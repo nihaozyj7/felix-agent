@@ -18,6 +18,7 @@ let TOOL_LABELS: Record<string, string> = {
   kill_background: '终止后台任务',
   wait_background: '等待后台任务',
   view_image: '读图',
+  view_video: '看视频',
   web_fetch: '网页抓取',
 };
 
@@ -94,6 +95,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   kill_background: { task_id: '任务id' },
   wait_background: { task_id: '任务id', timeout: '超时(秒)' },
   view_image: { path: '图片路径', prompt: '看图提示词' },
+  view_video: { path: '视频路径', images: '帧图片', interval: '帧间隔(秒)', fps: '抽帧帧率', prompt: '看视频提示词' },
   web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
   'mcp__deepseek__search': {
     query: '搜索词',
