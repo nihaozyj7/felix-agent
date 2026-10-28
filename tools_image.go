@@ -41,7 +41,7 @@ func imageFileNotice(path string) string {
 	if kind == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s 是 %s 图片文件(%.1f KB),read 只能返回文本,无法给出图片内容。",
+	return fmt.Sprintf("%s 是 %s 图片文件(%.1f KB),read 只能返回文本,无法给出图片内容;需要查看图片请调用 view_image。",
 		filepath.Base(path), kind, float64(info.Size())/1024)
 }
 

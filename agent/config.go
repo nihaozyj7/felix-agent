@@ -18,6 +18,10 @@ type Config struct {
 	DisabledTools []string
 	// AutoContinue 回复疑似被中断时自动续跑(默认开启)。
 	AutoContinue bool
+	// VisionModels 当前支持下述「图片输入」的模型名列表(设置页 VisionModels 的子集)。
+	// 引擎据此判断本轮模型能否直接看图:能则 view_image 把图片附进上下文,
+	// 不能则工具侧改走读图模型(由宿主实现)。
+	VisionModels []string
 	// PromptFunc 渲染可编辑提示词片段(用户覆盖优先);为 nil 时用内置默认模板。
 	// 由宿主注入,引擎不感知覆盖文件的具体位置与格式。
 	PromptFunc PromptFunc
