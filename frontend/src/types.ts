@@ -341,6 +341,8 @@ export interface Settings {
   modelContexts: ModelContexts;
   /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(Go 端自动压缩旧消息) */
   compressThreshold: number;
+  /** 关闭上下文埋点(关闭后不再向 %AppData%\Felix\logs 写入量化日志) */
+  disableCtxLog: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)

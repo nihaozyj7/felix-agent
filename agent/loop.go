@@ -235,9 +235,14 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		msgBudget = floor
 	}
 
+	ctxLogRequest(req, model, ctxLimit, fixedTokens, msgBudget, cfg.CompressThreshold)
 	var totalUsage Usage
 	start := time.Now()
 	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
+	logRounds, logErr := 0, ""
+	defer func() {
+		ctxLogRequestEnd(req, logRounds, totalUsage, messages, logErr, time.Since(start).Milliseconds())
+	}()
 
 	// 累积所有轮次的正文输出(每轮独立 text 段;最终 done 发送全文拼接)
 	var textParts []string
@@ -261,6 +266,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	overflowRecovered := false
 
 	for round := 0; ; round++ {
+		roundStart := time.Now()
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
 		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为图片地址文本
 		var roundImages []VisionImage
@@ -279,7 +285,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 判定与压缩都用「去掉固定开销后的消息预算」,与模型实际看到的输入口径一致。
 		estMsgs := EstimateMessagesTokens(messages)
 		if estMsgs > int(float64(msgBudget)*cfg.CompressThreshold/100) {
-			if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
+			ctxThreshold := WithCompactReason(ctx, "threshold")
+			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
@@ -301,6 +308,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
 		var err error
+		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), int(float64(msgBudget)*cfg.CompressThreshold/100))
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if ctx.Err() != nil {
@@ -397,7 +405,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if !overflowRecovered && IsContextOverflowError(err) {
 				overflowRecovered = true
 				forced := msgBudget * 5 / 6
-				if removed, covered, summary := e.host.Compact(ctx, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
+				ctxOverflow := WithCompactReason(ctx, "overflow")
+				ctxLogOverflow(req, round, true)
+				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
@@ -406,6 +416,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				}
 			}
 			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
+			logErr = "model_error"
 			return
 		}
 		// 用真实 usage 校准估算器:本轮实际发送量的估算 vs prompt_tokens。
@@ -434,6 +445,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 
 		// 每轮工具调用结束立即上报本轮用量
 		e.host.Emit(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
+		logRounds = round + 1
+		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), time.Since(roundStart).Milliseconds())
 
 		// 无工具调用 → 可能结束;先做异常中断检测(自动续跑)
 		if len(resp.ToolCalls) == 0 {

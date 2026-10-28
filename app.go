@@ -91,6 +91,7 @@ func (a *App) startup(ctx context.Context) {
 	a.engine.SetBaseContext(ctx)
 	// 落地内置技能(仅首次创建,不覆盖用户编辑);失败只记日志,不阻断启动
 	ensureBuiltinSkills()
+	a.initCtxLog()
 	webdoc.SweepLeftoversAsync()
 	// 图片临时文件(temp\<对话id>\ 与 temp\pasted\)从不过期会无限增长,启动时清旧的
 	SweepTempImagesAsync()
