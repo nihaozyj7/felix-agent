@@ -50,6 +50,8 @@ type StreamRequest struct {
 	//   - 模型支持图片 → 读取转 data URI 填入 VisionImages,最后一条 user 消息用 vision content
 	//   - 模型不支持 → 复制到临时目录,Prompt 中已拼接本地路径链接文本
 	Images []ImageInput `json:"images,omitempty"`
+	// 本次请求附加的视频引用(本地绝对路径;宿主据此抽帧/转码后填入 VisionVideos)
+	Videos []VideoInput `json:"videos,omitempty"`
 	// 已预处理好的图片 data URI(宿主填充;非空时最后一条 user 消息 content 用 vision 数组)
 	VisionImages []VisionImage `json:"visionImages,omitempty"`
 	// 已预处理好的视频 data URI(宿主填充;非空时随图片一起进同一条 user 消息)
@@ -58,6 +60,12 @@ type StreamRequest struct {
 
 // ImageInput 一次请求附加图片的引用(本地绝对路径)。
 type ImageInput struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// VideoInput 一次请求附加视频的引用(本地绝对路径)。
+type VideoInput struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
 }

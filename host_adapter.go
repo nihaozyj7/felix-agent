@@ -163,6 +163,8 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	}
 	// 图片预处理:支持图片 → data URI 直发;不支持 → 复制临时目录生成链接文本
 	a.prepareImages(&req, cfg, model)
+	// 视频预处理:支持视频 → 抽帧压到 480P 后 data URI 直发;不支持 → 复制临时目录生成链接文本
+	a.prepareVideos(&req, cfg, model)
 	ws, _ := workspaceFor(req.ConvId)
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
 }
