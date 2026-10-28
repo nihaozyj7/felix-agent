@@ -35,7 +35,7 @@ const props = defineProps<{
   onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
-  /** 继续:中断/停止的回复接着已有内容续跑 */
+  /** 继续:中断/异常的回复丢弃半截内容、复用完整上下文重跑本轮 */
   onContinue: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
 }>();

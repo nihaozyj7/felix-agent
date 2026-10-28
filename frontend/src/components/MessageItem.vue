@@ -317,7 +317,7 @@ const interruptOpen = ref(false);
           </div>
         </div>
         <!-- 中断提示条(气泡下方):异常中断 / 用户主动停止 →
-         * 常驻一行提示 + 查看详情(展开错误全文)+ 继续(用已有内容续跑) -->
+         * 常驻一行提示 + 查看详情(展开错误全文)+ 继续(丢弃半截内容重跑本轮) -->
         <div
           v-if="msg.interrupt"
           class="msg-interrupt"
@@ -340,7 +340,7 @@ const interruptOpen = ref(false);
               </button>
               <button
                 class="msg-interrupt-btn primary"
-                title="用已生成的内容接着往下写"
+                title="丢弃被中断的内容,用完整上下文重新生成本轮回复"
                 @click="() => onContinue(convId, msg.id)"
               >
                 <RefreshIcon />

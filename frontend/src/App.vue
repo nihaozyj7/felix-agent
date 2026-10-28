@@ -30,7 +30,6 @@ import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
-import { segmentsToText } from './streamModel';
 
 import type {
   ChatMessage,
@@ -1000,9 +999,11 @@ const reanswer = (convId: string, userMsgId: string) => {
   sendPrompt(convId, prompt, { appendUser: false, history, isFirst: false, images: imagesOf(conv.messages[idx]) });
 };
 
-/** 中断/停止的回复「继续」:把已产出的内容当作助手回复回填进上下文,
- *  再追加一条「继续」指令重新请求——不重生成已有内容,只接着往下写。
- *  仅对最后一条回复开放:其后已有新对话时续跑会让上下文错乱。 */
+/** 中断/异常后的「继续」:丢弃被中断的半截回复(含未跑完的工具轮次),
+ *  用其前一条用户消息重新请求,复用完整对话上下文重跑本轮。
+ *  不再像旧实现那样把半截内容拼进上下文再追加一条「继续」用户消息——
+ *  那样会多占一轮消息、半截内容还可能把模型带偏,并顶到压缩阈值触发裁剪。
+ *  仅对最后一条回复开放:其后已有新内容时重跑会让上下文错乱。 */
 const continueReply = (convId: string, aiMsgId: string) => {
   stopConvStream(convId);
   const conv = conversations.value.find((c) => c.id === convId);
@@ -1013,16 +1014,35 @@ const continueReply = (convId: string, aiMsgId: string) => {
     toastMsg('这条回复之后已有新内容,无法继续;请用「重新生成」');
     return;
   }
-  if (streamingConvIds.value.has(convId)) {
-    toastMsg('当前对话还在生成中,请先停止');
+  /* 前一条用户消息即本轮输入(找不到说明是异常结构,引导用户走重新生成) */
+  let prompt = '';
+  let userMsg: ChatMessage | undefined;
+  for (let i = idx - 1; i >= 0; i--) {
+    if (conv.messages[i].role === 'user') {
+      prompt = conv.messages[i].text || '';
+      userMsg = conv.messages[i];
+      break;
+    }
+  }
+  if (!prompt) {
+    toastMsg('找不到本轮的用户消息,无法继续;请用「重新生成」');
     return;
   }
-  const msg = conv.messages[idx];
+  /* 历史只到本轮用户消息为止(不含被中断的回复),已完成的上下文全部保留 */
   const history = toHistory(conv.messages.slice(0, idx));
-  /* 已产出的部分作为本轮助手回复带上(空回复则只发继续指令,避免空 assistant 消息) */
-  const partial = segmentsToText(msg.segments) || msg.text || '';
-  if (partial.trim()) history.push({ role: 'assistant', content: partial });
-  sendPrompt(convId, '继续', { appendUser: true, history, isFirst: false });
+  setChat((s) => ({
+    ...s,
+    conversations: s.conversations.map((c) =>
+      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx)) : c
+    ),
+  }));
+  toastMsg('已丢弃被中断的内容,重新生成本轮回复');
+  sendPrompt(convId, prompt, {
+    appendUser: false,
+    history,
+    isFirst: false,
+    images: userMsg ? imagesOf(userMsg) : [],
+  });
 };
 
 /** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活 */
