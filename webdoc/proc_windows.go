@@ -82,12 +82,13 @@ func assignToJob(job windows.Handle, pid int) {
 }
 
 // killBrowserCmd 结束浏览器及其整棵进程树(渲染进程是子进程)。
+// 必须走 runHiddenOK:taskkill 是控制台程序,裸 exec.Command 会让桌面壳闪一下黑窗。
 func killBrowserCmd(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
 	pid := strconv.Itoa(cmd.Process.Pid)
-	if err := exec.Command("taskkill", "/T", "/F", "/PID", pid).Run(); err != nil {
+	if err := runHiddenOK("taskkill", "/T", "/F", "/PID", pid); err != nil {
 		_ = cmd.Process.Kill()
 	}
 }
