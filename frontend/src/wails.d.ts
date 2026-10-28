@@ -100,7 +100,7 @@ export interface WailsStreamEvent {
   ctxLimit?: number;
   ctxFixed?: number;
   ctxBudget?: number;
-  ctxTrigger?: number;
+  /* 触发压缩的窗口占用 token(窗口 × 阈值%,含固定开销):状态栏据此把刻度画在设置值上 */ ctxTrigger?: number;
   ctxEst?: number;
   ctxPressure?: number;
   /* 工具结果附件(show_files / 变更文件展示) */

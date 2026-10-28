@@ -100,7 +100,7 @@ type StreamEvent struct {
 	CtxLimit    int     `json:"ctxLimit,omitempty"`    // 模型上下文窗口
 	CtxFixed    int     `json:"ctxFixed,omitempty"`    // system + 工具 schema 固定开销
 	CtxBudget   int     `json:"ctxBudget,omitempty"`   // 消息预算(窗口 - 固定开销 - 输出预留 - 余量)
-	CtxTrigger  int     `json:"ctxTrigger,omitempty"`  // 实际触发压缩的 token 数(消息预算 × 阈值%)
+	CtxTrigger  int     `json:"ctxTrigger,omitempty"`  // 触发压缩的窗口占用 token(窗口 × 阈值%,含固定开销)
 	CtxEst      int     `json:"ctxEst,omitempty"`      // 本轮消息估算 token
 	CtxPressure float64 `json:"ctxPressure,omitempty"` // 上下文压力 0~1(工具结果预览按此缩放)
 }
