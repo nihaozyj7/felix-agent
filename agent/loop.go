@@ -64,6 +64,20 @@ func resolveEstThreshold(thresholdTokens int, bias float64) int {
 	return thresholdTokens
 }
 
+// compactReason 返回本次压缩的触发原因(写入 ctx,埋点据此区分):
+// "threshold" = 达到用户设定的上下文占用阈值;"budget" = 阈值未到、但已触顶
+// 可发送预算(窗口 - 输出预留 - 余量),属强制兜底;两者都不满足返回空串。
+// 两者同时满足时记 "threshold"(用户设定的规则先生效)。
+func compactReason(overThreshold, overBudget bool) string {
+	if overThreshold {
+		return "threshold"
+	}
+	if overBudget {
+		return "budget"
+	}
+	return ""
+}
+
 // computeMsgBudget 计算「消息部分」可占的 token 预算(估算口径,兜底线用):
 // 窗口 - 固定开销(system + 工具 schema) - 输出预留 - 10% 安全余量,
 // 再按估算偏差 bias 折算(估算系统性偏低时预算同比缩小,使「估算值 vs 预算」
@@ -333,7 +347,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		estInput := estMsgs + fixedTokens
 		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
 		estThreshold := resolveEstThreshold(thresholdTokens, TokenEstimateBias())
-		if estInput > estThreshold || estMsgs > msgBudget {
+		overThreshold := estInput > estThreshold
+		overBudget := estMsgs > msgBudget
+		if overThreshold || overBudget {
+			// 触发原因:阈值触发(用户设定)与兜底触发(可发送预算触顶)要分开记,
+			// 否则日志里都写 "threshold",看不出兜底线抢在阈值之前生效。
 			// 压缩目标(消息维度 token)= 阈值线扣掉固定开销,且不超过可发送预算
 			compactTarget := estThreshold - fixedTokens
 			if compactTarget > msgBudget {
@@ -342,7 +360,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if compactTarget < 0 {
 				compactTarget = 0
 			}
-			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, "threshold"), compactTarget)
+			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, compactReason(overThreshold, overBudget)), compactTarget)
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
