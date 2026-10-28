@@ -138,20 +138,21 @@ export function useChatStore() {
     }
   };
 
-  /* 关闭窗口/切后台:跳过 400ms debounce 立即写一次索引,并让 uiStore 立刻落盘,
-   * 避免「刚改完标题/新建对话就关窗口」丢掉最后一次索引变更。 */
-  const flushOnHide = () => {
+  /* 关闭窗口/切后台:跳过 400ms debounce 立即写一次,避免「刚改完标题/新建对话
+   * 就关窗口」丢掉最后一次变更;中断/出错时 App 也会主动调用同一个 flushNow。 */
+  const flushNow = () => {
     if (!restored.value) return;
     window.clearTimeout(persistTimer);
     persist(chat.value);
     flushUIStore();
   };
-  window.addEventListener('pagehide', flushOnHide);
+
+  window.addEventListener('pagehide', flushNow);
 
   /** setChat 与 useState 的 setter 签名一致(可传函数或值),仅替换持久化层 */
   const setChat = (updater: ChatState | ((prev: ChatState) => ChatState)) => {
     chat.value = typeof updater === 'function' ? (updater as (p: ChatState) => ChatState)(chat.value) : updater;
   };
 
-  return { chat, setChat, restored, lastActiveId };
+  return { chat, setChat, restored, lastActiveId, flushNow };
 }
