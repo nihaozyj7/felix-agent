@@ -47,7 +47,8 @@ func orphanBrowserProcs(t *testing.T) []string {
 }
 
 // assertClean 断言这次抓取没有留下配置目录与无头进程。
-func assertClean(t *testing.T, before map[string]bool) {
+// 只统计「相对测试开始新增」的残留:测试机可能同时有别的 felix 实例在抓取。
+func assertClean(t *testing.T, before map[string]bool, beforeProcs map[string]bool) {
 	t.Helper()
 	// 给系统一点时间回收(优雅退出是异步的)
 	deadline := time.Now().Add(3 * time.Second)
@@ -58,15 +59,30 @@ func assertClean(t *testing.T, before map[string]bool) {
 				leftovers++
 			}
 		}
-		procs := orphanBrowserProcs(t)
-		if leftovers == 0 && len(procs) == 0 {
+		procs := 0
+		for _, cmdline := range orphanBrowserProcs(t) {
+			if !beforeProcs[cmdline] {
+				procs++
+			}
+		}
+		if leftovers == 0 && procs == 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("收尾不干净: 新增残留目录 %d 个,残留进程 %d 个", leftovers, len(procs))
+			t.Fatalf("收尾不干净: 新增残留目录 %d 个,新增残留进程 %d 个", leftovers, procs)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// procSnapshot 记录测试开始时的无头浏览器进程(按命令行),便于只统计新增残留。
+func procSnapshot(t *testing.T) map[string]bool {
+	t.Helper()
+	out := make(map[string]bool)
+	for _, cmdline := range orphanBrowserProcs(t) {
+		out[cmdline] = true
+	}
+	return out
 }
 
 // TestBrowserCleanupAfterSuccess 正常抓取结束后不留进程与目录。
@@ -81,12 +97,13 @@ func TestBrowserCleanupAfterSuccess(t *testing.T) {
 	defer srv.Close()
 
 	before := tempProfiles(t)
+	beforeProcs := procSnapshot(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if _, err := Fetch(ctx, Options{URL: srv.URL, Mode: ModeBrowser, Timeout: 90 * time.Second}); err != nil {
 		t.Fatalf("抓取失败: %v", err)
 	}
-	assertClean(t, before)
+	assertClean(t, before, beforeProcs)
 }
 
 // TestBrowserCleanupOnCancel 抓取被取消(用户停止/超时)时同样清理干净。
@@ -104,8 +121,9 @@ func TestBrowserCleanupOnCancel(t *testing.T) {
 	defer srv.Close()
 
 	before := tempProfiles(t)
+	beforeProcs := procSnapshot(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	_, _ = Fetch(ctx, Options{URL: srv.URL, Mode: ModeBrowser, Timeout: 4 * time.Second})
-	assertClean(t, before)
+	assertClean(t, before, beforeProcs)
 }
