@@ -39,35 +39,58 @@ func CompactReason(ctx context.Context) string {
 	return s
 }
 
+// compactThresholdKeyType 压缩阈值线(消息 token 数)的 ctx 键。
+type compactThresholdKeyType struct{}
+
+var compactThresholdKey = compactThresholdKeyType{}
+
+// WithCompactThreshold 给 ctx 标注本次压缩的「阈值线」(消息估算 token 数,
+// 即 msgBudget × 压缩阈值%):宿主据此判断免费裁剪是否已经够用,够用就不再
+// 重写摘要(避免为了少量收益把 system 之后的缓存前缀全部打穿)。
+func WithCompactThreshold(ctx context.Context, tokens int) context.Context {
+	return context.WithValue(ctx, compactThresholdKey, tokens)
+}
+
+// CompactThreshold 读取压缩阈值线;未设置返回 0。
+func CompactThreshold(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	if v, ok := ctx.Value(compactThresholdKey).(int); ok {
+		return v
+	}
+	return 0
+}
+
 // ctxLogRequest 记录一次请求的上下文预算(请求开始时一次)。
 func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, msgBudget int, threshold float64) {
 	ctxlog.Emit(req.ConvId, "request", map[string]any{
-		"reqId":    req.RequestId,
-		"model":    model,
-		"ctxLimit": ctxLimit,
-		"fixed":    fixedTokens,
-		"msgBudget": msgBudget,
-		"threshold": threshold,
-		"maxOutput": req.MaxOutputTokens,
-		"history":   len(req.History),
-		"compacted": req.CompactedCount,
-		"sumChars":  len([]rune(req.CompactedSummary)),
+		"reqId":       req.RequestId,
+		"model":       model,
+		"ctxLimit":    ctxLimit,
+		"fixed":       fixedTokens,
+		"msgBudget":   msgBudget,
+		"threshold":   threshold,
+		"maxOutput":   req.MaxOutputTokens,
+		"history":     len(req.History),
+		"compacted":   req.CompactedCount,
+		"sumChars":    len([]rune(req.CompactedSummary)),
 		"promptChars": len([]rune(req.Prompt)),
-		"bias":      TokenEstimateBias(),
+		"bias":        TokenEstimateBias(),
 	})
 }
 
 // ctxLogRound 记录每轮模型调用前的上下文状态(压缩判定用的同一口径)。
-func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget, toolCount int, estTrigger int) {
+func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget int, toolCount, estTrigger int) {
 	ctxlog.Emit(req.ConvId, "round", map[string]any{
-		"reqId":    req.RequestId,
-		"round":    round,
-		"msgs":     msgs,
-		"estMsgs":  estMsgs,
-		"estTotal": estTotal,
-		"msgBudget": msgBudget,
-		"tools":    toolCount,
-		"pressure": ContextPressure(),
+		"reqId":      req.RequestId,
+		"round":      round,
+		"msgs":       msgs,
+		"estMsgs":    estMsgs,
+		"estTotal":   estTotal,
+		"msgBudget":  msgBudget,
+		"tools":      toolCount,
+		"pressure":   ContextPressure(),
 		"estTrigger": estTrigger,
 	})
 }

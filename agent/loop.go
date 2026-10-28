@@ -285,7 +285,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 判定与压缩都用「去掉固定开销后的消息预算」,与模型实际看到的输入口径一致。
 		estMsgs := EstimateMessagesTokens(messages)
 		if estMsgs > int(float64(msgBudget)*cfg.CompressThreshold/100) {
-			ctxThreshold := WithCompactReason(ctx, "threshold")
+			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, "threshold"), int(float64(msgBudget)*cfg.CompressThreshold/100))
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
