@@ -14,9 +14,19 @@ import type {
   TextPreview,
 } from './types';
 
+export interface WailsToolCall {
+  id: string;
+  type: string;
+  function: { name: string; arguments: string };
+}
+
 export interface WailsChatMessage {
-  role: 'user' | 'assistant' | 'system';
+  role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
+  /** assistant 消息发起的工具调用(仅「继续」续跑携带已完成的工具轮次时用) */
+  toolCalls?: WailsToolCall[];
+  /** tool 消息所属的调用 id,与对应 assistant 的 toolCalls[].id 配对 */
+  toolCallId?: string;
 }
 
 export interface WailsStreamRequest {

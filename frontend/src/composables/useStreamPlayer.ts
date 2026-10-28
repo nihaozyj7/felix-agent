@@ -3,7 +3,6 @@ import {
   applyStreamEvent,
   buildPlayView,
   closeStreamModel,
-  emptyStreamModel,
   replayEvents,
   segmentsToFullText,
   segmentsToThink,
@@ -58,6 +57,12 @@ export interface StreamPlayerOptions {
   onIdle: () => void;
   /** 移除停止句柄(done 后气泡仍在播放时仍可被「停止/立即发送」收尾) */
   clearStopHandle: () => void;
+  /** 续写已有气泡(「继续」):气泡里已完成的段原样保留,新事件追加在其后。
+   *  这些段的正文已显示过,播放游标预置为全文长度,不再逐批重播。 */
+  initialSegments?: Seg[];
+  /** 段轮次偏移:已有段占用了 round 0..N,新事件的 round 需整体后移,
+   *  否则与旧段混进同一个渲染块(正文/工具条会挤在一起)。 */
+  roundOffset?: number;
 }
 
 export interface StreamPlayer {
@@ -80,10 +85,18 @@ export interface StreamPlayer {
 }
 
 export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
-  let smodel: ReplyStreamModel = emptyStreamModel();
+  /* 续写模式(「继续」):从已有段序列继续累积,已完成的段不可变(只在其后追加) */
+  let smodel: ReplyStreamModel = { segments: opts.initialSegments ? [...opts.initialSegments] : [], done: false };
   let eventLog: WailsStreamEvent[] = [];
   let lastSeq = 0; // 已处理的最大事件序号
   let finished = false; // 已结束(不再接收新事件)
+
+  /** 段轮次偏移:续写时旧段已占用 round 0..N,新事件整体后移,避免与旧段混块 */
+  const shiftRound = (ev: WailsStreamEvent): WailsStreamEvent => {
+    const off = opts.roundOffset ?? 0;
+    if (!off || typeof ev.round !== 'number') return ev;
+    return { ...ev, round: ev.round + off };
+  };
 
   /* ---- 实时速率测量:分批节奏跟随本次流式输出的真实到达速率 ----
    * 数据到达速率 ≈ 模型真实生成速度(经网络传输)。按 RATE_WINDOW_MS 滑动窗口
@@ -143,6 +156,10 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
 
   /* ---- 分批播放(严格段序,句/短句为一批) ---- */
   const playCursor = new Map<string, number>(); // segId -> 已显示字符数(总是落在批边界上)
+  /* 续写模式:已有正文段视为「已播完」(游标 = 全文长度),避免重播旧内容 */
+  for (const s of opts.initialSegments || []) {
+    if (s.type === 'text') playCursor.set(s.id, s.text.length);
+  }
   const playScans = new Map<string, { scanned: number; stops: number[] }>(); // segId -> 分批扫描状态
   let playRaf = 0;
   let lastReveal = 0; // 上一批揭示的时间戳(节奏控制)
@@ -335,7 +352,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   };
 
   /** 段事件:应用到模型并同步界面(数据到多少收多少,不阻塞) */
-  const feed = (ev: WailsStreamEvent) => {
+  const feed = (evIn: WailsStreamEvent) => {
+    const ev = shiftRound(evIn);
     const seq = ev.seq ?? 0;
     eventLog.push(ev);
     if (seq > 0 && seq < lastSeq) {
@@ -353,7 +371,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
 
   /** done:闭合所有打开的段,剩余内容由播放器播完(onPlayComplete 统一收尾)。
    * 注意不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
-  const markDone = (ev: WailsStreamEvent) => {
+  const markDone = (evIn: WailsStreamEvent) => {
+    const ev = shiftRound(evIn);
     finished = true;
     eventLog.push(ev);
     smodel = applyStreamEvent(smodel, ev);
@@ -366,7 +385,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   };
 
   /** error:异常结束 → 已生成内容瞬间全显,不再逐批播放 */
-  const abort = (ev: WailsStreamEvent) => {
+  const abort = (evIn: WailsStreamEvent) => {
+    const ev = shiftRound(evIn);
     finished = true;
     eventLog.push(ev);
     smodel = applyStreamEvent(smodel, ev);

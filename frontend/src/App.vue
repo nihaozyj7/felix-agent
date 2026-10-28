@@ -421,6 +421,7 @@ const {
   accumulateUsage,
   toWailsMsg,
   toHistory,
+  resumeHistory,
 } = useConversations({
   chat,
   setChat,
@@ -541,9 +542,12 @@ const sendPrompt = (
     compacted?: { summary: string; count: number };
     /** 随本次请求一起发送的图片(排队发送时来自入队时的快照) */
     images?: PickedImage[];
+    /** 续写已有气泡(「继续」):复用这条被中断的回复,已完成的段原样保留,
+     *  新内容追加在其后,不新建气泡 */
+    resumeMsgId?: string;
   }
 ) => {
-  const { appendUser, history, isFirst, compacted, images } = opts;
+  const { appendUser, history, isFirst, compacted, images, resumeMsgId } = opts;
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
   let compactedCount = compacted?.count || 0;
   const go = window.go;
@@ -584,22 +588,38 @@ const sendPrompt = (
     }));
   }
 
-  /* 占位 AI 消息(流式回填) */
-  const aiMsgId = uid();
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId
-        ? {
-            ...c,
-            messages: [
-              ...c.messages,
-              { id: aiMsgId, role: 'ai', time: nowTime(), text: '', think: '', streaming: true, startedAt: Date.now() } as ChatMessage,
-            ],
-          }
-        : c
-    ),
-  }));
+  /* 占位 AI 消息(流式回填);「继续」时复用被中断的那条气泡,不新建 */
+  const resumeMsg = resumeMsgId
+    ? conversations.value.find((c) => c.id === convId)?.messages.find((m) => m.id === resumeMsgId)
+    : undefined;
+  const aiMsgId = resumeMsgId || uid();
+  if (resumeMsgId && resumeMsg) {
+    /* 续写:已完成的段原样保留,只清掉中断提示与上一轮的收尾标志;
+     * startedAt 重新计时(耗时只算这一次请求) */
+    patchMsg(convId, resumeMsgId, {
+      interrupt: undefined,
+      streaming: true,
+      playFast: false,
+      thinkDone: false,
+      startedAt: Date.now(),
+      view: undefined,
+    });
+  } else {
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: [
+                ...c.messages,
+                { id: aiMsgId, role: 'ai', time: nowTime(), text: '', think: '', streaming: true, startedAt: Date.now() } as ChatMessage,
+              ],
+            }
+          : c
+      ),
+    }));
+  }
 
   /* 显式告知消息列表:把这条 AI 气泡对齐到视口顶部(回复自上而下生长) */
   requestAlign(aiMsgId);
@@ -624,6 +644,12 @@ const sendPrompt = (
     onFinished: () => finishDone(),
     onIdle: () => flushQueue(convId),
     clearStopHandle: () => streamStops.delete(convId),
+    /* 续写已有气泡:保留旧段,新事件的轮次整体后移(不得与旧段混进同一渲染块);
+     * 旧正文段的播放游标在播放器内预置为全文长度,不会重播。 */
+    initialSegments: resumeMsg?.segments,
+    roundOffset: resumeMsg?.segments?.length
+      ? resumeMsg.segments.reduce((mx, s) => Math.max(mx, s.round ?? 0), 0) + 1
+      : 0,
   });
 
   /* 首条消息 → 用标题模型生成标题与摘要(覆盖发送时的文本截断)。
@@ -1014,34 +1040,29 @@ const continueReply = (convId: string, aiMsgId: string) => {
     toastMsg('这条回复之后已有新内容,无法继续;请用「重新生成」');
     return;
   }
-  /* 前一条用户消息即本轮输入(找不到说明是异常结构,引导用户走重新生成) */
-  let prompt = '';
+  /* 前一条用户消息(用于附件重发;找不到说明是异常结构,引导用户走重新生成) */
   let userMsg: ChatMessage | undefined;
   for (let i = idx - 1; i >= 0; i--) {
     if (conv.messages[i].role === 'user') {
-      prompt = conv.messages[i].text || '';
       userMsg = conv.messages[i];
       break;
     }
   }
-  if (!prompt) {
+  if (!userMsg) {
     toastMsg('找不到本轮的用户消息,无法继续;请用「重新生成」');
     return;
   }
-  /* 历史只到本轮用户消息为止(不含被中断的回复),已完成的上下文全部保留 */
-  const history = toHistory(conv.messages.slice(0, idx));
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx)) : c
-    ),
-  }));
-  toastMsg('已丢弃被中断的内容,重新生成本轮回复');
-  sendPrompt(convId, prompt, {
+  /* 历史 = 本轮之前的全部上下文 + 气泡里已完成的工具往返(原样交给模型);
+   * prompt 留空:历史末尾已是 user(msg)或 tool,直接把这条序列重发,
+   * 相当于「最后一次请求失败,手动重试」,不新增任何消息 */
+  const history = [...toHistory(conv.messages.slice(0, idx)), ...resumeHistory(conv.messages[idx])];
+  toastMsg('已重发被中断的那次请求,已完成的步骤保留');
+  sendPrompt(convId, '', {
     appendUser: false,
     history,
     isFirst: false,
-    images: userMsg ? imagesOf(userMsg) : [],
+    images: imagesOf(userMsg),
+    resumeMsgId: aiMsgId,
   });
 };
 
