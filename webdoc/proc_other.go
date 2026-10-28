@@ -2,7 +2,11 @@
 
 package webdoc
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+	"syscall"
+)
 
 // hideConsole 非 Windows 平台无需特殊设置。
 func hideConsole(cmd *exec.Cmd) {}
@@ -19,4 +23,13 @@ func killBrowserCmd(cmd *exec.Cmd) {
 		return
 	}
 	_ = cmd.Process.Kill()
+}
+
+// processAlive 报告 pid 对应的进程是否仍存活(供残留清扫判断 profile 目录属主)。
+func processAlive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return p.Signal(syscall.Signal(0)) == nil
 }

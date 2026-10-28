@@ -65,11 +65,21 @@ func SweepLeftovers() SweepReport {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), leftoverProfilePrefix) {
 			continue
 		}
+		dir := filepath.Join(os.TempDir(), e.Name())
+		// 属主进程还活着 = 另一个 felix 实例正在抓取,一律不动(时间宽限判断不可靠:
+		// 浏览器运行时不刷新 profile 父目录 mtime,长抓取也会早早越过宽限窗口)
+		if ownerAlive(dir) {
+			continue
+		}
 		info, err := e.Info()
-		if err != nil || time.Since(info.ModTime()) < leftoverGrace {
+		if err != nil {
+			continue
+		}
+		// 没有属主标记的是升级前的旧残留:读不到属主,只能退回时间宽限
+		if !hasOwnerFile(dir) && time.Since(info.ModTime()) < leftoverGrace {
 			continue // 可能仍在使用
 		}
-		if err := os.RemoveAll(filepath.Join(os.TempDir(), e.Name())); err == nil {
+		if err := os.RemoveAll(dir); err == nil {
 			rep.Dirs++
 		}
 	}

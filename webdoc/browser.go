@@ -109,6 +109,8 @@ func renderPage(ctx context.Context, bin, target string) (string, string, error)
 	if err != nil {
 		return "", "", fmt.Errorf("创建临时浏览器配置目录失败: %w", err)
 	}
+	// 属主标记:启动清扫据此判断该目录是否仍被活跃实例使用(见 owner.go)
+	writeOwnerFile(profileDir)
 
 	cmd := exec.Command(bin, browserArgs(profileDir, target)...)
 	configureBrowserCmd(cmd)
