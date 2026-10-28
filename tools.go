@@ -573,7 +573,11 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 	}
 	if err := secureWriteTarget(ws, full); err != nil {
 		if !agent.OutsideWriteApproved(ctx) {
-			return "", fmt.Errorf("%v(如需写入工作区外,请在确认条中允许本次调用)", err)
+			if targetEscapesWorkspace(ws, full) {
+				return "", fmt.Errorf("%v(如需写入工作区外,请在确认条中允许本次调用)", err)
+			}
+			// 非越界(如目标是符号链接):确认条也解决不了,不要引导用户去点
+			return "", err
 		}
 		// 已获用户授权:跳过工作区归属校验,但仍拒绝把符号链接本身当作目标
 		if info, lerr := os.Lstat(full); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -609,7 +613,9 @@ func outsideWriteTarget(tool string, args json.RawMessage, ws string) string {
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(ws, full)
 	}
-	if pathInWorkspace(ws, full) {
+	// 与 secureWriteTarget 同一套判定:词法越界或经 symlink 穿透到工作区外都算越界,
+	// 否则会出现「词法在工作区内、实际写穿到外面」却弹出不了确认条的死角。
+	if !targetEscapesWorkspace(ws, full) {
 		return ""
 	}
 	return full
