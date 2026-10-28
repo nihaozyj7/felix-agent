@@ -303,6 +303,10 @@ export interface Conversation {
   autoApprove?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
+  /** 置顶:在历史栏顶部「置顶」分区显示(随 UI 状态索引持久化) */
+  pinned?: boolean;
+  /** 标题被用户手动重命名过:首条消息的自动标题生成不再覆盖它 */
+  titleEdited?: boolean;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。
    * summary = 摘要文本;count = 已覆盖的「过滤后历史条数」
    * (toHistory 输出口径,即后端跳过前 count 条)。随 UI 状态持久化。 */

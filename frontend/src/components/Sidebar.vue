@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, SparkIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, PinIcon, SparkIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -22,6 +22,10 @@ const props = defineProps<{
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
+  /** 重命名对话(id, 新标题) */
+  onRename: (id: string, title: string) => void;
+  /** 置顶 / 取消置顶 */
+  onPin: (id: string) => void;
   onMode: (m: HistoryMode) => void;
   /** 在指定对话所在的工作区里新建一个对话(传组内任一对话 id 即可) */
   onNewInProject: (convId: string) => void;
@@ -36,12 +40,18 @@ const baseName = (p: string) => {
 /** 统一成「小写 + 反斜杠 + 去尾分隔符」,便于前缀比较(Windows 路径大小写不敏感) */
 const normPath = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 
-/** 列表模式:按时间分组顺序预分组,只保留有内容的组(避免模板里重复 filter) */
+/** 列表模式:按时间分组顺序预分组,只保留有内容的组(避免模板里重复 filter)。
+ *  置顶的对话不进时间分组 —— 它们在顶部单独一个「置顶」分区里。 */
 const timeGroups = computed(() =>
-  GROUP_ORDER.map((g) => ({ name: g, items: props.conversations.filter((c) => c.group === g) })).filter(
+  GROUP_ORDER.map((g) => ({ name: g, items: props.conversations.filter((c) => !c.pinned && c.group === g) })).filter(
     (x) => x.items.length > 0
   )
 );
+
+/** 置顶的对话(两种展示模式都在列表顶部单独成区,不再出现在时间/项目分组里) */
+const pinnedConvs = computed(() => props.conversations.filter((c) => c.pinned));
+/** 未置顶的对话(时间分组与项目分组的输入) */
+const unpinnedConvs = computed(() => props.conversations.filter((c) => !c.pinned));
 
 interface ProjectGroup {
   /** 规范化后的工作区路径;临时对话组统一为空串(所有临时工作区合并成一组) */
@@ -61,8 +71,9 @@ interface ProjectGroup {
  *  临时组固定置顶,其它组按组内最新对话在列表中的次序排(列表本身是新→旧)。 */
 const projectGroups = computed<ProjectGroup[]>(() => {
   const root = props.workspaceRoot ? normPath(props.workspaceRoot) : '';
+  const list = unpinnedConvs.value;
   const map = new Map<string, ProjectGroup>();
-  for (const c of props.conversations) {
+  for (const c of list) {
     const ws = (c.workspace || '').trim();
     const key = normPath(ws);
     const temp = !ws || (!!root && (key === root || key.startsWith(root + '\\')));
@@ -74,7 +85,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
     }
     g.items.push(c);
   }
-  const order = new Map(props.conversations.map((c, i) => [c.id, i]));
+  const order = new Map(list.map((c, i) => [c.id, i]));
   return [...map.values()].sort((a, b) => {
     if (a.temp !== b.temp) return a.temp ? -1 : 1;
     return (order.get(a.items[0].id) ?? 0) - (order.get(b.items[0].id) ?? 0);
@@ -149,8 +160,27 @@ const projectGroups = computed<ProjectGroup[]>(() => {
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
       </div>
+      <!-- 置顶分区:两种展示模式共用,置顶的对话不再出现在下面的时间/项目分组里 -->
+      <div v-if="pinnedConvs.length" class="mt-1.5">
+        <div class="flex items-center gap-1.5 px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
+          <PinIcon class="shrink-0 opacity-70" />
+          <span>置顶</span>
+        </div>
+        <SidebarConvItem
+          v-for="c in pinnedConvs"
+          :key="c.id"
+          :conv="c"
+          :active="c.id === activeId"
+          :waiting="waitingIds?.has(c.id)"
+          :done="doneIds?.has(c.id)"
+          :on-select="onSelect"
+          :on-delete="onDelete"
+          :on-rename="onRename"
+          :on-pin="onPin"
+        />
+      </div>
       <!-- 列表模式:时间分组平铺 -->
-      <template v-else-if="mode === 'list'">
+      <template v-if="mode === 'list'">
         <div v-for="g in timeGroups" :key="g.name" class="mt-3.5 first:mt-1.5">
           <div class="flex items-center justify-between px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
             <span>{{ g.name }}</span>
@@ -164,6 +194,8 @@ const projectGroups = computed<ProjectGroup[]>(() => {
             :done="doneIds?.has(c.id)"
             :on-select="onSelect"
             :on-delete="onDelete"
+            :on-rename="onRename"
+            :on-pin="onPin"
           />
         </div>
       </template>
@@ -197,6 +229,8 @@ const projectGroups = computed<ProjectGroup[]>(() => {
             indent
             :on-select="onSelect"
             :on-delete="onDelete"
+            :on-rename="onRename"
+            :on-pin="onPin"
           />
         </div>
       </template>

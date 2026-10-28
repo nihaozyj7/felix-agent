@@ -143,6 +143,23 @@ export function useConversations(opts: UseConversationsOptions) {
     }));
   };
 
+  /** 重命名对话:标记 titleEdited,让首条消息的自动标题生成不再覆盖用户改的名字 */
+  const renameConv = (id: string, title: string) => {
+    const t = (title || '').trim();
+    if (!t) return;
+    patchConv(id, { title: t, titleEdited: true });
+    opts.onNotify('已重命名对话');
+  };
+
+  /** 置顶 / 取消置顶:置顶的对话在历史栏顶部单独分区显示(只改标记,不动列表顺序) */
+  const togglePinConv = (id: string) => {
+    const cur = conversations.value.find((c) => c.id === id);
+    if (!cur) return;
+    const next = !cur.pinned;
+    patchConv(id, { pinned: next });
+    opts.onNotify(next ? '已置顶对话' : '已取消置顶');
+  };
+
   /** 打开文件夹:选择目录 → 创建新工作区与新对话(全新对话,不复用旧对话内容) */
   const openFolder = async () => {
     const go = window.go;
@@ -232,6 +249,8 @@ export function useConversations(opts: UseConversationsOptions) {
     doDeleteConv,
     confirmDeleteConv,
     patchConv,
+    renameConv,
+    togglePinConv,
     openFolder,
     withMessagesChanged,
     patchMsg,

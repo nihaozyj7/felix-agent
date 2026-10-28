@@ -409,6 +409,8 @@ const {
   doDeleteConv,
   confirmDeleteConv,
   patchConv,
+  renameConv,
+  togglePinConv,
   openFolder,
   withMessagesChanged,
   patchMsg,
@@ -614,8 +616,10 @@ const sendPrompt = (
           return;
         }
         if (res.title || res.summary) {
+          /* 用户已手动重命名过 → 标题保持用户的名字,只回填摘要 */
+          const convNow = chat.value.conversations.find((c) => c.id === convId);
           patchConv(convId, {
-            ...(res.title ? { title: res.title } : {}),
+            ...(res.title && !convNow?.titleEdited ? { title: res.title } : {}),
             ...(res.summary ? { summary: res.summary } : {}),
           });
         }
@@ -1451,6 +1455,8 @@ const toggleTheme = () =>
         :on-select="selectConv"
         :on-new="newConv"
         :on-delete="deleteConv"
+        :on-rename="renameConv"
+        :on-pin="togglePinConv"
         :on-mode="(m: HistoryMode) => setHistoryMode(m)"
         :on-new-in-project="newConvInWorkspace"
       />
