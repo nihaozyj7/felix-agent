@@ -11,6 +11,8 @@ const props = defineProps<{
   activeId: string | null;
   /** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答) */
   waitingIds?: Set<string>;
+  /** 任务已完成、用户尚未查看的对话集合(历史栏显示完成标识) */
+  doneIds?: Set<string>;
   /** 展示模式:list = 时间分组平铺;group = 按工作区(项目)分组 */
   mode: HistoryMode;
   /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹;空 = 未知 */
@@ -159,6 +161,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
             :conv="c"
             :active="c.id === activeId"
             :waiting="waitingIds?.has(c.id)"
+            :done="doneIds?.has(c.id)"
             :on-select="onSelect"
             :on-delete="onDelete"
           />
@@ -190,6 +193,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
             :conv="c"
             :active="c.id === activeId"
             :waiting="waitingIds?.has(c.id)"
+            :done="doneIds?.has(c.id)"
             indent
             :on-select="onSelect"
             :on-delete="onDelete"

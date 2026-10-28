@@ -111,6 +111,27 @@ const streamStops = new Map<string, () => void>();
  * 与原 streamingActive 语义一致,供停止按钮/输入区按对话切换。 */
 const streamingConvIds = ref<Set<string>>(new Set());
 
+/** 各对话的「任务已完成、但你还没看」标记(历史栏据此显示完成标识;切到该对话即清除)。
+ * 只放内存:重启后旧对话没必要再提醒「刚做完」。
+ * 状态优先级见 SidebarConvItem:等待你操作 > 正在生成 > 已完成。 */
+const doneConvIds = ref<Set<string>>(new Set());
+
+/** 标记某对话任务已完成(当前正在看的对话不标记:用户就在里面,气泡已经看得到) */
+const markConvDone = (convId: string) => {
+  if (!convId || convId === chat.value.activeId) return;
+  const next = new Set(doneConvIds.value);
+  next.add(convId);
+  doneConvIds.value = next;
+};
+
+/** 清除完成标识(用户切到该对话 / 该对话异常结束) */
+const clearConvDone = (convId: string) => {
+  if (!convId || !doneConvIds.value.has(convId)) return;
+  const next = new Set(doneConvIds.value);
+  next.delete(convId);
+  doneConvIds.value = next;
+};
+
 /* 用户发送消息时给消息列表的显式对齐信号(把紧随其后的 AI 气泡对齐到视口顶部)。
  * 用显式信号而非「消息数组变长」推断:历史对话由后台异步批量加载,
  * 那种变长不该触发对齐(否则打开对话会被顶到第 2 条消息上)。 */
@@ -156,6 +177,9 @@ const waitingConvIds = computed(() => {
   for (const cid of Object.keys(formAsks.value)) s.add(cid);
   return s;
 });
+
+/* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径) */
+watch(activeId, (id) => clearConvDone(id || ''));
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
 const convThinking = computed<ThinkingLevel>(() =>
@@ -656,6 +680,8 @@ const sendPrompt = (
          * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
          * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
         markConvStreaming(convId, false);
+        /* 任务正常结束 → 历史栏标记「任务已完成」(切到该对话即清除) */
+        markConvDone(convId);
         /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器播完
          * (严格段序不跳过),播放完成回调 player 内部统一收尾。
          * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
@@ -671,6 +697,8 @@ const sendPrompt = (
         streamStops.delete(convId);
         markConvStreaming(convId, false);
         clearConvAsks(convId);
+        /* 异常结束不算任务完成,清掉可能残留的完成标识 */
+        clearConvDone(convId);
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
         player.abort(ev);
@@ -783,6 +811,8 @@ const sendPrompt = (
   };
   streamStops.set(convId, doStop);
   markConvStreaming(convId, true);
+  /* 新一轮开始:清掉上一轮的完成标识 */
+  clearConvDone(convId);
 
   /* 上下文预算:输入窗口按当前模型解析(设置里按模型设置 → 内置表 → 128K 兜底),
    * 输出上限仅在「模型列表 → 输出上限」有值时注入 max_tokens(0 = 不限制) */
@@ -1413,6 +1443,7 @@ const toggleTheme = () =>
         :conversations="conversations"
         :active-id="activeId"
         :waitingIds="waitingConvIds"
+        :done-ids="doneConvIds"
         :mode="historyMode"
         :workspace-root="workspaceRoot"
         :style="{ width: sidebarW + 'px' }"

@@ -9,13 +9,17 @@ import { XSmallIcon } from './icons';
  * 状态表达:
  * - 运行中(消息在流式接收/打字机播放中):左侧流动光条 + 时间前呼吸圆点;
  * - 等待你操作(工具授权确认 / ask_user 表单待回答):琥珀色呼吸竖条 + 琥珀圆点,
- *   语义优先于运行中(卡在等你比"自己在跑"更需要被注意到)。
+ *   语义优先于运行中(卡在等你比"自己在跑"更需要被注意到);
+ * - 任务已完成而你还没查看:绿色静态竖条 + 绿色实心圆点(不呼吸:已经结束的事不该抢注意力)。
+ *   优先级最低——正在跑或等你操作时都不显示。
  */
 const props = defineProps<{
   conv: Conversation;
   active: boolean;
   /** 是否在等待用户操作(工具授权确认 / ask_user 表单待回答) */
   waiting?: boolean;
+  /** 任务已完成、用户尚未查看(App 侧在对话正常结束后标记,切到该对话即清除) */
+  done?: boolean;
   /** 组内缩进(分组模式下表示隶属某个工作区项目) */
   indent?: boolean;
   onSelect: (id: string) => void;
@@ -26,6 +30,10 @@ const props = defineProps<{
 const running = computed(() => !!props.conv.messages?.some((m) => m.streaming));
 /** 等待态优先于运行态 */
 const waiting = computed(() => !!props.waiting);
+/** 完成标识:仅在既没在跑、也没等你操作时显示 */
+const doneMark = computed(() => !!props.done && !waiting.value && !running.value);
+/** 时间前圆点的状态类(空串 = 不显示圆点) */
+const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' : doneMark.value ? 'done' : ''));
 </script>
 
 <template>
@@ -33,7 +41,7 @@ const waiting = computed(() => !!props.waiting);
     class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors"
     :class="[
       active ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
-      waiting ? 'conv-waiting' : running ? 'conv-running' : '',
+      waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
       indent ? 'pl-[22px]' : '',
     ]"
     @click="onSelect(conv.id)"
@@ -42,10 +50,12 @@ const waiting = computed(() => !!props.waiting);
     <span v-if="running && !waiting" class="conv-run-bar" title="正在生成" aria-hidden="true" />
     <!-- 等待用户操作:琥珀色呼吸竖条(表达卡在等你) -->
     <span v-if="waiting" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
+    <!-- 任务已完成:绿色静态竖条(已经结束,只做记号不抢注意力) -->
+    <span v-if="doneMark" class="conv-done-bar" title="任务已完成" aria-hidden="true" />
     <div class="flex items-center justify-between gap-2 w-full min-w-0">
       <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ conv.title }}</span>
       <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
-        <span class="conv-status-dot" :class="waiting ? 'wait' : running ? 'run' : ''" aria-hidden="true" />
+        <span class="conv-status-dot" :class="dotClass" aria-hidden="true" />
         {{ conv.time }}
       </span>
     </div>
@@ -163,5 +173,26 @@ const waiting = computed(() => !!props.waiting);
   50% {
     opacity: 0.35;
   }
+}
+
+/* 任务已完成(对话正常结束、用户还没点开):绿色静态竖条 + 时间前绿色实心圆点。
+ * 与运行中/等待态同一几何位置,但不做任何动画 —— 完成是「已经落定」的状态,
+ * 只需要在余光里可辨认,不该和「正在跑」「等你操作」争注意力。 */
+.conv-done {
+  position: relative;
+}
+.conv-done-bar {
+  position: absolute;
+  left: -2px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--success);
+  pointer-events: none;
+}
+.conv-status-dot.done {
+  background: var(--success);
+  opacity: 1;
 }
 </style>
