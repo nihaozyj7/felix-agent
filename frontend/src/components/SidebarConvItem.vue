@@ -52,8 +52,13 @@ const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' 
     <span v-if="waiting" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
     <!-- 任务已完成:绿色静态竖条(已经结束,只做记号不抢注意力) -->
     <span v-if="doneMark" class="conv-done-bar" title="任务已完成" aria-hidden="true" />
-    <div class="flex items-center justify-between gap-2 w-full min-w-0">
-      <span class="text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis pr-[22px]">{{ conv.title }}</span>
+    <div class="flex items-center justify-between gap-1.5 w-full min-w-0">
+      <!-- 标题占满剩余宽度(flex-1 + min-w-0):右侧那 22px 只在时间上留(hover 出现的删除按钮),
+           标题不再预留,否则时间前会空出一大块、标题被挤得很短 -->
+      <span
+        class="flex-1 min-w-0 text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis"
+        :title="conv.title"
+      >{{ conv.title }}</span>
       <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
         <span class="conv-status-dot" :class="dotClass" aria-hidden="true" />
         {{ conv.time }}
