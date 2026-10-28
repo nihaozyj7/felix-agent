@@ -217,6 +217,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 它们同样占用上下文窗口。若只按「消息」估算,阈值判定会严重偏乐观
 	// (工作区 MEMORY.md / AGENTS.md 很大时稳定前缀可达数万 token),
 	// 表现为「进度条已过压缩阈值,却迟迟不触发压缩,直到超上限报错」。
+	if schemaNeedsCompact(tools, ctxLimit) {
+		SetCompactToolSchemas(true)
+		tools = e.host.ToolSchemas(disabled, model)
+	} else {
+		SetCompactToolSchemas(false)
+	}
 	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
 	// 输出预留:模型本轮还要写正文,窗口里必须留出 maxOutputTokens;
 	// 再扣 10% 安全余量(上游对 usage 的计法可能与估算口径有出入)。
