@@ -31,7 +31,9 @@ const (
 	// maxViewImageBytes 处理后的单张字节上限(约 4MB,base64 编码后约 5.4MB)。
 	maxViewImageBytes = 4 << 20
 	// maxViewImagePixels 解码前的像素数上限:防止超大尺寸图片在解码阶段吃掉几百 MB 内存。
-	maxViewImagePixels = 80 << 20 // 8000 万像素
+	// 32MP 解码后按 RGBA 约 128MB(最坏情况),既能接受常见手机高像素照片,
+	// 又不会因为一张 8000 万像素(约 320MB)的图让进程内存抖一下。
+	maxViewImagePixels = 32 << 20
 	// viewImageJPEGQuality 缩放后重新编码的 JPEG 质量(仍超限时降到 viewImageJPEGQualityLow)。
 	viewImageJPEGQuality    = 85
 	viewImageJPEGQualityLow = 70
