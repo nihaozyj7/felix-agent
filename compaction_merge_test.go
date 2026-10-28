@@ -79,25 +79,26 @@ func TestMergeCompactionSummaryRollup(t *testing.T) {
 	}
 }
 
-// TestCompactStopAt clear_at_least 门槛:阈值线高于压缩目标时用阈值线。
+// TestCompactStopAt 压缩停止线必须等于压缩目标(compactTargetRatio 生效)。
+// 回归:早期实现会被「阈值线 × 95%」顶高,导致压完贴着触发线、一两轮后再次
+// 触发,一次压缩变成连压两次(每次全量 cache miss)。
 func TestCompactStopAt(t *testing.T) {
 	cases := []struct {
 		name   string
 		th     int
 		target int
-		want   int
 	}{
-		{"无阈值线用目标", 0, 600, 600},
-		{"阈值线更高时取阈值线", 1000, 600, 950},
-		{"阈值线更低时仍用目标", 500, 600, 600},
+		{"无阈值线", 0, 600},
+		{"阈值线更高也不上抬", 1000, 600},
+		{"阈值线更低", 500, 600},
 	}
 	for _, c := range cases {
 		ctx := context.Background()
 		if c.th > 0 {
 			ctx = agent.WithCompactThreshold(ctx, c.th)
 		}
-		if got := compactStopAt(ctx, c.target); got != c.want {
-			t.Errorf("%s: compactStopAt = %d, want %d", c.name, got, c.want)
+		if got := compactStopAt(ctx, c.target); got != c.target {
+			t.Errorf("%s: compactStopAt = %d, want %d(停止线必须等于目标)", c.name, got, c.target)
 		}
 	}
 }

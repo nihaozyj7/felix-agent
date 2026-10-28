@@ -31,18 +31,22 @@ func summaryText(m map[string]any) string {
 	return strings.TrimSpace(strings.TrimPrefix(c, agent.SummaryMsgPrefix))
 }
 
-// compactStopAt 计算阶段②(整块移除 + 摘要重写)的停止线:
-// target 为压缩目标;阈值触发时最多只压到「阈值线 × clearAtLeastSlack%」,
-// 免费裁剪已经把占用压到该线以内时就不重写摘要(clear_at_least 语义)。
-func compactStopAt(ctx context.Context, target int) int {
-	th := agent.CompactThreshold(ctx)
-	if th <= 0 {
-		return target
-	}
-	line := th * clearAtLeastSlack / 100
-	if line > target {
-		return line
-	}
+// compactStopAt 计算阶段②(整块移除 + 摘要重写)的停止线。
+//
+// 历史问题:早期这里写成「最多只压到阈值线 × 95%」(clear_at_least 语义),
+// 由 compactTargetRatio(0.6) 算出的 target 被顶回 0.95×阈值线,于是
+// compactTargetRatio 完全失效。停止线贴着阈值线意味着「压到刚好低于触发线
+// 5%」,而一轮工具往返轻松上千 token,压完一两轮立刻再次越线,只能连压第二次——.
+// 日志实证(ctx-2026-10-28,对话 ws-1793197172663039200):23:03:05 摘要压缩
+// (removed=2, 13980ms)后 34 秒,23:03:39 又压一次(removed=131, 5ms)。
+// 两次压缩各重写一次 system 之后的前缀,各吃一次全量 cache miss
+// (214114 + 115412 = 32.9 万 token),压一次的成本付了两遍。
+//
+// 现在直接返回 target(阈值线 × compactTargetRatio),一次压到位:
+// 免费裁剪(阶段①)就把占用压到 target 以内时,阶段② 的 remain <= stopAt
+// 判断同样会立刻 break、不调模型重写摘要——clear_at_least 的设计意图由
+// 阶段② 的循环条件天然满足,不需要再把目标线上抬。
+func compactStopAt(_ context.Context, target int) int {
 	return target
 }
 
