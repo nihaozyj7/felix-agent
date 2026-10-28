@@ -54,3 +54,38 @@ func TestComputeMsgBudget(t *testing.T) {
 		t.Fatalf("保底预算 = %d, want %d", got, want)
 	}
 }
+
+func TestResolveEstThreshold(t *testing.T) {
+	const threshold = 266000 // 380k 窗口的 70%
+	if got := resolveEstThreshold(threshold, 1); got != threshold {
+		t.Errorf("未校准时应保持真实阈值线,得到 %d", got)
+	}
+	// 估算偏低(bias>1)时折算成估算口径,阈值线同比下调。
+	if got, want := resolveEstThreshold(threshold, 1.75), int(float64(threshold)/1.75); got != want {
+		t.Errorf("bias=1.75 时阈值线 = %d, want %d", got, want)
+	}
+	// 估算偏高时不放大阈值线,避免无谓提前压缩。
+	if got := resolveEstThreshold(threshold, 0.9); got != threshold {
+		t.Errorf("bias<1 时应保持原值,得到 %d", got)
+	}
+}
+
+// TestThresholdTriggersBeforeBudgetFloor 验证「阈值触发」始终早于「兜底触发」:
+// 否则用户设定的 70% 会被 msgBudget 兜底线架空(历史 bug:380k 窗口在 31% 就压缩)。
+func TestThresholdTriggersBeforeBudgetFloor(t *testing.T) {
+	const (
+		ctxLimit  = 380000
+		fixed     = 8511
+		maxOutput = 128000
+		pct       = 70.0
+	)
+	reserved := resolveOutputReserve(maxOutput)
+	threshold := int(float64(ctxLimit) * pct / 100)
+	for _, bias := range []float64{1, 1.3, 1.75, 2.0, 3.0} {
+		th := resolveEstThreshold(threshold, bias) - fixed // 消息维度阈值线(估算口径)
+		budget := computeMsgBudget(ctxLimit, fixed, reserved, bias)
+		if th >= budget {
+			t.Errorf("bias=%.2f: 阈值线 %d 不低于兜底线 %d,兜底会抢跑", bias, th, budget)
+		}
+	}
+}
