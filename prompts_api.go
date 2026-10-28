@@ -121,9 +121,14 @@ func (a *App) SavePrompt(key, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("内容为空,若要恢复默认请点「重置为默认」")
 	}
-	if _, ok := promptSpecByKey(key); ok {
+	if spec, ok := promptSpecByKey(key); ok {
 		if _, ok := renderPrompt(text, promptSampleVars); !ok {
-			return fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对、变量名是否写对")
+			return fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对")
+		}
+		// 变量名写错时 text/template 只会渲染成空,不会报错,这里显式拦下来
+		if unknown := promptUndeclaredVars(text, spec); len(unknown) > 0 {
+			return fmt.Errorf("模板引用了未知变量 %s;本片段可用变量:%s",
+				strings.Join(unknown, "、"), promptVarHint(spec))
 		}
 	}
 	dir, err := promptOverrideDir()
@@ -164,9 +169,14 @@ func (a *App) PreviewPrompt(key, text string) (string, error) {
 	if _, isPrompt := promptSpecByKey(key); !isPrompt {
 		return strings.TrimSpace(text), nil
 	}
+	spec, _ := promptSpecByKey(key)
+	if unknown := promptUndeclaredVars(text, spec); len(unknown) > 0 {
+		return "", fmt.Errorf("模板引用了未知变量 %s;本片段可用变量:%s",
+			strings.Join(unknown, "、"), promptVarHint(spec))
+	}
 	rendered, ok := renderPrompt(text, promptSampleVars)
 	if !ok {
-		return "", fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对、变量名是否写对")
+		return "", fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对")
 	}
 	return rendered, nil
 }
