@@ -576,9 +576,12 @@ const sendPrompt = (
           ? {
               ...c,
               messages: [...c.messages, userMsg],
-              /* 用户手动重命名过 → 标题保持用户的名字(自动截断与标题模型都不再覆盖) */
-              ...(c.titleEdited ? {} : { title: short(prompt, 16) }),
-              summary: short(prompt, 18),
+              /* 只有首条消息才写「文本截断」占位标题/摘要:
+               * 后续消息若继续写,会把标题模型生成的标题覆盖回该条消息的截断文本
+               * (表现为「标题模型调用了,标题却总是截断」)。
+               * 用户手动重命名过 → 标题保持用户的名字。 */
+              ...(isFirst && !c.titleEdited ? { title: short(prompt, 16) } : {}),
+              ...(isFirst ? { summary: short(prompt, 18) } : {}),
             }
           : c
       ),
