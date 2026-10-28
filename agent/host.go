@@ -72,4 +72,9 @@ type Host interface {
 	// VisionDescribe 用设置中的「读图模型」描述一张图片:当前模型不支持图片输入时,
 	// view_image 经此代看,再把文字结论回填给当前模型。
 	VisionDescribe(ctx context.Context, dataURI, prompt string) (string, error)
+	// VideoDescribe 用设置中的「视频代看模型」描述一段视频:当前模型不支持视频输入时,
+	// view_video 经此代看,再把文字结论回填给当前模型。
+	VideoDescribe(ctx context.Context, dataURI string, fps float64, prompt string) (string, error)
+	// VideoPrefs 返回视频处理相关设置:ffmpeg 路径(空 = 自动探测)与默认抽帧帧率。
+	VideoPrefs() (ffmpegPath string, fps float64)
 }
