@@ -89,6 +89,7 @@ const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings(
 
 /* ---------- 瞬态状态 ---------- */
 const toast = ref<string | null>(null);
+/** 最近一次上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度) */ const ctxBudget = ref<any>(null);
 /* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
 const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
 const exeConfirmPath = ref<string | null>(null);
@@ -742,6 +743,7 @@ const sendPrompt = (
         toastMsg(ev.content || '检测到回复被中断,已自动继续');
         break;
       case 'model_retry':
+    case 'ctx_budget': { const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 }; if (b.limit > 0) ctxBudget.value = b; break; }
         /* agent:模型调用失败(网络波动等),正在自动重试 */
         toastMsg(ev.content || '模型调用失败,正在重试');
         break;
@@ -1492,6 +1494,7 @@ const toggleTheme = () =>
     :usage="active?.usage"
     :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
+    :ctx-budget="ctxBudget"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

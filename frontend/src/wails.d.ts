@@ -67,7 +67,7 @@ export interface WailsStreamEvent {
     | 'context_compacted'
     | 'auto_continue' // agent:回复疑似被中断,已自动续跑
     | 'model_retry' // agent:模型调用失败,正在自动重试
-    | 'done'
+    | 'ctx_budget' | 'done'
     | 'error';
   /** 事件全局序号(Go 端 emitStream 统一分配,单调递增) */
   seq?: number;
@@ -96,6 +96,13 @@ export interface WailsStreamEvent {
   /* context_compacted 事件字段(A1:摘要复用回写) */
   summary?: string;
   coveredCount?: number;
+  /* ctx_budget 事件字段:本轮真实预算口径(状态栏阈值刻度与后端一致) */
+  ctxLimit?: number;
+  ctxFixed?: number;
+  ctxBudget?: number;
+  ctxTrigger?: number;
+  ctxEst?: number;
+  ctxPressure?: number;
   /* 工具结果附件(show_files / 变更文件展示) */
   attachments?: WailsAttachment[];
 }
