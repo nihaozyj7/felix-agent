@@ -194,7 +194,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "read",
-		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。默认返回全文(超过 200KB 截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀(与 grep 一致),适合精确定位代码段与翻页大文件/工具结果缓存。**探索代码库时不要一上来就 read 整个文件**:先用 glob 看结构、用 grep 定位符号或关键字拿到「文件:行号」,再带 start_line/end_line 只读命中区间(上下各留 10~20 行上下文);确实需要通读时,也先用 ls 或 grep 估算文件规模,避免把大文件全文塞进上下文。",
+		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。默认返回全文(超过 200KB 截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀(与 grep 一致),适合精确定位代码段与翻页大文件/工具结果缓存。**探索代码库时不要一上来就 read 整个文件**:先用 glob 看结构、用 grep 定位符号或关键字拿到「文件:行号」,再带 start_line/end_line 只读命中区间(上下各留 10~20 行上下文);确实需要通读时,也先用 ls 或 grep 估算文件规模,避免把大文件全文塞进上下文。图片文件(扩展名或文件头魔数命中)不返回内容,只返回「这是图片文件」的提示。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -217,6 +217,10 @@ func init() {
 			full, err := resolveInWorkspace(ctx, p.Path)
 			if err != nil {
 				return "", err
+			}
+
+			if notice := imageFileNotice(full); notice != "" {
+				return notice, nil
 			}
 			// 行号模式(传了 start_line 或 end_line):按行号区间读取,输出带「行号: 内容」前缀
 			if p.StartLine > 0 || p.EndLine > 0 {
