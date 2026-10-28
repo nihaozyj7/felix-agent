@@ -5,10 +5,12 @@ import (
 	"embed"
 	"log"
 
+	"felix/ctxlog"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"time"
 )
 
 //go:embed all:frontend/dist
@@ -39,9 +41,10 @@ func main() {
 			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
-			saveWindowState()       // 记录关闭时的窗口位置/尺寸
-			app.killAllBackground() // 应用退出时终止全部运行中的后台任务,防止进程残留
-			app.mcp.stopAutoReconnect() // 停止 MCP 后台保活
+			saveWindowState()             // 记录关闭时的窗口位置/尺寸
+			app.killAllBackground()       // 应用退出时终止全部运行中的后台任务,防止进程残留
+			app.mcp.stopAutoReconnect()   // 停止 MCP 后台保活
+			ctxlog.Flush(2 * time.Second) // 把队列里的上下文埋点写完,避免退出丢最后几条
 			return false
 		},
 		Bind: []interface{}{
