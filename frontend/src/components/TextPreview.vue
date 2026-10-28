@@ -116,22 +116,26 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
                     </template>
                   </blockquote>
                   <CodeBlock v-else-if="b.type === 'code'" :code="b.text" :lang="b.lang" />
-                  <table v-else-if="b.type === 'table'" class="md-table md-block">
-                    <thead>
-                      <tr>
-                        <th v-for="(h, hi) in b.headers" :key="hi">
-                          <InlineText :text="h" :key-prefix="`md${i}-th${hi}`" />
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="(r, ri) in b.rows" :key="ri">
-                        <td v-for="(c, ci) in r" :key="ci">
-                          <InlineText :text="c" :key-prefix="`md${i}-td${ri}-${ci}`" />
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  <div v-else-if="b.type === 'table'" class="md-block">
+                    <div class="md-table-wrap">
+                      <table class="md-table">
+                        <thead>
+                          <tr>
+                            <th v-for="(h, hi) in b.headers" :key="hi">
+                              <InlineText :text="h" :key-prefix="`md${i}-th${hi}`" />
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="(r, ri) in b.rows" :key="ri">
+                            <td v-for="(c, ci) in r" :key="ci">
+                              <InlineText :text="c" :key-prefix="`md${i}-td${ri}-${ci}`" />
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 </template>
               </div>
             </template>

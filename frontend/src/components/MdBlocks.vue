@@ -60,21 +60,24 @@ const isLastQuoteLine = (lines: string[], i: number) => i < lines.length - 1;
     <CodeBlock :code="stripToolTokens(block.text)" :lang="block.lang" :streaming="streaming" />
   </div>
   <div v-else-if="block.type === 'table'" class="md-block">
-    <table class="md-table">
-      <thead>
-        <tr>
-          <th v-for="(h, hi) in block.headers" :key="hi">
-            <InlineText :text="h" :key-prefix="`${pk}-th${hi}`" :on-open-path="onOpenPath" />
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(r, ri) in block.rows" :key="ri">
-          <td v-for="(c, ci) in r" :key="ci">
-            <InlineText :text="c" :key-prefix="`${pk}-td${ri}-${ci}`" :on-open-path="onOpenPath" />
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <!-- 宽表横向滚动:不允许把气泡撑变形(表格最小宽度由单元格内容决定) -->
+    <div class="md-table-wrap">
+      <table class="md-table">
+        <thead>
+          <tr>
+            <th v-for="(h, hi) in block.headers" :key="hi">
+              <InlineText :text="h" :key-prefix="`${pk}-th${hi}`" :on-open-path="onOpenPath" />
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(r, ri) in block.rows" :key="ri">
+            <td v-for="(c, ci) in r" :key="ci">
+              <InlineText :text="c" :key-prefix="`${pk}-td${ri}-${ci}`" :on-open-path="onOpenPath" />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
