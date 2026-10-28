@@ -414,6 +414,49 @@ func TestBuildAgentMessages(t *testing.T) {
 	assertAlternating(msgs4)
 }
 
+// 工具往返 + 空 prompt(「继续」续跑):history 里的 assistant(tool_calls) 与
+// tool 结果成对保留,空 prompt 不再追加 user 消息,直接重发这条序列。
+func TestBuildAgentMessagesToolRoundTrip(t *testing.T) {
+	tc := agent.ToolCall{ID: "call-1"}
+	tc.Function.Name = "read"
+	tc.Function.Arguments = `{"path":"a.go"}`
+	history := []ChatMsg{
+		{Role: "user", Content: "看看 a.go"},
+		{Role: "assistant", Content: "", ToolCalls: []agent.ToolCall{tc}}, // 空正文但带 tool_calls → 必须保留
+		{Role: "tool", Content: "package a", ToolCallID: "call-1"},
+	}
+	msgs := agent.BuildAgentMessages(history, "", 0, "")
+	if len(msgs) != 3 {
+		t.Fatalf("续跑消息数 = %d, want 3, got %v", len(msgs), msgs)
+	}
+	if msgs[1]["role"] != "assistant" {
+		t.Fatalf("第 2 条应为 assistant(带 tool_calls)")
+	}
+	tcs, ok := msgs[1]["tool_calls"].([]agent.ToolCall)
+	if !ok || len(tcs) != 1 || tcs[0].Type != "function" {
+		t.Errorf("assistant 应带 tool_calls 且 Type 补全为 function, got %v", msgs[1]["tool_calls"])
+	}
+	if msgs[2]["role"] != "tool" || msgs[2]["tool_call_id"] != "call-1" {
+		t.Errorf("第 3 条应为 tool 且 tool_call_id=call-1, got %v", msgs[2])
+	}
+	// 空 prompt 且末尾已是 tool → 不追加任何 user 消息
+	for _, m := range msgs {
+		if m["role"] == "user" && m["content"] == agent.ContinuePrompt {
+			t.Errorf("末尾为 tool 时不应补兜底提示")
+		}
+	}
+	// 带 tool_call_id 缺失的 tool 消息跳过(成对关系不成立)
+	msgs2 := agent.BuildAgentMessages([]ChatMsg{{Role: "tool", Content: "x"}}, "", 0, "")
+	if len(msgs2) != 1 || msgs2[0]["content"] != agent.ContinuePrompt {
+		t.Errorf("孤立 tool 消息应跳过并补兜底提示, got %v", msgs2)
+	}
+	// 历史为空 + 空 prompt → 补兜底提示,避免只有 system 的非法请求
+	msgs3 := agent.BuildAgentMessages(nil, "", 0, "")
+	if len(msgs3) != 1 || msgs3[0]["role"] != "user" || msgs3[0]["content"] != agent.ContinuePrompt {
+		t.Errorf("空历史空 prompt 应补兜底 user 提示, got %v", msgs3)
+	}
+}
+
 // 图片直发:visionImages 非空时最后一条 user 消息 content 为 vision 数组
 // (text part + image_url data URI);无图片时退化为纯文本。
 func TestBuildAgentMessagesWithImages(t *testing.T) {

@@ -9,6 +9,8 @@ const (
 	DefaultContextTokens = 131072
 	// SummaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩。
 	SummaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
+	// ContinuePrompt 空 prompt 续跑时的兜底提示(历史末尾没有待回应的 user/tool 才用)。
+	ContinuePrompt = "请继续。"
 )
 
 // ToolCall 模型返回的一个工具调用。
@@ -66,16 +68,68 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 		messages = append(messages, map[string]any{"role": "user", "content": SummaryMsgPrefix + "\n" + compactedSummary})
 	}
 	for _, m := range history {
-		if m.Role != "user" && m.Role != "assistant" {
-			continue
+		switch m.Role {
+		case "tool":
+			/* 工具结果消息:必须带 tool_call_id(与所属 assistant 的 tool_calls 配对),
+			 * 缺 id 直接跳过——成对关系不成立的序列会被部分 API 拒绝。 */
+			if strings.TrimSpace(m.ToolCallID) == "" {
+				continue
+			}
+			content := m.Content
+			if strings.TrimSpace(content) == "" {
+				content = "(空结果)"
+			}
+			messages = append(messages, map[string]any{
+				"role": "tool", "tool_call_id": m.ToolCallID, "content": content,
+			})
+		case "assistant":
+			/* 带工具调用的 assistant:即使正文为空也必须保留(它承载 tool_calls,
+			 * 后面的 tool 消息靠它配对),这是恢复被中断对话的关键 */
+			if len(m.ToolCalls) > 0 {
+				tcs := make([]ToolCall, 0, len(m.ToolCalls))
+				for _, tc := range m.ToolCalls {
+					if tc.Type == "" {
+						tc.Type = "function"
+					}
+					tcs = append(tcs, tc)
+				}
+				messages = append(messages, map[string]any{
+					"role": "assistant", "content": m.Content, "tool_calls": tcs,
+				})
+				continue
+			}
+			if strings.TrimSpace(m.Content) == "" {
+				continue
+			}
+			messages = append(messages, map[string]any{"role": "assistant", "content": m.Content})
+		case "user":
+			if strings.TrimSpace(m.Content) == "" {
+				continue
+			}
+			messages = append(messages, map[string]any{"role": "user", "content": m.Content})
 		}
-		if strings.TrimSpace(m.Content) == "" {
-			continue
+	}
+	/* prompt 为空 = 续跑:历史末尾已是 user / tool 消息,直接把这条序列重发给模型
+	 * (前端「继续」丢弃失败的那一轮请求、复用之前的工具往返,正是这种用法)。 */
+	if strings.TrimSpace(prompt) == "" && len(visionImages) == 0 {
+		if needContinuePrompt(messages) {
+			messages = append(messages, map[string]any{"role": "user", "content": ContinuePrompt})
 		}
-		messages = append(messages, map[string]any{"role": m.Role, "content": m.Content})
+		return MergeAdjacentUsers(messages)
 	}
 	messages = append(messages, userMessageWithImages(prompt, visionImages))
 	return MergeAdjacentUsers(messages)
+}
+
+// needContinuePrompt 判断空 prompt 的续跑序列是否还缺一条 user 消息:
+// 历史为空或末尾是 assistant(没有待回应的 user / tool)时,纯空 prompt
+// 无法构成合法请求,补一句兜底提示。
+func needContinuePrompt(messages []map[string]any) bool {
+	if len(messages) == 0 {
+		return true
+	}
+	last, _ := messages[len(messages)-1]["role"].(string)
+	return last != "user" && last != "tool"
 }
 
 // userMessageWithImages 构造当前 prompt 对应的 user 消息:
