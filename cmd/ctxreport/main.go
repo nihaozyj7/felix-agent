@@ -134,6 +134,7 @@ func main() {
 	var (
 		requests, rounds, llms, compacts, toolResults []record
 		requestEnds, overflows                        []record
+		toolCalls, roundEnds                          []record
 		convs                                         = map[string]int{}
 		first, last                                   time.Time
 	)
@@ -164,6 +165,10 @@ func main() {
 			requestEnds = append(requestEnds, r)
 		case "overflow":
 			overflows = append(overflows, r)
+		case "tool_call":
+			toolCalls = append(toolCalls, r)
+		case "round_end":
+			roundEnds = append(roundEnds, r)
 		}
 	}
 
@@ -358,8 +363,61 @@ func main() {
 		fmt.Printf("  ⚠ 上下文超窗 %d 次(自救 %d 次):窗口配置可能偏大,建议在设置里调小输入上限\n", len(overflows), rec)
 	}
 
-	/* ---------- 7. 结论 ---------- */
-	fmt.Println("\n[7] 结论")
+	/* ---------- 7. 耗时分布 ---------- */
+	fmt.Println("\n[7] 耗时分布(定位「一轮跑很久」花在哪)")
+	if len(roundEnds) > 0 {
+		var llmMs, toolMs, askMs, totalMs []float64
+		for _, r := range roundEnds {
+			llmMs = append(llmMs, num(r, "llmMs"))
+			toolMs = append(toolMs, num(r, "toolMs"))
+			askMs = append(askMs, num(r, "askMs"))
+			totalMs = append(totalMs, num(r, "totalMs"))
+		}
+		p50, p90, mx := percentiles(totalMs)
+		fmt.Printf("  每轮总耗时: p50 %.1fs · p90 %.1fs · max %.1fs(样本 %d 轮)\n", p50/1000, p90/1000, mx/1000, len(totalMs))
+		p50, p90, mx = percentiles(llmMs)
+		fmt.Printf("    其中模型调用: p50 %.1fs · p90 %.1fs · max %.1fs\n", p50/1000, p90/1000, mx/1000)
+		p50, p90, mx = percentiles(toolMs)
+		fmt.Printf("    其中工具执行: p50 %.1fs · p90 %.1fs · max %.1fs\n", p50/1000, p90/1000, mx/1000)
+		p50, p90, mx = percentiles(askMs)
+		fmt.Printf("    其中等确认  : p50 %.1fs · p90 %.1fs · max %.1fs\n", p50/1000, p90/1000, mx/1000)
+	}
+	if len(toolCalls) > 0 {
+		var dupCalls, dupExtra float64
+		perToolMs := map[string]float64{}
+		perToolN := map[string]float64{}
+		for _, r := range toolCalls {
+			t := str(r, "tool")
+			perToolMs[t] += num(r, "execMs")
+			perToolN[t]++
+			if d := num(r, "dup"); d > 0 {
+				dupCalls++
+				dupExtra += d
+			}
+		}
+		type tkv struct {
+			name string
+			ms   float64
+			n    float64
+		}
+		list := make([]tkv, 0, len(perToolMs))
+		for k, v := range perToolMs {
+			list = append(list, tkv{k, v, perToolN[k]})
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].ms > list[j].ms })
+		fmt.Println("  工具执行耗时 Top5(累计):")
+		for i, it := range list {
+			if i >= 5 {
+				break
+			}
+			fmt.Printf("    %-22s %8.1fs / %3.0f 次 · 平均 %.1fs\n", it.name, it.ms/1000, it.n, it.ms/maxF(it.n, 1)/1000)
+		}
+		fmt.Printf("  重复调用(同工具同参数再次出现): %s 的调用;平均每次调用重复 %.2f 次\n",
+			fmtPct(dupCalls/float64(len(toolCalls))), dupExtra/float64(len(toolCalls)))
+	}
+
+	/* ---------- 8. 结论 ---------- */
+	fmt.Println("\n[8] 结论")
 	verdicts := make([]string, 0, 4)
 	if len(requests) > 0 && len(compacts) > 0 {
 		rate := float64(len(compacts)) / float64(len(requests))
