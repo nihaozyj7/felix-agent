@@ -157,7 +157,7 @@ func TestAgentIdentityTemplate(t *testing.T) {
 	if !ok {
 		t.Fatal("身份模板渲染失败")
 	}
-	if !strings.Contains(withWS, "当前工作区: C:\\ws") || !strings.Contains(withWS, "请始终使用「中文」回复") {
+	if !strings.Contains(withWS, "当前工作区为: C:\\ws") || !strings.Contains(withWS, "请始终使用「中文」回复") {
 		t.Fatalf("工作区/语言未注入:\n%s", withWS)
 	}
 	noWS, ok := agent.RenderPromptTemplate(tpl, map[string]any{"Workspace": "", "Language": "英文"})
