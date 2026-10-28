@@ -97,6 +97,19 @@ export type Seg =
       round?: number;
     };
 
+/** 本轮回复的非正常结束信息(调用出错异常中断 / 用户主动停止)。
+ *  由 App 层在流式收尾时写入,气泡下方渲染一条提示条,支持查看详情与继续。 */
+export interface InterruptInfo {
+  /** error = 调用出错等异常中断;stopped = 用户主动停止 */
+  kind: 'error' | 'stopped';
+  /** 一句话摘要(提示条标题行) */
+  message: string;
+  /** 完整详情(错误原文、模型、请求 id、时间等),「查看详情」展开时显示 */
+  detail?: string;
+  /** 中断发生时刻(ms 时间戳) */
+  at?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
@@ -129,6 +142,8 @@ export interface ChatMessage {
   thinkDone?: boolean;
   /** 旧数据兼容:false = 该消息不进入后续请求(手动上下文管理已移除,不再产生该字段) */
   inContext?: boolean;
+  /** 非正常结束信息(异常中断 / 用户停止;正常完成的回复没有该字段) */
+  interrupt?: InterruptInfo;
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;
   /** agent 工具调用过程(仅 agent 模式 AI 消息) */

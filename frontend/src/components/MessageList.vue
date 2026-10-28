@@ -35,6 +35,8 @@ const props = defineProps<{
   onStartEdit: (convId: string, msgId: string, text: string) => void;
   onDeleteMsg: (convId: string, msgId: string) => void;
   onReanswer: (convId: string, msgId: string) => void;
+  /** 继续:中断/停止的回复接着已有内容续跑 */
+  onContinue: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
 }>();
 
@@ -424,6 +426,7 @@ watch(
           :on-start-edit="onStartEdit"
           :on-delete-msg="onDeleteMsg"
           :on-reanswer="onReanswer"
+          :on-continue="onContinue"
           :on-open-path="onOpenPath"
         />
         <!-- 虚拟滚动下方占位 -->

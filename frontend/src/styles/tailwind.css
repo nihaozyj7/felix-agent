@@ -353,6 +353,61 @@
   .ai-reply-body {
     @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
   }
+  /* ---- 中断提示条(异常中断 / 用户主动停止)----
+   * 常驻在气泡下方:左侧色条区分类型(错误红 / 停止琥珀),
+   * 右侧「查看详情」「继续」两个小按钮,详情展开为等宽文本块。 */
+  .msg-interrupt {
+    @apply flex flex-col gap-1 px-2.5 py-1.5 rounded-md text-[12px] min-w-0;
+    background: var(--weak-card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--error);
+  }
+  .msg-interrupt.stopped {
+    border-left-color: var(--warning);
+  }
+  .msg-interrupt-head {
+    @apply flex items-center gap-1.5 min-w-0;
+  }
+  .msg-interrupt-icon {
+    @apply flex-none inline-flex text-error;
+  }
+  .msg-interrupt.stopped .msg-interrupt-icon {
+    @apply text-warning;
+  }
+  .msg-interrupt-text {
+    @apply flex-1 min-w-0;
+    color: var(--text);
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .msg-interrupt-acts {
+    @apply flex-none flex items-center gap-1;
+  }
+  .msg-interrupt-btn {
+    @apply inline-flex items-center gap-1 flex-none h-[22px] px-1.5 rounded border border-border bg-transparent text-[11px] cursor-pointer;
+    color: var(--text-secondary);
+  }
+  .msg-interrupt-btn:hover {
+    color: var(--text);
+    background: var(--hover-overlay);
+    border-color: var(--active-border);
+  }
+  .msg-interrupt-btn.primary {
+    color: var(--status);
+    border-color: color-mix(in srgb, var(--status) 45%, transparent);
+  }
+  .msg-interrupt-btn.primary:hover {
+    color: var(--status);
+    background: color-mix(in srgb, var(--status) 14%, transparent);
+  }
+  .msg-interrupt-detail {
+    @apply mt-1 px-2 py-1.5 rounded text-[11.5px] whitespace-pre-wrap break-all font-mono;
+    color: var(--text-secondary);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    max-height: 220px;
+    overflow: auto;
+  }
   /* 卡片内的步骤行/思考块:去掉自身底色与边框融入卡片(保留 hover 反馈与展开动画) */
   .ai-reply .step {
     background: transparent;
