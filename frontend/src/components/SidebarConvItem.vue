@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { Conversation } from '../types';
 import { XSmallIcon } from './icons';
 
@@ -34,6 +34,43 @@ const waiting = computed(() => !!props.waiting);
 const doneMark = computed(() => !!props.done && !waiting.value && !running.value);
 /** 时间前圆点的状态类(空串 = 不显示圆点) */
 const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' : doneMark.value ? 'done' : ''));
+
+/* ---------- 标题溢出:悬停时横向滚动 ----------
+ * 标题不再用省略号截断,而是整段滚完:悬停到标题上时测一次溢出距离,
+ * 按匀速算出单程时长,交给 CSS 关键帧做「滚到尾 → 停 → 回来 → 停」的往返。
+ * 没有溢出(或几乎没溢出)就什么都不做,鼠标离开立刻回到开头。 */
+const titleRef = ref<HTMLElement | null>(null);
+const titleScrolling = ref(false);
+/** 需要平移的距离(px)与整个往返周期时长(ms) */
+const titleShift = ref(0);
+const titleDuration = ref(0);
+
+/** 滚动速度:px/ms(约 50px/s,眼睛能跟上又不磨人) */
+const TITLE_SCROLL_SPEED = 0.05;
+
+const titleScrollStyle = computed(() => ({
+  '--marquee-shift': `-${titleShift.value}px`,
+  '--marquee-dur': `${titleDuration.value}ms`,
+}));
+
+/** 悬停:测量溢出并开始滚动 */
+const startTitleScroll = () => {
+  const el = titleRef.value;
+  if (!el) return;
+  const dist = el.scrollWidth - el.clientWidth;
+  if (dist <= 2) {
+    titleScrolling.value = false;
+    return;
+  }
+  titleShift.value = dist;
+  /* 关键帧里行进段占总时长的 32%(见样式里的 conv-title-marquee),据此反推总时长 */
+  titleDuration.value = Math.round(Math.max(1600, dist / TITLE_SCROLL_SPEED / 0.32));
+  titleScrolling.value = true;
+};
+
+const stopTitleScroll = () => {
+  titleScrolling.value = false;
+};
 </script>
 
 <template>
@@ -52,14 +89,23 @@ const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' 
     <span v-if="waiting" class="conv-wait-bar" title="等待你的操作" aria-hidden="true" />
     <!-- 任务已完成:绿色静态竖条(已经结束,只做记号不抢注意力) -->
     <span v-if="doneMark" class="conv-done-bar" title="任务已完成" aria-hidden="true" />
-    <div class="flex items-center justify-between gap-1.5 w-full min-w-0">
-      <!-- 标题占满剩余宽度(flex-1 + min-w-0):右侧那 22px 只在时间上留(hover 出现的删除按钮),
-           标题不再预留,否则时间前会空出一大块、标题被挤得很短 -->
+    <!-- 标题与时间同一行:标题占满剩余宽度(flex-1 + min-w-0),时间贴右对齐。
+         两者间距取约一个字宽(10px),不再给时间留右侧空位(hover 出现的操作按钮由
+         绝对定位那一层盖上去,不占布局)。
+         标题溢出时不显示省略号:悬停时整段横向滚动,把剩下的标题内容看完。 -->
+    <div class="flex items-center gap-[10px] w-full min-w-0">
       <span
-        class="flex-1 min-w-0 text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden text-ellipsis"
+        ref="titleRef"
+        class="conv-title flex-1 min-w-0 text-[13px] font-medium leading-[1.4] whitespace-nowrap overflow-hidden"
         :title="conv.title"
-      >{{ conv.title }}</span>
-      <span class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap pr-[22px]">
+        @mouseenter="startTitleScroll"
+        @mouseleave="stopTitleScroll"
+      >
+        <span class="conv-title-inner" :class="{ scrolling: titleScrolling }" :style="titleScrollStyle">{{ conv.title }}</span>
+      </span>
+      <span
+        class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap transition-opacity group-hover:opacity-0"
+      >
         <span class="conv-status-dot" :class="dotClass" aria-hidden="true" />
         {{ conv.time }}
       </span>
@@ -199,5 +245,36 @@ const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' 
 .conv-status-dot.done {
   background: var(--success);
   opacity: 1;
+}
+
+/* 标题溢出横向滚动:外层宽度固定 + overflow hidden,内层整段平移。
+ * 关键帧:0~12% 停在开头、12~44% 行进到尾巴、44~56% 停在尾巴、
+ * 56~88% 回到开头、88~100% 停在开头(两端各留一点停顿,读起来不晃眼)。 */
+.conv-title-inner {
+  display: inline-block;
+  will-change: transform;
+}
+.conv-title-inner.scrolling {
+  animation: conv-title-marquee var(--marquee-dur, 6s) linear infinite;
+}
+@keyframes conv-title-marquee {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  44%,
+  56% {
+    transform: translateX(var(--marquee-shift, 0));
+  }
+  88%,
+  100% {
+    transform: translateX(0);
+  }
+}
+/* 用户要求减少动效时,不滚动(仍可用 hover 提示 :title 看全文) */
+@media (prefers-reduced-motion: reduce) {
+  .conv-title-inner.scrolling {
+    animation: none;
+  }
 }
 </style>
