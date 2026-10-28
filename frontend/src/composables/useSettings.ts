@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   disableBuiltinSearch: false,
   notifySound: false,
   notifySoundStyle: 'classic',
+  notifyVolume: 100,
   autoContinue: true,
   autoApproveDefault: false,
 };
@@ -70,6 +71,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (base.startMode !== 'last') base.startMode = 'new';
   if (typeof base.notifySound !== 'boolean') base.notifySound = false;
   if (!SOUND_STYLE_KEYS.includes(base.notifySoundStyle)) base.notifySoundStyle = 'classic';
+  /* 提示音响度:20~150 之间有效(0 = 旧数据缺字段,回退标准音量 100,与 Go 侧同规则) */
+  if (typeof base.notifyVolume !== 'number' || base.notifyVolume < 20 || base.notifyVolume > 150) base.notifyVolume = 100;
   if (typeof base.autoContinue !== 'boolean') base.autoContinue = true;
   if (typeof base.autoApproveDefault !== 'boolean') base.autoApproveDefault = false;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */

@@ -824,7 +824,7 @@ const soundStyleHint = computed(
 );
 
 /** 试听当前选中的声音(播放「完成」提示音) */
-const previewNotifySound = () => previewSound(draft.value.notifySoundStyle);
+const previewNotifySound = () => previewSound(draft.value.notifySoundStyle, draft.value.notifyVolume);
 
 const sendHint = computed(
   () =>
@@ -1048,6 +1048,20 @@ const sendHint = computed(
                     <option v-for="s in SOUND_STYLES" :key="s.key" :value="s.key">{{ s.label }}</option>
                   </select>
                   <button class="btn-outline" @click="previewNotifySound">试听</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  提示音响度<small>混在音乐/视频里听不清时可调大;100% 为标准,超过 100% 由压限器接住不破音</small>
+                </div>
+                <div class="setting-ctrl">
+                  <input
+                    type="range" min="20" max="150" step="5"
+                    :value="Math.round(draft.notifyVolume)"
+                    @input="set('notifyVolume', Number(($event.target as HTMLInputElement).value))"
+                    aria-label="提示音响度"
+                  />
+                  <span class="slider-val">{{ Math.round(draft.notifyVolume) }}%</span>
                 </div>
               </div>
               <div class="setting-row">

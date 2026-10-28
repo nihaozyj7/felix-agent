@@ -359,6 +359,8 @@ export interface Settings {
   notifySound: boolean;
   /** 提示音风格(音色):classic 经典 / chime 和弦铃 / marimba 木琴 / bell 铃铛 / soft 柔和 */
   notifySoundStyle: SoundStyle;
+  /** 提示音响度(百分比 20~150,100 = 标准):混在其他声音里听不清时可调大 */
+  notifyVolume: number;
   /** 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响) */
   autoApproveDefault: boolean;
 }
