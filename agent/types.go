@@ -14,9 +14,17 @@ import (
 /* ---------------- 对话与流式事件类型 ---------------- */
 
 // ChatMsg 一条对话消息(role + 纯文本内容)。
+//
+// 除 user/assistant 纯文本外,还支持「工具往返」消息,用于恢复被中断的对话
+// (前端把气泡里已完成的工具轮次原样回传,引擎据此续跑最后一轮请求):
+//   - assistant 消息可带 ToolCalls(该轮模型发起的工具调用,可同时带正文 Content);
+//   - tool 消息用 ToolCallID 指向所属调用,Content 为工具结果文本。
+// 正常请求(history 只有 user/assistant 纯文本)行为不变。
 type ChatMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"toolCalls,omitempty"`
+	ToolCallID string     `json:"toolCallId,omitempty"`
 }
 
 // StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。
