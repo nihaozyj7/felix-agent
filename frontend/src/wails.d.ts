@@ -235,6 +235,8 @@ declare global {
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(多选图片),返回路径 + 预览 data URI */
           PickImages: () => Promise<PickedImage[]>;
+          /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
+          ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
           HandleDroppedPaths: (paths: string[]) => Promise<DroppedPaths>;
           /** 把剪贴板图片(data URI)落盘为临时文件,返回附件信息 */
