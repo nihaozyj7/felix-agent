@@ -19,6 +19,9 @@ import (
  * 双模(说明与参数按当前模型能力动态渲染,见 Tool.Dynamic):
  *   - 当前模型支持图片输入 → 图片作为 vision part 附加进本轮上下文,看完即降级为地址文本;
  *   - 当前模型不支持 → 传 prompt,转调设置里的「读图模型」,把它的文字结论回填给当前模型。
+ *
+ * 限额(见 vision_budget.go):单张读入后长边缩到 maxViewImageSide、体积压到
+ * maxViewImageBytes;单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
  */
 
 // view_image 三种能力视图下的描述文本。
@@ -33,6 +36,12 @@ const (
 	viewImageDescNoHelper = "查看一张图片的真实内容。当前模型不支持图片输入,且尚未配置读图模型,调用本工具会失败。" +
 		"如需看图,请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。"
 )
+
+// viewImageLimitNote 描述里的限额说明(张数 + 尺寸),避免模型一次塞太多图。
+func viewImageLimitNote() string {
+	return fmt.Sprintf("限额:单轮最多附带 %d 张图片,长边超过 %d 像素的图会先自动缩小后再查看;"+
+		"需要看更多图时,先分析已看到的,再在后续轮次继续调用本工具。", agent.MaxAttachedImages, maxViewImageSide)
+}
 
 // viewImageSchema 返回 view_image 的参数 schema:需要 prompt 时(读图模型代看)列为必填。
 func viewImageSchema(needPrompt bool) json.RawMessage {
@@ -67,7 +76,7 @@ func init() {
 		// 不支持的模型必须带 prompt(交给读图模型),未配置读图模型时明确劝阻调用。
 		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
 			if v.VisionCapable {
-				return viewImageDescSelf, viewImageSchema(false)
+				return viewImageDescSelf + viewImageLimitNote(), viewImageSchema(false)
 			}
 			if v.HelperModel != "" {
 				return viewImageDescHelperPrefix + v.HelperModel + viewImageDescHelperSuffix, viewImageSchema(true)
@@ -94,15 +103,25 @@ func init() {
 				return "", fmt.Errorf("%s 是目录,不是图片", p.Path)
 			}
 			name := relToWorkspace(ctx, full)
-			uri, err := imageDataURI(full)
+			// 限额处理:缩放到长边上限、压到体积上限(超限直接给模型可读的失败原因)
+			img, err := prepareViewImage(full)
 			if err != nil {
 				return "", fmt.Errorf("%s 无法作为图片读取:%v", name, err)
+			}
+			note := ""
+			if n := img.Note(); n != "" {
+				note = "(" + n + ")"
 			}
 
 			// 当前模型能直接看图:把图片附带进本轮上下文,由模型自己看
 			if agent.VisionCapable(ctx) {
-				agent.AttachImage(ctx, agent.VisionImage{DataURI: uri, Name: name})
-				return fmt.Sprintf("已把图片 %s 附加到你的上下文(本轮可见),请直接查看图片内容。", name), nil
+				ok := agent.AttachImage(ctx, agent.VisionImage{DataURI: img.DataURI, Name: name})
+				if !ok {
+					return fmt.Sprintf("本轮已附加 %d 张图片,达到单轮上限,图片 %s 未能附加到上下文。"+
+						"请先分析已经看到的图片;若确实还要看这张,请在后续轮次重新调用 view_image。",
+						agent.MaxAttachedImages, name), nil
+				}
+				return fmt.Sprintf("已把图片 %s%s 附加到你的上下文(本轮可见),请直接查看图片内容。", name, note), nil
 			}
 			// 不能看图:交给读图模型,要求模型说明想知道什么
 			prompt := strings.TrimSpace(p.Prompt)
@@ -113,11 +132,11 @@ func init() {
 			if host == nil {
 				return "", fmt.Errorf("读图能力不可用(宿主未就绪)")
 			}
-			desc, err := host.VisionDescribe(ctx, uri, prompt)
+			desc, err := host.VisionDescribe(ctx, img.DataURI, prompt)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("图片 %s 已由读图模型查看,结论如下:\n%s", name, desc), nil
+			return fmt.Sprintf("图片 %s%s 已由读图模型查看,结论如下:\n%s", name, note, desc), nil
 		},
 	})
 }
