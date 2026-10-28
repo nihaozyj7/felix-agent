@@ -241,6 +241,14 @@ declare global {
           SavePastedImage: (dataUri: string, name: string) => Promise<PickedImage>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
+          /* 工具显示名与附图上限(前端兜底表的单一来源) */
+          ToolLabelSets: () => Promise<{
+            builtin: Record<string, string>;
+            mcpServers: Record<string, string>;
+            mcpTools: Record<string, Record<string, string>>;
+          }>;
+          /** 单条消息可附带的图片张数上限(与 view_image 共用 agent.MaxAttachedImages) */
+          AttachImageLimit: () => Promise<number>;
           /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹 */
           WorkspaceRootDir: () => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;

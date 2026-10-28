@@ -26,7 +26,7 @@ import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
 import { nowTime, short, uid } from './utils/ids';
-import { toolLabel } from './utils/toolNames';
+import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
@@ -94,8 +94,9 @@ const textPreview = ref<{ title: string; content: string; truncated: boolean } |
 const exeConfirmPath = ref<string | null>(null);
 /* 输入区已附加的图片(发送时随请求携带,发送后清空) */
 const pickedImages = ref<PickedImage[]>([]);
-/** 输入区附件张数上限,与后端 agent.MaxAttachedImages 保持一致(用户附件与 view_image 共用同一张数口径) */
-const MAX_ATTACH_IMAGES = 4;
+/** 输入区附件张数上限,与后端 agent.MaxAttachedImages 共用同一口径(用户附件与 view_image 同源):
+ *  启动时以后端 App.AttachImageLimit 的值为准,拿不到(纯浏览器预览)才用这里的兜底值 */
+let MAX_ATTACH_IMAGES = 4;
 const dragging = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
@@ -180,6 +181,15 @@ const contextTokens = computed(
 /* ---------- 启动时加载设置并应用 ---------- */
 onMounted(() => {
   const go = window.go;
+  /* 工具中文名与附图上限的唯一来源在后端:启动时拉一次,覆盖前端兜底表 */
+  go?.main?.App?.ToolLabelSets?.()
+    ?.then((sets) => applyToolLabelSets(sets))
+    .catch(() => undefined);
+  go?.main?.App?.AttachImageLimit?.()
+    ?.then((n: number) => {
+      if (typeof n === 'number' && n > 0) MAX_ATTACH_IMAGES = n;
+    })
+    .catch(() => undefined);
   /* 临时工作区根目录:历史栏分组模式据此区分「临时对话」与「已打开的项目」 */
   go?.main?.App?.WorkspaceRootDir?.()
     ?.then((p: string) => (workspaceRoot.value = p || ''))
