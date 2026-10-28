@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"felix/agent"
 )
@@ -10,21 +12,23 @@ import (
  *
  * 用户附件(选图/拖拽/粘贴)与模型自己调用 view_image 读到的图片,本质上都是「一张
  * 图要进上下文」,因此预处理完全共用 vision_budget.go 的 prepareViewImage:长边超过
- * maxViewImageSide 等比缩小、体积压到 maxViewImageBytes、超大像素先拒绝。两条路径
- * 对同一张图产出的 data URI、限额判定与失败文案因此完全一致。
+ * maxViewImageSide 等比缩小、体积压到 maxViewImageBytes、超大像素先拒绝;张数上限也
+ * 共用 agent.MaxAttachedImages。两条路径对同一张图产出的 data URI、限额判定与失败
+ * 文案因此完全一致。
  *
  * 区别只在入口与降级:模型不支持图片输入时,用户附件不读像素,而是把图片复制到
  * 临时目录并拼出链接文本(模型可自行调用 view_image,由读图模型代看)。
  */
 
 // prepareImages 在进入引擎前预处理本次请求附加的图片:
-//   - 模型支持图片输入(VisionModels 含该模型)→ 逐张走 prepareViewImage(与 view_image
-//     同一套限额)后填入 VisionImages;
+//   - 张数先截断到 agent.MaxAttachedImages(与 view_image 同一上限),超出的在 prompt 中注明;
+//   - 模型支持图片输入(VisionModels 含该模型)→ 逐张走 prepareViewImage 后填入 VisionImages;
 //   - 不支持(或全部处理失败)→ 复制到临时目录,把本地文件路径以文本拼入 Prompt。
 func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string) {
 	if len(req.Images) == 0 {
 		return
 	}
+	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
 	if slices.Contains(cfg.VisionModels, model) {
 		for _, img := range req.Images {
 			prepared, err := prepareViewImage(img.Path)
@@ -39,4 +43,22 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 		// 全部失败:降级为链接文本(继续走下方逻辑)
 	}
 	req.Prompt = withImageLinks(req.ConvId, req.Prompt, req.Images)
+}
+
+// limitRequestImages 把一条消息携带的图片截断到 agent.MaxAttachedImages 张(与 view_image 同一上限)。
+// 超出的图片直接丢弃,并在 prompt 末尾注明,让模型知道有图被忽略,而不是被静默吞掉。
+func limitRequestImages(images []agent.ImageInput, prompt string) ([]agent.ImageInput, string) {
+	limit := agent.MaxAttachedImages
+	if len(images) <= limit {
+		return images, prompt
+	}
+	skipped := len(images) - limit
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString(fmt.Sprintf("(本条消息附带了 %d 张图片,超过单轮 %d 张上限,只处理前 %d 张,其余 %d 张已忽略)",
+		len(images), limit, limit, skipped))
+	return images[:limit], sb.String()
 }
