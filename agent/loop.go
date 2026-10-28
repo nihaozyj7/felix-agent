@@ -318,6 +318,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		var resp *Resp
 		var err error
 		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), int(float64(msgBudget)*cfg.CompressThreshold/100))
+		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: int(float64(msgBudget) * cfg.CompressThreshold / 100), CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if ctx.Err() != nil {

@@ -96,6 +96,13 @@ type StreamEvent struct {
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
+	/* ---- ctx_budget 事件字段:本轮真实预算口径(前端阈值刻度与后端一致) ---- */
+	CtxLimit    int     `json:"ctxLimit,omitempty"`    // 模型上下文窗口
+	CtxFixed    int     `json:"ctxFixed,omitempty"`    // system + 工具 schema 固定开销
+	CtxBudget   int     `json:"ctxBudget,omitempty"`   // 消息预算(窗口 - 固定开销 - 输出预留 - 余量)
+	CtxTrigger  int     `json:"ctxTrigger,omitempty"`  // 实际触发压缩的 token 数(消息预算 × 阈值%)
+	CtxEst      int     `json:"ctxEst,omitempty"`      // 本轮消息估算 token
+	CtxPressure float64 `json:"ctxPressure,omitempty"` // 上下文压力 0~1(工具结果预览按此缩放)
 }
 
 // Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)。
