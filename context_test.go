@@ -246,7 +246,7 @@ func TestCompactMessages(t *testing.T) {
 	}
 }
 
-// 免费裁剪层:大 tool 往返在无 titleModel 时被直接裁剪(不调模型、不产摘要),
+// 免费裁剪层:大 tool 结果在无 titleModel 时被就地占位化(不调模型、不产摘要),
 // coveredFront 不增加(裁剪的是前端历史中不存在的 tool 消息)
 func TestCompactFreeCropFirst(t *testing.T) {
 	old := os.Getenv("APPDATA")
@@ -273,8 +273,8 @@ func TestCompactFreeCropFirst(t *testing.T) {
 
 	removed, covered, summary := app.compactMessages(context.Background(), convId, "", "", cfg, &messages, 1000)
 	// 阶段①裁剪 assistant(tool_calls) + tool 两条(免费),q1 的 user 保留并被并入 q2
-	if removed != 2 {
-		t.Errorf("免费裁剪 removed = %d, want 2(assistant tc + tool)", removed)
+	if removed != 1 {
+		t.Errorf("免费裁剪 removed = %d, want 1(仅 tool 正文被占位化)", removed)
 	}
 	if covered != 0 {
 		t.Errorf("免费裁剪 coveredFront = %d, want 0(不覆盖前端历史)", covered)
@@ -282,13 +282,13 @@ func TestCompactFreeCropFirst(t *testing.T) {
 	if summary != "" {
 		t.Errorf("免费裁剪不应产摘要, got %q", summary)
 	}
-	if len(messages) != 3 {
-		t.Fatalf("裁剪后消息数 = %d, want 3(q1 并入 q2 + a2 + q3)", len(messages))
+	if len(messages) != 6 {
+		t.Fatalf("裁剪后消息数 = %d, want 6(占位化不改结构)", len(messages))
 	}
-	// 序列合法:无 tool 消息残留
+	// 占位化:tool 消息保留(序列合法),正文被换成一两行占位
 	for _, m := range messages {
 		if m["role"] == "tool" {
-			t.Errorf("裁剪后不应残留 tool 消息")
+			c, _ := m["content"].(string); if !strings.Contains(c, "旧工具结果已清理") { t.Errorf("tool 消息未占位化: %q", c) }; if len([]rune(c)) >= 30000 { t.Errorf("tool 正文未裁剪: %d", len([]rune(c))) } 
 		}
 	}
 }

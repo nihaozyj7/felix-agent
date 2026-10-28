@@ -319,7 +319,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	var compactedBlocks []map[string]any
 	remain := agent.EstimateMessagesTokens(msgs)
 
-	// 阶段①:免费裁剪旧 tool 往返组(成对删除,序列保持合法,不调模型)
+		// 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)
 	for i := 0; i < len(removable)-compactKeepTurns; i++ {
 		if remain <= target {
 			break
@@ -327,12 +327,12 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		if len(removable[i]) <= 1 {
 			continue // 单条 user 回合无往返可裁
 		}
-		kept, dropped := dropToolRoundTrips(removable[i])
-		if len(dropped) == 0 {
+		kept, saved, pruned := pruneToolResults(removable[i])
+		if len(pruned) == 0 {
 			continue
 		}
-		remain -= agent.EstimateMessagesTokens(dropped)
-		removedMsgs = append(removedMsgs, dropped...)
+		remain -= saved
+		removedMsgs = append(removedMsgs, pruned...)
 		removable[i] = kept
 	}
 
@@ -350,9 +350,9 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if toRemove == 0 && len(removedMsgs) == 0 {
 		return 0, 0, ""
 	}
-		// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
-		// (见 compaction_merge.go)。旧摘要字节不变,缓存前缀才不会被整体打穿。
-		// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
+	// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
+	// (见 compaction_merge.go)。旧摘要字节不变,缓存前缀才不会被整体打穿。
+	// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
 	if len(compactedBlocks) > 0 {
 		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
 			oldSummary := ""

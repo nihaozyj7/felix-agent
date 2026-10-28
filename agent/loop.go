@@ -290,9 +290,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
+					if covered == 0 {
+						note = "(仅清理旧工具结果,完整输出可按路径 read 取回)"
+					}
 				}
 				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content:      fmt.Sprintf("上下文已压缩:丢弃 %d 条旧消息%s", removed, note),
+					Content:      fmt.Sprintf("上下文已压缩:清理 %d 条旧消息%s", removed, note),
 					Summary:      summary,
 					CoveredCount: covered})
 			}
