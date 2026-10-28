@@ -92,3 +92,19 @@ func killBrowserCmd(cmd *exec.Cmd) {
 		_ = cmd.Process.Kill()
 	}
 }
+
+// processAlive 报告 pid 对应的进程是否仍存活(供残留清扫判断 profile 目录属主)。
+func processAlive(pid int) bool {
+	const processQueryLimitedInformation = 0x1000
+	h, err := windows.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
+		return false
+	}
+	const stillActive = 259 // STILL_ACTIVE
+	return code == stillActive
+}
