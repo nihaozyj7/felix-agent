@@ -236,7 +236,7 @@ const onKeyDown = (e: KeyboardEvent) => {
     <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text" title="附加图片" aria-label="附加图片" @click="onAttach">
       <AttachIcon />
     </button>
-    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text text-[11px]" title="附加视频(自动抽帧并压到 480P)" aria-label="附加视频" @click="onAttachVideo">
+    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text text-[11px]" title="附加视频(随消息附路径,由模型按需调用 view_video 识别)" aria-label="附加视频" @click="onAttachVideo">
       <VideoIcon />
     </button>
     <span class="relative inline-flex items-center">
