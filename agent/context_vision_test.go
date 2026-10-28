@@ -28,7 +28,7 @@ func TestVisionImageHelpers(t *testing.T) {
 		t.Fatalf("第二个 part 应为 image_url,实际 %v", parts[1])
 	}
 
-	// 降级消息:纯文本,只保留地址,不含 base64
+	// 降级消息:纯文本,只留一句占位(不含 base64、不重复图片地址)
 	ph := visionImagePlaceholder(imgs)
 	text, ok := ph["content"].(string)
 	if !ok {
@@ -37,8 +37,11 @@ func TestVisionImageHelpers(t *testing.T) {
 	if strings.Contains(text, "base64") {
 		t.Fatalf("降级消息不应残留 base64:%s", text)
 	}
-	if !strings.Contains(text, "frames/t02.png") || !strings.Contains(text, "view_image") {
-		t.Fatalf("降级消息应保留图片地址并提示重新调用 view_image:%s", text)
+	if strings.Contains(text, "frames/t02.png") {
+		t.Fatalf("降级消息不应再列图片地址(路径已在 tool_calls 参数中):%s", text)
+	}
+	if !strings.Contains(text, "图片已查看") {
+		t.Fatalf("降级消息应保留占位提示:%s", text)
 	}
 }
 
