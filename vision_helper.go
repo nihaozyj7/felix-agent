@@ -82,5 +82,10 @@ func callLLMVision(ctx context.Context, client *http.Client, baseURL, apiKey, mo
 	if len(parsed.Choices) == 0 {
 		return "", fmt.Errorf("读图模型返回空 choices")
 	}
-	return strings.TrimSpace(parsed.Choices[0].Message.Content), nil
+	text := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	if text == "" {
+		// 空结论不能当成功回填:上层会拼出「结论如下:」后面什么都没有的半句话
+		return "", fmt.Errorf("读图模型返回了空结论(可能被内容过滤或触到长度上限),请换个提问方式重试")
+	}
+	return text, nil
 }
