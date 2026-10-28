@@ -94,6 +94,8 @@ const textPreview = ref<{ title: string; content: string; truncated: boolean } |
 const exeConfirmPath = ref<string | null>(null);
 /* 输入区已附加的图片(发送时随请求携带,发送后清空) */
 const pickedImages = ref<PickedImage[]>([]);
+/** 输入区附件张数上限,与后端 agent.MaxAttachedImages 保持一致(用户附件与 view_image 共用同一张数口径) */
+const MAX_ATTACH_IMAGES = 4;
 const dragging = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
@@ -1058,7 +1060,7 @@ const pickImages = async (): Promise<void> => {
     if (!list || list.length === 0) return; // 用户取消
     const bad = list.filter((p) => p.error);
     if (bad.length > 0) toastMsg(bad.map((p) => `${p.name}: ${p.error}`).join('\n'));
-    pickedImages.value = [...pickedImages.value, ...list.filter((p) => !p.error)];
+    appendPickedImages(list.filter((p) => !p.error));
   } catch (e) {
     toastMsg(e instanceof Error ? e.message : '选择图片失败');
   }
@@ -1069,11 +1071,20 @@ const removePickedImage = (path: string): void => {
   pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
 };
 
-/** 追加附件(按路径去重):文件选择/拖放/粘贴共用 */
+/** 追加附件(按路径去重 + 张数上限):文件选择/拖放/粘贴共用 */
 const appendPickedImages = (list: PickedImage[]): void => {
   const known = new Set(pickedImages.value.map((p) => p.path));
   const added = list.filter((p) => p.path && !p.error && !known.has(p.path));
-  if (added.length > 0) pickedImages.value = [...pickedImages.value, ...added];
+  if (added.length === 0) return;
+  const room = MAX_ATTACH_IMAGES - pickedImages.value.length;
+  if (room <= 0) {
+    toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 张图片,请先移除部分附件`);
+    return;
+  }
+  pickedImages.value = [...pickedImages.value, ...added.slice(0, room)];
+  if (added.length > room) {
+    toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 张图片,已忽略超出的 ${added.length - room} 张`);
+  }
 };
 
 /** 剪贴板图片(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入附件 */
