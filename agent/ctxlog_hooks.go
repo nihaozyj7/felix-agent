@@ -82,7 +82,9 @@ func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reser
 }
 
 // ctxLogRound 记录每轮模型调用前的上下文状态(压缩判定用的同一口径)。
-func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget int, toolCount, estTrigger int) {
+// estTrigger 为真实口径的阈值线(消息维度,前端刻度按它显示);
+// estTriggerEst 为按估算偏差折算后的判定阈值线(引擎真正比较的值)。
+func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget int, toolCount, estTrigger, estTriggerEst int) {
 	ctxlog.Emit(req.ConvId, "round", map[string]any{
 		"reqId":      req.RequestId,
 		"round":      round,
@@ -93,6 +95,7 @@ func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget in
 		"tools":      toolCount,
 		"pressure":   ContextPressure(),
 		"estTrigger": estTrigger,
+		"estTrigEst": estTriggerEst,
 	})
 }
 

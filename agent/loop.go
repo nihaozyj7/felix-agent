@@ -53,6 +53,17 @@ func resolveOutputReserve(maxOutputTokens int) int {
 	return maxOutputTokens
 }
 
+// resolveEstThreshold 把「真实口径」的压缩阈值线折算成估算口径:
+// 估算器系统性偏低(bias>1)时阈值线下调,使 estInput > estThreshold 等价于
+// 「真实输入 > 窗口 × 阈值%」;bias <= 1(估算不偏低)时保持原值,
+// 避免无谓提前触发压缩。
+func resolveEstThreshold(thresholdTokens int, bias float64) int {
+	if bias > 1 {
+		return int(float64(thresholdTokens) / bias)
+	}
+	return thresholdTokens
+}
+
 // computeMsgBudget 计算「消息部分」可占的 token 预算(估算口径,兜底线用):
 // 窗口 - 固定开销(system + 工具 schema) - 输出预留 - 10% 安全余量,
 // 再按估算偏差 bias 折算(估算系统性偏低时预算同比缩小,使「估算值 vs 预算」
@@ -312,14 +323,19 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 阈值口径:当前实际输入(固定开销 + 消息估算)占「完整上下文窗口」的比例,
 		// 不以扣掉输出预留/安全余量/估算偏差后的消息预算为分母——那样 1M 窗口里
 		// 只用掉三成就会触发压缩,用户设的 70% 形同虚设。
+		// 判定要先把阈值线折算成「估算口径」:估算器对代码/JSON/工具结果系统性偏低
+		// (实测 ratio p50 1.47、p90 2.01,见 token_bias.go),直接比较会让阈值永远
+		// 等不到——估算 266k(70%)时真实输入已经 390k~560k,早已越过 380k 窗口。
+		// 展示/埋点仍用真实口径的 thresholdTokens,前端刻度落在用户设置的百分比上。
 		// 安全兜底:prompt 仍不能超过可发送预算 msgBudget(窗口 - 输出预留 - 余量),
 		// 超过即强制压缩一次,避免上游返回 context length 错误。
 		estMsgs := EstimateMessagesTokens(messages)
 		estInput := estMsgs + fixedTokens
 		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
-		if estInput > thresholdTokens || estMsgs > msgBudget {
+		estThreshold := resolveEstThreshold(thresholdTokens, TokenEstimateBias())
+		if estInput > estThreshold || estMsgs > msgBudget {
 			// 压缩目标(消息维度 token)= 阈值线扣掉固定开销,且不超过可发送预算
-			compactTarget := thresholdTokens - fixedTokens
+			compactTarget := estThreshold - fixedTokens
 			if compactTarget > msgBudget {
 				compactTarget = msgBudget
 			}
@@ -352,7 +368,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
 		var err error
-		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens)
+		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens)
 		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
