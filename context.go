@@ -46,6 +46,10 @@ const (
 	compactKeepTurns = 2
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
 	compactTargetRatio = 0.6
+	// summaryRollupChars 拼接式摘要块的长度上限:超过后整体重写合并成一段(低频)
+	summaryRollupChars = 3000
+	// clearAtLeastSlack 阈值线余量(%):免费裁剪已把占用压到阈值线该比例以内时不再重写摘要
+	clearAtLeastSlack = 95
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -296,6 +300,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		ctxLimit = agent.DefaultContextTokens
 	}
 	target := int(float64(ctxLimit) * compactTargetRatio)
+	stopAt := compactStopAt(ctx, target)
 	msgs := *messages
 
 	turns := splitMessageTurns(msgs)
@@ -334,7 +339,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// 阶段②:仍超预算 → 最旧完整回合摘要化(或降级丢弃)
 	toRemove := 0
 	for i := 0; i < len(removable)-compactKeepTurns; i++ {
-		if remain <= target {
+		if remain <= stopAt {
 			break
 		}
 		remain -= agent.EstimateMessagesTokens(removable[i])
@@ -345,16 +350,16 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if toRemove == 0 && len(removedMsgs) == 0 {
 		return 0, 0, ""
 	}
-	// 摘要输入 = 现有摘要块(若有,防止多次压缩时前段覆盖区信息丢失)
-	// + 本次整块移除的回合;仅当本次确实移除了完整回合时才生成新摘要
-	// (纯免费裁剪阶段不调模型)
+		// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
+		// (见 compaction_merge.go)。旧摘要字节不变,缓存前缀才不会被整体打穿。
+		// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
 	if len(compactedBlocks) > 0 {
 		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
-			summaryInput := compactedBlocks
+			oldSummary := ""
 			if start > 0 {
-				summaryInput = append(append([]map[string]any{}, turns[0]...), compactedBlocks...)
+				oldSummary = summaryText(turns[0][0])
 			}
-			summary = a.buildCompactionSummary(ctx, baseURL, apiKey, titleModel, summaryInput)
+			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, titleModel, oldSummary, compactedBlocks)
 		}
 	}
 
