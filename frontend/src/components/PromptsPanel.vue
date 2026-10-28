@@ -62,6 +62,8 @@ async function reload() {
 
 function select(key: string) {
   if (key === activeKey.value) return;
+  /* 有未保存改动时先确认,避免点一下别处就把编辑内容丢了 */
+  if (dirty.value && !window.confirm('当前片段有未保存的改动,切换后将丢失。确定切换?')) return;
   activeKey.value = key;
   const a = items.value.find((i) => i.key === key);
   text.value = a ? a.current : '';
