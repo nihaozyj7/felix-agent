@@ -23,6 +23,10 @@ export const DEFAULT_SETTINGS: Settings = {
   models: [],
   visionModels: [],
   visionHelperModel: '',
+  videoModels: [],
+  videoHelperModel: '',
+  ffmpegPath: '',
+  videoFps: 2,
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
@@ -64,6 +68,14 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 读图模型必须仍支持图片输入,否则清空(Go 侧 normalizeVisionHelper 同规则) */
   if (typeof base.visionHelperModel !== 'string') base.visionHelperModel = '';
   if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
+  /* 视频输入模型列表与视频代看模型:与图片同规则(Go 侧 normalizeVideoModels/normalizeVideoHelper) */
+  if (!Array.isArray(base.videoModels)) base.videoModels = [];
+  base.videoModels = base.videoModels.filter((m) => typeof m === 'string' && base.models.includes(m));
+  if (typeof base.videoHelperModel !== 'string') base.videoHelperModel = '';
+  if (!base.videoModels.includes(base.videoHelperModel)) base.videoHelperModel = '';
+  if (typeof base.ffmpegPath !== 'string') base.ffmpegPath = '';
+  /* 抽帧帧率:0.1~10(与 MiMo video_url.fps 同口径),非法值回退默认 2 */
+  if (typeof base.videoFps !== 'number' || !(base.videoFps >= 0.1 && base.videoFps <= 10)) base.videoFps = 2;
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';
