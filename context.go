@@ -50,8 +50,6 @@ const (
 	compactTargetRatio = 0.6
 	// summaryRollupChars 拼接式摘要块的长度上限:超过后整体重写合并成一段(低频)
 	summaryRollupChars = 3000
-	// clearAtLeastSlack 阈值线余量(%):免费裁剪已把占用压到阈值线该比例以内时不再重写摘要
-	clearAtLeastSlack = 95
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
