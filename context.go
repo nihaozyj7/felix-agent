@@ -34,6 +34,8 @@ const (
 	// previewMinChars 上下文压力拉满(接近/超出压缩阈值)时的预览下限:
 	// 再短就给不出判断线索了(约两屏代码),此时宁可让模型自己 read 翻页。
 	previewMinChars = 800
+	// toolCacheIndexMax 压缩时附在摘要后的「工具结果缓存路径」索引条数上限
+	toolCacheIndexMax = 12
 	// noiseOutputChars 噪音判定下限:输出短于该值不判噪音(小输出直接回填)
 	noiseOutputChars = 1000
 	// runCmdPreviewHead / runCmdPreviewTail run_command 预览:结论在尾部,头 500 + 尾 2500
@@ -351,6 +353,18 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// 被移除的原始消息直接丢弃(归档功能已移除,不落盘)
 	coveredFront = countFrontMessages(removedMsgs)
 
+	// 但「工具结果的缓存路径」不能丢:被丢弃的 tool 消息正文里就写着完整输出的落盘路径
+	// (见 previewResult 的 [结果已保存] 前缀),丢了线索模型只能重跑命令。
+	// 把它们做成索引挂在摘要尾部,压缩后仍能按路径 read 取回原始输出。
+	// 摘要生成失败时也保留索引——此时它就是唯一还带着「旧内容在哪」的锚点。
+	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
+		head := strings.TrimSpace(summary)
+		if head == "" {
+			head = "(旧对话摘要生成失败,以下为被清理的工具结果缓存,需要细节请按路径 read)"
+		}
+		summary = head + "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
+	}
+
 	// 重组:摘要块(若有)+ 保留回合(含阶段①裁剪结果)
 	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
 	for _, t := range turns[:start] {
@@ -364,6 +378,39 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	}
 	*messages = agent.MergeAdjacentUsers(merged)
 	return len(removedMsgs), coveredFront, summary
+}
+
+// collectToolCachePaths 从被移除的消息里提取工具结果的缓存路径(去重、限量)。
+// 这些路径指向完整输出,是压缩后「按需取回细节」的唯一线索。
+// 索引本身也占上下文,故最多保留 toolCacheIndexMax 条。
+func collectToolCachePaths(msgs []map[string]any) []string {
+	const prefix = "[结果已保存] "
+	seen := make(map[string]bool, len(msgs))
+	out := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		content, _ := m["content"].(string)
+		if !strings.Contains(content, prefix) {
+			continue
+		}
+		for _, line := range strings.Split(content, "\n") {
+			if !strings.HasPrefix(line, prefix) {
+				continue
+			}
+			path := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			if i := strings.Index(path, " (共"); i > 0 {
+				path = strings.TrimSpace(path[:i])
+			}
+			if path == "" || seen[path] {
+				continue
+			}
+			seen[path] = true
+			out = append(out, "- "+path)
+			if len(out) >= toolCacheIndexMax {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 // buildCompactionSummary 调低成本模型把被压缩的对话块压成摘要;失败返回空串
