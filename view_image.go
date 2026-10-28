@@ -24,23 +24,24 @@ import (
  * maxViewImageBytes;单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
  */
 
-// view_image 三种能力视图下的描述文本。
+// view_image 三种能力视图下的描述文本(力求简短:只讲清「调用后发生什么」与参数)。
 const (
-	viewImageDescSelf = "查看一张图片的真实内容(不是只看文件名)。read 只能读文本,看图片必须用本工具。" +
-		"当前模型支持图片输入:调用后图片会作为视觉输入直接附加到你的上下文,由你自己看,不需要额外描述。" +
-		"图片只在本轮可见、不会持久保存,需要再次查看时重新调用本工具。"
-	viewImageDescHelperPrefix = "查看一张图片的真实内容(不是只看文件名)。当前模型不支持图片输入:" +
+	// 支持读图:图片作为视觉输入进上下文,返回一句确认(缩放的图会带括号备注)。
+	viewImageDescSelf = "查看指定图片内容。调用后该图片会作为视觉输入直接附加到本轮上下文," +
+		"返回结果是一句确认;图片仅本轮可见、不持久保存,需要再看时重新调用本工具。" +
+		"参数 path:图片路径(相对工作区或绝对路径)。"
+	viewImageDescHelperPrefix = "向支持多模态的大模型询问关于指定图片的信息。当前模型不支持图片输入," +
 		"本工具会把图片交给读图模型("
-	viewImageDescHelperSuffix = ")代看,你必须同时传 prompt 说明想从图中获取什么信息(如「描述画面内容」「读出图中的报错文字」)," +
-		"返回的是它的文字描述;描述会留在对话里,但图片本身不会被持久保存。"
-	viewImageDescNoHelper = "查看一张图片的真实内容。当前模型不支持图片输入,且尚未配置读图模型,调用本工具会失败。" +
-		"如需看图,请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。"
+	viewImageDescHelperSuffix = ")代看,返回它的文字描述。" +
+		"参数 path:图片路径(相对工作区或绝对路径);prompt:你想知道的关于图片的信息(必填)。"
+	viewImageDescNoHelper = "向支持多模态的大模型询问关于指定图片的信息,但当前模型不支持图片输入且尚未配置读图模型,调用会失败。" +
+		"请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。" +
+		"参数 path:图片路径;prompt:你想知道的关于图片的信息(必填)。"
 )
 
-// viewImageLimitNote 描述里的限额说明(张数 + 尺寸),避免模型一次塞太多图。
+// viewImageLimitNote 描述里的张数说明(与 agent.MaxAttachedImages 同口径),避免模型一次塞太多图。
 func viewImageLimitNote() string {
-	return fmt.Sprintf("限额:单轮最多附带 %d 张图片,长边超过 %d 像素的图会先自动缩小后再查看;"+
-		"需要看更多图时,先分析已看到的,再在后续轮次继续调用本工具。", agent.MaxAttachedImages, maxViewImageSide)
+	return fmt.Sprintf("单轮最多携带 %d 张图片。", agent.MaxAttachedImages)
 }
 
 // viewImageSchema 返回 view_image 的参数 schema:需要 prompt 时(读图模型代看)列为必填。
@@ -67,9 +68,8 @@ func viewImageSchema(needPrompt bool) json.RawMessage {
 func init() {
 	registerTool(&Tool{
 		Name: "view_image",
-		Description: "查看一张图片的真实内容(不是只看文件名)。read 只能读文本,看图片必须用本工具。" +
-			"当前模型支持图片输入时,图片会直接附加到你的上下文,由你自己看;" +
-			"当前模型不支持图片输入时,本工具会把图片交给设置中的「读图模型」,请同时传 prompt 说明你想从图中知道什么。",
+		Description: "查看图片内容。当前模型支持图片输入时,图片会作为视觉输入直接附加到本轮上下文;" +
+			"不支持时把图片交给设置中的「读图模型」代看(此时必须传 prompt)。",
 		ReadOnly: true,
 		Schema:   viewImageSchema(false),
 		// 按当前模型能力切换「说明 + 参数」:支持读图的模型只需 path;
