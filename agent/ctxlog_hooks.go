@@ -63,12 +63,13 @@ func CompactThreshold(ctx context.Context) int {
 }
 
 // ctxLogRequest 记录一次请求的上下文预算(请求开始时一次)。
-func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, msgBudget int, threshold float64) {
+func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reservedOutput, msgBudget int, threshold float64) {
 	ctxlog.Emit(req.ConvId, "request", map[string]any{
 		"reqId":       req.RequestId,
 		"model":       model,
 		"ctxLimit":    ctxLimit,
 		"fixed":       fixedTokens,
+		"reserved":    reservedOutput,
 		"msgBudget":   msgBudget,
 		"threshold":   threshold,
 		"maxOutput":   req.MaxOutputTokens,

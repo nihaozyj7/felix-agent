@@ -30,10 +30,44 @@ const (
 	modelRetryMax = 3
 	// modelRetryBase 模型调用重试的基础退避时长(第 n 次等待 base*2^(n-1))。
 	modelRetryBase = time.Second
+	// DefaultOutputReserveTokens 输出预留上限:窗口里给「本轮实际输出」留的空间。
+	// 不能用模型配置的输出上限直接扣——常见配置 128k,占 380k 窗口的三分之一以上,
+	// 会把兜底线(msgBudget)压到窗口 30% 左右,抢在用户设定的压缩阈值(如 70%)之前触发。
+	// 实测单轮输出 p50 仅数百 token、p90 不到 1k,16k 足够绝大多数场景;
+	// 真出现超长输出,由上游 max_tokens 截断与超窗自救(overflow)兜住。
+	DefaultOutputReserveTokens = 16384
 )
 
 // StreamIdleTime 流式响应空闲超时(包级变量便于测试覆盖)。
 var StreamIdleTime = 180 * time.Second
+
+// resolveOutputReserve 计算窗口里为本轮输出预留的 token 数:取模型配置的输出上限,
+// 并以 DefaultOutputReserveTokens 封顶(负值视为 0,输出上限未配置时不额外预留)。
+func resolveOutputReserve(maxOutputTokens int) int {
+	if maxOutputTokens < 0 {
+		return 0
+	}
+	if maxOutputTokens > DefaultOutputReserveTokens {
+		return DefaultOutputReserveTokens
+	}
+	return maxOutputTokens
+}
+
+// computeMsgBudget 计算「消息部分」可占的 token 预算(估算口径,兜底线用):
+// 窗口 - 固定开销(system + 工具 schema) - 输出预留 - 10% 安全余量,
+// 再按估算偏差 bias 折算(估算系统性偏低时预算同比缩小,使「估算值 vs 预算」
+// 与真实占用一致,见 token_bias.go),最后保底留 20% 窗口给对话,
+// 避免固定开销过大时压缩完立刻又超阈值、反复空转。
+func computeMsgBudget(ctxLimit, fixedTokens, reservedOutput int, bias float64) int {
+	budget := ctxLimit - fixedTokens - reservedOutput - ctxLimit/10
+	if bias > 1 {
+		budget = int(float64(budget) / bias)
+	}
+	if floor := ctxLimit / 5; budget < floor {
+		budget = floor
+	}
+	return budget
+}
 
 // DecidePermission 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
 // 只读工具直接放行;AlwaysAsk 工具(如 run_command)在 auto/ask 模式必须用户确认;
@@ -224,24 +258,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		SetCompactToolSchemas(false)
 	}
 	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
-	// 输出预留:模型本轮还要写正文,窗口里必须留出 maxOutputTokens;
-	// 再扣 10% 安全余量(上游对 usage 的计法可能与估算口径有出入)。
-	reservedOutput := req.MaxOutputTokens
-	if reservedOutput < 0 {
-		reservedOutput = 0
-	}
-	msgBudget := ctxLimit - fixedTokens - reservedOutput - ctxLimit/10
-	// 估算精度校准:估算器系统性偏低(bias>1)时按比例缩小预算,
-	// 使「估算值 vs 预算」的判定口径与真实占用一致(见 token_bias.go)。
-	if bias := TokenEstimateBias(); bias > 1 {
-		msgBudget = int(float64(msgBudget) / bias)
-	}
-	// 固定开销过大时保底留 20% 窗口给对话,避免压缩后立刻又超阈值、反复空转
-	if floor := ctxLimit / 5; msgBudget < floor {
-		msgBudget = floor
-	}
+	// 输出预留与可发送消息预算(见函数注释)。
+	reservedOutput := resolveOutputReserve(req.MaxOutputTokens)
+	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 
-	ctxLogRequest(req, model, ctxLimit, fixedTokens, msgBudget, cfg.CompressThreshold)
+	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, cfg.CompressThreshold)
 	var totalUsage Usage
 	start := time.Now()
 	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
