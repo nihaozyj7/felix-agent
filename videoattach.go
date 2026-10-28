@@ -19,10 +19,8 @@ import (
  *
  * 与图片附件(imageattach.go / attach_images.go)同构:
  *   - 输入区选择视频 → 返回本地路径 + 首帧缩略图(前端展示用);
- *   - 发送时按「当前模型是否支持视频输入」分流:
- *       支持   → 按设定 fps 抽帧、压到 480P 重编码后作为 video_url part 直发;
- *       不支持 → 复制到对话临时目录,把绝对路径以文本拼进 prompt,
- *                模型可自行调用 view_video(工具内部会走视频代看模型)。
+ *   - 发送时不预先解析:复制到对话临时目录,把绝对路径以文本拼进 prompt,
+ *     由模型自行决定是否调用 view_video(以及用什么描述词去看)。
  * 单轮视频条数与 agent.MaxAttachedVideos 同口径(视频比图片重,默认 1 条)。
  */
 
@@ -97,78 +95,21 @@ func videoThumbnail(tool video.Tool, src string) string {
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// videoCtx 视频转码用的上下文(优先复用应用上下文,应用退出时能中断;未就绪则用 Background)。
-func (a *App) videoCtx() context.Context {
-	if a.ctx != nil {
-		return a.ctx
-	}
-	return context.Background()
-}
-
 // prepareVideos 在进入引擎前预处理本次请求附带的视频:
 //   - 条数先截断到 agent.MaxAttachedVideos(超出的在 prompt 中注明);
-//   - 模型支持视频输入(VideoModels 含该模型)→ 逐个抽帧压到 480P 后填入 VisionVideos;
-//   - 不支持(或处理失败)→ 复制到对话临时目录,把本地路径以文本拼入 Prompt。
-func (a *App) prepareVideos(req *agent.StreamRequest, cfg Settings, model string) {
+//   - 一律不预先解析:视频复制到对话临时目录,路径以文本拼进 Prompt,
+//     由模型自行判断要不要看视频、以及用什么描述词调用 view_video。
+//
+// 为什么不直发视觉通道:view_video 的描述词决定看视频的质量,用户手附视频时往往
+// 只写「看看这个」,交给模型自拟问题远比固定模板强;不解析也就不会白烧视觉 token。
+// (模型自身对视频原生的直连能力仍保留在 view_video 工具内部:支持视频的模型调用
+//  该工具时会把视频附进本轮上下文,见 agent.AttachVideo。)
+func (a *App) prepareVideos(req *agent.StreamRequest) {
 	if len(req.Videos) == 0 {
 		return
 	}
 	req.Videos, req.Prompt = limitRequestVideos(req.Videos, req.Prompt)
-	failed := make([]string, 0, len(req.Videos))
-	if containsString(cfg.VideoModels, model) {
-		tool, err := video.NewTool(cfg.FFmpegPath)
-		if err != nil {
-			failed = append(failed, "本机 ffmpeg 不可用("+err.Error()+")")
-		} else {
-			fps := normalizeVideoFps(cfg.VideoFps)
-			dir, dirErr := imageTempDir(req.ConvId)
-			if dirErr != nil {
-				failed = append(failed, "临时目录不可用("+dirErr.Error()+")")
-			} else {
-				for _, v := range req.Videos {
-					out := filepath.Join(dir, fmt.Sprintf("%d_%s.mp4", time.Now().UnixNano(), safeConvID(v.Name)))
-					if err := tool.NormalizeVideo(a.videoCtx(), v.Path, out, fps); err != nil {
-						failed = append(failed, fmt.Sprintf("%s(%v)", v.Name, err))
-						continue
-					}
-					uri, err := video.DataURI(out)
-					os.Remove(out) // 转码中间产物用完即删(原始视频仍保留在用户目录)
-					if err != nil {
-						failed = append(failed, fmt.Sprintf("%s(%v)", v.Name, err))
-						continue
-					}
-					duration := 0.0
-					if probed, perr := tool.Probe(a.videoCtx(), v.Path); perr == nil {
-						duration = probed.Duration.Seconds()
-					}
-					req.VisionVideos = append(req.VisionVideos, agent.VisionVideo{
-						DataURI: uri, Name: v.Name, FPS: fps, DurationSec: duration,
-					})
-				}
-			}
-		}
-		if len(req.VisionVideos) > 0 {
-			req.Prompt = withFailedVideoNote(req.Prompt, failed)
-			return // 至少一条成功即走视频直发
-		}
-		// 全部失败:降级为路径文本(继续走下方逻辑)
-	}
-	req.Prompt = withFailedVideoNote(withVideoLinks(req.ConvId, req.Prompt, req.Videos), failed)
-}
-
-// withFailedVideoNote 在 prompt 末尾注明处理失败的视频(空列表原样返回)。
-func withFailedVideoNote(prompt string, failed []string) string {
-	if len(failed) == 0 {
-		return prompt
-	}
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(fmt.Sprintf("(有 %d 个视频处理失败,已跳过:%s;请告知用户,需要时可让其重新提供)",
-		len(failed), strings.Join(failed, "、")))
-	return sb.String()
+	req.Prompt = withVideoLinks(req.ConvId, req.Prompt, req.Videos)
 }
 
 // limitRequestVideos 把一条消息携带的视频截断到 agent.MaxAttachedVideos 条,并在 prompt 中注明。
