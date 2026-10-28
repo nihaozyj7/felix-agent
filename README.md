@@ -163,7 +163,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 > **按钮布局**(`frontend/src/styles/tailwind.css`):`.btn-solid` / `.btn-outline` / `.btn-ghost` / `.btn-primary` / `.btn-danger` 统一为 `inline-flex + items-center + justify-center + gap(6px) + whitespace-nowrap + flex:none`,按钮内 SVG 另加 `flex:none`。按钮内常见「图标 + 文字」组合(如 MCP 分区的「创建 MCP 服务器」、技能分区的「打开技能目录」):若按钮仍是行内流,被同一行的长提示文字挤压时文字会折到第二行、图标独自留在首行,看起来「错位」;`flex:none` 让按钮不被压窄、`whitespace-nowrap` 让按钮整块不折行(挤压时由同行的 `.hint` 换行吸收),图标与文字恒在同一行居中、间距一致。
 
-> **通知提示音**(`frontend/src/utils/notification.ts`):Web Audio 实时合成,无音频资源文件。三类事件旋律不同(授权请求 低→高双音 / 问卷提问 高→低双音 / 任务完成 上行三连音),**音色与音量由所选「通知声音」风格决定**(单音增益 0.5–0.72 经主增益 0.95 输出,响度基本跟随系统音量;旧实现单音仅 0.15,听起来非常小声)。风格参数见 `TIMBRES`,偏好保存在 `notifySoundStyle`。
+> **通知提示音**(`frontend/src/utils/notification.ts`):Web Audio 实时合成,无音频资源文件。三类事件旋律不同(授权请求 低→高双音 / 问卷提问 高→低双音 / 任务完成 上行三连音),**音色由所选「通知声音」风格决定**(见 `TIMBRES`),**整体响度由设置项「提示音响度」`notifyVolume`(20–150%,100 为标准)缩放**。输出链为「音符 → master(按音量缩放)→ 压限器(DynamicsCompressor,阈值 −24dB / 比率 8:1 / 起音 3ms)→ 输出」:单音增益 0.5–0.72 且在包络中保持满幅约 45% 时长,再经压限器接住峰值 —— 于是混在音乐/视频里也能听清,调大音量也不会削波破音。偏好保存在 `notifySoundStyle` / `notifyVolume`。
 
 ## Agent 能力(工作区 / 工具 / MCP / Skill / 记忆 / 上下文 / 版本)
 
