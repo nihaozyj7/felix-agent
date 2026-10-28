@@ -311,6 +311,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 
 	// 循环检测:只有「完全重复」(连续同参数 + 同结果)才提示,见 loopGuard 注释。
 	guard := &loopGuard{}
+	// 本请求内「工具名 + 参数」指纹出现次数(埋点用,见 ctxLogToolCall)。
+	toolSeen := map[string]int{}
 
 	// 异常中断自动续跑计数(达到上限后不再续跑,避免无限循环/无限消耗)
 	autoContinues := 0
@@ -621,6 +623,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if len(argsRaw) == 0 || string(argsRaw) == "null" {
 				argsRaw = json.RawMessage("{}")
 			}
+			// 参数指纹 + 重复计数:同一请求内「同工具同参数」被调用了多少次。
+			// dup > 0 是循环/误用的直接信号,也是「旧结果被压缩掉后重跑命令」的证据。
+			argHash := argFingerprint(toolName, argsRaw)
+			dupCount := toolSeen[argHash]
+			toolSeen[argHash]++
+			toolStart := time.Now()
 
 			// 权限
 			tool, found := e.host.FindTool(toolName)
@@ -634,6 +642,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:未知工具 " + toolName,
 				})
 				roundResults = append(roundResults, "错误:未知工具 "+toolName)
+				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount, 0, 0, true)
 				continue
 			}
 			// 禁用工具检查
@@ -646,6 +655,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
 				})
 				roundResults = append(roundResults, "错误:工具已被禁用")
+				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount, 0, 0, true)
 				continue
 			}
 			// 权限(confirmed 由 ToolAskConfirmed 消费一次,后续判断复用同一结果)
@@ -678,6 +688,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
 				})
 				roundResults = append(roundResults, "错误:用户拒绝")
+				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount,
+					time.Since(toolStart).Milliseconds(), 0, true)
 				continue
 			}
 
@@ -699,8 +711,13 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if outsideTarget != "" {
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
 			}
+			execStart := time.Now()
 			result, err := e.host.ExecuteTool(toolCtx, toolName, argsRaw)
 			tCancel()
+			execMs := time.Since(execStart).Milliseconds()
+			// 分段耗时:toolStart→execStart 是权限判定 + 等用户确认,execStart 之后是工具自身
+			ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount,
+				execStart.Sub(toolStart).Milliseconds(), execMs, err != nil)
 
 			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Result: result, Round: round}
