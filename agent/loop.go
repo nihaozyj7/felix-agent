@@ -288,11 +288,25 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 		}
 		// 上下文预算检查:每轮调用前估算一次;超过阈值才触发摘要压缩(低频)。
-		// 判定与压缩都用「去掉固定开销后的消息预算」,与模型实际看到的输入口径一致。
+		// 阈值口径:当前实际输入(固定开销 + 消息估算)占「完整上下文窗口」的比例,
+		// 不以扣掉输出预留/安全余量/估算偏差后的消息预算为分母——那样 1M 窗口里
+		// 只用掉三成就会触发压缩,用户设的 70% 形同虚设。
+		// 安全兜底:prompt 仍不能超过可发送预算 msgBudget(窗口 - 输出预留 - 余量),
+		// 超过即强制压缩一次,避免上游返回 context length 错误。
 		estMsgs := EstimateMessagesTokens(messages)
-		if estMsgs > int(float64(msgBudget)*cfg.CompressThreshold/100) {
-			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, "threshold"), int(float64(msgBudget)*cfg.CompressThreshold/100))
-			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, msgBudget); removed > 0 {
+		estInput := estMsgs + fixedTokens
+		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
+		if estInput > thresholdTokens || estMsgs > msgBudget {
+			// 压缩目标(消息维度 token)= 阈值线扣掉固定开销,且不超过可发送预算
+			compactTarget := thresholdTokens - fixedTokens
+			if compactTarget > msgBudget {
+				compactTarget = msgBudget
+			}
+			if compactTarget < 0 {
+				compactTarget = 0
+			}
+			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, "threshold"), compactTarget)
+			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
@@ -317,8 +331,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
 		var err error
-		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), int(float64(msgBudget)*cfg.CompressThreshold/100))
-		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: int(float64(msgBudget) * cfg.CompressThreshold / 100), CtxEst: estMsgs, CtxPressure: ContextPressure()})
+		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens)
+		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if ctx.Err() != nil {

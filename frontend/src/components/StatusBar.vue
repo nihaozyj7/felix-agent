@@ -45,14 +45,22 @@ const pct = computed(() => {
 });
 /* 阈值附近(阈值-10% 至阈值)为警示区,达到阈值进入超限态 */
 /* 警示区 = 触发点前 10 个百分点(见 triggerPct) */
-/* 后端触发点换算成窗口占比:固定开销 + 消息预算×阈值%,与真实占用(lastInputTokens)同口径 */ const triggerPct = computed(() => { const b = props.ctxBudget; const l = limit.value; if (b && l > 0 && b.trigger > 0) return Math.min(100, ((b.fixed + b.trigger) / l) * 100); return props.compressThreshold; });
-/* 换算说明:设置里的阈值是「相对消息预算」的,窗口里还要留出输出预留、固定开销与安全余量,
- * 因此换算成窗口占比会明显小于阈值本身(刻度线位置按后者画)。文案在 tooltip 里解释,避免「设 70% 却显示 33%」的困惑。 */
+/* 触发点(窗口占比):引擎按「实际输入(固定开销 + 消息估算)÷ 完整上下文窗口 ≥ 阈值%」判定压缩,
+ * 所以刻度线就落在设置值上(设 70% 就画在 70%),与右侧数字一致——不再按扣掉输出预留后的
+ * 消息预算换算(那样设 70% 会画在 33%)。有后端口径(ctx_budget)时用真实窗口/触发点换算。 */
+const triggerPct = computed(() => {
+  const b = props.ctxBudget;
+  const l = limit.value;
+  if (b && l > 0 && b.trigger > 0) return Math.min(100, (b.trigger / l) * 100);
+  return props.compressThreshold;
+});
+/* 说明:窗口里仍要留出输出预留(可发送预算 < 窗口),若消息量先撑满可发送预算,
+ * 引擎会提前压缩一次兜底(极少见,阈值设得很高时才会遇到)。 */
 const budgetNote = computed(() => {
-  if (!props.ctxBudget || !props.ctxBudget.trigger) return '';
-  const p = Math.round(triggerPct.value);
-  if (Math.abs(p - props.compressThreshold) < 1) return '';
-  return `\n阈值 ${Math.round(props.compressThreshold)}% 是相对「消息预算」的:窗口扣掉固定开销/输出预留/余量后,该阈值换算成窗口占用约 ${p}%(进度条上的刻度线位置)`;
+  const b = props.ctxBudget;
+  if (!b || !b.trigger) return '';
+  const msgPart = Math.max(0, b.trigger - b.fixed);
+  return `\n触发点:窗口占用 ${fmtTokens(b.trigger)}(固定开销 ${fmtTokens(b.fixed)} + 消息 ${fmtTokens(msgPart)});可发送预算 ${fmtTokens(b.budget)}`;
 });
 const ctxState = computed(() => {
   const p = pct.value;
