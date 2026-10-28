@@ -111,6 +111,9 @@ export interface ChatMessage {
   view?: Seg[];
   /** 用户消息纯文本 / AI 流式累积全文(旧数据兼容) */
   text?: string;
+  /** 用户消息附带的图片(只存路径与文件名;缩略图渲染时经 App.ImageThumb 懒加载,
+   *  不把 base64 写进对话数据,否则 uistate 会膨胀到几十 MB) */
+  images?: MessageImage[];
   /** 正在流式回复中 */
   streaming?: boolean;
   /** 本次回复请求的开始时刻(ms 时间戳):气泡右下角实时耗时的锚点。
@@ -193,6 +196,12 @@ export interface PickedImage {
   name: string;
   dataUri: string;
   error: string;
+}
+
+/** 已发送消息里留存的图片引用(气泡展示用;真实文件在本地路径上) */
+export interface MessageImage {
+  path: string;
+  name: string;
 }
 
 /** 一次拖放的分流结果(Go HandleDroppedPaths):图片进附件、其它文件与文件夹转路径 */

@@ -293,6 +293,22 @@
     @apply bg-status text-white;
     border-bottom-right-radius: 4px;
   }
+  /* ---- 用户消息附图(气泡上方的缩略图栅格) ---- */
+  .msg-thumbs {
+    @apply flex flex-wrap gap-1.5 justify-end max-w-full;
+  }
+  .msg-thumb {
+    @apply w-[96px] h-[96px] rounded-lg overflow-hidden border border-border bg-weak-card
+           flex items-center justify-center text-[10px] leading-tight text-text-secondary
+           transition-[transform,border-color] duration-150 p-1 text-center break-all;
+  }
+  .msg-thumb:hover {
+    border-color: var(--status);
+    transform: scale(1.03);
+  }
+  .msg-thumb img {
+    @apply w-full h-full object-cover rounded-[5px];
+  }
   .bubble.ai {
     @apply bg-weak-card border border-transparent;
     border-bottom-left-radius: 4px;

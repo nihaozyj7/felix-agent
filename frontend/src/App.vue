@@ -506,7 +506,15 @@ const sendPrompt = (
   const thinking = convTh ?? settings.value.defaultThinking;
 
   if (appendUser) {
-    const userMsg: ChatMessage = { id: uid(), role: 'user', time: nowTime(), text: prompt };
+    /* 附件只留路径与文件名:气泡渲染时再取缩略图,避免 base64 进对话数据 */
+    const imgs = (images || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
+    const userMsg: ChatMessage = {
+      id: uid(),
+      role: 'user',
+      time: nowTime(),
+      text: prompt,
+      ...(imgs.length ? { images: imgs } : {}),
+    };
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>

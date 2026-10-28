@@ -19,6 +19,7 @@ import LogoMark from './LogoMark.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import StatsLine from './StatsLine.vue';
+import { useImageThumbs } from '../composables/useImageThumbs';
 
 /* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / 复制等多处
  * 读取,缓存后只转换一次(msg 流式更新时对象整体替换,WeakMap 随之失效,不会读到旧数据)。
@@ -57,6 +58,10 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   onOpenPath: (path: string) => void;
 }>();
+
+/* 用户附图缩略图:按路径懒加载(结果在 composables/useImageThumbs 里跨实例缓存) */
+const msgImages = computed(() => props.msg.images);
+const thumbs = useImageThumbs(msgImages);
 
 /* 渲染段序列:播放中(streaming)优先用 App 层生成的播放视图 msg.view(截断文本 +
  * 段展开状态);否则用数据 segments(全量);旧数据(text/think/steps)渲染时转换 */
@@ -241,6 +246,18 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
       <UserIcon />
     </div>
     <div class="max-w-[78%] min-w-0 flex flex-col gap-1 items-end">
+      <div v-if="msg.images && msg.images.length" class="msg-thumbs">
+        <button
+          v-for="img in msg.images"
+          :key="img.path"
+          class="msg-thumb"
+          :title="`${img.name}(点击用默认程序打开)`"
+          @click="onOpenPath(img.path)"
+        >
+          <img v-if="thumbs[img.path]" :src="thumbs[img.path]" :alt="img.name" draggable="false" />
+          <span v-else>{{ img.name }}</span>
+        </button>
+      </div>
       <div class="bubble user">{{ msg.text }}</div>
       <div class="flex items-center gap-2 px-1 self-start">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">{{ msg.time }}</span>
