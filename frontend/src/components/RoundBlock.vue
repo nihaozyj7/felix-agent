@@ -339,6 +339,59 @@ const setChipEl = (key: string, el: any) => {
   else chipEls.delete(key);
 };
 
+/* ---------- 吸顶态 ----------
+ * 展开后详情可能很长,工具行会黏在滚动容器顶部(见 tailwind.css 的 .round-tools.open)。
+ * 但「刚展开、还紧贴正文」和「已经滚上去固定住了」在视觉上是两件事,后者需要提示,
+ * 否则正文从工具行底下穿过时用户会以为工具行还是正文的一部分。
+ * 判断方式:工具行顶边是否已经贴到滚动容器的边框内侧(sticky 相对 padding box 定位)。 */
+const stuck = ref(false);
+let stickRaf = 0;
+let stickBox: HTMLElement | null = null;
+
+function updateStuck() {
+  stickRaf = 0;
+  const row = rowRef.value;
+  if (!open.value || !row) {
+    if (stuck.value) stuck.value = false;
+    return;
+  }
+  if (!stickBox || !stickBox.isConnected) stickBox = scrollBox(row);
+  const box = stickBox;
+  if (!box) return;
+  const boxTop = box.getBoundingClientRect().top + box.clientTop;
+  const next = row.getBoundingClientRect().top <= boxTop + 0.5;
+  if (next !== stuck.value) stuck.value = next;
+}
+
+function onStickScroll() {
+  if (stickRaf) return;
+  stickRaf = requestAnimationFrame(updateStuck);
+}
+
+/** 解除滚动监听并复位吸顶态 */
+function detachStick() {
+  stickBox?.removeEventListener('scroll', onStickScroll);
+  stickBox = null;
+  if (stickRaf) {
+    cancelAnimationFrame(stickRaf);
+    stickRaf = 0;
+  }
+  if (stuck.value) stuck.value = false;
+}
+
+/* 只在展开期间跟踪滚动:收起时不需要判断,也不给消息列表挂常驻监听 */
+watch(open, (v) => {
+  detachStick();
+  if (!v) return;
+  nextTick(() => {
+    const row = rowRef.value;
+    if (!row) return;
+    stickBox = scrollBox(row);
+    stickBox?.addEventListener('scroll', onStickScroll, { passive: true });
+    updateStuck();
+  });
+});
+
 /** 工具条里第一个可见的调用(行首不应带分隔逗号) */
 const firstVisibleKey = computed(() => {
   for (const t of stripItems.value) if (!hiddenKeys.value.has(t.key)) return t.key;
@@ -555,6 +608,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ro?.disconnect();
   ro = null;
+  detachStick();
   chipEls.clear();
 });
 </script>
@@ -584,7 +638,7 @@ onBeforeUnmount(() => {
       v-if="showTools"
       ref="rowRef"
       class="round-tools"
-      :class="{ open }"
+      :class="{ open, 'is-stuck': stuck }"
       role="button"
       tabindex="0"
       @click="toggle"
