@@ -141,6 +141,9 @@ type Attachment struct {
 	Size  int64  `json:"size"`
 	Group string `json:"group,omitempty"`
 	Intro string `json:"intro,omitempty"`
+	// External 文件在本轮对话工作区之外(如用户自己的现有文件):
+	// 前端据此把「另存为」换成「打开所在位置」——它本来就在用户磁盘上。
+	External bool `json:"external,omitempty"`
 }
 
 /* ---------------- 工具类型 ---------------- */
