@@ -708,9 +708,27 @@ func TestReadAttachmentWorkspaceBoundary(t *testing.T) {
 	if hr.Error != "" || !strings.Contains(hr.Content, "console.log(1)") {
 		t.Fatalf("inline html = %+v", hr)
 	}
-	// 工作区外 HTML 拒绝
-	if hr := a.ReadInlineHtml(conv, filepath.Join(out, "secret.txt")); hr.Error == "" {
-		t.Fatal("工作区外 HTML 被读取")
+	// 工作区外 HTML:允许只读预览(交付卡片上用户自己磁盘的成果物),
+	// 但相对资源只在文件所在目录内解析,不得越界
+	if err := os.WriteFile(filepath.Join(out, "page.html"), []byte("<html><script src=\"x.js\"></script><script src=\"../leak.js\"></script></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "x.js"), []byte("console.log('outer')"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(out), "leak.js"), []byte("LEAKED"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hr2 := a.ReadInlineHtml(conv, filepath.Join(out, "page.html"))
+	if hr2.Error != "" || !strings.Contains(hr2.Content, "console.log('outer')") {
+		t.Fatalf("工作区外 HTML 应可预览并内联同目录资源: %+v", hr2)
+	}
+	if strings.Contains(hr2.Content, "LEAKED") {
+		t.Fatal("工作区外 HTML 的 ../ 相对资源不应被内联")
+	}
+	// 目录仍拒绝
+	if hr := a.ReadInlineHtml(conv, out); hr.Error == "" {
+		t.Fatal("目录被当作 HTML 读取")
 	}
 }
 

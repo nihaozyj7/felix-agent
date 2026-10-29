@@ -171,7 +171,9 @@ func inlineHtmlAssets(html, ws, dir string) string {
 }
 
 // ReadInlineHtml 读取附件 HTML 并把相对资源内联,返回可直接 srcDoc 渲染的文档。
-// 仅允许当前对话工作区内的文件;超大或读取失败返回 error。
+// 工作区内文件以工作区为内联边界;交付卡片上的工作区外文件(用户自己磁盘上的
+// 成果物,如桌面上的报告页)也允许只读预览,此时内联边界收窄为该文件所在目录,
+// 相对资源不得越出该目录。超大或读取失败返回 error。
 func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	ws, err := workspaceFor(convId)
 	if err != nil || ws == "" {
@@ -181,8 +183,11 @@ func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	if err != nil {
 		return HtmlReadResult{Error: err.Error()}
 	}
+	boundary := ws
 	if !pathInWorkspace(ws, src) {
-		return HtmlReadResult{Error: "拒绝访问工作区外文件"}
+		// 工作区外:允许预览,但把内联边界从工作区收窄到文件所在目录,
+		// 避免 ../ 把上级目录的敏感文件(settings.json、.ssh 等)内联进预览 DOM。
+		boundary = filepath.Dir(src)
 	}
 	info, err := os.Stat(src)
 	if err != nil || info.IsDir() {
@@ -195,7 +200,7 @@ func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	if err != nil {
 		return HtmlReadResult{Error: err.Error()}
 	}
-	return HtmlReadResult{Content: inlineHtmlAssets(string(data), ws, filepath.Dir(src))}
+	return HtmlReadResult{Content: inlineHtmlAssets(string(data), boundary, filepath.Dir(src))}
 }
 
 // HtmlReadResult ReadInlineHtml 的返回结构。
