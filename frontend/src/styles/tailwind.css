@@ -747,6 +747,8 @@
    * 完整思考正文仍走工具条展开。 */
   .think-peek {
     @apply text-[12px] leading-relaxed text-text-secondary break-words;
+    /* 保留 flattenPeek 收拢后的单个换行(默认空白折叠会把 \n 变成空格) */
+    white-space: pre-wrap;
     margin-top: 2px;
     padding-left: 8px;
     border-left: 2px solid var(--border);
