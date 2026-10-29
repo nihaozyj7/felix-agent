@@ -12,8 +12,9 @@ import (
  */
 
 // PickAttachments 打开文件选择框(图片与视频 / 图片 / 视频 / 所有文件),结果按拖放同一套规则分流。
+// convId 决定媒体附件落到哪个对话的附件目录。
 // 用户取消或处于浏览器预览模式(无 runtime 上下文)时返回空结果。
-func (a *App) PickAttachments() DroppedPaths {
+func (a *App) PickAttachments(convId string) DroppedPaths {
 	if a.ctx == nil {
 		return DroppedPaths{}
 	}
@@ -29,7 +30,7 @@ func (a *App) PickAttachments() DroppedPaths {
 	if err != nil || len(paths) == 0 {
 		return DroppedPaths{}
 	}
-	return a.classifyPaths(paths)
+	return a.classifyPaths(convId, paths)
 }
 
 // PickFolder 打开目录选择框,返回所选目录绝对路径(取消或无可用的对话框上下文时返回空串)。

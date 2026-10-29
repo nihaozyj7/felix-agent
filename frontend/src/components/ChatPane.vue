@@ -64,20 +64,18 @@ const props = defineProps<{
   /** 把某条排队消息移出队列 */
   onRemoveQueued: (queueId: string) => void;
   /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹),
-   *  父组件把图片/视频放进附件栏并返回需插入输入框的路径 */
+   *  父组件把图片/视频登记为胶囊信息并返回需插入输入框的路径 */
   onAttach: (mode: AttachMode) => Promise<string[]>;
-  /** 已附加的图片(透传给输入区) */
+  /** 已附加的图片(透传给输入区,作为内联胶囊的登记表) */
   attachments: PickedImage[];
-  onRemoveAttachment: (path: string) => void;
-  /** 已附加的视频(透传给输入区) */
+  /** 已附加的视频(透传给输入区,同上) */
   videos: PickedVideo[];
-  onRemoveVideo: (path: string) => void;
   /** 文件/文件夹拖放到窗口(透传给输入区,返回需插入输入框的路径) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
-  /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
-  onPasteImages: (images: PastedImage[]) => void | Promise<void>;
-  /** 剪贴板视频粘贴(透传给输入区,data URI 交给宿主落盘成视频附件) */
-  onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
+  /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件);返回需插入输入框的路径 */
+  onPasteImages: (images: PastedImage[]) => Promise<string[]>;
+  /** 剪贴板视频粘贴(透传给输入区,data URI 交给宿主落盘成视频附件);返回需插入输入框的路径 */
+  onPasteVideos: (videos: PastedVideo[]) => Promise<string[]>;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
   /** 打开文件所在位置(工作区外的交付文件:本来就在用户磁盘上) */
@@ -291,9 +289,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-stop="onStop"
       :on-attach="onAttach"
       :attachments="attachments"
-      :on-remove-attachment="onRemoveAttachment"
       :videos="videos"
-      :on-remove-video="onRemoveVideo"
       :on-drop-paths="onDropPaths"
       :on-paste-images="onPasteImages"
       :on-paste-videos="onPasteVideos"

@@ -81,7 +81,7 @@ func (a *App) prepareVideos(req *agent.StreamRequest) {
 		return
 	}
 	req.Videos, req.Prompt = limitRequestVideos(req.Videos, req.Prompt)
-	req.Prompt = withVideoLinks(req.ConvId, req.Prompt, req.Videos)
+	req.Prompt = withVideoLinks(req.Prompt, req.Videos)
 	req.Prompt = withAnimatedGIFNote(req.Prompt, req.Videos)
 }
 
@@ -127,17 +127,20 @@ func limitRequestVideos(videos []agent.VideoInput, prompt string) ([]agent.Video
 	return videos[:limit], sb.String()
 }
 
-// withVideoLinks 把视频复制到对话临时目录,返回在原 prompt 后拼接的路径说明。
+// withVideoLinks 把视频路径列表拼进 prompt,返回在原 prompt 后拼接的路径说明。
 // 说明句式来自可编辑片段 prompts/video_attach.md(变量 .Videos 为路径列表)。
-func withVideoLinks(convId, prompt string, videos []agent.VideoInput) string {
+//
+// 路径在添加附件时已复制进对话附件目录(attachments.go),这里不再二次复制:
+// 旧做法是每轮往 temp 复制一份带时间戳的副本,既让同一视频在历史里出现多条不同路径,
+// 又会被 7 天清扫删掉,表现为「前几天发的视频现在读不到」。
+func withVideoLinks(prompt string, videos []agent.VideoInput) string {
 	var lines strings.Builder
 	for _, v := range videos {
-		dst, err := copyVideoToTemp(convId, v.Path)
-		if err != nil {
-			fmt.Fprintf(&lines, "- (读取失败:%s) %s\n", err, v.Name)
+		if _, err := os.Stat(v.Path); err != nil {
+			fmt.Fprintf(&lines, "- %s(文件已不存在,无法读取)\n", v.Path)
 			continue
 		}
-		fmt.Fprintf(&lines, "- %s\n", dst)
+		fmt.Fprintf(&lines, "- %s\n", v.Path)
 	}
 	note := promptText("video_attach", map[string]any{"Videos": strings.TrimRight(lines.String(), "\n")})
 	var sb strings.Builder
@@ -147,21 +150,4 @@ func withVideoLinks(convId, prompt string, videos []agent.VideoInput) string {
 	}
 	sb.WriteString(note)
 	return sb.String()
-}
-
-// copyVideoToTemp 把视频复制到对话临时目录(时间戳前缀避免同名覆盖),返回目标路径。
-func copyVideoToTemp(convId, src string) (string, error) {
-	dir, err := imageTempDir(convId)
-	if err != nil {
-		return "", err
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return "", err
-	}
-	dst := filepath.Join(dir, fmt.Sprintf("%d_%s", time.Now().UnixNano(), filepath.Base(src)))
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		return "", err
-	}
-	return dst, nil
 }

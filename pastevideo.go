@@ -14,14 +14,14 @@ import (
  *
  * 用户在输入区 Ctrl+V 粘贴一段视频(从资源管理器复制的文件、或某些截图/录屏工具
  * 放进剪贴板的视频),WebView 里只有 Blob/base64,没有本地路径,而发送侧
- * (agent.VideoInput)需要真实文件路径。这里把 data URI 落盘到与粘贴图片同一个
- * 临时目录(%AppData%\Felix\temp\pasted\),再按 PickedVideo 返回,
+ * (agent.VideoInput)需要真实文件路径。这里把 data URI 落盘到与粘贴图片相同的
+ * 对话附件目录(%AppData%\Felix\attachments\<对话id>\),再按 PickedVideo 返回,
  * 与文件选择、拖放得到的视频附件同构(首帧缩略图 + 时长)。
  */
 
-// SavePastedVideo 把剪贴板视频(data URI)写成临时文件,返回附件信息。
+// SavePastedVideo 把剪贴板视频(data URI)写成该对话的附件文件,返回附件信息。
 // 失败时返回的 PickedVideo.Error 非空(前端按普通附件错误提示处理)。
-func (a *App) SavePastedVideo(dataURI, name string) PickedVideo {
+func (a *App) SavePastedVideo(convId, dataURI, name string) PickedVideo {
 	out := PickedVideo{Name: name}
 	data, ext, err := decodeVideoDataURI(dataURI, name)
 	if err != nil {
@@ -32,16 +32,16 @@ func (a *App) SavePastedVideo(dataURI, name string) PickedVideo {
 		out.Error = fmt.Sprintf("视频超过 %d MB 上限", video.MaxSourceBytes>>20)
 		return out
 	}
-	dir, err := pastedImageDir() // 与粘贴图片共用临时目录
+	dir, err := attachmentDir(convId) // 与粘贴图片共用对话附件目录
 	if err != nil {
-		out.Error = "无法创建临时目录:" + err.Error()
+		out.Error = "无法创建附件目录:" + err.Error()
 		return out
 	}
 	base := pastedFileName(strings.TrimSpace(name), ext)
 	if strings.TrimSpace(name) == "" {
 		base = pastedFileName("粘贴视频", ext)
 	}
-	dst := filepath.Join(dir, base)
+	dst := uniqueFilePath(dir, base)
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		out.Error = "写入失败:" + err.Error()
 		return out

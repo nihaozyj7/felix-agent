@@ -6,32 +6,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 /* ================= 剪贴板粘贴图片 =================
  *
  * 用户在输入区 Ctrl+V 粘贴截图:WebView 里剪贴板图片只有 Blob/base64,没有本地路径,
- * 而发送侧(agent.ImageInput)需要真实文件路径。这里把 data URI 落盘到
- * %AppData%\Felix\temp\pasted\,再按 PickedImage 返回(与文件选择、拖拽的附件同构)。
+ * 而发送侧需要真实文件路径。这里把 data URI 落盘到该对话的附件目录
+ * (%AppData%\Felix\attachments\<对话id>\),再按 PickedImage 返回(与文件选择、
+ * 拖拽的附件同构)。
+ *
+ * 为什么不再落 temp\pasted:temp 下的文件会被 SweepTempImages 按 7 天保留期清掉,
+ * 而粘贴的截图没有别的副本,一旦被清就彻底丢失(历史消息里的路径指向空文件)。
+ * 截图属于对话内容,生命周期应与对话一致 —— 归档在附件目录,删对话时才清理。
  */
 
-// pastedImageDir 返回粘贴图片临时目录(懒创建)。
-func pastedImageDir() (string, error) {
-	base, err := appDataDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(base, "temp", "pasted")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return dir, nil
-}
-
-// SavePastedImage 把剪贴板图片(data URI)写成临时文件,返回附件信息。
+// SavePastedImage 把剪贴板图片(data URI)写成该对话的附件文件,返回附件信息。
 // 失败时返回的 PickedImage.Error 非空(前端按普通附件错误提示处理)。
-func (a *App) SavePastedImage(dataURI, name string) PickedImage {
+func (a *App) SavePastedImage(convId, dataURI, name string) PickedImage {
 	out := PickedImage{Name: name}
 	data, ext, err := decodeImageDataURI(dataURI)
 	if err != nil {
@@ -42,19 +33,19 @@ func (a *App) SavePastedImage(dataURI, name string) PickedImage {
 		out.Error = "图片超过 20MB 上限"
 		return out
 	}
-	dir, err := pastedImageDir()
+	dir, err := attachmentDir(convId)
 	if err != nil {
-		out.Error = "无法创建临时目录:" + err.Error()
+		out.Error = "无法创建附件目录:" + err.Error()
 		return out
 	}
 	base := pastedFileName(name, ext)
-	dst := filepath.Join(dir, base)
+	dst := uniqueFilePath(dir, base)
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		out.Error = "写入失败:" + err.Error()
 		return out
 	}
 	out.Path = dst
-	out.Name = base
+	out.Name = filepath.Base(dst)
 	out.DataURI = dataURI
 	return out
 }
@@ -103,7 +94,8 @@ func imageExtForMime(mimeType string) string {
 	}
 }
 
-// pastedFileName 生成临时文件名:时间戳前缀避免同名覆盖,name 缺失时给默认名。
+// pastedFileName 生成附件文件名:清洗剪贴板给的名字,name 缺失时给默认名。
+// 重名由 uniqueFilePath 追加序号,因此不需要时间戳前缀(看起来就是原始名字)。
 func pastedFileName(name, ext string) string {
 	base := filepath.Base(strings.TrimSpace(name))
 	if base == "" || base == "." || base == string(filepath.Separator) {
@@ -112,12 +104,5 @@ func pastedFileName(name, ext string) string {
 		base += ext
 	}
 	// 去掉可能让路径出问题的字符(剪贴板给的名字不可信)
-	base = strings.Map(func(r rune) rune {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			return '_'
-		}
-		return r
-	}, base)
-	return fmt.Sprintf("%d_%s", time.Now().UnixNano(), base)
+	return sanitizeFileName(base)
 }

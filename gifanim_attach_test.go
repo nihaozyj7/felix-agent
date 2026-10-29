@@ -49,8 +49,8 @@ func TestDetachAnimatedGIFs(t *testing.T) {
 	}
 }
 
-// TestPrepareImagesRoutesAnimatedGIFToVideo 校验端到端分流:支持图片输入的模型
-// 也不会收到动图的首帧静态图,动图改为进入视频列表。
+// TestPrepareImagesRoutesAnimatedGIFToVideo 校验端到端分流:动图不会进图片链路(那会只剩
+// 首帧),而是改挂视频列表;普通图片只发路径。
 func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 	dir := t.TempDir()
 	anim := writeTestGIF(t, dir, "anim.gif", 3)
@@ -63,13 +63,13 @@ func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 		},
 	}
 	a := &App{}
-	a.prepareImages(req, Settings{VisionModels: []string{"m1"}}, "m1")
+	a.prepareImages(req)
 
-	if len(req.VisionImages) != 1 {
-		t.Fatalf("VisionImages 数量 = %d,期望 1(只有 png)", len(req.VisionImages))
+	if len(req.VisionImages) != 0 {
+		t.Fatalf("图片不应再直发 vision,VisionImages = %d 张", len(req.VisionImages))
 	}
-	if req.VisionImages[0].Name != "pic.png" {
-		t.Fatalf("VisionImages[0] = %s,期望 pic.png", req.VisionImages[0].Name)
+	if !strings.Contains(req.Prompt, "pic.png") {
+		t.Fatalf("普通图片应以路径出现在 Prompt 中,实际 %q", req.Prompt)
 	}
 	if len(req.Videos) != 1 || req.Videos[0].Name != "anim.gif" {
 		t.Fatalf("视频列表 = %+v,期望含 anim.gif", req.Videos)
@@ -79,14 +79,14 @@ func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 	}
 }
 
-// TestPrepareImagesAnimatedGIFOnly 校验只有动图时不误入图片链路(不读像素、不拼图片文本)。
+// TestPrepareImagesAnimatedGIFOnly 校验只有动图时不误入图片链路(不拼图片文本)。
 func TestPrepareImagesAnimatedGIFOnly(t *testing.T) {
 	dir := t.TempDir()
 	anim := writeTestGIF(t, dir, "only.gif", 2)
 
 	req := &agent.StreamRequest{Images: []agent.ImageInput{{Path: anim, Name: "only.gif"}}}
 	a := &App{}
-	a.prepareImages(req, Settings{VisionModels: []string{"m1"}}, "m1")
+	a.prepareImages(req)
 
 	if len(req.VisionImages) != 0 {
 		t.Fatalf("VisionImages 数量 = %d,期望 0", len(req.VisionImages))

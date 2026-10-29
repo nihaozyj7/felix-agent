@@ -7,6 +7,32 @@ import (
 	"time"
 )
 
+// 删除对话时一并清掉该对话的附件目录,其它对话的附件不受影响。
+func TestDeleteWorkspaceClearsAttachments(t *testing.T) {
+	isolateAppData(t)
+	src := filepath.Join(t.TempDir(), "pic.png")
+	if err := os.WriteFile(src, []byte("PNG"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := persistAttachment("conv-attach", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := persistAttachment("conv-keep", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deleteWorkspaceNow("conv-attach")
+
+	if fileExists(mine) {
+		t.Fatalf("删除对话后附件仍存在: %q", mine)
+	}
+	if !fileExists(other) {
+		t.Fatalf("误删了其它对话的附件: %q", other)
+	}
+}
+
 // 删除对话:登记同步移除(前端立即可用),磁盘清理在后台完成。
 func TestDeleteWorkspaceAsync(t *testing.T) {
 	isolateAppData(t)

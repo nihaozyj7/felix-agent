@@ -258,6 +258,8 @@ func deleteWorkspaceData(convId, path string, registered bool) {
 	}
 	// 清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)
+	// 清理该对话的附件目录(工作区外 attachments 目录):附件与对话同生命周期
+	clearAttachments(convId)
 }
 
 // workspacePathShared 判断工作区路径是否仍被其它对话映射(用于删除对话时决定是否删文件夹)。

@@ -254,17 +254,17 @@ declare global {
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(图片与视频/图片/视频/所有文件),结果按拖放同一套规则分流 */
-          PickAttachments: () => Promise<DroppedPaths>;
+          PickAttachments: (convId: string) => Promise<DroppedPaths>;
           /** 弹出目录选择框,返回所选目录绝对路径(取消返回空串) */
           PickFolder: () => Promise<string>;
           /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
-          HandleDroppedPaths: (paths: string[]) => Promise<DroppedPaths>;
-          /** 把剪贴板图片(data URI)落盘为临时文件,返回附件信息 */
-          SavePastedImage: (dataUri: string, name: string) => Promise<PickedImage>;
-          /** 把剪贴板视频(data URI)落盘为临时文件,返回附件信息(含首帧缩略图与时长) */
-          SavePastedVideo: (dataUri: string, name: string) => Promise<PickedVideo>;
+          HandleDroppedPaths: (convId: string, paths: string[]) => Promise<DroppedPaths>;
+          /** 把剪贴板图片(data URI)落盘为对话附件,返回附件信息 */
+          SavePastedImage: (convId: string, dataUri: string, name: string) => Promise<PickedImage>;
+          /** 把剪贴板视频(data URI)落盘为对话附件,返回附件信息(含首帧缩略图与时长) */
+          SavePastedVideo: (convId: string, dataUri: string, name: string) => Promise<PickedVideo>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           /* 工具显示名与附图上限(前端兜底表的单一来源) */

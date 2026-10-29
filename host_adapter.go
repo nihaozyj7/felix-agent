@@ -167,9 +167,9 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		a.engine = agent.NewEngine(a)
 		a.engine.SetBaseContext(a.ctx)
 	}
-	// 图片预处理:支持图片 → data URI 直发;不支持 → 复制临时目录生成链接文本
-	a.prepareImages(&req, cfg, model)
-	// 视频预处理:一律复制到对话临时目录后以路径文本随消息附带,由模型自行决定是否调 view_video
+	// 图片预处理:一律只把本地路径拼进消息,由模型自行决定是否调 view_image
+	a.prepareImages(&req)
+	// 视频预处理:与图片同构,只发路径,由模型自行决定是否调 view_video
 	a.prepareVideos(&req)
 	ws, _ := workspaceFor(req.ConvId)
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
