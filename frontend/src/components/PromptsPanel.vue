@@ -4,7 +4,7 @@
  * 左侧列出可编辑片段(系统提示词 / 内置工具描述),右侧编辑 + 预览 + 重置。
  * 实际读写由 App.vue 封装的 Go 方法完成(覆盖文件在 %AppData%\Felix\prompts\)。
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import type { PromptInfo } from '../types';
 
 const props = defineProps<{
@@ -24,7 +24,19 @@ const props = defineProps<{
 
 const items = ref<PromptInfo[]>([]);
 const activeKey = ref('');
+/**
+ * 编辑区文本。**注意:textarea 不绑定 :value / v-model**。
+ * 若把 state 绑到 value,任何一次父级重渲染(设置面板的自动扫描、滚动高亮切换等)
+ * 都会在 patch 时比较 el.value 与 state:中文输入法组合期间 DOM 里是临时组合文本,
+ * 与 state 不同,于是 Vue 把旧文本写回 DOM —— 组合被打断,表现为「退格/空格没反应,
+ * 中文还能打(可继续开新的组合)」。所以编辑区改成半受控:渲染期完全不碰 DOM 值,
+ * 只在片段切换 / 保存 / 重置这些「程序主动换内容」的时机手动同步(见 syncDom)。
+ */
 const text = ref('');
+/** textarea 元素(手动同步 DOM 值用) */
+const taRef = ref<HTMLTextAreaElement | null>(null);
+/** 输入法组合中:期间不把 DOM 内容写回 state(组合结束由 compositionend 收口) */
+let composing = false;
 const loading = ref(false);
 const loadError = ref('');
 const msg = ref<{ ok: boolean; text: string } | null>(null);
@@ -43,6 +55,34 @@ const errText = (e: unknown): string => {
   return m ? m : String(e);
 };
 
+/** 把程序侧文本写进 textarea(DOM 唯一被程序改动的时机;未挂载时下次渲染前生效) */
+const syncDom = async (v: string): Promise<void> => {
+  await nextTick();
+  const ta = taRef.value;
+  if (!ta) return;
+  if (ta.value !== v) ta.value = v;
+  ta.setSelectionRange(v.length, v.length);
+};
+
+/** 切换/加载片段:state 与 DOM 一起换 */
+const setText = (v: string): void => {
+  text.value = v;
+  void syncDom(v);
+};
+
+/** 用户输入(组合期间忽略,组合结束后一次性收口,避免与输入法抢内容) */
+const onInput = (e: Event): void => {
+  if (composing) return;
+  text.value = (e.target as HTMLTextAreaElement).value;
+};
+const onCompositionStart = (): void => {
+  composing = true;
+};
+const onCompositionEnd = (e: Event): void => {
+  composing = false;
+  text.value = (e.target as HTMLTextAreaElement).value;
+};
+
 async function reload() {
   loading.value = true;
   loadError.value = '';
@@ -51,7 +91,7 @@ async function reload() {
     items.value = list;
     if (!list.some((i) => i.key === activeKey.value)) activeKey.value = list[0]?.key ?? '';
     const a = list.find((i) => i.key === activeKey.value);
-    text.value = a ? a.current : '';
+    setText(a ? a.current : '');
     preview.value = '';
   } catch (e) {
     loadError.value = errText(e);
@@ -66,7 +106,7 @@ function select(key: string) {
   if (dirty.value && !window.confirm('当前片段有未保存的改动,切换后将丢失。确定切换?')) return;
   activeKey.value = key;
   const a = items.value.find((i) => i.key === key);
-  text.value = a ? a.current : '';
+  setText(a ? a.current : '');
   msg.value = null;
   preview.value = '';
 }
@@ -157,7 +197,15 @@ onMounted(reload);
           <span class="hint">工具描述不做模板替换,整段替换原有说明。</span>
         </div>
 
-        <textarea v-model="text" class="qs-input pm-text mono" spellcheck="false" :rows="active.kind === 'tool' ? 6 : 14" />
+        <textarea
+          ref="taRef"
+          class="qs-input pm-text mono"
+          spellcheck="false"
+          :rows="active.kind === 'tool' ? 6 : 14"
+          @input="onInput"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
+        />
 
         <div class="pm-actions">
           <button type="button" class="btn-solid" :disabled="!dirty" @click="save">保存</button>
