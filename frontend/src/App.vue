@@ -556,6 +556,59 @@ const interruptDetail = (err: string | undefined, modelName: string, requestId: 
     `时间:${new Date().toLocaleString()}`,
   ].join('\n');
 
+/* ---------- 后续推荐:回复正常结束后,AI 猜几句「用户接下来可能会发」的话 ---------- */
+
+/** 各对话最近一次生成的推荐(无 key / 空数组 = 不显示) */
+const followups = ref<Record<string, string[]>>({});
+/** 每个对话的在途请求序号:用户已发新消息或收起时,旧请求的返回结果直接丢弃 */
+const followupTokens = new Map<string, number>();
+
+/** 当前对话要展示的推荐短句 */
+const activeFollowups = computed(() => (activeId.value ? followups.value[activeId.value] || [] : []));
+
+/** 清掉某对话的推荐(新请求开始 / 异常结束 / 用户收起),并让在途请求作废 */
+const clearFollowups = (convId: string) => {
+  if (!convId) return;
+  followupTokens.set(convId, (followupTokens.get(convId) || 0) + 1);
+  if (!followups.value[convId]) return;
+  const next = { ...followups.value };
+  delete next[convId];
+  followups.value = next;
+};
+
+/** 点击某条推荐 → 直接作为新消息发出(等同用户手动输入这句并发送) */
+const pickFollowup = (text: string) => {
+  const t = text.trim();
+  if (!t) return;
+  if (activeId.value) clearFollowups(activeId.value);
+  sendMessage(t);
+};
+
+/** 正常结束后请求一次推荐:用当前对话模型、关闭思考,
+ *  只带最近几条用户提问与 AI 最后回复的末尾(截取在后端统一做)。
+ *  失败/关闭开关/浏览器预览一律静默——推荐只是锦上添花,不该打扰用户。 */
+const requestFollowups = (convId: string, modelName: string, lastReply: string) => {
+  if (!convId) return;
+  clearFollowups(convId);
+  if (!settings.value.followupSuggest) return;
+  const go = window.go;
+  if (!go?.main?.App?.GenerateSuggestions) return;
+  const conv = conversations.value.find((c) => c.id === convId);
+  const userMessages = (conv?.messages || [])
+    .filter((m) => m.role === 'user' && (m.text || '').trim())
+    .map((m) => m.text as string)
+    .slice(-5);
+  const token = followupTokens.get(convId) || 0;
+  go.main.App.GenerateSuggestions({ model: modelName, userMessages, lastReply: lastReply || '' })
+    .then((res) => {
+      /* 期间用户又发了消息 / 收起了推荐 / 又结束了一轮 → 本次结果作废 */
+      if ((followupTokens.get(convId) || 0) !== token) return;
+      if (res.error || !res.items || !res.items.length) return;
+      followups.value = { ...followups.value, [convId]: res.items.slice(0, 3) };
+    })
+    .catch(() => undefined);
+};
+
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
   convId: string,
@@ -578,6 +631,8 @@ const sendPrompt = (
   }
 ) => {
   const { appendUser, history, isFirst, compacted, images, videos, files, resumeMsgId } = opts;
+  /* 新一轮开始 → 上一轮的推荐已过期(先清掉,免得点了一条推荐却又触发新一轮) */
+  clearFollowups(convId);
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
   let compactedCount = compacted?.count || 0;
   const go = window.go;
@@ -779,6 +834,8 @@ const sendPrompt = (
         player.markDone(ev);
         /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
         generateMeta();
+        /* 正常结束(非异常中断、非用户停止)→ 猜几句用户接下来可能发的话 */
+        requestFollowups(convId, reqModel, ev.content || '');
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
         break;
@@ -790,6 +847,8 @@ const sendPrompt = (
         clearConvAsks(convId);
         /* 异常结束不算任务完成,清掉可能残留的完成标识 */
         clearConvDone(convId);
+        /* 异常结束不推荐后续输入(推荐只在正常结束后出现,且此时内容不可信) */
+        clearFollowups(convId);
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
         player.abort(ev);
@@ -1822,6 +1881,9 @@ const toggleTheme = () =>
       :queued="activeId ? queuedFor(activeId) : []"
       :on-send-queued-now="(queueId: string) => { if (activeId) sendQueuedNow(activeId, queueId); }"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
+      :suggestions="activeFollowups"
+      :on-pick-suggestion="pickFollowup"
+      :on-close-suggestions="() => { if (activeId) clearFollowups(activeId); }"
       :on-attach="pickAttachments"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
