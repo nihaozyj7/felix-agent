@@ -452,12 +452,12 @@
   .step-meta .dot.done { background: var(--success); }
   .step-meta .dot.denied { background: var(--warning); }
   .step-meta .dot.error { background: var(--error); }
-  .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; transition: transform 200ms ease; }
+  .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; transition: transform 200ms var(--ease-out-soft); }
   .step.open > .step-head .step-chevron { transform: rotate(180deg); }
   .step-body {
     display: grid;
     grid-template-rows: 0fr;
-    transition: grid-template-rows 240ms ease;
+    transition: grid-template-rows 240ms var(--ease-out-soft);
   }
   .step.open > .step-body { grid-template-rows: 1fr; }
   .step-inner { @apply overflow-hidden min-h-0; }
@@ -592,7 +592,7 @@
    * 不再比正文多缩进 6px;hover 底色仍能外扩到卡片内边距里,保持一点呼吸感。 */
   .round-tools {
     @apply flex items-center gap-1.5 min-w-0 -mx-1.5 px-1.5 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
-    transition: background 150ms ease, color 150ms ease;
+    transition: background 150ms var(--ease-out-soft), color 150ms var(--ease-out-soft);
   }
   .round-tools:hover {
     @apply bg-hover-overlay;
@@ -671,7 +671,7 @@
      * max-width 过渡需要一个有限起点:取足够大的值,大于内容宽时元素仍是内容宽,不影响显示。 */
     max-width: 12em;
     overflow: hidden;
-    transition: max-width 240ms ease, opacity 160ms ease;
+    transition: max-width 240ms var(--ease-out-soft), opacity 160ms var(--ease-out-soft);
   }
   /* 放不下(被新调用挤出左侧)的那一条:收起 + 淡出,形成「被挤进去」的观感 */
   .round-tool-chip.stripped {
@@ -680,7 +680,7 @@
   }
   /* 新插入的调用:从右侧滑入 + 淡入 */
   .round-tool-chip.entering {
-    animation: tool-chip-in 200ms ease-out both;
+    animation: tool-chip-in 220ms var(--ease-out-soft) both;
   }
   /* 历史气泡(非流式)里的工具条不播动画:直接呈现最终形态。
    * 打开历史对话时,首次布局会把放不下的旧调用收起——不加这条的话会看到它们"演一遍"
@@ -729,7 +729,7 @@
   .round-tools-chevron {
     @apply w-3 h-3 flex-none opacity-60;
     transform: rotate(-90deg);
-    transition: transform 200ms ease;
+    transition: transform 200ms var(--ease-out-soft);
   }
   .round-tools-chevron.is-open {
     transform: rotate(0deg);
@@ -1334,9 +1334,10 @@
   0%, 100% { transform: translateY(0.1em); opacity: 0.45; }
   40% { transform: translateY(-0.16em); opacity: 1; }
 }
-/* 工具调用条里新调用的滑入(由 .round-tool-chip.entering 引用) */
+/* 工具调用条里新调用的滑入(由 .round-tool-chip.entering 引用)
+ * 位移压到 6px:曲线本身末段极缓,位移再大就会显得"甩进来";小位移 + 长尾才像被放到位置上 */
 @keyframes tool-chip-in {
-  from { opacity: 0; transform: translateX(8px); }
+  from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: none; }
 }
 
