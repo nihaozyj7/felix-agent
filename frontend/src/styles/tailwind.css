@@ -708,10 +708,52 @@
     content: '，';
     @apply opacity-60;
   }
+  /* ---- 推进链轨:正在执行的那一步,左边不放逗号,改放一小段带填充动画的轨道 ----
+   * 逗号只说明「并列」,而这一条是"进度正走到这里"——填满的轨道把顺序与推进表达出来。
+   *
+   * 实现上只用伪元素替换掉那一个分隔符,不新增 DOM 节点:工具条的宽度测量(layoutStrip)
+   * 按「一个分隔 ≈ 1em + gap(实测 15.5px)」估算,链轨实际占 10px + gap = 14px,
+   * 仍有余量,所以完全不用改测量逻辑,也就没有自激收缩的风险。
+   * 名字后面的转圈继续表示"正在执行",这条链轨表示"推进到这一步",语义不重复。 */
+  .round-tool-chip.running {
+    position: relative;
+  }
+  .round-tool-chip.running::before {
+    content: '';
+    @apply flex-none;
+    width: 10px;
+    height: 2px;
+    border-radius: 1px;
+    /* 覆盖掉逗号的 opacity-60:链轨要看清轨迹,不能整体发灰 */
+    opacity: 1;
+    /* 轨道底:淡到只是一条痕迹,不参与视觉重量 */
+    background: color-mix(in srgb, var(--status) 30%, transparent);
+  }
+  /* 填充条:压在同一段轨道上,从左向右长满表示这一步已走到
+   * (纯 transform,不触发重排;50% 后回落到半透明,停在"已到位"而不是一直高亮) */
+  .round-tool-chip.running::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 10px;
+    height: 2px;
+    margin-top: -1px;
+    border-radius: 1px;
+    background: var(--status);
+    transform-origin: left center;
+    animation: tool-link-fill 900ms var(--ease-out-soft) infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .round-tool-chip.running::after { animation: none; transform: scaleX(1); opacity: 0.55; }
+  }
   /* 行首那个可见的调用不带前导逗号(左边那条已被收起,否则行首会孤零零一个「，」);
    * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。 */
   .round-tool-chip.first-visible::before,
-  .round-tool-chip.stripped::before {
+  .round-tool-chip.stripped::before,
+  /* 行首没有"前一步",链轨也就没有意义,连填充条一起不画 */
+  .round-tool-chip.first-visible::after,
+  .round-tool-chip.stripped::after {
     content: none;
   }
   /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行。
@@ -1348,6 +1390,11 @@
 @keyframes tool-chip-in {
   from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: none; }
+}
+/* 推进链轨的填充(由 .round-tool-chip.running::after 引用) */
+@keyframes tool-link-fill {
+  0% { transform: scaleX(0); opacity: 1; }
+  70%, 100% { transform: scaleX(1); opacity: 0.55; }
 }
 
 /* 滑杆(SettingsModal 温度/阈值滑杆;伪元素无法 @apply,保留普通 CSS) */
