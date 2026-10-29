@@ -56,8 +56,8 @@ let settling = false;
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
 
-/* 是否仍有消息在流式接收或播放 */
-const anyLive = computed(() => props.streaming || props.messages.some((m) => m.streaming));
+/* 注:模板仍接收 streaming(父组件用于别的判断),但「是否跟随」不再依赖它,
+ * 完全由视口向上位移 / wheel / touchmove 这些明确的用户意图决定。 */
 
 /* 「继续」只属于最新一轮:中断提示条作为历史痕迹常驻,但按钮只挂在最后一条消息上。
  * 之前的中断视为已过期(用户此时可能已经发了新消息、换了话题,重发旧请求没有意义)。 */
@@ -226,9 +226,19 @@ function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
   let frames = 0;
   let lastKey = Number.NaN;
   let stable = 0;
+  /* 上一帧我们自己设置到的位置:用来识别「用户反向拖动」(视口比我们设置的更靠上) */
+  let applied = -1;
   settling = true;
   const step = () => {
+    /* 收敛滚动每帧都会把视口重新设到目标位置:用户此刻若正拖着滚动条往上翻,
+     * 会被反复拉回底部(表现就是「怎么拖都翻不上去」)。检测到反向位移就中止收敛。 */
+    if (applied >= 0 && el.scrollTop < applied - 4) {
+      settling = false;
+      follow = false;
+      return;
+    }
     el.scrollTop = compute(el);
+    applied = el.scrollTop;
     syncViewport();
     measure();
     const key = el.scrollHeight + el.scrollTop;
@@ -298,10 +308,14 @@ watch(
 );
 
 /* 滚动:只维护「是否在底部」与「回到底部恢复跟随」。
- * 取消跟随交给明确的用户意图(wheel / touchmove),避免内容长高引发的被动位移被误判。 */
+ * 取消跟随交给明确的用户意图(wheel / touchmove / 视口向上位移),避免内容长高引发的被动位移被误判。 */
+/** 上一次 scroll 事件时的视口位置(用于识别用户主动向上位移) */
+let lastTop = 0;
 const handleScroll = () => {
   const el = containerRef.value;
   if (!el) return;
+  const prevTop = lastTop;
+  lastTop = el.scrollTop;
   syncViewport();
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   atBottom.value = nearBottom;
@@ -309,8 +323,15 @@ const handleScroll = () => {
    * 离开底部改用「视口顶部偏移」坐标系,按用户实际位置计算窗口 */
   tailAnchored.value = nearBottom;
   if (settling) return; // 程序化滚动期间不动跟随状态
+  /* 视口向上位移 = 用户要往上翻页(拖滚动条、滚轮、PageUp 都算)。
+   * 旧实现只在「还有消息在流式」时才据此取消跟随,于是回复结束后的普通对话里
+   * 往上拖会被一直判定为「仍在跟随」,随后任何内容尺寸变化(高度补测、图片载入、
+   * 渲染窗口回填)都会把视口吸回底部,表现为「一往上翻就被弹回去」。 */
+  if (el.scrollTop < prevTop - 1) {
+    follow = false;
+    return;
+  }
   if (nearBottom) follow = true;
-  else if (anyLive.value) follow = false;
 };
 
 /* 滚轮上滑 = 明确的用户意图,立即取消跟随 */
