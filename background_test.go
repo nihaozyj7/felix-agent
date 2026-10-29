@@ -31,6 +31,26 @@ func bgCall(t *testing.T, name string, ctx context.Context, args any) (string, e
 	return tool.Handler(ctx, marshalArgs(t, args))
 }
 
+// bgReadCall / bgWaitCall / bgKillCall 合并成 background(action=...) 后的便捷调用:
+// 自动补 action 参数,其余参数原样传。
+func bgReadCall(t *testing.T, ctx context.Context, args map[string]any) (string, error) {
+	t.Helper()
+	args["action"] = "read"
+	return bgCall(t, "background", ctx, args)
+}
+
+func bgWaitCall(t *testing.T, ctx context.Context, args map[string]any) (string, error) {
+	t.Helper()
+	args["action"] = "wait"
+	return bgCall(t, "background", ctx, args)
+}
+
+func bgKillCall(t *testing.T, ctx context.Context, args map[string]any) (string, error) {
+	t.Helper()
+	args["action"] = "kill"
+	return bgCall(t, "background", ctx, args)
+}
+
 // extractBgID 从启动返回文本中提取任务 id
 func extractBgID(t *testing.T, out string) string {
 	t.Helper()
@@ -102,7 +122,7 @@ func TestBgLifecycle(t *testing.T) {
 	waitBgExited(t, app, id, 10*time.Second)
 
 	// read_background 读到完整输出与退出状态
-	rout, err := bgCall(t, "read_background", ctx, map[string]any{"task_id": id})
+	rout, err := bgReadCall(t, ctx, map[string]any{"task_id": id})
 	if err != nil {
 		t.Fatalf("read_background 失败: %v", err)
 	}
@@ -114,7 +134,7 @@ func TestBgLifecycle(t *testing.T) {
 	}
 
 	// offset 续读:传大 offset 应返回暂无新输出
-	rout2, err := bgCall(t, "read_background", ctx, map[string]any{"task_id": id, "offset": 999999})
+	rout2, err := bgReadCall(t, ctx, map[string]any{"task_id": id, "offset": 999999})
 	if err != nil {
 		t.Fatalf("offset 续读失败: %v", err)
 	}
@@ -138,12 +158,12 @@ func TestBgKill(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // 等进程真正起来
 
 	// 确认运行中
-	rout, _ := bgCall(t, "read_background", ctx, map[string]any{"task_id": id})
+	rout, _ := bgReadCall(t, ctx, map[string]any{"task_id": id})
 	if !strings.Contains(rout, "运行中") {
 		t.Fatalf("长驻进程状态应为运行中,got:\n%s", rout)
 	}
 
-	kout, err := bgCall(t, "kill_background", ctx, map[string]any{"task_id": id})
+	kout, err := bgKillCall(t, ctx, map[string]any{"task_id": id})
 	if err != nil {
 		t.Fatalf("kill_background 失败: %v", err)
 	}
@@ -152,7 +172,7 @@ func TestBgKill(t *testing.T) {
 	}
 
 	// 重复 kill:已退出,幂等
-	kout2, err := bgCall(t, "kill_background", ctx, map[string]any{"task_id": id})
+	kout2, err := bgKillCall(t, ctx, map[string]any{"task_id": id})
 	if err != nil {
 		t.Fatalf("重复 kill 失败: %v", err)
 	}
@@ -172,18 +192,18 @@ func TestBgConvIsolation(t *testing.T) {
 		t.Fatalf("后台启动失败: %v", err)
 	}
 	id := extractBgID(t, out)
-	defer bgCall(t, "kill_background", ctxA, map[string]any{"task_id": id})
+	defer bgKillCall(t, ctxA, map[string]any{"task_id": id})
 
 	ctxB := bgCtx(t.TempDir(), "convB", app)
-	if _, err := bgCall(t, "read_background", ctxB, map[string]any{"task_id": id}); err == nil || !strings.Contains(err.Error(), "不属于当前对话") {
+	if _, err := bgReadCall(t, ctxB, map[string]any{"task_id": id}); err == nil || !strings.Contains(err.Error(), "不属于当前对话") {
 		t.Fatalf("跨对话 read 应被拒绝,got %v", err)
 	}
-	if _, err := bgCall(t, "kill_background", ctxB, map[string]any{"task_id": id}); err == nil || !strings.Contains(err.Error(), "不属于当前对话") {
+	if _, err := bgKillCall(t, ctxB, map[string]any{"task_id": id}); err == nil || !strings.Contains(err.Error(), "不属于当前对话") {
 		t.Fatalf("跨对话 kill 应被拒绝,got %v", err)
 	}
 
 	// 本对话仍可读
-	if _, err := bgCall(t, "read_background", ctxA, map[string]any{"task_id": id}); err != nil {
+	if _, err := bgReadCall(t, ctxA, map[string]any{"task_id": id}); err != nil {
 		t.Fatalf("本对话 read 应成功: %v", err)
 	}
 }
@@ -201,7 +221,7 @@ func TestBgWait(t *testing.T) {
 	}
 	id := extractBgID(t, out)
 
-	wout, err := bgCall(t, "wait_background", ctx, map[string]any{"task_id": id, "timeout": 30})
+	wout, err := bgWaitCall(t, ctx, map[string]any{"task_id": id, "timeout": 30})
 	if err != nil {
 		t.Fatalf("wait_background 失败: %v", err)
 	}
@@ -214,7 +234,7 @@ func TestBgWait(t *testing.T) {
 func TestBgUnknownTask(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
-	if _, err := bgCall(t, "read_background", ctx, map[string]any{"task_id": "bg-nope"}); err == nil {
+	if _, err := bgReadCall(t, ctx, map[string]any{"task_id": "bg-nope"}); err == nil {
 		t.Fatal("未知任务 id 应报错")
 	}
 }
