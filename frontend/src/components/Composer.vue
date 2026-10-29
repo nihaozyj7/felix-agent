@@ -132,8 +132,9 @@ interface AttachItem {
   durationSec?: number;
 }
 
-/** 托盘条目固定 132px 宽,名字可用宽度约 89px;11.5px 字号下一个半角字符约 6.2px ⇒ 14 个单位。 */
-const ATTACH_NAME_UNITS = 14;
+/** 托盘条目的名字上限:max-width 220px 下名字可用约 171px,11.5px 字号下一个半角字符约 6.2px
+ *  ⇒ 27 个单位(≈167px,留 4px 余量防估算偏差)。短名字不受影响(chip 自适应收窄)。 */
+const ATTACH_NAME_UNITS = 27;
 
 /** 图片缩略图:按路径向宿主要 ≤320px 小图(模块级缓存,见 composables/useImageThumbs)。
  *  不再让后端把整份文件读成 base64 过 IPC —— 20MB 的图会变成 27MB 字符串。 */
@@ -177,7 +178,7 @@ const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<strin
     }
   }
   for (const [p, it] of byPath) if (!seen.has(p)) ordered.push(it);
-  // 托盘条目固定 132px 宽,名字可用宽度约 89px;11.5px 字号下一个半角字符约 6.2px ⇒ 14 个单位。
+  // 名字只在超过条目最大宽度时才中间省略(决定 chip 宽度的仍是短名本身)
   return ordered.map((it) => ({ ...it, shortName: middleEllipsis(it.name, ATTACH_NAME_UNITS) }));
 });
 
