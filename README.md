@@ -64,8 +64,9 @@
 ├── imageattach.go      # 输入区图片附件:data URI 读取、发送前按模型能力预处理(选择入口见 attachpick.go)
 ├── videoattach.go      # 输入区视频附件:首帧缩略图、发送时附路径(由模型按需调 view_video)
 ├── attachpick.go       # 附件统一入口:PickAttachments(任意文件/图片/视频同一对话框,「所有文件」为首选过滤器)、PickFolder(选文件夹)
-├── clipboard.go        # 剪贴板「任意对象」粘贴:PasteClipboardAttachments 读 CF_HDROP 路径后走同一套分流
-├── clipboard_windows.go # Win32 剪贴板文件路径读取(DragQueryFileW,不解码内容,文件夹也能拿到)
+├── clipboard.go        # 剪贴板「任意对象」粘贴:PasteClipboardAttachments 读 CF_HDROP 路径后走同一套分流,无文件时读位图对象落盘
+├── clipboard_windows.go # Win32 剪贴板读取:CF_HDROP 文件路径(DragQueryFileW)、注册格式 PNG/JFIF、CF_DIBV5/CF_DIB 位图
+├── clipboard_bitmap.go # 剪贴板 DIB 位图解码:dibToPNG(BI_RGB/BI_BITFIELDS 的 8/16/24/32 位,alpha 全 0 视为不透明)
 ├── pastevideo.go       # 剪贴板视频粘贴:SavePastedVideo 把 data URI 落盘成临时文件换取真实路径
 ├── view_video.go       # 内置工具 view_video:视频文件 / 连续帧+间隔 两路输入,480P 抽帧合成后送入视觉通道
 ├── video_helper.go     # 视频代看模型:当前模型不支持视频时转调设置中的模型并回填文字结论
