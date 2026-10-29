@@ -363,11 +363,13 @@ onBeforeUnmount(() => {
     <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
       <LogoMark />
     </div>
-    <!-- 内容列:本身不限宽,正文气泡与操作行一起收窄到 90%。操作行不再脱离限宽:
-     * 脱离后耗时统计会贴到内容区最右端、与气泡视觉脱离;统计行精简掉 token 与缓存后
-     * 按钮行变窄,90% 已足够容纳 6 个带字按钮。 -->
+    <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
+     *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
+     *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
+     *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
+     *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
     <div class="flex-1 min-w-0 flex flex-col gap-1">
-      <div class="max-w-[90%] min-w-0 flex flex-col gap-1.5">
+      <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
@@ -429,7 +431,8 @@ onBeforeUnmount(() => {
           </div>
           <pre v-if="interruptOpen" class="msg-interrupt-detail">{{ msg.interrupt.detail }}</pre>
         </div>
-        <!-- 操作行:与正文同宽(一起受内容列 90% 限宽约束),耗时统计因此紧贴气泡右缘 -->
+        <!-- 操作行:与正文同属自适应宽度列,它决定了列的宽度下限(按钮单行排开不换行);
+         * 不在正文宽度内再撑开,耗时统计因此紧贴气泡右缘 -->
         <div class="flex items-center gap-2 px-1">
           <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
           <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
