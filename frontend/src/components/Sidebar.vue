@@ -200,6 +200,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
             :active="c.id === activeId"
             :waiting="waitingIds?.has(c.id)"
             :done="doneIds?.has(c.id)"
+            indent
             :on-select="onSelect"
             :on-delete="onDelete"
             :on-rename="onRename"

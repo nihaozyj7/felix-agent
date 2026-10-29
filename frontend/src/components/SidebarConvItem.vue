@@ -20,6 +20,8 @@ const props = defineProps<{
   waiting?: boolean;
   /** 任务已完成、用户尚未查看(App 侧在对话正常结束后标记,切到该对话即清除) */
   done?: boolean;
+  /** 组内缩进(分组模式下表示隶属某个工作区项目) */
+  indent?: boolean;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   /** 重命名对话(id, 新标题) */
@@ -162,9 +164,9 @@ onBeforeUnmount(() => {
     :class="[
       active ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
-      /* 左内边距固定:6px + 自身 2px 左边框 = 8px,与上方分组标头图标(px-2)的左沿齐平;
-         隶属项目的对话项不再缩进,标题直接顶到图标那一列 */
-      'pl-1.5',
+      /* 左内边距:与上方分组标头的左沿(px-2 = 8px,减去自身 2px 左边框)对齐;
+         分组模式隶属项目时留一段缩进,但比标头图标往后只一点 */
+      indent ? 'pl-[18px]' : 'pl-1.5',
     ]"
     role="button"
     tabindex="0"
