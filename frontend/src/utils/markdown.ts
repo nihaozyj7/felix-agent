@@ -82,10 +82,15 @@ export function markdownToBlocks(md: string): Block[] {
     // 数据行行尾的 `|` 同样可选。
     if (isTableStart(lines, i)) {
       const headers = splitTableRow(line);
+      /* 数据行按表头列数补齐(缺的列补空单元格):列数写少的行也能正常进表格,
+       * 多出来的单元格保留不截断,避免丢内容 */
+      const cols = headers.length;
+      const normalize = (cells: string[]) =>
+        cells.length >= cols ? cells : [...cells, ...new Array(cols - cells.length).fill('')];
       i += 2; // 跳过表头与分隔行
       const rows: string[][] = [];
       while (i < lines.length && isTableDataRow(lines[i])) {
-        rows.push(splitTableRow(lines[i]));
+        rows.push(normalize(splitTableRow(lines[i])));
         i++;
       }
       blocks.push({ type: 'table', headers, rows, start });
@@ -168,28 +173,51 @@ function splitTableDelimiter(rawLine: string): string[] | null {
   return cells.every((c) => /^\s*:?-+:?\s*$/.test(c)) ? cells : null;
 }
 
-/** 是否表格表头候选行:至少含一个未转义竖线且能切出 ≥2 个单元格 */
+/** 是否显式带竖线(行首或行尾有 `|`):单列表格必须靠它区分「普通文本 + 分割行」 */
+function hasPipeMark(t: string): boolean {
+  return t.startsWith('|') || t.endsWith('|');
+}
+
+/** 是否表格表头候选行:含未转义竖线,且能切出「≥2 个单元格」或「单列但显式带竖线」。
+ * 单列表格(`| 项目 |` / `| --- |` 形态)是模型常见输出,旧实现要求 ≥2 格,于是
+ * 整张表退化为原文段落;但单列判定必须要求显式竖线,否则 `文本\n---`
+ * (setext 标题 / 分割线)会被误判成表格。 */
 function isTableHeaderCandidate(rawLine: string): boolean {
   const t = stripToolLine(rawLine).trim();
   if (!t.includes('|') || t.startsWith('```')) return false;
-  return splitTableRow(t).length >= 2;
+  const cells = splitTableRow(t);
+  return cells.length >= 2 || (cells.length === 1 && hasPipeMark(t));
 }
 
-/** 是否为表格起点:当前行像表头,且下一行是「列数与表头一致」的分隔行。
- * 列数一致性是 GFM 的要求,也能防止 `a | b` 后紧跟 `---` 分割线时误判成表格。 */
+/** 是否为表格起点:当前行像表头,且下一行是分隔行。
+ * 列数一致是 GFM 的要求(也能防止 `a | b` 后紧跟 `---` 分割线时误判成表格);
+ * 但模型的列数常有小误差(表头 3 列、分隔行 2 列),两边都 ≥2 时仍按表头列数成表,
+ * 比整张表退化成原文更符合预期。 */
 function isTableStart(lines: string[], i: number): boolean {
   if (i + 1 >= lines.length) return false;
   if (!isTableHeaderCandidate(lines[i])) return false;
+  const headerT = stripToolLine(lines[i]).trim();
   const delim = splitTableDelimiter(lines[i + 1]);
   if (!delim) return false;
-  return delim.length === splitTableRow(lines[i]).length;
+  const headerLen = splitTableRow(headerT).length;
+  if (delim.length === headerLen) {
+    /* 单列表格要求表头与分隔行都显式带竖线(否则与 setext 标题冲突) */
+    if (headerLen >= 2) return true;
+    return hasPipeMark(headerT) && hasPipeMark(stripToolLine(lines[i + 1]).trim());
+  }
+  return headerLen >= 2 && delim.length >= 2;
 }
 
-/** 是否表格数据行:含 `|` 且能切出 ≥2 个单元格(排除围栏代码块) */
+/** 是否表格数据行:含 `|` 且能切出「≥2 个单元格」或「单列但显式带竖线」。
+ * 数据行的列数不要求与表头一致(缺的列渲染时补空),否则列数写少的行会
+ * 直接掉出表格、以 `| ... |` 原文显示在表头下面。
+ * 再次出现的分隔行(`|---|`)按表格结束处理,不当作数据行。 */
 function isTableDataRow(rawLine: string): boolean {
   const t = stripToolLine(rawLine).trim();
   if (!t.includes('|') || t.startsWith('```')) return false;
-  return splitTableRow(t).length >= 2;
+  if (splitTableDelimiter(t)) return false;
+  const cells = splitTableRow(t);
+  return cells.length >= 2 || (cells.length === 1 && hasPipeMark(t));
 }
 
 /**
