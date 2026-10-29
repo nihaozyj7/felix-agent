@@ -581,6 +581,10 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
+    /* 下方两角归零:托盘底边与输入区顶部分割线共线,条目要读作「贴在线上的标签」,
+     * 下方留圆角会在贴线处露出两个缺口。只保上方圆角。 */
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
     background: var(--sidebar);
     /* 条目主体点击无动作(只有 × 移除、hover 出预览),所以用箭头而不是手型,避免误导可点;
      * 显式 default 也阻止浏览器对内部文本套用 I-beam(文本编辑光标)。 */
