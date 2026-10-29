@@ -163,6 +163,96 @@ const removeItem = (it: AttachItem): void => {
   else props.onRemoveFile(it.path);
 };
 
+/* ============ 单行折叠(溢出收进「+N」) ============
+ * 托盘固定单行:放不下的条目不再换行,折叠成末尾的「+N」按钮(R3 点开看全部)。
+ * 折叠个数靠实测宽度得出,每个条目的自然宽度按 path 缓存 —— 条目被折叠出 DOM 后
+ * 宽度就量不到了,不缓存的话窗口一变窄就会一路塌缩到只剩一个,再也长不回来。
+ * 计算只依赖「缓存宽度 + 容器宽度」,不做「先渲染全部再裁」的循环,避免自激抖动。 */
+const TRAY_GAP = 6; // 与 .attach-tray 的 gap-1.5 一致
+const TRAY_PLUS_W = 52; // 「+N」按钮(含与前一项的间距),按三位数预留
+const trayEl = ref<HTMLElement | null>(null);
+const chipEls = ref<(HTMLElement | null)[]>([]);
+const setChipEl = (el: unknown, i: number): void => {
+  chipEls.value[i] = (el as HTMLElement) ?? null;
+};
+const chipWidths = new Map<string, number>();
+/** 托盘里实际展示的条目数(Infinity = 全部展示) */
+const visibleCount = ref(Number.POSITIVE_INFINITY);
+const visibleItems = computed(() => attachItems.value.slice(0, visibleCount.value));
+const hiddenCount = computed(() => Math.max(0, attachItems.value.length - visibleItems.value.length));
+
+let measureRaf = 0;
+let trayObserver: ResizeObserver | null = null;
+const scheduleMeasure = (): void => {
+  if (measureRaf) return;
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = 0;
+    measureTray();
+  });
+};
+
+const measureTray = (): void => {
+  const tray = trayEl.value;
+  const items = attachItems.value;
+  if (!items.length) {
+    visibleCount.value = Number.POSITIVE_INFINITY;
+    return;
+  }
+  const avail = tray?.clientWidth ?? 0;
+  if (!avail) return;
+  // 已渲染的顺手重量一次(名字或字号变了也能跟上),未渲染的沿用缓存
+  chipEls.value.forEach((el, i) => {
+    const it = items[i];
+    if (el && it) chipWidths.set(it.path, el.offsetWidth);
+  });
+  if (items.some((it) => !chipWidths.has(it.path))) {
+    // 有新条目还没量过:先放开展示一帧拿到自然宽度,下一帧再算折叠
+    if (visibleCount.value !== Number.POSITIVE_INFINITY) {
+      visibleCount.value = Number.POSITIVE_INFINITY;
+      nextTick(scheduleMeasure);
+    }
+    return;
+  }
+  let total = 0;
+  items.forEach((it, i) => {
+    total += (i ? TRAY_GAP : 0) + (chipWidths.get(it.path) ?? 0);
+  });
+  if (total <= avail) {
+    visibleCount.value = Number.POSITIVE_INFINITY;
+    return;
+  }
+  // 放不下:为「+N」预留宽度后从左往右累加,到放不下为止
+  const limit = avail - TRAY_PLUS_W;
+  let sum = 0;
+  let k = 0;
+  for (let i = 0; i < items.length; i++) {
+    const w = (i ? TRAY_GAP : 0) + (chipWidths.get(items[i].path) ?? 0);
+    if (sum + w > limit) break;
+    sum += w;
+    k++;
+  }
+  // 至少留一个条目,否则托盘只剩一个「+N」看不出内容
+  visibleCount.value = Math.max(1, Math.min(k, items.length - 1));
+};
+
+// 托盘宽度随窗口/父容器变化时重算;托盘是绝对定位(left/right 撑满),内容变化不改自身宽度,不会自激
+watch(trayEl, (el, old) => {
+  if (!trayObserver) return;
+  if (old) trayObserver.unobserve(old);
+  if (el) trayObserver.observe(el);
+});
+watch(attachItems, () => nextTick(scheduleMeasure));
+onMounted(() => {
+  trayObserver = new ResizeObserver(scheduleMeasure);
+  if (trayEl.value) trayObserver.observe(trayEl.value);
+  scheduleMeasure();
+});
+onBeforeUnmount(() => {
+  trayObserver?.disconnect();
+  trayObserver = null;
+  if (measureRaf) cancelAnimationFrame(measureRaf);
+});
+
 /* ============ 托盘悬浮预览 ============
  * 图片/视频直接给缩略图;文本文件读前若干行(ReadTextPreview);文件夹与其它文件只给一句说明。
  * 探测走 InspectPath(目录 / 文本 / 二进制),结果按 path 缓存,避免反复读盘。 */
@@ -170,6 +260,8 @@ interface HoverPreview {
   left: number;
   top: number;
   item: AttachItem;
+  /** top=卡片挂在条目正上方(托盘条目);side=卡片挂在条目右侧(浮层里的条目) */
+  anchor: 'top' | 'side';
   /** 文本文件的前若干行 */
   text?: string;
   truncated?: boolean;
@@ -192,11 +284,17 @@ const formatSize = (n: number): string => {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 };
 
-const showPreview = async (it: AttachItem, e: MouseEvent): Promise<void> => {
+const showPreview = async (it: AttachItem, e: MouseEvent, anchor: 'top' | 'side' = 'top'): Promise<void> => {
   const el = e.currentTarget as HTMLElement | null;
   const rect = el?.getBoundingClientRect();
   const token = ++previewToken;
-  const base: HoverPreview = { left: rect?.left ?? 0, top: rect?.top ?? 0, item: it };
+  // side 锚点:让卡片出现在条目右侧并垂直居中,避免盖住浮层里正在看的那一列
+  const base: HoverPreview = {
+    left: anchor === 'side' ? (rect?.right ?? 0) : (rect?.left ?? 0),
+    top: anchor === 'side' ? (rect ? rect.top + rect.height / 2 : 0) : (rect?.top ?? 0),
+    item: it,
+    anchor,
+  };
   preview.value = base;
   // 图片/视频的画面已在条目数据里,不用读盘
   if (it.kind === 'image' || it.kind === 'video') return;
@@ -243,6 +341,22 @@ const hidePreview = (): void => {
   previewToken++;
   preview.value = null;
 };
+
+/* 溢出浮层:托盘单行放不下的条目折叠成「+N」,点它弹出这个浮层列出全部附件。
+ * 浮层是 Composer 根的直接子节点(不能放进托盘,托盘的 overflow:hidden 会把它裁掉)。 */
+const overflowOpen = ref(false);
+const toggleOverflow = (): void => {
+  hidePreview();
+  overflowOpen.value = !overflowOpen.value;
+};
+const closeOverflow = (): void => {
+  overflowOpen.value = false;
+  hidePreview();
+};
+// 附件减到能全部放下时,浮层没有存在理由,自动收起
+watch([visibleCount, attachItems], () => {
+  if (overflowOpen.value && hiddenCount.value === 0) overflowOpen.value = false;
+});
 
 /** 聚焦输入框(打开应用、新建对话时用,父组件经 ref 调用) */
 const focusInput = () => taRef.value?.focus();
@@ -541,15 +655,55 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
 <template>
 <div class="relative flex-none p-1.5 border-t border-border">
   <!-- 附件托盘:浮在输入区顶部分割线之上(绝对定位,不挤压布局),按用户添加顺序横排。
-       每项只有「图标 + 名字」,hover 高亮并浮出移除按钮(R5 起还带预览卡)。 -->
-  <div v-if="attachItems.length" class="attach-tray">
+       固定单行:放不下的条目折叠成末尾「+N」,点击弹出浮层看全部(R3)。
+       每项只有「图标 + 名字」,hover 高亮并浮出移除按钮。 -->
+  <div v-if="attachItems.length" ref="trayEl" class="attach-tray">
     <div
-      v-for="it in attachItems"
+      v-for="(it, i) in visibleItems"
       :key="it.path"
+      :ref="(el) => setChipEl(el, i)"
       class="attach-chip"
       :class="`attach-chip-${it.kind}`"
       :title="it.path"
       @mouseenter="showPreview(it, $event)"
+      @mouseleave="hidePreview"
+    >
+      <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
+      <VideoIcon v-else-if="it.kind === 'video'" class="attach-chip-icon" />
+      <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
+      <FileIcon v-else class="attach-chip-icon" />
+      <span class="attach-chip-name">{{ it.name }}</span>
+      <button
+        class="attach-chip-x"
+        :title="`移除 ${it.name}`"
+        :aria-label="`移除 ${it.name}`"
+        @click.stop="removeItem(it)"
+      >
+        ×
+      </button>
+    </div>
+    <!-- 溢出部分折叠成「+N」(N=被折叠的条目数),点击弹出浮层列出全部附件 -->
+    <button
+      v-if="hiddenCount > 0"
+      class="attach-more"
+      :title="`还有 ${hiddenCount} 个附件`"
+      :aria-label="`还有 ${hiddenCount} 个附件`"
+      @mouseenter="hidePreview"
+      @click.stop="toggleOverflow"
+    >
+      +{{ hiddenCount }}
+    </button>
+  </div>
+  <!-- 溢出浮层:列出全部附件(含已折叠的),同样可 hover 预览、可移除 -->
+  <div v-if="overflowOpen" class="attach-overflow" @mouseleave="closeOverflow">
+    <div class="attach-overflow-title">全部附件 · {{ attachItems.length }}</div>
+    <div
+      v-for="it in attachItems"
+      :key="it.path"
+      class="attach-chip attach-chip-block"
+      :class="`attach-chip-${it.kind}`"
+      :title="it.path"
+      @mouseenter="showPreview(it, $event, 'side')"
       @mouseleave="hidePreview"
     >
       <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
@@ -571,6 +725,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
   <div
     v-if="preview"
     class="attach-preview"
+    :class="{ 'attach-preview-side': preview.anchor === 'side' }"
     :style="{ left: `${preview.left}px`, top: `${preview.top}px` }"
   >
     <img

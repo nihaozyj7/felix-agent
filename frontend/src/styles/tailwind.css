@@ -570,10 +570,12 @@
    * 刻意去掉外层盒子的底色/描边/圆角/投影:条目直接坐落在分割线上,不再套一层卡片。
    * 每项只有「图标 + 名字」,hover 高亮并浮出移除按钮;条目多时托盘自身滚动,不无限向上盖住聊天区。 */
   .attach-tray {
-    @apply absolute left-0 right-0 flex flex-wrap items-center gap-1.5 px-1.5;
+    @apply absolute left-0 right-0 flex items-center gap-1.5 px-1.5;
     bottom: 100%;
-    max-height: 92px;
-    overflow-y: auto;
+    /* 固定单行:溢出不再换行、也不出滚动条,而是折叠成末尾的「+N」(见 Composer 的 measureTray)。
+     * overflow:hidden 只用于兜住测量那一帧的瞬时溢出,正常情况不会有条目被裁掉。 */
+    flex-wrap: nowrap;
+    overflow: hidden;
     z-index: 30;
   }
   .attach-chip {
@@ -622,6 +624,54 @@
     background: var(--hover-overlay-strong);
     color: var(--text);
   }
+  /* 「+N」:被折叠的条目数,点击弹出浮层。
+   * 刻意不复用 .attach-chip:那条规则带 max-w-[220px],button 会把宽度吃到上限变成一个大方块。 */
+  .attach-more {
+    @apply inline-flex flex-none items-center justify-center h-6 px-2 select-none text-text;
+    font-size: 11.5px;
+    letter-spacing: 0.01em;
+    border: 1px solid var(--border);
+    border-radius: 4px 4px 0 0;
+    background: var(--sidebar);
+    cursor: pointer;
+    /* button 在 flex 容器里 width:auto/fit-content 都会被算成填充宽度(实测吃到 524px),
+     * 只有 max-content 才按内容收缩。 */
+    width: max-content;
+    max-width: max-content;
+    white-space: nowrap;
+    transition: border-color 0.15s var(--ease-out-soft), background-color 0.15s var(--ease-out-soft);
+  }
+  .attach-more:hover {
+    border-color: var(--status);
+    background: var(--hover-overlay);
+  }
+  /* 溢出浮层:列出全部附件(点「+N」打开)。与预览卡同一套实色底纪律,不放半透明叠色。 */
+  .attach-overflow {
+    @apply absolute flex flex-col gap-1 p-1.5 rounded-md;
+    right: 6px;
+    bottom: calc(100% + 30px);
+    width: max-content;
+    min-width: 180px;
+    max-width: 340px;
+    max-height: 264px;
+    overflow-y: auto;
+    background: var(--default);
+    border: 1px solid var(--border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    z-index: 40;
+  }
+  .attach-overflow-title {
+    @apply px-0.5;
+    font-size: 10.5px;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+  }
+  /* 浮层里的条目撑满可用宽度(覆盖 .attach-chip 的 max-w-[220px]) */
+  .attach-chip-block {
+    max-width: none;
+    width: 100%;
+    border-radius: 4px;
+  }
   @media (prefers-reduced-motion: reduce) {
     .attach-chip, .attach-chip-x { transition: none; }
   }
@@ -629,8 +679,12 @@
   /* ---- 托盘悬浮预览 ----
    * 固定定位在条目正上方(translateY -100%),不参与布局、不拦截鼠标;
    * 内容是「一段预览(图 / 文本 / 一句说明) + 名字与类别」。 */
+  /* 卡面与卡内各块一律不透明:此前内层用 --weak-card(8% alpha)叠在 --default 上,
+   * 既显通透又让 #666 的次级文字几乎读不出字(对比度约 1.9:1),看起来像「字直接浮在页面上」。
+   * 现改为实色底 + 文字提到 --text 级;--attach-panel 用 color-mix 与不透明基色混出,alpha 恒为 1。 */
   .attach-preview {
     @apply fixed flex flex-col gap-1.5 p-1.5 rounded-md;
+    --attach-panel: color-mix(in srgb, var(--text) 7%, var(--default));
     transform: translateY(calc(-100% - 10px));
     min-width: 140px;
     max-width: 340px;
@@ -640,12 +694,16 @@
     pointer-events: none;
     z-index: 60;
   }
+  .attach-preview-side {
+    /* 浮层里的条目:卡片挂到右侧并垂直居中,避免压住正在浏览的那一列 */
+    transform: translate(14px, -50%);
+  }
   .attach-preview-media {
     @apply block rounded;
     max-width: 320px;
     max-height: 220px;
     object-fit: contain;
-    background: var(--weak-card);
+    background: var(--attach-panel);
   }
   .attach-preview-text {
     @apply m-0 rounded p-1.5;
@@ -658,25 +716,26 @@
     font-size: 11px;
     line-height: 1.5;
     color: var(--text);
-    background: var(--weak-card);
+    background: var(--attach-panel);
   }
   .attach-preview-info {
     @apply rounded p-1.5;
     font-size: 11.5px;
     line-height: 1.5;
-    color: var(--text-secondary);
-    background: var(--weak-card);
+    color: var(--text);
+    background: var(--attach-panel);
   }
   .attach-preview-foot { @apply flex items-center gap-1.5 min-w-0; }
   .attach-preview-name {
     @apply min-w-0 flex-1 truncate;
     font-size: 11px;
-    color: var(--text-secondary);
+    color: var(--text);
   }
   .attach-preview-tag {
     @apply flex-none rounded px-1 text-[10px];
-    color: var(--text-secondary);
+    color: var(--text);
     border: 1px solid var(--border);
+    background: var(--attach-panel);
   }
 
   /* ---- 块间分隔线(相邻回复块之间一条细线断开) ----
