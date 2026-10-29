@@ -26,6 +26,7 @@ const (
 	AttachImagesKey  CtxKey = "attachImages"  // 工具主动附图收集器(*[]VisionImage)
 	VideoCapableKey  CtxKey = "videoCapable"  // 本轮模型是否支持视频输入(bool)
 	AttachVideosKey  CtxKey = "attachVideos"  // 工具主动附视频收集器(*[]VisionVideo)
+	AttachFilesKey   CtxKey = "attachFiles"   // 工具主动交付文件收集器(*[]Attachment,show_files 用)
 )
 
 // OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
@@ -102,6 +103,29 @@ func NoteChangedFile(ctx context.Context, full string) {
 		}
 	}
 	*lst = append(*lst, rel)
+}
+
+// AttachFiles 取「工具主动交付文件」收集器(show_files 把要展示给用户的文件登记到这里,
+// 引擎在本轮 tool_result 事件上附带,前端渲染为文件卡片)。
+func AttachFiles(ctx context.Context) *[]Attachment {
+	if v, ok := ctx.Value(AttachFilesKey).(*[]Attachment); ok {
+		return v
+	}
+	return nil
+}
+
+// NoteAttachedFile 工具把交付文件登记到收集器;无收集器(未在引擎内运行)时忽略。
+func NoteAttachedFile(ctx context.Context, a Attachment) {
+	lst := AttachFiles(ctx)
+	if lst == nil {
+		return
+	}
+	for _, f := range *lst {
+		if f.Path == a.Path {
+			return // 同一次调用内去重
+		}
+	}
+	*lst = append(*lst, a)
 }
 
 // AttachChangedFiles 把本次写操作变更的文件组装为 show_files 附件列表

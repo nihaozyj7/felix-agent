@@ -473,3 +473,94 @@ func parseAskForm(args json.RawMessage) (string, error) {
 	}
 	return string(args), nil
 }
+
+/* ---------------- show_files:把文件作为交付物展示给用户 ----------------
+ *
+ * 与「写工具改了什么就自动罗列什么」相反:这个工具由模型按用户需求主动调用,
+ * 只展示用户真正需要的成果文件(PDF/PPT/视频/可运行的 HTML 等),并附一句说明。
+ * 展示只是让用户在卡片上预览/另存/打开所在位置,不读取文件内容。
+ */
+
+func init() {
+	registerTool(&Tool{
+		Name: "show_files",
+		Description: "把文件作为「交付物」展示给用户(气泡里出现文件卡片,用户可预览、另存、打开所在位置)。" +
+			"只在确实产出了用户要的东西时才调用:对话要求做 PPT / 视频 / 报告 / 可运行页面等,收尾时用它把这批成果文件展示出来," +
+			"并在 intro 里用一句话说清这是什么、怎么打开。禁止用本工具罗列「本次改动的所有文件」——那不是交付," +
+			"也不要为了汇报进度而调用;用户想看改了哪些文件会自己问(git 历史/worktree 可查)。",
+		ReadOnly: true,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"files": {
+					"type": "array",
+					"items": { "type": "string" },
+					"description": "要交付给用户的文件路径列表(相对工作区或绝对路径;只能传文件,不能传目录)"
+				},
+				"intro": {
+					"type": "string",
+					"description": "一句话说明:这批文件是什么、用户拿到后怎么用(如「给你的 PPT 已生成,双击即可用 PowerPoint 打开」)"
+				},
+				"group": {
+					"type": "string",
+					"description": "可选:多个文件时的分组标题(如「PPT 素材」);单个文件可省略"
+				}
+			},
+			"required": ["files", "intro"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Files []string `json:"files"`
+				Intro string   `json:"intro"`
+				Group string   `json:"group"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", fmt.Errorf("参数解析失败: %v", err)
+			}
+			if len(p.Files) == 0 {
+				return "", fmt.Errorf("files 不能为空:请传入要展示给用户的文件路径")
+			}
+			ws := ctxWorkspace(ctx)
+			intro := strings.TrimSpace(p.Intro)
+			group := strings.TrimSpace(p.Group)
+			shown := make([]string, 0, len(p.Files))
+			bad := make([]string, 0)
+			for _, raw := range p.Files {
+				if strings.TrimSpace(raw) == "" {
+					continue
+				}
+				full, rerr := resolveInWorkspace(ctx, raw)
+				if rerr != nil {
+					bad = append(bad, fmt.Sprintf("%s(%v)", raw, rerr))
+					continue
+				}
+				info, serr := os.Stat(full)
+				if serr != nil {
+					bad = append(bad, filepath.Base(full)+"(不存在)")
+					continue
+				}
+				if info.IsDir() {
+					bad = append(bad, filepath.Base(full)+"(是目录,只能展示文件)")
+					continue
+				}
+				att := agent.Attachment{
+					Path: full, Name: filepath.Base(full), Size: info.Size(),
+					Group: group, Intro: intro,
+					// 工作区外的文件本来就在用户磁盘上:前端据此把「另存为」换成「打开所在位置」
+					External: ws == "" || !pathInWorkspace(ws, full),
+				}
+				agent.NoteAttachedFile(ctx, att)
+				shown = append(shown, att.Name)
+			}
+			if len(shown) == 0 {
+				return "", fmt.Errorf("没有可展示的文件:%s", strings.Join(bad, "、"))
+			}
+			msg := fmt.Sprintf("已向用户展示 %d 个文件:%s。用户可在卡片上预览/另存/打开所在位置,正文里不必再重复路径。",
+				len(shown), strings.Join(shown, "、"))
+			if len(bad) > 0 {
+				msg += fmt.Sprintf("未展示:%s。", strings.Join(bad, "、"))
+			}
+			return msg, nil
+		},
+	})
+}
