@@ -139,12 +139,6 @@ func needContinuePrompt(messages []map[string]any) bool {
 	return last != "user" && last != "tool"
 }
 
-// userMessageWithImages 构造当前 prompt 对应的 user 消息:
-// 有图片时 content 为 vision 数组(text + image_url),否则为纯文本。
-func userMessageWithImages(prompt string, visionImages []VisionImage) map[string]any {
-	return userMessageWithMedia(prompt, visionImages, nil)
-}
-
 // userMessageWithMedia 构造带媒体的 user 消息:
 // content 为 vision 数组(text part + image_url part + video_url part),
 // 三者都没有时退化为纯文本。

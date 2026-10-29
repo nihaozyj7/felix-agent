@@ -72,10 +72,10 @@ func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
 	for _, img := range images {
 		dst, err := copyImageToTemp(convId, img.Path)
 		if err != nil {
-			lines.WriteString("- (读取失败:" + err.Error() + ") " + img.Name + "\n")
+			fmt.Fprintf(&lines, "- (读取失败:%s) %s\n", err, img.Name)
 			continue
 		}
-		lines.WriteString("- " + dst + "\n")
+		fmt.Fprintf(&lines, "- %s\n", dst)
 	}
 	note := promptText("image_attach", map[string]any{"Images": strings.TrimRight(lines.String(), "\n")})
 	var sb strings.Builder

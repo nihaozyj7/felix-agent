@@ -598,10 +598,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if resp.Reasoning != "" {
 			assistantMsg["reasoning_content"] = resp.Reasoning
 		}
-		tcs := make([]ToolCall, 0, len(resp.ToolCalls))
-		for _, tc := range resp.ToolCalls {
-			tcs = append(tcs, tc)
-		}
+		tcs := append(make([]ToolCall, 0, len(resp.ToolCalls)), resp.ToolCalls...)
 		assistantMsg["tool_calls"] = tcs
 		messages = append(messages, assistantMsg)
 
@@ -752,6 +749,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
 		if len(roundImages) > 0 || len(roundVideos) > 0 {
 			messages = append(messages, mediaAttachMessage(roundImages, roundVideos))
+			// 记下下标,下一轮开始(见上文)把这条消息原地降级为占位;
+			// 最后一轮不再降级,故此处赋值可能「无人再读」,属预期。
+			//lint:ignore SA4006 下一轮复用;最后一轮不再降级属预期
 			pendingVisionIdx = len(messages) - 1
 		}
 

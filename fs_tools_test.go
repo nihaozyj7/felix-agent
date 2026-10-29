@@ -41,7 +41,8 @@ func TestLooksBinaryBytes(t *testing.T) {
 }
 
 func TestWalkCanceled(t *testing.T) {
-	if walkCanceled(nil) {
+	var nilCtx context.Context // 显式用 nil ctx 验证:未取消
+	if walkCanceled(nilCtx) {
 		t.Fatal("nil ctx 不应视为取消")
 	}
 	if walkCanceled(context.Background()) {

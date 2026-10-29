@@ -76,6 +76,10 @@ func load(dir string) ([]record, error) {
 			}
 			all = append(all, r)
 		}
+		if err := sc.Err(); err != nil {
+			f.Close()
+			return nil, err
+		}
 		f.Close()
 	}
 	return all, nil

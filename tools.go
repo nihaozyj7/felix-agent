@@ -408,6 +408,9 @@ func init() {
 						break
 					}
 				}
+				if err := sc.Err(); err != nil {
+					return fmt.Errorf("读取 %s 失败: %w", path, err)
+				}
 				return nil
 			})
 			if err != nil {

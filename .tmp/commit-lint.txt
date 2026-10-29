@@ -1,0 +1,9 @@
+chore(lint): 清理 gopls/staticcheck 警告
+
+- WriteString 传拼接串改为 fmt.Fprintf/分次 WriteString(imageattach/web_fetch/prune/videoattach)
+- bufio.Scanner 循环后补 Err() 检查(grep、ctxreport、ctxlog 测试)
+- 删除 4 个未使用私有函数:userMessageWithImages/ctxLogNow/containsString/waitEvent
+- tool_calls 复制循环简化为 append
+- resolveCmdPath 的 TrimLeft cutset 去掉重复的反斜杠
+- pendingVisionIdx 最后一轮赋值属预期,加 lint:ignore 说明
+- TestWalkCanceled 改用 nil 变量,避免 SA1012

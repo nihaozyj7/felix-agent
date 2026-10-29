@@ -481,7 +481,7 @@ func wrapperScript(name string, args []string) (string, bool) {
 func resolveCmdPath(ws, token string) string {
 	if runtime.GOOS == "windows" && (strings.HasPrefix(token, `\\`) || strings.HasPrefix(token, "/")) {
 		if vol := filepath.VolumeName(ws); vol != "" {
-			return filepath.Clean(vol + string(filepath.Separator) + strings.TrimLeft(token, `\\/`))
+			return filepath.Clean(vol + string(filepath.Separator) + strings.TrimLeft(token, `\/`))
 		}
 	}
 	if !filepath.IsAbs(token) {
