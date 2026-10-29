@@ -9,6 +9,8 @@ import {
   CheckIcon,
   CopyIcon,
   EditIcon,
+  FileIcon,
+  FolderIcon,
   ForkIcon,
   RefreshIcon,
   RestoreIcon,
@@ -340,6 +342,19 @@ onBeforeUnmount(() => {
         >
           <VideoIcon class="flex-none" />
           <span class="truncate">{{ v.name }}</span>
+        </button>
+      </div>
+      <div v-if="msg.files && msg.files.length" class="flex flex-wrap gap-2 justify-end">
+        <button
+          v-for="f in msg.files"
+          :key="f.path"
+          class="inline-flex items-center gap-1.5 max-w-56 h-7 px-2 rounded border border-border bg-sidebar text-text text-[11px] hover:border-status"
+          :title="`${f.path}(点击用默认程序打开)`"
+          @click="onOpenPath(f.path)"
+        >
+          <FolderIcon v-if="f.isDir" class="flex-none" />
+          <FileIcon v-else class="flex-none" />
+          <span class="truncate">{{ f.name }}</span>
         </button>
       </div>
       <div class="bubble user">{{ msg.text }}</div>

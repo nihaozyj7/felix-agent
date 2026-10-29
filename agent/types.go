@@ -52,6 +52,9 @@ type StreamRequest struct {
 	Images []ImageInput `json:"images,omitempty"`
 	// 本次请求附加的视频引用(本地绝对路径;宿主据此抽帧/转码后填入 VisionVideos)
 	Videos []VideoInput `json:"videos,omitempty"`
+	// 本次请求附加的文件与文件夹(本地绝对路径;只把路径与是否为目录写进 Prompt,
+	// 不预读内容,由模型自行决定用 ls / read 等工具查看)
+	Files []FileInput `json:"files,omitempty"`
 	// 已预处理好的图片 data URI(宿主填充;非空时最后一条 user 消息 content 用 vision 数组)
 	VisionImages []VisionImage `json:"visionImages,omitempty"`
 	// 已预处理好的视频 data URI(宿主填充;非空时随图片一起进同一条 user 消息)
@@ -68,6 +71,14 @@ type ImageInput struct {
 type VideoInput struct {
 	Path string `json:"path"`
 	Name string `json:"name"`
+}
+
+// FileInput 一次请求附加的文件或文件夹引用(本地绝对路径)。
+// IsDir 只用于让模型知道该用 ls 还是 read,宿主不预读任何内容。
+type FileInput struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	IsDir bool   `json:"isDir"`
 }
 
 // VisionImage 已转成 data URI 的图片(OpenAI vision content 用)。

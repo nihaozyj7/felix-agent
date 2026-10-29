@@ -16,9 +16,11 @@ import (
  * 所以由宿主开启 Wails 的文件拖放(Options.DragAndDrop.EnableFileDrop),
  * 拖放结束通过 wails:file-drop 事件把真实路径交给前端;前端把路径列表
  * 回传本文件的 HandleDroppedPaths 做分流:
- *   - 图片文件 → 读成 data URI,作为输入区附件(发送时按模型能力直发 vision 或转路径文本)
+ *   - 图片文件 → 读成 data URI,作为输入区图片附件(发送时只发路径)
  *   - 视频文件 → 探测时长 + 抽首帧缩略图,作为输入区视频附件(发送时只附路径)
- *   - 其它文件 / 文件夹 → 原样作为路径列表,前端插入输入框成为文本
+ *   - 其它文件 / 文件夹 → 作为文件附件(只带路径,发送时由模型自行决定用 ls/read 查看)
+ *
+ * 附件按钮(PickAttachments)与剪贴板粘贴(PasteClipboardAttachments)共用同一套分流规则。
  */
 
 // maxDropItems 单次拖放处理的条目上限,防止一次拖入上万个文件把界面卡死。
@@ -30,10 +32,30 @@ type DroppedPaths struct {
 	Images []PickedImage `json:"images"`
 	// Videos 视频文件(含首帧缩略图与时长),前端追加到输入区视频附件
 	Videos []PickedVideo `json:"videos"`
-	// Paths 其它文件与文件夹的绝对路径,前端插入输入框
+	// Files 文件与文件夹附件(只带路径与名称,不预读内容)
+	Files []PickedFile `json:"files"`
+	// Paths 其它文件与文件夹的绝对路径(与 Files 同源,供旧调用方使用)
 	Paths []string `json:"paths"`
 	// Errors 被忽略条目的说明(过多、读取失败等)
 	Errors []string `json:"errors"`
+}
+
+// PickedFile 一个文件或文件夹附件。
+// 只带路径与名称、不预读内容:发送时把路径清单前置进用户请求,
+// 由模型自行决定用 ls / read / view_image 等工具查看。
+type PickedFile struct {
+	// Path 绝对路径(文件夹即目录本身)
+	Path string `json:"path"`
+	// Name 显示用名称(末级文件名/目录名)
+	Name string `json:"name"`
+	// IsDir 是否为文件夹
+	IsDir bool `json:"isDir"`
+}
+
+// addFile 把路径记入结构化 Files(同时填兼容用的 Paths)。
+func (d *DroppedPaths) addFile(path string, isDir bool) {
+	d.Files = append(d.Files, PickedFile{Path: path, Name: filepath.Base(path), IsDir: isDir})
+	d.Paths = append(d.Paths, path)
 }
 
 // HandleDroppedPaths 分流一次拖放的路径列表。
@@ -84,7 +106,7 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 			continue
 		}
 		if info.IsDir() {
-			out.Paths = append(out.Paths, abs)
+			out.addFile(abs, true)
 			continue
 		}
 		if isVideoPath(abs) {
@@ -96,7 +118,7 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 			stable, perr := persistAttachment(convId, abs)
 			if perr != nil {
 				out.Errors = append(out.Errors, filepath.Base(abs)+":"+perr.Error()+"(已作为路径插入)")
-				out.Paths = append(out.Paths, abs)
+				out.addFile(abs, false)
 				continue
 			}
 			if !videoToolReady {
@@ -117,26 +139,26 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 			continue
 		}
 		if !isImagePath(abs) {
-			out.Paths = append(out.Paths, abs)
+			out.addFile(abs, false)
 			continue
 		}
 		if info.Size() > maxImageBytes {
-			out.Paths = append(out.Paths, abs)
+			out.addFile(abs, false)
 			out.Errors = append(out.Errors, filepath.Base(abs)+":图片超过 20MB 上限(已作为路径插入)")
 			continue
 		}
 		// 同视频:先复制进对话附件目录,附件不再依赖原文件是否还在
 		stable, perr := persistAttachment(convId, abs)
 		if perr != nil {
-			out.Paths = append(out.Paths, abs)
+			out.addFile(abs, false)
 			out.Errors = append(out.Errors, filepath.Base(abs)+":"+perr.Error()+"(已作为路径插入)")
 			continue
 		}
 		pi := PickedImage{Path: stable, Name: filepath.Base(stable)}
 		uri, err := imageDataURI(stable)
 		if err != nil {
-			// 图片过大/读不出来:退化为路径文本,模型仍可用工具读取
-			out.Paths = append(out.Paths, stable)
+			// 图片过大/读不出来:退化为路径附件,模型仍可用工具读取
+			out.addFile(stable, false)
 			out.Errors = append(out.Errors, pi.Name+":"+err.Error()+"(已作为路径插入)")
 			continue
 		}

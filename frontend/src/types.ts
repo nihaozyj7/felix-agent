@@ -129,6 +129,8 @@ export interface ChatMessage {
   images?: MessageImage[];
   /** 用户消息附带的视频(只存路径与文件名;气泡里渲染成视频卡片) */
   videos?: MessageVideo[];
+  /** 用户消息附带的文件与文件夹(只存路径/名称/是否目录;气泡里渲染成文件卡片) */
+  files?: MessageFile[];
   /** 正在流式回复中 */
   streaming?: boolean;
   /** 本次回复请求的开始时刻(ms 时间戳):气泡右下角实时耗时的锚点。
@@ -238,13 +240,36 @@ export interface MessageVideo {
   name: string;
 }
 
-/** 一次拖放 / 一次附件选择的分流结果(Go HandleDroppedPaths / PickAttachments):
- *  图片/视频进附件、其它文件与文件夹转路径 */
+/** 已发送消息里留存的文件/文件夹引用(气泡展示用) */
+export interface MessageFile {
+  path: string;
+  name: string;
+  isDir: boolean;
+}
+
+/** 一次拖放 / 一次附件选择 / 一次剪贴板粘贴的分流结果(Go classifyPaths):
+ *  图片/视频进媒体附件,其它文件与文件夹进结构化 files */
 export interface DroppedPaths {
   images: PickedImage[];
   videos: PickedVideo[];
+  /** 文件与文件夹附件(只带路径与名称,发送时由宿主前置进用户请求) */
+  files: PickedFile[];
+  /** 与 files 同源的裸路径(兼容旧调用方) */
   paths: string[];
   errors: string[];
+}
+
+/** 一次剪贴板粘贴的结果:hasFiles=false 表示剪贴板里没有文件格式,
+ *  前端应回退到原有逻辑(纯文本照常粘贴、截图仍按位图落盘) */
+export interface ClipboardAttachments extends DroppedPaths {
+  hasFiles: boolean;
+}
+
+/** 一个文件或文件夹附件(路径 + 名称 + 是否目录) */
+export interface PickedFile {
+  path: string;
+  name: string;
+  isDir: boolean;
 }
 
 /** 附件按钮菜单项:files=图片/视频/任意文件(同一个文件对话框),folder=选文件夹 */
@@ -273,6 +298,8 @@ export interface QueuedSend {
   images: PickedImage[];
   /** 入队时输入区的视频附件快照 */
   videos: PickedVideo[];
+  /** 入队时输入区的文件/文件夹附件快照 */
+  files: PickedFile[];
 }
 
 /** 右键菜单项(对话区域通用:输入区剪切/复制/粘贴、气泡操作)

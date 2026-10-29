@@ -64,6 +64,7 @@ func TestPrepareImagesLinksOnly(t *testing.T) {
 	}
 	a := &App{}
 	a.prepareImages(req)
+	attachAttachmentPrefix(req)
 
 	if len(req.VisionImages) != 0 {
 		t.Fatalf("图片不应再直发 vision,VisionImages = %d 张", len(req.VisionImages))
@@ -78,7 +79,7 @@ func TestPrepareImagesLinksOnly(t *testing.T) {
 	}
 }
 
-// TestPrepareImagesKeepsOriginalPrompt 校验原 prompt 保留在前,路径说明追加在后。
+// TestPrepareImagesKeepsOriginalPrompt 校验附件清单前置、原 prompt 在后(四类附件统一口径)。
 func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestPNG(t, dir, "shot.png", 40, 30)
@@ -88,12 +89,13 @@ func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 	}
 	a := &App{}
 	a.prepareImages(req)
+	attachAttachmentPrefix(req)
 
 	if len(req.VisionImages) != 0 {
 		t.Fatalf("不应填 VisionImages,实际 %d 张", len(req.VisionImages))
 	}
-	if !strings.HasPrefix(req.Prompt, "看看这个") {
-		t.Errorf("原 prompt 应保留在最前,实际 %q", req.Prompt)
+	if !strings.HasSuffix(strings.TrimSpace(req.Prompt), "看看这个") {
+		t.Errorf("原 prompt 应留在最后(附件清单在前),实际 %q", req.Prompt)
 	}
 	if !strings.Contains(req.Prompt, "shot.png") {
 		t.Errorf("应出图片路径,实际 %q", req.Prompt)
@@ -107,6 +109,7 @@ func TestPrepareImagesMissingFileNoted(t *testing.T) {
 	req := &agent.StreamRequest{Images: []agent.ImageInput{{Path: gone, Name: "gone.png"}}}
 	a := &App{}
 	a.prepareImages(req)
+	attachAttachmentPrefix(req)
 
 	if !strings.Contains(req.Prompt, "已不存在") {
 		t.Errorf("应注明文件已不存在,实际 %q", req.Prompt)

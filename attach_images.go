@@ -42,7 +42,6 @@ func (a *App) prepareImages(req *agent.StreamRequest) {
 		return // 全是动图:已转交视频链路,交由 prepareVideos 处理
 	}
 	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
-	req.Prompt = withImageLinks(req.Prompt, req.Images)
 }
 
 // detachAnimatedGIFs 把多帧 GIF(动图)从图片列表摘出来、改挂到视频列表,

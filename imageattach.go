@@ -63,11 +63,11 @@ func imageMimeType(path string, data []byte) string {
 
 /* ---------------- 图片发送预处理 ---------------- */
 
-// withImageLinks 把图片路径列表拼进 prompt。说明句式来自可编辑片段 prompts/image_attach.md。
+// imageAttachNote 生成图片路径清单片段(不含原 prompt)。说明句式来自可编辑片段 prompts/image_attach.md。
 //
 // 路径在添加附件时就已复制进对话附件目录(见 attachments.go),这里只做存在性检查:
 // 文件缺失时如实注明,免得模型对着一个不存在的路径反复调用 view_image。
-func withImageLinks(prompt string, images []agent.ImageInput) string {
+func imageAttachNote(images []agent.ImageInput) string {
 	var lines strings.Builder
 	for _, img := range images {
 		if _, err := os.Stat(img.Path); err != nil {
@@ -76,13 +76,5 @@ func withImageLinks(prompt string, images []agent.ImageInput) string {
 		}
 		fmt.Fprintf(&lines, "- %s\n", img.Path)
 	}
-	note := promptText("image_attach", map[string]any{"Images": strings.TrimRight(lines.String(), "\n")})
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(note)
-	sb.WriteString("\n")
-	return sb.String()
+	return promptText("image_attach", map[string]any{"Images": strings.TrimRight(lines.String(), "\n")}) + "\n"
 }

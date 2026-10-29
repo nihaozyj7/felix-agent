@@ -171,6 +171,10 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	a.prepareImages(&req)
 	// 视频预处理:与图片同构,只发路径,由模型自行决定是否调 view_video
 	a.prepareVideos(&req)
+	// 文件/文件夹预处理:只去重与判空,不读内容
+	a.prepareFiles(&req)
+	// 四类附件的路径清单统一前置到 prompt 最前面(图片/视频的说明也从「后置」改为「前置」)
+	attachAttachmentPrefix(&req)
 	ws, _ := workspaceFor(req.ConvId)
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
 }
