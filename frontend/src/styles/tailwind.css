@@ -313,8 +313,10 @@
     line-height: 1.75;
   }
   /* 气泡内 markdown 排版(渲染出的 HTML 内容,依赖后代选择器) */
-  /* 段间距 = 行高之外额外留白;2.5 倍于原值(8px → 20px),末段仍归零 */
-  .bubble p { @apply m-0 mb-5; }
+  /* 兜底:非 AI 气泡(user 等)的段落间距。
+   * 注意 AI 气泡的段间距由 theme.css 的 .bubble.ai p 控制(该规则在 @layer base 之外,
+   * 优先级高于本层),改 AI 段间距请改 theme.css,改这里不生效 */
+  .bubble p { @apply m-0 mb-2; }
   .bubble p:last-child { @apply mb-0; }
   .bubble ul { @apply m-0 mb-2 pl-[18px]; }
   .bubble ul:last-child { @apply mb-0; }

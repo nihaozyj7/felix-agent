@@ -274,8 +274,11 @@ body {
   font-weight: 600;
   margin: 10px 0 4px;
 }
+/* 段间距:本规则位于 @layer base 之外(普通样式表),在 cascade layers 模型下
+ * 优先级高于 tailwind.css 的 @layer components,是 AI 气泡段落 margin 的唯一生效点。
+ * 改段间距只改这里,tailwind.css 里同名规则不生效。基线 8px × 1.5 = 12px */
 .bubble.ai p {
-  margin: 6px 0;
+  margin: 12px 0;
 }
 .bubble.ai p:last-child {
   margin-bottom: 0;
