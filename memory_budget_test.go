@@ -36,3 +36,13 @@ func TestMemoryConventionBudgetHint(t *testing.T) {
 		}
 	}
 }
+
+// 记忆约定必须显式禁止流水账:代码与 git log 能读到的实现细节不算记忆,
+// 否则模型会把每次开发过程都写进 MEMORY.md,占满预算并稀释真正有用的约束。
+func TestMemoryConventionBansChangelog(t *testing.T) {
+	for _, want := range []string{"流水账", "错误决策", "git log"} {
+		if !strings.Contains(memoryConventionText, want) {
+			t.Fatalf("记忆约定缺少 %q 约束", want)
+		}
+	}
+}
