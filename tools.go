@@ -40,7 +40,7 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 func init() {
 	registerTool(&Tool{
 		Name:        "ls",
-		Description: "列出目录内容(默认不递归,列当前目录的直接子项)。返回条目名称与大小;不显示 git 内部目录(.git)与对话数据(conversation.json);默认按工作区 .gitignore 过滤被排除的文件/路径。传 depth 递归:1=含一层子目录内容,N=含 N 层,负数=无限递归;依赖目录(node_modules/.cache/__pycache__ 等)只列自身不展开;大目录截断 200 项。探索代码库的第一步:先用本工具看清目录结构,再 glob 筛出候选文件、grep 定位符号,最后才 read 具体区间。",
+		Description: "列出目录内容(默认不递归,depth 控制递归层数)。返回条目名称与大小;不显示 .git 内部目录与对话数据;按工作区 .gitignore 过滤;依赖目录(node_modules 等)只列自身不展开;大目录截断 200 项。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -194,7 +194,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "read",
-		Description: "读取文件内容。路径可以相对工作区(如 \"notes.txt\")或绝对路径。默认返回全文(超过 200KB 截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀(与 grep 一致),适合精确定位代码段与翻页大文件/工具结果缓存。**探索代码库时不要一上来就 read 整个文件**:先用 glob 看结构、用 grep 定位符号或关键字拿到「文件:行号」,再带 start_line/end_line 只读命中区间(上下各留 10~20 行上下文);确实需要通读时,也先用 ls 或 grep 估算文件规模,避免把大文件全文塞进上下文。图片文件(扩展名或文件头魔数命中)不返回内容,只返回「这是图片文件」的提示;要看图片内容请改用 view_image。",
+		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文(超 200KB 截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀。图片文件不返回内容,只提示这是图片(改用 view_image 看)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -268,7 +268,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write",
-		Description: "整体写入文件(覆盖原内容,不是局部文本编辑,局部修改请用 edit)。参数传 {path, content}。相对路径锚定当前对话工作区;也可传工作区外的绝对路径(会弹出确认条,用户允许后放行),父目录不存在时自动创建。需要一次写多个文件时,在一次回复里并行发起多个 write 调用即可。",
+		Description: "整体写入文件(覆盖原内容;局部修改请用 edit)。参数 {path, content};父目录不存在时自动创建;工作区外的绝对路径需用户确认一次。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -306,7 +306,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;返回匹配的文件:行号:内容,上限 60 条。这是定位代码的首选工具:拿到「文件:行号」后用 read 的 start_line/end_line 精读命中处,不要为了找到一处定义而通读整个文件。",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;返回匹配的「文件:行号:内容」,上限 60 条。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",

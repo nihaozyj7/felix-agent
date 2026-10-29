@@ -197,7 +197,7 @@ func editMissHint(content, old string) string {
 func init() {
 	registerTool(&Tool{
 		Name:        "glob",
-		Description: "按 glob 模式递归查找文件/目录(支持 * ? [] 与 ** 递归通配,如 \"**/*.go\"、\"docs/**\")。路径相对 dir(默认工作区根目录);自动跳过 .git/node_modules 等目录;返回最多 200 条,目录带 / 后缀。探索代码库时先用本工具筛出候选文件,再用 grep 在候选里定位符号,最后 read 命中区间。",
+		Description: "按 glob 模式递归查找文件/目录(支持 * ? [] 与 ** 递归通配)。自动跳过 .git/node_modules 等目录;返回最多 200 条,目录带 / 后缀。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -325,7 +325,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "对文件做一处精确文本替换(把 old 替换成 new)。参数传 {path, old, new, replace_all}。old 必须精确匹配原文(含换行用 \\n),否则报错;换行符已做容错:old 里写 \\n 或 \\r\\n 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格,文件开头的 UTF-8 BOM 也不影响匹配;old 出现多次时默认只替换第一处,需全部替换可传 replace_all:true;new 留空表示删除该片段。相对路径锚定工作区;工作区外绝对路径会弹出确认条,用户允许后放行。需要改多处或改多文件时,在一次回复里并行发起多个 edit 调用即可。",
+		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all:true 全部替换;new 留空表示删除该片段。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
