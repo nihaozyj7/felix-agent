@@ -363,8 +363,11 @@ onBeforeUnmount(() => {
     <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
       <LogoMark />
     </div>
-    <div class="max-w-[78%] min-w-0 flex flex-col gap-1">
-      <div class="flex flex-col gap-1.5 min-w-0">
+    <!-- 内容列:本身不限宽,只有正文气泡各自收窄到 78%;
+     * 操作行(时间戳 + 带字按钮)挂在这一层,才能拿到整行宽度——否则 6 个带字按钮
+     * 挤在 78% 里,窗口一窄就换行。 -->
+    <div class="flex-1 min-w-0 flex flex-col gap-1">
+      <div class="max-w-[78%] min-w-0 flex flex-col gap-1.5">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
