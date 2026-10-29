@@ -385,7 +385,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "ask_user",
-		Description: "向用户提问收集信息(表单)。参数传对象 {title, questions:[...]},questions 为问题列表,每项 {id, title, type, options, required, placeholder, default};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options(字符串数组),text 可提供 placeholder(输入提示)。default 给该项预填默认值(文本/单选取该字符串;多选可用逗号或顿号分隔多个选项),能显著减少用户手输。表单末尾始终提供自由输入框,用户可补充任何说明。用于需要用户补充信息才能继续的场景(如选择方案、补充参数、确认偏好),调用后暂停等待用户填写并提交。",
+		Description: "向用户提问收集信息(表单)。参数 {title, questions:[...]},每项 {id, title, type, options, required, placeholder, default};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options,default 可预填。表单末尾始终提供自由输入框;调用后暂停等待用户提交。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -483,12 +483,9 @@ func parseAskForm(args json.RawMessage) (string, error) {
 
 func init() {
 	registerTool(&Tool{
-		Name: "show_files",
-		Description: "把文件作为「交付物」展示给用户(气泡里出现文件卡片,用户可预览、另存、打开所在位置)。" +
-			"只在确实产出了用户要的东西时才调用:对话要求做 PPT / 视频 / 报告 / 可运行页面等,收尾时用它把这批成果文件展示出来," +
-			"并在 intro 里用一句话说清这是什么、怎么打开。禁止用本工具罗列「本次改动的所有文件」——那不是交付," +
-			"也不要为了汇报进度而调用;用户想看改了哪些文件会自己问(git 历史/worktree 可查)。",
-		ReadOnly: true,
+		Name:        "show_files",
+		Description: "把文件作为「交付物」展示给用户:气泡里出现文件卡片,用户可预览、另存、打开所在位置。",
+		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

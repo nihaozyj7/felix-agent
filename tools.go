@@ -432,7 +432,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令(工作目录为当前对话工作区)。command、purpose(命令功能说明)、impact(可能造成的后果)三个参数都必填;timeout 超时秒数务必按命令耗时合理设置(不传默认 30 秒;编译/测试等长命令必须给足,上限 1800);属于危险操作,执行前需要用户确认。background=true 时后台启动:立即返回任务 id,进程与对话并行运行(适合启动游戏控制程序/服务器等长驻进程),后续用 read_background 读输出、kill_background 终止、wait_background 等待结束,后台任务不受 timeout 限制。执行结果只返回命令输出。",
+		Description: "执行命令行命令(工作目录为当前对话工作区)。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
 		ReadOnly:    false,
 		AlwaysAsk:   true,
 		Schema: json.RawMessage(`{

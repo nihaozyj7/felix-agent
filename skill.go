@@ -387,7 +387,7 @@ func loadSkillBody(path string) string {
 func init() {
 	registerTool(&Tool{
 		Name:        "use_skill",
-		Description: "加载一个技能(Skill)的完整正文到当前回合。先看 system prompt 中的技能索引决定用哪个。",
+		Description: "加载一个技能(Skill)的完整正文到当前回合(技能名见 system prompt 的技能索引)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -425,4 +425,3 @@ func (a *App) DefaultSkillDir() string {
 func (a *App) ListSkills() []Skill {
 	return scanSkills(a.loadSettings(), "")
 }
-

@@ -47,8 +47,7 @@ const (
 
 // viewVideoLimitNote 描述里的限额说明(与 agent.MaxAttachedVideos 同口径)。
 func viewVideoLimitNote() string {
-	return fmt.Sprintf("单轮最多携带 %d 个视频;视频较长时请提高 fps 之外的裁剪(如只截取需要的片段)以控制消耗。",
-		agent.MaxAttachedVideos)
+	return fmt.Sprintf("单轮最多携带 %d 个视频。", agent.MaxAttachedVideos)
 }
 
 // viewVideoSchema 返回 view_video 的参数 schema:需要 prompt 时(代看模型)列为必填。
