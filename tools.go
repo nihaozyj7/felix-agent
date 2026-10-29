@@ -632,8 +632,8 @@ func ctxChangedFiles(ctx context.Context) *[]string {
 	return nil
 }
 
-// noteChangedFile 写工具成功修改文件后登记,供消息末尾以附件形式展示。
-// 存相对工作区路径(去重)。
+// noteChangedFile 写工具成功修改文件后登记(存相对工作区路径,去重)。
+// 只登记、不自动展示:交付由模型按需调用 show_files 完成。
 func noteChangedFile(ctx context.Context, full string) {
 	lst := ctxChangedFiles(ctx)
 	if lst == nil {
@@ -651,16 +651,6 @@ func noteChangedFile(ctx context.Context, full string) {
 		}
 	}
 	*lst = append(*lst, rel)
-}
-
-// attachChangedFiles 委托 agent.AttachChangedFiles(定义已迁移至 felix/agent 包)。
-func attachChangedFiles(ctx context.Context) []Attachment {
-	return agent.AttachChangedFiles(ctx)
-}
-
-// attsNames 委托 agent.AttsNames(定义已迁移至 felix/agent 包)。
-func attsNames(atts []Attachment) []string {
-	return agent.AttsNames(atts)
 }
 
 // grepScanBytesLimit 一次 grep 允许扫描的总字节数上限(32MB)。
