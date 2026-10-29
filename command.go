@@ -217,7 +217,7 @@ func cutPartialUTF8Head(b []byte) []byte {
 // 返回内容只包含执行输出(隐藏命令行本身);支持可选 timeout(秒),
 // 超时后获取进程句柄强制杀死整个进程树,避免子进程残留。
 // background=true 时后台启动:立即返回任务 id,进程与 agent 循环并行运行,
-// 后续用 read_background / kill_background / wait_background 管理(见 background.go);
+// 后续用 background(action=read|wait|kill) 管理(见 background.go);
 // 后台任务不受 timeout 限制(长驻进程不会被超时误杀)。
 // 执行期间调用方(agent 循环)同步阻塞等待结果。
 func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
