@@ -90,7 +90,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   remember: { note: '记忆内容', scope: '范围(project/global)' },
   forget: { keyword: '关键字', scope: '范围(project/global)' },
   use_skill: { skill: '技能名' },
-  show_files: { paths: '文件列表', group: '分组', intro: '介绍' },
+  show_files: { files: '要交付的文件', group: '分组标题', intro: '交付说明' },
   read_background: { task_id: '任务id', offset: '偏移', filter: '过滤正则' },
   kill_background: { task_id: '任务id' },
   wait_background: { task_id: '任务id', timeout: '超时(秒)' },
