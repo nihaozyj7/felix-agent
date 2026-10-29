@@ -62,14 +62,14 @@ func TestPastedFileName(t *testing.T) {
 	}
 }
 
-// TestSavePastedImageEndToEnd 粘贴图片落盘:写入临时目录、文件内容正确、失败返回 Error。
+// TestSavePastedImageEndToEnd 粘贴图片落盘:写入对话附件目录、文件内容正确、失败返回 Error。
 func TestSavePastedImageEndToEnd(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir()) // 隔离:粘贴图片写到临时数据目录
+	t.Setenv("APPDATA", t.TempDir()) // 隔离:附件写到临时数据目录
 	a := newTestApp(t)
 	payload := []byte("hello-image")
 	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(payload)
 
-	pi := a.SavePastedImage(uri, "shot.png")
+	pi := a.SavePastedImage("conv1", uri, "shot.png")
 	if pi.Error != "" {
 		t.Fatalf("不应失败: %s", pi.Error)
 	}
@@ -86,11 +86,26 @@ func TestSavePastedImageEndToEnd(t *testing.T) {
 	if filepath.Ext(pi.Path) != ".png" {
 		t.Fatalf("扩展名应保留 .png,实际 %q", pi.Path)
 	}
-	if dir := filepath.Dir(pi.Path); filepath.Base(dir) != "pasted" {
-		t.Fatalf("应落在 temp/pasted 下,实际 %q", dir)
+	attDir, derr := attachmentDir("conv1")
+	if derr != nil {
+		t.Fatalf("attachmentDir: %v", derr)
+	}
+	if dir := filepath.Dir(pi.Path); dir != attDir {
+		t.Fatalf("应落在对话附件目录 %q 下,实际 %q", attDir, dir)
+	}
+	if filepath.Base(pi.Path) != "shot.png" {
+		t.Fatalf("应保留原始文件名,实际 %q", filepath.Base(pi.Path))
+	}
+	// 同名再粘一次:追加序号,不覆盖已有附件
+	again := a.SavePastedImage("conv1", uri, "shot.png")
+	if again.Error != "" {
+		t.Fatalf("第二次不应失败: %s", again.Error)
+	}
+	if again.Path == pi.Path {
+		t.Fatalf("同名附件被覆盖: %q", again.Path)
 	}
 
-	bad := a.SavePastedImage("data:text/plain;base64,Zm9v", "a.txt")
+	bad := a.SavePastedImage("conv1", "data:text/plain;base64,Zm9v", "a.txt")
 	if bad.Error == "" {
 		t.Fatal("非图片应返回 Error")
 	}

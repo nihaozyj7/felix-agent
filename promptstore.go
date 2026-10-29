@@ -94,13 +94,13 @@ var promptSpecs = []promptSpec{
 	{
 		Key:   "image_attach",
 		Title: "图片附件说明",
-		Desc:  "模型不支持视觉时,在提示后追加本地图片路径的说明",
+		Desc:  "随消息附带图片时,在提示后追加本地图片路径并引导按需调用 view_image",
 		Vars:  []string{"Images 图片路径列表(每行一条)"},
 	},
 	{
 		Key:   "video_attach",
 		Title: "视频附件说明",
-		Desc:  "模型不支持视频输入时,在提示后追加本地视频路径的说明(引导调用 view_video)",
+		Desc:  "随消息附带视频时,在提示后追加本地视频路径并引导按需调用 view_video",
 		Vars:  []string{"Videos 视频路径列表(每行一条)"},
 	},
 }

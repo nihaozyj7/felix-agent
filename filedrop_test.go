@@ -9,6 +9,7 @@ import (
 
 // TestHandleDroppedPaths 拖放分流:图片进附件、目录与其它文件转路径、异常路径报错。
 func TestHandleDroppedPaths(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
 	a := newTestApp(t)
 	dir := t.TempDir()
 
@@ -26,10 +27,14 @@ func TestHandleDroppedPaths(t *testing.T) {
 	}
 	missing := filepath.Join(dir, "ghost.txt")
 
-	res := a.HandleDroppedPaths([]string{img, sub, txt, missing, img, "  "})
+	res := a.HandleDroppedPaths("conv1", []string{img, sub, txt, missing, img, "  "})
 
-	if len(res.Images) != 1 || res.Images[0].Path != img {
-		t.Fatalf("图片应作为附件且只出现一次,实际 %+v", res.Images)
+	attDir, derr := attachmentDir("conv1")
+	if derr != nil {
+		t.Fatalf("attachmentDir: %v", derr)
+	}
+	if len(res.Images) != 1 || filepath.Dir(res.Images[0].Path) != attDir {
+		t.Fatalf("图片应作为附件(在对话附件目录内)且只出现一次,实际 %+v (dir=%q)", res.Images, attDir)
 	}
 	if res.Images[0].DataURI == "" {
 		t.Fatalf("图片应带预览 data URI,实际 %+v", res.Images[0])
@@ -44,13 +49,14 @@ func TestHandleDroppedPaths(t *testing.T) {
 
 // TestHandleDroppedPathsLimit 拖入条目超过上限时截断并提示。
 func TestHandleDroppedPathsLimit(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
 	a := newTestApp(t)
 	dir := t.TempDir()
 	paths := make([]string, 0, maxDropItems+5)
 	for i := 0; i < maxDropItems+5; i++ {
 		paths = append(paths, filepath.Join(dir, "f"+strconv.Itoa(i)+".txt"))
 	}
-	res := a.HandleDroppedPaths(paths)
+	res := a.HandleDroppedPaths("conv1", paths)
 	if len(res.Paths)+len(res.Images) > maxDropItems {
 		t.Fatalf("处理条目不应超过上限 %d,实际 %d", maxDropItems, len(res.Paths)+len(res.Images))
 	}
@@ -62,6 +68,7 @@ func TestHandleDroppedPathsLimit(t *testing.T) {
 // TestHandleDroppedPathsVideo 拖放视频:进视频附件(路径/名字正确),探测失败不影响附件本身,
 // 其它文件仍按路径返回。
 func TestHandleDroppedPathsVideo(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
 	a := newTestApp(t)
 	dir := t.TempDir()
 	// 内容不是真视频:探测时长/缩略图会失败,但附件仍应被接收
@@ -74,9 +81,13 @@ func TestHandleDroppedPathsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := a.HandleDroppedPaths([]string{clip, clip, txt})
-	if len(res.Videos) != 1 || res.Videos[0].Path != clip {
-		t.Fatalf("视频应作为视频附件且只出现一次,实际 %+v", res.Videos)
+	res := a.HandleDroppedPaths("conv1", []string{clip, clip, txt})
+	attDir, derr := attachmentDir("conv1")
+	if derr != nil {
+		t.Fatalf("attachmentDir: %v", derr)
+	}
+	if len(res.Videos) != 1 || filepath.Dir(res.Videos[0].Path) != attDir {
+		t.Fatalf("视频应作为视频附件(在对话附件目录内)且只出现一次,实际 %+v (dir=%q)", res.Videos, attDir)
 	}
 	if res.Videos[0].Name != "clip.mp4" {
 		t.Fatalf("视频名不对:%+v", res.Videos[0])

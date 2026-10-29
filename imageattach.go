@@ -8,20 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"felix/agent"
 )
 
 /* ================= 图片附件:读取与发送前预处理 =================
  *
- * 用户在输入区附加图片(统一走 attachpick.go 的 PickAttachments),读取内容转 data URI
- * 供前端预览;发送时再由宿主按「当前模型是否支持图片输入」决定:
- *   - 支持 → 直发 vision content(base64 data URI)
- *   - 不支持 → 复制到临时目录,生成本地文件路径以文本插入消息
+ * 用户在输入区附加图片(统一走 attachpick.go 的 PickAttachments),文件被复制进对话
+ * 附件目录,内容转 data URI 只用于前端预览;发送时按「只发路径」处理:把本地路径以
+ * 文本插入消息,由模型自行决定是否调用 view_image(理由见 attach_images.go 顶部)。
  */
 
-// maxImageBytes 单张图片大小上限(约 20MB),超过则拒绝,避免 base64 后请求体过大。
+// maxImageBytes 单张图片大小上限(约 20MB),超过则拒绝,避免白复制一个读不动的大文件。
 const maxImageBytes = 20 << 20
 
 // imageExtensions 文件选择框允许的图片扩展名。
@@ -65,17 +63,18 @@ func imageMimeType(path string, data []byte) string {
 
 /* ---------------- 图片发送预处理 ---------------- */
 
-// withImageLinks 把图片复制到临时目录,返回在原 prompt 后拼接的链接文本。
-// 说明句式来自可编辑片段 prompts/image_attach.md(变量 .Images 为路径列表)。
-func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
+// withImageLinks 把图片路径列表拼进 prompt。说明句式来自可编辑片段 prompts/image_attach.md。
+//
+// 路径在添加附件时就已复制进对话附件目录(见 attachments.go),这里只做存在性检查:
+// 文件缺失时如实注明,免得模型对着一个不存在的路径反复调用 view_image。
+func withImageLinks(prompt string, images []agent.ImageInput) string {
 	var lines strings.Builder
 	for _, img := range images {
-		dst, err := copyImageToTemp(convId, img.Path)
-		if err != nil {
-			fmt.Fprintf(&lines, "- (读取失败:%s) %s\n", err, img.Name)
+		if _, err := os.Stat(img.Path); err != nil {
+			fmt.Fprintf(&lines, "- %s(文件已不存在,无法读取)\n", img.Path)
 			continue
 		}
-		fmt.Fprintf(&lines, "- %s\n", dst)
+		fmt.Fprintf(&lines, "- %s\n", img.Path)
 	}
 	note := promptText("image_attach", map[string]any{"Images": strings.TrimRight(lines.String(), "\n")})
 	var sb strings.Builder
@@ -86,35 +85,4 @@ func withImageLinks(convId, prompt string, images []agent.ImageInput) string {
 	sb.WriteString(note)
 	sb.WriteString("\n")
 	return sb.String()
-}
-
-// imageTempDir 返回对话图片临时目录 %AppData%\Felix\temp\<convId>(懒创建)。
-func imageTempDir(convId string) (string, error) {
-	base, err := appDataDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(base, "temp", safeConvID(convId))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return dir, nil
-}
-
-// copyImageToTemp 把图片复制到对话临时目录(时间戳前缀避免同名覆盖),返回目标路径。
-func copyImageToTemp(convId, src string) (string, error) {
-	dir, err := imageTempDir(convId)
-	if err != nil {
-		return "", err
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return "", err
-	}
-	name := fmt.Sprintf("%d_%s", time.Now().UnixNano(), filepath.Base(src))
-	dst := filepath.Join(dir, name)
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		return "", err
-	}
-	return dst, nil
 }

@@ -545,6 +545,53 @@
     .composer-busy { animation: none; }
   }
 
+  /* ---- 输入区附件胶囊(内联路径高亮) ----
+   * textarea 的文字是透明的(只留光标),真正显示文字的是这层镜像。
+   * 它与 textarea 必须几何完全一致:同字体(继承)、同行高、同上下 padding、
+   * 同样的白色空间规则,否则胶囊会与光标/选区错位。
+   * 镜像层不接收鼠标事件(否则会挡住点击定位光标),悬浮命中由 mousemove 反查矩形。 */
+  .composer-mirror {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    color: var(--text);
+    pointer-events: none;
+    user-select: none;
+  }
+  /* 胶囊:只改颜色与圆角,绝不加 padding/边框——它们会改变文字宽度,导致与 textarea 错位。
+   * 视觉上的「内边距」用同色 box-shadow 撑开(不影响布局)。 */
+  .composer-attach-chip {
+    color: var(--status);
+    background-color: color-mix(in srgb, var(--status) 12%, transparent);
+    border-radius: 3px;
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--status) 12%, transparent);
+  }
+
+  /* 附件悬浮预览卡:贴在胶囊上方(位置由 JS 按胶囊矩形给出) */
+  .composer-attach-preview {
+    @apply absolute z-30 rounded border border-border shadow-lg overflow-hidden;
+    transform: translateY(-100%);
+    background: var(--default);
+    padding: 4px;
+    max-width: 220px;
+  }
+  .composer-attach-preview-img {
+    display: block;
+    max-width: 212px;
+    max-height: 160px;
+    object-fit: contain;
+    border-radius: 3px;
+  }
+  .composer-attach-preview-empty {
+    @apply text-[11px] px-2 py-3 text-text-secondary;
+  }
+  .composer-attach-preview-name {
+    @apply text-[11px] px-1 pt-1 text-text-secondary truncate;
+  }
+
   /* ---- 输入区拖放 / 粘贴反馈 ----
    * 拖拽文件悬停在输入框上方:主色描边 + 呼吸光晕(与「松开即可添加」覆盖提示配套);
    * 落下或粘贴成功后:一次性闪光,提示「收到内容了」。 */

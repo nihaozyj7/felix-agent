@@ -51,7 +51,7 @@ func TestLimitRequestImages(t *testing.T) {
 }
 
 // TestPrepareImagesTruncates 校验用户附件与 view_image 共用张数上限:
-// 超出 agent.MaxAttachedImages 的图片不会进入 VisionImages。
+// 超出 agent.MaxAttachedImages 的图片不进消息(路径也不拼),并在 prompt 中注明被忽略的数量。
 func TestPrepareImagesTruncates(t *testing.T) {
 	dir := t.TempDir()
 	req := &agent.StreamRequest{}
@@ -61,12 +61,18 @@ func TestPrepareImagesTruncates(t *testing.T) {
 		req.Images = append(req.Images, agent.ImageInput{Path: path, Name: name})
 	}
 	a := &App{}
-	a.prepareImages(req, Settings{VisionModels: []string{"m1"}}, "m1")
+	a.prepareImages(req)
 
-	if len(req.VisionImages) != agent.MaxAttachedImages {
-		t.Fatalf("VisionImages 数量 = %d, 期望截断到 %d", len(req.VisionImages), agent.MaxAttachedImages)
+	if len(req.Images) != agent.MaxAttachedImages {
+		t.Fatalf("图片数 = %d, 期望截断到 %d", len(req.Images), agent.MaxAttachedImages)
 	}
-	// 文件确实存在(排除因读取失败而少算的可能)
+	if len(req.VisionImages) != 0 {
+		t.Fatalf("不应填 VisionImages,实际 %d 张", len(req.VisionImages))
+	}
+	if !strings.Contains(req.Prompt, "已忽略") {
+		t.Fatalf("应注明被忽略的图片,实际 %q", req.Prompt)
+	}
+	// 文件确实存在(排除因路径失效而少算的可能)
 	if _, err := os.Stat(req.Images[0].Path); err != nil {
 		t.Fatalf("测试图片应存在:%v", err)
 	}

@@ -10,19 +10,25 @@ import (
 )
 
 // TestPrepareVideosLinksOnly 手动附带的视频不预先解析、不直发视觉通道:
-// 一律复制到对话临时目录,把路径文本拼进 prompt,由模型自行决定是否调 view_video。
+// 只把(已归档到对话附件目录的)路径文本拼进 prompt,由模型自行决定是否调 view_video。
 // 与模型是否在 VideoModels 中无关(该判定已从附件链路移除)。
 func TestPrepareVideosLinksOnly(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
 	ws := t.TempDir()
 	src := filepath.Join(ws, "clip.mp4")
 	if err := os.WriteFile(src, []byte("fake-video-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// 与真实链路一致:附件先归档进对话附件目录
+	stable, err := persistAttachment("test-conv", src)
+	if err != nil {
+		t.Fatalf("persistAttachment: %v", err)
+	}
 	app := &App{}
 	req := agent.StreamRequest{
 		ConvId: "test-conv",
 		Prompt: "看看这个",
-		Videos: []agent.VideoInput{{Path: src, Name: "clip.mp4"}},
+		Videos: []agent.VideoInput{{Path: stable, Name: "clip.mp4"}},
 	}
 	app.prepareVideos(&req)
 	if len(req.VisionVideos) != 0 {
@@ -31,11 +37,13 @@ func TestPrepareVideosLinksOnly(t *testing.T) {
 	if !strings.Contains(req.Prompt, "看看这个") {
 		t.Fatalf("原问题应保留:%s", req.Prompt)
 	}
-	if !strings.Contains(req.Prompt, "clip.mp4") {
-		t.Fatalf("提示应提到视频名(临时目录里的副本):%s", req.Prompt)
+	// 断言路径本身(不复制到 temp),不依赖可编辑片段的具体措辞:
+	// 片段可能被用户覆盖(见 promptstore),断言它的字面内容会让测试天然脆弱。
+	if !strings.Contains(req.Prompt, stable) {
+		t.Fatalf("提示应含附件路径 %q:%s", stable, req.Prompt)
 	}
-	if !strings.Contains(req.Prompt, "view_video") {
-		t.Fatalf("提示应引导按需调用 view_video:%s", req.Prompt)
+	if strings.Contains(req.Prompt, "temp") {
+		t.Fatalf("不应再把视频复制到 temp 目录:%s", req.Prompt)
 	}
 }
 

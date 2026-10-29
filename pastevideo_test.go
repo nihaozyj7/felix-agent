@@ -50,14 +50,14 @@ func TestDecodeVideoDataURI(t *testing.T) {
 	}
 }
 
-// TestSavePastedVideoEndToEnd 粘贴视频落盘:写入 temp/pasted、内容正确、默认名与非视频失败。
+// TestSavePastedVideoEndToEnd 粘贴视频落盘:写入对话附件目录、内容正确、默认名与非视频失败。
 func TestSavePastedVideoEndToEnd(t *testing.T) {
-	t.Setenv("APPDATA", t.TempDir()) // 隔离:粘贴视频写到临时数据目录
+	t.Setenv("APPDATA", t.TempDir()) // 隔离:附件写到临时数据目录
 	a := newTestApp(t)
 	payload := []byte("hello-video")
 	uri := "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(payload)
 
-	pv := a.SavePastedVideo(uri, "clip.mp4")
+	pv := a.SavePastedVideo("conv1", uri, "clip.mp4")
 	if pv.Error != "" {
 		t.Fatalf("不应失败: %s", pv.Error)
 	}
@@ -71,12 +71,16 @@ func TestSavePastedVideoEndToEnd(t *testing.T) {
 	if filepath.Ext(pv.Path) != ".mp4" {
 		t.Fatalf("扩展名应保留 .mp4,实际 %q", pv.Path)
 	}
-	if dir := filepath.Dir(pv.Path); filepath.Base(dir) != "pasted" {
-		t.Fatalf("应落在 temp/pasted 下,实际 %q", dir)
+	attDir, derr := attachmentDir("conv1")
+	if derr != nil {
+		t.Fatalf("attachmentDir: %v", derr)
+	}
+	if dir := filepath.Dir(pv.Path); dir != attDir {
+		t.Fatalf("应落在对话附件目录 %q 下,实际 %q", attDir, dir)
 	}
 
 	// 名字缺失时给「粘贴视频」默认名(仍带扩展名)
-	unnamed := a.SavePastedVideo(uri, "")
+	unnamed := a.SavePastedVideo("conv1", uri, "")
 	if unnamed.Error != "" {
 		t.Fatalf("无名字不应失败: %s", unnamed.Error)
 	}
@@ -84,7 +88,7 @@ func TestSavePastedVideoEndToEnd(t *testing.T) {
 		t.Fatalf("默认名不对: name=%q path=%q", unnamed.Name, unnamed.Path)
 	}
 
-	bad := a.SavePastedVideo("data:text/plain;base64,Zm9v", "a.txt")
+	bad := a.SavePastedVideo("conv1", "data:text/plain;base64,Zm9v", "a.txt")
 	if bad.Error == "" {
 		t.Fatal("非视频应返回 Error")
 	}

@@ -9,7 +9,7 @@ import (
 // TestPickAttachmentsNoCtx 浏览器预览模式(无 runtime 上下文)下不 panic,返回空结果。
 func TestPickAttachmentsNoCtx(t *testing.T) {
 	a := &App{}
-	res := a.PickAttachments()
+	res := a.PickAttachments("conv1")
 	if len(res.Images) != 0 || len(res.Videos) != 0 || len(res.Paths) != 0 || len(res.Errors) != 0 {
 		t.Fatalf("无 ctx 时应返回空结果,实际 %+v", res)
 	}
@@ -20,6 +20,7 @@ func TestPickAttachmentsNoCtx(t *testing.T) {
 
 // TestClassifyPathsShared 附件选择与拖放共用分流规则:图片/视频进附件,其它文件与目录转路径。
 func TestClassifyPathsShared(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
 	a := newTestApp(t)
 	dir := t.TempDir()
 
@@ -36,16 +37,23 @@ func TestClassifyPathsShared(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := a.classifyPaths([]string{img, txt, sub})
-	if len(res.Images) != 1 || res.Images[0].Path != img {
-		t.Fatalf("图片未进附件: %+v", res.Images)
+	res := a.classifyPaths("conv1", []string{img, txt, sub})
+	attDir, err := attachmentDir("conv1")
+	if err != nil {
+		t.Fatalf("attachmentDir: %v", err)
+	}
+	if len(res.Images) != 1 || filepath.Dir(res.Images[0].Path) != attDir {
+		t.Fatalf("图片应复制进对话附件目录: %+v (dir=%q)", res.Images, attDir)
+	}
+	if filepath.Base(res.Images[0].Path) != "shot.png" {
+		t.Fatalf("附件应保留原文件名,实际 %q", filepath.Base(res.Images[0].Path))
 	}
 	if len(res.Paths) != 2 {
 		t.Fatalf("文本与目录应作为路径返回,实际 %+v", res.Paths)
 	}
 
 	// 与拖放入口结果一致(同一实现,防止两条入口日后分叉)
-	dropped := a.HandleDroppedPaths([]string{img, txt, sub})
+	dropped := a.HandleDroppedPaths("conv1", []string{img, txt, sub})
 	if len(dropped.Images) != len(res.Images) || len(dropped.Paths) != len(res.Paths) {
 		t.Fatalf("拖放与选择分流结果不一致: drop=%+v pick=%+v", dropped, res)
 	}

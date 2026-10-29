@@ -2,29 +2,36 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"felix/agent"
 )
 
-/* ================= 图片发送预处理:与 view_image 共用同一套管线 =================
+/* ================= 图片发送预处理:一律只发路径 =================
  *
- * 用户附件(选图/拖拽/粘贴)与模型自己调用 view_image 读到的图片,本质上都是「一张
- * 图要进上下文」,因此预处理完全共用 vision_budget.go 的 prepareViewImage:长边超过
- * maxViewImageSide 等比缩小、体积压到 maxViewImageBytes、超大像素先拒绝;张数上限也
- * 共用 agent.MaxAttachedImages。两条路径对同一张图产出的 data URI、限额判定与失败
- * 文案因此完全一致。
+ * 用户附件(选图/拖拽/粘贴)发送时**不再把图片内容塞进请求体**,只把本地文件路径
+ * 拼进提示词,由模型自行决定要不要调用 view_image 去看。
  *
- * 区别只在入口与降级:模型不支持图片输入时,用户附件不读像素,而是把图片复制到
- * 临时目录并拼出链接文本(模型可自行调用 view_image,由读图模型代看)。
+ * 为什么不再直发 vision:
+ *   - 可复用:图片一旦以 base64 进入当轮请求,后续轮次的上下文里就只剩「用户说了
+ *     一句话」,再追问细节时模型手里已经没有那张图;路径留在消息里则任何时候都能
+ *     重新读(agent.ImageInput 只存路径,历史消息也是路径)。
+ *   - 省 token:一次直发一张大图就是几千 token,而多数提问根本不需要再看图。
+ *   - 口径统一:视频本就是「只发路径 + view_video 按需抽帧」,图片沿用同一套语义,
+ *     不会出现「附视频时模型要主动看、附图片时被动看」的分裂行为。
+ *
+ * 代价是模型可能不看就答,因此提示片段(prompts/image_attach.md)必须明确「本条消息
+ * 附带本地文件路径,需要时用 view_image 查看」——已在片段里写明。
+ *
+ * 注意:view_image 工具内部仍会把图片以 data URI / vision part 附进本轮上下文
+ * (见 vision_budget.go),那是工具自己的调用语义,与这里的用户附件无关。
  */
 
 // prepareImages 在进入引擎前预处理本次请求附加的图片:
-//   - 张数先截断到 agent.MaxAttachedImages(与 view_image 同一上限),超出的在 prompt 中注明;
-//   - 模型支持图片输入(VisionModels 含该模型)→ 逐张走 prepareViewImage 后填入 VisionImages;
-//   - 不支持(或全部处理失败)→ 复制到临时目录,把本地文件路径以文本拼入 Prompt。
-func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string) {
+//   - 动图(GIF)先摘出去转走视频链路,不占图片名额;
+//   - 张数截断到 agent.MaxAttachedImages(与 view_image 同一上限),超出的在 prompt 中注明;
+//   - 其余一律把本地路径拼进 Prompt,不读像素、不填 VisionImages。
+func (a *App) prepareImages(req *agent.StreamRequest) {
 	if len(req.Images) == 0 {
 		return
 	}
@@ -35,26 +42,7 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 		return // 全是动图:已转交视频链路,交由 prepareVideos 处理
 	}
 	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
-	failed := make([]string, 0, len(req.Images))
-	if slices.Contains(cfg.VisionModels, model) {
-		for _, img := range req.Images {
-			prepared, err := prepareViewImage(img.Path)
-			if err != nil {
-				// 单张失败不影响其它图片;全部失败时下方降级为链接文本。
-				// 失败原因要记下来:否则用户附的图会凭空消失,模型也不知道少看了什么。
-				failed = append(failed, fmt.Sprintf("%s(%v)", img.Name, err))
-				continue
-			}
-			req.VisionImages = append(req.VisionImages, agent.VisionImage{DataURI: prepared.DataURI, Name: img.Name})
-		}
-		if len(req.VisionImages) > 0 {
-			req.Prompt = withFailedImageNote(req.Prompt, failed)
-			return // 至少一张成功即走 vision 直发
-		}
-		// 全部失败:降级为链接文本(继续走下方逻辑)
-	}
-	// 模型不支持图片输入,或全部图片处理失败:降级为本地路径文本
-	req.Prompt = withFailedImageNote(withImageLinks(req.ConvId, req.Prompt, req.Images), failed)
+	req.Prompt = withImageLinks(req.Prompt, req.Images)
 }
 
 // detachAnimatedGIFs 把多帧 GIF(动图)从图片列表摘出来、改挂到视频列表,
@@ -73,22 +61,6 @@ func detachAnimatedGIFs(req *agent.StreamRequest) []agent.ImageInput {
 		keep = append(keep, img)
 	}
 	return keep
-}
-
-// withFailedImageNote 在 prompt 末尾注明处理失败的图片(空列表原样返回)。
-// 部分失败时若不说明,用户附的图会静默消失,模型也无从得知少看了什么。
-func withFailedImageNote(prompt string, failed []string) string {
-	if len(failed) == 0 {
-		return prompt
-	}
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(fmt.Sprintf("(有 %d 张图片处理失败,已跳过:%s;请告知用户,需要时可让其重新提供)",
-		len(failed), strings.Join(failed, "、")))
-	return sb.String()
 }
 
 // limitRequestImages 把一条消息携带的图片截断到 agent.MaxAttachedImages 张(与 view_image 同一上限)。
