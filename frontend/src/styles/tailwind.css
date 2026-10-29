@@ -579,7 +579,11 @@
     z-index: 30;
   }
   .attach-chip {
-    @apply inline-flex items-center gap-1.5 max-w-[220px] h-6 pl-1.5 pr-1 rounded text-text select-none;
+    /* 固定宽度:每个条目等宽,托盘读起来才整齐(名字长短只影响中间省略,不撑宽条目)。
+     * 144px = 6(pl) + 13(图标) + 6(gap) + 名字 93px + 6(gap) + 14(×) + 4(pr);
+     * 名字按 14 个半角单位(≈88px)预先中间省略,留 5px 余量防估算偏差,见 utils/attachName.ts。 */
+    @apply inline-flex flex-none items-center gap-1.5 h-6 pl-1.5 pr-1 rounded text-text select-none;
+    width: 144px;
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
@@ -666,7 +670,7 @@
     letter-spacing: 0.02em;
     color: var(--text-secondary);
   }
-  /* 浮层里的条目撑满可用宽度(覆盖 .attach-chip 的 max-w-[220px]) */
+  /* 浮层里的条目撑满可用宽度(覆盖 .attach-chip 的固定 144px 宽) */
   .attach-chip-block {
     max-width: none;
     width: 100%;
