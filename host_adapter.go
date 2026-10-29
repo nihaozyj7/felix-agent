@@ -103,6 +103,12 @@ func (a *App) SystemContext(ws string) string {
 		sb.WriteString(mem)
 		sb.WriteString("\n\n")
 	}
+	// 工具使用约定:工具「怎么用」属于 system prompt 的职责,
+	// 工具描述只说明自己是什么(片段 prompts/tool_guide.md,用户可覆盖)。
+	if guide := strings.TrimSpace(promptText("tool_guide", nil)); guide != "" {
+		sb.WriteString(guide)
+		sb.WriteString("\n\n")
+	}
 	if idx := skillIndexText(cfg, ws); idx != "" {
 		sb.WriteString(idx)
 		sb.WriteString("\n")
