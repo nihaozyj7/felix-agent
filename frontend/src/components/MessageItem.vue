@@ -50,6 +50,8 @@ const props = defineProps<{
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
   onSaveAttachment: (path: string) => void;
+  /** 打开文件所在位置(工作区外交付文件用) */
+  onRevealAttachment: (path: string) => void;
   onReadAttachment: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
@@ -224,6 +226,7 @@ const attachSteps = computed<ProcessStep[]>(() =>
     props: {
       batches: attachBatches(s),
       onSave: props.onSaveAttachment,
+      onReveal: props.onRevealAttachment,
       onRead: props.onReadAttachment,
       onReadInlineHtml: props.onReadInlineHtml,
       onSaveFolder: props.onSaveFolder,

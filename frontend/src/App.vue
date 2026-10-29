@@ -1414,6 +1414,18 @@ const saveAttachment = async (path: string): Promise<void> => {
   }
 };
 
+/** 打开交付文件所在位置(工作区外文件:本来就在用户磁盘上,定位即可) */
+const revealAttachment = async (path: string): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.RevealInExplorer) return;
+  try {
+    const err = await go.main.App.RevealInExplorer(path);
+    if (err) toastMsg(err);
+  } catch {
+    toastMsg('打开所在位置失败');
+  }
+};
+
 /** 读取附件内容(HTML 预览;失败返回 null) */
 const readAttachment = async (path: string): Promise<string | null> => {
   const go = window.go;
@@ -1724,6 +1736,7 @@ const toggleTheme = () =>
       :on-paste-images="addPastedImages"
       :on-paste-videos="addPastedVideos"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
+      :on-reveal-attachment="(path: string) => void revealAttachment(path)"
       :on-read-attachment="readAttachment"
       :on-read-inline-html="readInlineHtml"
       :on-save-folder="(group: string, paths: string[]) => void saveBatchFolder(group, paths)"
