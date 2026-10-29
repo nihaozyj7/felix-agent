@@ -12,6 +12,8 @@ const props = defineProps<{
   onReveal: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
+  /** 用系统默认程序打开(非文本、非网页的交付物:pptx/xlsx/pdf/图片等) */
+  onOpen: (path: string) => void;
   onSaveFolder: (group: string, paths: string[]) => void;
 }>();
 
@@ -113,6 +115,14 @@ const openPreview = async (a: Attachment) => {
             >
               👁 查看
             </button>
+            <!-- 二进制交付物(pptx/xlsx/pdf/图片等):无法内联查看,用系统默认程序打开 -->
+            <button
+              v-if="!isHtml(b.files[0].name) && !isTextFile(b.files[0].name)"
+              class="btn-outline small"
+              @click="onOpen(b.files[0].path)"
+            >
+              ↗ 打开
+            </button>
             <button
               v-if="!isExternal(b.files[0])"
               class="btn-outline small"
@@ -178,6 +188,14 @@ const openPreview = async (a: Attachment) => {
                 @click="textPreview = { name: a.name, path: a.path }"
               >
                 👁 查看
+              </button>
+              <!-- 二进制交付物:用系统默认程序打开 -->
+              <button
+                v-if="!isHtml(a.name) && !isTextFile(a.name)"
+                class="btn-outline small"
+                @click="onOpen(a.path)"
+              >
+                ↗ 打开
               </button>
               <button v-if="!isExternal(a)" class="btn-outline small" @click="onSave(a.path)">另存为</button>
             </div>

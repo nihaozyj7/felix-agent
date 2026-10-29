@@ -229,6 +229,7 @@ const attachSteps = computed<ProcessStep[]>(() =>
       onReveal: props.onRevealAttachment,
       onRead: props.onReadAttachment,
       onReadInlineHtml: props.onReadInlineHtml,
+      onOpen: props.onOpenPath,
       onSaveFolder: props.onSaveFolder,
     },
   }))
