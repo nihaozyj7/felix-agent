@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedImage, type PickedVideo } from '../types';
-import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
+import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
+import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import type { ContextMenuItem } from '../types';
 
@@ -21,6 +21,8 @@ const props = defineProps<{
   attachments: PickedImage[];
   /** 已附加的视频(首帧缩略图 + 时长 + 可移除) */
   videos: PickedVideo[];
+  /** 已附加的文件与文件夹(只带路径与名称,可移除) */
+  files: PickedFile[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 对话导航浮层开关 */
@@ -30,17 +32,23 @@ const props = defineProps<{
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
-  /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹):
-   *  父组件把图片/视频放进附件栏,返回需要插入输入框的路径 */
+  /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹):
+   *  父组件把结果全部放进附件列表(不再往输入框插路径),返回值为兜底插入的路径 */
   onAttach: (mode: AttachMode) => Promise<string[]>;
   onRemoveAttachment: (path: string) => void;
   onRemoveVideo: (path: string) => void;
-  /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
+  /** 移除一个文件或文件夹附件 */
+  onRemoveFile: (path: string) => void;
+  /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流并进附件列表;
+   *  返回非空时才作为兜底插进输入框(宿主不可用时) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
   /** 剪贴板里的视频(读取为 data URI 后交给宿主落盘成视频附件) */
   onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
+  /** 先尝试用宿主读剪贴板里的文件/文件夹路径(资源管理器复制后粘贴)。
+   *  返回 true 表示已作为附件处理,调用方应跳过原来的文本/位图粘贴逻辑 */
+  onPasteFiles: () => Promise<boolean>;
 }>();
 
 const text = ref('');
@@ -105,10 +113,15 @@ const syncHeight = () => {
  * 于是字已清空、输入框却停在高位不回落。 */
 watch(text, syncHeight, { flush: 'post' });
 
+/** 文件附件按「文件夹 / 文件」分组展示(分类只影响展示,发送时一律只发路径) */
+const fileDirs = computed(() => props.files.filter((f) => f.isDir));
+const fileDocs = computed(() => props.files.filter((f) => !f.isDir));
+
 /** 聚焦输入框(打开应用、新建对话时用,父组件经 ref 调用) */
 const focusInput = () => taRef.value?.focus();
 
-/** 把一批路径按行追加到输入框末尾(光标落到末尾,方便接着输入) */
+/** 把一批路径按行追加到输入框末尾(光标落到末尾,方便接着输入)。
+ *  仅作为兜底:正常情况下附件一律进附件列表,路径不再插进输入框。 */
 const insertPaths = (paths: string[]) => {
   const list = paths.filter((p) => p && p.trim());
   if (!list.length) return;
@@ -237,9 +250,23 @@ const clipboardVideos = (dt: DataTransfer): File[] => {
   return out;
 };
 
-/** Ctrl+V 粘贴:剪贴板里有图片/视频就转成附件,纯文本粘贴保持浏览器默认行为 */
+/** Ctrl+V 粘贴:先由宿主读剪贴板里的文件/文件夹路径(任意对象),
+ *  拿不到文件格式再退回「图片/视频转附件、纯文本交给浏览器」的老逻辑 */
 const onPaste = async (e: ClipboardEvent) => {
   const dt = e.clipboardData;
+  /* 资源管理器复制文件/文件夹后粘贴:JS 的 File 拿不到真实路径、文件夹完全读不到内容,
+   * 只能由宿主读剪贴板 CF_HDROP(见 Go clipboard_windows.go) */
+  let handled = false;
+  try {
+    handled = await props.onPasteFiles();
+  } catch {
+    handled = false;
+  }
+  if (handled) {
+    e.preventDefault();
+    flashComposer();
+    return;
+  }
   if (!dt) return;
   const images = clipboardImages(dt);
   const videos = clipboardVideos(dt);
@@ -349,6 +376,12 @@ const menuCutOrCopy = (cut: boolean) => {
 };
 
 const menuPaste = async () => {
+  /* 剪贴板里是文件/文件夹 → 作为附件处理(与 Ctrl+V 走同一条宿主剪贴板读取) */
+  try {
+    if (await props.onPasteFiles()) return;
+  } catch {
+    /* 宿主不可用(浏览器预览):继续按纯文本粘贴 */
+  }
   let raw = '';
   try {
     raw = await navigator.clipboard.readText();
@@ -481,6 +514,51 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         :title="`移除 ${v.name}`"
         :aria-label="`移除视频 ${v.name}`"
         @click="onRemoveVideo(v.path)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
+  <!-- 文件 / 文件夹附件:与图片视频同在输入框上方,分成「文件夹」「文件」两组展示 -->
+  <div v-if="fileDirs.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div
+      v-for="f in fileDirs"
+      :key="f.path"
+      class="relative group inline-flex items-center gap-1.5 max-w-60 h-14 px-2 pr-2.5 rounded border border-border bg-sidebar text-text"
+      :title="f.path"
+    >
+      <FolderIcon class="flex-none text-status" />
+      <span class="min-w-0 flex flex-col leading-tight">
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary">文件夹</span>
+        <span class="text-xs truncate">{{ f.name }}</span>
+      </span>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${f.name}`"
+        :aria-label="`移除文件夹 ${f.name}`"
+        @click="onRemoveFile(f.path)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
+  <div v-if="fileDocs.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div
+      v-for="f in fileDocs"
+      :key="f.path"
+      class="relative group inline-flex items-center gap-1.5 max-w-60 h-14 px-2 pr-2.5 rounded border border-border bg-sidebar text-text"
+      :title="f.path"
+    >
+      <FileIcon class="flex-none text-text-secondary" />
+      <span class="min-w-0 flex flex-col leading-tight">
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary">文件</span>
+        <span class="text-xs truncate">{{ f.name }}</span>
+      </span>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${f.name}`"
+        :aria-label="`移除文件 ${f.name}`"
+        @click="onRemoveFile(f.path)"
       >
         ×
       </button>

@@ -223,6 +223,12 @@ export const FolderIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 
   h('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }),
 ]);
 
+/** 文件(折角纸张,用于输入区的文件附件卡片) */
+export const FileIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }),
+  h('path', { d: 'M14 2v6h6' }),
+]);
+
 /** 临时对话组(闪电,区别于普通文件夹分组) */
 export const SparkIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M13 2 3 14h9l-1 8 10-12h-9z' }),

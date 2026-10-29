@@ -81,16 +81,14 @@ func (a *App) prepareVideos(req *agent.StreamRequest) {
 		return
 	}
 	req.Videos, req.Prompt = limitRequestVideos(req.Videos, req.Prompt)
-	req.Prompt = withVideoLinks(req.Prompt, req.Videos)
-	req.Prompt = withAnimatedGIFNote(req.Prompt, req.Videos)
 }
 
-// withAnimatedGIFNote 列表里含 GIF 动图时补一段说明(片段 prompts/video_attach_gif.md)。
+// animatedGIFNote 列表里含 GIF 动图时生成说明片段(片段 prompts/video_attach_gif.md)。
 //
 // 动图是被 prepareImages 从图片链路转到视频链路的,模型按路径只能看出扩展名是 .gif,
 // 极易当成静态图片用 view_image 读首帧——那正是我们要避免的老毛病。因此必须明说
 // 「这是多帧动图、已按视频处理、请 view_video 抽帧」。
-func withAnimatedGIFNote(prompt string, videos []agent.VideoInput) string {
+func animatedGIFNote(videos []agent.VideoInput) string {
 	var names []string
 	for _, v := range videos {
 		if isAnimatedGIF(v.Path) {
@@ -98,16 +96,9 @@ func withAnimatedGIFNote(prompt string, videos []agent.VideoInput) string {
 		}
 	}
 	if len(names) == 0 {
-		return prompt
+		return ""
 	}
-	note := promptText("video_attach_gif", map[string]any{"GIFs": strings.Join(names, "、")})
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(note)
-	return sb.String()
+	return promptText("video_attach_gif", map[string]any{"GIFs": strings.Join(names, "、")})
 }
 
 // limitRequestVideos 把一条消息携带的视频截断到 agent.MaxAttachedVideos 条,并在 prompt 中注明。
@@ -127,13 +118,13 @@ func limitRequestVideos(videos []agent.VideoInput, prompt string) ([]agent.Video
 	return videos[:limit], sb.String()
 }
 
-// withVideoLinks 把视频路径列表拼进 prompt,返回在原 prompt 后拼接的路径说明。
+// videoAttachNote 生成视频路径清单片段(不含原 prompt)。
 // 说明句式来自可编辑片段 prompts/video_attach.md(变量 .Videos 为路径列表)。
 //
 // 路径在添加附件时已复制进对话附件目录(attachments.go),这里不再二次复制:
 // 旧做法是每轮往 temp 复制一份带时间戳的副本,既让同一视频在历史里出现多条不同路径,
 // 又会被 7 天清扫删掉,表现为「前几天发的视频现在读不到」。
-func withVideoLinks(prompt string, videos []agent.VideoInput) string {
+func videoAttachNote(videos []agent.VideoInput) string {
 	var lines strings.Builder
 	for _, v := range videos {
 		if _, err := os.Stat(v.Path); err != nil {
@@ -142,12 +133,5 @@ func withVideoLinks(prompt string, videos []agent.VideoInput) string {
 		}
 		fmt.Fprintf(&lines, "- %s\n", v.Path)
 	}
-	note := promptText("video_attach", map[string]any{"Videos": strings.TrimRight(lines.String(), "\n")})
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(note)
-	return sb.String()
+	return promptText("video_attach", map[string]any{"Videos": strings.TrimRight(lines.String(), "\n")})
 }

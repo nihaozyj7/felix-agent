@@ -39,6 +39,7 @@ import type {
   PastedImage,
   PastedVideo,
   PathInspect,
+  PickedFile,
   PickedImage,
   PickedVideo,
   PromptInfo,
@@ -100,6 +101,8 @@ const exeConfirmPath = ref<string | null>(null);
 const pickedImages = ref<PickedImage[]>([]);
 /* 输入区已附加的视频(与图片共用附件栏与单轮条数上限,按条计) */
 const pickedVideos = ref<PickedVideo[]>([]);
+/* 输入区已附加的文件与文件夹(只带路径,发送时由宿主前置进用户请求;不占图片/视频条数上限) */
+const pickedFiles = ref<PickedFile[]>([]);
 /** 输入区附件张数上限,与后端 agent.MaxAttachedImages 共用同一口径(用户附件与 view_image 同源):
  *  启动时以后端 App.AttachImageLimit 的值为准,拿不到(纯浏览器预览)才用这里的兜底值 */
 let MAX_ATTACH_IMAGES = 4;
@@ -553,12 +556,14 @@ const sendPrompt = (
     images?: PickedImage[];
     /** 随本次请求一起发送的视频(同上) */
     videos?: PickedVideo[];
+    /** 随本次请求一起发送的文件与文件夹(同上) */
+    files?: PickedFile[];
     /** 续写已有气泡(「继续」):复用这条被中断的回复,已完成的段原样保留,
      *  新内容追加在其后,不新建气泡 */
     resumeMsgId?: string;
   }
 ) => {
-  const { appendUser, history, isFirst, compacted, images, videos, resumeMsgId } = opts;
+  const { appendUser, history, isFirst, compacted, images, videos, files, resumeMsgId } = opts;
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
   let compactedCount = compacted?.count || 0;
   const go = window.go;
@@ -574,6 +579,7 @@ const sendPrompt = (
     /* 附件只留路径与文件名:气泡渲染时再取缩略图,避免 base64 进对话数据 */
     const imgs = (images || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
     const vids = (videos || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
+    const fls = (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }));
     const userMsg: ChatMessage = {
       id: uid(),
       role: 'user',
@@ -581,6 +587,7 @@ const sendPrompt = (
       text: prompt,
       ...(imgs.length ? { images: imgs } : {}),
       ...(vids.length ? { videos: vids } : {}),
+      ...(fls.length ? { files: fls } : {}),
     };
     setChat((s) => ({
       ...s,
@@ -925,6 +932,7 @@ const sendPrompt = (
     compactedCount,
     images: (images || []).map((p) => ({ path: p.path, name: p.name })),
     videos: (videos || []).map((p) => ({ path: p.path, name: p.name })),
+    files: (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir })),
   });
 };
 
@@ -935,13 +943,13 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, flushQueue, sendQueuedNo
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
   /* 用箭头延迟求值:dispatchSend / stopConvStream 在下方定义 */
-  onDispatch: (convId, text, images, videos) => dispatchSend(convId, text, images, videos),
+  onDispatch: (convId, text, images, videos, files) => dispatchSend(convId, text, images, videos, files),
   onStop: (convId) => stopConvStream(convId),
 });
 
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
 /** 真正发起一轮请求(不做排队判定;队列出队也走这里) */
-const dispatchSend = (convId: string, text: string, images: PickedImage[], videos: PickedVideo[] = []) => {
+const dispatchSend = (convId: string, text: string, images: PickedImage[], videos: PickedVideo[] = [], files: PickedFile[] = []) => {
   /* 同对话若还有残留流式(例如「立即发送」已先打断),确保其收尾;
    * 跨对话互不影响——其它对话的流式继续在后台执行。 */
   stopConvStream(convId);
@@ -955,7 +963,7 @@ const dispatchSend = (convId: string, text: string, images: PickedImage[], video
     prev?.compacted && prev.compacted.count > 0
       ? { summary: prev.compacted.summary || '', count: Math.min(prev.compacted.count, history.length) }
       : undefined;
-  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images, videos });
+  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images, videos, files });
 };
 
 /** 用户发送入口:对话正忙则排队,否则立即发送 */
@@ -975,15 +983,17 @@ const sendMessage = (raw: string) => {
   /* 附件随消息一起入队/发送,输入区立即清空 */
   const images = pickedImages.value;
   const videos = pickedVideos.value;
+  const files = pickedFiles.value;
   pickedImages.value = [];
   pickedVideos.value = [];
+  pickedFiles.value = [];
 
   if (convBusy(convId)) {
-    const pos = enqueueSend(convId, text, images, videos);
+    const pos = enqueueSend(convId, text, images, videos, files);
     toastMsg(`已加入排队(第 ${pos} 条),本轮回复结束后自动发送`);
     return;
   }
-  dispatchSend(convId, text, images, videos);
+  dispatchSend(convId, text, images, videos, files);
 };
 
 /* ---------- 消息操作 ---------- */
@@ -996,6 +1006,10 @@ const imagesOf = (m: ChatMessage): PickedImage[] =>
 /** 已发送消息里的视频附件(重新回答/继续时随请求重发,规则同图片)。 */
 const videosOf = (m: ChatMessage): PickedVideo[] =>
   (m.videos || []).map((v) => ({ path: v.path, name: v.name, thumb: '', durationSec: 0, error: '' }));
+
+/** 已发送消息里的文件/文件夹附件(重新回答/重新生成/继续时随请求重发,规则同图片)。 */
+const filesOf = (m: ChatMessage): PickedFile[] =>
+  (m.files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }));
 
 /** AI 消息:重新生成(删除该回复及其后,用其前一条用户消息重新请求) */
 const regenerate = (convId: string, aiMsgId: string) => {
@@ -1027,6 +1041,7 @@ const regenerate = (convId: string, aiMsgId: string) => {
     isFirst: false,
     images: userMsg ? imagesOf(userMsg) : [],
     videos: userMsg ? videosOf(userMsg) : [],
+    files: userMsg ? filesOf(userMsg) : [],
   });
 };
 
@@ -1053,6 +1068,7 @@ const reanswer = (convId: string, userMsgId: string) => {
     isFirst: false,
     images: imagesOf(conv.messages[idx]),
     videos: videosOf(conv.messages[idx]),
+    files: filesOf(conv.messages[idx]),
   });
 };
 
@@ -1094,6 +1110,7 @@ const continueReply = (convId: string, aiMsgId: string) => {
     isFirst: false,
     images: imagesOf(userMsg),
     videos: videosOf(userMsg),
+    files: filesOf(userMsg),
     resumeMsgId: aiMsgId,
   });
 };
@@ -1289,18 +1306,35 @@ const pickAttachments = async (mode: AttachMode): Promise<string[]> => {
   try {
     if (mode === 'folder') {
       const dir = await go.main.App.PickFolder();
-      return dir ? [dir] : [];
+      if (!dir) return [];
+      /* 文件夹也作为附件(不再把路径插进输入框):发送时由模型自行决定要不要 ls */
+      appendPickedFiles([{ path: dir, name: dir.split(/[\\/]/).filter(Boolean).pop() || dir, isDir: true }]);
+      return [];
     }
     const res = await go.main.App.PickAttachments(ensureActiveConv());
     if (!res) return [];
     appendPickedImages(res.images || []);
     appendPickedVideos(res.videos || []);
+    appendPickedFiles(res.files || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
-    return res.paths || [];
+    return [];
   } catch (e) {
     toastMsg(e instanceof Error ? e.message : '添加附件失败');
     return [];
   }
+};
+
+/** 追加文件/文件夹附件(按路径去重;不占图片/视频条数上限——它们不读内容、不烧视觉 token) */
+const appendPickedFiles = (list: PickedFile[]): void => {
+  const known = new Set(pickedFiles.value.map((f) => f.path));
+  const added = list.filter((f) => f.path && !known.has(f.path));
+  if (added.length === 0) return;
+  pickedFiles.value = [...pickedFiles.value, ...added];
+};
+
+/** 从附件列表移除一个文件或文件夹 */
+const removePickedFile = (path: string): void => {
+  pickedFiles.value = pickedFiles.value.filter((f) => f.path !== path);
 };
 
 /** 从输入区附件列表移除一张图片 */
@@ -1407,11 +1441,31 @@ const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
     const res = await go.main.App.HandleDroppedPaths(ensureActiveConv(), paths);
     appendPickedImages(res.images || []);
     appendPickedVideos(res.videos || []);
+    appendPickedFiles(res.files || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
-    return res.paths || [];
+    return [];
   } catch (e) {
     toastMsg(e instanceof Error ? e.message : '处理拖入内容失败');
     return paths;
+  }
+};
+
+/** Ctrl+V / 右键粘贴:先让宿主读剪贴板里的文件与文件夹(资源管理器复制来的任意对象)。
+ *  返回 true 表示剪贴板里确实有文件格式、已按附件处理;false 时调用方走原来的文本/截图逻辑。 */
+const pasteClipboardFiles = async (): Promise<boolean> => {
+  const go = window.go;
+  if (!go?.main?.App?.PasteClipboardAttachments) return false;
+  try {
+    const res = await go.main.App.PasteClipboardAttachments(ensureActiveConv());
+    if (!res?.hasFiles) return false;
+    appendPickedImages(res.images || []);
+    appendPickedVideos(res.videos || []);
+    appendPickedFiles(res.files || []);
+    if (res.errors?.length) toastMsg(res.errors.join('\n'));
+    return true;
+  } catch (e) {
+    toastMsg(e instanceof Error ? e.message : '粘贴附件失败');
+    return false;
   }
 };
 
@@ -1752,6 +1806,9 @@ const toggleTheme = () =>
       :on-remove-attachment="removePickedImage"
       :videos="pickedVideos"
       :on-remove-video="removePickedVideo"
+      :files="pickedFiles"
+      :on-remove-file="removePickedFile"
+      :on-paste-files="pasteClipboardFiles"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
       :on-paste-videos="addPastedVideos"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedImage, PickedVideo, QueuedSend, ThinkingLevel } from '../types';
+import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
@@ -63,8 +63,8 @@ const props = defineProps<{
   onSendQueuedNow: (queueId: string) => void;
   /** 把某条排队消息移出队列 */
   onRemoveQueued: (queueId: string) => void;
-  /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹),
-   *  父组件把图片/视频放进附件栏并返回需插入输入框的路径 */
+  /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹),
+   *  父组件把结果放进附件列表,返回值为兜底插入输入框的路径 */
   onAttach: (mode: AttachMode) => Promise<string[]>;
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
@@ -72,7 +72,12 @@ const props = defineProps<{
   /** 已附加的视频(透传给输入区) */
   videos: PickedVideo[];
   onRemoveVideo: (path: string) => void;
-  /** 文件/文件夹拖放到窗口(透传给输入区,返回需插入输入框的路径) */
+  /** 已附加的文件与文件夹(透传给输入区) */
+  files: PickedFile[];
+  onRemoveFile: (path: string) => void;
+  /** 宿主读剪贴板里的文件/文件夹(透传给输入区;true = 已作为附件处理) */
+  onPasteFiles: () => Promise<boolean>;
+  /** 文件/文件夹拖放到窗口(透传给输入区;返回非空时作为兜底插进输入框) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
@@ -294,6 +299,9 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-remove-attachment="onRemoveAttachment"
       :videos="videos"
       :on-remove-video="onRemoveVideo"
+      :files="files"
+      :on-remove-file="onRemoveFile"
+      :on-paste-files="onPasteFiles"
       :on-drop-paths="onDropPaths"
       :on-paste-images="onPasteImages"
       :on-paste-videos="onPasteVideos"

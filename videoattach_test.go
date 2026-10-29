@@ -31,6 +31,7 @@ func TestPrepareVideosLinksOnly(t *testing.T) {
 		Videos: []agent.VideoInput{{Path: stable, Name: "clip.mp4"}},
 	}
 	app.prepareVideos(&req)
+	attachAttachmentPrefix(&req)
 	if len(req.VisionVideos) != 0 {
 		t.Fatalf("手动附件不应直发视觉通道,实际填了 %d 个", len(req.VisionVideos))
 	}

@@ -4,6 +4,7 @@
  * 纯浏览器模式(普通 vite dev)下两者都不存在,代码需做可选判断。
  */
 import type {
+  ClipboardAttachments,
   DroppedPaths,
   MCPServer,
   PathInspect,
@@ -48,6 +49,8 @@ export interface WailsStreamRequest {
   images?: { path: string; name: string }[];
   /** 本次请求附加的视频(本地路径;Go 端按模型是否支持视频决定抽帧直发/落临时目录) */
   videos?: { path: string; name: string }[];
+  /** 本次请求附加的文件与文件夹(本地路径;Go 端只把路径清单前置进 prompt) */
+  files?: { path: string; name: string; isDir: boolean }[];
 }
 
 export interface WailsUsage {
@@ -261,6 +264,9 @@ declare global {
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
           HandleDroppedPaths: (convId: string, paths: string[]) => Promise<DroppedPaths>;
+          /** 读剪贴板里的文件/文件夹路径(CF_HDROP)并按同一规则分流;
+           *  hasFiles=false 表示剪贴板里没有文件格式,调用方应走文本/截图粘贴 */
+          PasteClipboardAttachments: (convId: string) => Promise<ClipboardAttachments>;
           /** 把剪贴板图片(data URI)落盘为对话附件,返回附件信息 */
           SavePastedImage: (convId: string, dataUri: string, name: string) => Promise<PickedImage>;
           /** 把剪贴板视频(data URI)落盘为对话附件,返回附件信息(含首帧缩略图与时长) */

@@ -45,6 +45,16 @@ func TestHandleDroppedPaths(t *testing.T) {
 	if len(res.Errors) != 1 {
 		t.Fatalf("不存在的路径应报一条错误,实际 %v", res.Errors)
 	}
+	// 结构化 Files:目录与非媒体文件都要在这里,并标出 IsDir
+	if len(res.Files) != 2 {
+		t.Fatalf("目录与普通文件应进结构化 Files,实际 %+v", res.Files)
+	}
+	if res.Files[0].Path != sub || !res.Files[0].IsDir || res.Files[0].Name != "folder" {
+		t.Fatalf("目录条目不符: %+v", res.Files[0])
+	}
+	if res.Files[1].Path != txt || res.Files[1].IsDir || res.Files[1].Name != "notes.md" {
+		t.Fatalf("文件条目不符: %+v", res.Files[1])
+	}
 }
 
 // TestHandleDroppedPathsLimit 拖入条目超过上限时截断并提示。

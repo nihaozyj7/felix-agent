@@ -63,12 +63,15 @@
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── imageattach.go      # 输入区图片附件:data URI 读取、发送前按模型能力预处理(选择入口见 attachpick.go)
 ├── videoattach.go      # 输入区视频附件:首帧缩略图、发送时附路径(由模型按需调 view_video)
-├── attachpick.go       # 附件统一入口:PickAttachments(图片/视频/任意文件同一对话框)、PickFolder(选文件夹)
+├── attachpick.go       # 附件统一入口:PickAttachments(任意文件/图片/视频同一对话框,「所有文件」为首选过滤器)、PickFolder(选文件夹)
+├── clipboard.go        # 剪贴板「任意对象」粘贴:PasteClipboardAttachments 读 CF_HDROP 路径后走同一套分流
+├── clipboard_windows.go # Win32 剪贴板文件路径读取(DragQueryFileW,不解码内容,文件夹也能拿到)
 ├── pastevideo.go       # 剪贴板视频粘贴:SavePastedVideo 把 data URI 落盘成临时文件换取真实路径
 ├── view_video.go       # 内置工具 view_video:视频文件 / 连续帧+间隔 两路输入,480P 抽帧合成后送入视觉通道
 ├── video_helper.go     # 视频代看模型:当前模型不支持视频时转调设置中的模型并回填文字结论
 ├── video/              # 视频处理子包:ffmpeg/ffprobe 定位与静默执行、抽帧、图片序列合成、480P 转码、base64 输出
-├── filedrop.go         # 文件/文件夹拖放与附件分流:classifyPaths 统一规则(图片/视频转附件、其它与文件夹转路径)
+├── filedrop.go         # 文件/文件夹拖放与附件分流:classifyPaths 统一规则(图片/视频进媒体附件,其它文件与文件夹进 files)
+├── attach_prefix.go    # 附件路径清单统一前置:四类附件(文件/文件夹/图片/视频)的路径清单拼在用户原话前面
 ├── pasteimage.go       # 剪贴板图片粘贴:SavePastedImage 把 data URI 落盘成临时文件换取真实路径
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
@@ -147,7 +150,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;模型**正在思考**时状态行下方还内联跟一截**实时思考正文预览**(末尾 120 字、限 3 行、底部渐隐,不点开也知道在想什么,思考结束即消失));点工具条才在该块下方**内联展开**思考过程与工具详情(逐条),**未展开的内容完全不渲染**(展开后工具行**吸顶**,详情再长也能就地收起);另含附件 + 操作按钮(复制 / 重新生成 / **回退到此回复** / 分叉 / 编辑 / 删除)+ 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、**编辑弹层**(操作行的「编辑」不再在气泡里塞小表单,改为打开独占弹层:大尺寸输入区 + 字数与快捷键提示,Ctrl+Enter 保存、Esc 关闭;表单状态放在 `App.vue`,虚拟滚动卸载消息也不会丢草稿)、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
-| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、思考模式开关、**附件添加四途径**(①**附件按钮下拉菜单**:「图片 / 视频 / 文件」走同一个文件对话框(图片与视频进附件栏、其它文件插路径)、「文件夹」选目录后插路径;②**拖拽**图片/视频到窗口→转为附件、拖拽其它文件/文件夹→把绝对路径按行插入输入框(JS 拿不到 `File.path`,路径由宿主 `wails:file-drop` 事件提供,见 `filedrop.go`;`OnFileDrop` 必须传 `useDropTarget=false`,否则默认只认 `.drop-target` 元素、整窗拖拽静默失效);③**Ctrl+V 粘贴截图**→data URI 交给 Go 落盘成临时文件后转为附件,粘贴视频文件同理,纯文本粘贴仍是默认行为;④…拖入时输入框高亮并提示「松开即可添加」,落下/粘贴成功闪一下)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go)、`PickAttachments` / `PickFolder`(attachpick.go)、`HandleDroppedPaths` / `SavePastedImage` / `SavePastedVideo` |
+| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、思考模式开关、**附件添加四途径**(**三类入口语义完全一致:接受任意对象(文件/文件夹/图片/视频),接收后分类为图片、视频、文件、文件夹四组展示在输入框上方,发送时只把路径清单前置进用户请求,由模型自行决定 ls/read/view_image/view_video**;①**附件按钮下拉菜单**:「文件」走同一个文件对话框(「所有文件」为首选过滤器)、「文件夹」选目录,全部进附件列表;②**拖拽**任意文件/文件夹到窗口→全部进附件列表(图片/视频进媒体附件,其它进文件附件,不再往输入框插路径)(JS 拿不到 `File.path`,路径由宿主 `wails:file-drop` 事件提供,见 `filedrop.go`;`OnFileDrop` 必须传 `useDropTarget=false`,否则默认只认 `.drop-target` 元素、整窗拖拽静默失效);③**Ctrl+V 粘贴任意对象**→宿主先读剪贴板 CF_HDROP 拿真实路径(资源管理器复制的文件/文件夹,`clipboard_windows.go`),没有文件格式才退回老逻辑:截图走 data URI 落盘、纯文本保持默认粘贴;右键「粘贴」同样先试这一步;④…拖入时输入框高亮并提示「松开即可添加」,落下/粘贴成功闪一下)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go)、`PickAttachments` / `PickFolder`(attachpick.go)、`HandleDroppedPaths` / `PasteClipboardAttachments` / `PickFolder`(clipboard.go、attachpick.go) |
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
 | 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限按模型解析**:设置里该模型的输入上下文 → 内置上下文表 → 128K 兜底,模型名为空或未收录时也恒显示进度与统计,tooltip 标注「估算」并提示可在设置 → 模型列表里为该模型填写)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 

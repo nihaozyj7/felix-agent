@@ -64,6 +64,7 @@ func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 	}
 	a := &App{}
 	a.prepareImages(req)
+	attachAttachmentPrefix(req)
 
 	if len(req.VisionImages) != 0 {
 		t.Fatalf("图片不应再直发 vision,VisionImages = %d 张", len(req.VisionImages))
@@ -74,8 +75,12 @@ func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 	if len(req.Videos) != 1 || req.Videos[0].Name != "anim.gif" {
 		t.Fatalf("视频列表 = %+v,期望含 anim.gif", req.Videos)
 	}
-	if strings.Contains(req.Prompt, "anim.gif") {
-		t.Errorf("动图不应再以图片链文本出现在 Prompt 中, Prompt = %q", req.Prompt)
+	// 动图只出现在视频清单里(带「这是动图」的说明),不再走图片链路的措辞
+	if !strings.Contains(req.Prompt, "anim.gif") {
+		t.Errorf("动图应出现在视频清单中, Prompt = %q", req.Prompt)
+	}
+	if !strings.Contains(req.Prompt, "动图") {
+		t.Errorf("应附动图说明, Prompt = %q", req.Prompt)
 	}
 }
 
