@@ -6,7 +6,7 @@
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
 - 🤖 **对话即 agent**:模型可自主调用工具(15 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **15 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、read_background / kill_background / wait_background(后台任务)、web_fetch(网页抓取,JS 渲染回退)、remember / forget(记忆)、use_skill(技能加载)、ask_user(用户提问);变更文件另以 `show_files` 展示段呈现(不是可调用工具)
+- 🧰 **16 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、read_background / kill_background / wait_background(后台任务)、web_fetch(网页抓取,JS 渲染回退)、remember / forget(记忆)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -219,7 +219,9 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `view_video` | 查看视频内容。两路输入:`path`(视频文件)或 `images`+`interval`(按时间顺序的一组连续帧与帧间隔);工具内部按 `fps`(0.1~10,默认 2)抽帧、压到 **480P**、必要时合成 mp4,再转 base64 送入视觉通道。当前模型支持视频输入(`VideoModels`)时直接附加进本轮上下文(单轮上限 1 条,用完降级为一行占位);不支持时必须传 `prompt`,由设置中的「视频代看模型」代看并回填文字结论。依赖本机 ffmpeg(设置里可指定路径) | view_video.go + video/ + video_helper.go |
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
-> `show_files` 不是可调用工具:写工具成功修改文件后,agent 在回复末尾自动以附件卡片形式展示本次变更的文件(前端按 `show_files` 步骤渲染,见 agent.go `attachChangedFiles`)。
+| `show_files` | 把**成果文件**作为交付物展示给用户(卡片可预览/另存为/打开所在位置),由模型按用户需求主动调用并附一句 `intro` 说明;写工具改过的文件**不再**自动罗列——那不是交付,用户要看改动可查 git 历史 | tools_extra.go |
+
+> 交付文件的按钮按位置分流:工作区内(含临时工作区)文件给「另存为」;工作区外的文件本来就在用户磁盘上,给「打开所在位置」(资源管理器 `/select` 定位,`openpath.go` `RevealInExplorer`)。
 
 ### MCP(接入入口)
 
@@ -315,7 +317,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **用量指标**:每条回复气泡下方显示 `↑输入token · ↓输出token · 缓存命中% · 速度 t/s`(速度 = 输出字符 ÷ 总时长),思考 token 单独计入;流式请求显式带 `stream_options.include_usage` 索取用量块(OpenAI 兼容接口默认不在流里返回 usage),缓存命中数兼容各家字段命名(`prompt_cache_hit_tokens` / `prompt_tokens_details.cached_tokens` / 顶层 `cached_tokens` / `cache_read_input_tokens`,以及本地转发网关附带的 `opencode.tokens.cache_read`),未命中数缺失时按「输入 − 命中」推算,状态栏与气泡的命中率不再恒为 0;个别网关不认 `stream_options`(400)时自动去掉该字段重试一次,对话不受影响;
 - **自动标题/摘要**:配置标题模型后,首条消息发出即异步生成会话标题与摘要(`GenerateMeta`);
 - **显示顺序控制**:工具调用发生时,前方正文立即渲染完成再显示工具条,避免「工具调用被前方文字推着走」;
-- **附件展示**:写工具修改的文件/`show_files` 以附件卡片插入正文流,支持单文件「另存为」、多文件「另存为整个文件夹」(整文件夹另存与「N 个文件」统计位于卡片标题栏右侧,与文件夹名同一行);多文件分组默认只列**前 3 个**文件,其余折叠在底部「展开其余 N 个文件 / 收起」按钮里(文件不多于 3 个时该按钮不出现);文本类带「预览」(`.md` 走 markdown 渲染,其余原文带行号,2 万行截断),HTML 附件「运行」走自带预览(Go 端把相对 script/css/img/url 资源内联为独立文档,`ReadInlineHtml`,沙箱 iframe 不含 same-origin);
+- **附件展示(交付文件)**:模型调用 `show_files` 交付的文件以附件卡片插入正文流,支持单文件「另存为」、多文件「另存为整个文件夹」(整文件夹另存与「N 个文件」统计位于卡片标题栏右侧,与文件夹名同一行);多文件分组默认只列**前 3 个**文件,其余折叠在底部「展开其余 N 个文件 / 收起」按钮里(文件不多于 3 个时该按钮不出现);**工作区外的文件**(用户自己的现有文件)只给「📂 打开所在位置」,不给「另存为」/「预览」——它本来就在用户磁盘上,资源管理器 `/select` 直接定位;文本类带「预览」(`.md` 走 markdown 渲染,其余原文带行号,2 万行截断),HTML 附件「运行」走自带预览(Go 端把相对 script/css/img/url 资源内联为独立文档,`ReadInlineHtml`,沙箱 iframe 不含 same-origin);
 - **气泡路径点击**:输出中的路径可点击,按类型分流——目录→资源管理器、exe→二次确认后执行、文本(≤1MB)→自带预览层、其他→默认程序;裸 URL 用系统浏览器打开(`BrowserOpenURL`);
 - 无预置假模型与示例消息,模型列表由用户在设置中自行配置。
 
