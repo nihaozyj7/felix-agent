@@ -134,12 +134,15 @@ const handleDropped = async (paths: string[]) => {
 /* 监听宿主文件拖放(开启 Options.DragAndDrop.EnableFileDrop 后 wails:file-drop 事件才存在) */
 let unsubDrop: (() => void) | undefined;
 
-/* 打开应用时自动聚焦输入框;顺带挂上拖放监听 */
+/* 打开应用时自动聚焦输入框;顺带挂上拖放监听。
+ * 第二个参数 useDropTarget 必须传 false:Wails 默认 true,只在带 .drop-target 类的元素上
+ * 落下才回调(我们没有任何 .drop-target 元素),表现为「拖进窗口毫无反应」且不报错。
+ * 传 false 后整个窗口都是投放目标。 */
 onMounted(() => {
   focusInput();
   const rt = window.runtime;
   if (!rt?.OnFileDrop) return;
-  rt.OnFileDrop((_x, _y, paths) => void handleDropped(paths));
+  rt.OnFileDrop((_x, _y, paths) => void handleDropped(paths), false);
   unsubDrop = () => window.runtime?.OnFileDropOff?.();
 });
 
