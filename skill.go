@@ -51,38 +51,61 @@ func defaultSkillDir() string {
 
 /* ---------------- 内置技能(builtin skills) ---------------- */
 
-//go:embed assets/skills/*/SKILL.md
+//go:embed assets/skills
 var builtinSkillAssets embed.FS
 
 // builtinSkills 内置技能表:目录名 → SKILL.md 完整内容(frontmatter + 正文)。
 // 内容来自 assets/skills/<名称>/SKILL.md,经 //go:embed 随二进制分发;
-// 仅首次落地:目标 SKILL.md 已存在时不覆盖,尊重用户后续编辑;用户删除该目录后,
-// 下次启动恢复默认内容。修改默认内容请直接编辑 assets/skills/ 下的文件。
+// 落地规则见 writeBuiltinFile:未编辑过的旧版会被升级,用户编辑过的一律保留;
+// 用户删除该目录后,下次启动恢复默认内容。修改默认内容请直接编辑 assets/skills/ 下的文件。
+//
+// builtinSkillExtras 是同一技能目录下的附属资源(如 coding/ANALYSIS.md):
+// 不参与技能索引、也不会被 use_skill 加载,只在正文用 {{SKILL_DIR}} 引用后按需 read。
 //
 // 注:原 explore(代码库探索纪律)已**退役**——promptlab 实测(见 docs/promptlab/README.md)
 // 显示 use_skill 按需加载要多一次完整往返(约 4k token),而同样纪律常驻 system prompt
 // 只需正文 token × 轮数;常驻后若仍保留技能,实测 prompt tokens +2.5%、首动作合规率
 // 从 100% 掉到 50%(一半会话把首个动作花在 use_skill 上)。故纪律已移入 memory.go 的
 // exploreDisciplineText 常驻段,技能本体移到 retiredBuiltinSkills 做清理。
-var builtinSkills = loadBuiltinSkills()
+var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。
-func loadBuiltinSkills() map[string]string {
-	out := map[string]string{}
-	paths, err := fs.Glob(builtinSkillAssets, "assets/skills/*/SKILL.md")
+// 目录结构约定为 assets/skills/<技能名>/<文件名>:SKILL.md 是正文,其余是附属资源。
+func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
+	skills := map[string]string{}
+	extras := map[string]map[string][]byte{}
+	err := fs.WalkDir(builtinSkillAssets, "assets/skills", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, relErr := filepath.Rel("assets/skills", p)
+		if relErr != nil {
+			return nil
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) != 2 {
+			return nil // 只认 <技能名>/<文件> 两层
+		}
+		data, readErr := builtinSkillAssets.ReadFile(p)
+		if readErr != nil {
+			log.Printf("读取内置技能资源失败 %s: %v", p, readErr)
+			return nil
+		}
+		name, file := parts[0], parts[1]
+		if strings.EqualFold(file, "SKILL.md") {
+			skills[name] = string(data)
+			return nil
+		}
+		if extras[name] == nil {
+			extras[name] = map[string][]byte{}
+		}
+		extras[name][file] = data
+		return nil
+	})
 	if err != nil {
 		log.Printf("读取内置技能资源失败: %v", err)
-		return out
 	}
-	for _, p := range paths {
-		data, err := builtinSkillAssets.ReadFile(p)
-		if err != nil {
-			log.Printf("读取内置技能失败 %s: %v", p, err)
-			continue
-		}
-		out[filepath.Base(filepath.Dir(p))] = string(data)
-	}
-	return out
+	return skills, extras
 }
 
 // retiredBuiltinSkills 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文。
@@ -117,19 +140,53 @@ func ensureBuiltinSkillsIn(root string) {
 		return
 	}
 	for name, content := range builtinSkills {
-		path := filepath.Join(root, name, "SKILL.md")
-		if _, err := os.Stat(path); err == nil {
-			continue // 已存在(可能被用户编辑过),不覆盖
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			log.Printf("创建内置技能目录失败 %s: %v", filepath.Dir(path), err)
-			continue
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			log.Printf("写入内置技能失败 %s: %v", path, err)
+		dir := filepath.Join(root, name)
+		writeBuiltinFile(filepath.Join(dir, "SKILL.md"), []byte(content), builtinSkillLegacy[name])
+		for file, data := range builtinSkillExtras[name] {
+			writeBuiltinFile(filepath.Join(dir, file), data, nil)
 		}
 	}
 	retireBuiltinSkillsIn(root)
+}
+
+// writeBuiltinFile 落地一个内置文件:
+//   - 不存在 → 创建;
+//   - 存在且内容与当前内置一致 → 跳过;
+//   - 存在且内容等于某个历史内置版本(用户从未编辑)→ 升级为新版;
+//   - 其余 → 保留用户内容,不覆盖。
+//
+// 第三个分支是「内置正文改了但对老用户不生效」的解法:历史正文记在
+// builtinSkillLegacy 里,只要有旧版快照就能识别「未编辑」并完成升级。
+func writeBuiltinFile(path string, data []byte, legacy []string) {
+	if cur, err := os.ReadFile(path); err == nil {
+		current := sameSkillText(string(cur))
+		if current == sameSkillText(string(data)) {
+			return // 已是最新
+		}
+		upgradable := false
+		for _, old := range legacy {
+			if current == sameSkillText(old) {
+				upgradable = true
+				break
+			}
+		}
+		if !upgradable {
+			return // 用户编辑过,尊重原样
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		log.Printf("创建内置技能目录失败 %s: %v", filepath.Dir(path), err)
+		return
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		log.Printf("写入内置技能失败 %s: %v", path, err)
+	}
+}
+
+// sameSkillText 归一化用于比较的正文:统一换行并去掉首尾空白,
+// 避免末尾换行 / CRLF 差异把「用户未编辑」误判成「用户改过」。
+func sameSkillText(s string) string {
+	return strings.TrimSpace(normalizeEOL(s))
 }
 
 // retireBuiltinSkillsIn 清理已退役的内置技能:仅当文件内容与历史内置正文完全一致
@@ -307,7 +364,9 @@ func skillIndexText(cfg Settings, ws string) string {
 	return sb.String()
 }
 
-// loadSkillBody 读取 skill 正文(去掉 frontmatter)
+// loadSkillBody 读取 skill 正文(去掉 frontmatter),并把 {{SKILL_DIR}} 展开成该技能
+// 所在目录的绝对路径。这样正文可以引用同目录的附属文件(如 ANALYSIS.md),
+// 源文件仍保持路径无关、可随二进制分发到任意机器。
 func loadSkillBody(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -317,10 +376,10 @@ func loadSkillBody(path string) string {
 	if strings.HasPrefix(strings.TrimSpace(content), "---") {
 		rest := strings.TrimSpace(content)[3:]
 		if i := strings.Index(rest, "---"); i >= 0 {
-			return strings.TrimSpace(rest[i+3:])
+			content = strings.TrimSpace(rest[i+3:])
 		}
 	}
-	return content
+	return strings.ReplaceAll(content, "{{SKILL_DIR}}", filepath.ToSlash(filepath.Dir(path)))
 }
 
 /* ---------------- use_skill 工具 ---------------- */

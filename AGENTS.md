@@ -42,7 +42,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 - `background.go` — 后台任务:`run_command` 的 `background:true` 启动长驻进程(游戏控制程序/服务器),配套 read_background / kill_background / wait_background;按对话隔离,应用退出时 `killAllBackground` 清理
 - `memory.go` — 记忆:工作区 `AGENTS.md`(常驻指令)+ `MEMORY.md`(remember/forget 维护,scope=project),全局 `global_memory.md`(scope=global,所有对话共享),均注入 system prompt 稳定前缀
 - `promptstore.go` / `prompts_api.go` / `prompts/` / `agent/prompt.go` — 可编辑提示词:片段表(`prompts/<key>.md` 出厂默认经 `//go:embed` 嵌入,`%AppData%\Felix\prompts\<key>.md` 同名覆盖,text/template 渲染,解析/渲染失败回落默认);引擎侧片段(identity/judge/auto_continue)默认在 `agent/prompts/`,经 `agent.Config.PromptFunc` 注入(为 nil 时引擎自渲染);内置工具描述用片段 `tool.<工具名>` 整段覆盖(`tools.go` `builtinToolSchemas` 应用)
-- `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载
+- `skill.go` — 扫描 `<skill目录>/*/SKILL.md`(frontmatter: name/description),`use_skill` 按需加载;内置技能随 exe 分发到默认目录,落地规则是「未编辑才升级」(历史正文在 `skill_builtin_legacy.go`,改内置正文须把旧版追加进去);同目录附属文件(如 `coding/ANALYSIS.md`)不进索引,正文用 `{{SKILL_DIR}}` 占位、加载时展开为真实目录
 - `web_fetch.go` + `webdoc/` — 唯一出网能力:内置工具 `web_fetch`(参数解析与结果排版在根包),抓取实现独立成 `felix/webdoc` 包:HTTP 直取(编码嗅探)+ 无头 Edge/Chrome 渲染(手写最小 CDP,不引入 chromedp/rod)+ HTML→Markdown(噪音剪枝按 class/id 分词精确匹配、主体定位);`Mode=auto` 按「正文是否疑似 JS 渲染」自动回退浏览器
 - `mcp.go` — MCP 客户端(mcp-go):stdio/http/sse/builtin,工具以 `mcp__<server>__<tool>` 暴露;后台自动心跳 + 断线重连(`startAutoReconnect`);`type=builtin` 用 `client.NewInProcessClient` 连本进程内的 server
 - `builtinmcp/` — 内置 MCP server(进程内、免安装):`builtinmcp.go` 注册表(`Specs`/`Build`/`IsBuiltin`,配置用 `ConfigFunc` 每次调用读取最新设置),`deepseek.go` DeepSeek 网页搜索工具 `search`(`POST /v1/tools/search`,结果排版 Markdown、错误码分类提示)
