@@ -9,6 +9,28 @@ import (
 	"felix/agent"
 )
 
+// 工具使用约定:注入 system prompt(与是否有工作区无关),且支持用户覆盖
+func TestToolGuideInSystemPrompt(t *testing.T) {
+	isolateAppData(t)
+	for _, ws := range []string{t.TempDir(), ""} {
+		sys := buildAgentSystem(defaultSettings(), ws)
+		if !strings.Contains(sys, "## 工具使用约定") {
+			t.Fatalf("system prompt 缺少工具使用约定(ws=%q): %q", ws, sys)
+		}
+	}
+	dir, err := promptOverrideDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tool_guide.md"), []byte("## 工具使用约定\n- 自定义纪律"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sys := buildAgentSystem(defaultSettings(), "")
+	if !strings.Contains(sys, "自定义纪律") {
+		t.Fatalf("工具使用约定的用户覆盖未生效: %q", sys)
+	}
+}
+
 // 提示词片段:出厂默认全部可读、非空
 func TestBuiltinPromptDefaultsPresent(t *testing.T) {
 	for _, s := range promptSpecs {

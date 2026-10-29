@@ -56,6 +56,12 @@ var promptSpecs = []promptSpec{
 		Vars:  nil,
 	},
 	{
+		Key:   "tool_guide",
+		Title: "工具使用约定",
+		Desc:  "工具「怎么用」的策略指引(并行调用、先 grep 再 read、改完就跑检查等);工具描述本身只说明是什么",
+		Vars:  nil,
+	},
+	{
 		Key:   "explore_discipline",
 		Title: "探索纪律",
 		Desc:  "约束模型先 grep/glob 定位、只读命中区间、结论式回复(经 promptlab 实测调优)",
