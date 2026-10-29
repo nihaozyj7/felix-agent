@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 )
@@ -99,6 +101,88 @@ type CommitResult struct {
 	Diff *WorkspaceDiff `json:"diff,omitempty"`
 }
 
+/* ---------------- 记忆文件不参与版本管理 ----------------
+ *
+ * AGENTS.md / MEMORY.md 是随使用演进的本地状态(全量注入 system prompt,每个回合都可能变),
+ * 不是「某条回复的代码成果」。一旦被影子仓库跟踪就有两个坏结果:
+ *   1) 每次记忆变动都产生一个纯记忆提交,污染回退历史;
+ *   2) 回退到此回复做 HardReset 时,目标版本里没有该文件就被从工作区**删除**、
+ *      有也被覆盖成旧内容 —— 记忆直接丢失。
+ * 所以提交侧把它们排除在索引之外(不依赖工作区 .gitignore,含把历史遗留的已跟踪条目摘除),
+ * 回退侧在 reset 前后暂存并原样写回。
+ */
+
+// memoryVCSExcluded 不纳入版本管理的记忆文件(相对工作区根部)
+var memoryVCSExcluded = []string{agentsFile, memoryFile}
+
+// memoryExcludes 返回给 Worktree 的忽略规则;Add 全量与 Status 判定口径一致地跳过记忆文件
+func memoryExcludes() []gitignore.Pattern {
+	out := make([]gitignore.Pattern, 0, len(memoryVCSExcluded))
+	for _, name := range memoryVCSExcluded {
+		out = append(out, gitignore.ParsePattern(name, nil))
+	}
+	return out
+}
+
+// isMemoryVCSExcluded 判断相对路径是否是受保护的记忆文件
+func isMemoryVCSExcluded(name string) bool {
+	name = strings.TrimPrefix(filepath.ToSlash(name), "./")
+	for _, p := range memoryVCSExcluded {
+		if name == p {
+			return true
+		}
+	}
+	return false
+}
+
+// dropTrackedMemoryFiles 把历史遗留的已跟踪记忆文件从索引摘除(索引无该条目 + Excludes 忽略未跟踪,
+// 之后的新提交不再包含它们;这一次摘除本身会在下一次提交里生效)。
+func dropTrackedMemoryFiles(repo *git.Repository) {
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return
+	}
+	changed := false
+	for _, name := range memoryVCSExcluded {
+		if _, err := idx.Entry(name); err == nil {
+			if _, err := idx.Remove(name); err == nil {
+				changed = true
+			}
+		}
+	}
+	if changed {
+		_ = repo.Storer.SetIndex(idx)
+	}
+}
+
+// snapshotMemoryFiles 暂存工作区里记忆文件的当前内容(不存在的文件不记录,表示「原本就没有」)
+func snapshotMemoryFiles(ws string) map[string][]byte {
+	saved := make(map[string][]byte, len(memoryVCSExcluded))
+	for _, name := range memoryVCSExcluded {
+		if data, err := os.ReadFile(filepath.Join(ws, name)); err == nil {
+			saved[name] = data
+		}
+	}
+	return saved
+}
+
+// restoreMemoryFiles 把暂存的记忆文件写回工作区:
+// 原本存在的恢复原内容(HardReset 可能删掉或覆盖成旧版),原本不存在的不允许被回退「复活」。
+func restoreMemoryFiles(ws string, saved map[string][]byte) {
+	for _, name := range memoryVCSExcluded {
+		target := filepath.Join(ws, name)
+		if data, ok := saved[name]; ok {
+			if cur, err := os.ReadFile(target); err == nil && bytes.Equal(cur, data) {
+				continue
+			}
+			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+			_ = os.WriteFile(target, data, 0o644)
+			continue
+		}
+		_ = os.Remove(target)
+	}
+}
+
 /* ---------------- 对话持久化:消息正文走磁盘,localStorage 只存索引 ---------------- */
 
 // SaveConversation 把对话消息快照写入 %AppData%\Felix\conversations\<convId>.json
@@ -172,6 +256,9 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: err.Error()}
 	}
+	// 记忆文件不进版本历史:忽略规则 + 摘除历史遗留的已跟踪条目(详见 memoryVCSExcluded 注释)
+	wt.Excludes = memoryExcludes()
+	dropTrackedMemoryFiles(repo)
 	// 先看有没有实质改动,无改动直接跳过(避免对大型工作区全量 add + 提交)
 	st, err := wt.Status()
 	if err != nil {
@@ -258,6 +345,10 @@ func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
 		if path == "" {
 			path = ch.From.Name // 删除的文件只有 From
 		}
+		// 记忆文件不进版本历史(见 memoryVCSExcluded):摘除跟踪时会在提交里表现为删除,不在卡片里展示
+		if isMemoryVCSExcluded(path) {
+			continue
+		}
 		patch, err := ch.Patch()
 		if err != nil {
 			continue
@@ -327,9 +418,13 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	if err != nil {
 		return RevertResult{Error: err.Error()}
 	}
+	// 记忆文件不参与回退:HardReset 会删掉/覆盖目标版本里的记忆文件,先暂存、reset 后原样写回
+	saved := snapshotMemoryFiles(ws)
 	if err := wt.Reset(&git.ResetOptions{Commit: *target, Mode: git.HardReset}); err != nil {
+		restoreMemoryFiles(ws, saved)
 		return RevertResult{Error: "回退失败:" + err.Error()}
 	}
+	restoreMemoryFiles(ws, saved)
 	return RevertResult{Hash: target.String(), Ok: true}
 }
 

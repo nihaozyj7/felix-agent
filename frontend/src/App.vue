@@ -1196,10 +1196,17 @@ const forkFrom = (convId: string, aiMsgId: string) => {
   const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
   const base = idx >= 0 ? conv.messages.slice(0, idx + 1) : conv.messages.slice();
   const id = uid();
+  /* 新对话是全新的空仓库:父对话的 headCommit 在这里不存在,带上会让「回退到此回复」
+   * 拿一个解析不到的 hash 去回退(报「该版本不存在」)。所以复制消息时剔除它。 */
+  const forked = base.map((m) => {
+    const copy = { ...m };
+    delete copy.headCommit;
+    return copy;
+  });
   const newConv = makeConv(id, {
     title: conv.title,
     summary: conv.summary,
-    messages: base.map((m) => ({ ...m })),
+    messages: forked,
   });
   setChat((s) => ({ conversations: [newConv, ...s.conversations], activeId: id }));
   ensureConvWorkspace(id);
