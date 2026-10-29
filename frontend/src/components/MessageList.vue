@@ -71,7 +71,7 @@ const resumeMsgId = computed(() => props.messages[props.messages.length - 1]?.id
 const THRESHOLD = 12;
 const OVERSCAN = 900;
 /** 没有实测高度时的兜底估算参数(见 estimateH) */
-const EST_CHARS_PER_LINE = 40; // 气泡最宽 78%、13px 中文约 40 字/行
+const EST_CHARS_PER_LINE = 40; // 气泡最宽 90%、13px 中文约 40 字/行(保守估算)
 const EST_LINE_H = 22; // 行高(leading-relaxed × 13px ≈ 21px)
 const EST_BASE = 64; // 卡片头部/内边距/底部按钮等固定开销
 const EST_MIN = 72;
