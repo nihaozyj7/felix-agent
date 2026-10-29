@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { ChatMessage, PastedImage, PastedVideo, PickedImage, PickedVideo, QueuedSend, ThinkingLevel } from '../types';
+import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedImage, PickedVideo, QueuedSend, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
@@ -63,13 +63,14 @@ const props = defineProps<{
   onSendQueuedNow: (queueId: string) => void;
   /** 把某条排队消息移出队列 */
   onRemoveQueued: (queueId: string) => void;
-  onAttach: () => void;
+  /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹),
+   *  父组件把图片/视频放进附件栏并返回需插入输入框的路径 */
+  onAttach: (mode: AttachMode) => Promise<string[]>;
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
   onRemoveAttachment: (path: string) => void;
   /** 已附加的视频(透传给输入区) */
   videos: PickedVideo[];
-  onAttachVideo: () => void;
   onRemoveVideo: (path: string) => void;
   /** 文件/文件夹拖放到窗口(透传给输入区,返回需插入输入框的路径) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
@@ -289,7 +290,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :attachments="attachments"
       :on-remove-attachment="onRemoveAttachment"
       :videos="videos"
-      :on-attach-video="onAttachVideo"
       :on-remove-video="onRemoveVideo"
       :on-drop-paths="onDropPaths"
       :on-paste-images="onPasteImages"

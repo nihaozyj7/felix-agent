@@ -207,7 +207,7 @@ export interface TextPreview {
   error: string;
 }
 
-/** 输入区附件(Go PickImages / 拖放 / 粘贴返回;path 用于发送,dataUri 用于预览) */
+/** 输入区附件(Go PickAttachments / 拖放 / 粘贴返回;path 用于发送,dataUri 用于预览) */
 export interface PickedImage {
   path: string;
   name: string;
@@ -221,7 +221,7 @@ export interface MessageImage {
   name: string;
 }
 
-/** 输入区视频附件(Go PickVideos 返回;thumb 为首帧缩略图 data URI,发送时只带路径) */
+/** 输入区视频附件(Go PickAttachments 返回;thumb 为首帧缩略图 data URI,发送时只带路径) */
 export interface PickedVideo {
   path: string;
   name: string;
@@ -236,13 +236,17 @@ export interface MessageVideo {
   name: string;
 }
 
-/** 一次拖放的分流结果(Go HandleDroppedPaths):图片/视频进附件、其它文件与文件夹转路径 */
+/** 一次拖放 / 一次附件选择的分流结果(Go HandleDroppedPaths / PickAttachments):
+ *  图片/视频进附件、其它文件与文件夹转路径 */
 export interface DroppedPaths {
   images: PickedImage[];
   videos: PickedVideo[];
   paths: string[];
   errors: string[];
 }
+
+/** 附件按钮菜单项:files=图片/视频/任意文件(同一个文件对话框),folder=选文件夹 */
+export type AttachMode = 'files' | 'folder';
 
 /** 剪贴板里的图片(前端读成 data URI,交给 Go SavePastedImage 落盘换真实路径) */
 export interface PastedImage {

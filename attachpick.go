@@ -1,0 +1,46 @@
+package main
+
+import (
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+/* ================= 输入区附件统一入口 =================
+ *
+ * 附件按钮只有一个:打开文件选择框即可一次挑选图片 / 视频 / 任意文件
+ * (图片与视频进附件栏,其它文件与文件夹路径插入输入框),文件夹另走 PickFolder。
+ * 分流规则与拖放完全一致(共用 classifyPaths),避免两条入口行为分叉。
+ */
+
+// PickAttachments 打开文件选择框(图片与视频 / 图片 / 视频 / 所有文件),结果按拖放同一套规则分流。
+// 用户取消或处于浏览器预览模式(无 runtime 上下文)时返回空结果。
+func (a *App) PickAttachments() DroppedPaths {
+	if a.ctx == nil {
+		return DroppedPaths{}
+	}
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "添加附件",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "图片与视频", Pattern: imageExtensions + ";" + videoExtensions},
+			{DisplayName: "图片", Pattern: imageExtensions},
+			{DisplayName: "视频", Pattern: videoExtensions},
+			{DisplayName: "所有文件", Pattern: "*.*"},
+		},
+	})
+	if err != nil || len(paths) == 0 {
+		return DroppedPaths{}
+	}
+	return a.classifyPaths(paths)
+}
+
+// PickFolder 打开目录选择框,返回所选目录绝对路径(取消或无可用的对话框上下文时返回空串)。
+// 文件夹不能与文件同时选(系统对话框限制),所以单独一个入口,前端取到路径后插入输入框。
+func (a *App) PickFolder() string {
+	if a.ctx == nil {
+		return ""
+	}
+	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "添加文件夹"})
+	if err != nil {
+		return ""
+	}
+	return dir
+}

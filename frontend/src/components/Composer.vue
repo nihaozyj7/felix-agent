@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedImage, type PickedVideo } from '../types';
-import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
+import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedImage, type PickedVideo } from '../types';
+import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -28,8 +28,9 @@ const props = defineProps<{
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
-  onAttach: () => void;
-  onAttachVideo: () => void;
+  /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹):
+   *  父组件把图片/视频放进附件栏,返回需要插入输入框的路径 */
+  onAttach: (mode: AttachMode) => Promise<string[]>;
   onRemoveAttachment: (path: string) => void;
   onRemoveVideo: (path: string) => void;
   /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
@@ -119,6 +120,36 @@ const insertPaths = (paths: string[]) => {
   });
 };
 
+/* 附件按钮下拉菜单:一个按钮统筹「图片 / 视频 / 任意文件」与「文件夹」两条入口 */
+const attachMenu = ref(false);
+const attachWrapRef = ref<HTMLDivElement | null>(null);
+
+const toggleAttachMenu = () => {
+  attachMenu.value = !attachMenu.value;
+};
+
+/** 选中菜单项:关闭菜单 → 交给父组件弹选择框 → 把返回路径追加进输入框 */
+const chooseAttach = async (mode: AttachMode) => {
+  attachMenu.value = false;
+  try {
+    const toInsert = await props.onAttach(mode);
+    insertPaths(toInsert || []);
+  } catch {
+    /* 父组件已经提示过失败原因 */
+  }
+  flashComposer();
+};
+
+/** 点击菜单外部 / 按 Esc 时关闭菜单 */
+const onDocPointerDown = (e: MouseEvent) => {
+  if (!attachMenu.value) return;
+  const wrap = attachWrapRef.value;
+  if (wrap && e.target instanceof Node && !wrap.contains(e.target)) attachMenu.value = false;
+};
+const onDocKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') attachMenu.value = false;
+};
+
 /** 处理一次文件拖放(路径由宿主 wails:file-drop 事件给出,JS 本身拿不到) */
 const handleDropped = async (paths: string[]) => {
   if (!paths?.length) return;
@@ -140,6 +171,8 @@ let unsubDrop: (() => void) | undefined;
  * 传 false 后整个窗口都是投放目标。 */
 onMounted(() => {
   focusInput();
+  document.addEventListener('mousedown', onDocPointerDown);
+  document.addEventListener('keydown', onDocKeyDown);
   const rt = window.runtime;
   if (!rt?.OnFileDrop) return;
   rt.OnFileDrop((_x, _y, paths) => void handleDropped(paths), false);
@@ -149,6 +182,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubDrop?.();
   unsubDrop = undefined;
+  document.removeEventListener('mousedown', onDocPointerDown);
+  document.removeEventListener('keydown', onDocKeyDown);
   window.clearTimeout(flashTimer);
 });
 
@@ -274,12 +309,39 @@ const onKeyDown = (e: KeyboardEvent) => {
 <template>
 <div class="flex-none p-1.5 border-t border-border">
   <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
-    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text" title="附加图片" aria-label="附加图片" @click="onAttach">
-      <AttachIcon />
-    </button>
-    <button class="flex-none w-6 h-6 rounded border border-border flex items-center justify-center text-text hover:bg-hover-overlay hover:text-text text-[11px]" title="附加视频(随消息附路径,由模型按需调用 view_video 识别)" aria-label="附加视频" @click="onAttachVideo">
-      <VideoIcon />
-    </button>
+    <div ref="attachWrapRef" class="relative flex-none">
+      <button
+        class="flex-none w-6 h-6 rounded border flex items-center justify-center hover:bg-hover-overlay hover:text-text"
+        :class="attachMenu ? 'border-text-secondary bg-hover-overlay text-text' : 'border-border text-text'"
+        title="添加附件:图片 / 视频 / 任意文件,或文件夹"
+        aria-label="添加附件"
+        aria-haspopup="menu"
+        :aria-expanded="attachMenu"
+        @click="toggleAttachMenu"
+      >
+        <AttachIcon />
+      </button>
+      <div
+        v-if="attachMenu"
+        class="absolute left-0 bottom-full mb-1 z-40 w-52 rounded border border-border bg-default shadow-lg p-1"
+        role="menu"
+      >
+        <button
+          class="w-full text-left px-2 py-1.5 rounded text-[11px] tracking-[0.02em] text-text hover:bg-hover-overlay"
+          role="menuitem"
+          @click="chooseAttach('files')"
+        >
+          图片 / 视频 / 文件
+        </button>
+        <button
+          class="w-full text-left px-2 py-1.5 rounded text-[11px] tracking-[0.02em] text-text hover:bg-hover-overlay"
+          role="menuitem"
+          @click="chooseAttach('folder')"
+        >
+          文件夹
+        </button>
+      </div>
+    </div>
     <span class="relative inline-flex items-center">
       <select class="appearance-none font-[inherit] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status" :value="model" @change="onModelChange(($event.target as HTMLSelectElement).value)" aria-label="选择模型">
         <option v-if="modelOptions.length === 0" value="" disabled>
