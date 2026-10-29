@@ -8,6 +8,8 @@ import { isTextFile } from '../utils/textFiles';
 const props = defineProps<{
   batches: AttachmentBatch[];
   onSave: (path: string) => void;
+  /** 打开文件所在位置(工作区外文件用:它本来就在用户磁盘上,无需另存) */
+  onReveal: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
@@ -20,6 +22,9 @@ function fmtSize(n: number): string {
 }
 
 const isHtml = (name: string) => /\.html?$/i.test(name);
+
+/** 该文件在工作区外:按钮从「另存为」换成「打开所在位置」 */
+const isExternal = (a: Attachment) => !!a.external;
 
 /** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
 const DEFAULT_VISIBLE = 3;
@@ -75,8 +80,16 @@ const openPreview = async (a: Attachment) => {
           <span class="attach-file-name">📄 {{ b.files[0].name }}</span>
           <span class="attach-file-size">{{ fmtSize(b.files[0].size) }}</span>
           <div class="attach-file-ops">
+            <!-- 工作区外文件本来就在用户磁盘上:直接定位,不提供另存为/预览(读取受工作区约束) -->
             <button
-              v-if="isHtml(b.files[0].name)"
+              v-if="isExternal(b.files[0])"
+              class="btn-outline small"
+              @click="onReveal(b.files[0].path)"
+            >
+              📂 打开所在位置
+            </button>
+            <button
+              v-if="!isExternal(b.files[0]) && isHtml(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="openPreview(b.files[0])"
@@ -84,14 +97,20 @@ const openPreview = async (a: Attachment) => {
               运行并预览
             </button>
             <button
-              v-if="!isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
+              v-if="!isExternal(b.files[0]) && !isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
             >
               预览
             </button>
-            <button class="btn-outline small" @click="onSave(b.files[0].path)">另存为</button>
+            <button
+              v-if="!isExternal(b.files[0])"
+              class="btn-outline small"
+              @click="onSave(b.files[0].path)"
+            >
+              另存为
+            </button>
           </div>
         </div>
       </div>
@@ -102,7 +121,12 @@ const openPreview = async (a: Attachment) => {
             <span class="attach-group-title">📁 {{ b.group || '文件' }}</span>
             <div class="attach-group-head-ops">
               <span class="attach-group-count">{{ b.files.length }} 个文件</span>
-              <button class="btn-outline small" @click="onSaveFolder(b.group, b.files.map((f) => f.path))">
+              <!-- 组内含工作区外文件时不提供整组另存:那些文件跳过了复制,只会得到残缺文件夹 -->
+              <button
+                v-if="!b.files.some(isExternal)"
+                class="btn-outline small"
+                @click="onSaveFolder(b.group, b.files.map((f) => f.path))"
+              >
                 💾 另存为整个文件夹
               </button>
             </div>
@@ -115,7 +139,14 @@ const openPreview = async (a: Attachment) => {
             <span class="attach-file-size">{{ fmtSize(a.size) }}</span>
             <div class="attach-file-ops">
               <button
-                v-if="isHtml(a.name)"
+                v-if="isExternal(a)"
+                class="btn-outline small"
+                @click="onReveal(a.path)"
+              >
+                📂 打开所在位置
+              </button>
+              <button
+                v-if="!isExternal(a) && isHtml(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="openPreview(a)"
@@ -123,14 +154,14 @@ const openPreview = async (a: Attachment) => {
                 运行并预览
               </button>
               <button
-                v-if="!isHtml(a.name) && isTextFile(a.name)"
+                v-if="!isExternal(a) && !isHtml(a.name) && isTextFile(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="textPreview = { name: a.name, path: a.path }"
               >
                 预览
               </button>
-              <button class="btn-outline small" @click="onSave(a.path)">另存为</button>
+              <button v-if="!isExternal(a)" class="btn-outline small" @click="onSave(a.path)">另存为</button>
             </div>
           </div>
         </div>

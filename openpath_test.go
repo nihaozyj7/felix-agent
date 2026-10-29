@@ -48,6 +48,20 @@ func TestInspectPath(t *testing.T) {
 	}
 }
 
+// 交付卡片上工作区外文件的「打开所在位置」:路径无效时必须报错
+// (有效路径会真的拉起资源管理器,故不在此断言,避免测试弹窗)。
+func TestRevealInExplorer(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{}
+
+	if got := a.RevealInExplorer("  "); got == "" {
+		t.Fatal("空路径应报错")
+	}
+	if got := a.RevealInExplorer(filepath.Join(dir, "nope.txt")); got == "" {
+		t.Fatal("不存在的文件应报错")
+	}
+}
+
 func TestReadTextPreview(t *testing.T) {
 	dir := t.TempDir()
 	a := &App{}

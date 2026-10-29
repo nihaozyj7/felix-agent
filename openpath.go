@@ -88,6 +88,35 @@ func (a *App) OpenExternal(path string) string {
 	return ""
 }
 
+// RevealInExplorer 在系统文件管理器中打开文件所在目录并选中该文件。
+// 用于交付卡片上「工作区外文件」的操作:文件本来就在用户磁盘上,
+// 再提供「另存为」只会让用户多抄一份,能直接定位到它才是有用的。
+// 返回错误文本(空串 = 已启动);path 是目录时等价于打开该目录。
+func (a *App) RevealInExplorer(path string) string {
+	path = strings.Trim(strings.TrimSpace(path), `"`)
+	if path == "" {
+		return "路径为空"
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "文件不存在"
+	}
+	if info.IsDir() {
+		openDirWithSystem(path)
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		// explorer.exe 是 GUI 程序,不能套 hideWindow(窗口会不可见);
+		// /select,<path> 让资源管理器定位并选中该文件
+		if err := exec.Command("explorer.exe", "/select,"+path).Start(); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	openDirWithSystem(filepath.Dir(path))
+	return ""
+}
+
 // TextPreview 文本预览结果(前端弹出层展示)
 type TextPreview struct {
 	Content   string `json:"content"`

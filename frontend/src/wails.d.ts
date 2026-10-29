@@ -298,6 +298,8 @@ declare global {
           OpenExternal: (path: string) => Promise<string>;
           /** 读取文本文件内容供自带预览层展示 */
           ReadTextPreview: (path: string) => Promise<TextPreview>;
+          /** 在资源管理器中打开文件所在目录并选中它(交付卡片的工作区外文件) */
+          RevealInExplorer: (path: string) => Promise<string>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */
           SaveAttachment: (convId: string, srcPath: string) => Promise<string>;
           /** 把一批展示附件整体另存为一个文件夹(弹出目录选择) */

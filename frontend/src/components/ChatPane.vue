@@ -80,6 +80,8 @@ const props = defineProps<{
   onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
+  /** 打开文件所在位置(工作区外的交付文件:本来就在用户磁盘上) */
+  onRevealAttachment: (path: string) => void;
   /** 读取附件内容(HTML 预览) */
   onReadAttachment: (path: string) => Promise<string | null>;
   /** 获取附件 HTML 本地预览 URL(相对资源可加载) */
@@ -233,6 +235,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :tok-rate="tokRate"
       :align-target="alignTarget"
       :on-save-attachment="onSaveAttachment"
+      :on-reveal-attachment="onRevealAttachment"
       :on-read-attachment="onReadAttachment"
       :on-read-inline-html="onReadInlineHtml"
       :on-save-folder="onSaveFolder"

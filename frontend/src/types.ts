@@ -181,6 +181,8 @@ export interface Attachment {
   group?: string;
   /** 介绍(可选,同一批文件共享) */
   intro?: string;
+  /** 文件在本轮对话工作区之外(如用户自己的现有文件):操作改为「打开所在位置」 */
+  external?: boolean;
 }
 
 /** 附件批次(一次 show_files 调用的一组文件,共享 group/intro,按锚点插入正文) */
