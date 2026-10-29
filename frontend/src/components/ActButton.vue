@@ -15,7 +15,9 @@ defineProps<{
   <button
     class="flex-none h-[22px] rounded flex items-center justify-center text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
     :class="[
-      label ? 'px-1 gap-0.5 text-[10.5px] tracking-[0.02em] whitespace-nowrap' : 'w-[22px]',
+      /* leading-none:把文字行盒高度压到等于字号,否则行盒被祖先 line-height(1.4~1.75)撑高,
+       * flex 居中的是行盒而非字形,中文小字会明显低于 13px 图标,看起来「没对齐」 */
+      label ? 'px-1 gap-1 text-[10.5px] leading-none tracking-[0.02em] whitespace-nowrap' : 'w-[22px]',
       danger ? 'hover:bg-[rgba(255,0,0,0.12)] hover:text-error' : '',
     ]"
     :title="title"
