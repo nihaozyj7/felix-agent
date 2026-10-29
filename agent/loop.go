@@ -715,6 +715,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// view_image 等工具把图片登记到本轮收集器(工具调用结束后统一附图)
 			toolCtx = context.WithValue(toolCtx, AttachImagesKey, &roundImages)
 			toolCtx = context.WithValue(toolCtx, AttachVideosKey, &roundVideos)
+			// show_files 等交付类工具把要展示的文件登记到「本次调用」的收集器
+			// (附件挂在本次 tool_result 事件上,前端渲染成一张文件卡片)
+			var callFiles []Attachment
+			toolCtx = context.WithValue(toolCtx, AttachFilesKey, &callFiles)
 			// 工作区外写入已获用户确认:标记放行,写工具据此跳过工作区归属校验
 			if outsideTarget != "" {
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
@@ -731,6 +735,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 
 			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Result: result, Round: round}
+			// 交付类工具(show_files)展示的文件:只在成功时附带,失败的错误卡不展示文件
+			if err == nil && len(callFiles) > 0 {
+				ev.Attachments = callFiles
+			}
 			if err != nil {
 				ev.Error = err.Error()
 				ev.Result = "错误: " + err.Error()
