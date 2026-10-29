@@ -2,6 +2,8 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedImage, type PickedVideo } from '../types';
 import { AttachIcon, ChevronDownIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
+import ContextMenu from './ContextMenu.vue';
+import type { ContextMenuItem } from '../types';
 
 /** token 预估:每字折算系数 */
 const TOKEN_PER_CHAR = 0.9;
@@ -304,6 +306,76 @@ const onKeyDown = (e: KeyboardEvent) => {
     submit();
   }
 };
+
+/* ============ 输入区右键菜单(剪切 / 复制 / 粘贴) ============
+ * 替换 WebView2 默认右键菜单。菜单项执行时 textarea 已经失焦、浏览器原生选区
+ * 也可能被清掉,所以右键的那一刻就把选区记下来,执行前先恢复焦点与选区,
+ * 再用 execCommand 走浏览器自带的编辑命令(保留撤销栈,并照常派发 input 事件
+ * 让 v-model 与自动增高跟上)。粘贴只处理纯文本;图片/视频粘贴仍走 Ctrl+V。 */
+const ctxOpen = ref(false);
+const ctxX = ref(0);
+const ctxY = ref(0);
+/** 右键时输入框内的选区(用于判断剪切/复制是否可用,以及执行前恢复) */
+const selStart = ref(0);
+const selEnd = ref(0);
+const hasSelection = computed(() => selEnd.value > selStart.value);
+
+const onTextContextMenu = (e: MouseEvent) => {
+  const ta = taRef.value;
+  if (!ta) return;
+  e.preventDefault();
+  ta.focus();
+  selStart.value = ta.selectionStart ?? 0;
+  selEnd.value = ta.selectionEnd ?? 0;
+  ctxX.value = e.clientX;
+  ctxY.value = e.clientY;
+  ctxOpen.value = true;
+};
+
+/** 恢复焦点与右键时记录的选区(菜单点击后 textarea 已失焦,不恢复则命令作用在空选区上) */
+const restoreSelection = (): HTMLTextAreaElement | null => {
+  const ta = taRef.value;
+  if (!ta) return null;
+  ta.focus();
+  ta.setSelectionRange(selStart.value, selEnd.value);
+  return ta;
+};
+
+const menuCutOrCopy = (cut: boolean) => {
+  const ta = restoreSelection();
+  if (!ta) return;
+  // 失败说明当前环境不允许该命令:保持原状,不静默改内容
+  document.execCommand(cut ? 'cut' : 'copy');
+};
+
+const menuPaste = async () => {
+  let raw = '';
+  try {
+    raw = await navigator.clipboard.readText();
+  } catch {
+    // 剪贴板不可读(无权限或非文本内容):与浏览器默认行为一致,静默忽略
+    return;
+  }
+  if (!raw) return;
+  const ta = restoreSelection();
+  if (!ta) return;
+  if (!document.execCommand('insertText', false, raw)) {
+    // 兜底:手动拼接(失去撤销栈,但粘贴不丢)
+    const start = ta.selectionStart ?? text.value.length;
+    const end = ta.selectionEnd ?? start;
+    text.value = text.value.slice(0, start) + raw + text.value.slice(end);
+    await nextTick();
+    const caret = start + raw.length;
+    ta.setSelectionRange(caret, caret);
+  }
+};
+
+const ctxItems = computed<ContextMenuItem[]>(() => [
+  { key: 'cut', label: '剪切', disabled: !hasSelection.value, onSelect: () => menuCutOrCopy(true) },
+  { key: 'copy', label: '复制', disabled: !hasSelection.value, onSelect: () => menuCutOrCopy(false) },
+  { key: 'paste', label: '粘贴', onSelect: () => void menuPaste() },
+]);
+
 </script>
 
 <template>
@@ -426,7 +498,7 @@ const onKeyDown = (e: KeyboardEvent) => {
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
@@ -456,5 +528,7 @@ const onKeyDown = (e: KeyboardEvent) => {
       </button>
     </div>
   </div>
+  <!-- 输入区右键菜单:剪切 / 复制 / 粘贴(替换 WebView2 默认菜单) -->
+  <ContextMenu :open="ctxOpen" :x="ctxX" :y="ctxY" :items="ctxItems" @close="ctxOpen = false" />
 </div>
 </template>
