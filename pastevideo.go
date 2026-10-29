@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -51,9 +50,12 @@ func (a *App) SavePastedVideo(dataURI, name string) PickedVideo {
 	out.Name = base
 	// 时长与首帧缩略图(ffmpeg 不可用时留空,不影响附件本身)
 	if tool, terr := video.NewTool(a.loadSettings().FFmpegPath); terr == nil {
-		if probed, perr := tool.Probe(context.Background(), dst); perr == nil {
+		// 与拖放同口径:探测/抽帧都带超时,避免 ffmpeg 卡住时粘贴流程永不返回
+		probeCtx, cancel := videoProbeContext()
+		if probed, perr := tool.Probe(probeCtx, dst); perr == nil {
 			out.DurationSec = probed.Duration.Seconds()
 		}
+		cancel()
 		out.Thumb = videoThumbnail(tool, dst)
 	}
 	return out

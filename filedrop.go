@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,9 +92,12 @@ func (a *App) classifyPaths(paths []string) DroppedPaths {
 				continue
 			}
 			if videoToolErr == nil {
-				if probed, perr := videoTool.Probe(context.Background(), abs); perr == nil {
+				// 探测带超时:ffmpeg 卡住时不能让附件流程挂死(缩略图为空即可)
+				probeCtx, cancel := videoProbeContext()
+				if probed, perr := videoTool.Probe(probeCtx, abs); perr == nil {
 					pv.DurationSec = probed.Duration.Seconds()
 				}
+				cancel()
 				pv.Thumb = videoThumbnail(videoTool, abs)
 			}
 			out.Videos = append(out.Videos, pv)
