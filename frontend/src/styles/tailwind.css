@@ -313,8 +313,8 @@
     line-height: 1.75;
   }
   /* 气泡内 markdown 排版(渲染出的 HTML 内容,依赖后代选择器) */
-  /* 段间距 = 行高之外额外留白;1.5 倍于原值(8px → 12px),末段仍归零 */
-  .bubble p { @apply m-0 mb-3; }
+  /* 段间距 = 行高之外额外留白;2.5 倍于原值(8px → 20px),末段仍归零 */
+  .bubble p { @apply m-0 mb-5; }
   .bubble p:last-child { @apply mb-0; }
   .bubble ul { @apply m-0 mb-2 pl-[18px]; }
   .bubble ul:last-child { @apply mb-0; }
