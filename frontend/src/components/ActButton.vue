@@ -15,7 +15,7 @@ defineProps<{
   <button
     class="flex-none h-[22px] rounded flex items-center justify-center text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
     :class="[
-      label ? 'px-1.5 gap-1 text-[11px] tracking-[0.02em] whitespace-nowrap' : 'w-[22px]',
+      label ? 'px-1 gap-0.5 text-[10.5px] tracking-[0.02em] whitespace-nowrap' : 'w-[22px]',
       danger ? 'hover:bg-[rgba(255,0,0,0.12)] hover:text-error' : '',
     ]"
     :title="title"
