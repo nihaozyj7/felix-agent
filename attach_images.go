@@ -1,9 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"strings"
-
 	"felix/agent"
 )
 
@@ -20,14 +17,16 @@ import (
  *   - 口径统一:视频本就是「只发路径 + view_video 按需抽帧」,图片沿用同一套语义,
  *     不会出现「附视频时模型要主动看、附图片时被动看」的分裂行为。
  *
- * 代价是模型可能不看就答,因此提示片段(prompts/image_attach.md)必须明确「本条消息
- * 附带本地文件路径,需要时用 view_image 查看」——已在片段里写明。
+ * 代价是模型可能不看就答:用户附件只是路径清单里的一行(见 attach_prefix.go),
+ * 看不看由模型判断——问「这张图里报错是什么码」它自然会去读,问「把这图另存一份」
+ * 就不必读。清单本身不写任何指导语。
  *
  * 注意:view_image 工具内部仍会把图片以 data URI / vision part 附进本轮上下文
  * (见 vision_budget.go),那是工具自己的调用语义,与这里的用户附件无关。
  */
 
-// prepareImages 在进入引擎前预处理本次请求附加的图片:
+// prepareImages 在进入引擎前预处理本次请求附加的图片:把多帧 GIF 摘出去转走视频链路
+// (GIF 进图片通道只会保留首帧),其余不做改动——只发路径,不读像素、不填 VisionImages。
 //   - 动图(GIF)先摘出去转走视频链路,不占图片名额;
 //   - 张数截断到 agent.MaxAttachedImages(与 view_image 同一上限),超出的在 prompt 中注明;
 //   - 其余一律把本地路径拼进 Prompt,不读像素、不填 VisionImages。
@@ -38,10 +37,7 @@ func (a *App) prepareImages(req *agent.StreamRequest) {
 	// 动图分流必须在「按图片名额截断」之前:多帧 GIF 不属于图片通道,不该占图片名额。
 	// 三种入口(拖放/文件对话框/粘贴)最终都汇到 req.Images,所以只在这里分流一次。
 	req.Images = detachAnimatedGIFs(req)
-	if len(req.Images) == 0 {
-		return // 全是动图:已转交视频链路,交由 prepareVideos 处理
-	}
-	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
+	// 不再按张数截断:附件只发路径,不占视觉预算(单轮看几张归 view_image 自己管)
 }
 
 // detachAnimatedGIFs 把多帧 GIF(动图)从图片列表摘出来、改挂到视频列表,
@@ -62,20 +58,3 @@ func detachAnimatedGIFs(req *agent.StreamRequest) []agent.ImageInput {
 	return keep
 }
 
-// limitRequestImages 把一条消息携带的图片截断到 agent.MaxAttachedImages 张(与 view_image 同一上限)。
-// 超出的图片直接丢弃,并在 prompt 末尾注明,让模型知道有图被忽略,而不是被静默吞掉。
-func limitRequestImages(images []agent.ImageInput, prompt string) ([]agent.ImageInput, string) {
-	limit := agent.MaxAttachedImages
-	if len(images) <= limit {
-		return images, prompt
-	}
-	skipped := len(images) - limit
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(fmt.Sprintf("(本条消息附带了 %d 张图片,超过单轮 %d 张上限,只处理前 %d 张,其余 %d 张已忽略)",
-		len(images), limit, limit, skipped))
-	return images[:limit], sb.String()
-}

@@ -38,12 +38,8 @@ func TestClassifyPathsShared(t *testing.T) {
 	}
 
 	res := a.classifyPaths("conv1", []string{img, txt, sub})
-	attDir, err := attachmentDir("conv1")
-	if err != nil {
-		t.Fatalf("attachmentDir: %v", err)
-	}
-	if len(res.Images) != 1 || filepath.Dir(res.Images[0].Path) != attDir {
-		t.Fatalf("图片应复制进对话附件目录: %+v (dir=%q)", res.Images, attDir)
+	if len(res.Images) != 1 || res.Images[0].Path != img {
+		t.Fatalf("图片应原样返回原始路径(不复制): %+v", res.Images)
 	}
 	if filepath.Base(res.Images[0].Path) != "shot.png" {
 		t.Fatalf("附件应保留原文件名,实际 %q", filepath.Base(res.Images[0].Path))

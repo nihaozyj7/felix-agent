@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"felix/agent"
@@ -67,71 +65,12 @@ func videoThumbnail(tool video.Tool, src string) string {
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// prepareVideos 在进入引擎前预处理本次请求附带的视频:
-//   - 条数先截断到 agent.MaxAttachedVideos(超出的在 prompt 中注明);
-//   - 一律不预先解析:视频复制到对话临时目录,路径以文本拼进 Prompt,
-//     由模型自行判断要不要看视频、以及用什么描述词调用 view_video。
+// prepareVideos 在进入引擎前预处理本次请求附带的视频。
 //
-// 为什么不直发视觉通道:view_video 的描述词决定看视频的质量,用户手附视频时往往
-// 只写「看看这个」,交给模型自拟问题远比固定模板强;不解析也就不会白烧视觉 token。
-// (模型自身对视频原生的直连能力仍保留在 view_video 工具内部:支持视频的模型调用
-//  该工具时会把视频附进本轮上下文,见 agent.AttachVideo。)
+// 只发路径、不预先解析、也不按条数截断:视频以路径文本随消息交给模型,
+// 要不要看、看哪段、用什么描述词调用 view_video 全由模型判断。不解析也就不烧视觉
+// token,而「单轮最多看几个」是 view_video 工具自己的预算(agent.MaxAttachedVideos),
+// 与消息里能附几个路径无关。
 func (a *App) prepareVideos(req *agent.StreamRequest) {
-	if len(req.Videos) == 0 {
-		return
-	}
-	req.Videos, req.Prompt = limitRequestVideos(req.Videos, req.Prompt)
-}
-
-// animatedGIFNote 列表里含 GIF 动图时生成说明片段(片段 prompts/video_attach_gif.md)。
-//
-// 动图是被 prepareImages 从图片链路转到视频链路的,模型按路径只能看出扩展名是 .gif,
-// 极易当成静态图片用 view_image 读首帧——那正是我们要避免的老毛病。因此必须明说
-// 「这是多帧动图、已按视频处理、请 view_video 抽帧」。
-func animatedGIFNote(videos []agent.VideoInput) string {
-	var names []string
-	for _, v := range videos {
-		if isAnimatedGIF(v.Path) {
-			names = append(names, filepath.Base(v.Path))
-		}
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	return promptText("video_attach_gif", map[string]any{"GIFs": strings.Join(names, "、")})
-}
-
-// limitRequestVideos 把一条消息携带的视频截断到 agent.MaxAttachedVideos 条,并在 prompt 中注明。
-func limitRequestVideos(videos []agent.VideoInput, prompt string) ([]agent.VideoInput, string) {
-	limit := agent.MaxAttachedVideos
-	if len(videos) <= limit {
-		return videos, prompt
-	}
-	skipped := len(videos) - limit
-	var sb strings.Builder
-	sb.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		sb.WriteString("\n\n")
-	}
-	sb.WriteString(fmt.Sprintf("(本条消息附带了 %d 个视频,超过单轮 %d 个上限,只处理前 %d 个,其余 %d 个已忽略)",
-		len(videos), limit, limit, skipped))
-	return videos[:limit], sb.String()
-}
-
-// videoAttachNote 生成视频路径清单片段(不含原 prompt)。
-// 说明句式来自可编辑片段 prompts/video_attach.md(变量 .Videos 为路径列表)。
-//
-// 路径在添加附件时已复制进对话附件目录(attachments.go),这里不再二次复制:
-// 旧做法是每轮往 temp 复制一份带时间戳的副本,既让同一视频在历史里出现多条不同路径,
-// 又会被 7 天清扫删掉,表现为「前几天发的视频现在读不到」。
-func videoAttachNote(videos []agent.VideoInput) string {
-	var lines strings.Builder
-	for _, v := range videos {
-		if _, err := os.Stat(v.Path); err != nil {
-			fmt.Fprintf(&lines, "- %s(文件已不存在,无法读取)\n", v.Path)
-			continue
-		}
-		fmt.Fprintf(&lines, "- %s\n", v.Path)
-	}
-	return promptText("video_attach", map[string]any{"Videos": strings.TrimRight(lines.String(), "\n")})
+	// 目前无需任何处理:保留函数是为了统一 prepare 管线,并把上述语义记在代码里。
 }

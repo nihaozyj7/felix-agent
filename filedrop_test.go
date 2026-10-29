@@ -29,12 +29,8 @@ func TestHandleDroppedPaths(t *testing.T) {
 
 	res := a.HandleDroppedPaths("conv1", []string{img, sub, txt, missing, img, "  "})
 
-	attDir, derr := attachmentDir("conv1")
-	if derr != nil {
-		t.Fatalf("attachmentDir: %v", derr)
-	}
-	if len(res.Images) != 1 || filepath.Dir(res.Images[0].Path) != attDir {
-		t.Fatalf("图片应作为附件(在对话附件目录内)且只出现一次,实际 %+v (dir=%q)", res.Images, attDir)
+	if len(res.Images) != 1 || res.Images[0].Path != img {
+		t.Fatalf("图片应作为附件原样返回原路径(不复制)且只出现一次,实际 %+v", res.Images)
 	}
 	if res.Images[0].DataURI == "" {
 		t.Fatalf("图片应带预览 data URI,实际 %+v", res.Images[0])
@@ -92,12 +88,8 @@ func TestHandleDroppedPathsVideo(t *testing.T) {
 	}
 
 	res := a.HandleDroppedPaths("conv1", []string{clip, clip, txt})
-	attDir, derr := attachmentDir("conv1")
-	if derr != nil {
-		t.Fatalf("attachmentDir: %v", derr)
-	}
-	if len(res.Videos) != 1 || filepath.Dir(res.Videos[0].Path) != attDir {
-		t.Fatalf("视频应作为视频附件(在对话附件目录内)且只出现一次,实际 %+v (dir=%q)", res.Videos, attDir)
+	if len(res.Videos) != 1 || res.Videos[0].Path != clip {
+		t.Fatalf("视频应作为视频附件原样返回原路径(不复制)且只出现一次,实际 %+v", res.Videos)
 	}
 	if res.Videos[0].Name != "clip.mp4" {
 		t.Fatalf("视频名不对:%+v", res.Videos[0])
