@@ -80,7 +80,7 @@ const openPreview = async (a: Attachment) => {
           <span class="attach-file-name">📄 {{ b.files[0].name }}</span>
           <span class="attach-file-size">{{ fmtSize(b.files[0].size) }}</span>
           <div class="attach-file-ops">
-            <!-- 工作区外文件本来就在用户磁盘上:直接定位,不提供另存为/预览(读取受工作区约束) -->
+            <!-- 工作区外文件本来就在用户磁盘上:定位即可,不给另存为(能查看/预览) -->
             <button
               v-if="isExternal(b.files[0])"
               class="btn-outline small"
@@ -89,7 +89,7 @@ const openPreview = async (a: Attachment) => {
               📂 打开所在位置
             </button>
             <button
-              v-if="!isExternal(b.files[0]) && isHtml(b.files[0].name)"
+              v-if="isHtml(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="openPreview(b.files[0])"
@@ -97,12 +97,12 @@ const openPreview = async (a: Attachment) => {
               运行并预览
             </button>
             <button
-              v-if="!isExternal(b.files[0]) && !isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
+              v-if="!isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
             >
-              预览
+              👁 查看
             </button>
             <button
               v-if="!isExternal(b.files[0])"
@@ -146,7 +146,7 @@ const openPreview = async (a: Attachment) => {
                 📂 打开所在位置
               </button>
               <button
-                v-if="!isExternal(a) && isHtml(a.name)"
+                v-if="isHtml(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="openPreview(a)"
@@ -154,12 +154,12 @@ const openPreview = async (a: Attachment) => {
                 运行并预览
               </button>
               <button
-                v-if="!isExternal(a) && !isHtml(a.name) && isTextFile(a.name)"
+                v-if="!isHtml(a.name) && isTextFile(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="textPreview = { name: a.name, path: a.path }"
               >
-                预览
+                👁 查看
               </button>
               <button v-if="!isExternal(a)" class="btn-outline small" @click="onSave(a.path)">另存为</button>
             </div>
