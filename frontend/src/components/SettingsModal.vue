@@ -4,6 +4,7 @@ import type { MCPServer, MCPStatus, PromptInfo, Settings, ShortcutConfig, Skill 
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
+import FontPicker from './FontPicker.vue';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { useSectionNav } from '../composables/useSectionNav';
@@ -953,16 +954,12 @@ const sendHint = computed(
                   内容字体<small>气泡正文使用的字体</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select
-                    class="qs-input"
-                    style="width: 160px"
-                    :value="draft.fontFamily"
-                    @change="set('fontFamily', ($event.target as HTMLSelectElement).value)"
-                    aria-label="内容字体"
-                  >
-                    <option value="system">系统默认</option>
-                    <option v-for="f in sysFonts" :key="f" :value="f">{{ f }}</option>
-                  </select>
+                  <FontPicker
+                    :modelValue="draft.fontFamily"
+                    :fonts="sysFonts"
+                    :width="160"
+                    @update:modelValue="set('fontFamily', $event)"
+                  />
                 </div>
               </div>
             </div>
