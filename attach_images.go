@@ -28,6 +28,12 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 	if len(req.Images) == 0 {
 		return
 	}
+	// 动图分流必须在「按图片名额截断」之前:多帧 GIF 不属于图片通道,不该占图片名额。
+	// 三种入口(拖放/文件对话框/粘贴)最终都汇到 req.Images,所以只在这里分流一次。
+	req.Images = detachAnimatedGIFs(req)
+	if len(req.Images) == 0 {
+		return // 全是动图:已转交视频链路,交由 prepareVideos 处理
+	}
 	req.Images, req.Prompt = limitRequestImages(req.Images, req.Prompt)
 	failed := make([]string, 0, len(req.Images))
 	if slices.Contains(cfg.VisionModels, model) {
@@ -49,6 +55,24 @@ func (a *App) prepareImages(req *agent.StreamRequest, cfg Settings, model string
 	}
 	// 模型不支持图片输入,或全部图片处理失败:降级为本地路径文本
 	req.Prompt = withFailedImageNote(withImageLinks(req.ConvId, req.Prompt, req.Images), failed)
+}
+
+// detachAnimatedGIFs 把多帧 GIF(动图)从图片列表摘出来、改挂到视频列表,
+// 返回剩下的真·静态图片。
+//
+// 为什么必须摘:GIF 进 vision 通道时,Go 的解码器与 OpenAI 兼容端点都只取首帧
+// (见 vision_budget.go 顶部注释),动画信息会静默丢失,而模型会拿首帧当全貌描述。
+// 转到 req.Videos 后由 prepareVideos 走既有的「路径文本 + view_video 抽帧代看」链路。
+func detachAnimatedGIFs(req *agent.StreamRequest) []agent.ImageInput {
+	keep := make([]agent.ImageInput, 0, len(req.Images))
+	for _, img := range req.Images {
+		if isAnimatedGIF(img.Path) {
+			req.Videos = append(req.Videos, agent.VideoInput{Path: img.Path, Name: img.Name})
+			continue
+		}
+		keep = append(keep, img)
+	}
+	return keep
 }
 
 // withFailedImageNote 在 prompt 末尾注明处理失败的图片(空列表原样返回)。

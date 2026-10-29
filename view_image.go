@@ -103,6 +103,11 @@ func init() {
 				return "", fmt.Errorf("%s 是目录,不是图片", p.Path)
 			}
 			name := relToWorkspace(ctx, full)
+			// 多帧 GIF:图片通道只会读到第一帧(见 gifanim.go),动画过程必然丢失。
+			// 这里不返回首帧,直接引导改调 view_video 抽帧,避免模型把第一格当全貌。
+			if isAnimatedGIF(full) {
+				return animatedGIFViewImageHint(name, gifFrameCount(full)), nil
+			}
 			// 限额处理:缩放到长边上限、压到体积上限(超限直接给模型可读的失败原因)
 			img, err := prepareViewImage(full)
 			if err != nil {
@@ -139,6 +144,16 @@ func init() {
 			return fmt.Sprintf("图片 %s%s 已由读图模型查看,结论如下:\n%s", name, note, desc), nil
 		},
 	})
+}
+
+// animatedGIFViewImageHint 是 view_image 命中多帧 GIF 时返回给模型的提示:
+// 不返回首帧,而是说明原因并引导改用 view_video 抽帧。
+func animatedGIFViewImageHint(name string, frames int) string {
+	return fmt.Sprintf("%s 是多帧 GIF 动图(共 %d 帧),不适合用 view_image 查看:"+
+		"图片通道只会保留第一帧,后续帧与动画过程会全部丢失。"+
+		"请改用 view_video(path 传该路径)按帧抽取,描述词针对动效本身拟定"+
+		"(如「元素如何位移、速度有无变化」「循环的节奏与周期」)。",
+		name, frames)
 }
 
 // relToWorkspace 把绝对路径转成相对工作区的短路径(工作区外原样返回)。

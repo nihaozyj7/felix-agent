@@ -82,6 +82,32 @@ func (a *App) prepareVideos(req *agent.StreamRequest) {
 	}
 	req.Videos, req.Prompt = limitRequestVideos(req.Videos, req.Prompt)
 	req.Prompt = withVideoLinks(req.ConvId, req.Prompt, req.Videos)
+	req.Prompt = withAnimatedGIFNote(req.Prompt, req.Videos)
+}
+
+// withAnimatedGIFNote 列表里含 GIF 动图时补一段说明(片段 prompts/video_attach_gif.md)。
+//
+// 动图是被 prepareImages 从图片链路转到视频链路的,模型按路径只能看出扩展名是 .gif,
+// 极易当成静态图片用 view_image 读首帧——那正是我们要避免的老毛病。因此必须明说
+// 「这是多帧动图、已按视频处理、请 view_video 抽帧」。
+func withAnimatedGIFNote(prompt string, videos []agent.VideoInput) string {
+	var names []string
+	for _, v := range videos {
+		if isAnimatedGIF(v.Path) {
+			names = append(names, filepath.Base(v.Path))
+		}
+	}
+	if len(names) == 0 {
+		return prompt
+	}
+	note := promptText("video_attach_gif", map[string]any{"GIFs": strings.Join(names, "、")})
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString(note)
+	return sb.String()
 }
 
 // limitRequestVideos 把一条消息携带的视频截断到 agent.MaxAttachedVideos 条,并在 prompt 中注明。
