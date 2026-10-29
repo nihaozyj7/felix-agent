@@ -567,16 +567,13 @@
 
   /* ---- 输入区附件托盘 ----
    * 浮在输入区顶部分割线之上(bottom: 100%),不挤压消息区;横向排列,顺序与用户添加一致。
+   * 刻意去掉外层盒子的底色/描边/圆角/投影:条目直接坐落在分割线上,不再套一层卡片。
    * 每项只有「图标 + 名字」,hover 高亮并浮出移除按钮;条目多时托盘自身滚动,不无限向上盖住聊天区。 */
   .attach-tray {
-    @apply absolute left-1.5 right-1.5 flex flex-wrap items-center gap-1.5 p-1.5 rounded-md;
+    @apply absolute left-0 right-0 flex flex-wrap items-center gap-1.5 px-1.5;
     bottom: 100%;
-    margin-bottom: 4px;
     max-height: 92px;
     overflow-y: auto;
-    background: var(--default);
-    border: 1px solid var(--border);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
     z-index: 30;
   }
   .attach-chip {
