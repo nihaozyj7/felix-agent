@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
 import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
+import { middleEllipsis } from '../utils/attachName';
 import type { ContextMenuItem } from '../types';
 
 /** token 预估:每字折算系数 */
@@ -122,6 +123,9 @@ interface AttachItem {
   kind: AttachKind;
   path: string;
   name: string;
+  /** 托盘里显示的短名:名字过长时中间省略、保留扩展名(见 utils/attachName.ts)。
+   *  浮层(宽)里仍用完整 name,title 也始终是完整路径。 */
+  shortName: string;
   /** 图片的 data URI(缩略图预览) */
   dataUri?: string;
   /** 视频首帧 data URI */
@@ -129,7 +133,10 @@ interface AttachItem {
   durationSec?: number;
 }
 
-const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<string, AttachItem>();
+/** 托盘条目固定 132px 宽,名字可用宽度约 89px;11.5px 字号下一个半角字符约 6.2px ⇒ 14 个单位。 */
+const ATTACH_NAME_UNITS = 14;
+
+const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<string, Omit<AttachItem, 'shortName'>>();
   for (const img of props.attachments) {
     byPath.set(img.path, { kind: 'image', path: img.path, name: img.name, dataUri: img.dataUri });
   }
@@ -139,7 +146,7 @@ const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<strin
   for (const f of props.files) {
     byPath.set(f.path, { kind: f.isDir ? 'dir' : 'file', path: f.path, name: f.name });
   }
-  const ordered: AttachItem[] = [];
+  const ordered: Array<Omit<AttachItem, 'shortName'>> = [];
   const seen = new Set<string>();
   // 先按插入顺序取;顺序表里没有的(理论上不该出现)接在末尾,保证条目不丢
   for (const p of props.attachOrder) {
@@ -150,7 +157,8 @@ const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<strin
     }
   }
   for (const [p, it] of byPath) if (!seen.has(p)) ordered.push(it);
-  return ordered;
+  // 托盘条目固定 132px 宽,名字可用宽度约 89px;11.5px 字号下一个半角字符约 6.2px ⇒ 14 个单位。
+  return ordered.map((it) => ({ ...it, shortName: middleEllipsis(it.name, ATTACH_NAME_UNITS) }));
 });
 
 /** 移除一个附件(按类别分派到对应的移除回调;发送链路本身不做分类,只有展示要分流) */
@@ -672,7 +680,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <VideoIcon v-else-if="it.kind === 'video'" class="attach-chip-icon" />
       <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
       <FileIcon v-else class="attach-chip-icon" />
-      <span class="attach-chip-name">{{ it.name }}</span>
+      <span class="attach-chip-name">{{ it.shortName }}</span>
       <button
         class="attach-chip-x"
         :title="`移除 ${it.name}`"
