@@ -75,18 +75,20 @@ func runWebFetch(ctx context.Context, args json.RawMessage) (string, error) {
 func formatWebFetchResult(res *webdoc.Result) string {
 	var b strings.Builder
 	if res.Title != "" {
-		b.WriteString("标题: " + res.Title + "\n")
+		fmt.Fprintf(&b, "标题: %s\n", res.Title)
 	}
-	b.WriteString("地址: " + res.URL + "\n")
+	fmt.Fprintf(&b, "地址: %s\n", res.URL)
 	fmt.Fprintf(&b, "状态: HTTP %d,正文 %d 字符%s\n", res.StatusCode, len([]rune(res.Markdown)), truncateSuffix(res.Truncated))
 	if note := strings.TrimSpace(res.Note); note != "" {
-		b.WriteString("说明: " + note + "\n")
+		fmt.Fprintf(&b, "说明: %s\n", note)
 	}
 	if strings.TrimSpace(res.Markdown) == "" {
 		b.WriteString("\n(页面没有可提取的正文;可尝试 mode=browser 重新抓取)\n")
 		return b.String()
 	}
-	b.WriteString("\n" + strings.TrimSpace(res.Markdown) + "\n")
+	b.WriteString("\n")
+	b.WriteString(strings.TrimSpace(res.Markdown))
+	b.WriteString("\n")
 	return b.String()
 }
 

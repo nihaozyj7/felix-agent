@@ -108,10 +108,10 @@ func withVideoLinks(convId, prompt string, videos []agent.VideoInput) string {
 	for _, v := range videos {
 		dst, err := copyVideoToTemp(convId, v.Path)
 		if err != nil {
-			lines.WriteString("- (读取失败:" + err.Error() + ") " + v.Name + "\n")
+			fmt.Fprintf(&lines, "- (读取失败:%s) %s\n", err, v.Name)
 			continue
 		}
-		lines.WriteString("- " + dst + "\n")
+		fmt.Fprintf(&lines, "- %s\n", dst)
 	}
 	note := promptText("video_attach", map[string]any{"Videos": strings.TrimRight(lines.String(), "\n")})
 	var sb strings.Builder
@@ -138,14 +138,4 @@ func copyVideoToTemp(convId, src string) (string, error) {
 		return "", err
 	}
 	return dst, nil
-}
-
-// containsString 判断字符串切片是否包含指定值(设置里的模型列表判定)。
-func containsString(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }

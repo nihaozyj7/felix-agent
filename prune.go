@@ -61,12 +61,14 @@ func toolResultPlaceholder(content string) string {
 	sb.WriteString(strconv.Itoa(len([]rune(content))))
 	sb.WriteString(" 字符]")
 	if first := firstNonEmptyLine(content); first != "" {
-		sb.WriteString("\n开头:" + truncate(first, pruneFirstLineChars))
+		sb.WriteString("\n开头:")
+		sb.WriteString(truncate(first, pruneFirstLineChars))
 	}
 	// 完整输出若已落盘,把路径带上:压缩后仍能按需 read 取回原文
 	for _, line := range strings.Split(content, "\n") {
 		if strings.HasPrefix(line, cachePathPrefix) {
-			sb.WriteString("\n" + line)
+			sb.WriteString("\n")
+			sb.WriteString(line)
 			break
 		}
 	}

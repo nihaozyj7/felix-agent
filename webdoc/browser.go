@@ -347,22 +347,6 @@ func (c *cdpConn) call(ctx context.Context, method string, params any) (json.Raw
 	}
 }
 
-// waitEvent 等待指定 CDP 事件(超时返回错误)。
-func (c *cdpConn) waitEvent(ctx context.Context, name string) error {
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-c.closed:
-			return errors.New("调试通道已关闭")
-		case ev := <-c.events:
-			if ev == name {
-				return nil
-			}
-		}
-	}
-}
-
 /* ---------------- 页面就绪与取值 ---------------- */
 
 // waitPageReady 等 readyState=complete,再等正文长度稳定(SPA 异步渲染)。

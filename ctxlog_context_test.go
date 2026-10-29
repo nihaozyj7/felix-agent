@@ -37,6 +37,10 @@ func readLogKinds(t *testing.T, dir string) []string {
 			k, _ := rec["kind"].(string)
 			kinds = append(kinds, k)
 		}
+		if err := sc.Err(); err != nil {
+			f.Close()
+			t.Fatalf("扫描日志失败: %v", err)
+		}
 		f.Close()
 	}
 	return kinds
@@ -124,6 +128,9 @@ func TestFeedResultEmitsLog(t *testing.T) {
 		if ratio, _ := rec["ratio"].(float64); ratio <= 0 || ratio >= 1 {
 			t.Errorf("ratio = %v, want (0,1)", ratio)
 		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("扫描日志失败: %v", err)
 	}
 	if !seen {
 		t.Fatal("没有 tool_result 记录")

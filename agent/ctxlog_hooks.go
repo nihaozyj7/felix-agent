@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"time"
 
 	"felix/ctxlog"
 )
@@ -161,9 +160,6 @@ func ctxLogOverflow(req StreamRequest, round int, recovered bool) {
 		"recovered": recovered,
 	})
 }
-
-// ctxLogNow 返回当前毫秒时间戳(埋点计时用)。
-func ctxLogNow() int64 { return time.Now().UnixMilli() }
 
 /* ---------------- 工具调用与耗时分段埋点 ----------------
  *
