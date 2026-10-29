@@ -261,10 +261,13 @@ export interface DroppedPaths {
   errors: string[];
 }
 
-/** 一次剪贴板粘贴的结果:hasFiles=false 表示剪贴板里没有文件格式,
- *  前端应回退到原有逻辑(纯文本照常粘贴、截图仍按位图落盘) */
+/** 一次剪贴板粘贴的结果:hasFiles / hasImages 都为 false 表示剪贴板里没有可落盘的
+ *  文件或图片对象,前端应回退到原有逻辑(纯文本照常粘贴、WebView 层截图按位图落盘) */
 export interface ClipboardAttachments extends DroppedPaths {
+  /** 剪贴板里有文件/文件夹(CF_HDROP) */
   hasFiles: boolean;
+  /** 剪贴板里是图片对象(CF_DIB / PNG,只有像素没有路径),已落盘为附件 */
+  hasImages: boolean;
 }
 
 /** 一个文件或文件夹附件(路径 + 名称 + 是否目录) */
