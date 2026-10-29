@@ -17,9 +17,9 @@ const props = defineProps<{
   contextTokens: number;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
-  /** 已附加的图片(作为输入框内联胶囊的登记表:类型、名称、预览缩略图) */
+  /** 已附加的图片(缩略图 + 可移除) */
   attachments: PickedImage[];
-  /** 已附加的视频(同上,缩略图为首帧) */
+  /** 已附加的视频(首帧缩略图 + 时长 + 可移除) */
   videos: PickedVideo[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
@@ -31,14 +31,16 @@ const props = defineProps<{
   onSend: (text: string) => void;
   onStop: () => void;
   /** 附件按钮菜单(files=图片/视频/任意文件,folder=选文件夹):
-   *  父组件把图片/视频登记为胶囊信息,返回需要插入输入框的路径 */
+   *  父组件把图片/视频放进附件栏,返回需要插入输入框的路径 */
   onAttach: (mode: AttachMode) => Promise<string[]>;
-  /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转胶囊),返回需插入输入框的路径 */
+  onRemoveAttachment: (path: string) => void;
+  onRemoveVideo: (path: string) => void;
+  /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流(图片转附件),返回需插入输入框的路径 */
   onDropPaths: (paths: string[]) => Promise<string[]>;
-  /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件);返回要插入输入框的路径 */
-  onPasteImages: (images: PastedImage[]) => Promise<string[]>;
-  /** 剪贴板里的视频(读取为 data URI 后交给宿主落盘成视频附件);返回要插入输入框的路径 */
-  onPasteVideos: (videos: PastedVideo[]) => Promise<string[]>;
+  /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
+  onPasteImages: (images: PastedImage[]) => void | Promise<void>;
+  /** 剪贴板里的视频(读取为 data URI 后交给宿主落盘成视频附件) */
+  onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
 }>();
 
 const text = ref('');
@@ -117,108 +119,7 @@ const insertPaths = (paths: string[]) => {
     focusInput();
     const ta = taRef.value;
     if (ta) ta.setSelectionRange(ta.value.length, ta.value.length);
-    syncMirrorScroll();
   });
-};
-
-/* ---------- 附件胶囊:输入框内联高亮(镜像层) ----------
- *
- * 附件(图片/视频)与普通文件一样以「真实路径」文本进入输入框,发送时零解析。
- * textarea 只能显示单一颜色,所以再叠一层几何完全一致的镜像层负责上色:
- * textarea 文字透明(只留光标),镜像层按原文渲染,并把命中附件路径的片段包成胶囊。
- * 好处是输入法、选区、右键菜单、自动增高、滚动全部沿用 textarea 的既有逻辑,
- * 不必改造成 contenteditable。
- */
-interface AttachChip {
-  path: string;
-  name: string;
-  kind: 'image' | 'video';
-  thumb: string;
-}
-
-/** 已登记附件(图片/视频)的扁平列表,供胶囊渲染与悬浮预览使用 */
-const chips = computed<AttachChip[]>(() => [
-  ...props.attachments.map((p) => ({ path: p.path, name: p.name, kind: 'image' as const, thumb: p.dataUri })),
-  ...props.videos.map((v) => ({ path: v.path, name: v.name, kind: 'video' as const, thumb: v.thumb })),
-]);
-
-/** 镜像层片段:chip 非空表示该段是某个附件路径 */
-interface MirrorSeg {
-  text: string;
-  chip?: AttachChip;
-  /** 该段在全文中的起始偏移(悬浮预览时用于定位) */
-  start: number;
-}
-
-const mirrorSegs = computed<MirrorSeg[]>(() => {
-  const src = text.value;
-  if (!src) return [];
-  // 收集所有命中区间:同一路径可能被粘贴多次,全部要标出来
-  const hits: { start: number; end: number; chip: AttachChip }[] = [];
-  for (const c of chips.value) {
-    if (!c.path) continue;
-    let from = 0;
-    for (;;) {
-      const i = src.indexOf(c.path, from);
-      if (i < 0) break;
-      hits.push({ start: i, end: i + c.path.length, chip: c });
-      from = i + c.path.length;
-    }
-  }
-  hits.sort((a, b) => a.start - b.start || b.end - a.end);
-  const segs: MirrorSeg[] = [];
-  let pos = 0;
-  for (const h of hits) {
-    if (h.start < pos) continue; // 与已输出的区间重叠(路径互为前缀):保留先出现的那条
-    if (h.start > pos) segs.push({ text: src.slice(pos, h.start), start: pos });
-    segs.push({ text: src.slice(h.start, h.end), chip: h.chip, start: h.start });
-    pos = h.end;
-  }
-  if (pos < src.length) segs.push({ text: src.slice(pos), start: pos });
-  return segs;
-});
-
-const mirrorRef = ref<HTMLDivElement | null>(null);
-
-/** 镜像层与 textarea 同步滚动(镜像层自身不产生滚动条) */
-const syncMirrorScroll = () => {
-  const ta = taRef.value;
-  const m = mirrorRef.value;
-  if (ta && m) m.scrollTop = ta.scrollTop;
-};
-watch(text, () => void nextTick(syncMirrorScroll));
-
-/** 悬浮在某个附件胶囊上时的预览信息(chip 为空 = 不显示预览) */
-const hoverChip = ref<AttachChip | null>(null);
-const hoverRect = ref<{ left: number; top: number; bottom: number } | null>(null);
-
-/** 鼠标在输入框上移动:按镜像层里胶囊的实际矩形做命中检测。
- *  胶囊自身 pointer-events: none(否则会挡掉 textarea 的点击定位光标),
- *  所以这里用几何反查而不是 mouseenter。 */
-const onInputMouseMove = (e: MouseEvent) => {
-  const m = mirrorRef.value;
-  const box = boxRef.value;
-  if (!m || !box) return;
-  const els = m.querySelectorAll<HTMLElement>('[data-chip]');
-  const boxRect = box.getBoundingClientRect();
-  for (const el of els) {
-    const r = el.getBoundingClientRect();
-    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-      const path = el.dataset.chip || '';
-      if (hoverChip.value?.path !== path) {
-        hoverChip.value = chips.value.find((c) => c.path === path) || null;
-      }
-      hoverRect.value = { left: r.left - boxRect.left, top: r.top - boxRect.top, bottom: r.bottom - boxRect.top };
-      return;
-    }
-  }
-  hoverChip.value = null;
-  hoverRect.value = null;
-};
-
-const onInputMouseLeave = () => {
-  hoverChip.value = null;
-  hoverRect.value = null;
 };
 
 /* 附件按钮下拉菜单:一个按钮统筹「图片 / 视频 / 任意文件」与「文件夹」两条入口 */
@@ -353,7 +254,7 @@ const onPaste = async (e: ClipboardEvent) => {
         /* 单张读取失败不影响其它 */
       }
     }
-    if (items.length > 0) insertPaths((await props.onPasteImages(items)) || []);
+    if (items.length > 0) await props.onPasteImages(items);
   }
   if (videos.length > 0) {
     const items: PastedVideo[] = [];
@@ -364,7 +265,7 @@ const onPaste = async (e: ClipboardEvent) => {
         /* 单个读取失败不影响其它 */
       }
     }
-    if (items.length > 0) insertPaths((await props.onPasteVideos(items)) || []);
+    if (items.length > 0) await props.onPasteVideos(items);
   }
   flashComposer();
 };
@@ -554,8 +455,37 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       </select>
     </label>
   </div>
-  <!-- 附件不再单独罗列缩略图:图片/视频与普通文件一样以路径文本待在输入框里(高亮成胶囊,
-       悬浮可预览),删掉那一行路径就等于取消附带。见下方镜像层高亮与 App.sendMessage 的过滤。 -->
+  <div v-if="attachments.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div v-for="img in attachments" :key="img.path" class="relative group w-14 h-14 rounded border border-border overflow-hidden bg-sidebar">
+      <img v-if="img.dataUri" :src="img.dataUri" :alt="img.name" class="w-full h-full object-cover" />
+      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">读取失败</div>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${img.name}`"
+        :aria-label="`移除图片 ${img.name}`"
+        @click="onRemoveAttachment(img.path)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
+  <div v-if="videos.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
+    <div v-for="v in videos" :key="v.path" class="relative group w-24 h-14 rounded border border-border overflow-hidden bg-sidebar" :title="v.name">
+      <img v-if="v.thumb" :src="v.thumb" :alt="v.name" class="w-full h-full object-cover" />
+      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">无预览</div>
+      <span class="absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/55 text-white text-[10px] leading-tight truncate">
+        {{ v.durationSec > 0 ? `${v.durationSec.toFixed(1)}s · ` : '' }}{{ v.name }}
+      </span>
+      <button
+        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+        :title="`移除 ${v.name}`"
+        :aria-label="`移除视频 ${v.name}`"
+        @click="onRemoveVideo(v.path)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
   <div
     ref="boxRef"
     class="relative flex items-start gap-2 bg-default border border-border rounded p-1.5 pl-2.5 transition-[border-color] focus-within:border-status"
@@ -568,28 +498,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <!-- 镜像层:与 textarea 同字体同行高同 padding,负责显示文字并给附件路径上色。
-           textarea 文字被设为透明(只保留光标),点击/输入/选区仍由它承担。 -->
-      <div ref="mirrorRef" aria-hidden="true" class="composer-mirror text-sm leading-normal py-0.5">
-        <span
-          v-for="(seg, i) in mirrorSegs"
-          :key="i"
-          :class="seg.chip ? 'composer-attach-chip' : undefined"
-          :data-chip="seg.chip ? seg.chip.path : undefined"
-        >{{ seg.text }}</span><span>&#8203;</span>
-      </div>
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="relative flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 text-transparent caret-[var(--text)] placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" @contextmenu="onTextContextMenu" @scroll="syncMirrorScroll" @mousemove="onInputMouseMove" @mouseleave="onInputMouseLeave" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
-    </div>
-    <!-- 附件悬浮预览:贴在胶囊上方(卡片由镜像层矩形反查定位) -->
-    <div
-      v-if="hoverChip && hoverRect"
-      class="composer-attach-preview"
-      :style="{ left: hoverRect.left + 'px', top: hoverRect.top - 8 + 'px' }"
-    >
-      <img v-if="hoverChip.thumb" :src="hoverChip.thumb" :alt="hoverChip.name" class="composer-attach-preview-img" />
-      <div v-else class="composer-attach-preview-empty">{{ hoverChip.kind === 'video' ? '视频(无预览)' : '图片(无预览)' }}</div>
-      <div class="composer-attach-preview-name">{{ hoverChip.name }}</div>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
      *   有内容 + 空闲    → 发送(主色,不呼吸)

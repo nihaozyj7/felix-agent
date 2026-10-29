@@ -972,12 +972,9 @@ const sendMessage = (raw: string) => {
     ensureConvWorkspace(id);
   }
 
-  /* 附件随消息一起入队/发送。去留由「路径是否还留在输入框文本里」判定:
-   * 用户把那行路径删掉就等于取消附带,留着才发——比单独一个移除按钮更直观,
-   * 也让同一条路径可以自由挪位置、重复使用。发送后输入区与登记表一起清空。 */
-  const stillAttached = (p: string) => text.includes(p);
-  const images = pickedImages.value.filter((p) => stillAttached(p.path));
-  const videos = pickedVideos.value.filter((v) => stillAttached(v.path));
+  /* 附件随消息一起入队/发送,输入区立即清空 */
+  const images = pickedImages.value;
+  const videos = pickedVideos.value;
   pickedImages.value = [];
   pickedVideos.value = [];
 
@@ -1296,70 +1293,73 @@ const pickAttachments = async (mode: AttachMode): Promise<string[]> => {
     }
     const res = await go.main.App.PickAttachments(ensureActiveConv());
     if (!res) return [];
-    const imgs = appendPickedImages(res.images || []);
-    const vids = appendPickedVideos(res.videos || []);
+    appendPickedImages(res.images || []);
+    appendPickedVideos(res.videos || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
-    /* 附件不再单独罗列成缩略图栏:路径直接插进输入框(与普通文件同一条机制),
-     * 输入框里高亮成胶囊、悬浮可预览,发送时由「路径是否还在文本里」决定去留 */
-    return [...imgs.map((i) => i.path), ...vids.map((v) => v.path), ...(res.paths || [])];
+    return res.paths || [];
   } catch (e) {
     toastMsg(e instanceof Error ? e.message : '添加附件失败');
     return [];
   }
 };
 
+/** 从输入区附件列表移除一张图片 */
+const removePickedImage = (path: string): void => {
+  pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
+};
+
+/** 从输入区附件列表移除一个视频 */
+const removePickedVideo = (path: string): void => {
+  pickedVideos.value = pickedVideos.value.filter((p) => p.path !== path);
+};
+
 /** 输入区已用的附件条数(图片 + 视频共用 agent.MaxAttachedImages 口径,按条计) */
 const attachCount = (): number => pickedImages.value.length + pickedVideos.value.length;
 
-/** 追加视频附件(按路径去重 + 与图片共用条数上限);返回实际登记进去的条目 */
-const appendPickedVideos = (list: PickedVideo[]): PickedVideo[] => {
+/** 追加视频附件(按路径去重 + 与图片共用条数上限) */
+const appendPickedVideos = (list: PickedVideo[]): void => {
   const known = new Set(pickedVideos.value.map((p) => p.path));
   const added = list.filter((p) => p.path && !p.error && !known.has(p.path));
-  if (added.length === 0) return [];
+  if (added.length === 0) return;
   const room = MAX_ATTACH_IMAGES - attachCount();
   if (room <= 0) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),请先移除部分附件`);
-    return [];
+    return;
   }
-  const kept = added.slice(0, room);
-  pickedVideos.value = [...pickedVideos.value, ...kept];
+  pickedVideos.value = [...pickedVideos.value, ...added.slice(0, room)];
   if (added.length > room) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),已忽略超出的 ${added.length - room} 个`);
   }
-  return kept;
 };
 
-/** 追加附件(按路径去重 + 张数上限):文件选择/拖放/粘贴共用;返回实际登记进去的条目 */
-const appendPickedImages = (list: PickedImage[]): PickedImage[] => {
+/** 追加附件(按路径去重 + 张数上限):文件选择/拖放/粘贴共用 */
+const appendPickedImages = (list: PickedImage[]): void => {
   const known = new Set(pickedImages.value.map((p) => p.path));
   const added = list.filter((p) => p.path && !p.error && !known.has(p.path));
-  if (added.length === 0) return [];
+  if (added.length === 0) return;
   const room = MAX_ATTACH_IMAGES - attachCount();
   if (room <= 0) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),请先移除部分附件`);
-    return [];
+    return;
   }
-  const kept = added.slice(0, room);
-  pickedImages.value = [...pickedImages.value, ...kept];
+  pickedImages.value = [...pickedImages.value, ...added.slice(0, room)];
   if (added.length > room) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),已忽略超出的 ${added.length - room} 张`);
   }
-  return kept;
 };
 
-/** 剪贴板图片(Ctrl+V):data URI 交给 Go 落盘换成真实路径,登记后再把路径交给输入框插入 */
-const addPastedImages = async (items: PastedImage[]): Promise<string[]> => {
+/** 剪贴板图片(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入附件 */
+const addPastedImages = async (items: PastedImage[]): Promise<void> => {
   const go = window.go;
   if (!go?.main?.App?.SavePastedImage) {
     toastMsg('当前为浏览器预览模式,不支持粘贴图片');
-    return [];
+    return;
   }
   const errors: string[] = [];
   const picked: PickedImage[] = [];
-  const convId = ensureActiveConv();
   for (const it of items) {
     try {
-      const pi = await go.main.App.SavePastedImage(convId, it.dataUri, it.name);
+      const pi = await go.main.App.SavePastedImage(ensureActiveConv(), it.dataUri, it.name);
       if (pi.error) {
         errors.push(`${pi.name || '粘贴图片'}: ${pi.error}`);
         continue;
@@ -1369,24 +1369,22 @@ const addPastedImages = async (items: PastedImage[]): Promise<string[]> => {
       errors.push(e instanceof Error ? e.message : '粘贴图片失败');
     }
   }
-  const kept = appendPickedImages(picked);
+  appendPickedImages(picked);
   if (errors.length > 0) toastMsg(errors.join('\n'));
-  return kept.map((p) => p.path);
 };
 
-/** 剪贴板视频(Ctrl+V):data URI 交给 Go 落盘换成真实路径,登记后再把路径交给输入框插入 */
-const addPastedVideos = async (items: PastedVideo[]): Promise<string[]> => {
+/** 剪贴板视频(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入视频附件 */
+const addPastedVideos = async (items: PastedVideo[]): Promise<void> => {
   const go = window.go;
   if (!go?.main?.App?.SavePastedVideo) {
     toastMsg('当前为浏览器预览模式,不支持粘贴视频');
-    return [];
+    return;
   }
   const errors: string[] = [];
   const picked: PickedVideo[] = [];
-  const convId = ensureActiveConv();
   for (const it of items) {
     try {
-      const pv = await go.main.App.SavePastedVideo(convId, it.dataUri, it.name);
+      const pv = await go.main.App.SavePastedVideo(ensureActiveConv(), it.dataUri, it.name);
       if (pv.error) {
         errors.push(`${pv.name || '粘贴视频'}: ${pv.error}`);
         continue;
@@ -1396,9 +1394,8 @@ const addPastedVideos = async (items: PastedVideo[]): Promise<string[]> => {
       errors.push(e instanceof Error ? e.message : '粘贴视频失败');
     }
   }
-  const kept = appendPickedVideos(picked);
+  appendPickedVideos(picked);
   if (errors.length > 0) toastMsg(errors.join('\n'));
-  return kept.map((p) => p.path);
 };
 
 /** 文件/文件夹拖放到窗口:交给 Go 分流——图片与视频追加为附件,其它文件与文件夹返回给输入框插入路径。
@@ -1408,10 +1405,10 @@ const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
   if (!go?.main?.App?.HandleDroppedPaths) return paths; // 浏览器预览模式:无宿主,原样插入
   try {
     const res = await go.main.App.HandleDroppedPaths(ensureActiveConv(), paths);
-    const imgs = appendPickedImages(res.images || []);
-    const vids = appendPickedVideos(res.videos || []);
+    appendPickedImages(res.images || []);
+    appendPickedVideos(res.videos || []);
     if (res.errors?.length) toastMsg(res.errors.join('\n'));
-    return [...imgs.map((i) => i.path), ...vids.map((v) => v.path), ...(res.paths || [])];
+    return res.paths || [];
   } catch (e) {
     toastMsg(e instanceof Error ? e.message : '处理拖入内容失败');
     return paths;
@@ -1752,7 +1749,9 @@ const toggleTheme = () =>
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
       :on-attach="pickAttachments"
       :attachments="pickedImages"
+      :on-remove-attachment="removePickedImage"
       :videos="pickedVideos"
+      :on-remove-video="removePickedVideo"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
       :on-paste-videos="addPastedVideos"
