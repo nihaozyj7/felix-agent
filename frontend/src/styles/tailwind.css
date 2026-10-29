@@ -616,8 +616,14 @@
     content: '';
     pointer-events: none;
     position: absolute;
-    inset: -3px -12px;
+    /* 水平外扩只到「卡片边框内缘」为止:工具行自身用等量负外边距抵消内边距(-mx-1.5 抵消
+     * px-1.5),盒边已落在卡片内边距(px-3 = 12px)内侧 6px 处,因此再外扩 6px 正好铺满
+     * padding 区、不越过卡片边框。早先写死 -12px 会多出 6px,底色顶到卡片外面
+     * (气泡改为内容自适应宽度后尤其显眼)。垂直 -3px 与外层 gap(6px)的一半对齐。 */
+    inset: -3px -6px;
     z-index: -1;
+    /* 圆角跟随工具行自身的 rounded-md:展开态那份不透明底色不能把圆角抹平成方块 */
+    border-radius: inherit;
     background-color: var(--bg);
     background-image: linear-gradient(var(--weak-card), var(--weak-card));
   }
