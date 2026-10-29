@@ -96,12 +96,9 @@ const projectGroups = computed<ProjectGroup[]>(() => {
 <template>
   <aside class="w-[280px] flex-none bg-sidebar flex flex-col min-h-0" :style="style">
     <!-- 顶部操作区:打开文件夹 / 新建临时对话。
-         高度锁 48px(h-12),底色取 --bg(与右侧对话区标题栏同一水平带),下边框收口:
-         于是这条分隔线与侧栏历史列表(底色 --sidebar)明确分层,且与右侧标题栏下边框共线 -->
-    <div
-      class="flex-none h-12 px-2.5 flex items-center gap-2 border-b border-border"
-      style="background: var(--bg)"
-    >
+         高度锁 48px(h-12),底色与历史列表统一(--sidebar),不加分隔线:
+         整块侧栏是一个平面,靠留白而不是线条划分 -->
+    <div class="flex-none h-12 px-2.5 flex items-center gap-2">
       <button
         class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
