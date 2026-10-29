@@ -88,13 +88,22 @@ const openPreview = async (a: Attachment) => {
             >
               📂 打开所在位置
             </button>
+            <!-- HTML 交付物:源码与预览并存,用户既能读代码也能看运行效果 -->
+            <button
+              v-if="isHtml(b.files[0].name)"
+              class="btn-outline small"
+              :disabled="busy"
+              @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
+            >
+              👁 查看源码
+            </button>
             <button
               v-if="isHtml(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="openPreview(b.files[0])"
             >
-              运行并预览
+              ▶ 预览
             </button>
             <button
               v-if="!isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
@@ -145,13 +154,22 @@ const openPreview = async (a: Attachment) => {
               >
                 📂 打开所在位置
               </button>
+              <!-- HTML 交付物:源码与预览并存 -->
+              <button
+                v-if="isHtml(a.name)"
+                class="btn-outline small"
+                :disabled="busy"
+                @click="textPreview = { name: a.name, path: a.path }"
+              >
+                👁 查看源码
+              </button>
               <button
                 v-if="isHtml(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="openPreview(a)"
               >
-                运行并预览
+                ▶ 预览
               </button>
               <button
                 v-if="!isHtml(a.name) && isTextFile(a.name)"

@@ -1451,7 +1451,11 @@ const readInlineHtml = async (path: string): Promise<string | null> => {
   if (!go?.main?.App?.ReadInlineHtml || !active.value) return null;
   try {
     const r = await go.main.App.ReadInlineHtml(active.value.id, path);
-    return r?.error ? null : (r.content || null);
+    if (r?.error) {
+      toastMsg(`预览失败:${r.error}`);
+      return null;
+    }
+    return r?.content || null;
   } catch {
     return null;
   }
