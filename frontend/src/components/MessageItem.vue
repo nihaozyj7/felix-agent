@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { formatDuration } from '../utils/duration';
@@ -64,6 +64,10 @@ const props = defineProps<{
   onOpenPath: (path: string) => void;
   /** 是否为最新一条消息:只有最新一轮的中断才提供「继续」按钮(历史中断视为已过期) */
   canResume?: boolean;
+  /** 是否播放入场动画:只有「真正新到达」的消息才播。
+   *  虚拟滚动把占位块切回真实节点(向上翻页回填历史)时也必须为 false,
+   *  否则消息每重新挂载一次就重播一次 msg-in,看起来就是气泡闪一下。 */
+  enterAnim?: boolean;
 }>();
 
 /* 用户附图缩略图:按路径懒加载(结果在 composables/useImageThumbs 里跨实例缓存) */
@@ -248,11 +252,25 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 /* ---------- 中断提示(异常中断 / 用户主动停止) ---------- */
 /** 详情展开状态(默认收起:错误原文可能很长) */
 const interruptOpen = ref(false);
+
+/* ---------- 入场动画 ----------
+ * 只在「本条消息刚到达」时播一次 msg-in。播放结束就把标记清掉:
+ * 虚拟滚动向上翻页会把已滚出窗口的消息卸载、并在重新进入窗口时挂载,
+ * 若动画类常驻,每次回填都会重播一遍,表现为新加载的气泡闪一下。 */
+const enterAnim = ref(props.enterAnim === true);
+let enterTimer = 0;
+onMounted(() => {
+  if (!enterAnim.value) return;
+  enterTimer = window.setTimeout(() => (enterAnim.value = false), 260);
+});
+onBeforeUnmount(() => {
+  if (enterTimer) window.clearTimeout(enterTimer);
+});
 </script>
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`" :data-mid="msg.id">
+  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id">
     <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
       <UserIcon />
     </div>
@@ -301,7 +319,7 @@ const interruptOpen = ref(false);
   </div>
 
   <!-- AI 消息 -->
-  <div v-else class="group flex gap-2.5 max-w-full animate-[msg-in_0.2s_ease]" :id="`msg-${msg.id}`" :data-mid="msg.id">
+  <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id">
     <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
     <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
       <LogoMark />

@@ -90,6 +90,11 @@ const viewTop = ref(0);
 const viewH = ref(0);
 const virtual = computed(() => props.messages.length > THRESHOLD);
 
+/** 需要播放入场动画的消息 id(只有「刚到达」的消息)。
+ *  只标记最近一批新增,动画播完就移除:虚拟滚动向上翻页回填历史时重新挂载的
+ *  消息不带动画,避免「新加载的气泡闪一下」。 */
+const enterIds = reactive(new Set<string>());
+
 /** 一条消息的正文量(字符):优先段模型(流式/新数据),其次旧的 text/think 字段 */
 function contentChars(m: ChatMessage): number {
   const segs = m.view ?? m.segments;
@@ -297,6 +302,7 @@ watch(
   () => props.convId,
   () => {
     heights.clear();
+    enterIds.clear();
     /* 切对话先把「尾部锚定」打开:渲染窗口直接从末尾往前推,
      * 首帧就是最终形态。旧做法是先把视口位置归零、再用收敛式滚动逐帧追到底,
      * 而「底部在哪」依赖尚未实测的高度,追的过程就是「先渲染中间消息再纠正」。 */
@@ -383,6 +389,22 @@ watch(
   { flush: 'post' }
 );
 
+/* 入场动画标记:默认 pre flush(早于 DOM 更新),新增消息首次挂载就带动画;
+ * 动画播完清掉标记,此后重新挂载(虚拟滚动回填历史)不再重播。 */
+watch(
+  () => props.messages.length,
+  (len, oldLen) => {
+    const added = len > (oldLen ?? 0) ? props.messages.slice(oldLen ?? 0) : [];
+    /* 打开/切换对话(整体注入)不播动画:只有「少量新增到达」才算新气泡 */
+    if (added.length === 0 || added.length > 3) return;
+    const ids = added.map((m) => m.id);
+    for (const id of ids) enterIds.add(id);
+    window.setTimeout(() => {
+      for (const id of ids) enterIds.delete(id);
+    }, 400);
+  }
+);
+
 /* 消息数组变长有两种来源,必须分开处理:
  *  1) 用户发送(user 消息 + AI 占位同批加入)→ 由 alignTarget 显式信号负责对齐顶部;
  *  2) 历史对话后台异步加载(整个对话一次性注入)→ 直接滚到底,看最新内容。
@@ -440,6 +462,7 @@ watch(
           :conv-id="convId"
           :msg="m"
           :can-resume="m.id === resumeMsgId"
+          :enter-anim="enterIds.has(m.id)"
           :stream-rate="streamRate"
           :tok-rate="tokRate"
           :on-save-attachment="onSaveAttachment"
