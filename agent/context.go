@@ -250,11 +250,44 @@ func visionImagePlaceholder(images []VisionImage) map[string]any {
 // token 取整)。图片无法按字符估算,不单独计数会让附图后的预算检查严重偏低。
 const EstimateImageTokens = 1024
 
-// EstimateVideoTokens 单个视频的保守固定估值。
-// 视频的真实用量取决于时长与 fps(服务端按帧计),而 part 里不想为估算塞非标准字段,
-// 这里取一个偏高的定值(约等于 2fps × 13 秒的中等长度视频):宁可高估触发压缩,
-// 也不要低估导致超窗报错;估算偏差由 token_bias 的 EMA 长期校准。
-const EstimateVideoTokens = 8000
+// 视频 token 估算的三个口径:
+//   - EstimateVideoFrameTokens 每帧的粗略 token 估值(480P 一帧按常见的视觉编码规模取 200);
+//   - VideoMaxDurationSec 单次送入上下文的视频时长上限,与 video.MaxDurationSec 保持同步
+//     (改一处必须改另一处,agent 包不依赖 video 包);
+//   - EstimateVideoTokens 无 fps 信息时的默认估值(2fps × 上限时长)。
+//
+// 为什么按 fps 而不是定值:服务端按帧计费,10fps 的 60 秒视频是 2fps 的 5 倍。
+// 旧实现取定值 8000,长视频会被严重低估,压缩阈值形同虚设(视频只能整段丢弃,损失极大)。
+const (
+	EstimateVideoFrameTokens = 200
+	VideoMaxDurationSec      = 60
+	EstimateVideoTokens      = 2 * VideoMaxDurationSec * EstimateVideoFrameTokens
+	// estimateVideoTokensMax 单视频估算上限:避免极端 fps 下一条消息直接把窗口吃满
+	// (真超窗由 agent/overflow.go 的重试兜底)。
+	estimateVideoTokensMax = 60000
+	// estimateVideoTokensMin 单视频估算下限(短片段也有开场画面的固定开销)。
+	estimateVideoTokensMin = 2000
+)
+
+// estimateVideoPartTokens 按 part 里的 fps 估算单个视频的 token:
+// 帧数按「fps × 上限时长」上界定(part 不带时长,无法知道真实长度,只能保守估),
+// 再按上下限夹取。估算偏差由 token_bias 的 EMA 长期校准(带媒体时跳过校准)。
+func estimateVideoPartTokens(fps float64) int {
+	if fps <= 0 {
+		fps = 2 // 与服务端默认帧率一致
+	}
+	if fps > 10 {
+		fps = 10
+	}
+	n := int(fps * VideoMaxDurationSec * EstimateVideoFrameTokens)
+	if n < estimateVideoTokensMin {
+		return estimateVideoTokensMin
+	}
+	if n > estimateVideoTokensMax {
+		return estimateVideoTokensMax
+	}
+	return n
+}
 
 // estimateTextTokens 按字符加权估算文本 token:
 // 非 ASCII(中文等,1 字≈1 token)每字计 1;ASCII(约 4 字符≈1 token)按 ÷4 截断。
@@ -289,7 +322,12 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 				case "image_url":
 					total += EstimateImageTokens
 				case "video_url":
-					total += EstimateVideoTokens
+					// fps 在 part 里(标准字段),据此按帧估算;没有则用默认口径
+					fps := 0.0
+					if v, ok := part["fps"].(float64); ok {
+						fps = v
+					}
+					total += estimateVideoPartTokens(fps)
 				}
 			}
 		}
