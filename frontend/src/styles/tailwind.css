@@ -652,6 +652,15 @@
       ),
       linear-gradient(var(--weak-card), var(--weak-card));
   }
+  /* 吸顶态(工具行已真正黏在滚动容器顶部、正文从它下面穿过):
+   * 只靠那圈 45% 主色描边分不出「刚展开、还贴着正文」和「已经固定」,
+   * 这里把底边提到 75% 主色,再加一层向下的黑色淡投影,给一点"浮起"的层次。
+   * 投影必须用黑色(不能用 --text:深色主题下那会变成浅色发光而不是影子);
+   * 深色主题下黑色投影几乎不可见,提示主要由底边承担。 */
+  .round-tools.is-stuck::before {
+    border-bottom-color: color-mix(in srgb, var(--accent) 75%, var(--border));
+    box-shadow: 0 5px 12px -7px rgba(0, 0, 0, 0.55);
+  }
   .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
   /* 工具调用条:一行逐条列出本轮(两段正文之间)的工具调用,时间序(最早在左、最新在右)。
    * 宽度由 RoundBlock 的 layoutStrip 控制:放得下就全部显示,真放不下时更早的条目才整体收起
