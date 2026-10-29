@@ -393,7 +393,7 @@ func TestRememberForgetTools(t *testing.T) {
 	}
 }
 
-// 全局记忆:remember scope=global 写入 %AppData%\Felix\global_memory.md 并注入 system prompt
+// 全局记忆:memory(action=add) scope=global 写入 %AppData%\Felix\global_memory.md 并注入 system prompt
 func TestRememberForgetGlobal(t *testing.T) {
 	isolateAppData(t)
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), t.TempDir())

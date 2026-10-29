@@ -121,10 +121,10 @@ func TestBgLifecycle(t *testing.T) {
 	id := extractBgID(t, out)
 	waitBgExited(t, app, id, 10*time.Second)
 
-	// read_background 读到完整输出与退出状态
+	// background(action=read) 读到完整输出与退出状态
 	rout, err := bgReadCall(t, ctx, map[string]any{"task_id": id})
 	if err != nil {
-		t.Fatalf("read_background 失败: %v", err)
+		t.Fatalf("background read 失败: %v", err)
 	}
 	if !strings.Contains(rout, "hello") || !strings.Contains(rout, "world") {
 		t.Errorf("输出应包含 hello/world,got:\n%s", rout)
@@ -143,7 +143,7 @@ func TestBgLifecycle(t *testing.T) {
 	}
 }
 
-// 长驻进程可被 kill_background 终止;重复 kill 幂等
+// 长驻进程可被 background(action=kill) 终止;重复 kill 幂等
 func TestBgKill(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
@@ -165,7 +165,7 @@ func TestBgKill(t *testing.T) {
 
 	kout, err := bgKillCall(t, ctx, map[string]any{"task_id": id})
 	if err != nil {
-		t.Fatalf("kill_background 失败: %v", err)
+		t.Fatalf("background kill 失败: %v", err)
 	}
 	if !strings.Contains(kout, "已终止") {
 		t.Errorf("返回应报告已终止,got: %s", kout)
@@ -208,7 +208,7 @@ func TestBgConvIsolation(t *testing.T) {
 	}
 }
 
-// wait_background 阻塞等待退出并返回退出码
+// background(action=wait) 阻塞等待退出并返回退出码
 func TestBgWait(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
@@ -223,7 +223,7 @@ func TestBgWait(t *testing.T) {
 
 	wout, err := bgWaitCall(t, ctx, map[string]any{"task_id": id, "timeout": 30})
 	if err != nil {
-		t.Fatalf("wait_background 失败: %v", err)
+		t.Fatalf("background wait 失败: %v", err)
 	}
 	if !strings.Contains(wout, "退出码 7") {
 		t.Errorf("应报告退出码 7,got:\n%s", wout)

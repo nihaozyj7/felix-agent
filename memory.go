@@ -74,7 +74,7 @@ func workspaceMemory(ws string) string {
 		sb.WriteString(m)
 		sb.WriteString("\n\n")
 	}
-	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 remember
+	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 memory(action=add)
 	// (内容来自可编辑片段 prompts/memory_convention.md,用户可覆盖)
 	sb.WriteString(promptText("memory_convention", nil))
 	sb.WriteString("\n")
