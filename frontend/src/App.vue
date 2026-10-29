@@ -103,6 +103,20 @@ const pickedImages = ref<PickedImage[]>([]);
 const pickedVideos = ref<PickedVideo[]>([]);
 /* 输入区已附加的文件与文件夹(只带路径,发送时由宿主前置进用户请求;不占图片/视频条数上限) */
 const pickedFiles = ref<PickedFile[]>([]);
+/* 附件插入顺序(三类共用的 path 序列):图片/视频/文件各自存在自己的数组里,
+ * 输入区要按「用户添加的先后」横排展示,只能另记一份顺序表。
+ * 只用于展示;发送仍按三类各自的数组走。 */
+const attachOrder = ref<string[]>([]);
+/** 记录新附件在末尾(append 系列在真正加入后调用) */
+const noteAttachOrder = (paths: string[]): void => {
+  if (paths.length === 0) return;
+  const known = new Set(attachOrder.value);
+  attachOrder.value = [...attachOrder.value, ...paths.filter((p) => p && !known.has(p))];
+};
+/** 移除某个附件时同步摘掉顺序记录 */
+const dropAttachOrder = (path: string): void => {
+  attachOrder.value = attachOrder.value.filter((p) => p !== path);
+};
 /** 输入区附件张数上限,与后端 agent.MaxAttachedImages 共用同一口径(用户附件与 view_image 同源):
  *  启动时以后端 App.AttachImageLimit 的值为准,拿不到(纯浏览器预览)才用这里的兜底值 */
 let MAX_ATTACH_IMAGES = 4;
@@ -987,6 +1001,7 @@ const sendMessage = (raw: string) => {
   pickedImages.value = [];
   pickedVideos.value = [];
   pickedFiles.value = [];
+  attachOrder.value = [];
 
   if (convBusy(convId)) {
     const pos = enqueueSend(convId, text, images, videos, files);
@@ -1330,21 +1345,25 @@ const appendPickedFiles = (list: PickedFile[]): void => {
   const added = list.filter((f) => f.path && !known.has(f.path));
   if (added.length === 0) return;
   pickedFiles.value = [...pickedFiles.value, ...added];
+  noteAttachOrder(added.map((f) => f.path));
 };
 
 /** 从附件列表移除一个文件或文件夹 */
 const removePickedFile = (path: string): void => {
   pickedFiles.value = pickedFiles.value.filter((f) => f.path !== path);
+  dropAttachOrder(path);
 };
 
 /** 从输入区附件列表移除一张图片 */
 const removePickedImage = (path: string): void => {
   pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
+  dropAttachOrder(path);
 };
 
 /** 从输入区附件列表移除一个视频 */
 const removePickedVideo = (path: string): void => {
   pickedVideos.value = pickedVideos.value.filter((p) => p.path !== path);
+  dropAttachOrder(path);
 };
 
 /** 输入区已用的附件条数(图片 + 视频共用 agent.MaxAttachedImages 口径,按条计) */
@@ -1361,6 +1380,7 @@ const appendPickedVideos = (list: PickedVideo[]): void => {
     return;
   }
   pickedVideos.value = [...pickedVideos.value, ...added.slice(0, room)];
+  noteAttachOrder(added.slice(0, room).map((p) => p.path));
   if (added.length > room) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),已忽略超出的 ${added.length - room} 个`);
   }
@@ -1377,6 +1397,7 @@ const appendPickedImages = (list: PickedImage[]): void => {
     return;
   }
   pickedImages.value = [...pickedImages.value, ...added.slice(0, room)];
+  noteAttachOrder(added.slice(0, room).map((p) => p.path));
   if (added.length > room) {
     toastMsg(`一条消息最多附带 ${MAX_ATTACH_IMAGES} 个附件(图片+视频),已忽略超出的 ${added.length - room} 张`);
   }
@@ -1807,6 +1828,7 @@ const toggleTheme = () =>
       :videos="pickedVideos"
       :on-remove-video="removePickedVideo"
       :files="pickedFiles"
+      :attach-order="attachOrder"
       :on-remove-file="removePickedFile"
       :on-paste-files="pasteClipboardFiles"
       :on-drop-paths="handleDroppedPaths"
