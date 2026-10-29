@@ -52,7 +52,7 @@ var promptSpecs = []promptSpec{
 	{
 		Key:   "memory_convention",
 		Title: "记忆约定",
-		Desc:  "引导模型用 remember / forget 维护 MEMORY.md 的约定",
+		Desc:  "引导模型用 memory(action=add/remove) 维护 MEMORY.md 的约定",
 		Vars:  nil,
 	},
 	{

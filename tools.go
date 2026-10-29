@@ -20,11 +20,11 @@ import (
 /* ================= 内置工具:agent 可调用的能力 =================
  *
  * 工具分两类:
- *   - 内置工具:ls / read / write / grep / remember / forget / use_skill
+ *   - 内置工具:ls / read / write / grep / memory / use_skill 等(见 registerTool 调用)
  *   - MCP 工具:由 mcp.go 从已连接 server 的 tools/list 收集,命名 mcp__<server>__<tool>
  *
  * 工作区所有权:写入类工具(write / edit)默认只允许落在
- * 当前对话的工作区内;remember / forget 除工作区 MEMORY.md 外可写全局记忆(白名单)。
+ * 当前对话的工作区内;memory 除工作区 MEMORY.md 外可写全局记忆(白名单)。
  */
 
 // ToolHandler / Tool 定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容

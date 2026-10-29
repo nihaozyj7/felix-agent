@@ -295,17 +295,17 @@ func TestParseSkillFrontmatter(t *testing.T) {
 	}
 }
 
-// 验证 forget 空关键字被拒绝
+// 验证 memory(action=remove) 空关键字被拒绝
 func TestForgetEmptyKeywordRejected(t *testing.T) {
 	ws := t.TempDir()
 	if err := rewriteMemoryFile(ws, memoryFile, "- a\n- b\n"); err != nil {
 		t.Fatal(err)
 	}
-	tool := findBuiltinTool("forget")
+	tool := findBuiltinTool("memory")
 	if tool == nil {
-		t.Fatal("forget tool missing")
+		t.Fatal("memory tool missing")
 	}
-	_, err := tool.Handler(context.Background(), json.RawMessage(`{"keyword":"","scope":"project"}`))
+	_, err := tool.Handler(context.Background(), json.RawMessage(`{"action":"remove","keyword":"","scope":"project"}`))
 	if err == nil || !strings.Contains(err.Error(), "keyword") {
 		t.Fatalf("expected empty keyword error, got %v", err)
 	}

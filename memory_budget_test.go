@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 记忆体积预算:MEMORY.md 8KB / 全局 4KB,超限拒绝写入并提示先 forget 精简。
+// 记忆体积预算:MEMORY.md 8KB / 全局 4KB,超限拒绝写入并提示先 memory(action=remove) 精简。
 func TestAppendMemoryFileBudget(t *testing.T) {
 	ws := t.TempDir()
 	if _, err := appendMemoryFile(ws, memoryFile, "- "+strings.Repeat("x", memoryBudgetProject-10)); err != nil {
@@ -14,8 +14,8 @@ func TestAppendMemoryFileBudget(t *testing.T) {
 	prev := readWorkspaceFile(ws, memoryFile)
 	if _, err := appendMemoryFile(ws, memoryFile, "- 再多一条"); err == nil {
 		t.Fatal("超过 8KB 应拒绝写入")
-	} else if !strings.Contains(err.Error(), "forget") {
-		t.Fatalf("错误信息应提示先 forget 精简: %v", err)
+	} else if !strings.Contains(err.Error(), "remove") {
+		t.Fatalf("错误信息应提示先 memory(action=remove) 精简: %v", err)
 	}
 	if got := readWorkspaceFile(ws, memoryFile); got != prev {
 		t.Fatal("拒绝写入后文件内容不应变化")
@@ -30,7 +30,7 @@ func TestAppendMemoryFileBudget(t *testing.T) {
 
 // 记忆约定必须带上体积约束与合并指引,否则模型会继续膨胀式记忆。
 func TestMemoryConventionBudgetHint(t *testing.T) {
-	for _, want := range []string{"8KB", "4KB", "合并", "forget"} {
+	for _, want := range []string{"8KB", "4KB", "合并", "remove"} {
 		if !strings.Contains(memoryConventionText, want) {
 			t.Fatalf("记忆约定缺少 %q 指引", want)
 		}

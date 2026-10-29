@@ -16,8 +16,8 @@ func TestMemoryConventionText(t *testing.T) {
 	if !strings.Contains(sys, "## 记忆约定") {
 		t.Fatalf("system prompt 缺少记忆约定: %q", sys)
 	}
-	if !strings.Contains(sys, "remember") || !strings.Contains(sys, "MEMORY.md") {
-		t.Fatalf("记忆约定缺 remember/MEMORY.md 引导: %q", sys)
+	if !strings.Contains(sys, "memory(action=add)") || !strings.Contains(sys, "MEMORY.md") {
+		t.Fatalf("记忆约定缺 memory/MEMORY.md 引导: %q", sys)
 	}
 
 	// 无工作区不注入(避免空工作区也塞提示)
