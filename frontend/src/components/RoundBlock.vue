@@ -52,8 +52,27 @@ const hasDetail = computed(() => thinkSegs.value.length > 0 || toolSegs.value.le
 
 /** 展开状态(默认收起;收起时不渲染步骤树) */
 const open = ref(false);
+/** 根元素(找外层滚动容器用) */
+const rootRef = ref<HTMLElement | null>(null);
+
+/** 最近的可滚动祖先(消息列表的滚动容器) */
+function scrollBox(el: HTMLElement | null): HTMLElement | null {
+  let n = el?.parentElement ?? null;
+  while (n) {
+    const oy = getComputedStyle(n).overflowY;
+    if (oy === 'auto' || oy === 'scroll') return n;
+    n = n.parentElement;
+  }
+  return null;
+}
+
 const toggle = () => {
-  if (hasDetail.value) open.value = !open.value;
+  if (!hasDetail.value) return;
+  /* 切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致)。
+   * 详情一次插入可达上千 px,不锁的话浏览器滚动锚定与列表的「跟随底部 / 高度补测校正」
+   * 会把视口挪走——表现为「点开详情后视口跳到中间」,而不是「从工具条下方往下展开」。 */
+  scrollBox(rootRef.value)?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
+  open.value = !open.value;
 };
 
 /** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带转圈。
@@ -537,7 +556,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="round-block">
+  <div ref="rootRef" class="round-block">
     <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
     <div v-if="bodySegs.length" class="round-body-row">
       <div class="round-body-main">

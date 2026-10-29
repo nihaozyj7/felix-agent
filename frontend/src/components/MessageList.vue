@@ -52,6 +52,17 @@ const innerRef = ref<HTMLDivElement | null>(null);
 let follow = false;
 /* 收敛式滚动进行中:期间不改动跟随状态(程序化滚动产生的 scroll 事件不代表用户意图) */
 let settling = false;
+/* 用户主动展开/收起「本轮详情」时锁定的滚动位置(px)。
+ * 详情一次插入可达上千 px:不锁的话 ResizeObserver 的「跟随到底」与 measure 的高度补测校正
+ * 会把视口挪到别处(表现为「点开详情后视口跳到中间」)。锁定期间 RO 每次把视口按回原位,
+ * 用户一旦自己滚动(或轮播/触摸)就立刻解除。 */
+let holdTop: number | null = null;
+/** 锁定期间上一次的内容高度与「高度未变」的连续帧数(布局稳定后自动解锁) */
+let holdH = 0;
+let holdStable = 0;
+/** 锁定期间最多钉住多少帧(~2s):流式内容持续长高时也不能无限期占着视口 */
+const HOLD_MAX_FRAMES = 120;
+let holdFrames = 0;
 
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
@@ -210,7 +221,8 @@ const measure = () => {
   });
   if (!changed) return;
   const after = offsetOf(anchorId);
-  if (!follow && !settling && after !== before) el.scrollTop += after - before;
+  /* 锁定滚动位置期间不做校正(展开/收起详情导致的高度变化不该移动视口) */
+  if (holdTop === null && !follow && !settling && after !== before) el.scrollTop += after - before;
 };
 let measureRaf = 0;
 const scheduleMeasure = () => {
@@ -323,6 +335,8 @@ const handleScroll = () => {
   const prevTop = lastTop;
   lastTop = el.scrollTop;
   syncViewport();
+  /* 锁定期内视口若离开了锁定位置,说明是用户自己滚的:立刻解锁,把控制权交还用户 */
+  if (holdTop !== null && Math.abs(el.scrollTop - holdTop) > 2) releaseHold();
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   atBottom.value = nearBottom;
   /* 跟随底部时渲染窗口锚定尾部(与「底部在哪」的估算误差解耦);
@@ -342,10 +356,36 @@ const handleScroll = () => {
 
 /* 滚轮上滑 = 明确的用户意图,立即取消跟随 */
 const onWheel = (e: WheelEvent) => {
+  releaseHold();
   if (e.deltaY < 0) follow = false;
 };
 const onTouchMove = () => {
+  releaseHold();
   follow = false;
+};
+
+/** 解除滚动位置锁定,并恢复浏览器的滚动锚定 */
+function releaseHold() {
+  holdTop = null;
+  const el = containerRef.value;
+  if (el) el.style.overflowAnchor = '';
+}
+
+/** 用户主动展开/收起某轮详情(RoundBlock 派发的 felix-detail-toggle):
+ * 取消跟随底部并锁住当前滚动位置,让详情「从工具条下方往下展开」而不是把视口挪到别处。 */
+const onDetailToggle = () => {
+  const el = containerRef.value;
+  if (!el) return;
+  follow = false;
+  holdTop = el.scrollTop;
+  holdH = el.scrollHeight;
+  holdStable = 0;
+  holdFrames = 0;
+  /* 必须临时关掉浏览器滚动锚定:详情一次插入上千 px 时,浏览器为了让视口里的锚点元素
+   * 保持不动,会把 scrollTop 往下推同样距离(实测 2000px 详情 → 视口下移 1644px),
+   * 表现就是「点开详情后视口跳到中间」。RO 回调里把视口按回原位挡不住它(锚定调整
+   * 发生在测量之后),只能在这段时间里整个关掉锚定。布局稳定后由 releaseHold 恢复。 */
+  el.style.overflowAnchor = 'none';
 };
 
 /* ResizeObserver:内容尺寸变化时在同一帧内跟随到底(消除自动滚动延迟)+ 补测高度 */
@@ -366,6 +406,21 @@ onMounted(() => {
     if (!el) return;
     syncViewport();
     measure();
+    /* 展开/收起详情期间:把视口按回锁定位置,既不跟随底部、也不做高度校正。
+     * 布局稳定(连续几帧内容高度不变)或超过上限帧数后自动解锁。 */
+    if (holdTop !== null) {
+      el.scrollTop = holdTop;
+      syncViewport();
+      const h = el.scrollHeight;
+      if (h === holdH) {
+        if (++holdStable >= 3) releaseHold();
+      } else {
+        holdH = h;
+        holdStable = 0;
+      }
+      if (++holdFrames > HOLD_MAX_FRAMES) releaseHold();
+      return;
+    }
     if (!follow || settling) return;
     el.scrollTop = el.scrollHeight;
     atBottom.value = true;
@@ -448,6 +503,7 @@ watch(
       @scroll.passive="handleScroll"
       @wheel.passive="onWheel"
       @touchmove.passive="onTouchMove"
+      @felix-detail-toggle="onDetailToggle"
     >
       <div ref="innerRef" class="min-h-full flex flex-col gap-4">
         <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
