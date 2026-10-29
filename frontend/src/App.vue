@@ -1537,14 +1537,15 @@ const handleDroppedPaths = async (paths: string[]): Promise<string[]> => {
   }
 };
 
-/** Ctrl+V / 右键粘贴:先让宿主读剪贴板里的文件与文件夹(资源管理器复制来的任意对象)。
- *  返回 true 表示剪贴板里确实有文件格式、已按附件处理;false 时调用方走原来的文本/截图逻辑。 */
+/** Ctrl+V / 右键粘贴:先让宿主读剪贴板里的文件与文件夹(资源管理器复制来的任意对象),
+ *  以及只有像素没有路径的图片对象(网页/微信/Word 里复制的图片)。
+ *  返回 true 表示剪贴板里确实有可落盘的附件、已按附件处理;false 时调用方走原来的文本/截图逻辑。 */
 const pasteClipboardFiles = async (): Promise<boolean> => {
   const go = window.go;
   if (!go?.main?.App?.PasteClipboardAttachments) return false;
   try {
     const res = await go.main.App.PasteClipboardAttachments(ensureActiveConv());
-    if (!res?.hasFiles) return false;
+    if (!res?.hasFiles && !res?.hasImages) return false;
     appendPickedImages(res.images || []);
     appendPickedVideos(res.videos || []);
     appendPickedFiles(res.files || []);

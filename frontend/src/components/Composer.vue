@@ -480,20 +480,31 @@ const readAsDataURL = (blob: Blob): Promise<string> =>
     reader.readAsDataURL(blob);
   });
 
-/** 从剪贴板事件里挑出图片(截图工具一般放在 files,部分来源只给 items) */
-const clipboardImages = (dt: DataTransfer): File[] => {
+/** 同步快照剪贴板事件里的全部 File。
+ *  DataTransfer 只在事件派发期间有效:onPaste 里一旦 await(宿主读剪贴板),
+ *  事件循环让出后 Chromium 会清空它的 store,之后读 dt.files / dt.items 只会得到空列表,
+ *  图片就被静默丢掉。所以必须在第一个 await 之前把 File 抓成数组。 */
+const clipboardFiles = (dt: DataTransfer): File[] => {
   const out: File[] = [];
-  for (const f of Array.from(dt.files || [])) {
-    if (f.type.startsWith('image/')) out.push(f);
+  for (const f of Array.from(dt.files || [])) out.push(f);
+  for (const item of Array.from(dt.items || [])) {
+    if (item.kind !== 'file') continue;
+    const f = item.getAsFile();
+    if (f) out.push(f);
   }
-  if (out.length === 0) {
-    for (const item of Array.from(dt.items || [])) {
-      if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
-      const f = item.getAsFile();
-      if (f) out.push(f);
-    }
-  }
-  return out;
+  // 同一个文件可能同时出现在 files 与 items 里,按名字+大小+类型去重
+  const seen = new Set<string>();
+  return out.filter((f) => {
+    const key = `${f.name}|${f.size}|${f.type}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+/** 从剪贴板快照里挑出图片(截图工具一般放在 files,部分来源只给 items) */
+const clipboardImages = (files: File[]): File[] => {
+  return files.filter((f) => (f.type || '').startsWith('image/'));
 };
 
 /** 视频扩展名兜底(某些来源粘贴视频时 File.type 为空) */
@@ -503,26 +514,17 @@ const isVideoFileName = (name: string): boolean => {
   return VIDEO_EXTS.some((ext) => lower.endsWith(ext));
 };
 
-/** 从剪贴板事件里挑出视频(从资源管理器复制文件后粘贴走这条路) */
-const clipboardVideos = (dt: DataTransfer): File[] => {
-  const out: File[] = [];
-  for (const f of Array.from(dt.files || [])) {
-    if (f.type.startsWith('video/') || isVideoFileName(f.name)) out.push(f);
-  }
-  if (out.length === 0) {
-    for (const item of Array.from(dt.items || [])) {
-      if (item.kind !== 'file') continue;
-      const f = item.getAsFile();
-      if (f && (item.type.startsWith('video/') || isVideoFileName(f.name))) out.push(f);
-    }
-  }
-  return out;
+/** 从剪贴板快照里挑出视频(从资源管理器复制文件后粘贴走这条路) */
+const clipboardVideos = (files: File[]): File[] => {
+  return files.filter((f) => (f.type || '').startsWith('video/') || isVideoFileName(f.name));
 };
 
 /** Ctrl+V 粘贴:先由宿主读剪贴板里的文件/文件夹路径(任意对象),
  *  拿不到文件格式再退回「图片/视频转附件、纯文本交给浏览器」的老逻辑 */
 const onPaste = async (e: ClipboardEvent) => {
   const dt = e.clipboardData;
+  // 必须先同步快照(理由见 clipboardFiles):下面的 await 之后 DataTransfer 已失效
+  const files = dt ? clipboardFiles(dt) : [];
   /* 资源管理器复制文件/文件夹后粘贴:JS 的 File 拿不到真实路径、文件夹完全读不到内容,
    * 只能由宿主读剪贴板 CF_HDROP(见 Go clipboard_windows.go) */
   let handled = false;
@@ -536,9 +538,8 @@ const onPaste = async (e: ClipboardEvent) => {
     flashComposer();
     return;
   }
-  if (!dt) return;
-  const images = clipboardImages(dt);
-  const videos = clipboardVideos(dt);
+  const images = clipboardImages(files);
+  const videos = clipboardVideos(files);
   if (images.length === 0 && videos.length === 0) return;
   e.preventDefault();
   if (images.length > 0) {

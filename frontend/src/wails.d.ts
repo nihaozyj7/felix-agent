@@ -279,8 +279,8 @@ declare global {
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
           HandleDroppedPaths: (convId: string, paths: string[]) => Promise<DroppedPaths>;
-          /** 读剪贴板里的文件/文件夹路径(CF_HDROP)并按同一规则分流;
-           *  hasFiles=false 表示剪贴板里没有文件格式,调用方应走文本/截图粘贴 */
+          /** 读剪贴板里的文件/文件夹(CF_HDROP)与图片对象(CF_DIB/PNG)并按同一规则分流;
+           *  两个 has* 都为 false 表示剪贴板里没有可落盘的附件,调用方应走文本/截图粘贴 */
           PasteClipboardAttachments: (convId: string) => Promise<ClipboardAttachments>;
           /** 把剪贴板图片(data URI)落盘为对话附件,返回附件信息 */
           SavePastedImage: (convId: string, dataUri: string, name: string) => Promise<PickedImage>;
