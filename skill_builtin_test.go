@@ -55,6 +55,11 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "{{SKILL_DIR}}/ANALYSIS.md") {
 		t.Errorf("正文应以 {{SKILL_DIR}} 引用附属文件,才能跨机器解析")
 	}
+	// 防回退:引用附属文件必须给完整路径。「本目录」这种写法模型无从定位——
+	// use_skill 只回传正文,不告诉模型技能目录在哪。
+	if strings.Contains(content, "本目录") {
+		t.Errorf("正文不应出现「本目录」,须直接写出 {{SKILL_DIR}}/ANALYSIS.md")
+	}
 }
 
 // 验证正文里的 {{SKILL_DIR}} 在加载时展开为该技能目录的绝对路径,
