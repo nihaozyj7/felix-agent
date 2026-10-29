@@ -83,9 +83,11 @@ func attachAttachmentPrefix(req *agent.StreamRequest) {
 	if len(paths) == 0 {
 		return
 	}
-	note := strings.TrimRight(promptText("attach_note", map[string]any{
+	// 模板是可编辑文件,Windows 上很容易存成 CRLF;统一归一成 \n,
+	// 否则发出去的 prompt 里会夹 \r,拼出的清单行尾也不一致。
+	note := strings.TrimRight(strings.ReplaceAll(promptText("attach_note", map[string]any{
 		"Paths": strings.Join(paths, "\n"),
-	}), "\n")
+	}), "\r\n", "\n"), "\n")
 	if note == "" {
 		return
 	}
