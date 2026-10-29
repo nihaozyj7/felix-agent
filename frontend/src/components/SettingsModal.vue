@@ -671,8 +671,15 @@ const toggleMCPServer = async (name: string, enabled: boolean) => {
 const BUILTIN_SEARCH_NAME = 'deepseek';
 
 const builtinSearchOn = computed(() => !draft.value.disableBuiltinSearch);
+/**
+ * MCP 状态列表的安全视图:Go 侧返回 nil / 结构异常时 mcpStatus 可能不是数组,
+ * 此时 `.find/.some` 会抛错,而它被模板里的 computed 求值 —— 一旦抛错,整个设置
+ * 弹窗的组件更新都会中断(DOM 与状态不再同步,表现为输入框打字/删除没反应)。
+ * 所以统一从这里取列表。
+ */
+const mcpList = computed<MCPStatus[]>(() => (Array.isArray(mcpStatus.value) ? mcpStatus.value : []));
 const builtinSearchStatus = computed<MCPStatus | null>(
-  () => (mcpStatus.value || []).find((x) => x.name === BUILTIN_SEARCH_NAME) || null,
+  () => mcpList.value.find((x) => x.name === BUILTIN_SEARCH_NAME) || null,
 );
 const builtinStatusClass = computed(() => {
   if (!builtinSearchOn.value) return 'idle';
@@ -807,7 +814,7 @@ const setToolPerm = (name: string, v: 'auto' | 'ask') => {
 const connectedCount = computed(
   () =>
     draft.value.mcpServers.filter(
-      (s) => s.enabled && mcpStatus.value?.some((x) => x.name === s.name && x.status === 'connected')
+      (s) => s.enabled && mcpList.value.some((x) => x.name === s.name && x.status === 'connected')
     ).length
 );
 
@@ -1569,8 +1576,8 @@ const sendHint = computed(
               <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
                 <span
                   class="mcp-status"
-                  :class="!s.enabled ? 'idle' : mcpStatus?.find((x) => x.name === s.name)?.status === 'connected' ? 'ok' : mcpStatus?.find((x) => x.name === s.name)?.status === 'error' ? 'err' : 'idle'"
-                  :title="!s.enabled ? '已停用' : mcpStatus?.find((x) => x.name === s.name)?.status === 'connected' ? `已连接 · ${mcpStatus?.find((x) => x.name === s.name)?.toolCount} 工具` : mcpStatus?.find((x) => x.name === s.name)?.status === 'error' ? '连接失败' : '未连接'"
+                  :class="!s.enabled ? 'idle' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? 'ok' : mcpList.find((x) => x.name === s.name)?.status === 'error' ? 'err' : 'idle'"
+                  :title="!s.enabled ? '已停用' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? `已连接 · ${mcpList.find((x) => x.name === s.name)?.toolCount} 工具` : mcpList.find((x) => x.name === s.name)?.status === 'error' ? '连接失败' : '未连接'"
                 ></span>
                 <div class="mcp-main">
                   <span class="mcp-name">
