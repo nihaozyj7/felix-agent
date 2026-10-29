@@ -84,7 +84,17 @@ func resolveTool(hint, name string) (string, error) {
 				}
 				return "", fmt.Errorf("目录 %s 下没有 %s", hint, name+exeSuffix())
 			}
-			return hint, nil
+			// hint 是文件:用户通常只填 ffmpeg.exe 的路径,ffprobe 就在它旁边。
+			// 必须按 name 到同目录找,不能直接返回 hint——否则 ffprobe 被解析成
+			// ffmpeg.exe,Probe 用 ffprobe 的参数跑必然失败(时长/尺寸/音轨全丢)。
+			if p := filepath.Join(filepath.Dir(hint), name+exeSuffix()); fileExists(p) {
+				return p, nil
+			}
+			// 兜底:hint 自身名字就是所需程序(如用户直接填 ffprobe.exe)
+			if strings.EqualFold(strings.TrimSuffix(filepath.Base(hint), filepath.Ext(hint)), name) {
+				return hint, nil
+			}
+			return "", fmt.Errorf("目录 %s 下没有 %s", filepath.Dir(hint), name+exeSuffix())
 		}
 		if p, err := exec.LookPath(hint); err == nil {
 			return p, nil
@@ -100,6 +110,12 @@ func resolveTool(hint, name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("未找到 %s:请在「设置 → 模型 → ffmpeg 路径」指定 ffmpeg 可执行文件,或把它加入 PATH", name)
+}
+
+// fileExists 判断路径是否为存在的文件。
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // commonToolPaths 常见安装位置(尽力而为,不保证命中)。

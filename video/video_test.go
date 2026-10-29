@@ -39,6 +39,49 @@ func TestFormatFps(t *testing.T) {
 	}
 }
 
+// TestNewToolFileHint 校验「ffmpeg 路径填的是文件」时,ffprobe 从同目录解析,
+// 而不是把 ffmpeg.exe 当成 ffprobe 用(否则 Probe 必然失败)。
+func TestNewToolFileHint(t *testing.T) {
+	dir := t.TempDir()
+	ffmpeg := filepath.Join(dir, "ffmpeg"+exeSuffix())
+	ffprobe := filepath.Join(dir, "ffprobe"+exeSuffix())
+	for _, p := range []string{ffmpeg, ffprobe} {
+		if err := os.WriteFile(p, []byte("fake"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool, err := NewTool(ffmpeg)
+	if err != nil {
+		t.Fatalf("以文件为 hint 应成功:%v", err)
+	}
+	if tool.FFmpeg != ffmpeg {
+		t.Fatalf("FFmpeg = %q, 期望 %q", tool.FFmpeg, ffmpeg)
+	}
+	if tool.FFprobe != ffprobe {
+		t.Fatalf("FFprobe = %q, 期望同目录的 %q", tool.FFprobe, ffprobe)
+	}
+
+	// 同目录没有 ffprobe:FFprobe 留空(降级),但 ffmpeg 仍可用
+	if err := os.Remove(ffprobe); err != nil {
+		t.Fatal(err)
+	}
+	tool, err = NewTool(ffmpeg)
+	if err != nil {
+		t.Fatalf("仅缺 ffprobe 时不应整体失败:%v", err)
+	}
+	if tool.FFmpeg != ffmpeg || tool.FFprobe != "" {
+		t.Fatalf("缺 ffprobe 时应留空,实际 FFmpeg=%q FFprobe=%q", tool.FFmpeg, tool.FFprobe)
+	}
+
+	// hint 自身就是 ffprobe:按名字兜底命中
+	if err := os.WriteFile(ffprobe, []byte("fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := resolveTool(ffprobe, "ffprobe"); err != nil || p != ffprobe {
+		t.Fatalf("resolveTool(ffprobe.exe, ffprobe) = %q, %v", p, err)
+	}
+}
+
 // TestResolveToolInvalidHint 校验显式给出但无效的 ffmpeg 路径会报错(而不是静默回退)。
 func TestResolveToolInvalidHint(t *testing.T) {
 	if _, err := resolveTool(filepath.Join(t.TempDir(), "not-exist", "ffmpeg"), "ffmpeg"); err == nil {
