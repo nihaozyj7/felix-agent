@@ -341,15 +341,15 @@ onBeforeUnmount(() => {
       <div class="bubble user">{{ msg.text }}</div>
       <div class="flex items-center gap-2 px-1 self-start">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">{{ msg.time }}</span>
-        <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
+        <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />
             <CopyIcon v-else />
           </ActButton>
-          <ActButton title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
+          <ActButton label="删除" title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
             <TrashIcon />
           </ActButton>
-          <ActButton title="重新回答" :on-click="() => onReanswer(convId, msg.id)">
+          <ActButton label="重答" title="重新回答" :on-click="() => onReanswer(convId, msg.id)">
             <RefreshIcon />
           </ActButton>
         </div>
@@ -429,27 +429,28 @@ onBeforeUnmount(() => {
       </div>
       <div class="flex items-center gap-2 px-1">
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
-        <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <ActButton :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
+        <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />
             <CopyIcon v-else />
           </ActButton>
-          <ActButton title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
+          <ActButton label="重新生成" title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
             <RefreshIcon />
           </ActButton>
           <ActButton
+            label="回退"
             title="回退到此回复:删除其后的对话,代码回到这条回复时的状态"
             :on-click="() => onRevertHere(convId, msg.id)"
           >
             <RestoreIcon />
           </ActButton>
-          <ActButton title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
+          <ActButton label="分叉" title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
             <ForkIcon />
           </ActButton>
-          <ActButton title="编辑" :on-click="startEdit">
+          <ActButton label="编辑" title="编辑" :on-click="startEdit">
             <EditIcon />
           </ActButton>
-          <ActButton title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
+          <ActButton label="删除" title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
             <TrashIcon />
           </ActButton>
         </div>
