@@ -119,6 +119,29 @@ func TestViewVideoComposeFrames(t *testing.T) {
 	}
 }
 
+// TestImagesModeFpsWithinRange 校验 images 模式由 interval 反推的帧率被夹到 0.1~10。
+// interval 极小(0.02s)会反推出 50fps,越界的 fps 写进 video_url part 会被服务端拒绝。
+func TestImagesModeFpsWithinRange(t *testing.T) {
+	cases := []struct {
+		interval float64
+		wantFps  float64
+	}{
+		{interval: 0.02, wantFps: 10}, // 50 被夹到上界
+		{interval: 0.5, wantFps: 2},   // 正常
+		{interval: 10, wantFps: 0.1},  // 0.1 恰好下界
+		{interval: 0, wantFps: 1},     // 非法 → 1s 间隔
+	}
+	for _, c := range cases {
+		fps := clampFps(1/normalizeInterval(c.interval), defaultVideoFps)
+		if fps != c.wantFps {
+			t.Fatalf("interval %v → fps %v, 期望 %v", c.interval, fps, c.wantFps)
+		}
+		if fps < 0.1 || fps > 10 {
+			t.Fatalf("interval %v → fps %v 越界", c.interval, fps)
+		}
+	}
+}
+
 // writeTestFrames 在工作区生成 n 张测试 JPEG 帧(颜色渐变,便于编码器工作)。
 func writeTestFrames(t *testing.T, ws string, n int) error {
 	t.Helper()

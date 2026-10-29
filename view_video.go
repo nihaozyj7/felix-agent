@@ -134,7 +134,9 @@ func init() {
 				if err != nil {
 					return "", err
 				}
-				fps = 1 / normalizeInterval(p.Interval)
+				// 合成视频的帧率由 interval 反推;必须夹到 0.1~10,
+				// 否则极小 interval(如 0.02s)会写出 fps=50 的越界 video_url part。
+				fps = clampFps(1/normalizeInterval(p.Interval), defaultFps)
 			} else {
 				name, duration, err = normalizeFromVideo(ctx, tool, p.Path, p.FPS, defaultFps, out)
 				if err != nil {

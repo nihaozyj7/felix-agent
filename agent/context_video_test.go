@@ -30,6 +30,18 @@ func TestVideoPartShape(t *testing.T) {
 	}
 }
 
+// TestVideoPartFPSClamp 校验越界 fps 被夹到 0.1~10:写出 fps=50 这类值会被服务端
+// 拒绝或异常计费(images 模式 interval 极小反推帧率时会撞上)。
+func TestVideoPartFPSClamp(t *testing.T) {
+	cases := map[float64]float64{50: 10, 0.01: 0.1, 2: 2, 10: 10, 0.1: 0.1}
+	for in, want := range cases {
+		part := videoPart(VisionVideo{DataURI: "data:video/mp4;base64,AA", FPS: in})
+		if part["fps"] != want {
+			t.Fatalf("fps %v 应夹到 %v,实际 %v", in, want, part["fps"])
+		}
+	}
+}
+
 // TestBuildMessagesWithVideo 校验带视频的请求:最后一条 user 消息为 vision 数组,
 // 含 text 与 video_url part,且图片与视频可以同时出现。
 func TestBuildMessagesWithVideo(t *testing.T) {

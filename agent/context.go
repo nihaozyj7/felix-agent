@@ -170,6 +170,19 @@ func userMessageWithMedia(prompt string, visionImages []VisionImage, visionVideo
 	return map[string]any{"role": "user", "content": parts}
 }
 
+// videoPartFPS 夹取视频帧率到服务端可接受区间(与设置项 0.1~10 一致)。
+// part 里 fps 是标准字段,越界值会被服务端拒绝或产生异常计费,这里统一兜底
+// (宿主侧 view_video 已夹一次,引擎侧再夹一次以防其他宿主传入越界值)。
+func videoPartFPS(fps float64) float64 {
+	if fps < 0.1 {
+		return 0.1
+	}
+	if fps > 10 {
+		return 10
+	}
+	return fps
+}
+
 // videoPart 单个视频的 content part(OpenAI 兼容的视频理解扩展):
 // {"type":"video_url","video_url":{"url":...},"fps":2,"media_resolution":"default"}。
 // fps 与 media_resolution 与 url 同级(MiMo 文档的写法),未设置时省略让服务端取默认。
@@ -179,7 +192,7 @@ func videoPart(vid VisionVideo) map[string]any {
 		"video_url": map[string]any{"url": vid.DataURI},
 	}
 	if vid.FPS > 0 {
-		part["fps"] = vid.FPS
+		part["fps"] = videoPartFPS(vid.FPS)
 	}
 	if vid.Resolution != "" {
 		part["media_resolution"] = vid.Resolution
