@@ -24,9 +24,9 @@ const (
 
 func init() {
 	registerTool(&Tool{
-		Name: "web_fetch",
-		Description: "抓取网页并转成 Markdown ;参数:url(必填,http/https,可省略协议);maxChars 返回正文长度上限(默认 8000,最大 30000);mode 抓取方式 auto(默认)/http(最快,不渲染)/browser(强制浏览器渲染,适合需要 JS 或强反爬的页面,单次约数秒到 20 秒)。正文被截断时优先提高 maxChars;拿到空壳页或内容明显不全时改用 mode=browser。",
-		ReadOnly: true,
+		Name:        "web_fetch",
+		Description: "抓取网页并转成 Markdown(HTTP 直取,需要 JS 时可用无头浏览器渲染)。url 必填;maxChars 控制返回正文上限(默认 8000,最大 30000);mode 为 auto / http / browser。",
+		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

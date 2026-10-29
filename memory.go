@@ -189,7 +189,7 @@ func removeMemoryLines(dir, name, keyword string) (removed int, remaining string
 func init() {
 	registerTool(&Tool{
 		Name:        "memory",
-		Description: "读写长期记忆(每轮对话都会携带):action=add 追加一条事实、action=remove 按关键字删除条目(整行)。scope:project = 当前对话工作区的 MEMORY.md(仅该工作区对话携带),global = 全局记忆(所有对话共享)。注意记忆每轮全量注入、有体积硬上限(MEMORY.md 8KB / 全局 4KB)。",
+		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、action=remove 按关键字删除条目(整行);scope:project = 当前对话工作区的 MEMORY.md,global = 全局记忆(所有对话共享)。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
