@@ -155,6 +155,9 @@ const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<strin
 
 /** 移除一个附件(按类别分派到对应的移除回调;发送链路本身不做分类,只有展示要分流) */
 const removeItem = (it: AttachItem): void => {
+  // 条目被移除后 mouseleave 不会再触发(chip 已从 DOM 摘除),预览层会永久挂在屏幕上,
+  // 所以这里主动收起预览并作废在途的读取结果。
+  hidePreview();
   if (it.kind === 'image') props.onRemoveAttachment(it.path);
   else if (it.kind === 'video') props.onRemoveVideo(it.path);
   else props.onRemoveFile(it.path);
