@@ -24,20 +24,86 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "use_skill") {
 		t.Errorf("description 缺少 use_skill 触发词")
 	}
-	if !strings.Contains(content, "优先用 edit") {
+	if !strings.Contains(content, "优先 edit") {
 		t.Errorf("正文缺少工作流关键工具 edit")
 	}
 	if !strings.Contains(content, "go test ./...") {
 		t.Errorf("正文缺少验证示例 go test ./...")
 	}
 	if !strings.Contains(content, "plan.md") {
-		t.Errorf("正文缺少复杂任务计划清单 plan.md")
+		t.Errorf("正文缺少需求清单 plan.md")
 	}
 	if !strings.Contains(content, "签收") {
 		t.Errorf("正文缺少任务签收指导")
 	}
-	if !strings.Contains(content, "管理记忆") {
-		t.Errorf("正文缺少管理记忆指导")
+	if !strings.Contains(content, "未验证项") {
+		t.Errorf("正文缺少 plan.md 头部「未验证项」约定")
+	}
+	// 防回退:拆分必须是无条件动作,不能重新交给模型自判复杂度。
+	if strings.Contains(content, "复杂任务") {
+		t.Errorf("正文不应再出现「复杂任务」——那会让模型把拆分降级为可选步骤")
+	}
+	// 附属文件:ANALYSIS.md 随技能落地,且正文用 {{SKILL_DIR}} 引用它。
+	analysisPath := filepath.Join(root, "coding", "ANALYSIS.md")
+	analysis, err := os.ReadFile(analysisPath)
+	if err != nil {
+		t.Fatalf("内置 coding 技能的附属文件 ANALYSIS.md 未创建: %v", err)
+	}
+	if !strings.Contains(string(analysis), "参考物") {
+		t.Errorf("ANALYSIS.md 缺少歧义判定(参考物)指引")
+	}
+	if !strings.Contains(content, "{{SKILL_DIR}}/ANALYSIS.md") {
+		t.Errorf("正文应以 {{SKILL_DIR}} 引用附属文件,才能跨机器解析")
+	}
+}
+
+// 验证正文里的 {{SKILL_DIR}} 在加载时展开为该技能目录的绝对路径,
+// 模型因此拿到可直接 read 的地址(技能源文件保持路径无关)。
+func TestLoadSkillBodyExpandsSkillDir(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "SKILL.md")
+	body := "---\nname: demo\ndescription: d\n---\nread {{SKILL_DIR}}/ANALYSIS.md\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := loadSkillBody(path)
+	if strings.Contains(got, "{{SKILL_DIR}}") {
+		t.Errorf("占位符未被展开: %q", got)
+	}
+	want := filepath.ToSlash(dir) + "/ANALYSIS.md"
+	if !strings.Contains(got, want) {
+		t.Errorf("展开结果应包含 %q,实际 %q", want, got)
+	}
+	if strings.Contains(got, "name: demo") {
+		t.Errorf("frontmatter 应被去掉,实际 %q", got)
+	}
+}
+
+// 验证内置技能升级:用户未编辑的旧版被覆盖为新版,编辑过的保留。
+func TestEnsureBuiltinSkillsUpgradesUnedited(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "coding", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := builtinSkillLegacy["coding"]
+	if len(legacy) == 0 {
+		t.Fatal("builtinSkillLegacy 应记录 coding 的历史正文,否则老用户无法升级")
+	}
+	// 历史版本(用户从未编辑)→ 升级为当前内置正文
+	if err := os.WriteFile(path, []byte(legacy[0]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ensureBuiltinSkillsIn(root)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) != strings.TrimSpace(builtinSkills["coding"]) {
+		t.Error("未编辑的旧版内置技能应被升级为新版")
+	}
+	if _, err := os.Stat(filepath.Join(root, "coding", "ANALYSIS.md")); err != nil {
+		t.Errorf("升级时应补齐附属文件: %v", err)
 	}
 }
 
