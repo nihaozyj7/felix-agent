@@ -161,6 +161,12 @@ func sharedLLMClient120() *http.Client {
 
 // callLLMWithCtx 同 callLLM,但请求挂到 ctx 上(可被 StopStream 取消,如上下文压缩请求)
 func callLLMWithCtx(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
+	return callLLMWithParams(ctx, client, baseURL, apiKey, model, prompt, history, nil)
+}
+
+// callLLMWithParams 同 callLLMWithCtx,并可注入额外请求体参数(如关闭思考模式);
+// extra 不覆盖基础字段(model / messages / stream)。
+func callLLMWithParams(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt string, history []ChatMsg, extra map[string]any) (string, error) {
 	messages := make([]ChatMsg, 0, len(history)+1)
 	for _, m := range history {
 		if m.Role != "user" && m.Role != "assistant" && m.Role != "system" {
@@ -173,11 +179,17 @@ func callLLMWithCtx(ctx context.Context, client *http.Client, baseURL, apiKey, m
 	}
 	messages = append(messages, ChatMsg{Role: "user", Content: prompt})
 
-	payload, err := json.Marshal(map[string]any{
+	body := map[string]any{
 		"model":    model,
 		"messages": messages,
 		"stream":   false,
-	})
+	}
+	for k, v := range extra {
+		if _, exists := body[k]; !exists {
+			body[k] = v
+		}
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}

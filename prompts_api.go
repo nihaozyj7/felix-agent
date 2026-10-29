@@ -36,6 +36,9 @@ var promptSampleVars = map[string]any{
 	"Text":         "帮我看下这个报错是什么原因",
 	"Conversation": "[用户] 帮我修一下构建脚本\n[助手] 已定位到 package.json 的 build 命令\n[工具结果] ok",
 	"Images":       `- C:\Users\me\AppData\Local\Temp\felix\c1\a.png`,
+	"UserMessages": "- 帮我看下这个报错是什么原因\n- 直接把构建脚本改好",
+	"LastReply":    "已定位到 package.json 的 build 命令,需要把 vite build 换成 vite build --mode prod。",
+	"Count":        3,
 }
 
 // ListPrompts 列出全部可编辑提示词片段(系统提示词 + 内置工具描述)。
