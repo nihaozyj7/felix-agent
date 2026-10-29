@@ -624,16 +624,32 @@
     z-index: -1;
     /* 圆角跟随工具行自身的 rounded-md:展开态那份不透明底色不能把圆角抹平成方块 */
     border-radius: inherit;
+    /* 展开态要能一眼看出「这条工具行是打开的」:叠一层强调色淡底 + 一圈强调色描边。
+     * 早先只用卡片色(--weak-card),和气泡底色几乎一样,吸顶后完全分不出边界。 */
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
     background-color: var(--bg);
-    background-image: linear-gradient(var(--weak-card), var(--weak-card));
+    background-image:
+      linear-gradient(
+        color-mix(in srgb, var(--accent) 14%, transparent),
+        color-mix(in srgb, var(--accent) 14%, transparent)
+      ),
+      linear-gradient(var(--weak-card), var(--weak-card));
   }
   .round-tools.open:hover {
     /* 父背景在伪元素之下会被遮住,展开态的 hover 底色改由下面的伪元素渐变表达 */
     background: transparent;
   }
+  .round-tools.open .round-tools-icon {
+    color: var(--accent);
+    opacity: 1;
+  }
   .round-tools.open:hover::before {
     background-image:
       linear-gradient(var(--hover-overlay), var(--hover-overlay)),
+      linear-gradient(
+        color-mix(in srgb, var(--accent) 22%, transparent),
+        color-mix(in srgb, var(--accent) 22%, transparent)
+      ),
       linear-gradient(var(--weak-card), var(--weak-card));
   }
   .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
