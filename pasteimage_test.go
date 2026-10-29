@@ -73,8 +73,11 @@ func TestSavePastedImageEndToEnd(t *testing.T) {
 	if pi.Error != "" {
 		t.Fatalf("不应失败: %s", pi.Error)
 	}
-	if pi.DataURI != uri {
-		t.Fatal("应原样带回首预览 data URI")
+	if pi.DataURI != "" {
+		t.Fatal("不应把截图内容再 base64 回传(缩略图按路径取),dataUri 应为空")
+	}
+	if pi.Path == "" {
+		t.Fatal("落盘后必须带路径:前端与发送链路都只认路径")
 	}
 	data, err := os.ReadFile(pi.Path)
 	if err != nil {

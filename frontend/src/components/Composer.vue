@@ -4,6 +4,7 @@ import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage,
 import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import { middleEllipsis } from '../utils/attachName';
+import { loadImageThumb } from '../composables/useImageThumbs';
 import type { ContextMenuItem } from '../types';
 
 /** token 预估:每字折算系数 */
@@ -126,9 +127,7 @@ interface AttachItem {
   /** 托盘里显示的短名:名字过长时中间省略、保留扩展名(见 utils/attachName.ts)。
    *  浮层(宽)里仍用完整 name,title 也始终是完整路径。 */
   shortName: string;
-  /** 图片的 data URI(缩略图预览) */
-  dataUri?: string;
-  /** 视频首帧 data URI */
+  /** 图片/视频的缩略图 data URI(图片按路径向宿主取小图,视频取首帧) */
   thumb?: string;
   durationSec?: number;
 }
@@ -136,9 +135,30 @@ interface AttachItem {
 /** 托盘条目固定 132px 宽,名字可用宽度约 89px;11.5px 字号下一个半角字符约 6.2px ⇒ 14 个单位。 */
 const ATTACH_NAME_UNITS = 14;
 
+/** 图片缩略图:按路径向宿主要 ≤320px 小图(模块级缓存,见 composables/useImageThumbs)。
+ *  不再让后端把整份文件读成 base64 过 IPC —— 20MB 的图会变成 27MB 字符串。 */
+const imageThumbs = ref<Record<string, string>>({});
+watch(
+  () => props.attachments.map((img) => img.path),
+  async (paths) => {
+    if (!paths || paths.length === 0) return;
+    const pairs = await Promise.all(paths.map(async (p) => [p, await loadImageThumb(p)] as const));
+    const next: Record<string, string> = { ...imageThumbs.value };
+    let changed = false;
+    for (const [p, uri] of pairs) {
+      if (next[p] !== uri) {
+        next[p] = uri;
+        changed = true;
+      }
+    }
+    if (changed) imageThumbs.value = next;
+  },
+  { immediate: true },
+);
+
 const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<string, Omit<AttachItem, 'shortName'>>();
   for (const img of props.attachments) {
-    byPath.set(img.path, { kind: 'image', path: img.path, name: img.name, dataUri: img.dataUri });
+    byPath.set(img.path, { kind: 'image', path: img.path, name: img.name, thumb: imageThumbs.value[img.path] });
   }
   for (const v of props.videos) {
     byPath.set(v.path, { kind: 'video', path: v.path, name: v.name, thumb: v.thumb, durationSec: v.durationSec });
@@ -737,8 +757,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     :style="{ left: `${preview.left}px`, top: `${preview.top}px` }"
   >
     <img
-      v-if="preview.item.kind === 'image' && preview.item.dataUri"
-      :src="preview.item.dataUri"
+      v-if="preview.item.kind === 'image' && preview.item.thumb"
+      :src="preview.item.thumb"
       :alt="preview.item.name"
       class="attach-preview-media"
     />

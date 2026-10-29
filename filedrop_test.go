@@ -32,8 +32,8 @@ func TestHandleDroppedPaths(t *testing.T) {
 	if len(res.Images) != 1 || res.Images[0].Path != img {
 		t.Fatalf("图片应作为附件原样返回原路径(不复制)且只出现一次,实际 %+v", res.Images)
 	}
-	if res.Images[0].DataURI == "" {
-		t.Fatalf("图片应带预览 data URI,实际 %+v", res.Images[0])
+	if res.Images[0].DataURI != "" {
+		t.Fatalf("图片不应再预读内容(整文件 base64 过 IPC),dataUri 应为空,实际长度 %d", len(res.Images[0].DataURI))
 	}
 	if len(res.Paths) != 2 || res.Paths[0] != sub || res.Paths[1] != txt {
 		t.Fatalf("目录与普通文件应作为路径返回,实际 %v", res.Paths)

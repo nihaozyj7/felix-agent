@@ -211,10 +211,12 @@ export interface TextPreview {
   error: string;
 }
 
-/** 输入区附件(Go PickAttachments / 拖放 / 粘贴返回;path 用于发送,dataUri 用于预览) */
+/** 输入区附件(Go PickAttachments / 拖放 / 粘贴返回)。
+ *  只带 path:预览缩略图由 App.ImageThumb 按路径取,不再整份 base64 过 IPC。 */
 export interface PickedImage {
   path: string;
   name: string;
+  /** 已不再使用(保留字段兼容后端绑定) */
   dataUri: string;
   error: string;
 }
