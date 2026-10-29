@@ -323,6 +323,17 @@ func init() {
 		Name:        "background",
 		Description: "管理后台任务(run_command 以 background:true 启动的长驻进程):action=read 读输出、action=wait 阻塞等待结束、action=kill 强制终止进程树。task_id 为任务启动时返回的 id。",
 		ReadOnly:    false,
+		ReadOnlyByArgs: func(args json.RawMessage) bool {
+			var p struct {
+				Action string `json:"action"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return false
+			}
+			// 读输出与等待都是只读;只有 kill 会终止进程,需要确认
+			a := strings.TrimSpace(p.Action)
+			return a == "read" || a == "wait"
+		},
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
