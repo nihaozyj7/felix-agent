@@ -223,6 +223,13 @@ export const FolderIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 
   h('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }),
 ]);
 
+/** 图片(相框 + 山峰,用于输入区的图片附件条目) */
+export const ImageIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }),
+  h('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+  h('path', { d: 'M21 15l-5-5L5 21' }),
+]);
+
 /** 文件(折角纸张,用于输入区的文件附件卡片) */
 export const FileIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' }),

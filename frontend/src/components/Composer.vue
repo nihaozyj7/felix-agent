@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
-import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, NavIcon, SendIcon, StopIcon, ThinkIcon } from './icons';
+import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import type { ContextMenuItem } from '../types';
 
@@ -23,6 +23,8 @@ const props = defineProps<{
   videos: PickedVideo[];
   /** 已附加的文件与文件夹(只带路径与名称,可移除) */
   files: PickedFile[];
+  /** 附件插入顺序(图片/视频/文件三类共用的 path 序列,托盘按它横排) */
+  attachOrder: string[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 对话导航浮层开关 */
@@ -113,9 +115,131 @@ const syncHeight = () => {
  * 于是字已清空、输入框却停在高位不回落。 */
 watch(text, syncHeight, { flush: 'post' });
 
-/** 文件附件按「文件夹 / 文件」分组展示(分类只影响展示,发送时一律只发路径) */
-const fileDirs = computed(() => props.files.filter((f) => f.isDir));
-const fileDocs = computed(() => props.files.filter((f) => !f.isDir));
+/** 统一附件条目:三类附件在托盘里按插入顺序横排,所以先合成一条列表。
+ *  kind 只用于选图标与预览方式,发送链路仍按三类各自的数组走(不改)。 */
+type AttachKind = 'image' | 'video' | 'file' | 'dir';
+interface AttachItem {
+  kind: AttachKind;
+  path: string;
+  name: string;
+  /** 图片的 data URI(缩略图预览) */
+  dataUri?: string;
+  /** 视频首帧 data URI */
+  thumb?: string;
+  durationSec?: number;
+}
+
+const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<string, AttachItem>();
+  for (const img of props.attachments) {
+    byPath.set(img.path, { kind: 'image', path: img.path, name: img.name, dataUri: img.dataUri });
+  }
+  for (const v of props.videos) {
+    byPath.set(v.path, { kind: 'video', path: v.path, name: v.name, thumb: v.thumb, durationSec: v.durationSec });
+  }
+  for (const f of props.files) {
+    byPath.set(f.path, { kind: f.isDir ? 'dir' : 'file', path: f.path, name: f.name });
+  }
+  const ordered: AttachItem[] = [];
+  const seen = new Set<string>();
+  // 先按插入顺序取;顺序表里没有的(理论上不该出现)接在末尾,保证条目不丢
+  for (const p of props.attachOrder) {
+    const it = byPath.get(p);
+    if (it && !seen.has(p)) {
+      ordered.push(it);
+      seen.add(p);
+    }
+  }
+  for (const [p, it] of byPath) if (!seen.has(p)) ordered.push(it);
+  return ordered;
+});
+
+/** 移除一个附件(按类别分派到对应的移除回调;发送链路本身不做分类,只有展示要分流) */
+const removeItem = (it: AttachItem): void => {
+  if (it.kind === 'image') props.onRemoveAttachment(it.path);
+  else if (it.kind === 'video') props.onRemoveVideo(it.path);
+  else props.onRemoveFile(it.path);
+};
+
+/* ============ 托盘悬浮预览 ============
+ * 图片/视频直接给缩略图;文本文件读前若干行(ReadTextPreview);文件夹与其它文件只给一句说明。
+ * 探测走 InspectPath(目录 / 文本 / 二进制),结果按 path 缓存,避免反复读盘。 */
+interface HoverPreview {
+  left: number;
+  top: number;
+  item: AttachItem;
+  /** 文本文件的前若干行 */
+  text?: string;
+  truncated?: boolean;
+  /** 非文本的说明(文件夹 / 大小 / 错误) */
+  info?: string;
+  loading?: boolean;
+}
+const preview = ref<HoverPreview | null>(null);
+/** 每个 path 的探测结果缓存(文本内容 / 说明) */
+const previewCache = new Map<string, { text?: string; truncated?: boolean; info?: string }>();
+/** 递增令牌:异步读取回来时若已换到别的条目或已移出,丢弃结果 */
+let previewToken = 0;
+const PREVIEW_TEXT_MAX = 700;
+
+/** 人类可读的大小(预览里只给个量级) */
+const formatSize = (n: number): string => {
+  if (!n || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+};
+
+const showPreview = async (it: AttachItem, e: MouseEvent): Promise<void> => {
+  const el = e.currentTarget as HTMLElement | null;
+  const rect = el?.getBoundingClientRect();
+  const token = ++previewToken;
+  const base: HoverPreview = { left: rect?.left ?? 0, top: rect?.top ?? 0, item: it };
+  preview.value = base;
+  // 图片/视频的画面已在条目数据里,不用读盘
+  if (it.kind === 'image' || it.kind === 'video') return;
+
+  const cached = previewCache.get(it.path);
+  if (cached) {
+    preview.value = { ...base, ...cached };
+    return;
+  }
+  const go = window.go;
+  if (!go?.main?.App?.InspectPath) {
+    // 浏览器预览模式:没有宿主能力,只给类别
+    preview.value = { ...base, info: it.kind === 'dir' ? '文件夹' : '文件' };
+    return;
+  }
+  preview.value = { ...base, loading: true };
+  try {
+    const ins = await go.main.App.InspectPath(it.path);
+    if (token !== previewToken) return;
+    let next: { text?: string; truncated?: boolean; info?: string };
+    if (ins.error) {
+      next = { info: ins.error };
+    } else if (ins.isDir) {
+      next = { info: '文件夹' };
+    } else if (ins.isText) {
+      const tp = await go.main.App.ReadTextPreview(it.path);
+      if (token !== previewToken) return;
+      next = tp.error
+        ? { info: tp.error }
+        : { text: (tp.content || '').slice(0, PREVIEW_TEXT_MAX), truncated: tp.truncated || (tp.content || '').length > PREVIEW_TEXT_MAX };
+    } else {
+      next = { info: `二进制/非文本文件 · ${formatSize(ins.size)}` };
+    }
+    previewCache.set(it.path, next);
+    if (preview.value) preview.value = { ...base, ...next };
+  } catch (err) {
+    if (token !== previewToken) return;
+    preview.value = { ...base, info: err instanceof Error ? err.message : '读取失败' };
+  }
+};
+
+/** 移出条目:取消未完成的读取,收起预览 */
+const hidePreview = (): void => {
+  previewToken++;
+  preview.value = null;
+};
 
 /** 聚焦输入框(打开应用、新建对话时用,父组件经 ref 调用) */
 const focusInput = () => taRef.value?.focus();
@@ -412,7 +536,66 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
 </script>
 
 <template>
-<div class="flex-none p-1.5 border-t border-border">
+<div class="relative flex-none p-1.5 border-t border-border">
+  <!-- 附件托盘:浮在输入区顶部分割线之上(绝对定位,不挤压布局),按用户添加顺序横排。
+       每项只有「图标 + 名字」,hover 高亮并浮出移除按钮(R5 起还带预览卡)。 -->
+  <div v-if="attachItems.length" class="attach-tray">
+    <div
+      v-for="it in attachItems"
+      :key="it.path"
+      class="attach-chip"
+      :class="`attach-chip-${it.kind}`"
+      :title="it.path"
+      @mouseenter="showPreview(it, $event)"
+      @mouseleave="hidePreview"
+    >
+      <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
+      <VideoIcon v-else-if="it.kind === 'video'" class="attach-chip-icon" />
+      <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
+      <FileIcon v-else class="attach-chip-icon" />
+      <span class="attach-chip-name">{{ it.name }}</span>
+      <button
+        class="attach-chip-x"
+        :title="`移除 ${it.name}`"
+        :aria-label="`移除 ${it.name}`"
+        @click.stop="removeItem(it)"
+      >
+        ×
+      </button>
+    </div>
+  </div>
+  <!-- 托盘悬浮预览:固定在条目正上方,只读、不拦截鼠标 -->
+  <div
+    v-if="preview"
+    class="attach-preview"
+    :style="{ left: `${preview.left}px`, top: `${preview.top}px` }"
+  >
+    <img
+      v-if="preview.item.kind === 'image' && preview.item.dataUri"
+      :src="preview.item.dataUri"
+      :alt="preview.item.name"
+      class="attach-preview-media"
+    />
+    <img
+      v-else-if="preview.item.kind === 'video' && preview.item.thumb"
+      :src="preview.item.thumb"
+      :alt="preview.item.name"
+      class="attach-preview-media"
+    />
+    <pre v-else-if="preview.text" class="attach-preview-text">{{ preview.text }}</pre>
+    <div v-else class="attach-preview-info">
+      {{ preview.loading ? '读取中…' : preview.info || '无预览' }}
+    </div>
+    <div class="attach-preview-foot">
+      <span class="attach-preview-name">{{ preview.item.name }}</span>
+      <span v-if="preview.item.kind === 'image'" class="attach-preview-tag">图片</span>
+      <span v-else-if="preview.item.kind === 'video'" class="attach-preview-tag">
+        {{ (preview.item.durationSec ?? 0) > 0 ? `${(preview.item.durationSec ?? 0).toFixed(1)}s` : '视频' }}
+      </span>
+      <span v-else-if="preview.item.kind === 'dir'" class="attach-preview-tag">文件夹</span>
+      <span v-else-if="preview.truncated" class="attach-preview-tag">已截断</span>
+    </div>
+  </div>
   <div class="flex items-center gap-2 px-0.5 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
     <div ref="attachWrapRef" class="relative flex-none">
       <button
@@ -487,82 +670,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
     </label>
-  </div>
-  <div v-if="attachments.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
-    <div v-for="img in attachments" :key="img.path" class="relative group w-14 h-14 rounded border border-border overflow-hidden bg-sidebar">
-      <img v-if="img.dataUri" :src="img.dataUri" :alt="img.name" class="w-full h-full object-cover" />
-      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">读取失败</div>
-      <button
-        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-        :title="`移除 ${img.name}`"
-        :aria-label="`移除图片 ${img.name}`"
-        @click="onRemoveAttachment(img.path)"
-      >
-        ×
-      </button>
-    </div>
-  </div>
-  <div v-if="videos.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
-    <div v-for="v in videos" :key="v.path" class="relative group w-24 h-14 rounded border border-border overflow-hidden bg-sidebar" :title="v.name">
-      <img v-if="v.thumb" :src="v.thumb" :alt="v.name" class="w-full h-full object-cover" />
-      <div v-else class="w-full h-full flex items-center justify-center text-text-secondary text-[10px]">无预览</div>
-      <span class="absolute inset-x-0 bottom-0 px-1 py-0.5 bg-black/55 text-white text-[10px] leading-tight truncate">
-        {{ v.durationSec > 0 ? `${v.durationSec.toFixed(1)}s · ` : '' }}{{ v.name }}
-      </span>
-      <button
-        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-        :title="`移除 ${v.name}`"
-        :aria-label="`移除视频 ${v.name}`"
-        @click="onRemoveVideo(v.path)"
-      >
-        ×
-      </button>
-    </div>
-  </div>
-  <!-- 文件 / 文件夹附件:与图片视频同在输入框上方,分成「文件夹」「文件」两组展示 -->
-  <div v-if="fileDirs.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
-    <div
-      v-for="f in fileDirs"
-      :key="f.path"
-      class="relative group inline-flex items-center gap-1.5 max-w-60 h-14 px-2 pr-2.5 rounded border border-border bg-sidebar text-text"
-      :title="f.path"
-    >
-      <FolderIcon class="flex-none text-status" />
-      <span class="min-w-0 flex flex-col leading-tight">
-        <span class="text-[10px] tracking-[0.02em] text-text-secondary">文件夹</span>
-        <span class="text-xs truncate">{{ f.name }}</span>
-      </span>
-      <button
-        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-        :title="`移除 ${f.name}`"
-        :aria-label="`移除文件夹 ${f.name}`"
-        @click="onRemoveFile(f.path)"
-      >
-        ×
-      </button>
-    </div>
-  </div>
-  <div v-if="fileDocs.length" class="flex flex-wrap gap-2 px-0.5 pb-1.5">
-    <div
-      v-for="f in fileDocs"
-      :key="f.path"
-      class="relative group inline-flex items-center gap-1.5 max-w-60 h-14 px-2 pr-2.5 rounded border border-border bg-sidebar text-text"
-      :title="f.path"
-    >
-      <FileIcon class="flex-none text-text-secondary" />
-      <span class="min-w-0 flex flex-col leading-tight">
-        <span class="text-[10px] tracking-[0.02em] text-text-secondary">文件</span>
-        <span class="text-xs truncate">{{ f.name }}</span>
-      </span>
-      <button
-        class="absolute top-0 right-0 w-4 h-4 rounded-bl bg-black/60 text-white text-[11px] leading-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-        :title="`移除 ${f.name}`"
-        :aria-label="`移除文件 ${f.name}`"
-        @click="onRemoveFile(f.path)"
-      >
-        ×
-      </button>
-    </div>
   </div>
   <div
     ref="boxRef"

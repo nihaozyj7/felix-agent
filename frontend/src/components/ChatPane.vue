@@ -75,6 +75,8 @@ const props = defineProps<{
   /** 已附加的文件与文件夹(透传给输入区) */
   files: PickedFile[];
   onRemoveFile: (path: string) => void;
+  /** 附件插入顺序(三类共用的 path 序列,输入区按它横排展示) */
+  attachOrder: string[];
   /** 宿主读剪贴板里的文件/文件夹(透传给输入区;true = 已作为附件处理) */
   onPasteFiles: () => Promise<boolean>;
   /** 文件/文件夹拖放到窗口(透传给输入区;返回非空时作为兜底插进输入框) */
@@ -300,6 +302,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :videos="videos"
       :on-remove-video="onRemoveVideo"
       :files="files"
+      :attach-order="attachOrder"
       :on-remove-file="onRemoveFile"
       :on-paste-files="onPasteFiles"
       :on-drop-paths="onDropPaths"
