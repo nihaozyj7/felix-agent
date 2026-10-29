@@ -10,18 +10,8 @@ import (
 // 删除对话时一并清掉该对话的附件目录,其它对话的附件不受影响。
 func TestDeleteWorkspaceClearsAttachments(t *testing.T) {
 	isolateAppData(t)
-	src := filepath.Join(t.TempDir(), "pic.png")
-	if err := os.WriteFile(src, []byte("PNG"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mine, err := persistAttachment("conv-attach", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := persistAttachment("conv-keep", src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mine := putAttachment(t, "conv-attach", "pic.png", "PNG")
+	other := putAttachment(t, "conv-keep", "pic.png", "PNG")
 
 	deleteWorkspaceNow("conv-attach")
 

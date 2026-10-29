@@ -1,29 +1,26 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
 	"felix/agent"
 )
 
-/* ================= 附件路径清单:统一前置 =================
+/* ================= 附件路径清单:统一附在用户消息之后 =================
  *
- * 用户在输入框附带的四类对象(文件、文件夹、图片、视频)在发送时都只发**本地路径**,
- * 不预读内容、不直发 vision,由模型自行决定用哪个工具去查看(文件夹→ls、文件→read、
- * 图片→view_image、视频→view_video)。
+ * 用户在输入框附带的四类对象(文件、文件夹、图片、视频)在发送时都只发**本地路径**:
+ * 不复制文件、不预读内容、不直发 vision。怎么用这些路径完全交给模型判断
+ * (文件夹→ls、文本→read、图片→view_image、视频→view_video,也可以完全不用)。
  *
- * 路径清单统一拼在**用户原话前面**:模型先读到「本条消息附带哪些本地对象」,再读用户
- * 需求,不会出现「已经答完才想起还有附件」;四类口径一致,也不会出现图片说明在前、
- * 视频说明在后的分裂行为(旧实现是追加在 prompt 之后)。
+ * 提示词只给一份路径清单,不写任何「怎么用」的指导语:工具怎么用属于工具自己的
+ * 文档(tool_guide 片段与工具描述),塞进附件说明里只会干扰对用户问题的回答。
  *
- * 各级片段的措辞都可编辑:`prompts/file_attach.md` / `image_attach.md` /
- * `video_attach.md` / `video_attach_gif.md`。
+ * 清单放在**用户原话之后**,读起来就是「用户说了什么 + 附了哪些文件」,不与问题
+ * 正文抢注意力。措辞可编辑:`prompts/attach_note.md`。
  */
 
-// prepareFiles 预处理本次请求附加的文件与文件夹。
-// 不做任何读取:只按路径是否存在决定是否标注,清单由 attachAttachmentPrefix 前置。
+// prepareFiles 预处理本次请求附加的文件与文件夹:只做去重与名称补全,不读取内容。
 func (a *App) prepareFiles(req *agent.StreamRequest) {
 	if len(req.Files) == 0 {
 		return
@@ -45,52 +42,57 @@ func (a *App) prepareFiles(req *agent.StreamRequest) {
 	req.Files = kept
 }
 
-// filesAttachNote 生成文件/文件夹路径清单片段(不含原 prompt)。
-// 文件夹带「(文件夹)」后缀并提示用 ls,文件提示用 read,让模型不必猜路径是哪种。
-func filesAttachNote(files []agent.FileInput) string {
-	var lines strings.Builder
-	for _, f := range files {
-		suffix := ""
-		if f.IsDir {
-			suffix = "(文件夹)"
+// attachPaths 按固定顺序收集本次请求四类附件的本地路径(文件/文件夹 → 图片 → 视频)。
+// 已不存在的路径直接丢弃:把一个死路径发给模型只会让它白调一次工具。
+func attachPaths(req *agent.StreamRequest) []string {
+	var paths []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
 		}
-		if _, err := os.Stat(f.Path); err != nil {
-			fmt.Fprintf(&lines, "- %s%s(已不存在,无法访问)\n", f.Path, suffix)
-			continue
+		seen[p] = true
+		if _, err := os.Stat(p); err != nil {
+			return
 		}
-		fmt.Fprintf(&lines, "- %s%s\n", f.Path, suffix)
+		paths = append(paths, p)
 	}
-	return promptText("file_attach", map[string]any{"Files": strings.TrimRight(lines.String(), "\n")})
+	for _, f := range req.Files {
+		p := f.Path
+		// 文件夹用结尾的反斜杠标示(不额外加字),模型据此知道该用 ls 而不是 read
+		if f.IsDir && !strings.HasSuffix(p, `\`) && !strings.HasSuffix(p, "/") {
+			p += `\`
+		}
+		add(p)
+	}
+	for _, img := range req.Images {
+		add(img.Path)
+	}
+	for _, v := range req.Videos {
+		add(v.Path)
+	}
+	return paths
 }
 
-// attachAttachmentPrefix 把本次请求各类附件的路径清单统一拼到 prompt 最前面。
-// 顺序固定为「文件/文件夹 → 图片 → 视频(含动图说明)」,方便模型按清单逐项处理。
+// attachAttachmentPrefix 把本次请求所有附件的路径清单拼到用户原话之后。
+//
+// 名字保留历史(调用点在 host_adapter.go),但语义已从「前缀」变为「后置清单」。
 func attachAttachmentPrefix(req *agent.StreamRequest) {
-	var blocks []string
-	if len(req.Files) > 0 {
-		blocks = append(blocks, filesAttachNote(req.Files))
-	}
-	if len(req.Images) > 0 {
-		blocks = append(blocks, imageAttachNote(req.Images))
-	}
-	if len(req.Videos) > 0 {
-		blocks = append(blocks, videoAttachNote(req.Videos))
-		if gif := animatedGIFNote(req.Videos); gif != "" {
-			blocks = append(blocks, gif)
-		}
-	}
-	if len(blocks) == 0 {
+	paths := attachPaths(req)
+	if len(paths) == 0 {
 		return
 	}
-	var sb strings.Builder
-	for _, b := range blocks {
-		b = strings.TrimRight(b, "\n")
-		if b == "" {
-			continue
-		}
-		sb.WriteString(b)
-		sb.WriteString("\n\n")
+	note := strings.TrimRight(promptText("attach_note", map[string]any{
+		"Paths": strings.Join(paths, "\n"),
+	}), "\n")
+	if note == "" {
+		return
 	}
-	sb.WriteString(req.Prompt)
-	req.Prompt = sb.String()
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		req.Prompt = note
+		return
+	}
+	req.Prompt = prompt + "\n\n" + note
 }

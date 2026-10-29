@@ -92,16 +92,10 @@ var promptSpecs = []promptSpec{
 		Vars:  []string{"Conversation 被压缩的对话片段"},
 	},
 	{
-		Key:   "image_attach",
-		Title: "图片附件说明",
-		Desc:  "随消息附带图片时,在提示后追加本地图片路径并引导按需调用 view_image",
-		Vars:  []string{"Images 图片路径列表(每行一条)"},
-	},
-	{
-		Key:   "video_attach",
-		Title: "视频附件说明",
-		Desc:  "随消息附带视频时,在提示后追加本地视频路径并引导按需调用 view_video",
-		Vars:  []string{"Videos 视频路径列表(每行一条)"},
+		Key:   "attach_note",
+		Title: "附件清单",
+		Desc:  "随消息附带文件/文件夹/图片/视频时,追加在用户原话之后的本地路径清单(不含任何使用指导)",
+		Vars:  []string{"Paths 附件本地路径列表(每行一条,文件夹以反斜杠结尾)"},
 	},
 }
 

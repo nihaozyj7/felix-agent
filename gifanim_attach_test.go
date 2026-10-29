@@ -75,12 +75,13 @@ func TestPrepareImagesRoutesAnimatedGIFToVideo(t *testing.T) {
 	if len(req.Videos) != 1 || req.Videos[0].Name != "anim.gif" {
 		t.Fatalf("视频列表 = %+v,期望含 anim.gif", req.Videos)
 	}
-	// 动图只出现在视频清单里(带「这是动图」的说明),不再走图片链路的措辞
+	// 动图只以路径形式出现在清单里(不再附加任何「这是动图、请用 view_video」的说明:
+	// 怎么查看由模型判断,工具自身会拒绝把多帧 GIF 当静态图处理)
 	if !strings.Contains(req.Prompt, "anim.gif") {
-		t.Errorf("动图应出现在视频清单中, Prompt = %q", req.Prompt)
+		t.Errorf("动图应出现在清单中, Prompt = %q", req.Prompt)
 	}
-	if !strings.Contains(req.Prompt, "动图") {
-		t.Errorf("应附动图说明, Prompt = %q", req.Prompt)
+	if strings.Contains(req.Prompt, "动图") {
+		t.Errorf("清单不应再带动图说明, Prompt = %q", req.Prompt)
 	}
 }
 

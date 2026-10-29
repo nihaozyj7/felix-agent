@@ -44,12 +44,8 @@ func TestPasteClipboardAttachments(t *testing.T) {
 	if len(res.Images) != 1 || len(res.Paths) != 2 {
 		t.Fatalf("分流结果不符: images=%+v paths=%+v", res.Images, res.Paths)
 	}
-	attDir, err := attachmentDir("conv1")
-	if err != nil {
-		t.Fatalf("attachmentDir: %v", err)
-	}
-	if filepath.Dir(res.Images[0].Path) != attDir {
-		t.Fatalf("粘贴的图片应复制进对话附件目录,实际 %q", res.Images[0].Path)
+	if res.Images[0].Path != img {
+		t.Fatalf("粘贴的文件应原样返回原始路径(不复制),实际 %q", res.Images[0].Path)
 	}
 }
 

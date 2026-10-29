@@ -60,7 +60,7 @@ func (d *DroppedPaths) addFile(path string, isDir bool) {
 
 // HandleDroppedPaths 分流一次拖放的路径列表。
 // 目录与图片/视频以外的文件都作为路径返回;图片读取失败时降级为路径(仍可让模型按路径处理)。
-// convId 决定媒体附件落到哪个对话的附件目录(%AppData%\Felix\attachments\<convId>\)。
+// convId 保留在签名里(调用方统一传),但当前分流不再按对话落盘:四类路径都原样返回。
 func (a *App) HandleDroppedPaths(convId string, paths []string) DroppedPaths {
 	return a.classifyPaths(convId, paths)
 }
@@ -69,10 +69,11 @@ func (a *App) HandleDroppedPaths(convId string, paths []string) DroppedPaths {
 // 拖放(HandleDroppedPaths)与文件对话框选择(PickAttachments)共用同一套规则,
 // 保证两条入口的行为完全一致。
 //
-// 图片与视频会先复制进对话附件目录再返回:消息里只留这个路径,而 temp 目录的文件
-// 会在 7 天后被清扫(见 attachments.go 顶部说明),直接引用原路径又可能因用户移动
-// 文件而失效。普通文件与文件夹不复制(可能是任意大小的大文件,且路径本就属于用户
-// 自己的工作区),按原样插进输入框。
+// 四类路径一律**不复制**,只把用户给的绝对路径原样带回:消息里记的就是用户自己的文件,
+// 发送时清单里也只是这个地址。旧做法要把图片/视频再复制一份进
+// %AppData%\Felix\attachments\<对话id>\,既多占一份磁盘,又让模型看到的路径与用户
+// 实际位置对不上。剪贴板位图(只有像素没有路径,见 pasteimage.go)仍要落盘,那是唯一
+// 的物化位置。
 func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 	out := DroppedPaths{}
 	seen := make(map[string]bool, len(paths))
@@ -114,26 +115,21 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 				out.Errors = append(out.Errors, filepath.Base(abs)+":"+fmt.Sprintf("视频超过 %d MB 上限", video.MaxSourceBytes>>20))
 				continue
 			}
-			// 先复制进对话附件目录:消息里记的就是这个稳定路径
-			stable, perr := persistAttachment(convId, abs)
-			if perr != nil {
-				out.Errors = append(out.Errors, filepath.Base(abs)+":"+perr.Error()+"(已作为路径插入)")
-				out.addFile(abs, false)
-				continue
-			}
+			// 不复制:直接用原绝对路径(用户要求「只附带地址」)。
+			// 代价是用户移动/删除文件后路径失效,但省掉一份与源文件同体积的副本。
 			if !videoToolReady {
 				videoTool, videoToolErr = video.NewTool(a.loadSettings().FFmpegPath)
 				videoToolReady = true
 			}
-			pv := PickedVideo{Path: stable, Name: filepath.Base(stable)}
+			pv := PickedVideo{Path: abs, Name: filepath.Base(abs)}
 			if videoToolErr == nil {
 				// 探测带超时:ffmpeg 卡住时不能让附件流程挂死(缩略图为空即可)
 				probeCtx, cancel := videoProbeContext()
-				if probed, perr := videoTool.Probe(probeCtx, stable); perr == nil {
+				if probed, perr := videoTool.Probe(probeCtx, abs); perr == nil {
 					pv.DurationSec = probed.Duration.Seconds()
 				}
 				cancel()
-				pv.Thumb = videoThumbnail(videoTool, stable)
+				pv.Thumb = videoThumbnail(videoTool, abs)
 			}
 			out.Videos = append(out.Videos, pv)
 			continue
@@ -147,18 +143,12 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 			out.Errors = append(out.Errors, filepath.Base(abs)+":图片超过 20MB 上限(已作为路径插入)")
 			continue
 		}
-		// 同视频:先复制进对话附件目录,附件不再依赖原文件是否还在
-		stable, perr := persistAttachment(convId, abs)
-		if perr != nil {
-			out.addFile(abs, false)
-			out.Errors = append(out.Errors, filepath.Base(abs)+":"+perr.Error()+"(已作为路径插入)")
-			continue
-		}
-		pi := PickedImage{Path: stable, Name: filepath.Base(stable)}
-		uri, err := imageDataURI(stable)
+		// 同视频:不复制,直接用原路径
+		pi := PickedImage{Path: abs, Name: filepath.Base(abs)}
+		uri, err := imageDataURI(abs)
 		if err != nil {
 			// 图片过大/读不出来:退化为路径附件,模型仍可用工具读取
-			out.addFile(stable, false)
+			out.addFile(abs, false)
 			out.Errors = append(out.Errors, pi.Name+":"+err.Error()+"(已作为路径插入)")
 			continue
 		}

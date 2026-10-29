@@ -79,7 +79,7 @@ func TestPrepareImagesLinksOnly(t *testing.T) {
 	}
 }
 
-// TestPrepareImagesKeepsOriginalPrompt 校验附件清单前置、原 prompt 在后(四类附件统一口径)。
+// TestPrepareImagesKeepsOriginalPrompt 校验清单附在原 prompt 之后(用户原话在前)。
 func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestPNG(t, dir, "shot.png", 40, 30)
@@ -94,24 +94,26 @@ func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 	if len(req.VisionImages) != 0 {
 		t.Fatalf("不应填 VisionImages,实际 %d 张", len(req.VisionImages))
 	}
-	if !strings.HasSuffix(strings.TrimSpace(req.Prompt), "看看这个") {
-		t.Errorf("原 prompt 应留在最后(附件清单在前),实际 %q", req.Prompt)
+	if !strings.HasPrefix(req.Prompt, "看看这个") {
+		t.Errorf("用户原话应在前,实际 %q", req.Prompt)
 	}
 	if !strings.Contains(req.Prompt, "shot.png") {
 		t.Errorf("应出图片路径,实际 %q", req.Prompt)
 	}
 }
 
-// TestPrepareImagesMissingFileNoted 校验文件已不存在时如实注明,而不是给出一个读不到的路径
-// (模型才不会对着空路径反复调用 view_image)。
-func TestPrepareImagesMissingFileNoted(t *testing.T) {
+// TestPrepareImagesMissingFileDropped 文件已不存在时不再把死路径发给模型(避免白调工具)。
+func TestPrepareImagesMissingFileDropped(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone.png")
-	req := &agent.StreamRequest{Images: []agent.ImageInput{{Path: gone, Name: "gone.png"}}}
+	req := &agent.StreamRequest{Prompt: "看看", Images: []agent.ImageInput{{Path: gone, Name: "gone.png"}}}
 	a := &App{}
 	a.prepareImages(req)
 	attachAttachmentPrefix(req)
 
-	if !strings.Contains(req.Prompt, "已不存在") {
-		t.Errorf("应注明文件已不存在,实际 %q", req.Prompt)
+	if strings.Contains(req.Prompt, "gone.png") {
+		t.Errorf("不存在的路径不应出现在清单里,实际 %q", req.Prompt)
+	}
+	if req.Prompt != "看看" {
+		t.Errorf("清单为空时 prompt 应原样,实际 %q", req.Prompt)
 	}
 }

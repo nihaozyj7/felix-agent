@@ -46,7 +46,7 @@
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
 ├── promptstore.go      # 可编辑提示词片段:内置默认(embed prompts/*.md)+ 用户覆盖 + text/template 渲染 + 回落
 ├── prompts_api.go      # 提示词编辑 API:ListPrompts / SavePrompt / ResetPrompt / PreviewPrompt / PromptDir
-├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):tool_guide / memory_convention / explore_discipline / meta / compaction / image_attach
+├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):tool_guide / memory_convention / explore_discipline / meta / compaction / attach_note
 ├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
 ├── mcp.go              # MCP 客户端:stdio/http/sse/builtin 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── builtinmcp/         # 内置 MCP server(进程内运行,免安装):DeepSeek 网页搜索(search 工具)
