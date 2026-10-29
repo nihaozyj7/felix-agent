@@ -21,7 +21,9 @@ import RoundBlock from './RoundBlock.vue';
 import LogoMark from './LogoMark.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
+import ContextMenu from './ContextMenu.vue';
 import StatsLine from './StatsLine.vue';
+import type { ContextMenuItem } from '../types';
 import { useImageThumbs } from '../composables/useImageThumbs';
 
 /* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / 复制等多处
@@ -242,6 +244,43 @@ const handleCopy = () => {
     .catch(() => undefined);
 };
 
+/* ---------- 右键菜单 ----------
+ * 气泡内右键接管 WebView2 默认菜单,弹出的项与气泡下方操作按钮一一对应
+ * (顺序也一致),直接复用同一批回调:用户消息 3 项、AI 消息 6 项。 */
+const ctxOpen = ref(false);
+const ctxX = ref(0);
+const ctxY = ref(0);
+
+const onBubbleContextMenu = (e: MouseEvent) => {
+  e.preventDefault();
+  ctxX.value = e.clientX;
+  ctxY.value = e.clientY;
+  ctxOpen.value = true;
+};
+
+const ctxItems = computed<ContextMenuItem[]>(() => {
+  const copy: ContextMenuItem = { key: 'copy', label: copied.value ? '已复制' : '复制', onSelect: handleCopy };
+  if (props.msg.role === 'user') {
+    return [
+      copy,
+      { key: 'delete', label: '删除', danger: true, onSelect: () => props.onDeleteMsg(props.convId, props.msg.id) },
+      { key: 'reanswer', label: '重新回答', onSelect: () => props.onReanswer(props.convId, props.msg.id) },
+    ];
+  }
+  return [
+    copy,
+    { key: 'regenerate', label: '重新生成', onSelect: () => props.onRegenerate(props.convId, props.msg.id) },
+    {
+      key: 'revert',
+      label: '回退到此回复',
+      onSelect: () => props.onRevertHere(props.convId, props.msg.id),
+    },
+    { key: 'fork', label: '分叉到新对话', onSelect: () => props.onFork(props.convId, props.msg.id) },
+    { key: 'edit', label: '编辑', onSelect: startEdit },
+    { key: 'delete', label: '删除', danger: true, onSelect: () => props.onDeleteMsg(props.convId, props.msg.id) },
+  ];
+});
+
 /* 编辑改为弹层(App 层单例):这里只把当前正文交上去,不再维护内联表单状态 */
 const startEdit = () => {
   props.onStartEdit(props.convId, props.msg.id, props.msg.text || '');
@@ -270,7 +309,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id">
+  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
       <UserIcon />
     </div>
@@ -319,7 +358,7 @@ onBeforeUnmount(() => {
   </div>
 
   <!-- AI 消息 -->
-  <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id">
+  <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
     <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
       <LogoMark />
@@ -421,4 +460,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </div>
+
+  <!-- 气泡右键菜单:与气泡下方操作按钮一一对应,复用同一批回调 -->
+  <ContextMenu :open="ctxOpen" :x="ctxX" :y="ctxY" :items="ctxItems" @close="ctxOpen = false" />
 </template>
