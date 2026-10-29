@@ -28,6 +28,16 @@ const videoExtensions = "*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.flv"
 // thumbWidth 输入区缩略图宽度(首帧等比缩放后的宽度)。
 const thumbWidth = 320
 
+// videoProbeTimeout 拖放/粘贴视频时「探测元信息 + 抽首帧缩略图」的超时预算。
+// 这两步不是工具调用(没有引擎的工具超时),ffmpeg 遇到损坏/超大文件卡住时会让
+// Wails 绑定永不返回,前端附件流程直接挂死;给明确预算,超时就当没有时长/缩略图。
+const videoProbeTimeout = 30 * time.Second
+
+// videoProbeContext 探测与缩略图用的带超时上下文。
+func videoProbeContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), videoProbeTimeout)
+}
+
 // PickedVideo 一次视频选择的结果(路径 + 首帧缩略图)。
 type PickedVideo struct {
 	Path        string  `json:"path"`        // 本地绝对路径(发送时宿主据此读文件)
@@ -45,7 +55,9 @@ func videoThumbnail(tool video.Tool, src string) string {
 	}
 	defer os.RemoveAll(dir)
 	out := filepath.Join(dir, "thumb.jpg")
-	if err := tool.ExtractStill(context.Background(), src, out, thumbWidth); err != nil {
+	ctx, cancel := videoProbeContext()
+	defer cancel()
+	if err := tool.ExtractStill(ctx, src, out, thumbWidth); err != nil {
 		return ""
 	}
 	data, err := os.ReadFile(out)
