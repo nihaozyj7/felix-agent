@@ -478,13 +478,13 @@ func parseAskForm(args json.RawMessage) (string, error) {
  *
  * 与「写工具改了什么就自动罗列什么」相反:这个工具由模型按用户需求主动调用,
  * 只展示用户真正需要的成果文件(PDF/PPT/视频/可运行的 HTML 等),并附一句说明。
- * 展示只是让用户在卡片上预览/另存/打开所在位置,不读取文件内容。
+ * 展示只是让用户在卡片上查看/预览/打开/另存/定位,不读取文件内容。
  */
 
 func init() {
 	registerTool(&Tool{
 		Name:        "show_files",
-		Description: "把文件作为「交付物」展示给用户:气泡里出现文件卡片,用户可预览、另存、打开所在位置。",
+		Description: "把文件作为「交付物」展示给用户:气泡里出现文件卡片,用户可查看内容、预览、用默认程序打开、另存、打开所在位置。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
