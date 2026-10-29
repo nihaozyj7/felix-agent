@@ -97,6 +97,7 @@ async function reload() {
     const a = list.find((i) => i.key === activeKey.value);
     setText(a ? a.current : '');
     preview.value = '';
+    pendingSwitch.value = '';
   } catch (e) {
     loadError.value = errText(e);
   } finally {
@@ -104,10 +105,19 @@ async function reload() {
   }
 }
 
+/** 待二次确认的切换目标:有未保存改动时第一次点击只提示,再点同一项才真切换 */
+const pendingSwitch = ref('');
+
 function select(key: string) {
   if (key === activeKey.value) return;
-  /* 有未保存改动时先确认,避免点一下别处就把编辑内容丢了 */
-  if (dirty.value && !window.confirm('当前片段有未保存的改动,切换后将丢失。确定切换?')) return;
+  /* 有未保存改动时不用 window.confirm:WebView2 里它是原生模态对话框,
+   * 会打断输入法与焦点上下文(关掉后文本框可能退格/空格失灵),改用面板内提示 + 二次点击。 */
+  if (dirty.value && pendingSwitch.value !== key) {
+    pendingSwitch.value = key;
+    msg.value = { ok: false, text: '当前片段有未保存的改动,再点一次该片段将放弃改动并切换' };
+    return;
+  }
+  pendingSwitch.value = '';
   activeKey.value = key;
   const a = items.value.find((i) => i.key === key);
   setText(a ? a.current : '');
