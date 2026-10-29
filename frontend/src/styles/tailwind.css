@@ -701,9 +701,11 @@
     transition: none;
     animation: none;
   }
-  /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开 */
+  /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开。
+   * position:relative 供下方扫光线(.running::after)定位,不改变文字布局 */
   .round-tool-chip.running {
     @apply font-semibold;
+    position: relative;
     color: var(--status);
   }
   /* 相邻工具名之间的分隔(中文逗号,首项不带) */
@@ -711,51 +713,38 @@
     content: '，';
     @apply opacity-60;
   }
-  /* ---- 推进链轨:正在执行的那一步,左边不放逗号,改放一小段带填充动画的轨道 ----
-   * 逗号只说明「并列」,而这一条是"进度正走到这里"——填满的轨道把顺序与推进表达出来。
-   *
-   * 实现上只用伪元素替换掉那一个分隔符,不新增 DOM 节点:工具条的宽度测量(layoutStrip)
-   * 按「一个分隔 ≈ 1em + gap(实测 15.5px)」估算,链轨实际占 10px + gap = 14px,
-   * 仍有余量,所以完全不用改测量逻辑,也就没有自激收缩的风险。
-   * 名字后面的转圈继续表示"正在执行",这条链轨表示"推进到这一步",语义不重复。 */
-  .round-tool-chip.running {
-    position: relative;
-  }
-  .round-tool-chip.running::before {
-    content: '';
-    @apply flex-none;
-    width: 10px;
-    height: 2px;
-    border-radius: 1px;
-    /* 覆盖掉逗号的 opacity-60:链轨要看清轨迹,不能整体发灰 */
-    opacity: 1;
-    /* 轨道底:淡到只是一条痕迹,不参与视觉重量 */
-    background: color-mix(in srgb, var(--status) 30%, transparent);
-  }
-  /* 填充条:压在同一段轨道上,从左向右长满表示这一步已走到
-   * (纯 transform,不触发重排;50% 后回落到半透明,停在"已到位"而不是一直高亮) */
-  .round-tool-chip.running::after {
+  /* ---- 运行态扫光线:正在执行的那一步 / 思考中 / 等待响应 ----
+   * 早先在运行中的工具名左侧画过一小段 10px 链轨,想表达"推进到这一步";
+   * 但横线夹在工具名之间像一条多余的连接线,还把中文逗号句读割断了——已去掉,
+   * 运行中条目恢复普通的逗号分隔。
+   * 动画本身保留,改成贴着这一类文字下沿的一条细线:从左向右长满,
+   * 读作"进度正走到这里"。绝对定位伪元素,不占排版宽度,
+   * 因此工具条的宽度测量(layoutStrip)与收起逻辑完全不受影响。 */
+  .round-tool-chip.running::after,
+  .round-tools-live::after {
     content: '';
     position: absolute;
     left: 0;
-    top: 50%;
-    width: 10px;
-    height: 2px;
-    margin-top: -1px;
+    right: 0;
+    /* chip 自身是 overflow:hidden,负值会被裁掉,所以压在文字下沿(bottom:0) */
+    bottom: 0;
+    height: 1.5px;
     border-radius: 1px;
     background: var(--status);
     transform-origin: left center;
+    pointer-events: none;
     animation: tool-link-fill 900ms var(--ease-out-soft) infinite;
   }
   @media (prefers-reduced-motion: reduce) {
-    .round-tool-chip.running::after { animation: none; transform: scaleX(1); opacity: 0.55; }
+    .round-tool-chip.running::after,
+    .round-tools-live::after { animation: none; transform: scaleX(1); opacity: 0.45; }
   }
   /* 行首那个可见的调用不带前导逗号(左边那条已被收起,否则行首会孤零零一个「，」);
-   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。 */
+   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。
+   * 注意:扫光线(::after)不在这份名单里——行首的运行中条目同样正在执行,
+   * 那条线必须留着;只有被收起(stripped)的条目才连扫光线一起不画。 */
   .round-tool-chip.first-visible::before,
   .round-tool-chip.stripped::before,
-  /* 行首没有"前一步",链轨也就没有意义,连填充条一起不画 */
-  .round-tool-chip.first-visible::after,
   .round-tool-chip.stripped::after {
     content: none;
   }
@@ -763,6 +752,8 @@
    * 文案主色高亮(与运行中的工具名同色,一眼区分「已成灰的那些」),后面跟三球波浪加载动画。 */
   .round-tools-live {
     @apply flex-none inline-flex items-center gap-1 text-[10.5px] whitespace-nowrap;
+    /* 供下沿扫光线(::after)定位 */
+    position: relative;
     color: var(--status);
     /* 行盒高固定为字号:图形与文字的垂直中心可预期(不受祖先 line-height 影响) */
     line-height: 1;
@@ -1396,7 +1387,8 @@
   from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: none; }
 }
-/* 推进链轨的填充(由 .round-tool-chip.running::after 引用) */
+/* 运行态扫光线的填充(由 .round-tool-chip.running::after / .round-tools-live::after 引用)
+ * 从左向右长满,到位后回落到半透明——停在"已到位"而不是一直高亮 */
 @keyframes tool-link-fill {
   0% { transform: scaleX(0); opacity: 1; }
   70%, 100% { transform: scaleX(1); opacity: 0.55; }
