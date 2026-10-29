@@ -62,7 +62,7 @@ func TestPromptKeyValidation(t *testing.T) {
 		{"identity", true},
 		{"memory_convention", true},
 		{"tool.ls", true},
-		{"tool.read_background", true},
+		{"tool.background", true},
 		{"../evil", false},
 		{"tool..ls", false},
 		{"Identity", false},

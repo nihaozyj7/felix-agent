@@ -6,7 +6,7 @@
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
 - 🤖 **对话即 agent**:模型可自主调用工具(15 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **16 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、read_background / kill_background / wait_background(后台任务)、web_fetch(网页抓取,JS 渲染回退)、remember / forget(记忆)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)
+- 🧰 **15 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -41,12 +41,12 @@
 ├── panic_guard.go      # 常驻 goroutine 的 panic 隔离(safeGo),避免单个 panic 让应用闪退
 ├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
-├── background.go       # 后台任务:run_command background:true + read/kill/wait_background
-├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + remember / forget 工具
+├── background.go       # 后台任务:run_command background:true + background(action=read/wait/kill)
+├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + memory 工具(action=add/remove)
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
 ├── promptstore.go      # 可编辑提示词片段:内置默认(embed prompts/*.md)+ 用户覆盖 + text/template 渲染 + 回落
 ├── prompts_api.go      # 提示词编辑 API:ListPrompts / SavePrompt / ResetPrompt / PreviewPrompt / PromptDir
-├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):memory_convention / explore_discipline / meta / compaction / image_attach
+├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):tool_guide / memory_convention / explore_discipline / meta / compaction / image_attach
 ├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
 ├── mcp.go              # MCP 客户端:stdio/http/sse/builtin 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── builtinmcp/         # 内置 MCP server(进程内运行,免安装):DeepSeek 网页搜索(search 工具)
@@ -203,19 +203,17 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
-| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历;描述引导「探索第一步:先看结构」) | tools.go |
-| `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件;**描述引导「先定位后精读」**:探索代码库时先用 `glob`/`grep` 拿到「文件:行号」,再按区间只读命中处,避免整文件读入上下文 | tools.go |
+| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历) | tools.go |
+| `read` | 读文件:默认全文(超 200KB 截断);`start_line/end_line` 行号区间读取并翻页大文件;图片文件只提示「这是图片」,看图走 `view_image` | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
-| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条;定位代码首选,拿到「文件:行号」后配合 `read` 区间精读) | tools.go |
+| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
-| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条;先筛候选文件再 `grep` 定位) | tools_extra.go |
+| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);表单末尾**恒提供一个「补充说明」自由输入框**(可选),提交时以「补充说明:…」追加进回答;调用后暂停等待用户填写提交 | tools_extra.go |
-| `remember` / `forget` | 维护记忆:`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt);按关键字删条目 | memory.go |
+| `memory` | 维护记忆:`action=add` 追加一条事实、`action=remove` 按关键字删条目;`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt) | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
-| `read_background` | 读后台任务输出(offset 续读 + filter 行过滤,任务结束后仍可读) | background.go |
-| `kill_background` | 终止后台任务进程树(返回退出码) | background.go |
-| `wait_background` | 阻塞等待后台任务结束(默认 60s,上限 600s) | background.go |
+| `background` | 管理后台任务:`action=read` 读输出(offset 续读 + filter 行过滤,任务结束后仍可读)、`action=wait` 阻塞等待结束(默认 60s,上限 600s)、`action=kill` 终止进程树(返回退出码)。**read / wait 视为只读免确认,kill 走写操作确认**(`Tool.ReadOnlyByArgs` 按参数判定) | background.go |
 | `view_video` | 查看视频内容。两路输入:`path`(视频文件)或 `images`+`interval`(按时间顺序的一组连续帧与帧间隔);工具内部按 `fps`(0.1~10,默认 2)抽帧、压到 **480P**、必要时合成 mp4,再转 base64 送入视觉通道。当前模型支持视频输入(`VideoModels`)时直接附加进本轮上下文(单轮上限 1 条,用完降级为一行占位);不支持时必须传 `prompt`,由设置中的「视频代看模型」代看并回填文字结论。依赖本机 ffmpeg(设置里可指定路径) | view_video.go + video/ + video_helper.go |
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
@@ -287,10 +285,10 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 记忆
 
-- 工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`remember`/`forget` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变 + 工具 schema 顺序固定,利于供应商侧 prompt-cache 命中。
-- 记忆段末尾恒常追加一条**记忆约定**提示(固定措辞 + 固定位置,参与前缀缓存;工作区为空时不注入):要求用 `remember` 只记「代码里读不到、且能阻止未来一次错误决策」的长期结论(用户的明确要求与偏好、外部环境/平台约束、非显然的设计取舍缘由)——上下文压缩与滑动窗口会把早期回合整体移出,只靠上下文记不住。
-- **记忆体积有硬上限**:记忆是全量注入的固定成本(不是按需检索),所以 `appendMemoryFile` 按文件设预算——`MEMORY.md` 8KB、`global_memory.md` 4KB(全局记忆进每个对话,更严);超限直接**拒绝写入**并提示「先用 `forget` 精简再用 `remember`」,由模型自己合并/删除,避免无限追加到几十 KB。约定措辞同步加了「只记长期稳定结论;同类内容合并为一条;优先修订旧条目」,**并显式禁止流水账**——「某功能怎么实现、动了哪些文件/函数/常量、本次修了什么 bug、分支与提交」这类代码与 git log 里现读即得的内容一律不记(判据:这条能否阻止未来一次错误决策?不能则不写);早期版本只写了「不记代码细节」而正面清单里又列「关键文件位置/踩过的坑」,结果记忆全变成开发流水账、把 8KB 预算占满。见 `memory_budget_test.go`(`TestMemoryConventionBudgetHint`、`TestMemoryConventionBansChangelog`)。
-- `MEMORY.md` 是**随使用变化的本地状态**(每次 `remember`/`forget` 都会重写),已在 `.gitignore` 中排除、不纳入版本控制——否则记忆每次变动都会产生一个纯记忆提交,污染历史;`AGENTS.md` 是人工维护的项目约定,仍正常入库。
+- 工作区 `AGENTS.md`(常驻指令)与 `MEMORY.md`(持久事实,`memory` 工具的 `action=add`/`remove` 维护)作为 system prompt 的**稳定前缀**注入——前缀字节不变 + 工具 schema 顺序固定,利于供应商侧 prompt-cache 命中。
+- 记忆段末尾恒常追加一条**记忆约定**提示(固定措辞 + 固定位置,参与前缀缓存;工作区为空时不注入):要求用 `memory(action=add)` 只记「代码里读不到、且能阻止未来一次错误决策」的长期结论(用户的明确要求与偏好、外部环境/平台约束、非显然的设计取舍缘由)——上下文压缩与滑动窗口会把早期回合整体移出,只靠上下文记不住。
+- **记忆体积有硬上限**:记忆是全量注入的固定成本(不是按需检索),所以 `appendMemoryFile` 按文件设预算——`MEMORY.md` 8KB、`global_memory.md` 4KB(全局记忆进每个对话,更严);超限直接**拒绝写入**并提示「先用 `memory(action=remove)` 精简再用 `action=add`」,由模型自己合并/删除,避免无限追加到几十 KB。约定措辞同步加了「只记长期稳定结论;同类内容合并为一条;优先修订旧条目」,**并显式禁止流水账**——「某功能怎么实现、动了哪些文件/函数/常量、本次修了什么 bug、分支与提交」这类代码与 git log 里现读即得的内容一律不记(判据:这条能否阻止未来一次错误决策?不能则不写);早期版本只写了「不记代码细节」而正面清单里又列「关键文件位置/踩过的坑」,结果记忆全变成开发流水账、把 8KB 预算占满。见 `memory_budget_test.go`(`TestMemoryConventionBudgetHint`、`TestMemoryConventionBansChangelog`)。
+- `MEMORY.md` 是**随使用变化的本地状态**(每次 `memory` 写入/删除都会重写),已在 `.gitignore` 中排除、不纳入版本控制——否则记忆每次变动都会产生一个纯记忆提交,污染历史;`AGENTS.md` 是人工维护的项目约定,仍正常入库。
 - 记忆约定之后**恒常追加探索纪律**(同样固定措辞,构成稳定前缀):需要读多个文件才能回答时先用 `grep`/`glob` 定位、再 `read` 传 `start_line`/`end_line` 只读命中区间(禁止整读文件);回复只写结论(≤10 行)、每条带「文件:行号」、不复述代码原文、不列举读过的文件。**常驻而非 `use_skill` 按需加载**的依据见 promptlab 实测(按需加载要多一次约 4k token 的完整往返;常驻只需正文 token × 轮数,且几乎全命中前缀缓存)。
 
 ### 上下文管理(context.go / toolcache.go)

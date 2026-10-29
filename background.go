@@ -286,7 +286,7 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 
 	// 等待退出:收尾输出 → 清理临时脚本 → 标记退出 → 关 done
 	// panic 兜底:该 goroutine 若 panic,未捕获会直接终止整个应用;
-	// 且 done 不关闭会让 wait_background 永远挂住,所以在 defer 里统一收尾。
+	// 且 done 不关闭会让 background(action=wait) 永远挂住,所以在 defer 里统一收尾。
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
