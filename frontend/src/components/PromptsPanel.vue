@@ -25,12 +25,20 @@ const props = defineProps<{
 const items = ref<PromptInfo[]>([]);
 const activeKey = ref('');
 /**
- * 编辑区文本。**注意:textarea 不绑定 :value / v-model**。
- * 若把 state 绑到 value,任何一次父级重渲染(设置面板的自动扫描、滚动高亮切换等)
- * 都会在 patch 时比较 el.value 与 state:中文输入法组合期间 DOM 里是临时组合文本,
- * 与 state 不同,于是 Vue 把旧文本写回 DOM —— 组合被打断,表现为「退格/空格没反应,
- * 中文还能打(可继续开新的组合)」。所以编辑区改成半受控:渲染期完全不碰 DOM 值,
- * 只在片段切换 / 保存 / 重置这些「程序主动换内容」的时机手动同步(见 syncDom)。
+ * 编辑区文本。**注意:textarea 不绑定 :value / v-model**,改成「半受控」。
+ *
+ * 原因(v-model 在输入法下会卡死):
+ * 1. Vue 的 v-model 用一个 `el.composing` 标记屏蔽组合期 input 事件,该标记
+ *    只靠 compositionend 复位。输入法组合被中断(窗口失焦、元素重建、IME 切换)
+ *    时 compositionend 可能不派发 → 标记永久停在 true → 之后打字、退格都不再
+ *    同步 state,而某次渲染又按 state 回写 DOM,表现就是「删不掉、打不进、中文
+ *    还能看着打」。
+ * 2. 受控绑定意味着每次 patch 都拿 state 和 el.value 比,发现不一致就把 state
+ *    写回 DOM —— 组合中的预编辑文本被覆盖,输入法状态被打断。
+ *
+ * 所以:渲染期完全不碰 DOM 值(不绑定 value),输入统一用 @input 单向同步 state
+ * (不区分组合状态,state 永远等于用户在框里看到的文本),只有「程序主动换内容」
+ * 的时机(加载/切换片段/保存/重置)才手动写 DOM,见 syncDom。
  */
 const text = ref('');
 /** textarea 元素(手动同步 DOM 值用) */
@@ -70,16 +78,12 @@ const setText = (v: string): void => {
   void syncDom(v);
 };
 
-/** 用户输入(组合期间忽略,组合结束后一次性收口,避免与输入法抢内容) */
+/** 用户输入:单向同步 state(不屏蔽组合输入,保证 state 永远等于框里看到的文本) */
 const onInput = (e: Event): void => {
-  if (composing) return;
   text.value = (e.target as HTMLTextAreaElement).value;
 };
-const onCompositionStart = (): void => {
-  composing = true;
-};
+/** 组合结束再收口一次:某些输入法在 compositionend 后才把最终文本写进 value */
 const onCompositionEnd = (e: Event): void => {
-  composing = false;
   text.value = (e.target as HTMLTextAreaElement).value;
 };
 
@@ -203,7 +207,6 @@ onMounted(reload);
           spellcheck="false"
           :rows="active.kind === 'tool' ? 6 : 14"
           @input="onInput"
-          @compositionstart="onCompositionStart"
           @compositionend="onCompositionEnd"
         />
 
