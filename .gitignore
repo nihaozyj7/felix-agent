@@ -20,6 +20,9 @@ Thumbs.db
 .video_agent/
 out/
 
+# ---- 对话工作区本地状态(记忆随使用变化,不入版本库) ----
+MEMORY.md
+
 # ---- 本地密钥 / 环境配置 ----
 .env
 *.local
@@ -32,4 +35,4 @@ reasonix.toml
 nyachat.exe
 felix.exe
 .zcode/
-"plan.md"  
+plan.md  
