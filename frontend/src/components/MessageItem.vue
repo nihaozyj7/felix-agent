@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
     <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
       <UserIcon />
     </div>
-    <div class="max-w-[78%] min-w-0 flex flex-col gap-1 items-end">
+    <div class="max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
       <div v-if="msg.images && msg.images.length" class="msg-thumbs">
         <button
           v-for="img in msg.images"
@@ -363,11 +363,11 @@ onBeforeUnmount(() => {
     <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
       <LogoMark />
     </div>
-    <!-- 内容列:本身不限宽,只有正文气泡各自收窄到 78%;
-     * 操作行(时间戳 + 带字按钮)挂在这一层,才能拿到整行宽度——否则 6 个带字按钮
-     * 挤在 78% 里,窗口一窄就换行。 -->
+    <!-- 内容列:本身不限宽,正文气泡与操作行一起收窄到 90%。操作行不再脱离限宽:
+     * 脱离后耗时统计会贴到内容区最右端、与气泡视觉脱离;统计行精简掉 token 与缓存后
+     * 按钮行变窄,90% 已足够容纳 6 个带字按钮。 -->
     <div class="flex-1 min-w-0 flex flex-col gap-1">
-      <div class="max-w-[78%] min-w-0 flex flex-col gap-1.5">
+      <div class="max-w-[90%] min-w-0 flex flex-col gap-1.5">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
@@ -429,38 +429,39 @@ onBeforeUnmount(() => {
           </div>
           <pre v-if="interruptOpen" class="msg-interrupt-detail">{{ msg.interrupt.detail }}</pre>
         </div>
-      </div>
-      <div class="flex items-center gap-2 px-1">
-        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
-        <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
-            <CheckIcon v-if="copied" />
-            <CopyIcon v-else />
-          </ActButton>
-          <ActButton label="重新生成" title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
-            <RefreshIcon />
-          </ActButton>
-          <ActButton
-            label="回退"
-            title="回退到此回复:删除其后的对话,代码回到这条回复时的状态"
-            :on-click="() => onRevertHere(convId, msg.id)"
-          >
-            <RestoreIcon />
-          </ActButton>
-          <ActButton label="分叉" title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
-            <ForkIcon />
-          </ActButton>
-          <ActButton label="编辑" title="编辑" :on-click="startEdit">
-            <EditIcon />
-          </ActButton>
-          <ActButton label="删除" title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
-            <TrashIcon />
-          </ActButton>
+        <!-- 操作行:与正文同宽(一起受内容列 90% 限宽约束),耗时统计因此紧贴气泡右缘 -->
+        <div class="flex items-center gap-2 px-1">
+          <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
+          <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
+              <CheckIcon v-if="copied" />
+              <CopyIcon v-else />
+            </ActButton>
+            <ActButton label="重新生成" title="重新生成" :on-click="() => onRegenerate(convId, msg.id)">
+              <RefreshIcon />
+            </ActButton>
+            <ActButton
+              label="回退"
+              title="回退到此回复:删除其后的对话,代码回到这条回复时的状态"
+              :on-click="() => onRevertHere(convId, msg.id)"
+            >
+              <RestoreIcon />
+            </ActButton>
+            <ActButton label="分叉" title="分叉到新对话" :on-click="() => onFork(convId, msg.id)">
+              <ForkIcon />
+            </ActButton>
+            <ActButton label="编辑" title="编辑" :on-click="startEdit">
+              <EditIcon />
+            </ActButton>
+            <ActButton label="删除" title="删除" danger :on-click="() => onDeleteMsg(convId, msg.id)">
+              <TrashIcon />
+            </ActButton>
+          </div>
+          <div class="flex-1"></div>
+          <!-- 气泡右下角外侧的实时耗时:回复过程中就在这里持续计时,回复结束后由 StatsLine 接替 -->
+          <span v-if="msg.streaming && elapsedText" class="reply-elapsed">耗时 {{ elapsedText }}</span>
+          <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
         </div>
-        <div class="flex-1"></div>
-        <!-- 气泡右下角外侧的实时耗时:回复过程中就在这里持续计时,回复结束后由 StatsLine 接替 -->
-        <span v-if="msg.streaming && elapsedText" class="reply-elapsed">耗时 {{ elapsedText }}</span>
-        <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
       </div>
     </div>
   </div>
