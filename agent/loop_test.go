@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // mkCall 构造一个工具调用(便于表驱动测试)
 func mkCall(name, args string) ToolCall {
@@ -41,10 +44,10 @@ func TestLoopGuardCases(t *testing.T) {
 	cases := []struct {
 		name string
 		// rounds 每轮:(工具调用, 结果)
-		rounds [][]ToolCall
+		rounds  [][]ToolCall
 		results [][]string
-		want   bool // 是否应在某轮触发提示
-		wantAt int  // 期望触发的轮次下标(-1 表示不触发)
+		want    bool // 是否应在某轮触发提示
+		wantAt  int  // 期望触发的轮次下标(-1 表示不触发)
 	}{
 		{
 			name: "连续4轮同参数同结果触发",
@@ -222,5 +225,39 @@ func TestDecidePermission(t *testing.T) {
 	}
 	if ok, _ := DecidePermission(danger, Config{PermissionMode: "yolo"}, true); !ok {
 		t.Errorf("AlwaysAsk 已确认应放行")
+	}
+}
+
+// 按参数判定只读:同一工具 action=read/wait 放行、action=kill 走写语义
+func TestDecidePermissionByArgs(t *testing.T) {
+	bg := &Tool{
+		Name: "background",
+		ReadOnlyByArgs: func(args json.RawMessage) bool {
+			var p struct {
+				Action string `json:"action"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return false
+			}
+			return p.Action == "read" || p.Action == "wait"
+		},
+	}
+	ask := Config{PermissionMode: "ask"}
+
+	if ok, why := DecidePermissionArgs(bg, json.RawMessage(`{"action":"read","task_id":"bg-1"}`), ask, false); !ok {
+		t.Errorf("read 应视为只读直接放行, got why=%q", why)
+	}
+	if ok, why := DecidePermissionArgs(bg, json.RawMessage(`{"action":"wait","task_id":"bg-1"}`), ask, false); !ok {
+		t.Errorf("wait 应视为只读直接放行, got why=%q", why)
+	}
+	if ok, why := DecidePermissionArgs(bg, json.RawMessage(`{"action":"kill","task_id":"bg-1"}`), ask, false); ok || why != "ask" {
+		t.Errorf("kill 属写操作,ask 模式未确认应拒绝, got ok=%v why=%q", ok, why)
+	}
+	if ok, _ := DecidePermissionArgs(bg, json.RawMessage(`{"action":"kill","task_id":"bg-1"}`), ask, true); !ok {
+		t.Errorf("kill 已确认应放行")
+	}
+	// 参数非法/缺失:回落到写语义(要求确认),不放行
+	if ok, _ := DecidePermissionArgs(bg, json.RawMessage(`{}`), ask, false); ok {
+		t.Errorf("缺 action 应按写语义拒绝")
 	}
 }

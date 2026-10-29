@@ -94,12 +94,19 @@ func computeMsgBudget(ctxLimit, fixedTokens, reservedOutput int, bias float64) i
 	return budget
 }
 
-// DecidePermission 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
-// 只读工具直接放行;AlwaysAsk 工具(如 run_command)在 auto/ask 模式必须用户确认;
+// DecidePermission 权限决策(不含参数):等价于 DecidePermissionArgs(tool, nil, cfg, confirmed),
+// 用于不区参数只读性的场景(测试 / 兼容)。
+func DecidePermission(tool *Tool, cfg Config, confirmed bool) (bool, string) {
+	return DecidePermissionArgs(tool, nil, cfg, confirmed)
+}
+
+// DecidePermissionArgs 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
+// 只读工具直接放行(带参数时按 tool.IsReadOnly 判定,如 background 的 read/wait);
+// AlwaysAsk 工具(如 run_command)在 auto/ask 模式必须用户确认;
 // 其余写工具按全局模式:yolo 放行、auto 放行、ask 需要确认;单工具覆盖
 // (cfg.ToolPermissions)优先于全局模式。confirmed 表示该调用 id 是否已被用户确认。
-func DecidePermission(tool *Tool, cfg Config, confirmed bool) (bool, string) {
-	if tool.ReadOnly {
+func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirmed bool) (bool, string) {
+	if tool.IsReadOnly(args) {
 		return true, ""
 	}
 	if tool.AlwaysAsk {
@@ -655,7 +662,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 权限(confirmed 由 ToolAskConfirmed 消费一次,后续判断复用同一结果)
 			ws := Workspace(actx)
 			confirmed := e.host.ToolAskConfirmed(callId)
-			allowed, why := DecidePermission(tool, cfg, confirmed)
+			allowed, why := DecidePermissionArgs(tool, argsRaw, cfg, confirmed)
 			// 工作区外写入:任何权限模式下都要用户确认一次
 			// (对话开启「自动批准」时,前端会自动应答该确认条)
 			outsideTarget := e.host.OutsideWriteTarget(toolName, argsRaw, ws)

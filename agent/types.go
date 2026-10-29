@@ -154,16 +154,28 @@ type ToolHandler func(ctx context.Context, args json.RawMessage) (string, error)
 
 // Tool 一个工具的完整定义。
 type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	ReadOnly    bool            `json:"readOnly"`  // 只读工具默认放行
-	AlwaysAsk   bool            `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
-	Schema      json.RawMessage `json:"schema"`    // OpenAI function parameters JSON Schema
-	Handler     ToolHandler     `json:"-"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ReadOnly    bool   `json:"readOnly"`  // 只读工具默认放行
+	AlwaysAsk   bool   `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
+	// ReadOnlyByArgs 按调用参数判定只读的可选钩子(为 nil 时回落到 ReadOnly)。
+	// 用于「一个工具里既有只读操作又有写操作」的场景(如 background:
+	// action=read/wait 只读、action=kill 要确认)。
+	ReadOnlyByArgs func(args json.RawMessage) bool `json:"-"`
+	Schema         json.RawMessage                 `json:"schema"` // OpenAI function parameters JSON Schema
+	Handler        ToolHandler                     `json:"-"`
 	// Dynamic 按当前模型能力定制描述与参数 schema(可选;为 nil 时用 Description/Schema)。
 	// 引擎不解释其内容,只把当前视图交给宿主渲染:同一个工具在不同能力模型下
 	// 可以是「附图给我」也可以是「传 prompt 让读图模型代看」。
 	Dynamic func(ToolView) (description string, schema json.RawMessage) `json:"-"`
+}
+
+// IsReadOnly 判断该次调用是否只读:有 ReadOnlyByArgs 钩子时按参数判定,否则取 ReadOnly。
+func (t *Tool) IsReadOnly(args json.RawMessage) bool {
+	if t.ReadOnlyByArgs != nil {
+		return t.ReadOnlyByArgs(args)
+	}
+	return t.ReadOnly
 }
 
 // ToolView 渲染动态工具说明时的当前对话视图。
