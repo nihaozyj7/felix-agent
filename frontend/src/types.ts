@@ -273,6 +273,21 @@ export interface QueuedSend {
   videos: PickedVideo[];
 }
 
+/** 右键菜单项(对话区域通用:输入区剪切/复制/粘贴、气泡操作)
+ *  onSelect 在菜单关闭后调用,弹窗类操作不会被菜单遮挡 */
+export interface ContextMenuItem {
+  /** 唯一标识(同一次菜单内不重复) */
+  key: string;
+  /** 显示文字 */
+  label: string;
+  /** 危险项(删除等):悬停/文字用错误色 */
+  danger?: boolean;
+  /** 不可用(如无选区时的剪切/复制):置灰且不响应点击 */
+  disabled?: boolean;
+  /** 选中后执行(菜单已关闭) */
+  onSelect: () => void;
+}
+
 /** MCP server 接入配置(设置界面管理) */
 export interface MCPServer {
   name: string;
