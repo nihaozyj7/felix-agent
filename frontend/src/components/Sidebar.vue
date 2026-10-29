@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, PinIcon, SparkIcon } from './icons';
+import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, LayersIcon, ListIcon, PinIcon, SparkIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -117,41 +117,18 @@ const projectGroups = computed<ProjectGroup[]>(() => {
         <span>临时对话</span>
       </button>
     </div>
-    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换 -->
+    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换(单个图标按钮,点击在两种模式间来回切) -->
     <div class="flex-none px-2.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
       <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">历史对话</span>
-      <div
-        class="flex-none flex items-center gap-0.5 p-0.5 rounded-[5px] bg-hover-overlay text-[11px] leading-none"
-        role="group"
-        aria-label="历史对话展示模式"
+      <button
+        class="flex-none w-6 h-6 rounded-[5px] flex items-center justify-center text-text-secondary transition-colors hover:text-text hover:bg-hover-overlay focus-visible:text-text"
+        :title="mode === 'list' ? '当前:列表模式(按时间分组平铺),点击切换为分组模式' : '当前:分组模式(按项目归类),点击切换为列表模式'"
+        :aria-label="mode === 'list' ? '切换为分组模式' : '切换为列表模式'"
+        @click="onMode(mode === 'list' ? 'group' : 'list')"
       >
-        <button
-          class="px-2 h-[20px] rounded-[3px] transition-colors"
-          :class="
-            mode === 'list'
-              ? 'bg-active-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
-              : 'text-text-secondary hover:text-text hover:bg-hover-overlay'
-          "
-          title="列表模式:按时间分组平铺"
-          :aria-pressed="mode === 'list'"
-          @click="mode !== 'list' && onMode('list')"
-        >
-          列表
-        </button>
-        <button
-          class="px-2 h-[20px] rounded-[3px] transition-colors"
-          :class="
-            mode === 'group'
-              ? 'bg-active-bg text-text shadow-[0_1px_2px_rgba(0,0,0,0.18)]'
-              : 'text-text-secondary hover:text-text hover:bg-hover-overlay'
-          "
-          title="分组模式:按打开的项目/文件夹归类"
-          :aria-pressed="mode === 'group'"
-          @click="mode !== 'group' && onMode('group')"
-        >
-          分组
-        </button>
-      </div>
+        <ListIcon v-if="mode === 'list'" />
+        <LayersIcon v-else />
+      </button>
     </div>
     <nav class="flex-1 overflow-y-auto px-2 pt-1 pb-3 min-h-0 scroll">
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">

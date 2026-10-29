@@ -288,6 +288,18 @@ export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.
   h('path', { d: 'M8 6l-6 6 6 6' }),
 ]);
 
+/** 列表(三横线):历史栏「列表模式」图标 */
+export const ListIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
+  h('path', { d: 'M8 6h13M8 12h13M8 18h13' }),
+  h('path', { d: 'M3 6h.01M3 12h.01M3 18h.01' }),
+]);
+
+/** 分组(层叠):历史栏「分组模式」图标 */
+export const LayersIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
+  h('path', { d: 'M12 3l9 5-9 5-9-5 9-5z' }),
+  h('path', { d: 'M3 13l9 5 9-5' }),
+]);
+
 /** 置顶(图钉):历史栏置顶分区标题与置顶操作按钮 */
 export const PinIcon = makeIcon(13, 13, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
   h('path', { d: 'M9 3h6l-1 5 3.5 3.5H5.5L9 8z' }),

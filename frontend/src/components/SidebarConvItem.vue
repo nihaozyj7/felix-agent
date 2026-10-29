@@ -160,11 +160,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="group relative flex flex-col gap-1 w-full text-left px-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors cursor-pointer"
+    class="group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded border-l-2 border-transparent font-bubble transition-colors cursor-pointer"
     :class="[
       active ? 'bg-active-bg border-l-active-border hover:bg-active-bg-hover' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
-      indent ? 'pl-[22px]' : '',
+      /* 左内边距:与上方分组标头的左沿(px-2 = 8px,减去自身 2px 左边框)对齐;
+         分组模式隶属项目时留一段缩进,但比标头图标往后只一点 */
+      indent ? 'pl-[18px]' : 'pl-1.5',
     ]"
     role="button"
     tabindex="0"
