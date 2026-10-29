@@ -9,16 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"felix/agent"
 	"felix/video"
 )
 
-/* ================= 视频附件:选择、预览与发送前预处理 =================
+/* ================= 视频附件:预览与发送前预处理 =================
  *
- * 与图片附件(imageattach.go / attach_images.go)同构:
- *   - 输入区选择视频 → 返回本地路径 + 首帧缩略图(前端展示用);
+ * 与图片附件(imageattach.go)同构:
+ *   - 输入区添加视频(统一走 attachpick.go 的 PickAttachments) → 返回本地路径 + 首帧缩略图;
  *   - 发送时不预先解析:复制到对话临时目录,把绝对路径以文本拼进 prompt,
  *     由模型自行决定是否调用 view_video(以及用什么描述词去看)。
  * 单轮视频条数与 agent.MaxAttachedVideos 同口径(视频比图片重,默认 1 条)。
@@ -37,44 +35,6 @@ type PickedVideo struct {
 	Thumb       string  `json:"thumb"`       // 首帧缩略图 data URI(ffmpeg 不可用时为空)
 	DurationSec float64 `json:"durationSec"` // 时长(秒;探测失败为 0)
 	Error       string  `json:"error"`       // 该文件读取失败原因(空 = 成功)
-}
-
-// PickVideos 弹出文件选择框(多选视频),返回路径与首帧缩略图。
-// 用户取消或读取全部失败时返回空列表;浏览器预览模式(无 runtime 上下文)返回 nil。
-func (a *App) PickVideos() []PickedVideo {
-	if a.ctx == nil {
-		return nil
-	}
-	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "选择视频",
-		Filters: []runtime.FileFilter{{
-			DisplayName: "视频文件",
-			Pattern:     videoExtensions,
-		}},
-	})
-	if err != nil || len(paths) == 0 {
-		return nil
-	}
-	cfg := a.loadSettings()
-	tool, toolErr := video.NewTool(cfg.FFmpegPath)
-	out := make([]PickedVideo, 0, len(paths))
-	for _, p := range paths {
-		pv := PickedVideo{Path: p, Name: filepath.Base(p)}
-		if info, err := os.Stat(p); err != nil {
-			pv.Error = fmt.Sprintf("无法读取文件:%v", err)
-		} else if info.IsDir() {
-			pv.Error = "不是文件"
-		} else if info.Size() > video.MaxSourceBytes {
-			pv.Error = fmt.Sprintf("视频超过 %d MB 上限", video.MaxSourceBytes>>20)
-		} else if toolErr == nil {
-			if probed, perr := tool.Probe(a.ctx, p); perr == nil {
-				pv.DurationSec = probed.Duration.Seconds()
-			}
-			pv.Thumb = videoThumbnail(tool, p)
-		}
-		out = append(out, pv)
-	}
-	return out
 }
 
 // videoThumbnail 抽首帧做缩略图(失败返回空串,不影响附件本身)。

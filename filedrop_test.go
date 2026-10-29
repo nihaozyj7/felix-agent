@@ -89,7 +89,7 @@ func TestHandleDroppedPathsVideo(t *testing.T) {
 	}
 }
 
-// TestIsVideoPath 视频扩展名判定(大小写不敏感,与 PickVideos 的过滤一致)。
+// TestIsVideoPath 视频扩展名判定(大小写不敏感,与文件对话框的过滤一致)。
 func TestIsVideoPath(t *testing.T) {
 	cases := map[string]bool{
 		"a.mp4": true, "b.MOV": true, "c.mkv": true, "d.webm": true, "e.avi": true,

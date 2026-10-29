@@ -32,6 +32,7 @@ import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 
 import type {
+  AttachMode,
   ChatMessage,
   Conversation,
   HistoryMode,
@@ -1264,45 +1265,34 @@ const cancelForm = (callId: string) => {
 
 /* ---------- 附件 ---------- */
 
-/** 弹出图片选择框,把结果追加到输入区附件列表(失败项提示但不阻断) */
-const pickImages = async (): Promise<void> => {
+/** 附件按钮:files=图片/视频/任意文件走同一个文件对话框,folder=选文件夹。
+ *  图片与视频进附件栏,其它文件与文件夹的路径返回给输入框插入(与拖放完全同规则)。 */
+const pickAttachments = async (mode: AttachMode): Promise<string[]> => {
   const go = window.go;
-  if (!go?.main?.App?.PickImages) {
-    toastMsg('当前为浏览器预览模式,不支持选择图片');
-    return;
+  if (!go?.main?.App?.PickAttachments) {
+    toastMsg('当前为浏览器预览模式,不支持添加附件');
+    return [];
   }
   try {
-    const list = await go.main.App.PickImages();
-    if (!list || list.length === 0) return; // 用户取消
-    const bad = list.filter((p) => p.error);
-    if (bad.length > 0) toastMsg(bad.map((p) => `${p.name}: ${p.error}`).join('\n'));
-    appendPickedImages(list.filter((p) => !p.error));
+    if (mode === 'folder') {
+      const dir = await go.main.App.PickFolder();
+      return dir ? [dir] : [];
+    }
+    const res = await go.main.App.PickAttachments();
+    if (!res) return [];
+    appendPickedImages(res.images || []);
+    appendPickedVideos(res.videos || []);
+    if (res.errors?.length) toastMsg(res.errors.join('\n'));
+    return res.paths || [];
   } catch (e) {
-    toastMsg(e instanceof Error ? e.message : '选择图片失败');
+    toastMsg(e instanceof Error ? e.message : '添加附件失败');
+    return [];
   }
 };
 
 /** 从输入区附件列表移除一张图片 */
 const removePickedImage = (path: string): void => {
   pickedImages.value = pickedImages.value.filter((p) => p.path !== path);
-};
-
-/** 弹出视频选择框,把结果追加到输入区视频附件(与图片共用总条数上限) */
-const pickVideos = async (): Promise<void> => {
-  const go = window.go;
-  if (!go?.main?.App?.PickVideos) {
-    toastMsg('当前为浏览器预览模式,不支持选择视频');
-    return;
-  }
-  try {
-    const list = await go.main.App.PickVideos();
-    if (!list || list.length === 0) return; // 用户取消
-    const bad = list.filter((p) => p.error);
-    if (bad.length > 0) toastMsg(bad.map((p) => `${p.name}: ${p.error}`).join('\n'));
-    appendPickedVideos(list.filter((p) => !p.error));
-  } catch (e) {
-    toastMsg(e instanceof Error ? e.message : '选择视频失败');
-  }
 };
 
 /** 从输入区附件列表移除一个视频 */
@@ -1600,15 +1590,29 @@ const onCustomKey = (e: KeyboardEvent) => {
   settingsOpen.value = !settingsOpen.value;
 };
 
+/* 拖入文件时阻止 WebView 默认导航(其余默认行为不受影响) */
+const preventFileNav = (e: DragEvent) => {
+  const types = e.dataTransfer?.types;
+  if (!types || !Array.from(types).includes('Files')) return;
+  e.preventDefault();
+};
+
 onMounted(() => {
   window.addEventListener('keydown', onKeyB);
   window.addEventListener('keydown', onGlobalKey);
   window.addEventListener('keydown', onCustomKey);
+  /* 整窗兜底:阻止 WebView 把拖入的文件当成导航目标(否则拖到输入区以外的地方
+   * 会直接跳去打开该文件、界面变空白)。只 preventDefault,不阻断事件传播,
+   * 宿主 wails:file-drop 与输入区的高亮/分流都不受影响。 */
+  window.addEventListener('dragover', preventFileNav);
+  window.addEventListener('drop', preventFileNav);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyB);
   window.removeEventListener('keydown', onGlobalKey);
   window.removeEventListener('keydown', onCustomKey);
+  window.removeEventListener('dragover', preventFileNav);
+  window.removeEventListener('drop', preventFileNav);
   /* 应用卸载:清掉表单自动跳过倒计时(避免离开后的定时器泄漏) */
   stopAllFormAutoSkips();
 });
@@ -1711,11 +1715,10 @@ const toggleTheme = () =>
       :queued="activeId ? queuedFor(activeId) : []"
       :on-send-queued-now="(queueId: string) => { if (activeId) sendQueuedNow(activeId, queueId); }"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
-      :on-attach="pickImages"
+      :on-attach="pickAttachments"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
       :videos="pickedVideos"
-      :on-attach-video="pickVideos"
       :on-remove-video="removePickedVideo"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"

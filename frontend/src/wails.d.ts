@@ -253,10 +253,10 @@ declare global {
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
-          /** 弹出文件选择框(多选图片),返回路径 + 预览 data URI */
-          PickImages: () => Promise<PickedImage[]>;
-          /** 弹出文件选择框(多选视频),返回路径 + 首帧缩略图与时长 */
-          PickVideos: () => Promise<PickedVideo[]>;
+          /** 弹出文件选择框(图片与视频/图片/视频/所有文件),结果按拖放同一套规则分流 */
+          PickAttachments: () => Promise<DroppedPaths>;
+          /** 弹出目录选择框,返回所选目录绝对路径(取消返回空串) */
+          PickFolder: () => Promise<string>;
           /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */

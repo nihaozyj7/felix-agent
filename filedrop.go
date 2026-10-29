@@ -40,6 +40,13 @@ type DroppedPaths struct {
 // HandleDroppedPaths 分流一次拖放的路径列表。
 // 目录与图片/视频以外的文件都作为路径返回;图片读取失败时降级为路径(仍可让模型按路径处理)。
 func (a *App) HandleDroppedPaths(paths []string) DroppedPaths {
+	return a.classifyPaths(paths)
+}
+
+// classifyPaths 按扩展名把一批本地路径分流成「图片附件 / 视频附件 / 待插入路径」。
+// 拖放(HandleDroppedPaths)与文件对话框选择(PickAttachments)共用同一套规则,
+// 保证两条入口的行为完全一致。
+func (a *App) classifyPaths(paths []string) DroppedPaths {
 	out := DroppedPaths{}
 	seen := make(map[string]bool, len(paths))
 	// 视频探测(时长/缩略图)只在真的拖入视频时才建工具,避免无谓的 ffmpeg 查找
@@ -48,7 +55,7 @@ func (a *App) HandleDroppedPaths(paths []string) DroppedPaths {
 	videoToolReady := false
 	for i, raw := range paths {
 		if i >= maxDropItems {
-			out.Errors = append(out.Errors, "拖入项超过 "+strconv.Itoa(maxDropItems)+" 个,其余已忽略")
+			out.Errors = append(out.Errors, "条目超过 "+strconv.Itoa(maxDropItems)+" 个,其余已忽略")
 			break
 		}
 		p := strings.TrimSpace(raw)
@@ -121,7 +128,7 @@ func isImagePath(path string) bool {
 	return false
 }
 
-// isVideoPath 按扩展名判断是否视频(与 PickVideos 的 videoExtensions 保持一致)。
+// isVideoPath 按扩展名判断是否视频(与 attachpick.go 文件对话框的 videoExtensions 保持一致)。
 func isVideoPath(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv":
