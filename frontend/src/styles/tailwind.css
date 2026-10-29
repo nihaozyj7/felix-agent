@@ -702,10 +702,9 @@
     animation: none;
   }
   /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开。
-   * position:relative 供下方扫光线(.running::after)定位,不改变文字布局 */
+   * 字色实际由下方的 shimmer 渐变承担(color:transparent),这里保留主色作为兜底 */
   .round-tool-chip.running {
     @apply font-semibold;
-    position: relative;
     color: var(--status);
   }
   /* 相邻工具名之间的分隔(中文逗号,首项不带) */
@@ -713,47 +712,66 @@
     content: '，';
     @apply opacity-60;
   }
-  /* ---- 运行态扫光线:正在执行的那一步 / 思考中 / 等待响应 ----
-   * 早先在运行中的工具名左侧画过一小段 10px 链轨,想表达"推进到这一步";
-   * 但横线夹在工具名之间像一条多余的连接线,还把中文逗号句读割断了——已去掉,
-   * 运行中条目恢复普通的逗号分隔。
-   * 动画本身保留,改成贴着这一类文字下沿的一条细线:从左向右长满,
-   * 读作"进度正走到这里"。绝对定位伪元素,不占排版宽度,
-   * 因此工具条的宽度测量(layoutStrip)与收起逻辑完全不受影响。 */
-  .round-tool-chip.running::after,
-  .round-tools-live::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    /* chip 自身是 overflow:hidden,负值会被裁掉,所以压在文字下沿(bottom:0) */
-    bottom: 0;
-    height: 1.5px;
-    border-radius: 1px;
-    background: var(--status);
-    transform-origin: left center;
-    pointer-events: none;
-    animation: tool-link-fill 900ms var(--ease-out-soft) infinite;
+  /* ---- 运行态动效的演进记录(改这里前先读)----
+   * 第 1 版:运行中的工具名左侧画一小段 10px 链轨,表达"推进到这一步";
+   *         横线夹在工具名之间像多余的连接线,还割断了中文逗号句读 → 去掉。
+   * 第 2 版:改成贴在这类文字下沿的一条主色扫光线(长满再回落)→ 像给文字加了条下划线动画,
+   *         和正文不是一套语言 → 也去掉。
+   * 第 3 版(当前):动画做在文字本体上,见下方 shimmer。 */
+  /* ---- 运行态文字 shimmer:正在执行的那一步 / 思考中 / 等待响应 ----
+   * 光带直接做在文字本体上:字色仍是主色,一道更亮的同色光带从左向右扫过文字本身。
+   * 实现是 background-clip:text —— 文字着色改由背景渐变承担,所以必须 color:transparent。
+   * 前提(已核对):chip 里的转圈 .proc-spin 用 var(--status) 而非 currentColor,
+   * 三球波浪 .wave-dot 用 background:var(--status),都不会被父级的透明字色连带吞掉。
+   * 只动背景绘制,不碰 transform 与布局,工具条的宽度测量(layoutStrip)与收起逻辑不受影响。 */
+  .round-tool-chip.running,
+  .round-tools-live-text {
+    background-image: linear-gradient(
+      90deg,
+      var(--status) 0%,
+      var(--status) 46%,
+      color-mix(in srgb, var(--status) 20%, #ffffff) 50%,
+      var(--status) 54%,
+      var(--status) 100%
+    );
+    /* 背景做成两倍宽:亮带之外的时间仍是实色主色,文字不会闪烁或半透明。
+     * 必须 repeat-x:no-repeat 时背景图一旦移出元素边界,露出的那一段没有底色,
+     * 而字色已被设为透明 → 文字会整段凭空消失(实测深色主题下「思考中」只剩半个字)。
+     * 重复的接缝两端都是实色主色,看不出拼接。 */
+    background-size: 200% 100%;
+    background-repeat: repeat-x;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: tool-text-shimmer 1.6s linear infinite;
   }
+  /* 分隔逗号是后一个 chip 的 ::before,会继承到 color:transparent 而整体消失——
+   * 显式给它主色(与灰条目的逗号同样 60% 不透明度,视觉不变) */
+  .round-tool-chip.running::before {
+    color: var(--status);
+    opacity: 0.6;
+  }
+  /* 用户偏好减少动效时退回纯主色静态文字(不能只停动画:停在某一帧会留下半截渐变) */
   @media (prefers-reduced-motion: reduce) {
-    .round-tool-chip.running::after,
-    .round-tools-live::after { animation: none; transform: scaleX(1); opacity: 0.45; }
+    .round-tool-chip.running,
+    .round-tools-live-text {
+      animation: none;
+      background-image: none;
+      -webkit-background-clip: border-box;
+      background-clip: border-box;
+      color: var(--status);
+    }
   }
   /* 行首那个可见的调用不带前导逗号(左边那条已被收起,否则行首会孤零零一个「，」);
-   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。
-   * 注意:扫光线(::after)不在这份名单里——行首的运行中条目同样正在执行,
-   * 那条线必须留着;只有被收起(stripped)的条目才连扫光线一起不画。 */
+   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。 */
   .round-tool-chip.first-visible::before,
-  .round-tool-chip.stripped::before,
-  .round-tool-chip.stripped::after {
+  .round-tool-chip.stripped::before {
     content: none;
   }
   /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行。
    * 文案主色高亮(与运行中的工具名同色,一眼区分「已成灰的那些」),后面跟三球波浪加载动画。 */
   .round-tools-live {
     @apply flex-none inline-flex items-center gap-1 text-[10.5px] whitespace-nowrap;
-    /* 供下沿扫光线(::after)定位 */
-    position: relative;
     color: var(--status);
     /* 行盒高固定为字号:图形与文字的垂直中心可预期(不受祖先 line-height 影响) */
     line-height: 1;
@@ -1387,11 +1405,13 @@
   from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: none; }
 }
-/* 运行态扫光线的填充(由 .round-tool-chip.running::after / .round-tools-live::after 引用)
- * 从左向右长满,到位后回落到半透明——停在"已到位"而不是一直高亮 */
-@keyframes tool-link-fill {
-  0% { transform: scaleX(0); opacity: 1; }
-  70%, 100% { transform: scaleX(1); opacity: 0.55; }
+/* 运行态文字的 shimmer 光带(由 .round-tool-chip.running / .round-tools-live-text 引用)
+ * 背景宽 200%、亮带居中,背景位置从 120% 走到 -20%:两端亮带都停在文字盒之外,
+ * 循环回转时不会闪一下;全程 linear,读作"持续在处理"。
+ * 1.6s 里亮带只掠过一次,之后回到纯主色 —— 是「间歇扫光」而不是一直高亮。 */
+@keyframes tool-text-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -20% 0; }
 }
 
 /* 滑杆(SettingsModal 温度/阈值滑杆;伪元素无法 @apply,保留普通 CSS) */
