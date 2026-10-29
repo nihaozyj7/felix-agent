@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,9 +129,10 @@ func init() {
 				name     string
 				fps      = p.FPS
 				duration float64
+				rawSec   float64 // 素材原始时长(秒):超上限时用于告知「只分析了前 N 秒」
 			)
 			if len(p.Images) > 0 {
-				name, duration, err = composeFromImages(ctx, tool, p.Images, p.Interval, workDir, out)
+				name, duration, rawSec, err = composeFromImages(ctx, tool, p.Images, p.Interval, workDir, out)
 				if err != nil {
 					return "", err
 				}
@@ -138,7 +140,7 @@ func init() {
 				// 否则极小 interval(如 0.02s)会写出 fps=50 的越界 video_url part。
 				fps = clampFps(1/normalizeInterval(p.Interval), defaultFps)
 			} else {
-				name, duration, err = normalizeFromVideo(ctx, tool, p.Path, p.FPS, defaultFps, out)
+				name, duration, rawSec, err = normalizeFromVideo(ctx, tool, p.Path, p.FPS, defaultFps, out)
 				if err != nil {
 					return "", err
 				}
@@ -151,6 +153,10 @@ func init() {
 			}
 			sizeKB := fileSizeKB(out)
 			desc := fmt.Sprintf("%s(时长约 %.1fs,%s,fps %s,%d KB)", name, duration, videoGeometryLabel(ctx, tool, out), formatFpsShort(fps), sizeKB)
+			if rawSec > float64(video.MaxDurationSec)+0.5 {
+				desc += fmt.Sprintf(";素材原长 %.0fs,超过单次 %d 秒上限,只分析了前 %d 秒",
+					rawSec, video.MaxDurationSec, video.MaxDurationSec)
+			}
 
 			// 当前模型能直接看视频:把视频附带进本轮上下文
 			if agent.VideoCapable(ctx) {
@@ -183,32 +189,41 @@ func init() {
 }
 
 // normalizeFromVideo 把视频规范成 480P 的 mp4:path 模式下走这里。
-// fps 未显式指定时用设置中的默认帧率;返回展示名、时长(秒)、错误。
-func normalizeFromVideo(ctx context.Context, tool video.Tool, src string, fps, defaultFps float64, out string) (string, float64, error) {
+// fps 未显式指定时用设置中的默认帧率;返回展示名、转码后时长(秒)、
+// 素材原时长(秒,超上限时用于告知截断;探测失败为 0)、错误。
+func normalizeFromVideo(ctx context.Context, tool video.Tool, src string, fps, defaultFps float64, out string) (string, float64, float64, error) {
 	full, err := resolveInWorkspace(ctx, src)
 	if err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	if info.IsDir() {
-		return "", 0, fmt.Errorf("%s 是目录,不是视频", src)
+		return "", 0, 0, fmt.Errorf("%s 是目录,不是视频", src)
 	}
 	if !video.IsVideoExt(full) {
-		return "", 0, fmt.Errorf("%s 不是常见视频格式(支持 mp4/mov/mkv/webm/avi 等);若是图片请改用 view_image 或 images 模式", src)
+		return "", 0, 0, fmt.Errorf("%s 不是常见视频格式(支持 mp4/mov/mkv/webm/avi 等);若是图片请改用 view_image 或 images 模式", src)
 	}
 	fps = clampFps(fps, defaultFps)
 	name := relToWorkspace(ctx, full)
+	rawSec := 0.0
+	if probed, perr := tool.Probe(ctx, full); perr == nil {
+		rawSec = probed.Duration.Seconds()
+	}
 	if err := tool.NormalizeVideo(ctx, full, out, fps); err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	duration := 0.0
 	if probed, perr := tool.Probe(ctx, out); perr == nil {
 		duration = probed.Duration.Seconds()
 	}
-	return name, duration, nil
+	if duration <= 0 && rawSec > 0 {
+		// 转码后探不到时长:退化为「素材时长夹到上限」的估值
+		duration = math.Min(rawSec, float64(video.MaxDurationSec))
+	}
+	return name, duration, rawSec, nil
 }
 
 // clampFps 把帧率夹到 0.1~10;未指定(<=0)时用设置中的默认值。
@@ -223,28 +238,29 @@ func clampFps(fps, fallback float64) float64 {
 }
 
 // composeFromImages 把一组连续图片按 interval 合成 480P mp4:images 模式下走这里。
-// 返回展示名(首帧路径 + 张数)、合成后时长(秒)、错误。
-func composeFromImages(ctx context.Context, tool video.Tool, images []string, interval float64, workDir, out string) (string, float64, error) {
+// 返回展示名(首帧路径 + 张数)、合成后时长(秒,已按 MaxDurationSec 截断)、
+// 素材原时长(帧数 × interval)、错误。
+func composeFromImages(ctx context.Context, tool video.Tool, images []string, interval float64, workDir, out string) (string, float64, float64, error) {
 	if len(images) < 2 {
-		return "", 0, fmt.Errorf("images 至少需要 2 张连续图片帧(当前 %d 张)", len(images))
+		return "", 0, 0, fmt.Errorf("images 至少需要 2 张连续图片帧(当前 %d 张)", len(images))
 	}
 	if len(images) > video.MaxFrames {
-		return "", 0, fmt.Errorf("images 一次最多 %d 张(当前 %d 张),请先挑选关键帧或调大 interval", video.MaxFrames, len(images))
+		return "", 0, 0, fmt.Errorf("images 一次最多 %d 张(当前 %d 张),请先挑选关键帧或调大 interval", video.MaxFrames, len(images))
 	}
 	interval = normalizeInterval(interval)
 	dir := filepath.Join(workDir, "frames")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	var firstName string
 	for i, p := range images {
 		full, err := resolveInWorkspace(ctx, p)
 		if err != nil {
-			return "", 0, err
+			return "", 0, 0, err
 		}
 		dst := filepath.Join(dir, fmt.Sprintf("f_%05d.jpg", i+1))
 		if err := writeFrameJPEG(full, dst, video.MaxHeight); err != nil {
-			return "", 0, fmt.Errorf("第 %d 帧 %s 无法读取:%v", i+1, p, err)
+			return "", 0, 0, fmt.Errorf("第 %d 帧 %s 无法读取:%v", i+1, p, err)
 		}
 		if i == 0 {
 			firstName = relToWorkspace(ctx, full)
@@ -252,12 +268,13 @@ func composeFromImages(ctx context.Context, tool video.Tool, images []string, in
 	}
 	frames, err := listJPEGFrames(dir)
 	if err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	if err := tool.ComposeImages(ctx, frames, out, interval); err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
-	return fmt.Sprintf("%s 等 %d 帧", firstName, len(frames)), float64(len(frames)) * interval, nil
+	rawSec := float64(len(frames)) * interval
+	return fmt.Sprintf("%s 等 %d 帧", firstName, len(frames)), math.Min(rawSec, float64(video.MaxDurationSec)), rawSec, nil
 }
 
 // writeFrameJPEG 读取一张图片,超过高度上限时等比缩小,统一重编码为 JPEG 写到 dst。

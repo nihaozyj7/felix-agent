@@ -105,6 +105,43 @@ func TestMediaPlaceholderText(t *testing.T) {
 	}
 }
 
+// TestEstimateVideoPartTokens 校验视频估算按 fps 缩放:越长/帧率越高的视频估算越大,
+// 且有上下限(旧实现取定值 8000,长视频严重低估)。
+func TestEstimateVideoPartTokens(t *testing.T) {
+	low := estimateVideoPartTokens(0.5)
+	def := estimateVideoPartTokens(2)
+	high := estimateVideoPartTokens(10)
+	if !(low < def && def < high) {
+		t.Fatalf("估算应随 fps 递增:0.5fps=%d 2fps=%d 10fps=%d", low, def, high)
+	}
+	if def != EstimateVideoTokens {
+		t.Fatalf("2fps 默认估算 = %d, 期望 %d", def, EstimateVideoTokens)
+	}
+	if def <= 8000 {
+		t.Fatalf("默认估算 %d 应明显高于旧定值 8000(长视频低估)", def)
+	}
+	if got := estimateVideoPartTokens(0); got != def {
+		t.Fatalf("未给 fps 时应用默认口径:%d vs %d", got, def)
+	}
+	if high > estimateVideoTokensMax {
+		t.Fatalf("估算未封顶:%d > %d", high, estimateVideoTokensMax)
+	}
+	if low < estimateVideoTokensMin {
+		t.Fatalf("估算未兜底:%d < %d", low, estimateVideoTokensMin)
+	}
+}
+
+// TestEstimateVideoTokensUsesPartFPS 校验消息估算读 part 里的 fps:
+// 同一段视频 fps 越高,估出的 token 越多。
+func TestEstimateVideoTokensUsesPartFPS(t *testing.T) {
+	slow := []map[string]any{userMessageWithMedia("", nil, []VisionVideo{{DataURI: "data:video/mp4;base64,AA", FPS: 1}})}
+	fast := []map[string]any{userMessageWithMedia("", nil, []VisionVideo{{DataURI: "data:video/mp4;base64,AA", FPS: 8}})}
+	if EstimateMessagesTokens(fast) <= EstimateMessagesTokens(slow) {
+		t.Fatalf("高 fps 视频应估得更多:fast=%d slow=%d",
+			EstimateMessagesTokens(fast), EstimateMessagesTokens(slow))
+	}
+}
+
 // TestEstimateVideoTokens 校验带视频的消息 token 估算把视频计入(不再只算文本)。
 func TestEstimateVideoTokens(t *testing.T) {
 	plain := []map[string]any{{"role": "user", "content": "hi"}}

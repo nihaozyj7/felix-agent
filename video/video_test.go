@@ -82,6 +82,34 @@ func TestNewToolFileHint(t *testing.T) {
 	}
 }
 
+// TestNormalizeArgsDurationCap 校验转码命令带 -t 截断(单次视频不超过 MaxDurationSec 秒)。
+func TestNormalizeArgsDurationCap(t *testing.T) {
+	args := normalizeArgs("in.mp4", "out.mp4", 2)
+	idx := -1
+	for i, a := range args {
+		if a == "-t" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx+1 >= len(args) {
+		t.Fatalf("转码命令缺少 -t 截断参数:%v", args)
+	}
+	if args[idx+1] != formatFps(float64(MaxDurationSec)) {
+		t.Fatalf("-t 值 = %q, 期望 %q", args[idx+1], formatFps(float64(MaxDurationSec)))
+	}
+	// -t 必须在 -i 之后(输出侧截断),否则会把输入本身当限制选项
+	iIdx := -1
+	for i, a := range args {
+		if a == "-i" {
+			iIdx = i
+		}
+	}
+	if iIdx < 0 || idx < iIdx {
+		t.Fatalf("-t 应位于 -i 之后(输出侧):%v", args)
+	}
+}
+
 // TestResolveToolInvalidHint 校验显式给出但无效的 ffmpeg 路径会报错(而不是静默回退)。
 func TestResolveToolInvalidHint(t *testing.T) {
 	if _, err := resolveTool(filepath.Join(t.TempDir(), "not-exist", "ffmpeg"), "ffmpeg"); err == nil {

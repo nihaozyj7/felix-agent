@@ -29,6 +29,11 @@ const (
 	MaxSourceBytes = 32 << 20
 	// MaxFrames 单次输入图片序列的帧数上限(图片合成视频用)。
 	MaxFrames = 300
+	// MaxDurationSec 单次送入上下文/合成视频的时长上限(秒)。
+	// 视频按帧计 token:2fps × 60s = 120 帧已是中等规模,再长会让单条消息
+	// 吃掉大半个上下文窗口(且压缩只能整段丢弃,信息损失极大)。
+	// 超出部分直接截掉,由调用方(工具侧)在描述里告知模型「只有前 60s」。
+	MaxDurationSec = 60
 )
 
 // Tool 一组已定位的 ffmpeg/ffprobe 可执行文件。
