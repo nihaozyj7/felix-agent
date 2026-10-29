@@ -1426,16 +1426,19 @@ const revealAttachment = async (path: string): Promise<void> => {
   }
 };
 
-/** 读取附件内容(HTML 预览;失败返回 null) */
+/** 读取交付文件的文本内容(卡片「查看」/源码预览):走 ReadTextPreview,
+ * 与气泡路径预览同一条通路,不受工作区限制(用户看的是自己磁盘上的交付物),
+ * 内容超过 1MB 时后端截断,这里提示一句。 */
 const readAttachment = async (path: string): Promise<string | null> => {
   const go = window.go;
-  if (!go?.main?.App?.ReadAttachment || !active.value) return null;
+  if (!go?.main?.App?.ReadTextPreview) return null;
   try {
-    const res = await go.main.App.ReadAttachment(active.value.id, path);
+    const res: TextPreview = await go.main.App.ReadTextPreview(path);
     if (res.error) {
       toastMsg(res.error);
       return null;
     }
+    if (res.truncated) toastMsg('文件过大,仅显示前 1MB');
     return res.content;
   } catch {
     return null;
