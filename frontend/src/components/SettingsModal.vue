@@ -1100,6 +1100,22 @@ const sendHint = computed(
                   </label>
                 </div>
               </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  后续推荐<small>回复正常结束后,用当前对话模型(关闭思考)推荐几条你接下来可能发送的内容,点击即可直接发送</small>
+                </div>
+                <div class="setting-ctrl">
+                  <label class="switch" :title="draft.followupSuggest ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.followupSuggest"
+                      @change="set('followupSuggest', ($event.target as HTMLInputElement).checked)"
+                      aria-label="后续推荐"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
             </div>
 
             <div class="section">

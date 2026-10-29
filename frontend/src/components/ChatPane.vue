@@ -20,6 +20,7 @@ import type { ToolAsk } from './ToolAskBar.vue';
 import FormPanel from './FormPanel.vue';
 import type { FormAsk } from './FormPanel.vue';
 import SendQueue from './SendQueue.vue';
+import SuggestBar from './SuggestBar.vue';
 
 const props = defineProps<{
   convId: string;
@@ -117,6 +118,12 @@ const props = defineProps<{
   onOpenPath: (path: string) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
+  /** 后续推荐:回复正常结束后推荐给用户一键发送的短句(空 = 不显示) */
+  suggestions: string[];
+  /** 点击某条推荐:直接作为新消息发送 */
+  onPickSuggestion: (text: string) => void;
+  /** 收起推荐条 */
+  onCloseSuggestions: () => void;
 }>();
 
 /* 对话导航浮层开关 */
@@ -281,6 +288,7 @@ defineExpose({ jumpToMsg, focusComposer });
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
     <FormPanel :form="formAsk" :countdown="formCountdown" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
     <SendQueue :queued="queued" :on-send-now="onSendQueuedNow" :on-remove="onRemoveQueued" />
+    <SuggestBar :items="suggestions" :on-pick="onPickSuggestion" :on-close="onCloseSuggestions" />
     <Composer
       ref="composerRef"
       :model="model"

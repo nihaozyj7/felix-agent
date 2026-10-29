@@ -137,6 +137,19 @@ export interface WailsMetaResult {
   error: string;
 }
 
+/** 后续推荐的输入:当前对话模型 + 最近的用户提问 + AI 最后一条回复(截取在后端做) */
+export interface WailsSuggestInput {
+  model: string;
+  userMessages: string[];
+  lastReply: string;
+}
+
+/** 后续推荐结果:items 为空且 error 非空 = 本次没生成成功 */
+export interface WailsSuggestResult {
+  items: string[];
+  error: string;
+}
+
 export interface WailsModelListRequest {
   baseURL: string;
   apiKey: string;
@@ -253,6 +266,8 @@ declare global {
           StartStream: (req: WailsStreamRequest) => void;
           StopStream: (requestId: string) => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
+          /** 回复正常结束后生成几条可一键发送的推荐短句(当前模型 + 关闭思考) */
+          GenerateSuggestions: (input: WailsSuggestInput) => Promise<WailsSuggestResult>;
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;

@@ -92,6 +92,12 @@ var promptSpecs = []promptSpec{
 		Vars:  []string{"Conversation 被压缩的对话片段"},
 	},
 	{
+		Key:   "suggest",
+		Title: "后续推荐",
+		Desc:  "回复正常结束后预测用户接下来可能发送的几句话(推荐条)",
+		Vars:  []string{"UserMessages 最近几次用户提问(每条截前/后 30 字)", "LastReply AI 最后回复的末尾 500 字", "Count 最多推荐条数"},
+	},
+	{
 		Key:   "attach_note",
 		Title: "附件清单",
 		Desc:  "随消息附带文件/文件夹/图片/视频时,追加在用户原话之后的本地路径清单(不含任何使用指导)",
