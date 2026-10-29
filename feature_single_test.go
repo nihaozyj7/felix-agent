@@ -349,16 +349,16 @@ func TestListDirReadWriteFileGrepTools(t *testing.T) {
 	}
 }
 
-/* ---------------- remember / forget ---------------- */
+/* ---------------- memory ---------------- */
 
 func TestRememberForgetTools(t *testing.T) {
 	ws := t.TempDir()
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
-	tool := findBuiltinTool("remember")
+	tool := findBuiltinTool("memory")
 	if tool == nil {
-		t.Fatal("remember 缺失")
+		t.Fatal("memory 缺失")
 	}
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"note":"用户偏好简体中文","scope":"project"}`)); err != nil {
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"action":"add","note":"用户偏好简体中文","scope":"project"}`)); err != nil {
 		t.Fatal(err)
 	}
 	mem, err := os.ReadFile(filepath.Join(ws, memoryFile))
@@ -373,9 +373,9 @@ func TestRememberForgetTools(t *testing.T) {
 	if !strings.Contains(sys, "用户偏好简体中文") {
 		t.Fatal("记忆未注入 system prompt")
 	}
-	// forget 删除
-	tool = findBuiltinTool("forget")
-	res, err := tool.Handler(ctx, json.RawMessage(`{"keyword":"简体中文","scope":"project"}`))
+	// memory(action=remove) 删除
+	tool = findBuiltinTool("memory")
+	res, err := tool.Handler(ctx, json.RawMessage(`{"action":"remove","keyword":"简体中文","scope":"project"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,8 +386,8 @@ func TestRememberForgetTools(t *testing.T) {
 	if strings.Contains(string(mem), "用户偏好") {
 		t.Fatal("记忆未删除干净")
 	}
-	// forget 未命中
-	res, err = tool.Handler(ctx, json.RawMessage(`{"keyword":"不存在","scope":"project"}`))
+	// remove 未命中
+	res, err = tool.Handler(ctx, json.RawMessage(`{"action":"remove","keyword":"不存在","scope":"project"}`))
 	if err != nil || !strings.Contains(res, "未找到") {
 		t.Fatalf("forget miss res = %q err=%v", res, err)
 	}
@@ -397,12 +397,12 @@ func TestRememberForgetTools(t *testing.T) {
 func TestRememberForgetGlobal(t *testing.T) {
 	isolateAppData(t)
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), t.TempDir())
-	tool := findBuiltinTool("remember")
+	tool := findBuiltinTool("memory")
 	if tool == nil {
-		t.Fatal("remember 缺失")
+		t.Fatal("memory 缺失")
 	}
 	// 写入全局记忆(全局不需要工作区)
-	res, err := tool.Handler(ctx, json.RawMessage(`{"note":"用户喜欢蓝色主题","scope":"global"}`))
+	res, err := tool.Handler(ctx, json.RawMessage(`{"action":"add","note":"用户喜欢蓝色主题","scope":"global"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,14 +420,14 @@ func TestRememberForgetGlobal(t *testing.T) {
 		t.Fatalf("全局记忆未注入 system prompt: %q", sys)
 	}
 	// scope 缺失报错
-	if _, err := tool.Handler(ctx, json.RawMessage(`{"note":"x"}`)); err == nil || !strings.Contains(err.Error(), "scope") {
+	if _, err := tool.Handler(ctx, json.RawMessage(`{"action":"add","note":"x"}`)); err == nil || !strings.Contains(err.Error(), "scope") {
 		t.Fatalf("缺 scope 应报错,got %v", err)
 	}
-	// forget 全局删除
-	tool = findBuiltinTool("forget")
-	res, err = tool.Handler(ctx, json.RawMessage(`{"keyword":"蓝色主题","scope":"global"}`))
+	// remove 全局删除
+	tool = findBuiltinTool("memory")
+	res, err = tool.Handler(ctx, json.RawMessage(`{"action":"remove","keyword":"蓝色主题","scope":"global"}`))
 	if err != nil || !strings.Contains(res, "已删除 1 条") {
-		t.Fatalf("forget global res = %q err=%v", res, err)
+		t.Fatalf("remove global res = %q err=%v", res, err)
 	}
 	data, _ = os.ReadFile(filepath.Join(dir, globalMemoryFile))
 	if strings.Contains(string(data), "蓝色主题") {

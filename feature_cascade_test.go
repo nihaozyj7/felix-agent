@@ -417,13 +417,13 @@ func TestCascadeUnknownTool(t *testing.T) {
 	}
 }
 
-// 记忆流:agent 调用 remember 写入 MEMORY.md → 注入 system prompt
+// 记忆流:agent 调用 memory(action=add) 写入 MEMORY.md → 注入 system prompt
 func TestCascadeMemoryViaAgent(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"remember","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"note\":\"记住:使用简体中文\",\"scope\":\"project\"}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"memory","arguments":""}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"action\":\"add\",\"note\":\"记住:使用简体中文\",\"scope\":\"project\"}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"已记住"}}]}`,

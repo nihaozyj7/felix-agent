@@ -556,7 +556,7 @@ func labSetup(t *testing.T, env labEnv, disabledSkills []string) *App {
 	// 探索任务只保留只读工具:避免模型顺手改文件 / 弹表单 / 递归
 	cfg.DisabledTools = []string{
 		"write", "edit", "run_command", "ask_user", "show_files",
-		"remember", "forget", "background",
+		"memory", "background",
 	}
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
@@ -764,4 +764,3 @@ func boolSuffix(hit bool) string {
 	}
 	return ""
 }
-

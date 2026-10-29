@@ -12,22 +12,21 @@ import "felix/builtinmcp"
 
 // builtinToolLabels 内置工具的中文显示名
 var builtinToolLabels = map[string]string{
-	"ls":              "列出目录",
-	"read":            "读取文件",
-	"write":           "写入文件",
-	"edit":            "编辑文件",
-	"glob":            "搜索文件",
-	"grep":            "搜索文本",
-	"remember":        "记住",
-	"forget":          "忘记",
-	"use_skill":       "加载技能",
-	"ask_user":        "向你提问",
-	"show_files":      "展示文件",
-	"run_command":     "执行命令",
-	"background":      "后台任务",
-	"view_image":      "读图",
-	"view_video":      "看视频",
-	"web_fetch":       "网页抓取",
+	"ls":          "列出目录",
+	"read":        "读取文件",
+	"write":       "写入文件",
+	"edit":        "编辑文件",
+	"glob":        "搜索文件",
+	"grep":        "搜索文本",
+	"memory":      "记忆",
+	"use_skill":   "加载技能",
+	"ask_user":    "向你提问",
+	"show_files":  "展示文件",
+	"run_command": "执行命令",
+	"background":  "后台任务",
+	"view_image":  "读图",
+	"view_video":  "看视频",
+	"web_fetch":   "网页抓取",
 }
 
 // mcpServerLabels MCP 服务的中文显示名(未登记的沿用服务名本身)
