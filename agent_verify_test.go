@@ -165,7 +165,8 @@ func TestOutsideWorkspaceWrite(t *testing.T) {
 	}
 }
 
-// 验证变更文件登记:去重、存相对工作区路径;attachChangedFiles 只包含存在的文件
+// 验证变更文件登记:去重、存相对工作区路径(登记本身不再触发自动展示,
+// 交付由模型按需调用 show_files 完成)
 func TestChangedFiles(t *testing.T) {
 	ws := t.TempDir()
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
@@ -186,7 +187,7 @@ func TestChangedFiles(t *testing.T) {
 	noteChangedFile(ctx, f1)
 	noteChangedFile(ctx, f1) // 重复登记应去重
 	noteChangedFile(ctx, f2)
-	noteChangedFile(ctx, filepath.Join(ws, "gone.txt")) // 不存在的文件登记后可被展示层跳过
+	noteChangedFile(ctx, filepath.Join(ws, "gone.txt"))
 
 	lst := *ctxChangedFiles(ctx)
 	if len(lst) != 3 {
@@ -194,15 +195,6 @@ func TestChangedFiles(t *testing.T) {
 	}
 	if lst[0] != "a.txt" {
 		t.Errorf("首个登记应为相对路径 a.txt,got %q", lst[0])
-	}
-
-	atts := attachChangedFiles(ctx)
-	if len(atts) != 2 {
-		t.Fatalf("展示附件数量 = %d, want 2(不存在的文件应跳过)", len(atts))
-	}
-	names := attsNames(atts)
-	if len(names) != 2 || names[0] != "a.txt" || names[1] != "b.md" {
-		t.Errorf("附件名 = %v", names)
 	}
 }
 

@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -84,8 +83,9 @@ func ChangedFiles(ctx context.Context) *[]string {
 	return nil
 }
 
-// NoteChangedFile 写工具成功修改文件后登记,供消息末尾以附件形式展示。
-// 存相对工作区路径(去重)。
+// NoteChangedFile 写工具成功修改文件后登记(存相对工作区路径,去重)。
+// 目前只登记、不再自动展示:文件交付改由模型按需调用 show_files(见 tools_extra.go),
+// 「改了什么」可由 git 历史查看,自动罗列全部变更只是噪音。
 func NoteChangedFile(ctx context.Context, full string) {
 	lst := ChangedFiles(ctx)
 	if lst == nil {
@@ -126,35 +126,6 @@ func NoteAttachedFile(ctx context.Context, a Attachment) {
 		}
 	}
 	*lst = append(*lst, a)
-}
-
-// AttachChangedFiles 把本次写操作变更的文件组装为 show_files 附件列表
-// (已删除的文件跳过;按登记顺序展示)。
-func AttachChangedFiles(ctx context.Context) []Attachment {
-	lst := ChangedFiles(ctx)
-	if lst == nil {
-		return nil
-	}
-	out := make([]Attachment, 0, len(*lst))
-	for _, rel := range *lst {
-		full := rel
-		if !filepath.IsAbs(full) {
-			full = filepath.Join(Workspace(ctx), rel)
-		}
-		if info, err := os.Stat(full); err == nil && !info.IsDir() {
-			out = append(out, Attachment{Path: full, Name: filepath.Base(full), Size: info.Size()})
-		}
-	}
-	return out
-}
-
-// AttsNames 提取附件文件名列表(供工具结果文案展示)。
-func AttsNames(atts []Attachment) []string {
-	names := make([]string, 0, len(atts))
-	for _, a := range atts {
-		names = append(names, a.Name)
-	}
-	return names
 }
 
 /* ---------------- 图片附图(view_image 用) ---------------- */

@@ -577,16 +577,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
 			}
-			// 变更文件展示:本次写工具修改过的文件以 show_files 附件形式排在回复末尾
-			if atts := AttachChangedFiles(actx); len(atts) > 0 {
-				callId := "stream-changed-files"
-				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: "show_files", Round: round})
-				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: "show_files",
-					Result:      fmt.Sprintf("已修改 %d 个文件:%s", len(atts), strings.Join(AttsNames(atts), "、")),
-					Attachments: atts})
-			}
+			// 变更文件不再自动罗列:交付什么由模型用 show_files 决定(见 tools_extra.go)
 			firstMs := int64(0)
 			if !firstResp.IsZero() {
 				firstMs = firstResp.Sub(start).Milliseconds()
