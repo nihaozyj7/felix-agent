@@ -14,6 +14,9 @@ const AUTO_SCAN_MS = 5000;
 /** 粗粒度深比较:结果相同就不更新,避免无谓的界面抖动 */
 const sameJSON = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** Go 侧可能返回 nil / 非数组(异常时),统一归一成数组,避免下游 .find/.some 抛错 */
+const asStatusList = (v: unknown): MCPStatus[] => (Array.isArray(v) ? (v as MCPStatus[]) : []);
+
 export interface UseSettingsScanOptions {
   /** MCP:刷新连接并返回状态(会按当前设置重连) */
   onRefreshMCP: () => Promise<MCPStatus[]>;
@@ -53,7 +56,7 @@ export function useSettingsScan(opts: UseSettingsScanOptions) {
       const api = window.go?.main?.App;
       if (!api?.MCPStatusList) return;
       const st = await api.MCPStatusList();
-      if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
+      if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = asStatusList(st);
     } catch {
       /* 轮询失败静默忽略:界面保留上一次结果 */
     }
@@ -64,7 +67,7 @@ export function useSettingsScan(opts: UseSettingsScanOptions) {
     if (full) {
       try {
         const st = await opts.onRefreshMCP();
-        if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = st;
+        if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = asStatusList(st);
         mcpError.value = null;
       } catch (e) {
         mcpError.value = e instanceof Error ? e.message : String(e);
