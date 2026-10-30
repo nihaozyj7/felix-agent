@@ -42,6 +42,67 @@ const (
 //   - xAI Grok 4.x:reasoning_effort(低/中/高),关闭不可靠 → off 时只不注入
 //   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
+// ThinkingOption 思考下拉里的一项。
+// Value 与 ThinkingParamFor 的 level 取值一致;Label 是该档位在此模型下的说法
+// (只有开关的模型把强度档折叠成「开启思考」);Desc 说明这一档实际下发什么。
+type ThinkingOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Desc  string `json:"desc,omitempty"`
+}
+
+// 思考模式形态:决定前端思考下拉长什么样
+const (
+	// CapsModeLevel 可关闭 + 多档强度(reasoning_effort / thinking_budget)
+	CapsModeLevel = "level"
+	// CapsModeSwitch 只有开/关,无强度档
+	CapsModeSwitch = "switch"
+	// CapsModeAlways 思考始终开启,只能调强度(无法关闭)
+	CapsModeAlways = "always"
+	// CapsModeNone 未收录规则:不下发任何思考参数,选择不生效
+	CapsModeNone = "none"
+)
+
+// ThinkingCaps 一个模型的思考模式能力。前端思考下拉完全由它驱动:
+// 「哪些档位可选、每档叫什么、为什么不可关」都只在这里定义一份。
+type ThinkingCaps struct {
+	Model   string           `json:"model"`
+	Mode    string           `json:"mode"`
+	Options []ThinkingOption `json:"options"`
+	Note    string           `json:"note"`
+}
+
+// 通用档位(各家族按能力挑用;每档措辞与下拉标签保持同一套说法)
+var (
+	optOff     = ThinkingOption{Value: ThinkingOff, Label: "关闭思考", Desc: "下发关闭参数,不产生思考过程"}
+	optOffNoop = ThinkingOption{Value: ThinkingOff, Label: "跟随默认", Desc: "该模型无法关闭思考:此档不下发参数,由服务端默认"}
+	optLow     = ThinkingOption{Value: ThinkingLow, Label: "低强度", Desc: "低思考强度:更快更省"}
+	optMedium  = ThinkingOption{Value: ThinkingMedium, Label: "中强度"}
+	optHigh    = ThinkingOption{Value: ThinkingHigh, Label: "高强度", Desc: "最高思考强度:更慢更贵"}
+	optOn      = ThinkingOption{Value: ThinkingMedium, Label: "开启思考", Desc: "该模型只有开/关:开启即按最高强度思考"}
+	optFixed   = ThinkingOption{Value: ThinkingMedium, Label: "固定开启", Desc: "纯推理模型:思考始终开启,不能关闭或调强度"}
+)
+
+// levelsWithOff 全档:可关闭 + 三档强度(关闭是真下发关闭参数)
+func levelsWithOff() []ThinkingOption {
+	return []ThinkingOption{optOff, optLow, optMedium, optHigh}
+}
+
+// levelsNoOff 只能调强度:off 档退化为「跟随默认」(不下发参数)
+func levelsNoOff() []ThinkingOption {
+	return []ThinkingOption{optOffNoop, optLow, optMedium, optHigh}
+}
+
+// levelsSwitch 只有开/关:强度档折叠为一项「开启思考」
+func levelsSwitch() []ThinkingOption {
+	return []ThinkingOption{optOff, optOn}
+}
+
+// levelsStrength 不可关闭且只能调强度(始终开启)
+func levelsStrength() []ThinkingOption {
+	return []ThinkingOption{optLow, optMedium, optHigh}
+}
+
 var thinkingStrengthRules = []struct {
 	Keys   []string
 	Params func(level string) map[string]any
@@ -169,6 +230,124 @@ var thinkingStrengthRules = []struct {
 		}
 		return map[string]any{"reasoning_effort": "high"}
 	}},
+	// Anthropic Claude:官方无 OpenAI 兼容端点,不下发思考参数(交由网关默认)
+	{Keys: []string{"claude", "anthropic"}, Params: func(level string) map[string]any {
+		return nil
+	}},
+}
+
+// thinkingCapsRules 各家族的「思考模式能力」:Keys 与 thinkingStrengthRules 逐条一一
+// 对应(顺序与写法完全一致)。改一处必须同步另一处,TestThinkingCapsParity 会校验,
+// 避免「下拉显示的档位」与「实际下发的参数」两套真相漂移。
+var thinkingCapsRules = []struct {
+	Keys []string
+	Caps ThinkingCaps
+}{
+	// GPT-6 Astra / 6.1 Sol:不可关闭思考,只能调强度
+	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsNoOff(),
+		Note:    "GPT-6 Astra / Sol 不可关闭思考,只能调推理强度(关闭档不下发参数,即服务端默认)",
+	}},
+	// OpenAI 推理系列:effort 可到 none,真关闭
+	{Keys: []string{"gpt-6", "gpt-5", "o3", "o4", "codex"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsWithOff(),
+		Note:    "OpenAI 推理系列:reasoning_effort 可调到 none 真正关闭思考",
+	}},
+	// DeepSeek V4:开关 + 强度(无中档,中强度按高强度下发)
+	{Keys: []string{"deepseek"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsWithOff(),
+		Note:    "DeepSeek V4:thinking 开关 + reasoning_effort 强度(没有中档,中强度按高强度下发)",
+	}},
+	// 通义千问混合思考:开关 + 思考预算
+	{Keys: []string{"qwen"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsWithOff(),
+		Note:    "通义千问混合思考:开关 + 思考预算(低 1K / 中 4K / 高 8K token)",
+	}},
+	// Kimi K3.1:始终开启,只能调强度
+	{Keys: []string{"kimi-k3.1", "moonshot-k3.1"}, Caps: ThinkingCaps{
+		Mode:    CapsModeAlways,
+		Options: levelsStrength(),
+		Note:    "Kimi K3.1 始终开启思考,只能调强度(中→high、高→max)",
+	}},
+	// Kimi K3:只能调强度,关闭不可确认
+	{Keys: []string{"kimi-k3", "moonshot-k3"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsNoOff(),
+		Note:    "Kimi K3 只能调强度,无法确认可关闭(关闭档不下发参数)",
+	}},
+	// Kimi K2 及更早:只有开关
+	{Keys: []string{"kimi", "moonshot"}, Caps: ThinkingCaps{
+		Mode:    CapsModeSwitch,
+		Options: levelsSwitch(),
+		Note:    "Kimi 旧版只有思考开关,没有强度档",
+	}},
+	// GLM / 智谱:只有开关
+	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Caps: ThinkingCaps{
+		Mode:    CapsModeSwitch,
+		Options: levelsSwitch(),
+		Note:    "智谱 GLM 只有思考开关(thinking.type),没有强度档",
+	}},
+	// 豆包:只有开关
+	{Keys: []string{"doubao", "byteplus", "seed"}, Caps: ThinkingCaps{
+		Mode:    CapsModeSwitch,
+		Options: levelsSwitch(),
+		Note:    "豆包只有思考开关(thinking.type),没有强度档",
+	}},
+	// Gemini 3.x / 4:只能调强度
+	{Keys: []string{"gemini"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsNoOff(),
+		Note:    "Gemini 3.x / 4 只能调推理强度(不支持 minimal),关闭档不下发参数",
+	}},
+	// Grok 4.x:只能调强度
+	{Keys: []string{"grok"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsNoOff(),
+		Note:    "Grok 4.x 只能调推理强度,关闭不可靠(关闭档不下发参数)",
+	}},
+	// Claude:不下发思考参数(off 档只能是「跟随默认」,不能承诺关闭)
+	{Keys: []string{"claude", "anthropic"}, Caps: ThinkingCaps{
+		Mode:    CapsModeNone,
+		Options: levelsNoOff(),
+		Note:    "Claude 无 OpenAI 兼容的思考参数:选择不生效,由网关/服务端默认",
+	}},
+}
+
+// ThinkingCapabilities 返回模型对应的思考模式能力(前端思考下拉据此自适应)。
+// 纯推理模型(reasoner/thinking)固定开启;未收录的模型给强度档但 off 档写作
+// 「跟随默认」并注明「选择不生效」——与 ThinkingParamFor 的实际行为一致(不下发参数)。
+func ThinkingCapabilities(model string) ThinkingCaps {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return ThinkingCaps{Model: model, Mode: CapsModeNone, Options: levelsNoOff(), Note: "尚未选择模型"}
+	}
+	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
+		return ThinkingCaps{
+			Model:   model,
+			Mode:    CapsModeAlways,
+			Options: []ThinkingOption{optFixed},
+			Note:    "纯推理模型:思考始终开启,不能关闭或调强度",
+		}
+	}
+	for _, rule := range thinkingCapsRules {
+		for _, k := range rule.Keys {
+			if strings.Contains(m, k) {
+				caps := rule.Caps
+				caps.Model = model
+				return caps
+			}
+		}
+	}
+	return ThinkingCaps{
+		Model:   model,
+		Mode:    CapsModeNone,
+		Options: levelsNoOff(),
+		Note:    "未收录该模型的思考参数:选择不生效,由服务端默认",
+	}
 }
 
 // ThinkingParamFor 按模型名与思考强度返回注入参数;纯推理模型
@@ -419,7 +598,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 						CacheRead int `json:"cache_read"`
 					} `json:"tokens"`
 				} `json:"opencode"`
-				PromptTokensDetails   *struct {
+				PromptTokensDetails *struct {
 					CachedTokens int `json:"cached_tokens"`
 				} `json:"prompt_tokens_details"`
 				CompletionTokensDetails *struct {
