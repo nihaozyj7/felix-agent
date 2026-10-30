@@ -1189,15 +1189,18 @@ const continueReply = (convId: string, aiMsgId: string) => {
   });
 };
 
-/** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活 */
+/** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活。
+ *  工作区沿用源对话(ReuseWorkspace 登记同一路径)——分叉的目的是继承上下文继续工作,
+ *  换一份空白工作区会让新对话读不到已有代码。 */
 const forkFrom = (convId: string, aiMsgId: string) => {
   const conv = conversations.value.find((c) => c.id === convId);
   if (!conv) return;
   const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
   const base = idx >= 0 ? conv.messages.slice(0, idx + 1) : conv.messages.slice();
   const id = uid();
-  /* 新对话是全新的空仓库:父对话的 headCommit 在这里不存在,带上会让「回退到此回复」
-   * 拿一个解析不到的 hash 去回退(报「该版本不存在」)。所以复制消息时剔除它。 */
+  /* 分叉与源对话共享同一个仓库,headCommit 其实解析得到;但它指向的是源对话某轮之后的状态,
+   * 在分叉对话里点「回退到此回复」会把共享工作区的代码也一起回退(源对话跟着变)。
+   * 复制消息时剔除它,分叉对话里的回退就只截断消息、不动代码。 */
   const forked = base.map((m) => {
     const copy = { ...m };
     delete copy.headCommit;
@@ -1207,10 +1210,21 @@ const forkFrom = (convId: string, aiMsgId: string) => {
     title: conv.title,
     summary: conv.summary,
     messages: forked,
+    workspace: conv.workspace || '',
   });
   setChat((s) => ({ conversations: [newConv, ...s.conversations], activeId: id }));
-  ensureConvWorkspace(id);
-  toastMsg('已分叉到新对话');
+  const go = window.go;
+  if (go?.main?.App?.ReuseWorkspace) {
+    go.main.App.ReuseWorkspace(id, conv.id)
+      .then((path: string) => {
+        if (path) patchConv(id, { workspace: path });
+      })
+      .catch(() => undefined);
+  } else {
+    /* 预览模式等无宿主时退化为新建默认工作区 */
+    ensureConvWorkspace(id);
+  }
+  toastMsg('已分叉到新对话(沿用原工作区)');
 };
 
 /* ---------- 回退到此回复(气泡操作) ---------- */
