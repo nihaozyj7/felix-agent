@@ -135,7 +135,7 @@ func TestScreenshotToolRegistered(t *testing.T) {
 	if err := json.Unmarshal(schema, &parsed); err != nil {
 		t.Fatalf("schema 不是合法 JSON: %v", err)
 	}
-	for _, name := range []string{"url", "path", "html", "baseDir", "viewports"} {
+	for _, name := range []string{"url", "path", "html", "baseDir", "viewports", "fullPage", "maxHeight"} {
 		if _, ok := parsed.Properties[name]; !ok {
 			t.Fatalf("schema 缺少 %s", name)
 		}
@@ -289,6 +289,83 @@ func skipIfNoBrowser(t *testing.T, err error) {
 	t.Helper()
 	if strings.Contains(err.Error(), "未找到可用的 Edge/Chrome") {
 		t.Skipf("本机无可用浏览器,跳过: %v", err)
+	}
+}
+
+/* ---------------- R4:视口上限与整页截图 ---------------- */
+
+func TestClampViewportArgs(t *testing.T) {
+	// 超过 4 个:只保留前 4 个,并报告丢弃个数
+	args := []shotViewportArg{
+		{Width: 375, Height: 812},
+		{Width: 768, Height: 1024},
+		{Width: 1024, Height: 768},
+		{Width: 1280, Height: 800},
+		{Width: 1440, Height: 900},
+	}
+	vps, dropped := clampViewportArgs(args)
+	if len(vps) != screenshotMaxViewports || dropped != 1 {
+		t.Fatalf("应保留 %d 个并丢弃 1 个,实际 %d 个、丢弃 %d", screenshotMaxViewports, len(vps), dropped)
+	}
+	if vps[0].Width != 375 || vps[3].Width != 1280 {
+		t.Fatalf("应保持顺序截取前 4 个,实际 %+v", vps)
+	}
+	// 越界值在这里就被夹紧(不等到 webdoc 层)
+	vps, dropped = clampViewportArgs([]shotViewportArg{{Width: 10, Height: 10}})
+	if dropped != 0 {
+		t.Fatalf("未超限不应报告丢弃,实际 %d", dropped)
+	}
+	if vps[0].Width != 375 && vps[0].Width < 320 {
+		t.Fatalf("过小的宽应被夹紧,实际 %d", vps[0].Width)
+	}
+	if empty, dropped := clampViewportArgs(nil); len(empty) != 0 || dropped != 0 {
+		t.Fatalf("没有视口时应返回空切片(由 webdoc 用默认视口),实际 %+v 丢弃 %d", empty, dropped)
+	}
+}
+
+// 端到端:fullPage 截整页,且 maxHeight 生效。
+func TestScreenshotToolFullPageEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short 模式跳过浏览器端到端")
+	}
+	old := os.Getenv("APPDATA")
+	os.Setenv("APPDATA", t.TempDir())
+	defer os.Setenv("APPDATA", old)
+	defer clearAttachments("shot-full")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1"><title>长页</title>
+		<style>body{margin:0}#tail{height:2000px;background:#eee}</style></head>
+		<body><h1>首屏</h1><div id="tail">页尾</div></body></html>`))
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	var imgs []agent.VisionImage
+	ctx = context.WithValue(ctx, agent.ConvIdKey, "shot-full")
+	ctx = context.WithValue(ctx, agent.VisionCapableKey, true)
+	ctx = context.WithValue(ctx, agent.AttachImagesKey, &imgs)
+
+	args, _ := json.Marshal(map[string]any{
+		"url":       srv.URL,
+		"viewports": []map[string]any{{"width": 800, "height": 600}},
+		"fullPage":  true,
+		"maxHeight": 1200,
+	})
+	out, err := runScreenshot(ctx, args)
+	if err != nil {
+		skipIfNoBrowser(t, err)
+		t.Fatalf("整页截图失败: %v", err)
+	}
+	// 页面高约 2000+,被 maxHeight=1200 夹紧并注明
+	if !strings.Contains(out, "已按 maxHeight 截断") {
+		t.Fatalf("超过 maxHeight 应注明已截断:\n%s", out)
+	}
+	if len(imgs) != 1 {
+		t.Fatalf("应附图 1 张,实际 %d", len(imgs))
 	}
 }
 

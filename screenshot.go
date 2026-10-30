@@ -120,7 +120,9 @@ func screenshotSchema(needPrompt bool) json.RawMessage {
 						"mobile": { "type": "boolean", "description": "是否模拟移动端(同时启用触摸模拟;页面需声明 viewport meta 才按 device-width 布局)" }
 					}
 				}
-			}` + promptPart + `
+			},
+			"fullPage": { "type": "boolean", "description": "可选:截整页(含首屏以下内容),默认只截首屏。整页图很高,细节会被视觉通道压缩,确认「有没有内容缺失」用它、查细节用默认截图" },
+			"maxHeight": { "type": "number", "description": "可选:仅 fullPage 用,整页高度上限(CSS 像素),默认 8000;超出部分会被裁掉并在结果里注明" }` + promptPart + `
 		},
 		"required": ` + required + `
 	}`)
@@ -137,19 +139,14 @@ func runScreenshot(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", err
 	}
 	defer cleanup()
-	vps := make([]webdoc.Viewport, 0, len(p.Viewports))
-	for _, vp := range p.Viewports {
-		vps = append(vps, webdoc.ClampViewport(webdoc.Viewport{
-			Width: vp.Width, Height: vp.Height, DPR: vp.DPR, Mobile: vp.Mobile,
-		}))
-	}
-	truncated := 0
-	if len(vps) > screenshotMaxViewports {
-		truncated = len(vps) - screenshotMaxViewports
-		vps = vps[:screenshotMaxViewports]
-	}
+	vps, dropped := clampViewportArgs(p.Viewports)
 
-	res, err := webdoc.Screenshot(ctx, webdoc.ShotOptions{URL: target, Viewports: vps})
+	res, err := webdoc.Screenshot(ctx, webdoc.ShotOptions{
+		URL:       target,
+		Viewports: vps,
+		FullPage:  p.FullPage,
+		MaxHeight: p.MaxHeight,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +159,24 @@ func runScreenshot(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", err
 	}
 	review := reviewShots(ctx, saved, p.Prompt)
-	return formatScreenshotResult(res, saved, review, truncated), nil
+	return formatScreenshotResult(res, saved, review, dropped), nil
+}
+
+// clampViewportArgs 把调用参数转成 webdoc 视口并施加数量上限,返回被丢弃的个数。
+// 上限与单轮附图上限同口径:模型看不到的图截了也没用,不如直接告知分批。
+func clampViewportArgs(args []shotViewportArg) ([]webdoc.Viewport, int) {
+	vps := make([]webdoc.Viewport, 0, len(args))
+	for _, vp := range args {
+		vps = append(vps, webdoc.ClampViewport(webdoc.Viewport{
+			Width: vp.Width, Height: vp.Height, DPR: vp.DPR, Mobile: vp.Mobile,
+		}))
+	}
+	dropped := 0
+	if len(vps) > screenshotMaxViewports {
+		dropped = len(vps) - screenshotMaxViewports
+		vps = vps[:screenshotMaxViewports]
+	}
+	return vps, dropped
 }
 
 // screenshotParams screenshot 工具的入参(url / path / html 三选一)。
@@ -172,6 +186,8 @@ type screenshotParams struct {
 	HTML      string            `json:"html"`
 	BaseDir   string            `json:"baseDir"`
 	Viewports []shotViewportArg `json:"viewports"`
+	FullPage  bool              `json:"fullPage"`
+	MaxHeight int               `json:"maxHeight"`
 	Prompt    string            `json:"prompt"`
 }
 
