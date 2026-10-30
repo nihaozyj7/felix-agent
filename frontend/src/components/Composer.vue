@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type AttachMode, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
+import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
 import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import { middleEllipsis } from '../utils/attachName';
@@ -14,6 +14,8 @@ const props = defineProps<{
   model: string;
   modelOptions: string[];
   thinking: ThinkingLevel;
+  /** 当前模型的思考能力(后端按模型给出:可选档位、每档标签与说明;null/未传时回退通用四档) */
+  thinkingCaps?: ThinkingCaps | null;
   streaming: boolean;
   /** 最近一次模型返回的上下文 token 数(用于输入框 token 预估) */
   contextTokens: number;
@@ -54,6 +56,25 @@ const props = defineProps<{
    *  返回 true 表示已作为附件处理,调用方应跳过原来的文本/位图粘贴逻辑 */
   onPasteFiles: () => Promise<boolean>;
 }>();
+
+/* ---------- 思考下拉(按当前模型自适应) ---------- */
+/** 可选档位:后端按模型能力给出(取不到时回退通用四档)。
+ *  当前档位不在可选项里时(例如从能关思考的模型切到关不掉的模型)追加一项
+ *  「不适用」只用于显示,避免下拉框空白;请求仍按原档位下发,后端会降级处理。 */
+const thinkingOptions = computed<ThinkingOption[]>(() => {
+  const caps = props.thinkingCaps;
+  const base: ThinkingOption[] = caps && caps.options.length ? caps.options : THINKING_LEVELS.map((o) => ({ ...o }));
+  if (base.some((o) => o.value === props.thinking)) return base;
+  const label = THINKING_LEVELS.find((o) => o.value === props.thinking)?.label || props.thinking;
+  return [...base, { value: props.thinking, label: `${label}(不适用)`, desc: '该模型不支持此档位,按服务端默认处理' }];
+});
+
+/** 下拉框悬浮说明:优先用后端给的模型专属说明(为什么不可关闭/选了会怎样) */
+const thinkingTitle = computed(() => {
+  const note = props.thinkingCaps?.note;
+  const tail = '只对当前对话生效;是否展示思考内容由回复中是否存在思考过程决定';
+  return note ? `思考强度 · ${note}(${tail})` : `选择该对话请求模型时的思考强度(${tail};部分模型仅支持开关,强度档位会折叠为开/关)`;
+});
 
 const text = ref('');
 const taRef = ref<HTMLTextAreaElement | null>(null);
@@ -852,10 +873,10 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <NavIcon />
       对话导航
     </button>
-    <label class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border border-border bg-default cursor-pointer text-text transition-colors hover:bg-hover-overlay hover:text-text" title="只对当前对话生效:选择该对话请求模型时的思考强度(是否展示思考内容由回复中是否存在思考过程决定;部分模型仅支持开关,强度档位会折叠为开/关)">
+    <label class="inline-flex items-center gap-1.5 h-6 px-1.75 rounded border border-border bg-default cursor-pointer text-text transition-colors hover:bg-hover-overlay hover:text-text" :title="thinkingTitle">
       <ThinkIcon class="flex-none text-text" />
-      <select class="h-6 max-w-25 bg-transparent border-none pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none" :value="thinking" @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)" aria-label="思考强度">
-        <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
+      <select class="h-6 max-w-30 bg-transparent border-none pl-1.5 pr-5 text-xs text-text cursor-pointer appearance-none focus:outline-none" :value="thinking" @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)" aria-label="思考强度">
+        <option v-for="o in thinkingOptions" :key="o.value" :value="o.value" :title="o.desc">{{ o.label }}</option>
       </select>
     </label>
   </div>

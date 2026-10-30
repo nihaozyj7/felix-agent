@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingLevel } from '../types';
+import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
   ChatBubbleIcon,
@@ -29,6 +29,8 @@ const props = defineProps<{
   modelOptions: string[];
   messages: ChatMessage[];
   thinking: ThinkingLevel;
+  /** 当前模型的思考能力(后端按模型给出;null = 尚未取到,输入区回退通用四档) */
+  thinkingCaps: ThinkingCaps | null;
   streaming: boolean;
   /** 流式回复的渲染播放速率(字符/秒):该模型最近 3 条回复的平均输出速度 */
   streamRate: number;
@@ -294,6 +296,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :model="model"
       :model-options="modelOptions"
       :thinking="thinking"
+      :thinking-caps="thinkingCaps"
       :streaming="streaming"
       :context-tokens="contextTokens"
       :send-shortcut="sendShortcut"

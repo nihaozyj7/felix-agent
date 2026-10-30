@@ -1457,7 +1457,7 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  思考强度<small>新建对话默认的思考强度;对话界面的下拉框只对当前对话生效(部分模型仅支持开关,强度档位会折叠为开/关)</small>
+                  思考强度<small>新建对话默认的思考强度;对话界面的下拉框会按所选模型自动适配可选档位,且只对当前对话生效(关不掉思考的模型会退化为「跟随默认」)</small>
                 </div>
                 <div class="setting-ctrl">
                   <select

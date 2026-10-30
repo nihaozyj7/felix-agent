@@ -45,6 +45,7 @@ import type {
   PromptInfo,
   Settings,
   TextPreview,
+  ThinkingCaps,
   ThinkingLevel,
 } from './types';
 import { THINKING_LEVELS } from './types';
@@ -207,6 +208,32 @@ watch(activeId, (id) => clearConvDone(id || ''));
 const convThinking = computed<ThinkingLevel>(() =>
   active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking
 );
+
+/* ---------- 思考能力(按当前模型自适应) ---------- */
+/* 可选档位由后端按模型给出:能关掉的模型才有「关闭思考」,只有开关的模型折叠成
+ * 「开启思考」,纯推理模型固定一项。规则只在 Go 端定义一份,前端只负责渲染。 */
+const thinkingCaps = ref<ThinkingCaps | null>(null);
+/** 已查过的模型能力缓存(来回切模型不重复请求) */
+const thinkingCapsCache = new Map<string, ThinkingCaps>();
+async function loadThinkingCaps(name: string): Promise<void> {
+  if (!name) {
+    thinkingCaps.value = null;
+    return;
+  }
+  const hit = thinkingCapsCache.get(name);
+  if (hit) {
+    thinkingCaps.value = hit;
+    return;
+  }
+  const fn = window.go?.main?.App?.ThinkingCaps;
+  if (!fn) return; // 纯浏览器预览:回退前端通用四档
+  const res = await fn(name).catch(() => null);
+  if (!res) return;
+  thinkingCapsCache.set(name, res);
+  /* 等响应期间可能已经切了模型:只有仍是当前模型才落盘显示 */
+  if (model.value === name) thinkingCaps.value = res;
+}
+watch(model, (m) => void loadThinkingCaps(m), { immediate: true });
 
 /** 当前对话是否开启「自动批准」(仅当前对话生效,切换对话各自独立) */
 const activeAutoApprove = computed(() => !!active.value?.autoApprove);
@@ -1331,7 +1358,11 @@ const changeThinking = (level: ThinkingLevel) => {
     ensureConvWorkspace(id);
   }
   patchConv(convId, { thinking: level });
-  const label = THINKING_LEVELS.find((o) => o.value === level)?.label || level;
+  /* 提示文案用当前模型的档位说法(例如「开启思考」「跟随默认」),取不到时用通用标签 */
+  const label =
+    thinkingCaps.value?.options.find((o) => o.value === level)?.label ||
+    THINKING_LEVELS.find((o) => o.value === level)?.label ||
+    level;
   toastMsg(`该对话思考强度已设为:${label}`);
 };
 
@@ -1880,6 +1911,7 @@ const toggleTheme = () =>
       :model-options="modelOptions"
       :messages="active ? active.messages : []"
       :thinking="convThinking"
+      :thinking-caps="thinkingCaps"
       :streaming="activeConvStreaming"
       :align-target="alignTarget"
       :stream-rate="streamRate"

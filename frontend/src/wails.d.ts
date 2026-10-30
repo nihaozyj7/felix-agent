@@ -14,6 +14,7 @@ import type {
   Settings,
   Skill,
   TextPreview,
+  ThinkingCaps,
 } from './types';
 
 export interface WailsToolCall {
@@ -357,6 +358,8 @@ declare global {
           PromptDir: () => Promise<string>;
           /** 系统已安装字体列表(内容字体下拉;非 Windows 返回空) */
           ListSystemFonts: () => Promise<string[]>;
+          /** 按模型返回思考模式能力(思考下拉的自适应来源:可选档位 + 说明) */
+          ThinkingCaps: (model: string) => Promise<ThinkingCaps>;
           /* 版本管理 */
           CommitWorkspace: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
           /** 对话持久化:消息正文落盘(%AppData%\Felix\conversations\,不 git 提交) */
