@@ -1884,7 +1884,7 @@ const sendHint = computed(
             <input
               class="qs-input w100 mono"
               type="text"
-              placeholder="例如 deepseek-chat"
+              placeholder="例如 deepseek-flash"
               v-model="modelEditDraft.name"
               spellcheck="false"
               @keydown.enter.prevent="saveModelEdit"

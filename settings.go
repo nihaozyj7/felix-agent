@@ -112,7 +112,7 @@ type ModelContext struct {
 const settingsFile = "settings.json"
 
 /* 温度默认值:与多数模型的默认一致;仅当用户显式调整(≠默认)时才注入请求,
- * 避免 deepseek-reasoner 等推理模型/第三方网关拒绝 temperature 参数(400)。 */
+ * 避免推理模型(如 deepseek-flash 思考模式)与第三方网关拒绝 temperature 参数(400)。 */
 const defaultTemperature = agent.DefaultTemperature
 
 // settingsDir 返回设置与数据所在的应用目录(%AppData%\Felix)
