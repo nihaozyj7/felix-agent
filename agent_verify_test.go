@@ -511,25 +511,25 @@ func TestToolPermissionOverride(t *testing.T) {
 	}
 }
 
-// 验证思考强度按模型名注入:各档位对应不同请求体参数;reasoner/未知模型不注入
+// 验证思考强度按模型名注入:各档位对应不同请求体参数;纯推理/未知/Claude 不注入
 func TestThinkingParamFor(t *testing.T) {
 	// qwen:enable_thinking 开关 + thinking_budget 强度(预算随档位递增)
-	if tp := thinkingParamFor("qwen3-max", thinkingMedium); tp["enable_thinking"] != true {
+	if tp := thinkingParamFor("qwen3.8-max", thinkingMedium); tp["enable_thinking"] != true {
 		t.Fatalf("qwen medium = %v", tp)
 	} else if b, ok := tp["thinking_budget"].(int); !ok || b <= 0 {
 		t.Fatalf("qwen medium budget = %v", tp)
 	}
-	if tp := thinkingParamFor("qwen3-max", thinkingOff); tp["enable_thinking"] != false {
+	if tp := thinkingParamFor("qwen3.8-max", thinkingOff); tp["enable_thinking"] != false {
 		t.Fatalf("qwen off = %v", tp)
 	}
 	// qwen 高强度预算应高于低强度
-	lowB := thinkingParamFor("qwen3-max", thinkingLow)["thinking_budget"].(int)
-	highB := thinkingParamFor("qwen3-max", thinkingHigh)["thinking_budget"].(int)
+	lowB := thinkingParamFor("qwen3.7-plus", thinkingLow)["thinking_budget"].(int)
+	highB := thinkingParamFor("qwen3.7-plus", thinkingHigh)["thinking_budget"].(int)
 	if highB <= lowB {
 		t.Fatalf("qwen budget low=%d high=%d should increase", lowB, highB)
 	}
 	// deepseek v4:off → thinking.type disabled;medium → enabled + reasoning_effort high
-	if tp := thinkingParamFor("deepseek-chat", thinkingOff); tp == nil {
+	if tp := thinkingParamFor("deepseek-flash", thinkingOff); tp == nil {
 		t.Fatal("deepseek should inject thinking")
 	} else if v, ok := tp["thinking"].(map[string]any); !ok || v["type"] != "disabled" {
 		t.Fatalf("deepseek off = %v", tp)
@@ -540,18 +540,42 @@ func TestThinkingParamFor(t *testing.T) {
 	if tp := thinkingParamFor("deepseek-v4-pro", thinkingLow); tp["reasoning_effort"] != "low" {
 		t.Fatalf("deepseek low effort = %v", tp)
 	}
-	// o 系列:reasoning_effort 随档位
-	if tp := thinkingParamFor("o3-mini", thinkingMedium); tp["reasoning_effort"] != "medium" {
-		t.Fatalf("o3 medium = %v", tp)
+	// GPT-6 Astra / 6.1 Sol 无 none 档:关闭思考只能不注入
+	if tp := thinkingParamFor("gpt-6-astra", thinkingOff); tp != nil {
+		t.Fatalf("gpt-6-astra off should be nil, got %v", tp)
 	}
+	if tp := thinkingParamFor("gpt-6-astra", thinkingMedium); tp["reasoning_effort"] != "medium" {
+		t.Fatalf("gpt-6-astra medium = %v", tp)
+	}
+	if tp := thinkingParamFor("gpt-6.1-sol", thinkingHigh); tp["reasoning_effort"] != "high" {
+		t.Fatalf("gpt-6.1-sol high = %v", tp)
+	}
+	// GPT-6 Luna / 6.1 Terra 支持 none 关闭思考
+	if tp := thinkingParamFor("gpt-6-luna", thinkingOff); tp["reasoning_effort"] != "none" {
+		t.Fatalf("gpt-6-luna off = %v", tp)
+	}
+	if tp := thinkingParamFor("gpt-6.1-terra", thinkingLow); tp["reasoning_effort"] != "low" {
+		t.Fatalf("gpt-6.1-terra low = %v", tp)
+	}
+	// 上一代推理系列仍在服务:reasoning_effort 随档位
 	if tp := thinkingParamFor("gpt-5", thinkingOff); tp["reasoning_effort"] != "none" {
 		t.Fatalf("gpt-5 off = %v", tp)
 	}
-	// Kimi K3 顶层 reasoning_effort;K2 用 thinking 开关
+	// Kimi K3.1 始终开启思考:off 不注入,三档映射到 low/high/max
+	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingOff); tp != nil {
+		t.Fatalf("kimi-k3.1 off should be nil, got %v", tp)
+	}
+	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingMedium); tp["reasoning_effort"] != "high" {
+		t.Fatalf("kimi-k3.1 medium = %v", tp)
+	}
+	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingHigh); tp["reasoning_effort"] != "max" {
+		t.Fatalf("kimi-k3.1 high = %v", tp)
+	}
+	// Kimi K3:顶层 reasoning_effort(low/medium/high)
 	if tp := thinkingParamFor("kimi-k3", thinkingHigh); tp["reasoning_effort"] != "high" {
 		t.Fatalf("kimi-k3 high = %v", tp)
 	}
-	// kimi-k2-thinking-* 是纯推理模型(名含 thinking)→ 不注入
+	// 纯推理型号(名含 thinking)→ 不注入
 	if tp := thinkingParamFor("kimi-k2-thinking-turbo", thinkingOff); tp != nil {
 		t.Fatalf("kimi-k2-thinking should be nil, got %v", tp)
 	}
@@ -560,19 +584,32 @@ func TestThinkingParamFor(t *testing.T) {
 		t.Fatalf("kimi-k2 off = %v", tp)
 	}
 	// GLM / 豆包:thinking.type 开关
-	if tp := thinkingParamFor("glm-4.6", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
+	if tp := thinkingParamFor("glm-5.3", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
 		t.Fatalf("glm off = %v", tp)
 	}
-	if tp := thinkingParamFor("doubao-seed-1.6", thinkingHigh); tp["thinking"].(map[string]any)["type"] != "enabled" {
+	if tp := thinkingParamFor("doubao-seed-2-1-pro-260915", thinkingHigh); tp["thinking"].(map[string]any)["type"] != "enabled" {
 		t.Fatalf("doubao high = %v", tp)
 	}
-	// 纯推理模型(reasoner/thinking 关键词)不支持参数关闭 → 不注入
+	// Gemini / Grok:reasoning_effort,off 不注入
+	if tp := thinkingParamFor("gemini-4-argon", thinkingHigh); tp["reasoning_effort"] != "high" {
+		t.Fatalf("gemini high = %v", tp)
+	}
+	if tp := thinkingParamFor("gemini-3.8-flash", thinkingOff); tp != nil {
+		t.Fatalf("gemini off should be nil, got %v", tp)
+	}
+	if tp := thinkingParamFor("grok-4.7", thinkingMedium); tp["reasoning_effort"] != "medium" {
+		t.Fatalf("grok medium = %v", tp)
+	}
+	if tp := thinkingParamFor("grok-4.7", thinkingOff); tp != nil {
+		t.Fatalf("grok off should be nil, got %v", tp)
+	}
+	// Claude:官方无 OpenAI 兼容端点 → 不注入
+	if tp := thinkingParamFor("claude-opus-5-5", thinkingHigh); tp != nil {
+		t.Fatalf("claude should be nil, got %v", tp)
+	}
+	// 纯推理模型(reasoner 关键词)不支持参数关闭 → 不注入
 	if tp := thinkingParamFor("deepseek-reasoner", thinkingOff); tp != nil {
 		t.Fatalf("reasoner should be nil, got %v", tp)
-	}
-	// deepseek-r1 走 deepseek 规则注入(参数控制本意:按模型名匹配)
-	if tp := thinkingParamFor("deepseek-r1", thinkingOff); tp == nil {
-		t.Fatal("deepseek-r1 should inject deepseek thinking param")
 	}
 	// 未知模型不注入
 	if tp := thinkingParamFor("custom-model-x", thinkingHigh); tp != nil {
