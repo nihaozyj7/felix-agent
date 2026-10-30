@@ -52,7 +52,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 - `openpath.go` / `htmlpreview.go` — `openpath.go` 气泡路径点击打开:InspectPath(目录/exe/文本/其他探测)、OpenExternal(默认程序打开)、ReadTextPreview(文本预览,不限工作区、≤1MB)、RevealInExplorer(交付卡片里工作区外文件的「打开所在位置」,Windows 走 `explorer /select,`);前端按类型分流:目录→资源管理器、exe→二次确认、文本→自带预览层、其他→默认程序,URL 走 Wails BrowserOpenURL。交付卡片的按钮同源:`👁 查看`/`查看源码` 走 ReadTextPreview,`▶ 预览` 走 `htmlpreview.go` 的 ReadInlineHtml(内联相对资源;工作区外文件也允许,内联边界收窄为文件所在目录),`↗ 打开` 走 openPath
 - `workspace.go` / `git.go` — 对话专属工作区、路径安全、go-git 自动提交/历史/回退
 - `settings.go` / `dpapi_windows.go` — 设置持久化与密钥 DPAPI 加密
-- `stream.go` — SSE 流式对话(`chat:stream` 事件带全局 `seq`,段事件协议;`StartStream`/`StopStream`/`GenerateMeta`;`thinkingParamFor` 按模型注入思考参数)
+- `stream.go` / `thinking_caps.go` — SSE 流式对话(`chat:stream` 事件带全局 `seq`,段事件协议;`StartStream`/`StopStream`/`GenerateMeta`;`thinkingParamFor` 按模型注入思考参数;`ThinkingCaps` 暴露 `agent.ThinkingCapabilities` 给前端,思考下拉的可选档位/标签由 `agent/stream.go` 的 `thinkingCapsRules` 单点决定——与下发参数的 `thinkingStrengthRules` 逐条对应,`agent/thinking_caps_test.go` 校验,改一处必须同步另一处)
 - `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 各 UI 组件(单文件 SFC);`composables/` useChatStore/useLocalStorage;`utils/` markdown/inline/context 等;`wails.d.ts` 绑定类型;弹窗(SettingsModal 等)经 `defineAsyncComponent` 懒加载,组件 props 绑定用 camelCase(`:onOpenDir` 等,`defineAsyncComponent` 下 kebab-case 映射不可靠)
 
 ## Conventions
