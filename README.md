@@ -5,8 +5,8 @@
 ## 功能亮点
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
-- 🤖 **对话即 agent**:模型可自主调用工具(15 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **15 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
+- 🤖 **对话即 agent**:模型可自主调用工具(16 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **16 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -21,7 +21,7 @@
 | 前端 | Vue 3(script setup)+ TypeScript + Vite(运行时仅 vue 一个依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 15 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 16 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -185,7 +185,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工具调用循环(agent/loop.go,宿主侧胶水在 agent.go / host_adapter.go)
 
-模型可调用 15 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
+模型可调用 16 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
 
 - **回复卡片**(`MessageItem.vue` + `RoundBlock.vue`):一个 AI 回复 = **一张卡片**(`.ai-reply`),卡片内**按正文切块**渲染(一段正文一块,**块与块之间画一条细线** `.round-sep` 断开,避免长回复看起来糊成一团;该细线用 **-3px 负外边距**抵消容器 gap,上下各只留约 3px,让「工具调用条」与下一段正文贴得紧凑)。每块的结构是两张行:
   - **正文行**:该块正文按 markdown **完整渲染**,行尾**不挂任何耗时/速率**(统一由气泡右下角外侧的实时耗时承担);
