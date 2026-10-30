@@ -22,6 +22,18 @@ export interface ChatState {
 
 const makeSeed = (): ChatState => ({ conversations: [], activeId: null });
 
+/** 让出主线程直到浏览器空闲(用户正在拖动/点击时会顺延);无 requestIdleCallback 时退化为短定时器 */
+function nextIdle(): Promise<void> {
+  return new Promise((resolve) => {
+    const ric = (
+      window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }
+    ).requestIdleCallback;
+    /* timeout 兜底:用户持续交互导致一直不空闲时,最坏 300ms 也推进一个对话 */
+    if (typeof ric === 'function') ric(() => resolve(), { timeout: 300 });
+    else window.setTimeout(resolve, 40);
+  });
+}
+
 export function useChatStore() {
   const chat = shallowRef<ChatState>(makeSeed());
   /** 启动恢复完成(索引已读、首帧可渲染;消息可能仍在后台加载) */
@@ -30,6 +42,9 @@ export function useChatStore() {
   const lastActiveId = ref<string | null>(null);
   /** convId → 上次已持久化到 Go 的对话对象引用(引用相同 = 未变化,跳过写盘) */
   const lastSavedRef = new Map<string, Conversation>();
+  /** 索引中「消息尚未从磁盘读回」的对话 id:启动分批加载期间不参与写盘,
+   *  否则内存里的空 messages 会把磁盘历史覆盖成空对话 */
+  const pending = new Set<string>();
 
   let cancelled = false;
 
@@ -59,13 +74,17 @@ export function useChatStore() {
       };
       lastActiveId.value = base.activeId;
 
-      /* 3) 后台加载所有对话消息(active 优先,其余顺序补全;失败跳过不影响首帧)。
+      /* 3) 后台加载对话消息:当前会话立即加载(首帧体验优先),其余在浏览器空闲时
+       * 逐个补全——requestIdleCallback 在用户拖动/点击期间会让路,不会和首帧
+       * 抢主线程(过去「一口气加载全部对话」正是刚启动时拖窗口不跟手的原因)。
        * 若加载时该对话已被用户抢先写入(内存有消息),不覆盖而是合并:
        * 磁盘旧消息 + 内存新消息按 id 去重(内存优先),避免旧消息丢失。 */
       const ids = base.conversations.map((c) => c.id);
       const ordered = base.activeId ? [base.activeId, ...ids.filter((i) => i !== base.activeId)] : ids;
-      for (const id of ordered) {
-        if (cancelled) return;
+      for (const id of ordered) pending.add(id);
+
+      /** 读回单个对话的消息(active 优先与顺序补全都走这里) */
+      const loadOne = async (id: string) => {
         try {
           const snap = await go!.main.App.LoadConversation(id);
           const msgs = Array.isArray(snap?.messages) ? (snap.messages as ChatMessage[]) : [];
@@ -83,7 +102,19 @@ export function useChatStore() {
           };
         } catch {
           /* ignore */
+        } finally {
+          pending.delete(id);
         }
+      };
+
+      if (ordered.length) {
+        await loadOne(ordered[0]); // 当前会话:立即
+        if (cancelled) return;
+      }
+      for (const id of ordered.slice(1)) {
+        await nextIdle();
+        if (cancelled) return;
+        await loadOne(id);
       }
       if (cancelled) return;
       restored.value = true;
@@ -125,6 +156,7 @@ export function useChatStore() {
       if (!alive.has(id)) lastSavedRef.delete(id);
     }
     for (const c of state.conversations) {
+      if (pending.has(c.id)) continue; // 消息还没从磁盘读回:写盘会把历史覆盖成空对话
       const prev = lastSavedRef.get(c.id);
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;
