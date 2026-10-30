@@ -178,7 +178,7 @@ defineExpose({ jumpToMsg, focusComposer });
       </button>
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
-      <div class="flex-none flex items-center gap-1">
+      <div class="flex-none flex items-center gap-2">
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">
           <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
