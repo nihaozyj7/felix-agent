@@ -15,13 +15,34 @@ export interface ProcessStep {
 /** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 
-/** 思考强度下拉选项(顺序即展示顺序;label 供下拉框与提示使用) */
+/** 思考强度下拉选项(顺序即展示顺序;label 供下拉框与提示使用。
+ *  注意:各模型实际可选项由后端 ThinkingCaps 按模型给出,这里只是兜底全档) */
 export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: string }> = [
   { value: 'off', label: '关闭思考' },
   { value: 'low', label: '低强度' },
   { value: 'medium', label: '中强度' },
   { value: 'high', label: '高强度' },
 ];
+
+/** 思考档位选项(后端按模型给出:标签随模型能力变化,desc 说明该档实际下发什么) */
+export interface ThinkingOption {
+  value: ThinkingLevel;
+  label: string;
+  desc?: string;
+}
+
+/** 模型思考模式能力(前端思考下拉据此自适应)
+ *  - level:可关闭 + 强度档;off 档标签可能是「跟随默认」(该模型关不掉思考)
+ *  - switch:只有开/关,强度档折叠成「开启思考」一项
+ *  - always:思考始终开启,只能调强度(没有 off 档)
+ *  - none:未收录该模型的思考参数,选择不生效(由服务端默认) */
+export interface ThinkingCaps {
+  model: string;
+  mode: 'level' | 'switch' | 'always' | 'none';
+  options: ThinkingOption[];
+  /** 一句话说明(下拉框 title 提示:为什么不可关闭/选了会怎样) */
+  note: string;
+}
 
 /** 消息内容块(渲染块:p/ul/quote/code/h1-h4/hr/table) */
 export type Block = (  | { type: 'p'; text: string }
