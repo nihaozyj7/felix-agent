@@ -594,6 +594,12 @@
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
     background: var(--sidebar);
+    /* 悬浮底必须是实色:托盘绝对定位浮在消息区之上,半透明的 --hover-overlay 会把下方
+     * 聊天气泡的文字透上来,看起来像「字压在附件上」。与预览卡同一套实色底纪律:
+     * 用 color-mix 与不透明的 --sidebar 混出,alpha 恒为 1。
+     * 定义在条目自身而不是 .attach-tray 上:「+N」浮层里的条目不在托盘内,
+     * 变量取不到会让 hover 底退回 transparent。 */
+    --attach-chip-hover: color-mix(in srgb, var(--text) 10%, var(--sidebar));
     /* 条目主体点击无动作(只有 × 移除、hover 出预览),所以用箭头而不是手型,避免误导可点;
      * 显式 default 也阻止浏览器对内部文本套用 I-beam(文本编辑光标)。 */
     cursor: default;
@@ -601,7 +607,7 @@
   }
   .attach-chip:hover {
     border-color: var(--status);
-    background: var(--hover-overlay);
+    background: var(--attach-chip-hover);
   }
   .attach-chip-icon {
     width: 13px;
@@ -646,10 +652,12 @@
     max-width: max-content;
     white-space: nowrap;
     transition: border-color 0.15s var(--ease-out-soft), background-color 0.15s var(--ease-out-soft);
+    /* 与 .attach-chip 同款实色 hover 底(button 不在 .attach-chip 内,需自带) */
+    --attach-chip-hover: color-mix(in srgb, var(--text) 10%, var(--sidebar));
   }
   .attach-more:hover {
     border-color: var(--status);
-    background: var(--hover-overlay);
+    background: var(--attach-chip-hover);
   }
   /* 溢出浮层:列出全部附件(点「+N」打开)。与预览卡同一套实色底纪律,不放半透明叠色。 */
   .attach-overflow {
