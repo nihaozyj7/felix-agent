@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
-import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, ThinkIcon, VideoIcon } from './icons';
+import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import { middleEllipsis } from '../utils/attachName';
 import { loadImageThumb } from '../composables/useImageThumbs';
@@ -888,9 +888,10 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <NavIcon />
       对话导航
     </button>
-    <!-- 思考档位:分段按钮组(可选档位/措辞由当前模型能力决定,见 thinkingOptions) -->
-    <div class="inline-flex items-center gap-1.5 h-6 pl-1.75 pr-1 rounded border border-border bg-default text-text" :title="thinkingTitle">
-      <ThinkIcon class="flex-none text-text" />
+    <!-- 思考档位:文字标签 + 分段按钮组一体的胶囊(可选档位/措辞由当前模型能力决定,见 thinkingOptions)。
+         标签写明「思考」而不是图标,免得用户看不懂原子图标是什么开关 -->
+    <div class="think-seg" :title="thinkingTitle">
+      <span class="think-seg-label">思考</span>
       <div class="seg mini" role="radiogroup" aria-label="思考强度">
         <button
           v-for="o in thinkingOptions"

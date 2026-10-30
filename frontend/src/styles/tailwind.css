@@ -150,6 +150,17 @@
   .seg.mini button + button { border-left: 1px solid var(--border); }
   .seg.mini button.on { @apply font-normal; }
 
+  /* 输入框底栏「思考」档位:文字标签 + 分段按钮一体的胶囊。
+     高度/边框/字号与相邻控件(模型下拉、自动批准、对话导航)一致,选中块铺满胶囊内高,避免像外挂的一块 */
+  .think-seg {
+    @apply inline-flex items-stretch h-6 rounded border border-border bg-default text-[11px] tracking-[0.02em] text-text select-none overflow-hidden;
+  }
+  .think-seg-label {
+    @apply inline-flex items-center px-1.75 text-text-secondary cursor-default;
+    border-right: 1px solid var(--border);
+  }
+  .think-seg .seg.mini button { @apply px-1.5 self-stretch; min-height: 0; }
+
   /* ---- 弹窗骨架 ---- */
   .overlay {
     @apply fixed z-[90] flex items-center justify-center;
