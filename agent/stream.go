@@ -25,22 +25,42 @@ const (
 )
 
 // thinkingStrengthRules 按模型家族匹配「思考强度 → 请求参数」注入规则。
-// 各家实现(2026-08 调研):
-//   - OpenAI o1/o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考,low/medium/high 强度)
-//   - DeepSeek v4(-pro/-flash):thinking.type 开关 + reasoning_effort 强度
-//     (官方取值 low/high/xhigh/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
+// 只登记当前在售的主流模型(各家实现,2026-10 官方文档调研):
+//   - OpenAI GPT-6 Astra / 6.1 Sol:reasoning_effort(low/medium/high/xhigh/max,
+//     无 none → 关闭思考只能不注入);GPT-6 Luna / 6.1 Terra:支持 none 关闭
+//   - OpenAI 上一代推理系列 o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考)
+//   - DeepSeek V4.1-Flash / V4-Pro:thinking.type 开关 + reasoning_effort 强度
+//     (官方取值 low/high/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
 //   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)
+//   - Kimi K3.1:始终开启思考,顶层 reasoning_effort(low/high/max),无法关闭
 //   - Kimi K3:顶层 reasoning_effort(low/medium/high;off 无法确认 none 支持,不注入)
-//   - Kimi K2 及旧版:thinking 开关(无强度档)
+//   - Kimi K2 及更早:thinking 开关(无强度档)
 //   - GLM / 智谱:thinking.type 开关(无强度档)
 //   - 豆包 doubao:thinking.type 开关(enabled/disabled/auto,无强度档)
+//   - Google Gemini 3.x/4:reasoning_effort(low/medium/high);不支持 minimal,
+//     无法真正关闭思考 → off 时只不注入
+//   - xAI Grok 4.x:reasoning_effort(低/中/高),关闭不可靠 → off 时只不注入
+//   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
 var thinkingStrengthRules = []struct {
 	Keys   []string
 	Params func(level string) map[string]any
 }{
+	// GPT-6 Astra / 6.1 Sol:无 none 档,关闭只能不注入(返回 nil)
+	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol"}, Params: func(level string) map[string]any {
+		effort := "high"
+		switch level {
+		case ThinkingOff:
+			return nil
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingMedium:
+			effort = "medium"
+		}
+		return map[string]any{"reasoning_effort": effort}
+	}},
 	// OpenAI 推理系列:reasoning_effort(none 关闭思考)
-	{Keys: []string{"o1", "o3", "o4", "gpt-5", "codex"}, Params: func(level string) map[string]any {
+	{Keys: []string{"gpt-6", "gpt-5", "o3", "o4", "codex"}, Params: func(level string) map[string]any {
 		effort := "high"
 		switch level {
 		case ThinkingOff:
@@ -78,6 +98,18 @@ var thinkingStrengthRules = []struct {
 		}
 		return map[string]any{"enable_thinking": true, "thinking_budget": b}
 	}},
+	// Kimi K3.1:始终开启思考,仅强度可调(low/high/max,无 medium)→ off 不注入
+	{Keys: []string{"kimi-k3.1", "moonshot-k3.1"}, Params: func(level string) map[string]any {
+		switch level {
+		case ThinkingOff:
+			return nil
+		case ThinkingLow:
+			return map[string]any{"reasoning_effort": "low"}
+		case ThinkingMedium:
+			return map[string]any{"reasoning_effort": "high"}
+		}
+		return map[string]any{"reasoning_effort": "max"}
+	}},
 	// Kimi K3:顶层 reasoning_effort(off 无法确认 none 支持,不注入仍由模型决定)
 	{Keys: []string{"kimi-k3", "moonshot-k3"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
@@ -113,11 +145,36 @@ var thinkingStrengthRules = []struct {
 		}
 		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
 	}},
+	// Gemini 3.x / 4:reasoning_effort(无 minimal → off 只不注入)
+	{Keys: []string{"gemini"}, Params: func(level string) map[string]any {
+		switch level {
+		case ThinkingOff:
+			return nil
+		case ThinkingLow:
+			return map[string]any{"reasoning_effort": "low"}
+		case ThinkingMedium:
+			return map[string]any{"reasoning_effort": "medium"}
+		}
+		return map[string]any{"reasoning_effort": "high"}
+	}},
+	// Grok 4.x:reasoning_effort(off 关闭不可靠 → 只不注入)
+	{Keys: []string{"grok"}, Params: func(level string) map[string]any {
+		switch level {
+		case ThinkingOff:
+			return nil
+		case ThinkingLow:
+			return map[string]any{"reasoning_effort": "low"}
+		case ThinkingMedium:
+			return map[string]any{"reasoning_effort": "medium"}
+		}
+		return map[string]any{"reasoning_effort": "high"}
+	}},
 }
 
 // ThinkingParamFor 按模型名与思考强度返回注入参数;纯推理模型
-// (模型名含 reasoner/thinking)无法关闭/调强度,返回 nil 不注入。
-// 未匹配任何规则家族(含自定义网关直通模型)同样不注入,交由服务端默认。
+// (模型名含 reasoner/thinking,如各家的 "-thinking" 型号)无法关闭/调强度,
+// 返回 nil 不注入。未匹配任何规则家族(含 Anthropic Claude、自定义网关直通
+// 模型)同样不注入,交由服务端默认。
 func ThinkingParamFor(model, level string) map[string]any {
 	m := strings.ToLower(model)
 	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
