@@ -101,20 +101,23 @@ func browserCandidates() []string {
 	return []string{"microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"}
 }
 
-// renderPage 启动浏览器 → 导航 → 等 DOM 稳定 → 返回 (outerHTML, 最终地址)。
-func renderPage(ctx context.Context, bin, target string) (string, string, error) {
+// withPage 启动浏览器 → 连接一个 page target → 执行 fn → 收尾(关浏览器、删配置目录)。
+//
+// 抓取正文(renderPage)与截图(Screenshot)共用这套启停流程:两者的差别只在
+// 「连上之后干什么」,因此启动/清理逻辑必须只有一份,否则两处收尾容易漏步骤。
+func withPage(ctx context.Context, bin string, fn func(conn *cdpConn) error) error {
 	profileDir, err := os.MkdirTemp("", "bee-webdoc-")
 	if err != nil {
-		return "", "", fmt.Errorf("创建临时浏览器配置目录失败: %w", err)
+		return fmt.Errorf("创建临时浏览器配置目录失败: %w", err)
 	}
 	// 属主标记:启动清扫据此判断该目录是否仍被活跃实例使用(见 owner.go)
 	writeOwnerFile(profileDir)
 
-	cmd := exec.Command(bin, browserArgs(profileDir, target)...)
+	cmd := exec.Command(bin, browserArgs(profileDir)...)
 	configureBrowserCmd(cmd)
 	if err := startBrowserCmd(cmd); err != nil {
 		_ = os.RemoveAll(profileDir)
-		return "", "", fmt.Errorf("启动浏览器失败: %w", err)
+		return fmt.Errorf("启动浏览器失败: %w", err)
 	}
 	exit := newBrowserExit(cmd)
 
@@ -128,36 +131,57 @@ func renderPage(ctx context.Context, bin, target string) (string, string, error)
 
 	port, err = waitDevToolsPort(ctx, profileDir)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	wsURL, err := newPageTarget(ctx, port)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	conn, err := dialCDP(ctx, wsURL)
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	defer conn.Close()
 
 	if _, err := conn.call(ctx, "Page.enable", nil); err != nil {
-		return "", "", err
+		return err
 	}
-	if _, err := conn.call(ctx, "Page.navigate", map[string]any{"url": target}); err != nil {
-		return "", "", err
-	}
-	if err := waitPageReady(ctx, conn); err != nil {
-		// DOM 没稳定也尽量把现有内容取回来(部分站点会一直挂长连接)
-		if html, finalURL, eerr := evalPage(ctx, conn); eerr == nil && strings.TrimSpace(html) != "" {
-			return html, finalURL, nil
+	return fn(conn)
+}
+
+// renderPage 启动浏览器 → 导航 → 等 DOM 稳定 → 返回 (outerHTML, 最终地址)。
+func renderPage(ctx context.Context, bin, target string) (string, string, error) {
+	var html, finalURL string
+	err := withPage(ctx, bin, func(conn *cdpConn) error {
+		if _, err := conn.call(ctx, "Page.navigate", map[string]any{"url": target}); err != nil {
+			return err
 		}
+		// DOM 没稳定也尽量把现有内容取回来(部分站点会一直挂长连接)
+		if err := waitPageReady(ctx, conn); err != nil {
+			if h, u, eerr := evalPage(ctx, conn); eerr == nil && strings.TrimSpace(h) != "" {
+				html, finalURL = h, u
+				return nil
+			}
+			return err
+		}
+		var eerr error
+		html, finalURL, eerr = evalPage(ctx, conn)
+		return eerr
+	})
+	if err != nil {
 		return "", "", err
 	}
-	return evalPage(ctx, conn)
+	return html, finalURL, nil
 }
 
 // browserArgs 组装启动参数(尽量贴近真实浏览器,降低反爬识别概率)。
-func browserArgs(profileDir, target string) []string {
+//
+// --window-size 只是兜底:headless 下它含浏览器外框、不等于 CSS 视口,精确视口由
+// 截图前的 Emulation.setDeviceMetricsOverride 设定(见 screenshot.go)。
+// --allow-file-access-from-files 让 file:// 页面能读到同目录的脚本与样式,
+// 否则本地 dist/index.html 的 ES module 会被同源策略挡掉,截出未渲染的骨架。
+func browserArgs(profileDir string) []string {
+	vp := DefaultViewport
 	return []string{
 		"--headless=new",
 		"--remote-debugging-port=0",
@@ -169,7 +193,8 @@ func browserArgs(profileDir, target string) []string {
 		"--disable-blink-features=AutomationControlled",
 		"--hide-scrollbars",
 		"--mute-audio",
-		"--window-size=1440,900",
+		fmt.Sprintf("--window-size=%d,%d", vp.Width, vp.Height),
+		"--allow-file-access-from-files",
 		"--lang=zh-CN",
 		"--user-agent=" + userAgent,
 		"about:blank",
