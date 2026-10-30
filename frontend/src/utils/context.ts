@@ -1,35 +1,50 @@
 /**
- * 模型上下文窗口支持表(内部维护)。
+ * 模型上下文窗口支持表(内部维护,数据来自 2026-10 各厂商官方文档)。
  * 键为模型名关键词(小写匹配,模型名包含即命中),值为 token 上限。
  *
  * 用户的权威来源是设置里「模型列表」表格中的「输入上下文」(按模型设置);
  * 本表只在该模型未单独设置时作为自动匹配的兜底,最后再兜到
  * DEFAULT_CONTEXT_TOKENS。新增模型时在此登记以便「添加模型」自动带出。
  *
- * 注意:键顺序即匹配优先级,更具体的模型名放在前面。
+ * 只登记当前在售的主流模型:已下线/非主流的旧模型(deepseek-chat、
+ * deepseek-reasoner、gpt-4/4o、o1、claude 3.x、gemini 2.x 等)不再收录,
+ * 由用户在该模型行自行填写输入上下文。
+ *
+ * 注意:关键词写到「版本级」(如 gemini-4、qwen3.8),不要写成厂商通配
+ * (`gemini`/`qwen`/`glm`),否则同厂商的低配旧模型会被误判成大窗口。
+ * 键顺序即匹配优先级,更具体的模型名放在前面。
  */
 export const MODEL_CONTEXT_TABLE: Record<string, number> = {
-  // DeepSeek V4:1M 上下文
-  'deepseek-v4': 1_000_000,
-  // DeepSeek V3.2 / R1:128K
-  'deepseek-chat': 131_072,
-  'deepseek-reasoner': 131_072,
-  // OpenAI
+  // DeepSeek V4.1-Flash / V4-Pro:1M 上下文(输出上限 384K)
+  'deepseek-flash': 1_048_576,
+  'deepseek-v4': 1_048_576,
+  // OpenAI GPT-6 家族:1.05M 上下文(最大输出 128K)
+  'gpt-6': 1_050_000,
   'gpt-5': 400_000,
-  'gpt-4o': 128_000,
-  'gpt-4': 128_000,
-  'o1': 200_000,
-  'o3': 200_000,
-  // Anthropic Claude 3.5/4:200K
-  'claude': 200_000,
-  // Google Gemini 2.5:1M
-  'gemini': 1_000_000,
-  // 国产开源/商用
-  'qwen': 131_072,
-  'glm': 131_072,
-  'kimi': 131_072,
-  'moonshot': 131_072,
-  'llama': 131_072,
+  // Anthropic Claude 5 代:1M 上下文(最大输出 128K)
+  'claude-fable-5': 1_000_000,
+  'claude-opus-5': 1_000_000,
+  'claude-sonnet-5': 1_000_000,
+  'claude-haiku-5': 1_000_000,
+  // Google Gemini 4 Argon / Gemini 3.8 Flash:1M
+  'gemini-4': 1_048_576,
+  'gemini-3.8': 1_048_576,
+  // 阿里通义千问 Qwen3.7 / 3.8:1M
+  'qwen3.8': 1_048_576,
+  'qwen3.7': 1_048_576,
+  // 月之暗面 Kimi K3 / K3.1:1M
+  'kimi-k3': 1_048_576,
+  'moonshot-k3': 1_048_576,
+  // 智谱 GLM-5.x:5.3/5.2 为 1M,5.1 及更早为 200K
+  'glm-5.3': 1_048_576,
+  'glm-5.2': 1_048_576,
+  'glm-5.1': 200_000,
+  // 字节豆包 Seed 2.x:1024K,turbo 版 256K
+  'doubao-seed-2-1-turbo': 262_144,
+  'doubao-seed-2-1': 1_048_576,
+  'doubao-seed-evolving': 1_048_576,
+  // xAI Grok 4.x:500K
+  'grok-4': 500_000,
 };
 
 /** 单模型的上下文配置(与 Go 端 settings.ModelContext 对应,0 = 未设置) */
