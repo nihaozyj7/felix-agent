@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"felix/agent"
@@ -50,12 +51,10 @@ type shotViewportArg struct {
 
 func init() {
 	registerTool(&Tool{
-		Name: "screenshot",
-		Description: "把页面渲染后截图(无头浏览器),用于**视觉自检**:确认布局、样式、响应式断点是否真的符合预期。" +
-			"参数 url:页面地址;viewports:要截的视口列表(如 375 与 1280 对比响应式)。" +
-			"截图会落盘并附加到你的上下文,由你直接查看。",
-		ReadOnly: true,
-		Schema:   screenshotSchema(false),
+		Name:        "screenshot",
+		Description: screenshotDescSelf,
+		ReadOnly:    true,
+		Schema:      screenshotSchema(false),
 		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
 			if v.VisionCapable {
 				return screenshotDescSelf, screenshotSchema(false)
@@ -69,29 +68,46 @@ func init() {
 	})
 }
 
-// 三种能力视图下的说明(只讲「调用后发生什么」与参数,「什么时候该用」归 tool_guide)。
+/* 三种能力视图下的说明:只说「调用后发生什么 + 参数」,
+ * 「什么时候该用、别自己写脚本」属于 system prompt 的 tool_guide 片段。 */
 const (
-	screenshotDescSelf = "把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。" +
-		"调用后截图会作为视觉输入附加到本轮上下文,由你直接查看。" +
-		"参数 url:页面地址(http/https);viewports:视口列表,每项 {width,height,dpr,mobile}," +
-		"width/height 是 CSS 像素(决定响应式断点),dpr 只影响清晰度;不传则按 1440×900 截一张。" +
-		"多视口可在一轮内一次拍完(如 375/768/1280 对比)。"
-	screenshotDescHelperPrefix = "把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。" +
+	// screenshotDescWhat 三种视图共用的能力描述。
+	screenshotDescWhat = "把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。"
+	// screenshotDescArgs 三种视图共用的参数说明。
+	screenshotDescArgs = "参数(三选一):url 页面地址(http/https);path 本地文件或目录(目录取其中 index.html,如 dist/index.html);" +
+		"html 内联 HTML 片段(配 baseDir 指定相对资源基准目录)。" +
+		"viewports 视口列表,每项 {width,height,dpr,mobile}:width/height 是 CSS 像素(决定响应式断点),dpr 只影响清晰度;" +
+		"不传则按 1440×900 截一张,最多 4 个。"
+	screenshotDescSelf = screenshotDescWhat +
+		"调用后截图会作为视觉输入附加到本轮上下文,由你直接查看。" + screenshotDescArgs
+	screenshotDescHelperPrefix = screenshotDescWhat +
 		"当前模型不支持图片输入,截图会交给读图模型("
-	screenshotDescHelperSuffix = ")代看,返回它的文字结论。" +
-		"参数 url:页面地址(http/https);viewports:视口列表,每项 {width,height,dpr,mobile}," +
-		"width/height 是 CSS 像素(决定响应式断点),dpr 只影响清晰度;prompt:你想确认的视觉问题(必填)。"
-	screenshotDescNoHelper = "把页面渲染后截图(无头浏览器),但当前模型不支持图片输入且尚未配置读图模型,调用会失败。" +
+	screenshotDescHelperSuffix = ")代看,返回它的文字结论。" + screenshotDescArgs +
+		"prompt:你想确认的视觉问题(必填)。"
+	screenshotDescNoHelper = screenshotDescWhat +
+		"但当前模型不支持图片输入且尚未配置读图模型,调用会失败。" +
 		"请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。"
 )
 
 // screenshotSchema 返回参数 schema:需要 prompt 时(读图模型代看)列为必填。
+//
+// url / path / html 三选一,JSON Schema 表达不了「至少一个」,所以 required 里
+// 不列它们,由 runScreenshot 在代码里校验(缺了会明确报「缺少目标」)。
 func screenshotSchema(needPrompt bool) json.RawMessage {
-	required := `"required": ["url"]`
-	props := `{
+	promptPart := ""
+	required := `[]`
+	if needPrompt {
+		promptPart = `,
+			"prompt": { "type": "string", "description": "你想确认的视觉问题(必填,如「检查导航栏是否换行、有无横向溢出」)" }`
+		required = `["prompt"]`
+	}
+	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"url": { "type": "string", "description": "页面地址,如 http://localhost:5173 或 https://example.com" },
+			"url": { "type": "string", "description": "页面地址(http/https),如 http://localhost:5173。与 path、html 三选一" },
+			"path": { "type": "string", "description": "本地文件或目录(目录取其 index.html),相对路径锚定当前工作区。与 url、html 三选一" },
+			"html": { "type": "string", "description": "内联 HTML 片段,免落文件地验证单个组件或样式。与 url、path 三选一" },
+			"baseDir": { "type": "string", "description": "可选:仅 html 用,片段内相对资源(样式/图片)的基准目录,默认当前工作区" },
 			"viewports": {
 				"type": "array",
 				"description": "可选:要截的视口列表(最多 4 个)。不传则按 1440×900 截一张。",
@@ -101,53 +117,26 @@ func screenshotSchema(needPrompt bool) json.RawMessage {
 						"width": { "type": "number", "description": "CSS 像素宽(决定响应式断点),常用 375 / 768 / 1280 / 1440" },
 						"height": { "type": "number", "description": "CSS 像素高,常用 812 / 800 / 900" },
 						"dpr": { "type": "number", "description": "设备像素比,默认 1;想看清晰细节用 2(输出像素 = CSS × dpr)" },
-						"mobile": { "type": "boolean", "description": "是否模拟移动端(同时切换触摸模拟;页面需声明 viewport meta 才按 device-width 布局)" }
+						"mobile": { "type": "boolean", "description": "是否模拟移动端(同时启用触摸模拟;页面需声明 viewport meta 才按 device-width 布局)" }
 					}
 				}
-			}
+			}` + promptPart + `
 		},
-		` + required + `
-	}`
-	if !needPrompt {
-		return json.RawMessage(props)
-	}
-	return json.RawMessage(`{
-		"type": "object",
-		"properties": {
-			"url": { "type": "string", "description": "页面地址,如 http://localhost:5173 或 https://example.com" },
-			"viewports": {
-				"type": "array",
-				"description": "可选:要截的视口列表(最多 4 个)。不传则按 1440×900 截一张。",
-				"items": {
-					"type": "object",
-					"properties": {
-						"width": { "type": "number", "description": "CSS 像素宽(决定响应式断点)" },
-						"height": { "type": "number", "description": "CSS 像素高" },
-						"dpr": { "type": "number", "description": "设备像素比,默认 1" },
-						"mobile": { "type": "boolean", "description": "是否模拟移动端" }
-					}
-				}
-			},
-			"prompt": { "type": "string", "description": "你想确认的视觉问题(必填,如「检查导航栏是否换行、有无横向溢出」)" }
-		},
-		"required": ["url", "prompt"]
+		"required": ` + required + `
 	}`)
 }
 
 // runScreenshot 工具入口。
 func runScreenshot(ctx context.Context, args json.RawMessage) (string, error) {
-	var p struct {
-		URL       string            `json:"url"`
-		Viewports []shotViewportArg `json:"viewports"`
-		Prompt    string            `json:"prompt"`
-	}
+	var p screenshotParams
 	if err := json.Unmarshal(args, &p); err != nil {
 		return "", err
 	}
-	target, err := screenshotTargetURL(p.URL)
+	target, note, cleanup, err := screenshotTarget(ctx, p)
 	if err != nil {
 		return "", err
 	}
+	defer cleanup()
 	vps := make([]webdoc.Viewport, 0, len(p.Viewports))
 	for _, vp := range p.Viewports {
 		vps = append(vps, webdoc.ClampViewport(webdoc.Viewport{
@@ -164,6 +153,9 @@ func runScreenshot(ctx context.Context, args json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if note != "" {
+		res.Note = strings.TrimSpace(res.Note + " " + note)
+	}
 
 	saved, err := saveShots(ctx, res)
 	if err != nil {
@@ -171,6 +163,146 @@ func runScreenshot(ctx context.Context, args json.RawMessage) (string, error) {
 	}
 	review := reviewShots(ctx, saved, p.Prompt)
 	return formatScreenshotResult(res, saved, review, truncated), nil
+}
+
+// screenshotParams screenshot 工具的入参(url / path / html 三选一)。
+type screenshotParams struct {
+	URL       string            `json:"url"`
+	Path      string            `json:"path"`
+	HTML      string            `json:"html"`
+	BaseDir   string            `json:"baseDir"`
+	Viewports []shotViewportArg `json:"viewports"`
+	Prompt    string            `json:"prompt"`
+}
+
+// screenshotTarget 解析截图目标,返回可导航的地址、附加说明与清理函数。
+// 三个入口覆盖的场景:远程/本地 dev server 地址、构建产物文件(最高频)、
+// 单个组件或 CSS 片段的即席验证(不落文件)。
+func screenshotTarget(ctx context.Context, p screenshotParams) (target, note string, cleanup func(), err error) {
+	noop := func() {}
+	switch {
+	case strings.TrimSpace(p.URL) != "":
+		u, err := screenshotTargetURL(p.URL)
+		return u, "", noop, err
+	case strings.TrimSpace(p.Path) != "":
+		file, err := screenshotLocalFile(ctx, p.Path)
+		if err != nil {
+			return "", "", noop, err
+		}
+		return fileURL(file), "", noop, nil
+	case strings.TrimSpace(p.HTML) != "":
+		u, cleanup, err := screenshotHTMLTemp(ctx, p.HTML, p.BaseDir)
+		return u, "html 片段已渲染为临时页面(该地址只在本次截图有效)", cleanup, err
+	}
+	return "", "", noop, fmt.Errorf("缺少目标:请提供 url(页面地址)、path(本地文件或目录)或 html(内联片段)之一")
+}
+
+// screenshotLocalFile 把 path 解析成可直接打开的本地文件。
+// 工作区外的目标必须先经用户确认(引擎据 outsideWriteTarget 弹确认条),
+// 这里在未授权时报错兜底,避免确认机制失效时静默放行。
+func screenshotLocalFile(ctx context.Context, raw string) (string, error) {
+	full, err := resolveInWorkspace(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	ws := ctxWorkspace(ctx)
+	if ws != "" && targetEscapesWorkspace(ws, full) && !agent.OutsideWriteApproved(ctx) {
+		return "", fmt.Errorf("%s 在当前对话工作区之外:截图前需要你确认一次"+
+			"(在确认条里允许本次调用即可)", full)
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return "", fmt.Errorf("找不到 %s: %w", raw, err)
+	}
+	if info.IsDir() {
+		// 传目录时按静态站点约定取 index.html
+		index := filepath.Join(full, "index.html")
+		if _, serr := os.Stat(index); serr != nil {
+			return "", fmt.Errorf("%s 是目录且其中没有 index.html,请直接指定要截图的文件", raw)
+		}
+		full = index
+	}
+	return full, nil
+}
+
+// screenshotHTMLTemp 把内联 HTML 片段写成临时页面并返回 file:// 地址。
+// 不直接用 Page.setDocumentContent:那样没有 base URL,页面里的相对路径资源
+// (样式、脚本、图片)全部失效,截出来是一张无样式的裸 HTML。
+func screenshotHTMLTemp(ctx context.Context, frag, baseDir string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "felix-shot-")
+	if err != nil {
+		return "", nil, fmt.Errorf("创建临时页面目录失败: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	page := filepath.Join(dir, "page.html")
+	content := wrapHTMLFragment(frag, htmlBaseDir(ctx, baseDir))
+	if err := os.WriteFile(page, []byte(content), 0o644); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("写入临时页面失败: %w", err)
+	}
+	return fileURL(page), cleanup, nil
+}
+
+// htmlBaseDir 返回 base 标签用的目录地址:片段里的相对资源按它解析。
+// 默认取当前对话工作区(片段常是从工作区里复制出来的)。
+func htmlBaseDir(ctx context.Context, baseDir string) string {
+	dir := strings.TrimSpace(baseDir)
+	if dir == "" {
+		dir = ctxWorkspace(ctx)
+	}
+	if dir == "" {
+		return ""
+	}
+	abs, err := resolveInWorkspace(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	if info, serr := os.Stat(abs); serr != nil || !info.IsDir() {
+		abs = filepath.Dir(abs)
+	}
+	return fileURL(abs) + "/"
+}
+
+// wrapHTMLFragment 补全 HTML 骨架并注入 base 标签(透明地把相对路径接回去)。
+func wrapHTMLFragment(frag, baseHref string) string {
+	lower := strings.ToLower(frag)
+	if strings.Contains(lower, "<html") {
+		return injectBaseTag(frag, baseHref)
+	}
+	head := ""
+	if baseHref != "" {
+		head = `<base href="` + baseHref + `">`
+	}
+	return `<!doctype html><html><head><meta charset="utf-8">` +
+		`<meta name="viewport" content="width=device-width, initial-scale=1">` + head +
+		`</head><body>` + frag + `</body></html>`
+}
+
+// injectBaseTag 把 base 标签插到 <head>(或 <html>)开标签之后。
+func injectBaseTag(doc, baseHref string) string {
+	if baseHref == "" {
+		return doc
+	}
+	tag := `<base href="` + baseHref + `">`
+	lower := strings.ToLower(doc)
+	for _, anchor := range []string{"<head", "<html"} {
+		if i := strings.Index(lower, anchor); i >= 0 {
+			if j := strings.IndexByte(doc[i:], '>'); j >= 0 {
+				pos := i + j + 1
+				return doc[:pos] + tag + doc[pos:]
+			}
+		}
+	}
+	return tag + doc
+}
+
+// fileURL 把本地绝对路径转成 file:// 地址(空格与中文会被正确转义)。
+func fileURL(abs string) string {
+	p := filepath.ToSlash(abs)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
 // savedShot 已落盘的一张截图。
