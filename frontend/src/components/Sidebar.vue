@@ -182,15 +182,16 @@ const projectGroups = computed<ProjectGroup[]>(() => {
               <SparkIcon v-else class="shrink-0 opacity-70" />
               <span class="truncate" :title="p.path || '应用自建的临时工作区'">{{ p.title }}</span>
             </span>
-            <!-- 在该项目的工作区里新建对话(临时对话组每个对话自带独立工作区,故不提供) -->
+            <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
+                 项目组则在组内某对话的工作区里新建 -->
             <button
-              v-if="!p.temp"
               class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
-              :title="`在「${p.title}」新建对话`"
-              :aria-label="`在「${p.title}」新建对话`"
-              @click.stop="onNewInProject(p.items[0].id)"
+              :title="p.temp ? '新建临时对话(应用自建的临时工作区)' : `在「${p.title}」新建对话`"
+              :aria-label="p.temp ? '新建临时对话' : `在「${p.title}」新建对话`"
+              @click.stop="p.temp ? onNew() : onNewInProject(p.items[0].id)"
             >
-              <FolderPlusIcon />
+              <ChatBubbleIcon v-if="p.temp" />
+              <FolderPlusIcon v-else />
             </button>
           </div>
           <SidebarConvItem
