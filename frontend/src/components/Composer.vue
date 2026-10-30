@@ -57,10 +57,10 @@ const props = defineProps<{
   onPasteFiles: () => Promise<boolean>;
 }>();
 
-/* ---------- 思考档位选择(分段按钮组,按当前模型自适应) ---------- */
+/* ---------- 思考档位选择(下拉框,按当前模型自适应) ---------- */
 /** 可选档位:后端按模型能力给出(取不到时回退通用四档)。
  *  当前档位不在可选项里时(例如从能关思考的模型切到关不掉的模型)追加一项
- *  「不适用」只用于显示,避免按钮组里没有任何选中项;请求仍按原档位下发,
+ *  「不适用」只用于显示,避免下拉框里没有任何选中项;请求仍按原档位下发,
  *  后端会降级处理(未收录模型的参数一律不注入,即服务端默认)。 */
 const thinkingOptions = computed<ThinkingOption[]>(() => {
   const caps = props.thinkingCaps;
@@ -71,12 +71,25 @@ const thinkingOptions = computed<ThinkingOption[]>(() => {
     ...base,
     {
       value: props.thinking,
-      label: `${level?.label || props.thinking}(不适用)`,
+      label: level?.label || props.thinking,
       short: '默认',
       desc: '该模型不支持此档位,按服务端默认处理',
     },
   ];
 });
+
+/** 后端档位名 → 下拉里的短名(「中强度」→「中」、「开启思考」→「开」) */
+const THINK_LEVEL_NAME: Record<string, string> = {
+  低强度: '低',
+  中强度: '中',
+  高强度: '高',
+  开启思考: '开',
+};
+
+/** 下拉框显示文案:取消左侧「思考」标签后,文案要自己说清楚是什么。
+ *  off 档保留后端的原始措辞(「关闭思考」/「跟随默认」),其余档统一写成「思考程度: 中」 */
+const thinkDisplay = (o: ThinkingOption): string =>
+  o.value === 'off' ? o.label : `思考程度: ${THINK_LEVEL_NAME[o.label] ?? o.label}`;
 
 /** 当前档位的悬浮说明:label + 该档实际下发什么 */
 const optionTitle = (o: ThinkingOption): string => (o.desc ? `${o.label}:${o.desc}` : o.label);
@@ -886,23 +899,20 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       对话导航
     </button>
     <!-- 思考档位:下拉框(可选档位/措辞由当前模型能力决定,见 thinkingOptions)。
-         样式与上方「模型」下拉同源,避免两种控件风格混排;标签写明「思考」而不是图标,免得用户看不懂原子图标是什么开关。
-         宽度按最长档位文字固定,避免切换档位时控件宽度跳动 -->
-    <span class="inline-flex items-center gap-1.5" :title="thinkingTitle">
-      <span class="text-[11px] tracking-[0.02em] text-text-secondary select-none">思考</span>
-      <span class="relative inline-flex items-center">
-        <select
-          class="appearance-none font-[inherit] w-[74px] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status"
-          :value="thinking"
-          aria-label="思考强度"
-          @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
-        >
-          <option v-for="o in thinkingOptions" :key="o.value" :value="o.value" :title="optionTitle(o)">
-            {{ o.label }}
-          </option>
-        </select>
-        <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
-      </span>
+         样式与上方「模型」下拉同源,避免两种控件风格混排;改由选项文案自解释(「思考程度: 中」/「关闭思考」,见 thinkDisplay)。
+          宽度按最长文案固定,避免切换档位时控件宽度跳动 -->
+    <span class="relative inline-flex items-center" :title="thinkingTitle">
+      <select
+        class="appearance-none font-[inherit] w-[104px] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status"
+        :value="thinking"
+        aria-label="思考程度"
+        @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
+      >
+        <option v-for="o in thinkingOptions" :key="o.value" :value="o.value" :title="optionTitle(o)">
+          {{ thinkDisplay(o) }}
+        </option>
+      </select>
+      <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
     </span>
   </div>
   <div
