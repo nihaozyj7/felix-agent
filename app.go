@@ -89,8 +89,9 @@ func (a *App) llmHTTPClient() *http.Client {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.engine.SetBaseContext(ctx)
-	// 落地内置技能(仅首次创建,不覆盖用户编辑);失败只记日志,不阻断启动
-	ensureBuiltinSkills()
+	// 落地内置技能(仅首次创建,不覆盖用户编辑);纯磁盘写,放后台执行避免拖慢窗口首帧
+	// (失败只记日志,不阻断启动;用户此时若正好打开技能列表,下一次刷新即可看到)
+	safeGo("启动落地内置技能", ensureBuiltinSkills)
 	a.initCtxLog()
 	webdoc.SweepLeftoversAsync()
 	// 图片临时文件(temp\<对话id>\ 与 temp\pasted\)从不过期会无限增长,启动时清旧的
