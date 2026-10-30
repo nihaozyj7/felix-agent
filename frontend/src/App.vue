@@ -1920,7 +1920,6 @@ const toggleTheme = () =>
       :sidebar-collapsed="sidebarCollapsed"
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
-      :on-new="newConv"
       :on-new-in-workspace="newConvInWorkspace"
       :workspace-openers="workspaceOpeners"
       :workspace-opener="activeOpener"

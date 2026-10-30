@@ -3,7 +3,6 @@ import { ref } from 'vue';
 import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
-  ChatBubbleIcon,
   CheckIcon,
   ChevronDownIcon,
   CodeIcon,
@@ -42,7 +41,6 @@ const props = defineProps<{
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  onNew: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
   /** 「打开工作区」可选方式(null = 尚未检测) */
@@ -181,10 +179,6 @@ defineExpose({ jumpToMsg, focusComposer });
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
       <div class="flex-none flex items-center gap-1">
-        <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace()">
-          <FolderPlusIcon />
-          <span class="pane-btn-label">新对话</span>
-        </button>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">
           <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
@@ -236,9 +230,9 @@ defineExpose({ jumpToMsg, focusComposer });
             </div>
           </template>
         </div>
-        <button class="pane-btn" title="临时对话(使用独立工作区)" aria-label="临时对话" @click="onNew">
-          <ChatBubbleIcon />
-          <span class="pane-btn-label">临时对话</span>
+        <button class="pane-btn" title="在当前工作区新建对话" aria-label="在当前工作区新建对话" @click="onNewInWorkspace()">
+          <FolderPlusIcon />
+          <span class="pane-btn-label">新对话</span>
         </button>
       </div>
     </div>
