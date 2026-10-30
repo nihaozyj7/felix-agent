@@ -101,6 +101,31 @@
     flex-direction: column;
     min-height: 0;
   }
+  /* 界面元素默认不可选中:拖动窗口、连点按钮、划过侧栏时不会顺手把按钮文字/条目文字
+   * 选中变成蓝色高亮。需要复制的文本(聊天气泡、代码块、各类输入框)由下方白名单恢复。 */
+  html {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* 可选中白名单:聊天气泡(含 markdown、内嵌代码块)、工具/思考步骤的内容区、
+   * 代码查看弹窗与文本预览(内容在 Portal 里,不在 .bubble 内,需单独列出) */
+  .bubble,
+  .step-content,
+  .think-peek,
+  .codeblock,
+  .code-viewer-body,
+  .md-body {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* 输入类控件必须保持可选中:user-select 会从 html 继承下来,textarea/input 里
+   * 若不显式恢复,部分场景下拖选/全选输入内容会失效 */
+  input,
+  textarea,
+  [contenteditable]:not([contenteditable="false"]) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
   button {
     font-family: inherit;
     cursor: pointer;
