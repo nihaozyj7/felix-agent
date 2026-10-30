@@ -27,6 +27,7 @@ var builtinToolLabels = map[string]string{
 	"view_image":  "读图",
 	"view_video":  "看视频",
 	"web_fetch":   "网页抓取",
+	"screenshot":  "页面截图",
 }
 
 // mcpServerLabels MCP 服务的中文显示名(未登记的沿用服务名本身)

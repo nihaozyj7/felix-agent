@@ -382,7 +382,9 @@ func captureShot(ctx context.Context, c *cdpConn, vp Viewport, meta pageMetricsR
 		CSSWidth:  cssW,
 		CSSHeight: cssH,
 		Truncated: truncated,
-		Overflow:  meta.ScrollW > meta.ClientW && cssW >= meta.ClientW,
+		// 容差 1px:小数像素与圆角常让 scrollWidth 比 clientWidth 大 1,
+		// 真溢出才算(否则每张图都报「横向溢出」,模型会去修根本不存在的 bug)
+		Overflow: meta.ScrollW > meta.ClientW+1,
 	}, nil
 }
 
