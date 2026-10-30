@@ -78,10 +78,7 @@ const thinkingOptions = computed<ThinkingOption[]>(() => {
   ];
 });
 
-/** 按钮上的极短标签(后端给了 short 就用,老数据退化取 label 前两字) */
-const shortLabel = (o: ThinkingOption): string => o.short || o.label.slice(0, 2);
-
-/** 按钮悬浮说明:label + 该档实际下发什么 */
+/** 当前档位的悬浮说明:label + 该档实际下发什么 */
 const optionTitle = (o: ThinkingOption): string => (o.desc ? `${o.label}:${o.desc}` : o.label);
 
 /** 整组的悬浮说明:优先用后端给的模型专属说明(为什么不可关闭/选了会怎样) */
@@ -888,21 +885,25 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <NavIcon />
       对话导航
     </button>
-    <!-- 思考档位:文字标签 + 分段按钮组一体的胶囊(可选档位/措辞由当前模型能力决定,见 thinkingOptions)。
-         标签写明「思考」而不是图标,免得用户看不懂原子图标是什么开关 -->
-    <div class="think-seg" :title="thinkingTitle">
-      <span class="think-seg-label">思考</span>
-      <div class="seg mini" role="radiogroup" aria-label="思考强度">
-        <button
-          v-for="o in thinkingOptions"
-          :key="o.value"
-          type="button"
-          :class="{ on: o.value === thinking }"
-          :title="optionTitle(o)"
-          @click="onThinkingChange(o.value)"
-        >{{ shortLabel(o) }}</button>
-      </div>
-    </div>
+    <!-- 思考档位:下拉框(可选档位/措辞由当前模型能力决定,见 thinkingOptions)。
+         样式与上方「模型」下拉同源,避免两种控件风格混排;标签写明「思考」而不是图标,免得用户看不懂原子图标是什么开关。
+         宽度按最长档位文字固定,避免切换档位时控件宽度跳动 -->
+    <span class="inline-flex items-center gap-1.5" :title="thinkingTitle">
+      <span class="text-[11px] tracking-[0.02em] text-text-secondary select-none">思考</span>
+      <span class="relative inline-flex items-center">
+        <select
+          class="appearance-none font-[inherit] w-[74px] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status"
+          :value="thinking"
+          aria-label="思考强度"
+          @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
+        >
+          <option v-for="o in thinkingOptions" :key="o.value" :value="o.value" :title="optionTitle(o)">
+            {{ o.label }}
+          </option>
+        </select>
+        <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
+      </span>
+    </span>
   </div>
   <div
     ref="boxRef"
