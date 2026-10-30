@@ -17,6 +17,7 @@ let TOOL_LABELS: Record<string, string> = {
   view_image: '读图',
   view_video: '看视频',
   web_fetch: '网页抓取',
+  screenshot: '页面截图',
 };
 
 /** MCP 服务名 → 中文名(仅兜底:启动时由 Go 端下发覆盖) */
@@ -91,6 +92,16 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   view_image: { path: '图片路径', prompt: '看图提示词' },
   view_video: { path: '视频路径', images: '帧图片', interval: '帧间隔(秒)', fps: '抽帧帧率', prompt: '看视频提示词' },
   web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
+  screenshot: {
+    url: '页面地址',
+    path: '本地文件',
+    html: '内联 HTML',
+    baseDir: '资源基准目录',
+    viewports: '视口列表',
+    fullPage: '整页截图',
+    maxHeight: '高度上限',
+    prompt: '自检问题',
+  },
   'mcp__deepseek__search': {
     query: '搜索词',
     count: '返回条数',
