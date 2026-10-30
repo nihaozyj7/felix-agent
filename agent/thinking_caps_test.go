@@ -70,6 +70,10 @@ func TestThinkingCapabilities(t *testing.T) {
 			if caps.Options[i].Label == "" {
 				t.Fatalf("%s: 第 %d 档缺少标签", tc.model, i)
 			}
+			// 前端是分段按钮组,每档必须有极短标签(2 字以内),否则按钮挤成一行放不下
+			if s := caps.Options[i].Short; s == "" || len([]rune(s)) > 2 {
+				t.Fatalf("%s: 第 %d 档短标签 = %q, 需 1~2 个字", tc.model, i, s)
+			}
 		}
 		if tc.offLabel != "" && caps.Options[0].Value == ThinkingOff && caps.Options[0].Label != tc.offLabel {
 			t.Fatalf("%s: off 档标签 = %q, 期望 %q", tc.model, caps.Options[0].Label, tc.offLabel)

@@ -42,12 +42,14 @@ const (
 //   - xAI Grok 4.x:reasoning_effort(低/中/高),关闭不可靠 → off 时只不注入
 //   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
-// ThinkingOption 思考下拉里的一项。
+// ThinkingOption 思考档位选择器(前端为分段按钮组)里的一项。
 // Value 与 ThinkingParamFor 的 level 取值一致;Label 是该档位在此模型下的说法
-// (只有开关的模型把强度档折叠成「开启思考」);Desc 说明这一档实际下发什么。
+// (只有开关的模型把强度档折叠成「开启思考」);Short 是按钮上的极短标签
+// (按钮组放不下完整标签);Desc 说明这一档实际下发什么(悬浮提示用)。
 type ThinkingOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
+	Short string `json:"short,omitempty"`
 	Desc  string `json:"desc,omitempty"`
 }
 
@@ -74,13 +76,13 @@ type ThinkingCaps struct {
 
 // 通用档位(各家族按能力挑用;每档措辞与下拉标签保持同一套说法)
 var (
-	optOff     = ThinkingOption{Value: ThinkingOff, Label: "关闭思考", Desc: "下发关闭参数,不产生思考过程"}
-	optOffNoop = ThinkingOption{Value: ThinkingOff, Label: "跟随默认", Desc: "该模型无法关闭思考:此档不下发参数,由服务端默认"}
-	optLow     = ThinkingOption{Value: ThinkingLow, Label: "低强度", Desc: "低思考强度:更快更省"}
-	optMedium  = ThinkingOption{Value: ThinkingMedium, Label: "中强度"}
-	optHigh    = ThinkingOption{Value: ThinkingHigh, Label: "高强度", Desc: "最高思考强度:更慢更贵"}
-	optOn      = ThinkingOption{Value: ThinkingMedium, Label: "开启思考", Desc: "该模型只有开/关:开启即按最高强度思考"}
-	optFixed   = ThinkingOption{Value: ThinkingMedium, Label: "固定开启", Desc: "纯推理模型:思考始终开启,不能关闭或调强度"}
+	optOff     = ThinkingOption{Value: ThinkingOff, Label: "关闭思考", Short: "关", Desc: "下发关闭参数,不产生思考过程"}
+	optOffNoop = ThinkingOption{Value: ThinkingOff, Label: "跟随默认", Short: "默认", Desc: "该模型无法关闭思考:此档不下发参数,由服务端默认"}
+	optLow     = ThinkingOption{Value: ThinkingLow, Label: "低强度", Short: "低", Desc: "低思考强度:更快更省"}
+	optMedium  = ThinkingOption{Value: ThinkingMedium, Label: "中强度", Short: "中"}
+	optHigh    = ThinkingOption{Value: ThinkingHigh, Label: "高强度", Short: "高", Desc: "最高思考强度:更慢更贵"}
+	optOn      = ThinkingOption{Value: ThinkingMedium, Label: "开启思考", Short: "开", Desc: "该模型只有开/关:开启即按最高强度思考"}
+	optFixed   = ThinkingOption{Value: ThinkingMedium, Label: "固定开启", Short: "固定", Desc: "纯推理模型:思考始终开启,不能关闭或调强度"}
 )
 
 // levelsWithOff 全档:可关闭 + 三档强度(关闭是真下发关闭参数)

@@ -1457,18 +1457,19 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  思考强度<small>新建对话默认的思考强度;对话界面的下拉框会按所选模型自动适配可选档位,且只对当前对话生效(关不掉思考的模型会退化为「跟随默认」)</small>
+                  思考强度<small>新建对话默认的思考强度;对话界面的档位按钮会按所选模型自动适配可选档位,且只对当前对话生效(关不掉思考的模型会退化为「跟随默认」)</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select
-                    class="qs-input"
-                    style="width: 150px"
-                    :value="draft.defaultThinking"
-                    @change="set('defaultThinking', ($event.target as HTMLSelectElement).value as Settings['defaultThinking'])"
-                    aria-label="思考强度"
-                  >
-                    <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                  </select>
+                  <div class="seg" role="radiogroup" aria-label="默认思考强度">
+                    <button
+                      v-for="o in THINKING_LEVELS"
+                      :key="o.value"
+                      type="button"
+                      :class="{ on: draft.defaultThinking === o.value }"
+                      :title="o.label"
+                      @click="set('defaultThinking', o.value)"
+                    >{{ o.label }}</button>
+                  </div>
                 </div>
               </div>
               <div class="setting-row">
