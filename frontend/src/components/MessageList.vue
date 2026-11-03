@@ -383,6 +383,14 @@ const onDetailToggle = () => {
   holdH = el.scrollHeight;
   holdStable = 0;
   holdFrames = 0;
+  /* 渲染窗口改为「按视口位置」计算(取消尾部锚定)后再锁视口:
+   * 尾部锚定下窗口是从末尾往前「凑够一屏 + OVERSCAN」推出来的,详情展开让某条消息一次性
+   * 长高几千 px 时,一次就能凑够 → 窗口起点(以及它上方的 padTop 占位高度)立刻后移,
+   * 而视口被 hold 锁住不动 → 表现就是「点开详情,气泡上方凭空多出一大段空白」。
+   * 按视口位置算窗口只与 viewTop 有关,与消息高度变化解耦,展开期间窗口不再移动。 */
+  tailAnchored.value = false;
+  viewTop.value = el.scrollTop;
+  viewH.value = el.clientHeight;
   /* 必须临时关掉浏览器滚动锚定:详情一次插入上千 px 时,浏览器为了让视口里的锚点元素
    * 保持不动,会把 scrollTop 往下推同样距离(实测 2000px 详情 → 视口下移 1644px),
    * 表现就是「点开详情后视口跳到中间」。RO 回调里把视口按回原位挡不住它(锚定调整
