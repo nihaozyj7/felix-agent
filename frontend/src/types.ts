@@ -414,6 +414,9 @@ export interface Conversation {
   workspace?: string;
   /** 当前对话的思考强度(undefined = 跟随设置中的「新建对话默认思考强度」) */
   thinking?: ThinkingLevel;
+  /** 当前对话使用的模型(undefined = 跟随设置中的「默认模型」)。
+   *  模型选择是对话级的:在某个对话里切换模型只改这一个对话,不影响其他对话。 */
+  model?: string;
   /** 自动批准(仅当前对话):勾选后自动同意所有审批项——工具授权自动「允许一次」、
    *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过。
    *  undefined/false = 关闭(手动确认)。随 UI 状态索引持久化。 */

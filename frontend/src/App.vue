@@ -62,7 +62,6 @@ const SettingsModal = defineAsyncComponent(() => import('./components/SettingsMo
 /** 编辑回复内容弹层(懒加载:只在点「编辑」时才加载/挂载) */
 const EditMessageModal = defineAsyncComponent(() => import('./components/EditMessageModal.vue'));
 
-const MODEL_KEY = 'wrc-chat-model';
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 /** 历史对话栏展示模式(列表/分组);首次使用默认「分组」 */
@@ -80,7 +79,6 @@ function normalizeThinking(v: unknown): ThinkingLevel | undefined {
 
 /* ---------- 持久化状态 ---------- */
 const { chat, setChat, restored: chatRestored, lastActiveId, flushNow } = useChatStore();
-const [model, setModel] = useLocalStorage<string>(MODEL_KEY, '');
 const [sidebarW, setSidebarW] = useLocalStorage<number>(SIDEBAR_KEY, 280);
 const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR_COLLAPSED_KEY, false);
 const [historyMode, setHistoryMode] = useLocalStorage<HistoryMode>(HISTORY_MODE_KEY, 'group');
@@ -90,6 +88,21 @@ const workspaceRoot = ref('');
 /* ---------- 设置(状态、归一化与持久化见 composables/useSettings) ---------- */
 const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings({
   onSaveError: (msg) => toastMsg(msg),
+});
+
+/* ---------- 模型(对话级) ----------
+ * 模型选择只属于当前对话:每个对话各自记住自己用的模型(Conversation.model),
+ * 切换对话即切换模型,互不影响。未设置过的对话跟随设置里的「默认对话模型」。
+ * 早先是全局的单个 localStorage 键,导致在任一对话里切模型会把所有对话一起改掉。 */
+/** 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项) */
+const modelOptions = computed(() => settings.value.models.filter((m) => m && m.trim()));
+/** 当前对话实际使用的模型:对话自己指定的模型若已不在设置列表里,回退到默认模型 */
+const model = computed<string>(() => {
+  const cur = chat.value.conversations.find((c) => c.id === chat.value.activeId);
+  const own = cur?.model;
+  const def = settings.value.defaultModel || modelOptions.value[0] || '';
+  if (own && (modelOptions.value.length === 0 || modelOptions.value.includes(own))) return own;
+  return def;
 });
 
 /* ---------- 瞬态状态 ---------- */
@@ -242,8 +255,7 @@ const activeAutoApprove = computed(() => !!active.value?.autoApprove);
 const convAutoApprove = (convId: string): boolean =>
   !!chat.value.conversations.find((c) => c.id === convId)?.autoApprove;
 
-/* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项) */
-const modelOptions = computed(() => settings.value.models.filter((m) => m && m.trim()));
+/* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项):定义见上方「模型(对话级)」 */
 
 /* 输入框 token 预估的「当前上下文」基数:与状态栏 sb-ctx 同源 —— 取最近一次
  * 请求的实际输入 token(lastInputTokens),旧数据缺失时回退到累计输入,
@@ -352,16 +364,9 @@ watch(
   { immediate: true }
 );
 
-/* 模型不在可用列表时回退到默认模型;启动时为空则用默认模型/列表第一个 */
-watch([settingsLoaded, model, modelOptions, () => settings.value.defaultModel], () => {
-  if (!settingsLoaded.value) return;
-  if (model.value && !modelOptions.value.includes(model.value)) {
-    setModel(settings.value.defaultModel || '');
-  } else if (!model.value) {
-    const fallback = settings.value.defaultModel || (modelOptions.value.length ? modelOptions.value[0] : '');
-    if (fallback) setModel(fallback);
-  }
-});
+/* 模型不再需要「回退到默认模型」的写回逻辑:model 是计算属性,
+ * 对话自己指定的模型不在设置列表里时自动回退到默认模型(见上方 model 计算属性),
+ * 不会把回退结果写进任何对话,设置里补回该模型后原对话又自动恢复用它。 */
 
 /* 启动模式:new → 忽略上次对话,保持首帧的新会话(activeId=null,零闪烁);
  * last → 恢复上次关闭时的会话。恢复决策提前到 settings 加载完成
@@ -1341,9 +1346,19 @@ const deleteMsg = (convId: string, msgId: string) => {
 };
 
 /* ---------- 模型 / 思考 ---------- */
+/** 切换当前对话使用的模型:与思考强度一致,只写入当前对话(其他对话各自保持自己的模型)。
+ *  启动默认新会话尚未真正创建(activeId=null)时先创建会话再写入,
+ *  否则新会话的模型下拉框点了没反应。 */
 const changeModel = (name: string) => {
-  setModel(name);
-  toastMsg(`已切换到 ${name || '默认模型'}`);
+  let convId = activeId.value;
+  if (!convId || !conversations.value.some((c) => c.id === convId)) {
+    const id = uid();
+    convId = id;
+    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
+    ensureConvWorkspace(id);
+  }
+  patchConv(convId, { model: name || undefined });
+  toastMsg(name ? `该对话模型已切换为 ${name}` : '该对话已改用默认模型');
 };
 
 const changeThinking = (level: ThinkingLevel) => {
