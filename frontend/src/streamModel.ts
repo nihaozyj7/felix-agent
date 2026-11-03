@@ -107,16 +107,23 @@ export function closeStreamModel(model: ReplyStreamModel): ReplyStreamModel {
 
 /* ---------- 事件应用 ---------- */
 
+/** 段 id:事件没带 segId 时按「类型 + 轮次」兜底。
+ *  绝不能退化成同一个常量 id(如 "think-?")—— 那样所有缺 id 的事件会被合并进同一个段,
+ *  表现就是「整轮输出与思考全塞进一个思考过程」;也不按 seq 兜底,否则一条流会被拆成碎段。 */
+function segIdOf(ev: WailsStreamEvent, kind: 'think' | 'text'): string {
+  return ev.segId || `${kind}-r${ev.round ?? 0}`;
+}
+
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
   if (model.done) return model; // done 后忽略后续事件(防御)
   switch (ev.kind) {
     case 'think_begin': {
-      const segId = ev.segId || 'think-?';
+      const segId = segIdOf(ev, 'think');
       if (findSeg(model, segId)) return model; // 幂等
       return appendSeg(model, { type: 'think', id: segId, text: '', open: true, round: ev.round });
     }
     case 'think_delta': {
-      const segId = ev.segId || 'think-?';
+      const segId = segIdOf(ev, 'think');
       const delta = ev.delta || '';
       const exist = findSeg(model, segId);
       // 容错:delta 先于 begin 到达 → 创建段
@@ -128,16 +135,16 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       );
     }
     case 'think_end': {
-      const segId = ev.segId || 'think-?';
+      const segId = segIdOf(ev, 'think');
       return updateSeg(model, segId, (s) => (s.type === 'think' ? { ...s, open: false } : s));
     }
     case 'text_begin': {
-      const segId = ev.segId || 'text-?';
+      const segId = segIdOf(ev, 'text');
       if (findSeg(model, segId)) return model; // 幂等
       return appendSeg(model, { type: 'text', id: segId, text: '', open: true, round: ev.round });
     }
     case 'text_delta': {
-      const segId = ev.segId || 'text-?';
+      const segId = segIdOf(ev, 'text');
       const delta = ev.delta || '';
       const exist = findSeg(model, segId);
       if (!exist) {
@@ -148,7 +155,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       );
     }
     case 'text_end': {
-      const segId = ev.segId || 'text-?';
+      const segId = segIdOf(ev, 'text');
       return updateSeg(model, segId, (s) => (s.type === 'text' ? { ...s, open: false } : s));
     }
     case 'tool_begin': {

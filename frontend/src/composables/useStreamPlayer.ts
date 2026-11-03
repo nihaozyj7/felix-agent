@@ -94,8 +94,17 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   /** 段轮次偏移:续写时旧段已占用 round 0..N,新事件整体后移,避免与旧段混块 */
   const shiftRound = (ev: WailsStreamEvent): WailsStreamEvent => {
     const off = opts.roundOffset ?? 0;
-    if (!off || typeof ev.round !== 'number') return ev;
-    return { ...ev, round: ev.round + off };
+    if (!off) return ev;
+    return {
+      ...ev,
+      ...(typeof ev.round === 'number' ? { round: ev.round + off } : {}),
+      /* 段 id 也必须一起改名:后端每次请求都从 round 0 重新编号,续写(「继续」)的新请求
+       * 正则会生成与旧段完全相同的 segId(think-0-1 / text-0)。段模型按 id 找段并追加增量,
+       * 撞名后所有新思考/正文都会被追加进旧段——表现就是「整轮输出与思考全塞进最后一个
+       * 思考过程」。这里给新段加命名空间,与旧段彻底隔开。
+       * 只改 segId(纯前端渲染用),callId 是后端审批回传的凭据,绝不能动。 */
+      ...(ev.segId ? { segId: `r${off}-${ev.segId}` } : {}),
+    };
   };
 
   /* ---- 实时速率测量:分批节奏跟随本次流式输出的真实到达速率 ----
