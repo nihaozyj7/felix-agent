@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"strings"
 
 	"felix/ctxlog"
 )
@@ -131,8 +133,40 @@ func ctxLogLLM(req StreamRequest, round, estSent int, u Usage, finish string, to
 	})
 }
 
-// ctxLogRequestEnd 记录一次请求的整体结果(轮数、累计用量、残留上下文)。
-func ctxLogRequestEnd(req StreamRequest, rounds int, u Usage, msgs []map[string]any, errMsg string, elapsedMs int64) {
+// reqFailure 描述一次请求失败的原因(成功或用户主动停止时 Kind 为空或 "canceled")。
+//
+// 为什么要拆成这么多字段:只记一个 "model_error" 时,事后无法区分
+// 「网关 3 分钟没吐一个字节」「上游返回 HTTP 500」「流半路断开」,只能靠
+// request_end 的 ms 反推;把归类、原文、失败轮次/尝试次数都落盘,才能直接定位。
+type reqFailure struct {
+	Kind    string // 错误归类,见 classifyLLMError
+	Detail  string // 原始错误文本(截断后)
+	Round   int    // 失败发生的轮次(与成功轮次的 rounds 对照即可知道在第几轮崩的)
+	Attempt int    // 失败发生在该轮的第几次尝试(-1 表示未进入模型调用)
+}
+
+// summary 拼成一行可读摘要,写进 request_end 的 err 字段(老工具/肉眼都用它)。
+func (f reqFailure) summary() string {
+	if f.Kind == "" {
+		return ""
+	}
+	if f.Detail == "" {
+		return f.Kind
+	}
+	return f.Kind + ": " + truncateLog(f.Detail, 300)
+}
+
+// truncateLog 截断日志文本(按 rune 截,避免切断 UTF-8)。
+func truncateLog(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// ctxLogRequestEnd 记录一次请求的整体结果(轮数、累计用量、残留上下文、失败原因)。
+func ctxLogRequestEnd(req StreamRequest, rounds int, u Usage, msgs []map[string]any, fail reqFailure, elapsedMs int64) {
 	estMsgs := EstimateMessagesTokens(msgs)
 	hitRate := 0.0
 	if total := u.CacheHitTokens + u.CacheMissTokens; total > 0 {
@@ -147,9 +181,75 @@ func ctxLogRequestEnd(req StreamRequest, rounds int, u Usage, msgs []map[string]
 		"completion": u.CompletionTokens,
 		"reasoning":  u.ReasoningTokens,
 		"cacheRate":  hitRate,
-		"err":        errMsg,
+		"err":        fail.summary(),
+		"errKind":    fail.Kind,
+		"errDetail":  truncateLog(fail.Detail, 600),
+		"errRound":   fail.Round,
+		"errAttempt": fail.Attempt,
 		"ms":         elapsedMs,
 	})
+}
+
+// ctxLogModelAttempt 记录单次模型调用尝试(成功与失败的尝试都记)。
+//
+// 一个请求的同一轮可能重试多次(modelRetryMax),而 request_end 只保留最终
+// 错误原文;有这条埋点才能回答「每次尝试各耗多久、有没有收到响应头、
+// 吐了多少字才断」——「180s 空闲超时」与「秒失败」的排查方向完全不同。
+// firstMs 是「请求发出 → 首个增量」的耗时,负数表示整次尝试没有任何增量。
+func ctxLogModelAttempt(req StreamRequest, round, attempt int, ms, firstMs int64,
+	thinkChars, textChars, tools int, finish, errKind, errText string) {
+	ctxlog.Emit(req.ConvId, "model_attempt", map[string]any{
+		"reqId":      req.RequestId,
+		"round":      round,
+		"attempt":    attempt,
+		"ms":         ms,
+		"firstMs":    firstMs,
+		"thinkChars": thinkChars,
+		"textChars":  textChars,
+		"tools":      tools,
+		"finish":     finish,
+		"errKind":    errKind,
+		"err":        truncateLog(errText, 600),
+	})
+}
+
+// errText 取错误原文(日志用;err 为 nil 返回空串)。
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// classifyLLMError 把模型调用错误归类成稳定的短标签,供日志与统计使用。
+//
+// 不引入新的错误类型:stream.go 返回的是普通 fmt.Errorf,这里按文案归类,
+// 归类规则必须与那边的错误文案保持同步(改文案要改这里)。归类只用于排查,
+// 不影响重试与超窗自救的判定逻辑。
+func classifyLLMError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return "canceled"
+	case IsContextOverflowError(err):
+		return "context_overflow"
+	case strings.Contains(msg, "空闲超时"):
+		return "idle_timeout"
+	case strings.Contains(msg, "提前断开"):
+		return "stream_broken"
+	case strings.Contains(msg, "HTTP 4"):
+		return "http_4xx"
+	case strings.Contains(msg, "HTTP 5"):
+		return "http_5xx"
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "EOF") ||
+		strings.Contains(msg, "connection reset") || strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "no such host") || strings.Contains(msg, "connectex"):
+		return "network"
+	}
+	return "other"
 }
 
 // ctxLogOverflow 记录一次上下文超窗(模型报错)事件。
