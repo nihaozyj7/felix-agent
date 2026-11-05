@@ -17,6 +17,7 @@ func TestHardTruncationReason(t *testing.T) {
 		{"工具调用收尾", Resp{StreamDone: true, FinishReason: "tool_calls"}, ""},
 		{"长度截断", Resp{StreamDone: true, FinishReason: "length"}, "回复因长度限制被截断"},
 		{"连接提前断开", Resp{StreamDone: false, FinishReason: "", Content: "现在读取代码:"}, "流式连接提前断开,回复未正常收尾"},
+		{"有 finish_reason 但没发 [DONE](兼容实现,正常收尾)", Resp{StreamDone: false, FinishReason: "stop", Content: "你好。"}, ""},
 		{"长度截断且未收到结束标记", Resp{StreamDone: false, FinishReason: "length"}, "回复因长度限制被截断"},
 	}
 	for _, c := range cases {

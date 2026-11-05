@@ -22,7 +22,9 @@ func hardTruncationReason(resp *Resp) string {
 	if resp.FinishReason == "length" {
 		return "回复因长度限制被截断"
 	}
-	if !resp.StreamDone {
+	if !resp.StreamDone && resp.FinishReason == "" {
+		// 有 finish_reason 但没发 [DONE] 的兼容实现属于正常收尾(见
+		// TestRunAgentNoRetryWhenFinishReasonPresent),只有两者都缺才算断流。
 		return "流式连接提前断开,回复未正常收尾"
 	}
 	return ""
@@ -37,6 +39,11 @@ func abnormalEndReason(resp *Resp, autoContinue bool, judge func() (bool, string
 	if reason := hardTruncationReason(resp); reason != "" {
 		return reason
 	}
+	// 本地确定性规则:上游把流「正常」收尾了,但正文停在半句话上(如以冒号结尾)。
+	// 这类截断不花模型调用、判据极强,因此同样不交给开关决定。
+	if ok, reason := truncationHeuristic(resp.Content); ok {
+		return reason
+	}
 	if !autoContinue || judge == nil || len([]rune(resp.Content)) < autoContinueMinText {
 		return ""
 	}
@@ -48,6 +55,18 @@ func abnormalEndReason(resp *Resp, autoContinue bool, judge func() (bool, string
 		return "回复疑似未说完"
 	}
 	return reason
+}
+
+// truncationNoticeReason 只用确定性规则(不花模型调用)判断正文是否被截断,
+// 供「续跑次数已用尽」时给用户可见提示。
+func truncationNoticeReason(resp *Resp) string {
+	if reason := hardTruncationReason(resp); reason != "" {
+		return reason
+	}
+	if ok, reason := truncationHeuristic(resp.Content); ok {
+		return reason
+	}
+	return ""
 }
 
 // hasContinueSeed 本轮是否留下了可续跑的内容种子。
