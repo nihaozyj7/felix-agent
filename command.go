@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,13 @@ const (
 	defaultCommandTimeout = 30 * time.Second // 默认 30s:模型不传 timeout 时留足常规命令执行时间
 	minCommandTimeout     = 200 * time.Millisecond
 	maxCommandTimeout     = 30 * time.Minute
+
+	// 超时/取消后等进程真正退出的宽限期,以及进程退出后等管道关闭的宽限期。
+	// 后者是必须的:命令里若拉起了 GUI 程序(如 build\app.exe),cmd.exe 会立刻
+	// 退出而那个程序仍继承着 stdout 管道,os/exec 的 Wait 等不到 EOF 就永远挂住
+	// —— 这正是「超时 60s 却卡半小时」的根因。
+	commandKillGrace = 5 * time.Second
+	commandWaitDelay = 2 * time.Second
 
 	// 返回给模型的字符数上限(按 rune 计,不再与字节数混用)。
 	commandOutputLimit = 8000
@@ -267,40 +275,55 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	var output boundedOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output
+	// 进程退出后若管道仍被残留进程占着,最多再等 commandWaitDelay,
+	// 之后由 os/exec 关闭管道让 Wait 返回 ErrWaitDelay(而不是无限阻塞)。
+	cmd.WaitDelay = commandWaitDelay
 
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	// 超时/取消时强制杀死整个进程树,释放管道让 Wait 返回
-	done := make(chan struct{})
-	safeGo("命令超时看门狗", func() {
-		select {
-		case <-runCtx.Done():
-			if cmd.Process != nil {
-				killProcessTree(cmd.Process.Pid)
-			}
-		case <-done:
-		}
-	})
+	// 用 Job Object 追踪整棵进程树:taskkill 靠父子链递归,cmd.exe 一旦先退出,
+	// 孙进程就被重新挂到别处、链断了再也杀不到,而它恰好持有 stdout 管道。
+	tree := newProcessTree(cmd)
+	defer tree.Close()
 
-	waitErr := cmd.Wait()
-	close(done)
+	// 等待退出;超时/取消时强杀整棵树,并在宽限期过后无论如何都返回,
+	// 保证调用方(agent 循环)不会因为没有输出 EOF 而永远卡住。
+	waitDone := make(chan error, 1)
+	safeGo("命令退出等待", func() { waitDone <- cmd.Wait() })
+
+	var waitErr error
+	select {
+	case waitErr = <-waitDone:
+	case <-runCtx.Done():
+		tree.Kill()
+		select {
+		case waitErr = <-waitDone:
+		case <-time.After(commandKillGrace):
+			waitErr = exec.ErrWaitDelay
+		}
+	}
 
 	out := output.text()
 	if out == "" {
 		out = "(无输出)"
 	}
 
-	if waitErr != nil {
-		switch {
-		case runCtx.Err() == context.DeadlineExceeded:
+	// 命令本身已结束,但拉起的进程(如 GUI 程序)仍继承并占着输出管道:
+	// 不再无限等 EOF,也不杀那个进程(命令的正常产物),带上已捕获输出返回。
+	if errors.Is(waitErr, exec.ErrWaitDelay) && runCtx.Err() == nil {
+		return out + "\n(命令已结束,但仍有子进程持有输出管道,已停止等待其后继输出)", nil
+	}
+
+	if err := runCtx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return "", fmt.Errorf("命令执行超时(%.1fs),已强制终止进程树\n%s", timeout.Seconds(), out)
-		case runCtx.Err() == context.Canceled:
-			return "", fmt.Errorf("命令执行已取消\n%s", out)
-		default:
-			// 命令非零退出:附带输出
-			return "", fmt.Errorf("命令执行失败(%v)\n%s", waitErr, out)
 		}
+		return "", fmt.Errorf("命令执行已取消\n%s", out)
+	}
+	if waitErr != nil {
+		// 命令非零退出:附带输出
+		return "", fmt.Errorf("命令执行失败(%v)\n%s", waitErr, out)
 	}
 	// 只返回执行输出,不包含命令行本身
 	return out, nil

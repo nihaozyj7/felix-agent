@@ -31,3 +31,28 @@ func killProcessTree(pid int) {
 		_ = p.Kill()
 	}
 }
+
+// processTree 进程树句柄(类 Unix 平台没有 Job Object,
+// 用 killpg/pkill 逐层杀,语义与 Windows 版对齐即可)。
+type processTree struct {
+	pid int
+}
+
+// newProcessTree 记录子进程 pid(类 Unix 无额外资源需要持有)。
+func newProcessTree(cmd *exec.Cmd) *processTree {
+	if cmd == nil || cmd.Process == nil {
+		return &processTree{}
+	}
+	return &processTree{pid: cmd.Process.Pid}
+}
+
+// Kill 终止整棵进程树。
+func (t *processTree) Kill() {
+	if t == nil {
+		return
+	}
+	killProcessTree(t.pid)
+}
+
+// Close 类 Unix 无句柄需要释放。
+func (t *processTree) Close() {}

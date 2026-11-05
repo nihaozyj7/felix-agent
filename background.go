@@ -134,11 +134,21 @@ type bgTask struct {
 	command  string // 原始命令
 	pid      int
 	started  time.Time
+	tree     *processTree // 进程树(Job Object)句柄:kill 时能收干净脱离父子链的孙进程
 	mu       sync.Mutex
 	exited   bool // 进程已退出
 	exitCode int
 	output   *bgOutput
 	done     chan struct{} // 进程退出时关闭
+}
+
+// killTree 强制终止整棵进程树:优先用 Job Object(收得掉已脱离父子链的孙进程)
+func (t *bgTask) killTree() {
+	if t.tree != nil {
+		t.tree.Kill()
+		return
+	}
+	killProcessTree(t.pid)
 }
 
 // statusText 任务状态的展示文本
@@ -246,7 +256,7 @@ func (a *App) killAllBackground() {
 		exited := t.exited
 		t.mu.Unlock()
 		if !exited {
-			killProcessTree(t.pid)
+			t.killTree()
 		}
 	}
 }
@@ -274,12 +284,15 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 	w := &bgLineWriter{output: t.output}
 	cmd.Stdout = w
 	cmd.Stderr = w
+	// 命令拉起的程序继承管道时会话不至于永远等不到 EOF
+	cmd.WaitDelay = commandWaitDelay
 	if err := cmd.Start(); err != nil {
 		cleanup()
 		return "", err
 	}
 	t.pid = cmd.Process.Pid
 	t.started = time.Now()
+	t.tree = newProcessTree(cmd)
 
 	host := agent.HostFrom(ctx)
 	host.RegisterBgTask(t)
@@ -301,6 +314,9 @@ func startBackgroundTask(ctx context.Context, command string) (string, error) {
 		waitErr := cmd.Wait()
 		w.Flush()
 		cleanup()
+		if t.tree != nil {
+			t.tree.Close() // 清掉 KILL_ON_JOB_CLOSE:正常退出的任务不误杀残留成员
+		}
 		t.mu.Lock()
 		t.exited = true
 		t.exitCode = 0
@@ -410,7 +426,11 @@ func init() {
 						return fmt.Sprintf("任务 %s 已退出(退出码 %d),无需终止。输出仍可用 background(action=read) 读取。", p.TaskID, exitCode), nil
 					}
 					pid := t.Pid()
-					killProcessTree(pid)
+					if bt, ok := t.(*bgTask); ok {
+						bt.killTree()
+					} else {
+						killProcessTree(pid)
+					}
 					select {
 					case <-t.Done():
 						_, exitCode = t.ExitInfo()

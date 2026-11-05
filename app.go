@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
@@ -46,6 +47,8 @@ type App struct {
 	streamSeq uint64
 	// 事件发射钩子(测试注入;为空走 Wails runtime)
 	emitHook func(StreamEvent)
+	// 用户已确认「仍然关闭」(关闭保护放行标记,见 closeguard.go)
+	quitConfirmed atomic.Bool
 }
 
 func NewApp() *App {

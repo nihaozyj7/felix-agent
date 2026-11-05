@@ -36,6 +36,13 @@ func (e *Engine) Stop(requestId string) {
 	}
 }
 
+// RunningCount 返回当前仍在运行的流数(关闭前「有任务进行中」的判定用)。
+func (e *Engine) RunningCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.streams)
+}
+
 // Active 返回指定请求的流是否仍在运行(测试/观测用)。
 func (e *Engine) Active(requestId string) bool {
 	e.mu.Lock()

@@ -51,6 +51,7 @@ import type {
 import { THINKING_LEVELS } from './types';
 import type {
   WailsChatMessage,
+  WailsCloseConfirmEvent,
   WailsMCPStatus,
   WailsStreamEvent,
 } from './wails.d';
@@ -111,6 +112,14 @@ const toast = ref<string | null>(null);
 /* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
 const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
 const exeConfirmPath = ref<string | null>(null);
+/* 关闭保护:宿主在「有进行中的任务」时拦下关闭并推事件,这里据此弹二次确认框
+ * (streams = 正在生成回复的对话数,bgTasks = 运行中的后台任务数) */
+const closeConfirm = ref<{ streams: number; bgTasks: number } | null>(null);
+/** 确认「仍然关闭」:通知宿主放行关闭(宿主随即退出应用) */
+const confirmCloseAnyway = () => {
+  closeConfirm.value = null;
+  void window.go?.main?.App?.ConfirmQuit?.();
+};
 /* 输入区已附加的图片(发送时随请求携带,发送后清空) */
 const pickedImages = ref<PickedImage[]>([]);
 /* 输入区已附加的视频(与图片共用附件栏与单轮条数上限,按条计) */
@@ -267,6 +276,10 @@ const contextTokens = computed(
 /* ---------- 启动时加载设置并应用 ---------- */
 onMounted(() => {
   const go = window.go;
+  /* 关闭保护:宿主拦下关闭(有任务在跑)时推事件,这里弹确认框;事件只注册一次 */
+  window.runtime?.EventsOn?.('app:close-confirm', (ev: WailsCloseConfirmEvent) => {
+    closeConfirm.value = { streams: ev.streams ?? 0, bgTasks: ev.bgTasks ?? 0 };
+  });
   /* 工具中文名与附图上限的唯一来源在后端:启动时拉一次,覆盖前端兜底表 */
   go?.main?.App?.ToolLabelSets?.()
     ?.then((sets) => applyToolLabelSets(sets))
@@ -2105,6 +2118,30 @@ const toggleTheme = () =>
         <div class="flex justify-end gap-2">
           <button class="btn-outline" @click="exeConfirmPath = null">取消</button>
           <button class="btn-solid" @click="() => void confirmRunExe()">确认运行</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 关闭保护:还有任务在跑时二次确认,防止误关窗口打断进行中的工作 -->
+  <div v-if="closeConfirm" class="overlay" @click="closeConfirm = null">
+    <div class="dialog w-[440px]" @click.stop>
+      <div class="dialog-head">
+        <span>仍有任务在进行</span>
+        <button class="icon-btn" aria-label="关闭" @click="closeConfirm = null">
+          <CloseIcon />
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="set-hint">关闭程序会立即中断下面这些任务,<strong class="text-text">已生成的内容会保留,但不会再继续</strong>:</p>
+        <ul class="my-2.5 space-y-1 text-[13px] text-text">
+          <li v-if="closeConfirm.streams > 0">· {{ closeConfirm.streams }} 个对话正在生成回复</li>
+          <li v-if="closeConfirm.bgTasks > 0">· {{ closeConfirm.bgTasks }} 个后台任务正在运行(关闭时会一并终止)</li>
+        </ul>
+        <p class="set-hint">确定要现在关闭吗?</p>
+        <div class="flex justify-end gap-2">
+          <button class="btn-outline" @click="closeConfirm = null">取消</button>
+          <button class="btn-danger" @click="confirmCloseAnyway">仍然关闭</button>
         </div>
       </div>
     </div>

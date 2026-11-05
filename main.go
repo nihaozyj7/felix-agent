@@ -41,6 +41,12 @@ func main() {
 			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
 		},
 		OnBeforeClose: func(ctx context.Context) bool {
+			/* 关闭保护:有进行中的任务(正在生成回复 / 运行中的后台任务)且用户尚未确认时,
+			 * 先拦下关闭并让前端弹确认框;用户点「仍然关闭」→ ConfirmQuit 置位后重走这里。 */
+			if block, streams, bgTasks := app.shouldBlockClose(); block {
+				app.emitCloseConfirm(streams, bgTasks)
+				return true // 阻止关闭,等前端确认
+			}
 			saveWindowState()             // 记录关闭时的窗口位置/尺寸
 			app.killAllBackground()       // 应用退出时终止全部运行中的后台任务,防止进程残留
 			app.mcp.stopAutoReconnect()   // 停止 MCP 后台保活

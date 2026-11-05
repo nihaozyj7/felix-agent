@@ -246,6 +246,14 @@ export interface WailsUIStateSnapshot {
   error?: string;
 }
 
+/** 关闭被拦下的载荷(有进行中的任务时宿主推 app:close-confirm,前端弹确认框) */
+export interface WailsCloseConfirmEvent {
+  /** 正在生成回复的对话数 */
+  streams: number;
+  /** 运行中的后台任务数 */
+  bgTasks: number;
+}
+
 declare global {
   interface Window {
     runtime?: {
@@ -258,7 +266,11 @@ declare global {
       OnFileDrop?: (cb: (x: number, y: number, paths: string[]) => void, useDropTarget?: boolean) => void;
       /** 移除文件拖放监听 */
       OnFileDropOff?: () => void;
-      EventsOn: (topic: 'chat:stream', callback: (data: WailsStreamEvent) => void) => () => void;
+      EventsOn: {
+        (topic: 'chat:stream', callback: (data: WailsStreamEvent) => void): () => void;
+        (topic: 'app:close-confirm', callback: (data: WailsCloseConfirmEvent) => void): () => void;
+        (topic: string, callback: (data: any) => void): () => void;
+      };
       EventsOff: (topic: string, ...more: string[]) => void;
     };
     go?: {
@@ -266,6 +278,8 @@ declare global {
         App: {
           StartStream: (req: WailsStreamRequest) => void;
           StopStream: (requestId: string) => void;
+          /** 关闭保护:有进行中的任务时宿主拦下关闭,用户确认「仍然关闭」后调用本方法放行 */
+          ConfirmQuit: () => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
           /** 回复正常结束后生成几条可一键发送的推荐短句(当前模型 + 关闭思考) */
           GenerateSuggestions: (input: WailsSuggestInput) => Promise<WailsSuggestResult>;
