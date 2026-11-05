@@ -580,6 +580,15 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					continue
 				}
 			}
+			// 续跑次数已用尽却仍在截断:必须让用户看得见,否则半截回复会被当成
+			// 完整结论吞掉(这正是「异常结束只输出到一句话中间」最伤人的地方)。
+			// 这里只用确定性规则,不再花一次语义判定。
+			if autoContinues >= autoContinueMax {
+				if reason := truncationNoticeReason(resp); reason != "" {
+					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
+						Content: fmt.Sprintf("回复仍被中断(%s),已自动续跑 %d 次仍未完成;需要的话再发一次「继续」", reason, autoContinues)})
+				}
+			}
 			content := strings.Join(textParts, "\n\n---\n\n")
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
