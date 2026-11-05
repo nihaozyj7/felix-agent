@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 /* ---------------- 引擎常量与循环检测 ---------------- */
@@ -300,9 +301,14 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	var totalUsage Usage
 	start := time.Now()
 	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
-	logRounds, logErr := 0, ""
+	logRounds := 0
+	var logFail reqFailure // 失败原因(成功结束或用户停止时为空/Kind=canceled)
 	defer func() {
-		ctxLogRequestEnd(req, logRounds, totalUsage, messages, logErr, time.Since(start).Milliseconds())
+		// 用户主动停止:此前没有任何失败记录时才补一条,区分「停止」与「正常结束」
+		if logFail.Kind == "" && ctx.Err() != nil {
+			logFail = reqFailure{Kind: "canceled", Detail: ctx.Err().Error(), Round: logRounds, Attempt: -1}
+		}
+		ctxLogRequestEnd(req, logRounds, totalUsage, messages, logFail, time.Since(start).Milliseconds())
 	}()
 
 	// 累积所有轮次的正文输出(每轮独立 text 段;最终 done 发送全文拼接)
@@ -398,6 +404,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
 		var err error
+		attemptsMade := 0 // 本轮实际发起的模型调用次数(含失败尝试),失败埋点用
 		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens)
 		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
@@ -426,10 +433,21 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					return
 				}
 			}
+			attStart := time.Now()
+			attemptsMade = attempt + 1
+			attFirstMs := int64(-1) // 本次尝试首字延迟(负数 = 全程没收到任何增量)
+			attThink, attText, attTools := 0, 0, 0
+			markAtt := func() {
+				if attFirstMs < 0 {
+					attFirstMs = time.Since(attStart).Milliseconds()
+				}
+			}
 			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, cfg.Temperature, req.MaxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
+					markAtt()
+					attThink += utf8.RuneCountInString(delta)
 					if segId != lastThinkSeg {
 						e.host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastThinkSeg = segId
@@ -447,6 +465,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				// 正文段:段 id 变化即新段(text_begin + 首个增量)
 				func(segId, delta string) {
 					markFirstResp()
+					markAtt()
+					attText += utf8.RuneCountInString(delta)
 					if segId != lastTextSeg {
 						e.host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastTextSeg = segId
@@ -457,6 +477,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				// 工具名在流中一出现即显示到工具条(转圈表示执行中)
 				func(index int, name string) {
 					markFirstResp()
+					markAtt()
+					attTools++
 					e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: e.host.ToolLabel(name), Round: round})
 				},
@@ -474,9 +496,24 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
 					strings.TrimSpace(resp.Content) == "" {
 					err = fmt.Errorf("响应流提前断开(未收到结束标记,且本轮没有任何正文)")
-				} else {
-					break
 				}
+			}
+			// 每次尝试(成功与失败)都落一条诊断埋点:失败时,"等了多久、有没有收到
+			// 首字、吐了多少字才断"是区分网络/网关/上游的关键证据,只靠 request_end
+			// 的总耗时反推不出来。
+			finish := ""
+			if resp != nil {
+				switch {
+				case resp.FinishReason != "":
+					finish = resp.FinishReason
+				case resp.StreamDone:
+					finish = "done"
+				}
+			}
+			ctxLogModelAttempt(req, round, attempt, time.Since(attStart).Milliseconds(), attFirstMs,
+				attThink, attText, attTools, finish, classifyLLMError(err), errText(err))
+			if err == nil {
+				break
 			}
 			// 上下文超限不是瞬时故障(重试必然同样失败),直接跳出交给自救逻辑
 			if IsContextOverflowError(err) {
@@ -507,7 +544,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				}
 			}
 			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
-			logErr = "model_error"
+			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
 			return
 		}
 		// 用真实 usage 校准估算器:本轮实际发送量的估算 vs prompt_tokens。

@@ -139,6 +139,7 @@ func main() {
 		requests, rounds, llms, compacts, toolResults []record
 		requestEnds, overflows                        []record
 		toolCalls, roundEnds                          []record
+		attempts                                      []record
 		convs                                         = map[string]int{}
 		first, last                                   time.Time
 	)
@@ -173,6 +174,8 @@ func main() {
 			toolCalls = append(toolCalls, r)
 		case "round_end":
 			roundEnds = append(roundEnds, r)
+		case "model_attempt":
+			attempts = append(attempts, r)
 		}
 	}
 
@@ -420,8 +423,87 @@ func main() {
 			fmtPct(dupCalls/float64(len(toolCalls))), dupExtra/float64(len(toolCalls)))
 	}
 
-	/* ---------- 8. 结论 ---------- */
-	fmt.Println("\n[8] 结论")
+	/* ---------- 8. 失败诊断 ---------- */
+	// 回答「为什么这次对话报错,而网关看请求都正常」:失败请求的归类、失败轮次、
+	// 每次尝试的耗时与有没有收到首字,全都在这里。
+	fmt.Println("\n[8] 模型调用失败诊断")
+	kindCount := map[string]int{}
+	failedReqs := make([]record, 0, 4)
+	// kindOf 取失败归类;旧版埋点只写 err 摘要(没有 errKind),统一归为 unknown。
+	kindOf := func(r record) string {
+		if k := str(r, "errKind"); k != "" {
+			return k
+		}
+		if str(r, "err") != "" {
+			return "unknown(旧版埋点)"
+		}
+		return ""
+	}
+	for _, r := range requestEnds {
+		if k := kindOf(r); k != "" && k != "canceled" {
+			kindCount[k]++
+			failedReqs = append(failedReqs, r)
+		}
+	}
+	if len(kindCount) == 0 {
+		fmt.Println("  未发现失败请求")
+	} else {
+		kindParts := make([]string, 0, len(kindCount))
+		for k, n := range kindCount {
+			kindParts = append(kindParts, fmt.Sprintf("%s ×%d", k, n))
+		}
+		sort.Strings(kindParts)
+		fmt.Printf("  失败请求 %d / %d(%.1f%%):%s\n", len(failedReqs), len(requestEnds),
+			float64(len(failedReqs))/maxF(float64(len(requestEnds)), 1)*100, strings.Join(kindParts, " · "))
+		sort.Slice(failedReqs, func(i, j int) bool { return str(failedReqs[i], "t") > str(failedReqs[j], "t") })
+		fmt.Println("  最近失败:")
+		for i, r := range failedReqs {
+			if i >= 8 {
+				break
+			}
+			ts := str(r, "t")
+			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				ts = t.Local().Format("01-02 15:04:05")
+			}
+			// 失败位置:新版埋点有 errRound/errAttempt,旧日志没有则显示未知
+			pos := "轮次未知(旧版埋点)"
+			if _, ok := r["errRound"]; ok {
+				pos = fmt.Sprintf("第 %.0f 轮 / 第 %.0f 次尝试", num(r, "errRound")+1, num(r, "errAttempt"))
+			}
+			fmt.Printf("    %s %s · %s · %s · 总耗时 %.0fs\n",
+				ts, str(r, "reqId"), pos, kindOf(r), num(r, "ms")/1000)
+			if d := str(r, "errDetail"); d != "" {
+				fmt.Printf("      详情: %s\n", d)
+			} else if e := str(r, "err"); e != "" {
+				fmt.Printf("      摘要: %s\n", e)
+			}
+		}
+	}
+	if len(attempts) > 0 {
+		var noFirst, withFirst int
+		var failMs []float64
+		for _, r := range attempts {
+			if str(r, "errKind") == "" {
+				continue
+			}
+			if num(r, "firstMs") < 0 {
+				noFirst++
+			} else {
+				withFirst++
+			}
+			failMs = append(failMs, num(r, "ms"))
+		}
+		if len(failMs) > 0 {
+			p50, p90, mx := percentiles(failMs)
+			fmt.Printf("  失败尝试 %d 次:单次耗时 p50 %.1fs · p90 %.1fs · max %.1fs\n",
+				len(failMs), p50/1000, p90/1000, mx/1000)
+			fmt.Printf("    其中「未收到任何首字」%d 次(指向网络/网关/上游排队),「有首字后中断」%d 次(指向流被截断)\n",
+				noFirst, withFirst)
+		}
+	}
+
+	/* ---------- 9. 结论 ---------- */
+	fmt.Println("\n[9] 结论")
 	verdicts := make([]string, 0, 4)
 	if len(requests) > 0 && len(compacts) > 0 {
 		rate := float64(len(compacts)) / float64(len(requests))
