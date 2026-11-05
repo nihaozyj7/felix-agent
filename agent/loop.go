@@ -545,26 +545,22 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if len(resp.ToolCalls) == 0 {
 			closeTextSeg()
 
-			// 异常中断检测:流未正常收尾(没收到 [DONE] 或 finish_reason=length)
-			// 属于硬性截断;否则当正文足够长时用一次轻量 AI 调用判断回复是否
-			// 话没说完(如"现在读取代码定位根源:"之后戛然而止)。判定为异常
-			// 时回填本轮正文并注入继续指令,进入下一轮续跑(有次数上限)。
-			if ctx.Err() == nil && cfg.AutoContinue && autoContinues < autoContinueMax {
-				abnormal := false
-				reason := ""
-				switch {
-				case !resp.StreamDone:
-					abnormal = true
-					reason = "流式连接提前断开,回复未正常收尾"
-				case resp.FinishReason == "length":
-					abnormal = true
-					reason = "回复因长度限制被截断"
-				case len([]rune(resp.Content)) >= autoContinueMinText:
-					if ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content, cfg.prompt(PromptJudge, nil)); jerr == nil {
-						abnormal, reason = ok, why
-					} // 判断失败按正常结束处理(fail-open)
+			// 异常中断检测,分两级:
+			// 1. 硬性截断(没收到 [DONE] / finish_reason=length)——上游明确给出的
+			//    未完成信号,属于可恢复故障,续跑与「自动续跑」开关无关;
+			// 2. 语义判定(正文足够长时用一次轻量 AI 调用判断话有没有说完,
+			//    如"现在读取代码定位根源:"之后戛然而止)——受开关控制。
+			// 判定为中断时回填本轮正文/思考并注入继续指令,进入下一轮续跑(有次数上限)。
+			if ctx.Err() == nil && autoContinues < autoContinueMax {
+				judge := func() (bool, string) {
+					ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content, cfg.prompt(PromptJudge, nil))
+					if jerr != nil {
+						return false, "" // 判断失败按正常结束处理(fail-open)
+					}
+					return ok, why
 				}
-				if abnormal && strings.TrimSpace(resp.Content) != "" {
+				reason := abnormalEndReason(resp, cfg.AutoContinue, judge)
+				if reason != "" && hasContinueSeed(resp) {
 					autoContinues++
 					assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
 					if resp.Reasoning != "" {
@@ -575,8 +571,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 						"role":    "user",
 						"content": cfg.prompt(PromptAutoContinue, map[string]any{"Reason": reason}),
 					})
+					hint := "疑似"
+					if hardTruncationReason(resp) != "" {
+						hint = ""
+					}
 					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("检测到回复疑似被中断(%s),已自动继续(%d/%d)", reason, autoContinues, autoContinueMax)})
+						Content: fmt.Sprintf("检测到回复%s被中断(%s),已自动继续(%d/%d)", hint, reason, autoContinues, autoContinueMax)})
 					continue
 				}
 			}
