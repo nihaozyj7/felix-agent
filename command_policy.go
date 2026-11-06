@@ -556,11 +556,23 @@ func classifyCommandArgs(args json.RawMessage, ws string) CommandRisk {
 	return classifyCommand(p.Command, ws)
 }
 
-// runCommandYoloSkipConfirm 判断 run_command 在 yolo 模式下是否可直接放行:
-// 仅当全局模式为 yolo 且命令被分类为低危。
+// runCommandYoloSkipConfirm 判断工具在 yolo 模式下是否可直接放行(动作级风险):
+// 仅当全局模式为 yolo,且该动作被判定为低危。
+//
+// 目前覆盖两类:
+//   - run_command:命令被 classifyCommand 判为低危;
+//   - desktop:写类动作(click/type/key/launch/close…)——它们只影响用户眼前的
+//     桌面,不删文件不改代码;yolo 模式本就是「别问我」的语义,再逐次打断
+//     会把一串 GUI 冒烟测试变成不停点确认。风险更高的 run_command 仍走命令分类。
 func runCommandYoloSkipConfirm(cfg Settings, tool *Tool, args json.RawMessage, ws string) bool {
-	if tool.Name != "run_command" || cfg.PermissionMode != "yolo" {
+	if cfg.PermissionMode != "yolo" {
 		return false
 	}
-	return classifyCommandArgs(args, ws) == CommandRiskLow
+	switch tool.Name {
+	case "run_command":
+		return classifyCommandArgs(args, ws) == CommandRiskLow
+	case "desktop":
+		return true
+	}
+	return false
 }

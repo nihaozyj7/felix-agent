@@ -104,6 +104,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'background', desc: '管理后台任务(action: read 读输出 / wait 等结束 / kill 终止;read、wait 免确认,仅 kill 需确认)' },
   { name: 'web_fetch', desc: '抓取网页转 Markdown 正文(HTTP 直取,JS 页面自动用无头浏览器渲染)', readOnly: true },
   { name: 'show_files', desc: '把成果文件作为交付物展示给用户(卡片可查看内容/预览/打开/另存/打开所在位置;仅在真正交付时调用)', readOnly: true },
+  { name: 'desktop', desc: '操作本机桌面 GUI:windows 列窗口、shot 截窗口图、wait 等窗口(只读免确认);click/drag/type/key/focus/launch/close 会真的操作电脑需确认。鼠标坐标一律相对窗口客户区,不接受屏幕绝对坐标', alwaysAsk: true },
 ];
 
 /* ---- 外观选项 ---- */
