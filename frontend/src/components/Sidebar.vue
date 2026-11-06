@@ -117,11 +117,12 @@ const projectGroups = computed<ProjectGroup[]>(() => {
         <span>临时对话</span>
       </button>
     </div>
-    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换(单个图标按钮,点击在两种模式间来回切) -->
-    <div class="flex-none px-2.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
+    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换(单个图标按钮,点击在两种模式间来回切)。
+         按钮尺寸/圆角/透明度与下方各分组标头右侧的「新建对话」图标按钮保持同一口径,避免右侧图标呼吸不一致 -->
+    <div class="flex-none px-2.5 pt-2 pb-1 flex items-center justify-between gap-2">
       <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">历史对话</span>
       <button
-        class="flex-none w-8 h-8 rounded-[6px] flex items-center justify-center text-text-secondary transition-colors hover:text-text hover:bg-hover-overlay focus-visible:text-text"
+        class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
         :title="mode === 'list' ? '当前:列表模式(按时间分组平铺),点击切换为分组模式' : '当前:分组模式(按项目归类),点击切换为列表模式'"
         :aria-label="mode === 'list' ? '切换为分组模式' : '切换为列表模式'"
         @click="onMode(mode === 'list' ? 'group' : 'list')"
