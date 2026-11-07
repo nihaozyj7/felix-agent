@@ -80,6 +80,8 @@ const props = defineProps<{
   attachOrder: string[];
   /** 宿主读剪贴板里的文件/文件夹(透传给输入区;true = 已作为附件处理) */
   onPasteFiles: () => Promise<boolean>;
+  /** 粘贴的大段纯文本(透传给输入区;宿主落盘成工作区文件并作为附件附带路径) */
+  onPasteText: (text: string) => void | Promise<void>;
   /** 文件/文件夹拖放到窗口(透传给输入区;返回非空时作为兜底插进输入框) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
@@ -310,6 +312,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :attach-order="attachOrder"
       :on-remove-file="onRemoveFile"
       :on-paste-files="onPasteFiles"
+      :on-paste-text="onPasteText"
       :on-drop-paths="onDropPaths"
       :on-paste-images="onPasteImages"
       :on-paste-videos="onPasteVideos"

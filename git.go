@@ -116,11 +116,16 @@ type CommitResult struct {
 var memoryVCSExcluded = []string{agentsFile, memoryFile}
 
 // memoryExcludes 返回给 Worktree 的忽略规则;Add 全量与 Status 判定口径一致地跳过记忆文件
+// 与粘贴落盘目录(见 paste_text.go:大段粘贴文本是输入材料,不是某条回复的成果)
 func memoryExcludes() []gitignore.Pattern {
-	out := make([]gitignore.Pattern, 0, len(memoryVCSExcluded))
+	out := make([]gitignore.Pattern, 0, len(memoryVCSExcluded)+2)
 	for _, name := range memoryVCSExcluded {
 		out = append(out, gitignore.ParsePattern(name, nil))
 	}
+	out = append(out,
+		gitignore.ParsePattern(pasteDirName, nil),
+		gitignore.ParsePattern(pasteDirName+"/**", nil),
+	)
 	return out
 }
 
@@ -133,6 +138,12 @@ func isMemoryVCSExcluded(name string) bool {
 		}
 	}
 	return false
+}
+
+// isPasteVCSExcluded 判断相对路径是否落在粘贴落盘目录里
+func isPasteVCSExcluded(name string) bool {
+	name = strings.TrimPrefix(filepath.ToSlash(name), "./")
+	return name == pasteDirName || strings.HasPrefix(name, pasteDirName+"/")
 }
 
 // dropTrackedMemoryFiles 把历史遗留的已跟踪记忆文件从索引摘除(索引无该条目 + Excludes 忽略未跟踪,
@@ -345,8 +356,8 @@ func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
 		if path == "" {
 			path = ch.From.Name // 删除的文件只有 From
 		}
-		// 记忆文件不进版本历史(见 memoryVCSExcluded):摘除跟踪时会在提交里表现为删除,不在卡片里展示
-		if isMemoryVCSExcluded(path) {
+		// 记忆文件与粘贴材料不进版本历史:摘除跟踪时会在提交里表现为删除,不在卡片里展示
+		if isMemoryVCSExcluded(path) || isPasteVCSExcluded(path) {
 			continue
 		}
 		patch, err := ch.Patch()
@@ -418,13 +429,16 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	if err != nil {
 		return RevertResult{Error: err.Error()}
 	}
-	// 记忆文件不参与回退:HardReset 会删掉/覆盖目标版本里的记忆文件,先暂存、reset 后原样写回
+	// 记忆文件与粘贴材料不参与回退:HardReset 会删掉/覆盖目标版本里没有的它们,先暂存、reset 后原样写回
 	saved := snapshotMemoryFiles(ws)
+	savedPastes := snapshotPasteFiles(ws)
 	if err := wt.Reset(&git.ResetOptions{Commit: *target, Mode: git.HardReset}); err != nil {
 		restoreMemoryFiles(ws, saved)
+		restorePasteFiles(ws, savedPastes)
 		return RevertResult{Error: "回退失败:" + err.Error()}
 	}
 	restoreMemoryFiles(ws, saved)
+	restorePasteFiles(ws, savedPastes)
 	return RevertResult{Hash: target.String(), Ok: true}
 }
 

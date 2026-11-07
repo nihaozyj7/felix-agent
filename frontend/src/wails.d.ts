@@ -303,6 +303,8 @@ declare global {
           SavePastedImage: (convId: string, dataUri: string, name: string) => Promise<PickedImage>;
           /** 把剪贴板视频(data URI)落盘为对话附件,返回附件信息(含首帧缩略图与时长) */
           SavePastedVideo: (convId: string, dataUri: string, name: string) => Promise<PickedVideo>;
+          /** 把粘贴的大段纯文本落盘为对话工作区文件,返回附件信息(消息里只带路径,见 paste_text.go) */
+          SavePastedText: (convId: string, text: string) => Promise<PickedFile>;
           /* 工作区 */
           CreateWorkspace: (convId: string) => Promise<string>;
           /* 工具显示名与附图上限(前端兜底表的单一来源) */
