@@ -674,6 +674,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		roundResults := make([]string, 0, len(resp.ToolCalls))
 		// 本轮耗时分段:工具自身执行 vs 权限确认等待(见 ctxLogRoundEnd)
 		var roundToolMs, roundAskMs int64
+		// 同轮只读工具并行预取:见 agent/parallel.go。事件与消息仍由下面的循环
+		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。
+		prefetched := e.prefetchReadOnly(actx, req.ConvId, req.RequestId, round, resp.ToolCalls, cfg, disabled)
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
@@ -779,7 +782,16 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
 			}
 			execStart := time.Now()
-			result, err := e.host.ExecuteTool(toolCtx, toolName, argsRaw)
+			var result string
+			var err error
+			if ch, ok := prefetched[tc.ID]; ok {
+				// 已并发预取:直接取结果(可能早已完成);耗时按预取实测记,
+				// 主循环这一段只剩「等最慢的那个」,不再线性叠加。
+				pr := <-ch
+				result, err = pr.result, pr.err
+			} else {
+				result, err = e.host.ExecuteTool(toolCtx, toolName, argsRaw)
+			}
 			tCancel()
 			execMs := time.Since(execStart).Milliseconds()
 			askMs := execStart.Sub(toolStart).Milliseconds()
