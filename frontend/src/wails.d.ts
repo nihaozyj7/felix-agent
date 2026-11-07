@@ -260,6 +260,8 @@ declare global {
       WindowMinimise: () => void;
       WindowToggleMaximise: () => void;
       WindowIsMaximised: () => Promise<boolean>;
+      /** 设置窗口标题(任务栏文字随之变化) */
+      WindowSetTitle: (title: string) => void;
       Quit: () => void;
       BrowserOpenURL: (url: string) => void;
       /** 监听文件拖放结束(宿主接管拖放后才有效):坐标 + 真实路径列表 */

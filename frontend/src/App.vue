@@ -3,7 +3,7 @@
  * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
  * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
  * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue';
+import { ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
@@ -195,6 +195,29 @@ const formAsks = ref<Record<string, FormAsk>>({});
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
 const active = computed(() => conversations.value.find((c) => c.id === activeId.value) || null);
+
+/** 工作区名(顶栏品牌区与任务栏共用):
+ *  - 临时工作区(应用自建的 %AppData%\Felix\workspace\<对话id>)→ 「临时对话」;
+ *  - 用户手动打开的文件夹 → 文件夹名(路径最后一段)。
+ *  判定口径与历史栏分组模式一致(root 前缀比较,Windows 大小写不敏感)。 */
+const baseNameOf = (p: string) => {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : p;
+};
+const normPathOf = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+const workspaceName = computed(() => {
+  const ws = (active.value?.workspace || '').trim();
+  if (!ws) return '临时对话';
+  const root = workspaceRoot.value ? normPathOf(workspaceRoot.value) : '';
+  const key = normPathOf(ws);
+  if (root && (key === root || key.startsWith(root + '\\'))) return '临时对话';
+  return baseNameOf(ws);
+});
+/** 窗口标题 = 顶栏文字 = 任务栏文字:「felix - <工作区名>」;没有激活对话时只有品牌名 */
+const windowTitle = computed(() => (active.value ? `felix - ${workspaceName.value}` : 'felix'));
+watchEffect(() => {
+  window.runtime?.WindowSetTitle?.(windowTitle.value);
+});
 
 /** 当前激活对话是否正在接收流式回复(停止按钮/输入区据此切换为「停止」)。
  * 按对话隔离:切到别的对话即反映该对话的接收状态,互不影响。 */
@@ -1891,6 +1914,7 @@ const toggleTheme = () =>
 <template>
   <TopBar
     :theme="settings.theme"
+    :workspace="workspaceName"
     :on-toggle-theme="toggleTheme"
     :on-settings="() => (settingsOpen = true)"
     :on-search="() => (searchOpen = true)"

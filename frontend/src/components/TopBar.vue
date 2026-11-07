@@ -4,6 +4,8 @@ import LogoMark from './LogoMark.vue';
 
 defineProps<{
   theme: 'dark' | 'light';
+  /** 当前对话的工作区名(临时对话显示「临时对话」),跟在品牌字后面一起展示 */
+  workspace?: string;
   onToggleTheme: () => void;
   onSettings: () => void;
   onSearch: () => void;
@@ -21,14 +23,23 @@ const close = () => window.runtime?.Quit();
 
 <template>
 <header class="topbar-drag h-11 flex-none flex items-center gap-2.5 pl-2.5 pr-1.5 bg-sidebar border-b border-border">
-  <div class="flex items-center gap-2 select-none">
+  <div class="flex items-center gap-2 select-none min-w-0">
     <!-- 品牌 logo:图片铺满 26px 圆角方块(圆角与外框由外层容器裁切) -->
     <div class="w-6.5 h-6.5 rounded overflow-hidden flex-none">
       <LogoMark />
     </div>
     <!-- 品牌字:全小写的终端单词「felix」——等宽字体、非斜体,末尾跟一个闪烁光标 -->
-    <span class="brand-word select-none" role="img" aria-label="felix">
+    <span class="brand-word select-none flex-none" role="img" aria-label="felix">
       <span class="brand-text" aria-hidden="true">felix</span>
+    </span>
+    <!-- 当前对话所属工作区:临时对话 → 「临时对话」,用户打开的文件夹 → 文件夹名。
+         字号/字重刻意弱于品牌字,只作定位信息;过长时截断(完整值在 title 里) -->
+    <span
+      v-if="workspace"
+      class="flex-none max-w-[38vw] truncate text-[13px] leading-none text-text-secondary select-none"
+      :title="`当前工作区:${workspace}`"
+    >
+      <span class="opacity-55">-</span> {{ workspace }}
     </span>
   </div>
   <div class="flex-1"></div>

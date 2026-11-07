@@ -3,7 +3,8 @@ import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { ChatBubbleIcon, FolderIcon, FolderPlusIcon, LayersIcon, ListIcon, PinIcon, SparkIcon } from './icons';
+import { useLocalStorage } from '../composables/useLocalStorage';
+import { ChatBubbleIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, LayersIcon, ListIcon, PinIcon, SparkIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -91,25 +92,38 @@ const projectGroups = computed<ProjectGroup[]>(() => {
     return (order.get(a.items[0].id) ?? 0) - (order.get(b.items[0].id) ?? 0);
   });
 });
+
+/** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */
+const [collapsedGroups, setCollapsedGroups] = useLocalStorage<string[]>('wrc-collapsed-projects', []);
+
+/** 组的稳定标识:真实文件夹取规范化路径,临时组用固定串(所有临时对话合并成一组) */
+const groupKeyOf = (g: ProjectGroup) => g.key || '__temp';
+const isCollapsed = (g: ProjectGroup) => collapsedGroups.value.includes(groupKeyOf(g));
+const toggleGroup = (g: ProjectGroup) => {
+  const k = groupKeyOf(g);
+  setCollapsedGroups((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+};
 </script>
 
 <template>
   <aside class="w-[280px] flex-none bg-sidebar flex flex-col min-h-0" :style="style">
     <!-- 顶部操作区:打开文件夹 / 新建临时对话。
          高度锁 48px(h-12),底色与历史列表统一(--sidebar),不加分隔线:
-         整块侧栏是一个平面,靠留白而不是线条划分 -->
+         整块侧栏是一个平面,靠留白而不是线条划分。
+         宽度分配:临时对话按钮按内容自适应(短标签,钉死当前大小),
+         「打开文件夹」吃掉剩余空间(它是主入口,长文本也不至于挤压邻居) -->
     <div class="flex-none h-12 px-2.5 flex items-center gap-2">
       <button
-        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
         aria-label="打开文件夹"
         @click="onOpenFolder"
       >
         <FolderIcon class="shrink-0" />
-        <span>打开文件夹</span>
+        <span class="truncate">打开文件夹</span>
       </button>
       <button
-        class="flex-1 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        class="flex-none flex items-center justify-center gap-1.5 h-8 px-2.5 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="新建临时对话(应用自建的临时工作区)"
         @click="onNew"
       >
@@ -117,10 +131,13 @@ const projectGroups = computed<ProjectGroup[]>(() => {
         <span>临时对话</span>
       </button>
     </div>
-    <!-- 标题栏:左「历史对话」右「列表/分组」模式切换(单个图标按钮,点击在两种模式间来回切)。
+    <!-- 标题栏:左侧文案随模式变化 —— 分组模式按工作区归类,标题就叫「工作区」;
+         列表模式仍按时间平铺,沿用「历史对话」。右侧是「列表/分组」模式切换(单个图标按钮)。
          按钮尺寸/圆角/透明度与下方各分组标头右侧的「新建对话」图标按钮保持同一口径,避免右侧图标呼吸不一致 -->
     <div class="flex-none px-2.5 pt-2 pb-1 flex items-center justify-between gap-2">
-      <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">历史对话</span>
+      <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">{{
+        mode === 'group' ? '工作区' : '历史对话'
+      }}</span>
       <button
         class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
         :title="mode === 'list' ? '当前:列表模式(按时间分组平铺),点击切换为分组模式' : '当前:分组模式(按项目归类),点击切换为列表模式'"
@@ -157,7 +174,8 @@ const projectGroups = computed<ProjectGroup[]>(() => {
       <!-- 列表模式:时间分组平铺 -->
       <template v-if="mode === 'list'">
         <div v-for="g in timeGroups" :key="g.name" class="mt-3.5 first:mt-1.5">
-          <div class="flex items-center justify-between px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
+          <!-- 字号/行距与分组模式的组头统一(12.5px + pb-1),两种模式来回切时组头不跳字号 -->
+          <div class="flex items-center justify-between px-2 pb-1 text-[12.5px] tracking-[0.02em] text-text-secondary">
             <span>{{ g.name }}</span>
           </div>
           <SidebarConvItem
@@ -174,15 +192,30 @@ const projectGroups = computed<ProjectGroup[]>(() => {
           />
         </div>
       </template>
-      <!-- 分组模式:按项目(工作区)归类,临时对话组置顶 -->
+      <!-- 分组模式:按项目(工作区)归类,临时对话组置顶;组可折叠 -->
       <template v-else>
-        <div v-for="p in projectGroups" :key="p.key || '__temp'" class="mt-3.5 first:mt-1.5">
-          <div class="flex items-center justify-between gap-1 pl-2 pr-0.5 pb-1.5">
-            <span class="flex items-center gap-1.5 min-w-0 text-[11px] tracking-[0.02em] text-text-secondary">
-              <FolderIcon v-if="!p.temp" class="shrink-0 opacity-70" />
-              <SparkIcon v-else class="shrink-0 opacity-70" />
-              <span class="truncate" :title="p.path || '应用自建的临时工作区'">{{ p.title }}</span>
-            </span>
+        <div v-for="p in projectGroups" :key="groupKeyOf(p)" class="mt-3.5 first:mt-1.5">
+          <!-- 左右内边距 px-0.5:nav 自身 px-2(8px) + 2px = 10px,与上方「工作区」标题行的
+               px-2.5 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
+               右侧「新建对话」按钮右沿与模式切换按钮右沿同一条竖线 -->
+          <div class="flex items-center gap-1 px-0.5 pb-1">
+            <button
+              class="hdr-btn flex-1 min-w-0 flex items-center gap-1.5 py-0.5 rounded text-[12.5px] tracking-[0.02em] text-text-secondary transition-colors hover:text-text"
+              :class="{ 'is-collapsed': isCollapsed(p) }"
+              :title="p.path || '应用自建的临时工作区'"
+              :aria-expanded="!isCollapsed(p)"
+              @click.stop="toggleGroup(p)"
+            >
+              <!-- 折叠箭头与文件夹图标叠在同一格:默认只显示文件夹(与列表模式组头同宽的 15px 图标),
+                   鼠标悬浮/键盘聚焦/已折叠时才换成箭头(折叠时箭头常显,提示「点这里能展开」),
+                   这样组头不因为多一个箭头而整体右移 -->
+              <span class="relative shrink-0 w-[15px] h-[15px] grid place-items-center">
+                <ChevronDownIcon class="hdr-toggle w-3 h-3" :class="isCollapsed(p) ? '-rotate-90' : ''" />
+                <FolderIcon v-if="!p.temp" class="hdr-folder absolute inset-0 m-auto" />
+                <SparkIcon v-else class="hdr-folder absolute inset-0 m-auto" />
+              </span>
+              <span class="truncate">{{ p.title }}</span>
+            </button>
             <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
                  项目组则在组内某对话的工作区里新建 -->
             <button
@@ -195,21 +228,51 @@ const projectGroups = computed<ProjectGroup[]>(() => {
               <FolderPlusIcon v-else />
             </button>
           </div>
-          <SidebarConvItem
-            v-for="c in p.items"
-            :key="c.id"
-            :conv="c"
-            :active="c.id === activeId"
-            :waiting="waitingIds?.has(c.id)"
-            :done="doneIds?.has(c.id)"
-            indent
-            :on-select="onSelect"
-            :on-delete="onDelete"
-            :on-rename="onRename"
-            :on-pin="onPin"
-          />
+          <!-- 折叠后只藏内容,标头仍在(再次点击即可展开) -->
+          <div v-show="!isCollapsed(p)">
+            <SidebarConvItem
+              v-for="c in p.items"
+              :key="c.id"
+              :conv="c"
+              :active="c.id === activeId"
+              :waiting="waitingIds?.has(c.id)"
+              :done="doneIds?.has(c.id)"
+              indent
+              :on-select="onSelect"
+              :on-delete="onDelete"
+              :on-rename="onRename"
+              :on-pin="onPin"
+            />
+          </div>
         </div>
       </template>
     </nav>
   </aside>
 </template>
+
+<style scoped>
+/* 分组标头的「文件夹 ⇄ 折叠箭头」叠加:
+ * 默认层叠显示文件夹(SparkIcon 用于临时对话组),图标本身只做弱化的前景提示;
+ * 鼠标悬浮、键盘聚焦,或该组已折叠时,folder 隐去、箭头浮现 —— 折叠时箭头常显并转 -90°,
+ * 用户不必先悬浮就知道能点开。transform 一并过渡,展开/折叠切换是平滑旋转而不是跳变。 */
+.hdr-folder,
+.hdr-toggle {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.hdr-folder {
+  opacity: 0.7;
+}
+.hdr-toggle {
+  opacity: 0;
+}
+.hdr-btn:hover .hdr-folder,
+.hdr-btn:focus-visible .hdr-folder,
+.hdr-btn.is-collapsed .hdr-folder {
+  opacity: 0;
+}
+.hdr-btn:hover .hdr-toggle,
+.hdr-btn:focus-visible .hdr-toggle,
+.hdr-btn.is-collapsed .hdr-toggle {
+  opacity: 0.75;
+}
+</style>
