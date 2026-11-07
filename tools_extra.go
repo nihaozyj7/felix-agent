@@ -386,7 +386,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "ask_user",
-		Description: "向用户提问收集信息(表单)。参数 {title, questions:[...]},每项 {id, title, type, options, required, placeholder, default};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options,default 可预填。表单末尾始终提供自由输入框;调用后暂停等待用户提交。",
+		Description: "向用户提问收集信息(表单)。参数 {title, questions:[...]},每项 {id, title, type, options, required, placeholder, default, allowOther, showIf};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options,default 可预填。allowOther=true 时选项末尾追加「其他…」自由输入;showIf={id,values} 让该题只在父题选中指定值时出现(父题未满足时该题不显示、不计必填)。表单末尾始终提供自由输入框;调用后暂停等待用户提交,用户提交/取消/超时都会返回对应的说明文本。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -404,7 +404,17 @@ func init() {
 							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)" },
 							"required": { "type": "boolean", "description": "是否必填" },
 							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" },
-							"default": { "type": "string", "description": "默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项(可选,用于预填减少用户输入)" }
+							"default": { "type": "string", "description": "默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项(可选,用于预填减少用户输入)" },
+							"allowOther": { "type": "boolean", "description": "选项末尾追加「其他…」自由输入行(仅 single/multi,可选)" },
+							"showIf": {
+								"type": "object",
+								"description": "条件显示:父题(必须是本表单中更前面的题)选中 values 中任一值时,本題才出现",
+								"properties": {
+									"id": { "type": "string", "description": "父题 id" },
+									"values": { "type": "array", "items": { "type": "string" }, "description": "触发显示的父题选项值" }
+								},
+								"required": ["id", "values"]
+							}
 						},
 						"required": ["id", "title", "type"]
 					},
@@ -433,13 +443,21 @@ func init() {
 
 // askFormQuestion 一个表单问题
 type askFormQuestion struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Type        string   `json:"type"` // single / multi / text
-	Options     []string `json:"options"`
-	Required    bool     `json:"required"`
-	Placeholder string   `json:"placeholder"`
-	Default     string   `json:"default"`
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	Type        string         `json:"type"` // single / multi / text
+	Options     []string       `json:"options"`
+	Required    bool           `json:"required"`
+	Placeholder string         `json:"placeholder"`
+	Default     string         `json:"default"`
+	AllowOther  bool           `json:"allowOther"` // 选项末尾追加「其他…」自由输入
+	ShowIf      *askFormShowIf `json:"showIf"`    // 条件显示:父题选中指定值时才出现
+}
+
+// askFormShowIf 条件题:父题的选中项(任一命中)包含 values 中的值时本題才显示
+type askFormShowIf struct {
+	ID     string   `json:"id"`
+	Values []string `json:"values"`
 }
 
 // parseAskForm 解析并校验 ask_user 的表单参数,返回规范化后的表单 JSON。
@@ -454,10 +472,17 @@ func parseAskForm(args json.RawMessage) (string, error) {
 	if len(form.Questions) == 0 {
 		return "", fmt.Errorf("questions 至少需要 1 项")
 	}
+	ids := make(map[string]bool, len(form.Questions))
 	for i, q := range form.Questions {
 		if strings.TrimSpace(q.ID) == "" {
 			return "", fmt.Errorf("第 %d 个问题缺少 id", i+1)
 		}
+		if ids[q.ID] {
+			return "", fmt.Errorf("第 %d 个问题 id 重复:%s", i+1, q.ID)
+		}
+		ids[q.ID] = true
+	}
+	for i, q := range form.Questions {
 		if strings.TrimSpace(q.Title) == "" {
 			return "", fmt.Errorf("第 %d 个问题(%s)缺少 title", i+1, q.ID)
 		}
@@ -470,6 +495,21 @@ func parseAskForm(args json.RawMessage) (string, error) {
 			// 无额外校验
 		default:
 			return "", fmt.Errorf("第 %d 个问题(%s)type 非法:%s(应为 single/multi/text)", i+1, q.ID, q.Type)
+		}
+		if q.AllowOther && q.Type == "text" {
+			return "", fmt.Errorf("第 %d 个问题(%s)是 text 题,不需要 allowOther", i+1, q.ID)
+		}
+		// 条件题:父题必须存在,且必须给出至少一个触发值
+		if q.ShowIf != nil {
+			if !ids[q.ShowIf.ID] {
+				return "", fmt.Errorf("第 %d 个问题(%s)的 showIf.id 不存在:%s", i+1, q.ID, q.ShowIf.ID)
+			}
+			if q.ShowIf.ID == q.ID {
+				return "", fmt.Errorf("第 %d 个问题(%s)的 showIf 不能指向自己", i+1, q.ID)
+			}
+			if len(q.ShowIf.Values) == 0 {
+				return "", fmt.Errorf("第 %d 个问题(%s)的 showIf.values 不能为空", i+1, q.ID)
+			}
 		}
 	}
 	return string(args), nil
