@@ -333,9 +333,23 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	autoContinues := 0
 	// 上下文超限自救是否已用过(整个 Run 只用一次,见 err 处理处的 forced 分支)
 	overflowRecovered := false
+	// 逐轮记录「本轮开始时 messages 的长度」:旧工具结果微压缩靠它划出
+	// 「最近 K 轮」的边界(见 microcompact.go)。历史消息全在 roundMsgStart[0] 之前,
+	// 不会被当成可清理对象。
+	var roundMsgStart []int
 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
+		roundMsgStart = append(roundMsgStart, len(messages))
+		// 旧工具结果常态化微压缩:最近 K 轮之外的长工具正文换成一行占位。
+		// 不调模型、不删消息结构,只在积压够一批时整批清理
+		// (逐轮清理会让消息前缀每轮都变,prompt cache 全失效,反而更贵)。
+		if len(roundMsgStart) > microCompactKeepRounds {
+			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], microCompactMinBatch); n > 0 {
+				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved)})
+			}
+		}
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
 		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为一行占位
 		var roundImages []VisionImage
