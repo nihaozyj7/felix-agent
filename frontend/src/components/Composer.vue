@@ -55,6 +55,8 @@ const props = defineProps<{
   /** 先尝试用宿主读剪贴板里的文件/文件夹路径(资源管理器复制后粘贴)。
    *  返回 true 表示已作为附件处理,调用方应跳过原来的文本/位图粘贴逻辑 */
   onPasteFiles: () => Promise<boolean>;
+  /** 大段纯文本粘贴:交给宿主落盘成工作区文件,消息里只带路径(不长期占上下文、随时可读可改) */
+  onPasteText: (text: string) => Promise<void> | void;
 }>();
 
 /* ---------- 思考档位选择(下拉框,按当前模型自适应) ---------- */
@@ -566,12 +568,33 @@ const clipboardVideos = (files: File[]): File[] => {
   return files.filter((f) => (f.type || '').startsWith('video/') || isVideoFileName(f.name));
 };
 
+/** 粘贴的纯文本超过任一阈值就落盘成文件:字符数够多或行数够多都算「大段」 */
+const PASTE_TEXT_MAX_CHARS = 2000;
+const PASTE_TEXT_MAX_LINES = 40;
+
+/** 是否是该落盘的大段文本(纯文本粘贴时用) */
+const isLargePastedText = (text: string): boolean => {
+  if (!text) return false;
+  if (text.length >= PASTE_TEXT_MAX_CHARS) return true;
+  let newlines = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) newlines++;
+  }
+  return newlines + 1 >= PASTE_TEXT_MAX_LINES;
+};
+
 /** Ctrl+V 粘贴:先由宿主读剪贴板里的文件/文件夹路径(任意对象),
  *  拿不到文件格式再退回「图片/视频转附件、纯文本交给浏览器」的老逻辑 */
 const onPaste = async (e: ClipboardEvent) => {
   const dt = e.clipboardData;
   // 必须先同步快照(理由见 clipboardFiles):下面的 await 之后 DataTransfer 已失效
   const files = dt ? clipboardFiles(dt) : [];
+  /* 大段纯文本:落盘成工作区文件,消息里只带路径(理由见 Go paste_text.go)。
+   * 剪贴板里同时有文件对象(图片/文件)时不接管,交给下面的分支。 */
+  const pastedText = dt ? dt.getData('text/plain') : '';
+  const bigText = files.length === 0 && isLargePastedText(pastedText);
+  // preventDefault 必须在同步阶段调用:await 之后再拦已经晚了,文本会先插进输入框
+  if (bigText) e.preventDefault();
   /* 资源管理器复制文件/文件夹后粘贴:JS 的 File 拿不到真实路径、文件夹完全读不到内容,
    * 只能由宿主读剪贴板 CF_HDROP(见 Go clipboard_windows.go) */
   let handled = false;
@@ -582,6 +605,11 @@ const onPaste = async (e: ClipboardEvent) => {
   }
   if (handled) {
     e.preventDefault();
+    flashComposer();
+    return;
+  }
+  if (bigText) {
+    await props.onPasteText(pastedText);
     flashComposer();
     return;
   }
@@ -707,6 +735,12 @@ const menuPaste = async () => {
     return;
   }
   if (!raw) return;
+  // 菜单粘贴与 Ctrl+V 同口径:大段文本落盘成文件,不插进输入框
+  if (isLargePastedText(raw)) {
+    await props.onPasteText(raw);
+    flashComposer();
+    return;
+  }
   const ta = restoreSelection();
   if (!ta) return;
   if (!document.execCommand('insertText', false, raw)) {

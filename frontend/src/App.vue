@@ -1654,6 +1654,24 @@ const pasteClipboardFiles = async (): Promise<boolean> => {
   }
 };
 
+/** 粘贴的大段纯文本:落盘成对话工作区里的文件,消息里只带路径(见 Go paste_text.go)。
+ *  好处是这段内容不会每轮都占着上下文,需要时由模型自己 read/grep,也能随时修改。 */
+const attachPastedText = async (text: string): Promise<void> => {
+  const go = window.go;
+  if (!go?.main?.App?.SavePastedText) {
+    toastMsg('当前为浏览器预览模式,不支持把粘贴内容保存为文件');
+    return;
+  }
+  try {
+    const file = await go.main.App.SavePastedText(ensureActiveConv(), text);
+    if (!file?.path) return;
+    appendPickedFiles([file]);
+    toastMsg(`已把粘贴内容存为 ${file.name}(${text.length} 字),发送时只附带路径`);
+  } catch (e) {
+    toastMsg(e instanceof Error ? e.message : '保存粘贴内容失败');
+  }
+};
+
 /** 保存附件到用户选择位置 */
 const saveAttachment = async (path: string): Promise<void> => {
   const go = window.go;
@@ -1999,6 +2017,7 @@ const toggleTheme = () =>
       :attach-order="attachOrder"
       :on-remove-file="removePickedFile"
       :on-paste-files="pasteClipboardFiles"
+      :on-paste-text="attachPastedText"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
       :on-paste-videos="addPastedVideos"
