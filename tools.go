@@ -238,7 +238,12 @@ func init() {
 				if rerr != nil {
 					return "", rerr
 				}
-				return formatLines(data, p.StartLine, p.EndLine)
+				out, ferr := formatLines(data, p.StartLine, p.EndLine)
+				if ferr != nil {
+					return "", ferr
+				}
+				// 同一路径+同一区间且文件未变时只回一行提示(见 readcache.go)
+				return dedupRead(ctx, full, p.StartLine, p.EndLine, out), nil
 			}
 			const limit = 200 << 10
 			// 先预检大小,避免一次性把数百 MB 文件读进内存
@@ -256,13 +261,13 @@ func init() {
 				if rerr != nil {
 					return "", rerr
 				}
-				return string(data) + "\n…(文件过大,已截断前 200KB)", nil
+				return dedupRead(ctx, full, 0, 0, string(data)+"\n…(文件过大,已截断前 200KB)"), nil
 			}
 			data, err := os.ReadFile(full)
 			if err != nil {
 				return "", err
 			}
-			return string(data), nil
+			return dedupRead(ctx, full, 0, 0, string(data)), nil
 		},
 	})
 
@@ -300,6 +305,7 @@ func init() {
 				return "", fmt.Errorf("写入失败: %v", err)
 			}
 			noteChangedFile(ctx, full)
+			forgetReads(ctx) // 文件内容已变,之前的「读取未变化」记录作废(见 readcache.go)
 			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
 		},
 	})

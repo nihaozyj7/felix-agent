@@ -379,6 +379,7 @@ func init() {
 				return "", fmt.Errorf("%s 写入失败: %v", p.Path, err)
 			}
 			noteChangedFile(ctx, full)
+			forgetReads(ctx) // 文件内容已变,之前的「读取未变化」记录作废(见 readcache.go)
 			return fmt.Sprintf("%s: 已替换 %d 处", p.Path, count), nil
 		},
 	})
