@@ -202,6 +202,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **循环检测**(`agent/loop.go` 的 `loopGuard`):只识别**完全重复**——必须是**连续**轮次的工具调用(工具名 + 参数**完全一致**)且**返回结果也完全一致**,连续 `loopRepeatTimes=4` 轮才弹窗;参数一致但结果在变(反复构建、读被改动的文件等正常重试)不弹;参数完全一致但结果变化时,只有连续 `loopSignatureTimes=8` 轮才兜底提示。中间出现任何不同的调用或无工具调用即计数归零;用户选「继续」后计数重置(真陷入死循环会再次提醒),不再有「同指纹跨轮次累计」和「连续 N 轮同名工具」这两类误报来源;
 - **ask 确认流**:Go 端发 `tool_ask` 事件阻塞等待,前端 `ToolAskBar` 显示 → 前端调 `AnswerToolAsk` 回传;取消或 10 分钟超时视为拒绝。卡片布局为「头部(等待授权 + 工具名) → **代码块(要执行的内容:命令类给完整命令,其它工具给主参数,等宽字体、超长内滚动)→ 底部左说明(用途 / 可能后果 / 其余参数)、右审批按钮(拒绝 / 允许一次)**」。
 - **自动批准**(输入区「对话导航」左侧复选框,仅当前对话生效,状态随对话持久化):勾选后不再逐项打断——`tool_ask` 直接回「允许一次」、`loop_detected` 直接选「继续」;`ask_user` 提问仍展示表单,但面板显示剩余倒计时,5 分钟未填写则自动跳过(回空,模型按「未获得回答」继续)。提交/取消/流式结束/取消勾选都会终止倒计时。设置「工具」分区的「自动批准模式」开关可让**新建对话**默认勾选这一项(改设置不影响已存在的对话)。
+- **表单面板**(`FormPanel.vue`):标题栏可点击收起/展开(折叠态头部显示必填进度、卡片底部显示进度线),题干带序号 + 必填/题型/条件标签,选项为自定义圆点与勾选框(支持 `allowOther` 的「其他…」自由输入、非必填题的「清除」);`Ctrl+Enter` 提交、`Esc` 取消,必填未填时该题标红抖动并滚动定位;回传结构化 JSON(见 `formanswers.go`),取消也会带上已填内容并标记未确认。
 
 ### 内置工具一览(19 个)
 
@@ -214,7 +215,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
-| `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);表单末尾**恒提供一个「补充说明」自由输入框**(可选),提交时以「补充说明:…」追加进回答;调用后暂停等待用户填写提交 | tools_extra.go |
+| `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default,allowOther,showIf}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);`allowOther` 在选项末尾追加「其他…」自由输入行;`showIf={id,values}` 让该题只在父题选中指定值时出现(不满足则整题不渲染、不计必填);表单末尾**恒提供一个「补充说明」自由输入框**(可选)。前端回传结构化 JSON(`formanswers.go`:每题带 `id`/`values`,未展示的条件题标 `skipped`),宿主渲染成带 id 的可读文本交给模型;用户**取消/超时都不算工具失败**(回传取消说明 + 已填内容,模型可换问法或继续) | tools_extra.go + formanswers.go |
 | `memory` | 维护记忆:`action=add` 追加一条事实、`action=remove` 按关键字删条目;`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt) | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `background` | 管理后台任务:`action=read` 读输出(offset 续读 + filter 行过滤,任务结束后仍可读)、`action=wait` 阻塞等待结束(默认 60s,上限 600s)、`action=kill` 终止进程树(返回退出码)。**read / wait 视为只读免确认,kill 走写操作确认**(`Tool.ReadOnlyByArgs` 按参数判定) | background.go |
