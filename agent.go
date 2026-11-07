@@ -106,7 +106,9 @@ type formEntry struct {
 }
 
 // requestForm 发起一次用户表单提问:发 tool_form 事件并阻塞等待前端 AnswerForm。
-// 取消或超时视为失败。
+// 前端回传的是结构化 JSON(见 formanswers.go),这里渲染成可读文本交给模型。
+// 用户「取消」与「超时」都不算工具失败(模型应据此换问法或继续),
+// 只有整轮被停止(ctx 取消)才返回错误。
 func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error) {
 	ch := make(chan string, 1)
 	a.formMu.Lock()
@@ -123,11 +125,11 @@ func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJS
 	})
 	select {
 	case answers := <-ch:
-		return answers, nil
+		return formAnswersForModel(answers), nil
 	case <-ctx.Done():
 		return "", fmt.Errorf("用户取消了表单填写")
 	case <-time.After(userAnswerTimeout):
-		return "", fmt.Errorf("用户未在限定时间内填写表单")
+		return "用户未在限定时间内填写表单(已超时跳过)。如需这些信息,请用更少、更具体的问题再问一次。", nil
 	}
 }
 

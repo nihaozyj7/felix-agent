@@ -1452,9 +1452,10 @@ const answerForm = (callId: string, answers: string) => {
   removeFormAskByCallId(callId);
   window.go?.main?.App?.AnswerForm(callId, answers).catch(() => undefined);
 };
-const cancelForm = (callId: string) => {
+const cancelForm = (callId: string, answers: string) => {
   removeFormAskByCallId(callId);
-  window.go?.main?.App?.AnswerForm(callId, '').catch(() => undefined);
+  /* 取消也回传已填内容(载荷里 cancelled=true),Go 端渲染成「未确认」说明交给模型 */
+  window.go?.main?.App?.AnswerForm(callId, answers || '').catch(() => undefined);
 };
 
 /* ---------- 附件 ---------- */

@@ -27,6 +27,16 @@ func TestParseAskForm(t *testing.T) {
 		{"缺 title", `{"questions":[{"id":"a","type":"text"}]}`, "缺少 title"},
 		{"single 无 options", `{"questions":[{"id":"a","title":"x","type":"single"}]}`, "需提供 options"},
 		{"非法 type", `{"questions":[{"id":"a","title":"x","type":"bad"}]}`, "type 非法"},
+		{"id 重复", `{"questions":[{"id":"a","title":"x","type":"text"},{"id":"a","title":"y","type":"text"}]}`, "id 重复"},
+		{"text 题不需要 allowOther", `{"questions":[{"id":"a","title":"x","type":"text","allowOther":true}]}`, "不需要 allowOther"},
+		{
+			name:    "条件题合法",
+			args:    `{"questions":[{"id":"a","title":"选方案","type":"single","options":["x","y"],"allowOther":true},{"id":"b","title":"细节","type":"text","showIf":{"id":"a","values":["x"]}}]}`,
+			wantErr: "",
+		},
+		{"条件题父题不存在", `{"questions":[{"id":"a","title":"x","type":"text","showIf":{"id":"zz","values":["x"]}}]}`, "showIf.id 不存在"},
+		{"条件题指向自己", `{"questions":[{"id":"a","title":"x","type":"single","options":["x"],"showIf":{"id":"a","values":["x"]}}]}`, "不能指向自己"},
+		{"条件题缺 values", `{"questions":[{"id":"a","title":"x","type":"single","options":["x"]},{"id":"b","title":"y","type":"text","showIf":{"id":"a"}}]}`, "showIf.values 不能为空"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -104,7 +104,7 @@ const props = defineProps<{
   /** 表单自动跳过剩余秒数(0 = 不显示倒计时,透传给表单面板) */
   formCountdown: number;
   onAnswerForm: (callId: string, answers: string) => void;
-  onCancelForm: (callId: string) => void;
+  onCancelForm: (callId: string, answers: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   /** 回退到此回复(截断其后对话 + 工作区代码回到该版本) */
   onRevertHere: (convId: string, msgId: string) => void;
