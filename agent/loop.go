@@ -352,6 +352,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
 		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
 		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
+		// 微压缩水位线的防呆下限(窗口的 10%):用户把阈值调到极低时,清理会退化成
+		// 「每轮都改写历史前缀」,缓存全线失效,比不清理还贵。摘要压缩仍按用户原值判定。
+		pruneThreshold := thresholdTokens
+		if floor := ctxLimit / 10; pruneThreshold < floor {
+			pruneThreshold = floor
+		}
 		// 旧工具结果常态化微压缩(水位线驱动):最近 K 轮之外的长工具正文换成一行占位。
 		// 不调模型、不删消息结构,一旦清理就「清到底」(minBatch=1,把所有可清的旧结果
 		// 一次占位化),而不是每轮啃掉一小批。
@@ -362,9 +368,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// token(占当时 prompt 的 4%~13%),却带来约 35k token 的全价重算,按 10% 命中
 		// 折扣折算亏约 15 倍;水位低于阈值时的清理纯属提前消费(某对话 20 次清理时
 		// 压力峰值仅 10%)。滞回由「清到底」实现:清完下一轮真实水位自然落回阈值下。
-		if realInput >= thresholdTokens && len(roundMsgStart) > microCompactKeepRounds {
+		if realInput >= pruneThreshold && len(roundMsgStart) > microCompactKeepRounds {
 			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
-				ctxLogPrune(req, round, realInput, thresholdTokens, n, saved)
+				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
 				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved)})
 			}
