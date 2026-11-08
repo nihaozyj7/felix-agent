@@ -48,21 +48,43 @@ func isRelURL(u string) bool {
 	return true
 }
 
+// inlineResolver 一次「把 HTML 的相对资源内联」操作的解析上下文。
+//
+// 存在的理由只有性能:resolveRel 里那句 filepath.EvalSymlinks 在 Windows 上要逐级
+// 打开目录取最终路径,单次约 0.45ms;一次预览里几百个资源几乎都落在同一个(或几个)
+// 目录里,于是 400 张图 = 400 次相同目录的 EvalSymlinks = 180ms,占了整个内联耗时的
+// 八成(实测 0.34MB / 400 img:总体 235ms,其中路径校验 185ms、读写与正则只占 50ms)。
+// 目录校验结果按目录缓存后,同目录资源只剩一次 EvalSymlinks + 每文件一次 Lstat。
+type inlineResolver struct {
+	ws  string
+	dir string
+	// dirAllowed 已校验目录 → 是否允许(在工作区内、且真实路径未逃逸)
+	dirAllowed map[string]bool
+}
+
+// newInlineResolver 创建一次内联操作的解析上下文(dir 是 HTML 所在目录)。
+func newInlineResolver(ws, dir string) *inlineResolver {
+	return &inlineResolver{ws: ws, dir: dir, dirAllowed: make(map[string]bool, 4)}
+}
+
 // resolveRel 把相对引用解析为磁盘文件(以 HTML 所在目录为基)。
 // 用 ws 做工作区边界校验,拒绝 ../ 逃逸到工作区外(防止把
 // settings.json、.ssh 等敏感文件内容内联进预览 DOM)。
 func resolveRel(ws, dir, rel string) (string, bool) {
+	return newInlineResolver(ws, dir).resolve(rel)
+}
+
+// resolve 同 resolveRel,只是目录级的安全校验复用本次内联的缓存。
+func (r *inlineResolver) resolve(rel string) (string, bool) {
 	rel = strings.TrimPrefix(strings.TrimSpace(rel), "./")
 	rel = strings.TrimPrefix(rel, "/") // 根相对也按目录基解析
-	full := filepath.Clean(filepath.Join(dir, filepath.FromSlash(rel)))
-	if ws != "" && !pathInWorkspace(ws, full) {
+	full := filepath.Clean(filepath.Join(r.dir, filepath.FromSlash(rel)))
+	if r.ws != "" && !pathInWorkspace(r.ws, full) {
 		return "", false
 	}
 	// 中间目录链经符号链接指向工作区外 → 拒绝(与写入侧 secureWriteTarget 对称)
-	if real, rerr := filepath.EvalSymlinks(filepath.Dir(full)); rerr == nil {
-		if !pathInWorkspace(ws, real) {
-			return "", false
-		}
+	if !r.dirAllowedReal(filepath.Dir(full)) {
+		return "", false
 	}
 	info, err := os.Lstat(full)
 	if err != nil || info.IsDir() {
@@ -74,9 +96,23 @@ func resolveRel(ws, dir, rel string) (string, bool) {
 	return full, true
 }
 
+// dirAllowedReal 判断 dir 的真实路径是否仍在工作区内,结果按目录缓存。
+// EvalSymlinks 失败时按放行处理(与旧实现一致:读不到真实路径不阻断预览)。
+func (r *inlineResolver) dirAllowedReal(dir string) bool {
+	if ok, hit := r.dirAllowed[dir]; hit {
+		return ok
+	}
+	ok := true
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		ok = pathInWorkspace(r.ws, real)
+	}
+	r.dirAllowed[dir] = ok
+	return ok
+}
+
 // fileDataURI 把文件读成 data URI(base64),超大文件返回 false。
-func fileDataURI(ws, dir, rel string) (string, bool) {
-	full, ok := resolveRel(ws, dir, rel)
+func fileDataURI(r *inlineResolver, rel string) (string, bool) {
+	full, ok := r.resolve(rel)
 	if !ok {
 		return "", false
 	}
@@ -96,8 +132,8 @@ func fileDataURI(ws, dir, rel string) (string, bool) {
 }
 
 // readInlineText 读入可内联的文本资源(script/css),超大返回 false。
-func readInlineText(ws, dir, rel string) (string, bool) {
-	full, ok := resolveRel(ws, dir, rel)
+func readInlineText(r *inlineResolver, rel string) (string, bool) {
+	full, ok := r.resolve(rel)
 	if !ok {
 		return "", false
 	}
@@ -115,6 +151,7 @@ func readInlineText(ws, dir, rel string) (string, bool) {
 // inlineHtmlAssets 把 html 里的相对资源内联,返回可独立渲染的完整文档。
 // dir 是 HTML 文件所在目录(相对引用以此为准)。
 func inlineHtmlAssets(html, ws, dir string) string {
+	res := newInlineResolver(ws, dir)
 	// <script src="rel"></script> → <script>内容</script>
 	html = reScriptSrc.ReplaceAllStringFunc(html, func(m string) string {
 		sub := reScriptSrc.FindStringSubmatch(m)
@@ -122,7 +159,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(ws, dir, rel)
+		content, ok := readInlineText(res, rel)
 		if !ok {
 			return m // 读不到就保留原引用
 		}
@@ -135,7 +172,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(ws, dir, rel)
+		content, ok := readInlineText(res, rel)
 		if !ok {
 			return m
 		}
@@ -148,7 +185,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(ws, dir, rel)
+		data, ok := fileDataURI(res, rel)
 		if !ok {
 			return m
 		}
@@ -161,7 +198,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(ws, dir, rel)
+		data, ok := fileDataURI(res, rel)
 		if !ok {
 			return m
 		}
