@@ -12,6 +12,9 @@ import (
 // TestAttachNoteFormat 校验附件清单的最终形态:用户原话在前,后面紧跟一个纯路径代码块,
 // 不含任何「怎么用这些路径」的指导语。
 func TestAttachNoteFormat(t *testing.T) {
+	// 断言的是**出厂嵌入**的模板文案;用户目录下若有同名覆盖文件会顶掉默认模板,
+	// 因此把 %AppData% 指到临时目录(否则本机覆盖会让用例假红)。
+	t.Setenv("APPDATA", t.TempDir())
 	dir := t.TempDir()
 	file := filepath.Join(dir, "notes.md")
 	if err := os.WriteFile(file, []byte("hi"), 0o644); err != nil {
