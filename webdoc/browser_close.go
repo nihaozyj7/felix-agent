@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -128,12 +129,54 @@ func browserTargetURL(ctx context.Context, port int) (string, error) {
 
 // removeProfileDir 删除临时配置目录,失败时重试(浏览器刚退出时文件可能仍被占用)。
 func removeProfileDir(dir string) error {
+	return removeDirWithRetry(dir, profileRemoveRetries, profileRemoveDelay)
+}
+
+// removeDirWithRetry 以固定间隔重试删除目录(attempts 次,每次失败后等 delay)。
+func removeDirWithRetry(dir string, attempts int, delay time.Duration) error {
 	var err error
-	for i := 0; i < profileRemoveRetries; i++ {
+	for i := 0; i < attempts; i++ {
 		if err = os.RemoveAll(dir); err == nil {
 			return nil
 		}
-		time.Sleep(profileRemoveDelay)
+		time.Sleep(delay)
+	}
+	return err
+}
+
+// profileRetryDelays 后台继续重试删除的间隔序列(累计约 2.4 秒)。
+var profileRetryDelays = []time.Duration{
+	200 * time.Millisecond, 300 * time.Millisecond, 400 * time.Millisecond,
+	500 * time.Millisecond, 500 * time.Millisecond, 500 * time.Millisecond,
+}
+
+// discardProfileDir 收尾删除配置目录:先同步重试,仍失败转后台继续退避重试。
+//
+// 实测(cancel 场景约 1/4 概率):浏览器主进程退出(Wait 返回)之后,它残留的子进程
+// 或系统索引仍会短暂持有配置目录里的文件句柄,此时 RemoveAll 报「另一个程序正在使用」;
+// 同步窗口只有 600ms(4×150ms),一旦超出就再没人尝试,于是每几十次抓取就在 %TEMP%
+// 留下一个删不掉的 bee-webdoc-* 目录。所以失败后交给后台在更长窗口内继续退避重试:
+// 收尾立即返回(不拖慢抓取)、目录最终仍会被删掉;后台也没删掉时留给下次启动的
+// SweepLeftovers 兜底。
+func discardProfileDir(dir string) {
+	if err := removeProfileDir(dir); err == nil {
+		return
+	}
+	go func() {
+		if err := removeDirWithRetryDelays(dir, profileRetryDelays); err != nil {
+			log.Printf("无头浏览器配置目录删除失败,留给下次启动清扫: %v", err)
+		}
+	}()
+}
+
+// removeDirWithRetryDelays 按给定的间隔序列重试删除目录。
+func removeDirWithRetryDelays(dir string, delays []time.Duration) error {
+	var err error
+	for _, d := range delays {
+		time.Sleep(d)
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
 	}
 	return err
 }
