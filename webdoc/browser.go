@@ -126,7 +126,7 @@ func withPage(ctx context.Context, bin string, fn func(conn *cdpConn) error) err
 	port := 0
 	defer func() {
 		stopBrowser(cmd, exit, port)
-		_ = removeProfileDir(profileDir)
+		discardProfileDir(profileDir)
 	}()
 
 	port, err = waitDevToolsPort(ctx, profileDir)
