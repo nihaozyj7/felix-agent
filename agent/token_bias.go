@@ -75,6 +75,31 @@ func ResetTokenEstimateBias() {
 	tokenBiasValue = 0
 }
 
+// RealInputTokens 估算「本轮实际会发送的输入规模」的真实口径 token 数。
+//
+// 口径选择的理由:估算器对代码/JSON/工具结果系统性偏低(实测 ratio p50 1.77),
+// 拿估算值去和用户设置的百分比阈值比较,阈值会被整体推后甚至永远等不到。
+// 因此以**上一轮真实 usage.prompt_tokens** 为基准,叠加「上一轮之后新增的消息」
+// 的估算(工具结果、新用户消息只存在于本地,没有实测值可用)。
+//
+// lastPromptMsgCount 是那次请求实际发送的消息条数;首轮(无实测)退回
+// 「估算 × TokenEstimateBias()」。带图请求的 prompt_tokens 含固定图片估值,
+// 偏差较大,由调用方决定是否沿用该样本(见 hasVisionContent)。
+func RealInputTokens(lastPromptTokens, lastPromptMsgCount int, messages []map[string]any, fixedTokens int) int {
+	if lastPromptTokens > 0 {
+		real := lastPromptTokens
+		if lastPromptMsgCount >= 0 && lastPromptMsgCount < len(messages) {
+			real += EstimateMessagesTokens(messages[lastPromptMsgCount:])
+		}
+		return real
+	}
+	est := EstimateMessagesTokens(messages)
+	if fixedTokens > 0 {
+		est += fixedTokens
+	}
+	return int(float64(est) * TokenEstimateBias())
+}
+
 // hasVisionContent 判断消息序列里是否含 vision 数组型 content(带图/带视频的请求)。
 // 图片与视频都按固定估值计 token,与真实计费差异大,这类请求的样本不用于校准估算器。
 func hasVisionContent(messages []map[string]any) bool {

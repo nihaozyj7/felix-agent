@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestTokenEstimateBiasDefault(t *testing.T) {
 	ResetTokenEstimateBias()
@@ -54,5 +57,33 @@ func TestHasVisionContent(t *testing.T) {
 	}}}
 	if !hasVisionContent(vision) {
 		t.Fatal("vision 数组消息应判定为带图")
+	}
+}
+
+// TestRealInputTokens 校验真实口径的取数规则:
+// 有实测值时以 prompt_tokens 为基准、只叠加新增消息的估算;
+// 无实测值(首轮)时退回「估算 × 偏置」。
+func TestRealInputTokens(t *testing.T) {
+	msgs := []map[string]any{
+		{"role": "user", "content": strings.Repeat("a", 400)},
+		{"role": "assistant", "content": strings.Repeat("b", 400)},
+	}
+	tests := []struct {
+		name       string
+		lastTokens int
+		lastCount  int
+		want       int
+	}{
+		{"首轮无实测值按估算折算", 0, 0, int(float64(EstimateMessagesTokens(msgs)+100) * TokenEstimateBias())},
+		{"有实测值叠加新增消息", 5000, 1, 5000 + EstimateMessagesTokens(msgs[1:])},
+		{"基准已覆盖全部消息", 5000, 2, 5000},
+		{"基准条数越界不加增量", 5000, 9, 5000},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RealInputTokens(tc.lastTokens, tc.lastCount, msgs, 100); got != tc.want {
+				t.Fatalf("RealInputTokens(%d,%d) = %d, want %d", tc.lastTokens, tc.lastCount, got, tc.want)
+			}
+		})
 	}
 }
