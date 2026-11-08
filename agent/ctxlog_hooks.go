@@ -326,3 +326,17 @@ func ctxLogToolCall(convId, reqId string, round int, tool, argHash string, dup i
 		"isErr":   isErr,
 	})
 }
+
+// ctxLogPrune 记录一次旧工具结果微压缩。
+// 这条埋点专为验证「清理是否值得」而设:pruned 条数与 savedRunes 是收益,
+// 该轮及下一轮 llm 事件的 cacheHit 是否归零是代价(改写历史前缀会整段失配)。
+func ctxLogPrune(req StreamRequest, round, realTok, threshold, pruned, savedRunes int) {
+	ctxlog.Emit(req.ConvId, "prune", map[string]any{
+		"reqId":      req.RequestId,
+		"round":      round,
+		"realTok":    realTok,
+		"threshold":  threshold,
+		"pruned":     pruned,
+		"savedRunes": savedRunes,
+	})
+}

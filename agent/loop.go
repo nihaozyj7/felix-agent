@@ -350,11 +350,21 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
 		// 供微压缩水位线与埋点使用。
 		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
-		// 旧工具结果常态化微压缩:最近 K 轮之外的长工具正文换成一行占位。
-		// 不调模型、不删消息结构,只在积压够一批时整批清理
-		// (逐轮清理会让消息前缀每轮都变,prompt cache 全失效,反而更贵)。
-		if len(roundMsgStart) > microCompactKeepRounds {
-			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], microCompactMinBatch); n > 0 {
+		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
+		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
+		// 旧工具结果常态化微压缩(水位线驱动):最近 K 轮之外的长工具正文换成一行占位。
+		// 不调模型、不删消息结构,一旦清理就「清到底」(minBatch=1,把所有可清的旧结果
+		// 一次占位化),而不是每轮啃掉一小批。
+		//
+		// 触发线用**真实输入水位**而非估算:只有越过用户设置的压缩阈值(与摘要压缩同一条
+		// 线)才值得动历史 —— 改写历史前缀会让该轮 prompt cache 从改动处整段按未命中价
+		// 重算(最老那条就在 prompt 最前端,于是整段失效)。实测每次清理平均只省 2.4k
+		// token(占当时 prompt 的 4%~13%),却带来约 35k token 的全价重算,按 10% 命中
+		// 折扣折算亏约 15 倍;水位低于阈值时的清理纯属提前消费(某对话 20 次清理时
+		// 压力峰值仅 10%)。滞回由「清到底」实现:清完下一轮真实水位自然落回阈值下。
+		if realInput >= thresholdTokens && len(roundMsgStart) > microCompactKeepRounds {
+			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
+				ctxLogPrune(req, round, realInput, thresholdTokens, n, saved)
 				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved)})
 			}
@@ -386,7 +396,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 超过即强制压缩一次,避免上游返回 context length 错误。
 		estMsgs := EstimateMessagesTokens(messages)
 		estInput := estMsgs + fixedTokens
-		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
 		estThreshold := resolveEstThreshold(thresholdTokens, TokenEstimateBias())
 		overThreshold := estInput > estThreshold
 		overBudget := estMsgs > msgBudget
