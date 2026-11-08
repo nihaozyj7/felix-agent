@@ -30,7 +30,7 @@ func TestPruneOldToolResultsBatch(t *testing.T) {
 		for i := 0; i < k; i++ {
 			id := "c" + string(rune('a'+i))
 			msgs = append(msgs, assistantCall(id, "read", `{"path":"a.go"}`))
-			msgs = append(msgs, toolMsg(id, longText(300)))
+			msgs = append(msgs, toolMsg(id, longText(1200)))
 		}
 		return msgs
 	}
@@ -79,7 +79,7 @@ func TestPruneOldToolResultsKeepsShort(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		id := "c" + string(rune('a'+i))
 		msgs = append(msgs, assistantCall(id, "read", `{"path":"b.go"}`))
-		msgs = append(msgs, toolMsg(id, longText(300)))
+		msgs = append(msgs, toolMsg(id, longText(1200)))
 	}
 	upto := 6 // 前 3 组
 	n, _ := pruneOldToolResults(msgs, upto, 1)
@@ -101,7 +101,7 @@ func TestPruneOldToolResultsKeepsPairs(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		id := "c" + string(rune('a'+i))
 		msgs = append(msgs, assistantCall(id, "grep", `{"pattern":"x"}`))
-		msgs = append(msgs, toolMsg(id, longText(300)))
+		msgs = append(msgs, toolMsg(id, longText(1200)))
 	}
 	before := len(msgs)
 	if n, _ := pruneOldToolResults(msgs, len(msgs), 1); n != 3 {
