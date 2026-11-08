@@ -337,10 +337,19 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 「最近 K 轮」的边界(见 microcompact.go)。历史消息全在 roundMsgStart[0] 之前,
 	// 不会被当成可清理对象。
 	var roundMsgStart []int
+	// 上一轮的真实输入量与「该次请求实际发送的消息条数」:上下文压力的口径要从
+	// 「估算器折算」换成真实 prompt_tokens —— 实测估算只有真实的 57% 左右
+	// (ratio p50 1.77,见 token_bias.go),按估算判水位会让阈值永远等不到。
+	// 上一轮之后新增的消息(工具结果/新用户消息)只能估算,叠加在真实值上。
+	lastPromptTokens := 0
+	lastPromptMsgCount := 0
 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
+		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
+		// 供微压缩水位线与埋点使用。
+		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
 		// 旧工具结果常态化微压缩:最近 K 轮之外的长工具正文换成一行占位。
 		// 不调模型、不删消息结构,只在积压够一批时整批清理
 		// (逐轮清理会让消息前缀每轮都变,prompt cache 全失效,反而更贵)。
@@ -419,7 +428,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		var resp *Resp
 		var err error
 		attemptsMade := 0 // 本轮实际发起的模型调用次数(含失败尝试),失败埋点用
-		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens)
+		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens, realInput)
 		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
@@ -566,6 +575,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if !hasVisionContent(messages) {
 			CalibrateTokenEstimate(estForCall, resp.Usage.PromptTokens)
 		}
+		// 记录本轮真实输入量与「本次请求实际发送的消息条数」,作为下一轮真实口径的基准
+		// (见 RealInputTokens)。带图轮次照常沿用:图片按固定估值计入 prompt_tokens,
+		// 只会让下一轮水位略偏高,方向安全(宁可早清,不会漏清)。
+		lastPromptTokens = resp.Usage.PromptTokens
+		lastPromptMsgCount = len(messages)
 		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为一行占位,
 		// 图片内容与地址都不再占用上下文(路径仍留在 tool_calls 的调用参数里,
 		// 模型需要再看时照原参数重调 view_image)。
