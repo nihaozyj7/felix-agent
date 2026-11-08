@@ -129,6 +129,34 @@ func memoryExcludes() []gitignore.Pattern {
 	return out
 }
 
+/* ---------------- 依赖与可重建缓存目录不进影子仓库 ----------------
+ *
+ * 一个 node_modules 动辄上万文件:实测 3000 个文件(其中 2000 个在 node_modules)
+ * 的工作区,首次提交要 6.5s、无改动的空提交也要 1.5s(Status 要为每个文件算 hash),
+ * 而且这些内容会被全量复制进 %AppData%\Felix\git。而对话结束时**每次都**要调用
+ * CommitWorkspace(纯聊天对话也会走一遍),代价直接落在收尾时刻。
+ *
+ * 这类目录都由包管理器/构建器生成,随时可重建,不需要「回退到某条回复时的依赖状态」;
+ * 用户自己项目的 .gitignore 一般已排除它们,但对话工作区常常是「没有任何配置文件
+ * 的裸目录」(下载文件夹、随手新建的工程),所以这里内置一份兜底清单。
+ * 只收录「纯生成物」目录:dist/build/bin/out 这类可能是用户成果的目录一律不动。
+ */
+var vcsSkippedDirs = []string{
+	"node_modules", "bower_components", ".pnpm-store", ".yarn/cache",
+	".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+	".gradle", ".next", ".nuxt", ".turbo", ".parcel-cache", "target", "obj",
+}
+
+// shadowRepoExcludes 影子仓库的忽略规则:记忆/粘贴材料 + 依赖缓存目录。
+// Status 与 Add 全量都按同一份规则走,口径必须只有一份。
+func shadowRepoExcludes() []gitignore.Pattern {
+	out := memoryExcludes()
+	for _, name := range vcsSkippedDirs {
+		out = append(out, gitignore.ParsePattern(name, nil))
+	}
+	return out
+}
+
 // isMemoryVCSExcluded 判断相对路径是否是受保护的记忆文件
 func isMemoryVCSExcluded(name string) bool {
 	name = strings.TrimPrefix(filepath.ToSlash(name), "./")
@@ -267,8 +295,9 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: err.Error()}
 	}
-	// 记忆文件不进版本历史:忽略规则 + 摘除历史遗留的已跟踪条目(详见 memoryVCSExcluded 注释)
-	wt.Excludes = memoryExcludes()
+	// 记忆文件不进版本历史:忽略规则 + 摘除历史遗留的已跟踪条目(详见 memoryVCSExcluded 注释);
+	// 依赖/可重建缓存目录同样不进历史(详见 vcsSkippedDirs)
+	wt.Excludes = shadowRepoExcludes()
 	dropTrackedMemoryFiles(repo)
 	// 先看有没有实质改动,无改动直接跳过(避免对大型工作区全量 add + 提交)
 	st, err := wt.Status()
