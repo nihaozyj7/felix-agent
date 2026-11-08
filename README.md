@@ -311,7 +311,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\Felix\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\Felix\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\Felix\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。**忽略规则以用户自己的 git 配置为准**:工作区里的 `.gitignore`(含子目录)由 go-git 按 git 语义自动读取,用户级排除文件按 `core.excludesFile` 定位(读 `$XDG_CONFIG_HOME/git/config` 与 `~/.gitconfig`,后者优先;未配置时用默认位置 `$XDG_CONFIG_HOME/git/ignore`,Windows 上即 `%USERPROFILE%\.config\git\ignore`),程序不内置任何「依赖/缓存目录」清单——哪些目录该进历史由用户决定,程序只额外排除自身内容(记忆文件与粘贴落盘目录)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\Felix\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 

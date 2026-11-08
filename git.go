@@ -1,18 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/plumbing/format/config"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
@@ -129,30 +132,157 @@ func memoryExcludes() []gitignore.Pattern {
 	return out
 }
 
-/* ---------------- 依赖与可重建缓存目录不进影子仓库 ----------------
+/* ---------------- 忽略规则以用户配置为准 ----------------
  *
- * 一个 node_modules 动辄上万文件:实测 3000 个文件(其中 2000 个在 node_modules)
- * 的工作区,首次提交要 6.5s、无改动的空提交也要 1.5s(Status 要为每个文件算 hash),
- * 而且这些内容会被全量复制进 %AppData%\Felix\git。而对话结束时**每次都**要调用
- * CommitWorkspace(纯聊天对话也会走一遍),代价直接落在收尾时刻。
- *
- * 这类目录都由包管理器/构建器生成,随时可重建,不需要「回退到某条回复时的依赖状态」;
- * 用户自己项目的 .gitignore 一般已排除它们,但对话工作区常常是「没有任何配置文件
- * 的裸目录」(下载文件夹、随手新建的工程),所以这里内置一份兜底清单。
- * 只收录「纯生成物」目录:dist/build/bin/out 这类可能是用户成果的目录一律不动。
+ * 影子仓库只排除「不属于某条回复成果」的程序自有内容:记忆文件、粘贴落盘目录。
+ * 「哪些目录不该进版本历史」是用户自己的决定,程序不内置任何依赖/缓存目录清单,
+ * 完全沿用用户已有的 git 忽略配置:
+ *   1) 工作区里的 .gitignore(含子目录)由 go-git 的 Status 按 git 语义自动读取;
+ *   2) 用户级排除文件按 git 的规则定位:core.excludesFile(读 $XDG_CONFIG_HOME/git/config
+ *      与 ~/.gitconfig,后者优先),未配置时用 git 的默认位置 $XDG_CONFIG_HOME/git/ignore
+ *      (Windows 上即 %USERPROFILE%\.config\git\ignore)。
+ * 两者都以仓库根为基准解析(domain 为空),与 git 行为一致;优先级上用户规则在前、
+ * 程序自有排除在后,保证记忆文件不会被用户规则里的 ! 反转重新纳入历史。
  */
-var vcsSkippedDirs = []string{
-	"node_modules", "bower_components", ".pnpm-store", ".yarn/cache",
-	".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
-	".gradle", ".next", ".nuxt", ".turbo", ".parcel-cache", "target", "obj",
+
+// excludesFileKey git 配置里指向用户级排除文件的键名
+const excludesFileKey = "excludesfile"
+
+type excludePatternCache struct {
+	path     string
+	modTime  time.Time
+	size     int64
+	patterns []gitignore.Pattern
+	loaded   bool
 }
 
-// shadowRepoExcludes 影子仓库的忽略规则:记忆/粘贴材料 + 依赖缓存目录。
+var (
+	excludePatternMu    sync.Mutex
+	excludePatternEntry excludePatternCache
+)
+
+// shadowRepoExcludes 影子仓库的忽略规则:用户级排除文件 + 记忆/粘贴材料。
 // Status 与 Add 全量都按同一份规则走,口径必须只有一份。
 func shadowRepoExcludes() []gitignore.Pattern {
-	out := memoryExcludes()
-	for _, name := range vcsSkippedDirs {
-		out = append(out, gitignore.ParsePattern(name, nil))
+	user := userExcludePatterns()
+	mem := memoryExcludes()
+	out := make([]gitignore.Pattern, 0, len(user)+len(mem))
+	out = append(out, user...)
+	return append(out, mem...)
+}
+
+// userConfigPaths 用户级 git 配置文件的读取顺序(后者覆盖前者,与 git 一致)
+func userConfigPaths() []string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	configDir := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+	if configDir == "" {
+		configDir = filepath.Join(home, ".config")
+	}
+	return []string{
+		filepath.Join(configDir, "git", "config"),
+		filepath.Join(home, ".gitconfig"),
+	}
+}
+
+// configExcludesFile 读用户 git 配置里的 core.excludesFile(未配置返回空串)
+func configExcludesFile() string {
+	val := ""
+	for _, p := range userConfigPaths() {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		raw := config.New()
+		if err := config.NewDecoder(bytes.NewReader(data)).Decode(raw); err != nil {
+			continue
+		}
+		for _, sec := range raw.Sections {
+			if sec.IsName("core") {
+				if v := strings.TrimSpace(sec.Options.Get(excludesFileKey)); v != "" {
+					val = v
+				}
+			}
+		}
+	}
+	return expandTilde(val)
+}
+
+// expandTilde 展开 git 配置里常见的 ~ 前缀
+func expandTilde(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, `~\`) {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if p == "~" {
+		return home
+	}
+	return filepath.Join(home, p[2:])
+}
+
+// userExcludeFilePath 用户级排除文件的路径;空串表示用户既没配置也没有默认文件
+func userExcludeFilePath() string {
+	if p := configExcludesFile(); p != "" {
+		return p
+	}
+	configDir := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return ""
+		}
+		configDir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(configDir, "git", "ignore")
+}
+
+// userExcludePatterns 用户级排除文件的规则。
+// 带 mtime+size 缓存:每次对话结束都会走 CommitWorkspace,文件通常很小,但没必要反复读盘。
+func userExcludePatterns() []gitignore.Pattern {
+	path := userExcludeFilePath()
+	var modTime time.Time
+	var size int64
+	if path != "" {
+		if fi, err := os.Stat(path); err != nil || fi.IsDir() {
+			path = ""
+		} else {
+			modTime, size = fi.ModTime(), fi.Size()
+		}
+	}
+	excludePatternMu.Lock()
+	defer excludePatternMu.Unlock()
+	if excludePatternEntry.loaded && excludePatternEntry.path == path &&
+		excludePatternEntry.modTime.Equal(modTime) && excludePatternEntry.size == size {
+		return excludePatternEntry.patterns
+	}
+	patterns := readExcludeFile(path)
+	excludePatternEntry = excludePatternCache{path: path, modTime: modTime, size: size, patterns: patterns, loaded: true}
+	return patterns
+}
+
+// readExcludeFile 解析排除文件:跳过空行与 # 注释,其余按 gitignore 语法(相对仓库根)
+func readExcludeFile(path string) []gitignore.Pattern {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []gitignore.Pattern
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimRight(sc.Text(), " \t\r")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, gitignore.ParsePattern(line, nil))
 	}
 	return out
 }
@@ -296,7 +426,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		return CommitResult{Message: err.Error()}
 	}
 	// 记忆文件不进版本历史:忽略规则 + 摘除历史遗留的已跟踪条目(详见 memoryVCSExcluded 注释);
-	// 依赖/可重建缓存目录同样不进历史(详见 vcsSkippedDirs)
+	// 其余忽略规则完全沿用用户自己的 git 配置(.gitignore + core.excludesFile,详见 userExcludePatterns)
 	wt.Excludes = shadowRepoExcludes()
 	dropTrackedMemoryFiles(repo)
 	// 先看有没有实质改动,无改动直接跳过(避免对大型工作区全量 add + 提交)
@@ -470,4 +600,3 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	restorePasteFiles(ws, savedPastes)
 	return RevertResult{Hash: target.String(), Ok: true}
 }
-
