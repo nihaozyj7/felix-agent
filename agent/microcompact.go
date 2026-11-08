@@ -15,17 +15,21 @@ import (
 // 调用参数仍完整留在 tool_calls 里,模型需要原文时按参数重新调用即可。
 //
 // 这是 Claude Code 的 microcompact / tool-result clearing 思路,与根包
-// compactMessages 阶段①(压缩触发时才裁剪)互补:本层常态化提前压,
-// 让昂贵的摘要压缩尽量不触发。
+// compactMessages 阶段①(压缩触发时才裁剪)互补。
+//
+// 调用契约(与「成本」强相关,改动前先看 agent/loop.go 的调用点):
+// 本函数改写的是**历史前缀**,一旦改动,该轮 prompt cache 就从改动处起整段失效。
+// 因此它只在「真实输入越过用户设置的压缩阈值」时被调用,并且每次调用都清到底
+// (minBatch 传 1),靠清理后水位自然回落形成滞回,而不是高频啃小批。
 const (
-	// microCompactKeepRounds 最近多少轮的工具结果保持完整不动
-	microCompactKeepRounds = 6
-	// microCompactMinBatch 积压多少条旧工具结果才整批清理一次。
-	// 每轮都改消息前缀会让 prompt cache 整体失效(前缀一变后续全部重算),
-	// 低频批量清理反而比逐轮清理更省 token。
-	microCompactMinBatch = 3
-	// microCompactMinRunes 小于该长度的结果不值得占位(占位文本自身也要占几十字)
-	microCompactMinRunes = 400
+	// microCompactKeepRounds 最近多少轮的工具结果保持完整不动。
+	// 取 15:给模型留足「刚才读过的文件」的完整印象,避免触发重读;
+	// 同时 15 轮之外的旧正文基本只剩低价值的命令输出。
+	microCompactKeepRounds = 15
+	// microCompactMinRunes 小于该长度的结果不值得占位。
+	// 取 800:占位文本自身要占几十字,几百字的旧结果换占位省不下几个 token,
+	// 却要付出一次前缀失效的代价。
+	microCompactMinRunes = 800
 	// microCompactMaxPlaceholderRunes 占位文本的字符上限
 	microCompactMaxPlaceholderRunes = 240
 	// microCompactMark 占位文本前缀:用于识别「已清理」,避免重复处理
