@@ -35,6 +35,9 @@ func TestAttachPrefixNoAttachments(t *testing.T) {
 
 // TestAttachPrefixEmptyPrompt 只有附件、用户没写字时,清单本身就是整条消息。
 func TestAttachPrefixEmptyPrompt(t *testing.T) {
+	// 断言的是出厂嵌入模板的前缀文案;把 %AppData% 指到临时目录,避免本机
+	// prompts\attach_note.md 的用户覆盖把默认模板顶掉导致假红。
+	t.Setenv("APPDATA", t.TempDir())
 	dir := t.TempDir()
 	file := filepath.Join(dir, "a.md")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
