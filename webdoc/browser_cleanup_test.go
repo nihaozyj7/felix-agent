@@ -8,81 +8,92 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-// tempProfiles 列出 %TEMP% 下无头浏览器遗留的配置目录。
-func tempProfiles(t *testing.T) map[string]bool {
+/* 收尾测试只断言「本次实例」的残留。
+ *
+ * 早期版本按 bee-webdoc- 前缀扫描 %TEMP% 目录与 msedge 进程来统计残留,这在
+ * `go test ./...` 下必然 flaky:go 会并行跑各个包的测试进程,根包的 screenshot
+ * 测试(以及本机正在运行的 felix 实例)用的是同一个前缀,它们的活跃实例会被算成
+ * 本次测试的「残留进程 / 残留目录」。
+ * 现在通过 testProfileHook 拿到本次抓取真正用到的 profile 目录,只核对这几个目录
+ * 是否被删掉、有没有命令行还引用它们的进程存活。
+ */
+
+// trackProfiles 记录本次测试创建的全部 profile 目录(绝对路径)。
+func trackProfiles(t *testing.T) func() []string {
 	t.Helper()
-	entries, err := os.ReadDir(os.TempDir())
-	if err != nil {
-		t.Fatalf("读取临时目录失败: %v", err)
+	var mu sync.Mutex
+	var dirs []string
+	testProfileHook = func(dir string) {
+		mu.Lock()
+		defer mu.Unlock()
+		dirs = append(dirs, dir)
 	}
-	out := make(map[string]bool)
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "bee-webdoc-") {
-			out[e.Name()] = true
-		}
+	t.Cleanup(func() { testProfileHook = nil })
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]string, len(dirs))
+		copy(out, dirs)
+		return out
 	}
-	return out
 }
 
-// orphanBrowserProcs 返回命令行里带 bee-webdoc 的 Edge 进程(即本包起的无头实例)。
-func orphanBrowserProcs(t *testing.T) []string {
+// browserCmdlines 返回本机全部 msedge 进程的命令行。
+func browserCmdlines(t *testing.T) []string {
 	t.Helper()
 	out, err := exec.Command("powershell", "-NoProfile", "-Command",
 		`Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Select-Object -ExpandProperty CommandLine`).Output()
 	if err != nil {
 		t.Fatalf("查询进程失败: %v", err)
 	}
-	var hits []string
+	var lines []string
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, "bee-webdoc-") {
-			hits = append(hits, strings.TrimSpace(line))
+		if s := strings.TrimSpace(line); s != "" {
+			lines = append(lines, s)
 		}
 	}
-	return hits
+	return lines
 }
 
-// assertClean 断言这次抓取没有留下配置目录与无头进程。
-// 只统计「相对测试开始新增」的残留:测试机可能同时有别的 felix 实例在抓取。
-func assertClean(t *testing.T, before map[string]bool, beforeProcs map[string]bool) {
+// assertClean 断言本次测试用过的 profile 目录都已删除、且没有进程还引用它们。
+func assertClean(t *testing.T, dirs []string) {
 	t.Helper()
+	if len(dirs) == 0 {
+		t.Fatal("没有捕获到任何 profile 目录(测试钩子未生效)")
+	}
 	// 给系统一点时间回收(优雅退出是异步的)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		leftovers := 0
-		for name := range tempProfiles(t) {
-			if !before[name] {
-				leftovers++
+		var liveDirs, liveProcs []string
+		for _, dir := range dirs {
+			if _, err := os.Stat(dir); err == nil {
+				liveDirs = append(liveDirs, dir)
 			}
 		}
-		procs := 0
-		for _, cmdline := range orphanBrowserProcs(t) {
-			if !beforeProcs[cmdline] {
-				procs++
+		for _, line := range browserCmdlines(t) {
+			for _, dir := range dirs {
+				// 命令行里出现本次目录名(Edge 把它当 --user-data-dir 传入)
+				if strings.Contains(line, filepath.Base(dir)) {
+					liveProcs = append(liveProcs, line)
+					break
+				}
 			}
 		}
-		if leftovers == 0 && procs == 0 {
+		if len(liveDirs) == 0 && len(liveProcs) == 0 {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("收尾不干净: 新增残留目录 %d 个,新增残留进程 %d 个", leftovers, procs)
+			t.Fatalf("收尾不干净: 残留目录 %v,残留进程 %d 个", liveDirs, len(liveProcs))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-}
-
-// procSnapshot 记录测试开始时的无头浏览器进程(按命令行),便于只统计新增残留。
-func procSnapshot(t *testing.T) map[string]bool {
-	t.Helper()
-	out := make(map[string]bool)
-	for _, cmdline := range orphanBrowserProcs(t) {
-		out[cmdline] = true
-	}
-	return out
 }
 
 // TestBrowserCleanupAfterSuccess 正常抓取结束后不留进程与目录。
@@ -92,18 +103,17 @@ func TestBrowserCleanupAfterSuccess(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-
+		w.Write([]byte("<html><body><p>done</p></body></html>"))
 	}))
 	defer srv.Close()
 
-	before := tempProfiles(t)
-	beforeProcs := procSnapshot(t)
+	profiles := trackProfiles(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if _, err := Fetch(ctx, Options{URL: srv.URL, Mode: ModeBrowser, Timeout: 90 * time.Second}); err != nil {
 		t.Fatalf("抓取失败: %v", err)
 	}
-	assertClean(t, before, beforeProcs)
+	assertClean(t, profiles())
 }
 
 // TestBrowserCleanupOnCancel 抓取被取消(用户停止/超时)时同样清理干净。
@@ -120,10 +130,9 @@ func TestBrowserCleanupOnCancel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	before := tempProfiles(t)
-	beforeProcs := procSnapshot(t)
+	profiles := trackProfiles(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	_, _ = Fetch(ctx, Options{URL: srv.URL, Mode: ModeBrowser, Timeout: 4 * time.Second})
-	assertClean(t, before, beforeProcs)
+	assertClean(t, profiles())
 }

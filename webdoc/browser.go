@@ -101,8 +101,13 @@ func browserCandidates() []string {
 	return []string{"microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"}
 }
 
-// withPage 启动浏览器 → 连接一个 page target → 执行 fn → 收尾(关浏览器、删配置目录)。
-//
+// testProfileHook 测试钩子:每个 profile 目录创建后回调一次。
+// 清理测试靠它精确定位「本次实例」的目录,不再扫描 %TEMP% 全体前缀目录与全体
+// 无头 Edge 进程 —— 同一台机器上并发的其它测试进程(如根包的 screenshot 测试)
+// 用的是同一个 bee-webdoc- 前缀,按前缀全局统计会把别人的活实例误判成自己的残留。
+var testProfileHook func(string)
+
+// withPage 启动浏览器 → 连接一个 page target → 执行 fn → 收尾(关浏览器、删配置目录)。//
 // 抓取正文(renderPage)与截图(Screenshot)共用这套启停流程:两者的差别只在
 // 「连上之后干什么」,因此启动/清理逻辑必须只有一份,否则两处收尾容易漏步骤。
 func withPage(ctx context.Context, bin string, fn func(conn *cdpConn) error) error {
@@ -112,6 +117,9 @@ func withPage(ctx context.Context, bin string, fn func(conn *cdpConn) error) err
 	}
 	// 属主标记:启动清扫据此判断该目录是否仍被活跃实例使用(见 owner.go)
 	writeOwnerFile(profileDir)
+	if testProfileHook != nil {
+		testProfileHook(profileDir)
+	}
 
 	cmd := exec.Command(bin, browserArgs(profileDir)...)
 	configureBrowserCmd(cmd)
