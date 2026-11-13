@@ -106,7 +106,10 @@ export type Seg =
     }
   | {
       type: 'tool';
-      id: string; // callId
+      /** 段 id:通常是后端 callId;续写(「继续」)时带 r<偏移>- 命名空间前缀 */
+      id: string;
+      /** 后端原始 callId(段 id 带命名空间前缀时保留原文) */
+      callId?: string;
       tool: string;
       label?: string;
       args?: string;

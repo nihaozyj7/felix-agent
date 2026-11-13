@@ -102,8 +102,14 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
        * 正则会生成与旧段完全相同的 segId(think-0-1 / text-0)。段模型按 id 找段并追加增量,
        * 撞名后所有新思考/正文都会被追加进旧段——表现就是「整轮输出与思考全塞进最后一个
        * 思考过程」。这里给新段加命名空间,与旧段彻底隔开。
-       * 只改 segId(纯前端渲染用),callId 是后端审批回传的凭据,绝不能动。 */
-      ...(ev.segId ? { segId: `r${off}-${ev.segId}` } : {}),
+       * 只改 segId(纯前端渲染用),callId 是后端审批回传的凭据,绝不能动。
+       * 工具事件同理:后端下发的 segId 为空,段 id 默认取 callId,这里也补一个
+       * 命名空间 segId,否则新工具段的 callId 会与旧段撞名并覆盖旧段。 */
+      ...(ev.segId
+        ? { segId: `r${off}-${ev.segId}` }
+        : ev.callId
+          ? { segId: `r${off}-${ev.callId}` }
+          : {}),
     };
   };
 
