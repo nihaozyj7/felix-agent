@@ -148,18 +148,19 @@ const elapsedText = computed(() =>
 /** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
 const roundOf = (s: Seg): number => s.round ?? 0;
 
-/** 按 round 归拢数据层段(同一 round 内段序即时间序,round 升序即整体时间序) */
+/** 按段序归拢数据层段(相邻且同 round 的段并为一段,即 run-length 分组)。
+ *  这里刻意不按 round 全局排序后合并:round 是渲染用的辅助字段,历史数据里可能不可靠
+ *  (续写撞名曾把旧工具段的 round 改写成新请求的值),全局排序会把远处的段拎回来重排,
+ *  正文与工具条因此错位。段数组本身即时间序,顺序分组在任何 round 数据下都不会重排。 */
 const roundEntries = computed<{ round: number; segs: Seg[] }[]>(() => {
-  const map = new Map<number, Seg[]>();
+  const out: { round: number; segs: Seg[] }[] = [];
   for (const s of dataSegs.value) {
     const r = roundOf(s);
-    const list = map.get(r);
-    if (list) list.push(s);
-    else map.set(r, [s]);
+    const last = out[out.length - 1];
+    if (last && last.round === r) last.segs.push(s);
+    else out.push({ round: r, segs: [s] });
   }
-  return [...map.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([round, list]) => ({ round, segs: list }));
+  return out;
 });
 
 /** 正文切块:有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round
@@ -170,7 +171,8 @@ const textBlocks = computed<{ key: string; textIds: string[]; segs: Seg[] }[]>((
     const texts = e.segs.filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text');
     const last = out[out.length - 1];
     if (!last || texts.length > 0) {
-      out.push({ key: `blk-${e.round}`, textIds: texts.map((t) => t.id), segs: [...e.segs] });
+      /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
+      out.push({ key: `blk-${out.length}`, textIds: texts.map((t) => t.id), segs: [...e.segs] });
     } else {
       last.segs.push(...e.segs);
     }
