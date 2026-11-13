@@ -46,7 +46,8 @@ func (a *App) ImageThumb(path string) string {
 // imageThumbDataURI 读取图片并生成缩略图 data URI:
 //   - 长边已不超过 thumbMaxSide → 原样转 data URI,不重编码;
 //   - 可解码且超尺寸 → 等比缩小:带透明通道用 PNG(图标/截图不该白底),否则 JPEG;
-//   - 无标准库解码器(webp/bmp)→ 体积在 thumbRawLimit 内原样透传(WebView2 能显示)。
+//   - 无标准库解码器(webp/bmp)→ 体积在 thumbRawLimit 内原样透传(WebView2 能显示);
+//   - 魔数认不出(带 .png 后缀的文本等)→ 返回错误,前端回落成文件名占位。
 func imageThumbDataURI(path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -62,11 +63,16 @@ func imageThumbDataURI(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取失败:%v", err)
 	}
-	mt := imageMimeType(path, data)
+	// 魔数认不出就不是图片(例如带 .png 后缀、实际是 PowerShell 写出的 UTF-16 文本):
+	// 直接放弃,让前端回落成文件名占位,不要在气泡里塞一张破图。
+	mt := sniffImageMime(data)
+	if mt == "" {
+		return "", fmt.Errorf("不是有效图片:%s", describeNonImage(data))
+	}
 
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
-		// 不可解码格式:体积合规则原样透传,否则放弃
+		// 认得出格式但无标准库解码器(WebP/BMP):WebView2 能显示,体积合规则原样透传
 		if len(data) > thumbRawLimit {
 			return "", fmt.Errorf("该格式无法生成缩略图且体积过大")
 		}

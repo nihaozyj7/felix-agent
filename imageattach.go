@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -32,8 +33,33 @@ type PickedImage struct {
 	Error   string `json:"error"`   // 该文件读取失败原因(空 = 成功)
 }
 
-// imageMimeType 按扩展名(优先)或内容嗅探返回图片 MIME 类型。
+// sniffImageMime 按文件头魔数判定图片格式,认不出返回空串。
+//
+// 只看扩展名是不够的:PowerShell 5.1 用 `>` 重定向写出的文件会带 UTF-16 BOM,
+// `adb exec-out screencap -p > x.png` 得到的就是「FF FE + UTF-16 文本」：扩展名
+// 是 .png、内容根本不是图片,送进视觉通道会被上游直接 400。
+func sniffImageMime(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
+		return "image/jpeg"
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return "image/gif"
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp"
+	case bytes.HasPrefix(data, []byte("BM")):
+		return "image/bmp"
+	}
+	return ""
+}
+
+// imageMimeType 返回图片 MIME 类型:以文件头魔数为准(扩展名不可信,见 sniffImageMime),
+// 魔数认不出时才回退扩展名,再不行才做内容嗅探。
 func imageMimeType(path string, data []byte) string {
+	if mt := sniffImageMime(data); mt != "" {
+		return mt
+	}
 	if mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); mt != "" {
 		return mt
 	}
