@@ -114,6 +114,14 @@ function segIdOf(ev: WailsStreamEvent, kind: 'think' | 'text'): string {
   return ev.segId || `${kind}-r${ev.round ?? 0}`;
 }
 
+/** 工具段 id:优先取事件 segId(续写时前端给它加了命名空间前缀),退回后端 callId。
+ *  绝不能一律用 callId 当段 id——「继续」时后端从 round 0 重新编号,callId
+ *  (stream-<round>-<idx>)会与旧请求完全重复,tool_begin/tool_result 便命中旧工具段,
+ *  把它的 args/result/status/round 全部覆盖掉(历史工具结果凭空消失,段序也随之错乱)。 */
+function toolSegIdOf(ev: WailsStreamEvent): string {
+  return ev.segId || ev.callId || '';
+}
+
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
   if (model.done) return model; // done 后忽略后续事件(防御)
   switch (ev.kind) {
@@ -159,11 +167,11 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       return updateSeg(model, segId, (s) => (s.type === 'text' ? { ...s, open: false } : s));
     }
     case 'tool_begin': {
-      const callId = ev.callId || '';
-      const exist = findSeg(model, callId);
+      const segId = toolSegIdOf(ev);
+      const exist = findSeg(model, segId);
       if (exist) {
         // 幂等合并:流中先上报工具名,执行阶段补全 args/label;保留 running 与首次时间
-        return updateSeg(model, callId, (s) =>
+        return updateSeg(model, segId, (s) =>
           s.type === 'tool'
             ? {
                 ...s,
@@ -177,7 +185,8 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       }
       return appendSeg(model, {
         type: 'tool',
-        id: callId,
+        id: segId,
+        ...(ev.callId ? { callId: ev.callId } : {}),
         tool: ev.tool || '',
         ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
         ...(ev.args ? { args: ev.args } : {}),
@@ -188,8 +197,8 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       });
     }
     case 'tool_result': {
-      const callId = ev.callId || '';
-      const exist = findSeg(model, callId);
+      const segId = toolSegIdOf(ev);
+      const exist = findSeg(model, segId);
       // 工具终态:error 内容区分拒绝/失败;正常即 done
       const status: 'done' | 'error' | 'denied' =
         ev.error
@@ -217,7 +226,8 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
         // 容错:result 先于 begin 到达 → 直接落终态
         return appendSeg(model, {
           type: 'tool',
-          id: callId,
+          id: segId,
+          ...(ev.callId ? { callId: ev.callId } : {}),
           tool: ev.tool || '',
           ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           ...(ev.round !== undefined ? { round: ev.round } : {}),
@@ -229,7 +239,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
           ts: Date.now(),
         });
       }
-      return updateSeg(model, callId, patch);
+      return updateSeg(model, segId, patch);
     }
     case 'done':
       // 收尾:闭合所有仍打开的段
