@@ -83,6 +83,8 @@ func imageFormatLabel(mimeType string) string {
 		return "GIF"
 	case "image/webp":
 		return "WebP"
+	case "image/bmp":
+		return "BMP"
 	}
 	return mimeType
 }
@@ -97,11 +99,29 @@ func preferLossless(mimeType string) bool {
 	return false
 }
 
+// describeNonImage 生成「这个文件为什么不能当图片用」的可读说明。
+//
+// 只取开头几个字节做判断,绝不把文件内容塞进上下文;文案要给出可执行的下一步,
+// 因为这条错误会原样回到模型手里,含糊的报错会让它反复重试同一张坏图。
+func describeNonImage(data []byte) string {
+	head := data
+	if len(head) > 8 {
+		head = head[:8]
+	}
+	if len(data) >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF)) {
+		return fmt.Sprintf("文件不是有效图片:开头字节 % X 是 UTF-16 文本的标记(BOM),内容是文本而不是图片。"+
+			"常见原因是用 PowerShell 的 `>` 重定向保存二进制输出(如 `adb exec-out screencap -p > x.png`),PowerShell 5.1 会按 UTF-16 写出。"+
+			"请改用 `cmd /c adb exec-out screencap -p > x.png`(cmd 按字节写)或让程序自己写出文件,再重新查看", head)
+	}
+	return fmt.Sprintf("文件不是有效图片:开头字节 % X 不属于 PNG/JPEG/GIF/WebP/BMP 任何一种格式", head)
+}
+
 // prepareViewImage 读取图片并按限额处理:
 //   - 尺寸与体积都合规 → 原样透传,不重编码;
 //   - 尺寸超限或体积超限 → 等比缩小,优先保持原格式(PNG 仍为 PNG);
 //   - 原格式压不进体积上限 → 才降级为 JPEG;
-//   - 无标准库解码器(webp/bmp 等)→ 体积合规则原样透传,超限则报错要求转换格式。
+//   - 没有标准库解码器只有 WebP(上游能直接接收)→ 体积合规则原样透传;
+//   - 魔数认不出(带 .png 后缀的文本等)、或上游不认的格式(BMP)→ 明确报错,不透传。
 func prepareViewImage(path string) (preparedImage, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -117,17 +137,27 @@ func prepareViewImage(path string) (preparedImage, error) {
 	if err != nil {
 		return preparedImage{}, fmt.Errorf("读取失败:%v", err)
 	}
-	mt := imageMimeType(path, data)
+	// 扩展名不可信:PowerShell 用 `>` 重定向会把文本写成 .png(见 sniffImageMime),
+	// 这里必须先按魔数确认真是图片,不能猜不出也照样往上游送。
+	mt := sniffImageMime(data)
+	if mt == "" {
+		return preparedImage{}, fmt.Errorf("%s", describeNonImage(data))
+	}
 
 	// 先用 DecodeConfig 拿尺寸(不全解码),据此决定是否值得解码大图
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
-		// 无标准库解码器:体积合规则原样透传
-		if len(data) > maxViewImageBytes {
-			return preparedImage{}, fmt.Errorf("图片体积 %d KB 超过单张 %d MB 上限,且该格式无法自动缩放(支持 PNG/JPEG/GIF),请先转换为 PNG 或 JPEG",
-				len(data)>>10, maxViewImageBytes>>20)
+		// 认得出格式但没有标准库解码器:WebP 上游能直接接收,体积合规则原样透传
+		if mt == "image/webp" {
+			if len(data) > maxViewImageBytes {
+				return preparedImage{}, fmt.Errorf("WebP 图片体积 %d KB 超过单张 %d MB 上限,且本机无法自动缩放,请先转换为 PNG 或 JPEG",
+					len(data)>>10, maxViewImageBytes>>20)
+			}
+			return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt}, nil
 		}
-		return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt}, nil
+		// BMP 等:视觉通道只接受 PNG/JPEG/GIF/WebP,原样透传只会换来上游 400
+		return preparedImage{}, fmt.Errorf("图片格式 %s 不被视觉通道接受(只支持 PNG/JPEG/GIF/WebP),请先转换为 PNG 或 JPEG",
+			imageFormatLabel(mt))
 	}
 	if cfg.Width*cfg.Height > maxViewImagePixels {
 		return preparedImage{}, fmt.Errorf("图片尺寸 %d×%d 过大(超过 %d 万像素),请先缩小后再查看",
