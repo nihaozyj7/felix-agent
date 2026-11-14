@@ -194,5 +194,7 @@
 | 11 | `run_command` timeout 选档 | 按类别给 5~10 / 120~300 / 600;超时提示指向「调大或改后台」 | `dev/run-command-timeout-desc` |
 | 12 | `desktop launch` 解析程序名 | 只给名字时搜 PATH 与 Program Files / LocalAppData\\Programs / AppData 一层 | `dev/run-command-timeout-enum` |
 | 13 | 上下文估算器加固 | **不需要改动**:`agent/token_bias.go` 已实现在线校准(`CalibrateTokenEstimate`)与真实口径(`RealInputTokens`),`agent/loop.go:352` 已在用。报告第四节的「估算偏低」是**校准前**的估算器原始偏差,不是当前行为 | — |
+| 14 | `view_video` 代看失败降级 | 代看报错后均匀抽最多 6 帧交读图模型,结论按时间顺序拼回,并说明「已降级」 | `dev/view-video-fallback` |
 
-未做的两项(用户明确暂缓):shell 自动探测/切换(优先 pwsh7)、`view_video` 代看失败降级为抽帧读图。
+
+未做的一项(用户明确暂缓):`run_command` 的 shell 自动探测/切换(优先 pwsh7、再 cmd)。
