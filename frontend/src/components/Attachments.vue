@@ -8,7 +8,7 @@ import { isTextFile } from '../utils/textFiles';
 const props = defineProps<{
   batches: AttachmentBatch[];
   onSave: (path: string) => void;
-  /** 打开文件所在位置(工作区外文件用:它本来就在用户磁盘上,无需另存) */
+  /** 打开文件所在位置(常驻:交付文件本来就在用户磁盘上,工作区内外都给) */
   onReveal: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
@@ -25,7 +25,13 @@ function fmtSize(n: number): string {
 
 const isHtml = (name: string) => /\.html?$/i.test(name);
 
-/** 该文件在工作区外:按钮从「另存为」换成「打开所在位置」 */
+/** 文本类文件:可在站内预览(👁 查看) */
+const isText = (name: string) => !isHtml(name) && isTextFile(name);
+
+/** 已识别类型(网页/文本):才给「↗ 打开」;未知二进制不在程序里替用户启动 */
+const isKnown = (name: string) => isHtml(name) || isTextFile(name);
+
+/** 该文件在工作区外:后端拒绝另存(不在影子仓库里),此时只隐藏「另存为」 */
 const isExternal = (a: Attachment) => !!a.external;
 
 /** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
@@ -82,12 +88,8 @@ const openPreview = async (a: Attachment) => {
           <span class="attach-file-name">📄 {{ b.files[0].name }}</span>
           <span class="attach-file-size">{{ fmtSize(b.files[0].size) }}</span>
           <div class="attach-file-ops">
-            <!-- 工作区外文件本来就在用户磁盘上:定位即可,不给另存为(能查看/预览) -->
-            <button
-              v-if="isExternal(b.files[0])"
-              class="btn-outline small"
-              @click="onReveal(b.files[0].path)"
-            >
+            <!-- 打开所在位置常驻:任何交付文件本来就在用户磁盘上,定位比另存更常用 -->
+            <button class="btn-outline small" @click="onReveal(b.files[0].path)">
               📂 打开所在位置
             </button>
             <!-- HTML 交付物:源码与预览并存,用户既能读代码也能看运行效果 -->
@@ -108,21 +110,22 @@ const openPreview = async (a: Attachment) => {
               ▶ 预览
             </button>
             <button
-              v-if="!isHtml(b.files[0].name) && isTextFile(b.files[0].name)"
+              v-if="isText(b.files[0].name)"
               class="btn-outline small"
               :disabled="busy"
               @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
             >
               👁 查看
             </button>
-            <!-- 二进制交付物(pptx/xlsx/pdf/图片等):无法内联查看,用系统默认程序打开 -->
+            <!-- 已识别类型(网页/文本)才给「打开」:未知二进制不在程序里替用户启动 -->
             <button
-              v-if="!isHtml(b.files[0].name) && !isTextFile(b.files[0].name)"
+              v-if="isKnown(b.files[0].name)"
               class="btn-outline small"
               @click="onOpen(b.files[0].path)"
             >
               ↗ 打开
             </button>
+            <!-- 工作区外文件不在影子仓库里,后端拒绝另存:只给定位(见 SaveAttachment) -->
             <button
               v-if="!isExternal(b.files[0])"
               class="btn-outline small"
@@ -157,11 +160,7 @@ const openPreview = async (a: Attachment) => {
             <span class="attach-file-name">📄 {{ a.name }}</span>
             <span class="attach-file-size">{{ fmtSize(a.size) }}</span>
             <div class="attach-file-ops">
-              <button
-                v-if="isExternal(a)"
-                class="btn-outline small"
-                @click="onReveal(a.path)"
-              >
+              <button class="btn-outline small" @click="onReveal(a.path)">
                 📂 打开所在位置
               </button>
               <!-- HTML 交付物:源码与预览并存 -->
@@ -182,16 +181,16 @@ const openPreview = async (a: Attachment) => {
                 ▶ 预览
               </button>
               <button
-                v-if="!isHtml(a.name) && isTextFile(a.name)"
+                v-if="isText(a.name)"
                 class="btn-outline small"
                 :disabled="busy"
                 @click="textPreview = { name: a.name, path: a.path }"
               >
                 👁 查看
               </button>
-              <!-- 二进制交付物:用系统默认程序打开 -->
+              <!-- 已识别类型(网页/文本)才给「打开」 -->
               <button
-                v-if="!isHtml(a.name) && !isTextFile(a.name)"
+                v-if="isKnown(a.name)"
                 class="btn-outline small"
                 @click="onOpen(a.path)"
               >
