@@ -115,6 +115,10 @@ export type Seg =
       args?: string;
       status: 'running' | 'done' | 'error' | 'denied' | 'interrupted';
       result?: string;
+      /** 完整输出的落盘路径(结果超长时后端写进正文的「[结果已保存] 路径」行) */
+      resultPath?: string;
+      /** 工具结果原始字符数(大于 result 长度说明气泡里已被截断) */
+      resultChars?: number;
       error?: string;
       attachments?: Attachment[];
       durMs?: number;

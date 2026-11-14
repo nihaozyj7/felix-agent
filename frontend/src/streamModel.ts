@@ -206,13 +206,23 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
             ? 'denied'
             : 'error'
           : 'done';
-      const result = ev.error ? ev.error : (ev.result || '').slice(0, 3000);
+      const rawResult = ev.error ? ev.error : ev.result || '';
+      const resultPath = ev.error ? undefined : cachePathOf(rawResult);
+      const resultChars = [...rawResult].length;
+      // 气泡里只留前 RESULT_KEEP_CHARS 个字符;完整输出(超过落盘阈值的那些)在 toolcache 里,
+      // 由结果卡片上的「查看完整输出」按 resultPath 取回,不再让历史消息整段吞掉正文。
+      const result =
+        !ev.error && resultChars > RESULT_KEEP_CHARS
+          ? [...rawResult].slice(0, RESULT_KEEP_CHARS).join('')
+          : rawResult;
       const patch = (s: Seg): Seg => {
         if (s.type !== 'tool') return s;
         const merged = {
           ...s,
           status,
           result,
+          resultChars,
+          ...(resultPath ? { resultPath } : {}),
           ...(ev.error ? { error: ev.error } : {}),
           ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
         } as Seg;
@@ -233,6 +243,8 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
           ...(ev.round !== undefined ? { round: ev.round } : {}),
           status,
           result,
+          resultChars,
+          ...(resultPath ? { resultPath } : {}),
           ...(ev.error ? { error: ev.error } : {}),
           ...(ev.attachments && ev.attachments.length ? { attachments: ev.attachments } : {}),
           time: nowTime(),
@@ -400,4 +412,17 @@ function nowTime(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 工具结果在气泡里保留的字符数(超出部分按 resultPath 查看完整输出) */
+const RESULT_KEEP_CHARS = 3000;
+/** 后端 previewResult 写进结果正文的落盘路径行前缀(见 toolcache.go) */
+const RESULT_PATH_PREFIX = '[结果已保存] ';
+
+/** cachePathOf 从工具结果正文里取出「完整输出」的落盘路径;没有则返回 undefined。 */
+function cachePathOf(text: string): string | undefined {
+  for (const line of text.split('\n')) {
+    if (line.startsWith(RESULT_PATH_PREFIX)) return line.slice(RESULT_PATH_PREFIX.length).trim();
+  }
+  return undefined;
 }

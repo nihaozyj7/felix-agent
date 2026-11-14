@@ -6,6 +6,8 @@ import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
+import TextPreview from './TextPreview.vue';
+import Portal from './Portal.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
@@ -55,6 +57,34 @@ const showFiles = computed(() => !!props.seg.attachments && props.seg.attachment
 
 /** 单行参数摘要(点开展开可见完整参数与结果) */
 const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined);
+
+/** 结果是否被气泡截断(完整输出已落盘,可按 resultPath 取回) */
+const resultTruncated = computed(
+  () => !!props.seg.resultPath && (props.seg.resultChars || 0) > [...(props.seg.result || '')].length
+);
+
+/** 完整输出预览层:内容直接来自后端 ReadTextPreview(复用气泡路径的预览样式) */
+const fullPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
+const previewBusy = ref(false);
+
+async function openFullResult() {
+  const path = props.seg.resultPath;
+  if (!path || previewBusy.value) return;
+  const go = window.go;
+  if (!go?.main?.App?.ReadTextPreview) return;
+  previewBusy.value = true;
+  try {
+    const res = await go.main.App.ReadTextPreview(path);
+    if (res.error || typeof res.content !== 'string') return;
+    fullPreview.value = {
+      title: path.split(/[\\/]/).pop() || path,
+      content: res.content,
+      truncated: res.truncated,
+    };
+  } finally {
+    previewBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -74,7 +104,12 @@ const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined)
     </template>
     <template v-if="showResult">
       <div class="tool-result">
-        <div class="mini-label">结果</div>
+        <div class="result-head">
+          <div class="mini-label">结果</div>
+          <button v-if="resultTruncated" class="result-open" :disabled="previewBusy" @click="openFullResult">
+            {{ previewBusy ? '打开中…' : '查看完整输出' }}
+          </button>
+        </div>
         <pre class="result-text">{{ seg.result }}</pre>
       </div>
     </template>
@@ -92,4 +127,12 @@ const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined)
       {{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}
     </div>
   </StepCard>
+  <Portal v-if="fullPreview">
+    <TextPreview
+      :title="fullPreview.title"
+      :content="fullPreview.content"
+      :truncated="fullPreview.truncated"
+      :onClose="() => (fullPreview = null)"
+    />
+  </Portal>
 </template>
