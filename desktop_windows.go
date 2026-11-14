@@ -739,14 +739,9 @@ func desktopLaunch(path string, args []string, workdir string) (int, string, err
 	if path == "" {
 		return 0, "", fmt.Errorf("path 不能为空")
 	}
-	abs, err := filepath.Abs(path)
+	abs, err := desktopResolveExe(path)
 	if err != nil {
-		return 0, "", fmt.Errorf("路径解析失败: %w", err)
-	}
-	if st, serr := os.Stat(abs); serr != nil {
-		return 0, "", fmt.Errorf("找不到可执行文件 %s", abs)
-	} else if st.IsDir() {
-		return 0, "", fmt.Errorf("%s 是目录,不是可执行文件", abs)
+		return 0, "", err
 	}
 	cmd := exec.Command(abs, args...)
 	cmd.Dir = resolveDesktopWorkdir(workdir, abs)
@@ -759,6 +754,47 @@ func desktopLaunch(path string, args []string, workdir string) (int, string, err
 	// 立刻回收子进程句柄,否则 Felix 退出前会有僵尸句柄
 	go func() { _ = cmd.Wait() }()
 	return pid, filepath.Base(abs), nil
+}
+
+// desktopResolveExe 把参数解析成真实的可执行文件路径。
+//
+// 失败了先按给定路径找;只给了程序名(没有目录分隔符)时,再去 PATH 与常见安装
+// 目录里找一层——desktop launch 的失败里最常见的就是「只给名字不给路径」
+// (如 "notepad.exe"、"chrome.exe"),模型并不知道它装在哪。
+// 给了路径却不存在时不猜:直接报错,免得把「指错地方」误判成「没装」。
+func desktopResolveExe(path string) (string, error) {
+	if abs, err := filepath.Abs(path); err == nil {
+		if st, serr := os.Stat(abs); serr == nil {
+			if st.IsDir() {
+				return "", fmt.Errorf("%s 是目录,不是可执行文件", abs)
+			}
+			return abs, nil
+		}
+	}
+	if strings.ContainsAny(path, `\/`) {
+		return "", fmt.Errorf("找不到可执行文件 %s(路径不存在)", path)
+	}
+	name := filepath.Base(path)
+	var cands []string
+	if p, err := exec.LookPath(name); err == nil {
+		cands = append(cands, p)
+	}
+	roots := []string{os.Getenv("PROGRAMFILES"), os.Getenv("PROGRAMFILES(X86)"), os.Getenv("APPDATA")}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		roots = append(roots, filepath.Join(local, "Programs"))
+	}
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		if matches, _ := filepath.Glob(filepath.Join(root, "*", name)); len(matches) > 0 {
+			cands = append(cands, matches...)
+		}
+	}
+	if len(cands) == 0 {
+		return "", fmt.Errorf("找不到可执行文件 %q:它不在 PATH 与常见安装目录(Program Files / LocalAppData\\Programs / AppData)里。先用 desktop windows 看它是否已开着,或用 ls 确认真实路径后再传绝对路径", name)
+	}
+	return cands[0], nil
 }
 
 // resolveDesktopWorkdir 工作目录:未指定时用可执行文件所在目录。
