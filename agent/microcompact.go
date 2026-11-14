@@ -30,8 +30,14 @@ const (
 	// 取 800:占位文本自身要占几十字,几百字的旧结果换占位省不下几个 token,
 	// 却要付出一次前缀失效的代价。
 	microCompactMinRunes = 800
-	// microCompactMaxPlaceholderRunes 占位文本的字符上限
-	microCompactMaxPlaceholderRunes = 240
+	// microCompactMaxPlaceholderRunes 占位文本的字符上限。
+	// 取 400:除了工具名+参数摘要,还要塞得下落盘路径(见 toolCachePathPrefix),
+	// 那条路径是「不重跑工具就能取回原文」的唯一线索,不能被截掉。
+	microCompactMaxPlaceholderRunes = 400
+	// toolCachePathPrefix 工具结果落盘时写进正文的路径行前缀(根包 previewResult 写入)。
+	// 微压缩占位时把这条路径保留下来,模型才能一次 read 取回完整输出——
+	// 否则只能按参数重跑整个工具(实测单会话重复读同一文件 2037 次)。
+	toolCachePathPrefix = "[结果已保存] "
 	// microCompactMark 占位文本前缀:用于识别「已清理」,避免重复处理
 	microCompactMark = "【旧工具结果已清理】"
 )
@@ -115,11 +121,32 @@ func oldResultPlaceholder(label, content string) string {
 		first = body[:i]
 	}
 	first = strings.TrimSpace(first)
-	if r := []rune(first); len(r) > 80 {
-		first = string(r[:80]) + "…"
+
+	// 完整输出若已落盘,路径比首行线索更有用:它能让模型 read 一次就取回原文。
+	cachePath := ""
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, toolCachePathPrefix) {
+			cachePath = strings.TrimSpace(strings.TrimPrefix(line, toolCachePathPrefix))
+			break
+		}
 	}
-	ph := fmt.Sprintf("%s%s → 输出 %d 字符,首行:%s。需要原文请按上面参数重新调用该工具。",
-		microCompactMark, label, len([]rune(content)), first)
+	how := "需要原文请按上面参数重新调用该工具。"
+	if cachePath != "" {
+		how = "完整输出已落盘,直接 read 该路径即可取回(不必重跑工具):" + cachePath
+	}
+
+	// 首行线索是可选的:先算固定部分,剩余预算才留给它,保证路径一定完整。
+	ph := fmt.Sprintf("%s%s → 输出 %d 字符。%s", microCompactMark, label, len([]rune(content)), how)
+	if r := []rune(first); len(r) > 0 {
+		room := microCompactMaxPlaceholderRunes - len([]rune(ph)) - len([]rune(",首行:"))
+		if room > 8 {
+			if len(r) > room {
+				first = string(r[:room]) + "…"
+			}
+			ph = fmt.Sprintf("%s%s → 输出 %d 字符,首行:%s。%s",
+				microCompactMark, label, len([]rune(content)), first, how)
+		}
+	}
 	if r := []rune(ph); len(r) > microCompactMaxPlaceholderRunes {
 		ph = string(r[:microCompactMaxPlaceholderRunes]) + "…"
 	}
