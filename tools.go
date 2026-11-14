@@ -312,13 +312,14 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;返回匹配的「文件:行号:内容」,上限 60 条。",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;默认返回匹配的「文件:行号:内容」(上限 60 条),mode=files 只列命中文件、mode=count 只给命中数量。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"pattern": { "type": "string", "description": "搜索的正则表达式" },
-				"dir": { "type": "string", "description": "搜索目录;支持相对路径(相对当前对话工作区,如 \"src\" 或 \"./src\")或绝对路径;留空表示工作区根目录" }
+				"dir": { "type": "string", "description": "搜索目录;支持相对路径(相对当前对话工作区,如 \"src\" 或 \"./src\")或绝对路径;留空表示工作区根目录" },
+				"mode": { "type": "string", "enum": ["content", "files", "count"], "description": "可选:content(默认)=返回匹配行;files=只列命中的文件名(想知道「改哪些文件」用它);count=只给命中条数与文件数" }
 			},
 			"required": ["pattern"]
 		}`),
@@ -326,6 +327,7 @@ func init() {
 			var p struct {
 				Pattern string `json:"pattern"`
 				Dir     string `json:"dir"`
+				Mode    string `json:"mode"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -351,7 +353,27 @@ func init() {
 			if err != nil {
 				return "", err
 			}
+			mode := strings.TrimSpace(p.Mode)
+			switch mode {
+			case "", "content":
+				mode = "content"
+			case "files", "count":
+			default:
+				return "", fmt.Errorf("mode 只能是 content / files / count,收到 %q", p.Mode)
+			}
+			// grepHitLimit 单次输出条数上限(content = 行数,files = 文件数)。
+			// count 模式只累加计数,不受此限制(命中 10 万条也只有一行结果)。
+			const grepHitLimit = 60
 			var out []string
+			var files []string
+			matches := 0
+			seenFile := map[string]bool{}
+			limitReached := func() bool {
+				if mode == "count" {
+					return false
+				}
+				return len(out) >= grepHitLimit || len(files) >= grepHitLimit
+			}
 			scannedBytes := int64(0)
 			hitByteLimit := false
 			err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -369,7 +391,7 @@ func init() {
 					}
 					return nil
 				}
-				if len(out) >= 60 {
+				if limitReached() {
 					return filepath.SkipAll
 				}
 				info, _ := d.Info()
@@ -408,9 +430,21 @@ func init() {
 					if !re.MatchString(line) {
 						continue
 					}
+					matches++
 					rel, _ := filepath.Rel(dir, path)
-					out = append(out, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncate(strings.TrimSpace(line), 120)))
-					if len(out) >= 60 {
+					switch mode {
+					case "files":
+						if !seenFile[rel] {
+							seenFile[rel] = true
+							files = append(files, rel)
+						}
+					case "count":
+						// 只计数与文件数,不收集行文本
+						seenFile[rel] = true
+					default:
+						out = append(out, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncate(strings.TrimSpace(line), 120)))
+					}
+					if limitReached() {
 						break
 					}
 				}
@@ -422,13 +456,39 @@ func init() {
 			if err != nil {
 				return "", err
 			}
-			if len(out) == 0 {
+			notFound := func() string {
 				if hitByteLimit {
-					return fmt.Sprintf("未找到匹配(已扫描 %d MB 后中止,可缩小 dir 范围)", grepScanBytesLimit>>20), nil
+					return fmt.Sprintf("未找到匹配(已扫描 %d MB 后中止,可缩小 dir 范围)", grepScanBytesLimit>>20)
 				}
-				return "未找到匹配", nil
+				return "未找到匹配"
+			}
+			truncNote := ""
+			if hitByteLimit {
+				truncNote = fmt.Sprintf("\n…(已扫描 %d MB 后中止,结果可能不完整)", grepScanBytesLimit>>20)
+			}
+			switch mode {
+			case "files":
+				if len(files) == 0 {
+					return notFound(), nil
+				}
+				result := fmt.Sprintf("共 %d 个文件命中:\n%s", len(files), strings.Join(files, "\n"))
+				if len(files) >= grepHitLimit {
+					result += fmt.Sprintf("\n…(已达 %d 个文件上限,可加 dir 或收紧 pattern;要看命中行用 mode=content)", grepHitLimit)
+				}
+				return result + truncNote, nil
+			case "count":
+				if matches == 0 {
+					return notFound(), nil
+				}
+				return fmt.Sprintf("共 %d 条匹配,分布在 %d 个文件", matches, len(seenFile)) + truncNote, nil
+			}
+			if len(out) == 0 {
+				return notFound(), nil
 			}
 			result := fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n"))
+			if len(out) >= grepHitLimit {
+				result += fmt.Sprintf("\n…(已截断到 %d 条:收窄 dir/pattern,或用 mode=files 只看文件、mode=count 只看数量)", grepHitLimit)
+			}
 			if hitByteLimit {
 				result += fmt.Sprintf("\n…(已扫描 %d MB 后中止,结果可能不完整)", grepScanBytesLimit>>20)
 			}
