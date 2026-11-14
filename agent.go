@@ -123,13 +123,16 @@ func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJS
 		Kind: "tool_form", ConvId: convId, RequestId: requestId,
 		CallId: callId, Tool: "ask_user", Args: formJSON,
 	})
+	start := time.Now()
 	select {
 	case answers := <-ch:
-		return formAnswersForModel(answers), nil
+		// 带上等待时长:模型据此判断「用户是随手选的还是在认真填」,
+		// 也避免它以为工具瞬间返回而紧接着追加同类提问。
+		return formAnswersForModel(answers) + fmt.Sprintf("\n\n(用户填写耗时 %.0f 秒)", time.Since(start).Seconds()), nil
 	case <-ctx.Done():
-		return "", fmt.Errorf("用户取消了表单填写")
+		return "", fmt.Errorf("用户取消了表单填写(等待 %.0f 秒后取消)", time.Since(start).Seconds())
 	case <-time.After(userAnswerTimeout):
-		return "用户未在限定时间内填写表单(已超时跳过)。如需这些信息,请用更少、更具体的问题再问一次。", nil
+		return fmt.Sprintf("用户未在限定时间内填写表单(已等待 %.0f 秒,超时跳过)。如需这些信息,请用更少、更具体的问题再问一次。", time.Since(start).Seconds()), nil
 	}
 }
 
