@@ -172,3 +172,27 @@
 - **不改 `read` 的「全文默认」行为**:486 次整读里绝大多数是小文件,强制区间读取只会增加参数负担;现有的 `start_line/end_line` + dedup + 落盘预览已经够用。
 - **不改 `ls`/`glob`/`show_files`/`use_skill`/`web_fetch`**:错误率 0,参数面收敛。
 - **不把「工具结果截断」做得更激进**:目前 p90 上下文压力仅 0.36,压缩从未触发,压缩与截断都还有余量,现在收紧会白白损失线索。
+
+---
+
+## 七、改进落地情况(2026-11)
+
+按第五节清单逐条实现,每条独立分支 + 独立提交(可用 `git diff main dev/<slug>` 单独对比回退):
+
+| # | 改进 | 提交内容 | 分支 |
+|---|---|---|---|
+| 1 | `run_command` 支持 `workdir` | 空=工作区、相对=相对工作区、绝对=原样;目录不存在当场报错;后台任务同样生效 | `dev/run-command-workdir` |
+| 2 | `tool_guide` 说明本机是 cmd.exe | 语义声明 + 常用命令对照 + 优先 workdir + 多行脚本先 write 临时文件 + 旧工具名映射 | `dev/tool-guide-shell` |
+| 3 | `memory(action=replace)` | 按关键字定位单条改写(要求恰好命中 1 条);超限/未命中/命中多条都回填「字节数 + 正文」条目清单 | `dev/memory-replace` |
+| 4 | 视觉通道静态 GIF 转 PNG | 不再透传 `image/gif`(上游只收 PNG/JPEG/WebP),`TranscodedFrom` 让模型知道图被转过 | `dev/vision-gif-png` |
+| 5 | `run_command` 失败诊断 | 退出码 + 执行目录 + 命令首行 + cmd.exe 常见原因 + 下一步动作(替代裸 `exit status N`) | `dev/run-command-fail-diag` |
+| 6 | `grep` 三种模式 | `mode=content/files/count`,`count` 不受 60 条限制,触顶给收窄建议 | `dev/grep-modes` |
+| 7 | 微压缩占位带落盘路径 | 占位文本携带 `[结果已保存]` 路径并优先提示 `read` 取回(上限 240→400 字) | `dev/microcompact-cache-path` |
+| 8 | 工具结果「查看完整输出」 | 前端解析 `resultPath` 并在结果卡片给出入口,复用 TextPreview 打开全文 | `dev/tool-output-viewer` |
+| 9 | `edit`/`write` 错误文案 | 空参数/找不到原文直接指向 `read`(带行号区间)、`glob`/`ls` | `dev/tool-error-hints` |
+| 10 | `ask_user` 容错与等待时长 | `type` 写错兜底(有 options→multi,否则 text)、text 题 allowOther 静默清掉、返回带耗时 | `dev/tool-error-hints` |
+| 11 | `run_command` timeout 选档 | 按类别给 5~10 / 120~300 / 600;超时提示指向「调大或改后台」 | `dev/run-command-timeout-desc` |
+| 12 | `desktop launch` 解析程序名 | 只给名字时搜 PATH 与 Program Files / LocalAppData\\Programs / AppData 一层 | `dev/run-command-timeout-enum` |
+| 13 | 上下文估算器加固 | **不需要改动**:`agent/token_bias.go` 已实现在线校准(`CalibrateTokenEstimate`)与真实口径(`RealInputTokens`),`agent/loop.go:352` 已在用。报告第四节的「估算偏低」是**校准前**的估算器原始偏差,不是当前行为 | — |
+
+未做的两项(用户明确暂缓):shell 自动探测/切换(优先 pwsh7)、`view_video` 代看失败降级为抽帧读图。
