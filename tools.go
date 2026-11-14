@@ -508,7 +508,7 @@ func init() {
 				"workdir": { "type": "string", "description": "可选:执行目录。相对路径相对工作区(如 \"frontend\"),也接受绝对路径;不传 = 工作区根目录。要在子目录里执行就直接填它,不要写 \"cd 子目录 && ...\"" },
 				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
 				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
-				"timeout": { "type": "number", "description": "可选:超时秒数。按命令耗时估计,如快速命令 5、编译 120、测试 300;不传默认 30 秒;上限 1800;background=true 时忽略" },
+				"timeout": { "type": "number", "description": "可选:超时秒数,不填 = 30 秒(历史 44% 的调用没填,结果长命令被误杀)。按类型选档:查询类(dir/type/git status)5~10;构建/单元测试 120~300;首次全量编译、npm install、拉依赖 600;上限 1800。超时被杀后不要原样重试,先调大它,长驻进程改用 background=true" },
 				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id,不等待执行结束" }
 			},
 			"required": ["command", "purpose", "impact"]

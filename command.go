@@ -393,7 +393,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 
 	if err := runCtx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", fmt.Errorf("命令执行超时(%.1fs),已强制终止进程树\n%s", timeout.Seconds(), out)
+			return "", fmt.Errorf("命令执行超时(%.1fs),已强制终止进程树:长命令请把 timeout 调大(上限 1800 秒);长驻进程改用 background=true\n%s", timeout.Seconds(), out)
 		}
 		return "", fmt.Errorf("命令执行已取消\n%s", out)
 	}
