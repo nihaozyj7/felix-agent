@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -222,6 +223,46 @@ func cutPartialUTF8Head(b []byte) []byte {
 	return b
 }
 
+// isNoOutput 判断在 commandFailureText 眼里「这条命令是不是什么也没打印」。
+// out 在调用点已被替换成占位符 "(无输出)",这里一并算作无输出。
+func isNoOutput(out string) bool {
+	t := strings.TrimSpace(out)
+	return t == "" || t == "(无输出)"
+}
+
+// commandFailureText 组装「命令失败」的错误文本。
+//
+// 失败且没有任何输出时只回一句 "exit status 1",等于让模型盲试:历史数据里
+// 381 次「同工具连续重试」大多是这种情况。这里补上退出码、执行目录、命令首行,
+// 并按本机 shell(cmd.exe)列出常见原因,让它换个方向而不是重跑同一条命令。
+func commandFailureText(waitErr error, out, command, dir string) string {
+	code := "非零"
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) {
+		code = strconv.Itoa(exitErr.ExitCode())
+	}
+	first := strings.TrimSpace(command)
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = first[:i]
+	}
+	first = truncate(first, 120)
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "命令执行失败(退出码 %s)", code)
+	if isNoOutput(out) {
+		sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或语法不被 cmd.exe 接受")
+		sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 head/tail/ls/grep/rm/cp 等 Unix 命令;用了 Select-Object/Remove-Item 等 PowerShell cmdlet;多行脚本被拆坏(先 write 成文件再执行);要在子目录执行却没填 workdir。")
+		sb.WriteString("\n不要原样重试:先 `where 命令名` 确认它存在,或换成等价写法(dir / type / findstr / powershell -NoProfile -Command)。")
+	} else {
+		sb.WriteString(",输出见下")
+	}
+	fmt.Fprintf(&sb, "\n执行目录: %s\n命令: %s", dir, first)
+	if !isNoOutput(out) {
+		sb.WriteString("\n" + out)
+	}
+	return sb.String()
+}
+
 // resolveWorkdir 解析 run_command 的 workdir 参数,返回真正的执行目录:
 //   - 空            → 工作区根目录(默认,与改造前行为一致);
 //   - 相对路径      → 相对工作区(如 "frontend"、"build/bin");
@@ -357,8 +398,8 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", fmt.Errorf("命令执行已取消\n%s", out)
 	}
 	if waitErr != nil {
-		// 命令非零退出:附带输出
-		return "", fmt.Errorf("命令执行失败(%v)\n%s", waitErr, out)
+		// 命令非零退出:附带退出码、执行目录与常见原因(无输出时尤其重要)
+		return "", errors.New(commandFailureText(waitErr, out, command, dir))
 	}
 	// 只返回执行输出,不包含命令行本身
 	return out, nil
