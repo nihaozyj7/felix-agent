@@ -10,7 +10,8 @@ import (
 	"image/png"
 	"os"
 
-	// 注册常见格式的解码器(PNG/JPEG/GIF 首帧);webp/bmp 无标准库解码器,按原样透传
+	// 注册常见格式的解码器(PNG/JPEG/GIF 首帧);webp/bmp 无标准库解码器:
+	// webp 上游直接接受,原样透传;bmp 上游不认,报错并提示转换
 	_ "image/gif"
 )
 
@@ -56,10 +57,21 @@ type preparedImage struct {
 	SrcH      int    // 原图像素高
 	Scaled    bool   // 是否经过缩放/重编码
 	Converted bool   // 原格式压不进体积限额,已降级为 JPEG
+	// TranscodedFrom 原格式标签(GIF 等):非空表示上游不接受该格式、已转码,
+	// 用于在 Note() 里向模型说明「你看到的是转码后的图」。
+	TranscodedFrom string
 }
 
 // Note 返回给模型看的处理说明(空字符串 = 原样读取)。
 func (p preparedImage) Note() string {
+	if p.TranscodedFrom != "" {
+		extra := ""
+		if p.Scaled {
+			extra = fmt.Sprintf(",并已从 %d×%d 缩小到 %d×%d", p.SrcW, p.SrcH, p.Width, p.Height)
+		}
+		return fmt.Sprintf("%s 已转为 %s(视觉通道只接受 PNG/JPEG/WebP,且 GIF 只取第一帧)%s",
+			p.TranscodedFrom, imageFormatLabel(p.Mime), extra)
+	}
 	if !p.Scaled {
 		return ""
 	}
@@ -120,6 +132,7 @@ func describeNonImage(data []byte) string {
 //   - 尺寸与体积都合规 → 原样透传,不重编码;
 //   - 尺寸超限或体积超限 → 等比缩小,优先保持原格式(PNG 仍为 PNG);
 //   - 原格式压不进体积上限 → 才降级为 JPEG;
+//   - GIF → 一律转 PNG(上游只接受 PNG/JPEG/WebP,且只取第一帧);
 //   - 没有标准库解码器只有 WebP(上游能直接接收)→ 体积合规则原样透传;
 //   - 魔数认不出(带 .png 后缀的文本等)、或上游不认的格式(BMP)→ 明确报错,不透传。
 func prepareViewImage(path string) (preparedImage, error) {
@@ -155,8 +168,8 @@ func prepareViewImage(path string) (preparedImage, error) {
 			}
 			return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt}, nil
 		}
-		// BMP 等:视觉通道只接受 PNG/JPEG/GIF/WebP,原样透传只会换来上游 400
-		return preparedImage{}, fmt.Errorf("图片格式 %s 不被视觉通道接受(只支持 PNG/JPEG/GIF/WebP),请先转换为 PNG 或 JPEG",
+		// BMP 等:视觉通道只接受 PNG/JPEG/WebP,原样透传只会换来上游 400
+		return preparedImage{}, fmt.Errorf("图片格式 %s 不被视觉通道接受(只支持 PNG/JPEG/WebP),请先转换为 PNG 或 JPEG",
 			imageFormatLabel(mt))
 	}
 	if cfg.Width*cfg.Height > maxViewImagePixels {
@@ -177,6 +190,31 @@ func prepareViewImage(path string) (preparedImage, error) {
 	longSide := sw
 	if sh > longSide {
 		longSide = sh
+	}
+	// GIF 一律转 PNG:上游视觉通道只接受 PNG/JPEG/WebP,GIF 原样透传只会换来
+	// "http 400 unsupported image"(历史 8 次)。GIF 有标准库解码器,而我们本来也只取
+	// 第一帧(多帧动图已在 view_image 入口按 isAnimatedGIF 拦截并引导 view_video),
+	// 所以转 PNG 不丢信息(无损、保留透明),与「不无差别转码」的原则不冲突。
+	if mt == "image/gif" {
+		dw, dh := sw, sh
+		if longSide > maxViewImageSide {
+			dw, dh = fitWithin(sw, sh, maxViewImageSide)
+		}
+		enc, err := encodeScaledImage(img, true, dw, dh)
+		if err != nil {
+			return preparedImage{}, err
+		}
+		return preparedImage{
+			DataURI:        encodeImageDataURI(enc.Mime, enc.Data),
+			Mime:           enc.Mime,
+			Width:          enc.Width,
+			Height:         enc.Height,
+			SrcW:           sw,
+			SrcH:           sh,
+			Scaled:         dw != sw || dh != sh,
+			Converted:      enc.Converted,
+			TranscodedFrom: "GIF",
+		}, nil
 	}
 	if longSide <= maxViewImageSide && len(data) <= maxViewImageBytes {
 		return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt, Width: sw, Height: sh, SrcW: sw, SrcH: sh}, nil
