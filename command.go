@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -221,6 +222,35 @@ func cutPartialUTF8Head(b []byte) []byte {
 	return b
 }
 
+// resolveWorkdir 解析 run_command 的 workdir 参数,返回真正的执行目录:
+//   - 空            → 工作区根目录(默认,与改造前行为一致);
+//   - 相对路径      → 相对工作区(如 "frontend"、"build/bin");
+//   - 绝对路径      → 原样使用(允许指向工作区外:权限确认条会原样显示命令行与参数,
+//     且命令本身本来就能 cd 到任何地方,这里不额外收紧,只把目录写准)。
+//
+// 目录不存在 / 不是目录时当场报错:让模型立刻看到「路径写错了」,
+// 而不是在错误目录里跑完再猜为什么找不到文件。
+func resolveWorkdir(ws, workdir string) (string, error) {
+	w := strings.TrimSpace(workdir)
+	if w == "" {
+		return ws, nil
+	}
+	// 模型常把路径连引号一起塞进来("D:\\proj"),去掉更宽容
+	w = strings.Trim(w, `"'`)
+	if !filepath.IsAbs(w) {
+		w = filepath.Join(ws, w)
+	}
+	w = filepath.Clean(w)
+	info, err := os.Stat(w)
+	if err != nil {
+		return "", fmt.Errorf("workdir 不存在:%s(相对路径相对工作区,%s)", w, ws)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("workdir 不是目录:%s", w)
+	}
+	return w, nil
+}
+
 // runCommand 在对话工作区目录下执行命令(Windows 用 cmd /c,其余用 sh -c)。
 // 返回内容只包含执行输出(隐藏命令行本身);支持可选 timeout(秒),
 // 超时后获取进程句柄强制杀死整个进程树,避免子进程残留。
@@ -231,6 +261,7 @@ func cutPartialUTF8Head(b []byte) []byte {
 func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	var p struct {
 		Command    string  `json:"command"`
+		Workdir    string  `json:"workdir"`    // 可选:执行目录(默认工作区根目录)
 		Timeout    float64 `json:"timeout"`    // 可选:超时秒数
 		Background bool    `json:"background"` // 可选:true = 后台启动
 	}
@@ -246,10 +277,14 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	if ws == "" {
 		return "", fmt.Errorf("当前对话无工作区,无法执行命令")
 	}
+	dir, err := resolveWorkdir(ws, p.Workdir)
+	if err != nil {
+		return "", err
+	}
 
 	// 后台模式:启动后立即返回,进程与 agent 循环并行运行
 	if p.Background {
-		return startBackgroundTask(ctx, command)
+		return startBackgroundTask(ctx, command, dir)
 	}
 
 	timeout := defaultCommandTimeout
@@ -263,7 +298,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		}
 	}
 
-	cmd, cleanup, err := newShellCommand(command, ws)
+	cmd, cleanup, err := newShellCommand(command, dir)
 	if err != nil {
 		return "", err
 	}

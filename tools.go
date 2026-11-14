@@ -438,13 +438,14 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令(工作目录为当前对话工作区)。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
+		Description: "执行命令行命令(默认在当前对话工作区根目录下,可用 workdir 指定子目录)。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
 		ReadOnly:    false,
 		AlwaysAsk:   true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"command": { "type": "string", "description": "要执行的完整命令,如 \"dir\" 或 \"go test ./...\"" },
+				"workdir": { "type": "string", "description": "可选:执行目录。相对路径相对工作区(如 \"frontend\"),也接受绝对路径;不传 = 工作区根目录。要在子目录里执行就直接填它,不要写 \"cd 子目录 && ...\"" },
 				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
 				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
 				"timeout": { "type": "number", "description": "可选:超时秒数。按命令耗时估计,如快速命令 5、编译 120、测试 300;不传默认 30 秒;上限 1800;background=true 时忽略" },

@@ -265,12 +265,15 @@ func (a *App) killAllBackground() {
 
 // startBackgroundTask 后台启动命令:立即注册任务并返回任务 id。
 // 进程不挂 agent ctx(用户停止对话不误杀),由 goroutine 等待退出并收集输出。
-func startBackgroundTask(ctx context.Context, command string) (string, error) {
+func startBackgroundTask(ctx context.Context, command, dir string) (string, error) {
 	ws := ctxWorkspace(ctx)
 	if ws == "" {
 		return "", fmt.Errorf("当前对话无工作区,无法启动后台任务")
 	}
-	cmd, cleanup, err := newShellCommand(command, ws)
+	if dir == "" {
+		dir = ws
+	}
+	cmd, cleanup, err := newShellCommand(command, dir)
 	if err != nil {
 		return "", err
 	}
