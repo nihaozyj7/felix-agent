@@ -129,7 +129,7 @@ func appendMemoryFile(ws, name, content string) (string, error) {
 		out = strings.TrimRight(prev, "\n") + "\n" + content + "\n"
 	}
 	if limit := memoryBudget(name); limit > 0 && len(out) > limit {
-		return prev, fmt.Errorf("记忆已达体积上限(%d/%d 字节,当前已用 %d 字节),拒绝写入:记忆每轮全量注入 system prompt,体积必须有界。请先用 memory(action=remove) 删除/合并过时、重复、非长期稳定的条目,再重新 memory(action=add)", len(out), limit, len(prev))
+		return prev, fmt.Errorf("记忆已达体积上限(%d/%d 字节,当前已用 %d 字节),拒绝写入:记忆每轮全量注入 system prompt,体积必须有界。请用 memory(action=replace) 把同类条目合并改写短,或 memory(action=remove) 删掉过时条目,再重新写入。当前条目清单(字节数 | 正文):\n%s", len(out), limit, len(prev), memoryEntryList(prev))
 	}
 	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 		return prev, err
@@ -184,20 +184,97 @@ func removeMemoryLines(dir, name, keyword string) (removed int, remaining string
 	return removed, newContent, nil
 }
 
-/* ---------------- memory 工具(action=add / remove) ---------------- */
+// memoryEntryList 把记忆内容整理成条目清单(每条一行:字节数 + 正文前 60 字)。
+//
+// 体积超限或关键字没命中时回填这份清单,而不是只报一句「超限 / 没找到」:
+// 模型看不到现有条目就只能盲猜该删哪条,往往删掉最该保留的那条。
+func memoryEntryList(content string) string {
+	var sb strings.Builder
+	for _, ln := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(ln)
+		if t == "" {
+			continue
+		}
+		fmt.Fprintf(&sb, "  - [%d 字节] %s\n", len(ln), truncate(t, 60))
+	}
+	if sb.Len() == 0 {
+		return "  (空)\n"
+	}
+	return sb.String()
+}
+
+// memoryTarget 解析 scope 对应的记忆文件:project = 工作区 MEMORY.md,
+// global = %AppData%\Felix\global_memory.md。label 用于回给模型的文案。
+func memoryTarget(ctx context.Context, scope string) (dir, name, label string, err error) {
+	switch scope {
+	case "project":
+		ws := ctxWorkspace(ctx)
+		if ws == "" {
+			return "", "", "", fmt.Errorf("当前对话无工作区")
+		}
+		return ws, memoryFile, "MEMORY.md", nil
+	case "global":
+		d, err := settingsDir()
+		if err != nil {
+			return "", "", "", err
+		}
+		return d, globalMemoryFile, "global_memory.md", nil
+	default:
+		return "", "", "", fmt.Errorf("scope 必填,只能是 project 或 global")
+	}
+}
+
+// replaceMemoryLine 把唯一一条包含 keyword 的条目整行改成新正文,返回改写后的全文。
+//
+// 命中 0 条或多条都报错并回填条目清单:记忆是常驻 system prompt 的破坏性资产,
+// 宁可让模型换一个更精确的关键字,也不要它一键改掉多条。
+// 改写后仍受体积预算约束(合并同类条目反而可能把两条并成一条更长的正文)。
+func replaceMemoryLine(dir, name, keyword, note string) (string, error) {
+	path := filepath.Join(dir, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("暂无记忆内容,没有可改写的条目;要新增请用 action=add")
+	}
+	content := string(data)
+	lines := strings.Split(content, "\n")
+	hits, idx := 0, -1
+	for i, ln := range lines {
+		if strings.Contains(ln, keyword) {
+			hits++
+			idx = i
+		}
+	}
+	if hits == 0 {
+		return "", fmt.Errorf("未找到包含 %q 的条目,未做任何改动。当前条目清单(字节数 | 正文):\n%s", keyword, memoryEntryList(content))
+	}
+	if hits > 1 {
+		return "", fmt.Errorf("关键字 %q 命中 %d 条,为避免误改已中止:请换一个更精确的关键字。当前条目清单(字节数 | 正文):\n%s", keyword, hits, memoryEntryList(content))
+	}
+	lines[idx] = "- " + strings.TrimSpace(note)
+	out := strings.Join(lines, "\n")
+	if limit := memoryBudget(name); limit > 0 && len(out) > limit {
+		return "", fmt.Errorf("改写后仍超体积上限(%d/%d 字节),拒绝写入:请先用 action=remove 删掉过时条目,或把新正文写短。当前条目清单(字节数 | 正文):\n%s", len(out), limit, memoryEntryList(out))
+	}
+	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+/* ---------------- memory 工具(action=add / replace / remove) ---------------- */
 
 func init() {
 	registerTool(&Tool{
 		Name:        "memory",
-		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、action=remove 按关键字删除条目(整行);scope:project = 当前对话工作区的 MEMORY.md,global = 全局记忆(所有对话共享)。",
+		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、action=replace 按关键字定位单条并改写正文(合并同类条目用)、action=remove 按关键字删除条目(整行);scope:project = 当前对话工作区的 MEMORY.md,global = 全局记忆(所有对话共享)。体积超限或关键字没命中时会回填现有条目清单。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"action": { "type": "string", "enum": ["add", "remove"], "description": "操作:add 追加事实、remove 按关键字删除" },
+				"action": { "type": "string", "enum": ["add", "replace", "remove"], "description": "操作:add 追加事实、replace 按关键字定位单条改写成 note、remove 按关键字删除" },
 				"scope": { "type": "string", "enum": ["project", "global"], "description": "project = 当前工作区记忆;global = 全局记忆(所有对话共享)" },
-				"note": { "type": "string", "description": "add 用:要记住的事实,如 \"用户偏好简体中文回复\"" },
-				"keyword": { "type": "string", "description": "remove 用:要删除的记忆条目中的关键字,如 \"简体中文\"" }
+				"note": { "type": "string", "description": "add/replace 用:要记住的事实,如 \"用户偏好简体中文回复\"(replace 时是整条新正文,会替换掉旧行)" },
+				"keyword": { "type": "string", "description": "replace/remove 用:定位记忆条目的关键字,如 \"简体中文\";replace 要求恰好命中 1 条" }
 			},
 			"required": ["action", "scope"]
 		}`),
@@ -217,61 +294,57 @@ func init() {
 					if strings.TrimSpace(p.Note) == "" {
 						return "", fmt.Errorf("note 不能为空")
 					}
-					switch p.Scope {
-					case "global":
-						dir, err := settingsDir()
-						if err != nil {
-							return "", err
-						}
-						out, err := appendMemoryFile(dir, globalMemoryFile, "- "+p.Note)
-						if err != nil {
-							return "", err
-						}
-						return "已记住(全局记忆,所有对话共享)。当前 global_memory.md:\n" + out, nil
-					case "project":
-						ws := ctxWorkspace(ctx)
-						out, err := appendMemoryFile(ws, memoryFile, "- "+p.Note)
-						if err != nil {
-							return "", err
-						}
-						return "已记住。当前 MEMORY.md:\n" + out, nil
-					default:
-						return "", fmt.Errorf("scope 必填,只能是 project 或 global")
+					dir, name, label, err := memoryTarget(ctx, p.Scope)
+					if err != nil {
+						return "", err
 					}
+					out, err := appendMemoryFile(dir, name, "- "+p.Note)
+					if err != nil {
+						return "", err
+					}
+					if name == globalMemoryFile {
+						return "已记住(全局记忆,所有对话共享)。当前 " + label + ":\n" + out, nil
+					}
+					return "已记住。当前 " + label + ":\n" + out, nil
+				}
+			case "replace":
+				{
+					if strings.TrimSpace(p.Keyword) == "" {
+						return "", fmt.Errorf("keyword 不能为空(replace 用它定位要改写的那个条目)")
+					}
+					if strings.TrimSpace(p.Note) == "" {
+						return "", fmt.Errorf("note 不能为空(replace 需要整条新正文)")
+					}
+					dir, name, label, err := memoryTarget(ctx, p.Scope)
+					if err != nil {
+						return "", err
+					}
+					out, err := replaceMemoryLine(dir, name, p.Keyword, p.Note)
+					if err != nil {
+						return "", err
+					}
+					return fmt.Sprintf("已改写 1 条包含 %q 的记忆。当前 %s:\n%s", p.Keyword, label, out), nil
 				}
 			case "remove":
 				{
 					if strings.TrimSpace(p.Keyword) == "" {
 						return "", fmt.Errorf("keyword 不能为空")
 					}
-					var dir, name, label string
-					switch p.Scope {
-					case "project":
-						ws := ctxWorkspace(ctx)
-						if ws == "" {
-							return "", fmt.Errorf("当前对话无工作区")
-						}
-						dir, name, label = ws, memoryFile, "MEMORY.md"
-					case "global":
-						d, err := settingsDir()
-						if err != nil {
-							return "", err
-						}
-						dir, name, label = d, globalMemoryFile, "global_memory.md"
-					default:
-						return "", fmt.Errorf("scope 必填,只能是 project 或 global")
+					dir, name, label, err := memoryTarget(ctx, p.Scope)
+					if err != nil {
+						return "", err
 					}
 					removed, remaining, err := removeMemoryLines(dir, name, p.Keyword)
 					if err != nil {
 						return "", err
 					}
 					if removed == 0 {
-						return fmt.Sprintf("未找到包含 %q 的记忆条目", p.Keyword), nil
+						return fmt.Sprintf("未找到包含 %q 的记忆条目,未做任何改动。当前条目清单(字节数 | 正文):\n%s", p.Keyword, memoryEntryList(readWorkspaceFile(dir, name))), nil
 					}
 					return fmt.Sprintf("已删除 %d 条包含 %q 的记忆(%s)。剩余内容:\n%s", removed, p.Keyword, label, remaining), nil
 				}
 			default:
-				return "", fmt.Errorf("action 必须是 add 或 remove,收到 %q", p.Action)
+				return "", fmt.Errorf("action 必须是 add / replace / remove,收到 %q", p.Action)
 			}
 		},
 	})
