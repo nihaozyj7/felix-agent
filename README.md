@@ -222,10 +222,10 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `view_video` | 查看视频内容。两路输入:`path`(视频文件)或 `images`+`interval`(按时间顺序的一组连续帧与帧间隔);工具内部按 `fps`(0.1~10,默认 2)抽帧、压到 **480P**、必要时合成 mp4,再转 base64 送入视觉通道。当前模型支持视频输入(`VideoModels`)时直接附加进本轮上下文(单轮上限 1 条,用完降级为一行占位);不支持时必须传 `prompt`,由设置中的「视频代看模型」代看并回填文字结论。依赖本机 ffmpeg(设置里可指定路径) | view_video.go + video/ + video_helper.go |
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
-| `show_files` | 把**成果文件**作为交付物展示给用户(卡片可查看内容/预览/用默认程序打开/另存为/打开所在位置),由模型按用户需求主动调用并附一句 `intro` 说明;写工具改过的文件**不再**自动罗列——那不是交付,用户要看改动可查 git 历史 | tools_extra.go |
+| `show_files` | 把**成果文件**作为交付物展示给用户(卡片**常驻「📂 打开所在位置」**,再按文件类型给查看/预览/打开,工作区内文件另有「另存为」),由模型按用户需求主动调用并附一句 `intro` 说明;写工具改过的文件**不再**自动罗列——那不是交付,用户要看改动可查 git 历史 | tools_extra.go |
 | `desktop` | 操作本机 Windows 桌面 GUI,替代模型临时编写 PowerShell 桌面脚本。`action=windows` 列顶层窗口(hwnd/pid/进程/类名/标题/rect,前台与自身有标记)、`shot` 截全屏或指定窗口(`PrintWindow` 优先,被遮挡也能拍;截图落盘附件目录并进入视觉双模通道)、`wait` 等窗口出现/消失;`click`/`drag` 鼠标(坐标**只接受窗口客户区相对值**,拒绝纯屏幕坐标)、`type`/`key` 键盘(`{Ctrl}c`、`{F5}` 语法;`type` 走 Unicode 注入,绕开输入法)、`focus` 置前、`launch` 启动程序并登记 pid、`close` 先 `WM_CLOSE` 超时再 `taskkill /T /F`。读类动作 `ReadOnlyByArgs` 免确认,写类动作走确认(yolo 下放行)。实现只用 `golang.org/x/sys/windows`,不引入 cgo;进程内幂等设置 Per-Monitor-V2 DPI 感知 | desktop.go + desktop_windows.go(非 Windows 见 desktop_other.go) |
 
-> 交付文件的按钮按**文件类型 + 位置**分流:文本类给「👁 查看」(`.md` 走 markdown 渲染,其余原文带行号,2 万行 / 1MB 截断),HTML 给「👁 查看源码」+「▶ 预览」两个独立按钮(源码走文本预览,预览把相对资源内联后沙箱 iframe 渲染,`htmlpreview.go` `ReadInlineHtml`),其余二进制文件(pptx/xlsx/pdf/图片)给「↗ 打开」(系统默认程序,复用气泡路径的 `openPath` 分流);再按位置分流:工作区内(含临时工作区)文件给「另存为」,工作区外的文件本来就在用户磁盘上,给「打开所在位置」(资源管理器 `/select` 定位,`openpath.go` `RevealInExplorer`)。**工作区外文件同样可以查看/预览**(用户主动点击自己磁盘上的交付物),HTML 预览此时把相对资源的内联边界从工作区收窄为该文件所在目录,`../` 越界引用仍被拒绝。
+> 交付文件的按钮按**文件类型**分流,且第一颗「📂 打开所在位置」**常驻**(任何交付物本来就在用户磁盘上,资源管理器 `/select` 定位,`openpath.go` `RevealInExplorer`):文本类再给「👁 查看」(`.md` 走 markdown 渲染,其余原文带行号,2 万行 / 1MB 截断),HTML 再给「👁 查看源码」+「▶ 预览」(源码走文本预览,预览把相对资源内联后沙箱 iframe 渲染,`htmlpreview.go` `ReadInlineHtml`);「↗ 打开」(系统默认程序,复用气泡路径的 `openPath` 分流)只给**已识别类型**(文本/HTML),未知二进制(pptx/xlsx/pdf/图片等)不替用户启动默认程序,只留定位与另存;「另存为」只看位置:工作区内(含临时工作区)文件有,工作区外的文件本来就在用户磁盘上、后端也拒绝另存(不在影子仓库里),故不显示。**工作区外文件同样可以查看/预览**(用户主动点击自己磁盘上的交付物),HTML 预览此时把相对资源的内联边界从工作区收窄为该文件所在目录,`../` 越界引用仍被拒绝。
 
 ### MCP(接入入口)
 
