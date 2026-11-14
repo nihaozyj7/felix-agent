@@ -26,9 +26,11 @@ func TestParseAskForm(t *testing.T) {
 		{"缺 id", `{"questions":[{"title":"x","type":"text"}]}`, "缺少 id"},
 		{"缺 title", `{"questions":[{"id":"a","type":"text"}]}`, "缺少 title"},
 		{"single 无 options", `{"questions":[{"id":"a","title":"x","type":"single"}]}`, "需提供 options"},
-		{"非法 type", `{"questions":[{"id":"a","title":"x","type":"bad"}]}`, "type 非法"},
+		{"未知 type 无选项→输入框", `{"questions":[{"id":"a","title":"x","type":"bad"}]}`, ""},
+		{"未知 type 有选项→多选", `{"questions":[{"id":"a","title":"x","type":"checkbox","options":["p","q"]}]}`, ""},
+		{"大小写归一", `{"questions":[{"id":"a","title":"x","type":"SINGLE","options":["p"]}]}`, ""},
 		{"id 重复", `{"questions":[{"id":"a","title":"x","type":"text"},{"id":"a","title":"y","type":"text"}]}`, "id 重复"},
-		{"text 题不需要 allowOther", `{"questions":[{"id":"a","title":"x","type":"text","allowOther":true}]}`, "不需要 allowOther"},
+		{"text 题的 allowOther 静默清掉", `{"questions":[{"id":"a","title":"x","type":"text","allowOther":true}]}`, ""},
 		{
 			name:    "条件题合法",
 			args:    `{"questions":[{"id":"a","title":"选方案","type":"single","options":["x","y"],"allowOther":true},{"id":"b","title":"细节","type":"text","showIf":{"id":"a","values":["x"]}}]}`,
@@ -101,8 +103,9 @@ func TestAskUserForm(t *testing.T) {
 
 	select {
 	case res := <-done:
-		if res != "方案：x" {
-			t.Fatalf("res = %q,期望「方案:x」", res)
+		// 末尾会附带「(用户填写耗时 N 秒)」,这里只校验回答正文
+		if !strings.HasPrefix(res, "方案：x") {
+			t.Fatalf("res = %q,期望以「方案：x」开头", res)
 		}
 	case err := <-errCh:
 		t.Fatalf("Handler 报错: %v", err)

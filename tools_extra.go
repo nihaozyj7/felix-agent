@@ -71,7 +71,7 @@ func eolName(eol string) string {
 //  3. 行尾空白:多行 old 命中失败时,再做一次逐行(忽略行尾空格/tab)的整行对齐匹配。
 func applyReplace(content, old, new string, replaceAll bool) (out string, matched, replaced int, err error) {
 	if old == "" {
-		return "", 0, 0, fmt.Errorf("old(要替换的原文)不能为空")
+		return "", 0, 0, fmt.Errorf("old(要替换的原文)不能为空:先用 read 读出目标位置(start_line/end_line 小范围读),再把原文整段填进 old")
 	}
 	// BOM 不参与匹配,写回时补回(必须 Ordinal 比较,否则 U+FEFF 会被语言学比较忽略)
 	bom := ""
@@ -95,7 +95,7 @@ func applyReplace(content, old, new string, replaceAll bool) (out string, matche
 		if fixed, m, r, ok := replaceIgnoringTrailingSpace(content, old, new, replaceAll, style); ok {
 			return bom + fixed, m, r, nil
 		}
-		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配;文件行尾为 %s,edit 已自动兼容 CRLF/LF%s)", eolName(style), editMissHint(content, old))
+		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配;先用 read 带 start_line/end_line 确认该处当前内容;文件行尾为 %s,edit 已自动兼容 CRLF/LF%s)", eolName(style), editMissHint(content, old))
 	}
 	if replaceAll || matched == 1 {
 		return bom + strings.ReplaceAll(content, usedOld, usedNew), matched, matched, nil
@@ -348,7 +348,7 @@ func init() {
 				return "", err
 			}
 			if strings.TrimSpace(p.Path) == "" {
-				return "", fmt.Errorf("path 不能为空")
+				return "", fmt.Errorf("path 不能为空(edit 需要目标文件路径;不确定文件在哪就先用 glob 或 ls 看清目录结构)")
 			}
 			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
@@ -424,8 +424,9 @@ func init() {
 			"required": ["questions"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			// 校验表单定义(非法则直接报错,不发事件)
-			if _, err := parseAskForm(args); err != nil {
+			// 校验并规范化表单定义(非法则直接报错,不发事件)
+			formJSON, err := parseAskForm(args)
+			if err != nil {
 				return "", err
 			}
 			host := agent.HostFrom(ctx)
@@ -436,7 +437,7 @@ func init() {
 				return "", fmt.Errorf("ask_user 缺少工具调用上下文(callId)")
 			}
 			// 发表单事件并阻塞等待用户提交
-			return host.AskForm(ctx, convId, requestId, callId, string(args))
+			return host.AskForm(ctx, convId, requestId, callId, formJSON)
 		},
 	})
 }
@@ -486,18 +487,28 @@ func parseAskForm(args json.RawMessage) (string, error) {
 		if strings.TrimSpace(q.Title) == "" {
 			return "", fmt.Errorf("第 %d 个问题(%s)缺少 title", i+1, q.ID)
 		}
-		switch q.Type {
-		case "single", "multi":
+		// type 容错:枚举值写错(checkbox/select/radio/大小写)不该让整张表单失败——
+		// 那等于把一次用户交互换成一次往返重试。归一化后回写:有 options 按多选,否则按输入框。
+		typ := strings.ToLower(strings.TrimSpace(q.Type))
+		switch typ {
+		case "single", "multi", "text":
+		case "":
+			typ = "text"
+		default:
+			if len(q.Options) > 0 {
+				typ = "multi"
+			} else {
+				typ = "text"
+			}
+		}
+		form.Questions[i].Type = typ
+		if typ != "text" {
 			if len(q.Options) == 0 {
 				return "", fmt.Errorf("第 %d 个问题(%s)单选/多选需提供 options", i+1, q.ID)
 			}
-		case "text":
-			// 无额外校验
-		default:
-			return "", fmt.Errorf("第 %d 个问题(%s)type 非法:%s(应为 single/multi/text)", i+1, q.ID, q.Type)
-		}
-		if q.AllowOther && q.Type == "text" {
-			return "", fmt.Errorf("第 %d 个问题(%s)是 text 题,不需要 allowOther", i+1, q.ID)
+		} else if q.AllowOther {
+			// 输入框本来就能自由填写,allowOther 无意义:静默清掉,不因此让表单失败
+			form.Questions[i].AllowOther = false
 		}
 		// 条件题:父题必须存在,且必须给出至少一个触发值
 		if q.ShowIf != nil {
@@ -512,7 +523,11 @@ func parseAskForm(args json.RawMessage) (string, error) {
 			}
 		}
 	}
-	return string(args), nil
+	out, err := json.Marshal(form)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 /* ---------------- show_files:把文件作为交付物展示给用户 ----------------

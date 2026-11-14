@@ -292,7 +292,7 @@ func init() {
 				return "", err
 			}
 			if strings.TrimSpace(p.Path) == "" {
-				return "", fmt.Errorf("path 不能为空")
+				return "", fmt.Errorf("path 不能为空(write 需要目标文件路径;新建时相对工作区填写,如 \"notes/plan.md\")")
 			}
 			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
