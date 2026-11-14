@@ -180,11 +180,86 @@ func init() {
 			}
 			text, err := host.VideoDescribe(ctx, dataURI, fps, prompt)
 			if err != nil {
+				// 视频代看失败(超时 / 上游不认 video_url):降级为抽帧交读图模型。
+				// 代看依赖上游支持 video_url 且动辄几十秒(历史 3 次里 2 次失败),
+				// 而读图能力几乎总可用——降级能把这一轮捞回来,而不是白跑一次。
+				if alt, aerr := describeVideoByFrames(ctx, tool, out, workDir, prompt); aerr == nil && strings.TrimSpace(alt) != "" {
+					return fmt.Sprintf("视频 %s 的视频代看失败(%v),已改为抽取关键帧交读图模型,结论如下:\n%s", desc, err, alt), nil
+				}
 				return "", err
 			}
 			return fmt.Sprintf("视频 %s 已由视频代看模型查看,结论如下:\n%s", desc, text), nil
 		},
 	})
+}
+
+// videoFallbackFrames 降级抽帧最多几张:读图模型每张要一次请求,
+// 6 张足够覆盖开头/中段/结尾,再多只是多烧时间和额度。
+const videoFallbackFrames = 6
+
+// evenlyPickFrames 从按时间排序的帧列表里均匀取最多 n 张;
+// 帧数不足 n 张时原样返回(不会补、不会重排)。
+// 只留开头几帧会漏掉视频后半段的信息,所以按步长均匀跳选。
+func evenlyPickFrames(files []string, n int) []string {
+	if n <= 0 || len(files) <= n {
+		return files
+	}
+	step := float64(len(files)) / float64(n)
+	pick := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		pick = append(pick, files[int(float64(i)*step)])
+	}
+	return pick
+}
+
+// describeVideoByFrames 视频代看失败时的降级路径:均匀抽帧后逐张交给「读图模型」,
+// 把各帧结论按时间顺序拼成一段文本。
+//
+// 为什么值得降级:view_video 的代看分支依赖上游支持 video_url,历史 3 次调用里
+// 2 次失败(context deadline exceeded / 参数非法)。失败一次就让整轮白跑,
+// 而抽帧 + 读图在几乎所有配置下都能work。
+func describeVideoByFrames(ctx context.Context, tool video.Tool, src, workDir, prompt string) (string, error) {
+	host := agent.HostFrom(ctx)
+	if host == nil {
+		return "", fmt.Errorf("宿主未就绪")
+	}
+	info, err := tool.Probe(ctx, src)
+	if err != nil || info.Duration <= 0 {
+		return "", fmt.Errorf("无法探测视频时长")
+	}
+	// 按「总共只出 videoFallbackFrames 张」反推帧率,夹到 0.1~2:
+	// 短视频至少也抽到首帧,长视频不至于抽上百张。
+	fps := float64(videoFallbackFrames) / info.Duration.Seconds()
+	if fps < 0.1 {
+		fps = 0.1
+	}
+	if fps > 2 {
+		fps = 2
+	}
+	dir := filepath.Join(workDir, "fallback_frames")
+	files, _, _, err := tool.ExtractFrames(ctx, src, dir, fps)
+	if err != nil {
+		return "", err
+	}
+	files = evenlyPickFrames(files, videoFallbackFrames)
+	var parts []string
+	for i, f := range files {
+		data, rerr := os.ReadFile(f)
+		if rerr != nil {
+			continue
+		}
+		q := fmt.Sprintf("%s\n(这是该视频的第 %d/%d 张抽样帧:先客观描述这一帧的画面,再回答上面的问题)",
+			prompt, i+1, len(files))
+		desc, derr := host.VisionDescribe(ctx, encodeImageDataURI("image/jpeg", data), q)
+		if derr != nil {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("[第 %d/%d 帧] %s", i+1, len(files), strings.TrimSpace(desc)))
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("抽帧后没有得到任何读图结论")
+	}
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // normalizeFromVideo 把视频规范成 480P 的 mp4:path 模式下走这里。
