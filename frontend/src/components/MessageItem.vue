@@ -163,18 +163,30 @@ const roundEntries = computed<{ round: number; segs: Seg[] }[]>(() => {
   return out;
 });
 
+/** 每块工具条最多承载的工具调用数:超出就另起一块(另起一行工具条)。
+ *  模型常连续几十轮只调工具、不写中间正文,若只按正文切块,整段回复的调用会全挤进
+ *  同一条工具条(实测一条回复 186 次调用堆成一行,滚动与阅读都很难受)。
+ *  加上这条依据后视觉上回到「一段过程一行」,展开详情也仍按块组织。 */
+const MAX_TOOLS_PER_BLOCK = 8;
+
 /** 正文切块:有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round
- * → 单块,天然兼容)。segs 是数据层口径(工具执行状态实时,不等播放进度)。 */
+ * → 单块,天然兼容);块内工具调用累计超过 MAX_TOOLS_PER_BLOCK 时也开新块。
+ *  segs 是数据层口径(工具执行状态实时,不等播放进度)。 */
 const textBlocks = computed<{ key: string; textIds: string[]; segs: Seg[] }[]>(() => {
   const out: { key: string; textIds: string[]; segs: Seg[] }[] = [];
+  let toolsInBlock = 0; // 当前块已累积的工具调用数(show_files 不算:它不占工具条)
   for (const e of roundEntries.value) {
     const texts = e.segs.filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text');
+    const tools = e.segs.filter((s) => s.type === 'tool' && s.tool !== 'show_files').length;
     const last = out[out.length - 1];
-    if (!last || texts.length > 0) {
+    const split = !last || texts.length > 0 || toolsInBlock + tools > MAX_TOOLS_PER_BLOCK;
+    if (split) {
       /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
       out.push({ key: `blk-${out.length}`, textIds: texts.map((t) => t.id), segs: [...e.segs] });
+      toolsInBlock = tools;
     } else {
       last.segs.push(...e.segs);
+      toolsInBlock += tools;
     }
   }
   return out;
