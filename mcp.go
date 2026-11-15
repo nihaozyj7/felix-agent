@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"reflect"
 	"sort"
 	"strings"
@@ -52,6 +54,12 @@ type mcpConn struct {
 	status string
 	err    string
 	tools  []mcp.Tool
+	// 保活与重连状态(均在 mcp.mu 下读写):
+	// pingMiss 连续心跳失败次数,达到 mcpPingMissLimit 才判定断线;
+	// failCount/lastTryAt 记录连续连接失败次数与上次尝试时间,用于指数退避。
+	pingMiss  int
+	failCount int
+	lastTryAt time.Time
 	// schemas 是 tools 对应的 OpenAI function schema 缓存:连接成功时构建一次。
 	// 这两个字段在 connectServer 里赋值后不再变化,可以在锁外安全读取;
 	// 避免每轮对话都持锁对全部工具做一遍 json.Marshal→Unmarshal。
@@ -110,6 +118,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
 	var toConnect []MCPServerConfig
+	prevFails := map[string]int{} // 上次连续失败次数,用于失败后的退避累加
 	a.mcp.mu.Lock()
 	enabled := map[string]bool{}
 	for _, sc := range servers {
@@ -126,8 +135,11 @@ func (a *App) RefreshMCP() []MCPStatus {
 			a.mcp.closeLocked(name)
 			continue
 		}
-		if conn, ok := a.mcp.conns[name]; ok && reflect.DeepEqual(conn.cfg, sc) && conn.status == "connected" {
-			continue // 配置未变且已连接 → 复用
+		if conn, ok := a.mcp.conns[name]; ok {
+			if reflect.DeepEqual(conn.cfg, sc) && conn.status == "connected" {
+				continue // 配置未变且已连接 → 复用
+			}
+			prevFails[name] = conn.failCount
 		}
 		a.mcp.closeLocked(name)
 		toConnect = append(toConnect, sc)
@@ -140,11 +152,17 @@ func (a *App) RefreshMCP() []MCPStatus {
 	}
 	a.mcp.mu.Unlock()
 
-	// 第二步:锁外逐个连接
+	// 第二步:锁外逐个连接(手动刷新/进设置页不受退避限制,但仍累计失败次数)
 	for _, sc := range toConnect {
+		name := strings.TrimSpace(sc.Name)
 		conn := a.mcp.connectServer(context.Background(), sc)
+		if conn.status == "connected" {
+			conn.failCount = 0
+		} else {
+			conn.failCount = prevFails[name] + 1
+		}
 		a.mcp.mu.Lock()
-		a.mcp.conns[strings.TrimSpace(sc.Name)] = conn
+		a.mcp.conns[name] = conn
 		a.mcp.mu.Unlock()
 	}
 
@@ -255,8 +273,33 @@ func (m *mcpManager) autoReconnectLoop(a *App, stop <-chan struct{}) {
 // mcpPingTimeout 心跳超时:10s 内无响应视为断线
 const mcpPingTimeout = 10 * time.Second
 
+// mcpPingMissLimit 连续心跳失败多少次才判定断线并重连:
+// 单次超时(server 正忙着跑重活)不该让子进程被 kill 掉重来。
+const mcpPingMissLimit = 2
+
+// mcpMaxReconnectBackoff 重连退避上限(失败越多间隔越久:1m→2m→4m…封顶 10m)。
+// 没有退避时,一个连不上的 server 会被每 60s 重新拉起一次子进程 ——
+// 表现为控制台黑窗一闪一闪,还白耗 CPU。
+const mcpMaxReconnectBackoff = 10 * time.Minute
+
+// mcpReconnectBackoff 按连续失败次数计算下一次重连前的等待时间。
+func mcpReconnectBackoff(fails int) time.Duration {
+	if fails <= 1 {
+		return time.Minute
+	}
+	d := time.Minute
+	for i := 1; i < fails; i++ {
+		d *= 2
+		if d >= mcpMaxReconnectBackoff {
+			return mcpMaxReconnectBackoff
+		}
+	}
+	return d
+}
+
 // ensureConnections 后台保活探测:对每个已启用 server,
-// 已连接 → Ping 心跳(失败视为断线);未连接/失败 → 摘除并重连。
+// 已连接 → Ping 心跳(连续 mcpPingMissLimit 次失败才视为断线);
+// 未连接/失败 → 摘除并重连(失败过的 server 按指数退避重试)。
 // 与 RefreshMCP 共用 refreshMu 串行化,避免并发连接互相覆盖。
 //
 // 锁粒度:先在锁内快照待探测的连接,再在**锁外**逐个 Ping。
@@ -273,8 +316,12 @@ func (a *App) ensureConnections() {
 		name string
 		conn *mcpConn
 	}
+	type reconnectTask struct {
+		sc    MCPServerConfig
+		fails int // 此前连续失败次数(用于失败后的退避)
+	}
 	var targets []pingTarget
-	var toReconnect []MCPServerConfig
+	var toReconnect []reconnectTask
 	a.mcp.mu.Lock()
 	for _, sc := range cfg.MCPServers {
 		name := strings.TrimSpace(sc.Name)
@@ -283,9 +330,16 @@ func (a *App) ensureConnections() {
 		}
 		conn, ok := a.mcp.conns[name]
 		if !ok || conn.status != "connected" {
-			// 未连接/连接失败 → 重连
+			// 未连接/连接失败 → 重连;连接失败过的 server 在退避窗口内先跳过
+			fails := 0
+			if ok {
+				if conn.status == "error" && time.Since(conn.lastTryAt) < mcpReconnectBackoff(conn.failCount) {
+					continue
+				}
+				fails = conn.failCount
+			}
 			a.mcp.closeLocked(name)
-			toReconnect = append(toReconnect, sc)
+			toReconnect = append(toReconnect, reconnectTask{sc: sc, fails: fails})
 			continue
 		}
 		targets = append(targets, pingTarget{sc: sc, name: name, conn: conn})
@@ -297,22 +351,35 @@ func (a *App) ensureConnections() {
 		pingCtx, cancel := context.WithTimeout(context.Background(), mcpPingTimeout)
 		err := t.conn.client.Ping(pingCtx)
 		cancel()
-		if err == nil {
-			continue
-		}
+		disconnected := false
 		a.mcp.mu.Lock()
-		// 仅在连接仍是同一条时摘除:并发重连可能已经换了新连接
+		// 仅在连接仍是同一条时改动:并发重连可能已经换了新连接
 		if cur, ok := a.mcp.conns[t.name]; ok && cur == t.conn {
-			a.mcp.closeLocked(t.name)
+			if err == nil {
+				t.conn.pingMiss = 0
+			} else {
+				t.conn.pingMiss++
+				if t.conn.pingMiss >= mcpPingMissLimit {
+					a.mcp.closeLocked(t.name)
+					disconnected = true
+				}
+			}
 		}
 		a.mcp.mu.Unlock()
-		toReconnect = append(toReconnect, t.sc)
+		if disconnected {
+			toReconnect = append(toReconnect, reconnectTask{sc: t.sc, fails: t.conn.failCount})
+		}
 	}
 
-	for _, sc := range toReconnect {
-		conn := a.mcp.connectServer(context.Background(), sc)
+	for _, task := range toReconnect {
+		conn := a.mcp.connectServer(context.Background(), task.sc)
+		if conn.status == "connected" {
+			conn.failCount = 0
+		} else {
+			conn.failCount = task.fails + 1
+		}
 		a.mcp.mu.Lock()
-		a.mcp.conns[strings.TrimSpace(sc.Name)] = conn
+		a.mcp.conns[strings.TrimSpace(task.sc.Name)] = conn
 		a.mcp.mu.Unlock()
 	}
 }
@@ -336,7 +403,7 @@ func (m *mcpManager) connStatusLocked(conn *mcpConn) MCPStatus {
 // connectServer 建立并初始化连接(tools/list 收集工具);失败记录错误不中断。
 // 不操作 manager 的 map(由调用方在锁外连接后合并),内部自带超时 context。
 func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *mcpConn {
-	conn := &mcpConn{cfg: sc, status: "connecting"}
+	conn := &mcpConn{cfg: sc, status: "connecting", lastTryAt: time.Now()}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	conn.cancel = cancel
 
@@ -373,7 +440,21 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 		for k, v := range sc.Env {
 			env = append(env, k+"="+v)
 		}
-		c, err = client.NewStdioMCPClient(sc.Command, env, sc.Args...)
+		/* 子进程静默启动:Felix 是 GUI 程序(没有控制台),直接 spawn node.exe
+		 * 这类控制台子进程时系统会新建一个黑色控制台窗口 —— 启动时闪一下,
+		 * 连接失败被反复重连时更是一闪一闪。这里用 WithCommandFunc 自己构造
+		 * exec.Cmd,只加 CREATE_NO_WINDOW,**不设** HideWindow:server 可能拉起
+		 * GUI 子进程(如 playwright 的 msedge),SW_HIDE 会被它继承导致窗口
+		 * 起来了却看不见(与 openers.go 的坑同源)。 */
+		c, err = client.NewStdioMCPClientWithOptions(sc.Command, env, sc.Args,
+			transport.WithCommandFunc(func(ctx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
+				cmd := exec.CommandContext(ctx, command, args...)
+				if len(env) > 0 {
+					cmd.Env = append(os.Environ(), env...)
+				}
+				configureShellCommand(cmd)
+				return cmd, nil
+			}))
 	}
 	if err == nil {
 		_, err = c.Initialize(ctx, mcp.InitializeRequest{
