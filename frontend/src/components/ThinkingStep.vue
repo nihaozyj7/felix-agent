@@ -3,35 +3,25 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { ThinkIcon } from './icons';
 import StepCard from './StepCard.vue';
 
+/**
+ * 思考过程块(正文区,正文之上)。两种形态:
+ *
+ *  1. 思考进行中:正常展开的卡片,想到哪显示到哪(限高内滚动并自动跟随);
+ *  2. 思考结束:收成正文前的一枚灯泡图标——不占一整行、不带摘要文字,
+ *     点开才展开全文,再点收起。
+ *
+ * 目的是让正文始终是气泡的视觉主角:思考过程是「想看时能查」的入口,而不是常驻版面的一块。
+ */
 const props = defineProps<{
   text: string;
   streaming: boolean;
-  /** 完成后 meta 显示的分段信息(如「第 1/3 段」;空则显示「已输出」) */
+  /** 完成后 meta 显示的分段信息(如「第 1/3 段」;空则显示「已思考」) */
   roundInfo?: string;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
 }>();
 
-/** 单行截断(步骤卡片头部摘要) */
-function truncate(s: string, n: number): string {
-  return s.length > n ? `${s.slice(0, n)}…` : s;
-}
-
-/**
- * 折叠态摘要:截取思考正文的「最后一段话」作为思考过程的显示。
- * 开头往往是铺垫,收尾才是结论——看最后一段就能知道这段思考在干什么;
- * 完整正文点开展开再看。
- */
-function lastPara(s: string): string {
-  const parts = s
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const last = parts.length > 0 ? parts[parts.length - 1] : s.trim();
-  return truncate(last, 60);
-}
-
-/** 字数(完成态 meta 展示,长文本折成 1.2k 字) */
+/** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
 const charText = computed(() => {
   const n = props.text.length;
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k 字` : `${n} 字`;
@@ -45,8 +35,7 @@ const doneMeta = computed(() => {
   return parts.length ? parts.join(' · ') : '已思考';
 });
 
-/* 流式中展开(灰色正文实时可见),播完(streaming=false)自动收成一行摘要——
- * 头部保留「思考过程 · 最后一段话摘要 · 第 X/N 段 · 字数」,点击可重新展开回看全文。 */
+/* 展开状态:思考中默认展开(灰色正文实时可见);思考一结束自动收成灯泡图标 */
 const open = ref(props.streaming);
 watch(
   () => props.streaming,
@@ -54,6 +43,9 @@ watch(
     open.value = s;
   }
 );
+
+/** 折叠态(思考已结束且未点开):渲染成正文前的一枚灯泡图标 */
+const bulb = computed(() => !props.streaming && !open.value);
 
 const bodyRef = ref<HTMLDivElement | null>(null);
 
@@ -98,16 +90,40 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <StepCard class-name="thought" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
-    <template #icon><ThinkIcon /></template>
-    <template #label>思考过程</template>
-    <!-- 折叠态摘要:显示思考正文的最后一段话(而不是开头一截) -->
-    <template v-if="text" #preview>{{ lastPara(text) }}</template>
-    <template #meta>
-      <span class="dot" :class="streaming ? 'running' : 'done'" />
-      {{ streaming ? '思考中…' : doneMeta }}
-    </template>
-    <!-- 思考正文:整段单文本节点渲染(流式时每帧只更新一个文本节点,不再逐行建 span) -->
-    <div v-if="showBody" class="thought-text" :class="{ 'thought-full': !streaming }" ref="bodyRef">{{ text }}<span v-if="streaming" class="stream-cursor" /></div>
-  </StepCard>
+  <div class="round-think" :class="{ 'is-bulb': bulb }">
+    <!-- 思考结束:只剩一枚灯泡,点开看全文 -->
+    <button
+      v-if="bulb"
+      type="button"
+      class="think-bulb"
+      :aria-label="`查看思考过程(${charText})`"
+      :title="`查看思考过程 · ${charText}`"
+      @click="open = true"
+    >
+      <ThinkIcon />
+    </button>
+
+    <!-- 思考中 / 已点开:展开的思考卡片 -->
+    <StepCard
+      v-else
+      class-name="thought"
+      :compact="compact"
+      :open="open"
+      :on-toggle="() => (open = !open)"
+    >
+      <template #icon><ThinkIcon /></template>
+      <template #label>思考过程</template>
+      <template #meta>
+        <span class="dot" :class="streaming ? 'running' : 'done'" />
+        {{ streaming ? '思考中…' : doneMeta }}
+      </template>
+      <!-- 思考正文:整段单文本节点渲染(流式时每帧只更新一个文本节点,不再逐行建 span) -->
+      <div
+        v-if="showBody"
+        ref="bodyRef"
+        class="thought-text"
+        :class="{ 'thought-full': !streaming }"
+      >{{ text }}<span v-if="streaming" class="stream-cursor" /></div>
+    </StepCard>
+  </div>
 </template>

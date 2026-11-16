@@ -22,7 +22,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
  *
- * 本轮的思考过程另在正文上方单独成块(可折叠,见 thinkText);
+ * 本轮的思考过程另在正文上方单独成块(见 thinkText):思考中展开、结束后收成灯泡图标;
  * 点击工具调用条所在行 → 在该轮下方内联展开工具调用详情。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
@@ -46,10 +46,10 @@ const bodySegs = computed(() => props.bodySegs);
 /** 思考段 */
 const thinkSegs = computed<ThinkSeg[]>(() => props.segs.filter((s): s is ThinkSeg => s.type === 'think'));
 
-/* ---------- 思考过程(正文区,可折叠) ----------
+/* ---------- 思考过程(正文区) ----------
  * 本轮所有思考段合并成一个思考块,放在本块正文之上:
  *  - 流式中默认展开,模型想到哪就显示到哪(限高内滚动,不挤占正文);
- *  - 思考结束后自动收成一行「思考过程 · 最后一段话 · 字数」,点开可回看全文。
+ *  - 思考结束后收成正文前的一枚灯泡图标,点开才展开全文(见 ThinkingStep.vue)。
  * 此前思考正文只能从「工具条 → 展开详情」里看到,回复一结束气泡里就没有任何思考痕迹。 */
 const thinkText = computed(() =>
   thinkSegs.value
@@ -493,8 +493,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef" class="round-block">
-    <!-- 思考过程(正文区):本轮思考合并成一个可折叠块,流式中展开实时可见、结束后收起成一行摘要 -->
-    <ThinkingStep v-if="thinkText" class="round-think" :text="thinkText" :streaming="thinkStreaming" />
+    <!-- 思考过程(正文区):流式中展开实时可见,思考结束后自动收成正文前的一枚灯泡图标(点开看全文) -->
+    <ThinkingStep v-if="thinkText" :text="thinkText" :streaming="thinkStreaming" />
 
     <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
     <div v-if="bodySegs.length" class="round-body-row">
