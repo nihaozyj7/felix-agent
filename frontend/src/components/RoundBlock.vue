@@ -24,7 +24,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  *
  * 思考过程:正在思考时展开的卡片落在气泡最下方,思考结束即收成正文前的一枚灯泡,
  * 它浮在正文首行左侧、与正文第一行同排(点开在原位展开全文);点击工具调用条所在行
- * → 在该轮下方内联展开工具调用详情。
+ * → 在该轮下方内联展开本块过程详情(思考段 + 工具调用,按发生顺序逐条)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
  */
@@ -73,7 +73,7 @@ const doneThinkText = computed(() =>
 const toolSegs = computed(() =>
   props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
 );
-/** 是否有可展开的过程内容(思考已由正文前的灯泡承担,详情区只剩工具调用) */
+/** 是否有可展开的过程内容(详情区 = 思考段 + 工具调用;入口是工具条,所以仍按工具段判断) */
 const hasDetail = computed(() => toolSegs.value.length > 0);
 
 /** 展开状态(默认收起;收起时不渲染步骤树) */
@@ -192,8 +192,15 @@ const detailSteps = computed<ProcessStep[]>(() => {
   const out: ProcessStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    /* 思考过程已由正文前那枚灯泡承担,展开区里不再重复一份 */
-    if (s.type === 'think') continue;
+    /* 思考段逐条列出:折叠态的灯泡只给「立刻想看」,翻记录时在这里展开成卡片看全文 */
+    if (s.type === 'think') {
+      out.push({
+        key: `think-${s.id}`,
+        comp: ThinkingStep,
+        props: { text: s.text, streaming: false, expanded: true, compact: true },
+      });
+      continue;
+    }
     /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
     if (s.type === 'text') continue;
     if (s.tool === 'show_files') continue;
@@ -594,7 +601,7 @@ onBeforeUnmount(() => {
       after-body
     />
 
-    <!-- 展开区:工具调用详情(未展开时完全不挂载) -->
+    <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载) -->
     <div v-if="open" class="round-detail">
       <div class="process-steps">
         <component v-for="st in detailSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
