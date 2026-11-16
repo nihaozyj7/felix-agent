@@ -766,11 +766,17 @@
   .round-block {
     @apply flex flex-col gap-1 min-w-0;
   }
+  /* 正文行与正文容器都必须是常规块容器:思考灯泡靠 float 浮在正文首行左侧,
+   * float 对 flex 项无效(否则整段正文会被推到灯泡右侧一列)。多段正文之间的间距
+   * 改由直接子元素之间的 margin 承担(原先靠 flex gap-1.5)。 */
   .round-body-row {
-    @apply flex items-start gap-2 min-w-0;
+    @apply block min-w-0;
   }
   .round-body-main {
-    @apply flex-1 min-w-0 flex flex-col gap-1.5;
+    @apply block min-w-0;
+  }
+  .round-body-main > * + * {
+    margin-top: 6px;
   }
   /* 正文行右侧:原先的耗时/速率统计已移除(实时总耗时改在气泡右下角外侧显示) */
   /* 气泡右下角外侧(卡片下方的信息行右端)的实时耗时:回复过程中每秒刷新 */
@@ -991,6 +997,20 @@
   /* 思考过程入口:结束态收成一枚灯泡(插在正文之前),点开原位展开成卡片 */
   .round-think { display: block; margin-bottom: 6px; }
   .round-think.is-bulb { display: inline-flex; margin-bottom: -1px; }
+  /* 正文前的灯泡:浮动在正文首行左侧,与正文第一行同排(不额外占一行)。
+   * 垂直位置要算准两件事:AI 气泡的首段自带 12px 上边距(见 theme.css 的
+   * `.bubble.ai p`,该规则在 @layer 之外,是段间距的唯一生效点),行高 1.75 让文字在
+   * 行盒里垂直居中(半行距 0.875em);灯泡高 20px,于是
+   *   margin-top = 12px + 0.875em - 10px = 2px + 0.875em
+   * 字号取气泡字号(随设置里的字号缩放),不写死 px,换字号后仍然对齐。 */
+  .round-think.is-bulb:not(.is-after) {
+    float: left;
+    margin: calc(2px + 0.875 * var(--bubble-font-size, 14px)) 5px 0 0;
+  }
+  /* float 后不再需要负外边距去抵消气泡内边距,否则灯泡会压到气泡左边框上 */
+  .round-think.is-bulb:not(.is-after) .think-bulb {
+    margin-left: 0;
+  }
   /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
   .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
   /* 灯泡图标:极轻的一个入口(低存在感,hover 才亮起来),点开展开思考全文 */
