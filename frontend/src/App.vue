@@ -28,6 +28,7 @@ import { writeThemeMirror } from './utils/theme';
 import { nowTime, short, uid } from './utils/ids';
 import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
+import { replyElapsedMs } from './utils/duration';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 
@@ -43,6 +44,7 @@ import type {
   PickedImage,
   PickedVideo,
   PromptInfo,
+  ReplyStats,
   Settings,
   TextPreview,
   ThinkingCaps,
@@ -195,6 +197,27 @@ const formAsks = ref<Record<string, FormAsk>>({});
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
 const active = computed(() => conversations.value.find((c) => c.id === activeId.value) || null);
+
+/* 关窗/刷新:把正在流式回复的气泡耗时定格。
+ * 不定格的话,重启后只能按「开始到现在」估算,把应用没运行的那段时间也算进耗时。
+ * useChatStore 的 pagehide 落盘注册在前(它写的是定格前的值),所以这里改写后自己再落一次。 */
+window.addEventListener('pagehide', () => {
+  let dirty = false;
+  setChat((s) => ({
+    ...s,
+    conversations: s.conversations.map((c) => {
+      if (!c.messages.some((m) => m.streaming)) return c;
+      dirty = true;
+      return {
+        ...c,
+        messages: c.messages.map((m) =>
+          m.streaming ? { ...m, elapsedMs: replyElapsedMs(m), startedAt: undefined } : m
+        ),
+      };
+    }),
+  }));
+  if (dirty) flushNow();
+});
 
 /** 工作区名(顶栏品牌区与任务栏共用):
  *  - 临时工作区(应用自建的 %AppData%\Felix\workspace\<对话id>)→ 「临时对话」;
@@ -357,6 +380,10 @@ watch(chatRestored, (restored) => {
           ...m,
           streaming: false,
           playFast: false,
+          /* 耗时定格:已落盘的累计 + 关窗前的运行时间(已在 pagehide 里定格过则直接用);
+           * 老数据没有 elapsedMs 时按 startedAt 估算,总比没有强 */
+          elapsedMs: replyElapsedMs(m),
+          startedAt: undefined,
           segments: segs.map((st) => {
             if (st.type === 'tool' && st.status === 'running')
               return { ...st, status: 'interrupted' as const, error: '应用在上次执行中被关闭,工具已中断' };
@@ -709,6 +736,10 @@ const sendPrompt = (
   clearFollowups(convId);
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
   let compactedCount = compacted?.count || 0;
+  /* 读当前气泡:中断定格耗时要用它最近一次写回的累计值 */
+  const msgOf = (id: string): ChatMessage | undefined =>
+    conversations.value.find((c) => c.id === convId)?.messages.find((m) => m.id === id);
+
   const go = window.go;
   if (!go?.main?.App?.StartStream) {
     toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
@@ -758,7 +789,8 @@ const sendPrompt = (
   const aiMsgId = resumeMsgId || uid();
   if (resumeMsgId && resumeMsg) {
     /* 续写:已完成的段原样保留,只清掉中断提示与上一轮的收尾标志;
-     * startedAt 重新计时(耗时只算这一次请求) */
+     * elapsedMs(之前几段已定格的累计耗时)保持不动,只把 startedAt 重置为本次请求的开始,
+     * 气泡右下角的耗时便在原来的基础上继续累加 */
     patchMsg(convId, resumeMsgId, {
       interrupt: undefined,
       streaming: true,
@@ -804,7 +836,7 @@ const sendPrompt = (
     initialRate: playRate,
     tokRate,
     patch: (p: Partial<ChatMessage>) => patchMsg(convId, aiMsgId, p),
-    onFinished: () => finishDone(),
+    onFinished: (s) => finishDone(s),
     onIdle: () => flushQueue(convId),
     clearStopHandle: () => streamStops.delete(convId),
     /* 续写已有气泡:保留旧段,新事件的轮次整体后移(不得与旧段混进同一渲染块);
@@ -846,10 +878,16 @@ const sendPrompt = (
       });
   };
 
-  /* 流式结束收尾:自动 git 提交(对话快照 + 工作区改动) */
-  const finishDone = () => {
+  /* 流式结束收尾:耗时落定 + 自动 git 提交(对话快照 + 工作区改动) */
+  const finishDone = (reqStats?: ReplyStats) => {
     /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
      * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
+    /* 耗时落定:本气泡累计(此前被中断的几段 + 本次请求时长),并清掉 startedAt。
+     * 中断过又「继续」的气泡,右下角显示的是各段之和,而不是只算最后一次请求。 */
+    patchMsg(convId, aiMsgId, {
+      elapsedMs: (msgOf(aiMsgId)?.elapsedMs ?? 0) + (reqStats?.totalMs ?? 0),
+      startedAt: undefined,
+    });
 
     /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
      * 延后一拍读取最新 conversations(含刚回填的回复)。 */
@@ -923,12 +961,17 @@ const sendPrompt = (
         clearConvDone(convId);
         /* 异常结束不推荐后续输入(推荐只在正常结束后出现,且此时内容不可信) */
         clearFollowups(convId);
+        /* 异常中断:先把已执行的耗时定格(abort 会把 streaming 置 false,
+         * 之后再算就拿不到本次请求的运行时间了) */
+        const errElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
         /* error 事件入模型(done:true),再把 running 工具段标记为中断;
          * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
         player.abort(ev);
         /* 气泡下方留一条中断提示(可展开详情、可继续):toast 会一闪而过,
          * 异常中断在对话里必须留下常驻痕迹,否则用户只看到回复突然停住。 */
         patchMsg(convId, aiMsgId, {
+          elapsedMs: errElapsed,
+          startedAt: undefined,
           interrupt: {
             kind: 'error',
             message: interruptHeadline(ev.error),
@@ -1041,9 +1084,13 @@ const sendPrompt = (
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
-      /* 用户主动中断:气泡下方同样留一条提示(可继续),与异常中断同构,
+      /* 用户主动中断:耗时定格在中断这一刻(点「继续」会在此基础上继续累加) */
+      const stopElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
+      /* 气泡下方同样留一条提示(可继续),与异常中断同构,
        * 让「为什么这条回复停在这里」在对话里可查 */
       patchMsg(convId, aiMsgId, {
+        elapsedMs: stopElapsed,
+        startedAt: undefined,
         interrupt: {
           kind: 'stopped',
           message: '已停止生成(用户主动中断)',

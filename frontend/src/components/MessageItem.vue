@@ -2,7 +2,7 @@
 import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
-import { formatDuration } from '../utils/duration';
+import { formatDuration, replyElapsedMs } from '../utils/duration';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import {
   AlertIcon,
@@ -114,8 +114,11 @@ const elapsedMs = ref(0);
 let elapsedTimer: number | undefined;
 let fallbackStart = 0;
 const tickElapsed = () => {
-  const anchor = props.msg.startedAt ?? fallbackStart;
-  elapsedMs.value = anchor ? Math.max(0, Date.now() - anchor) : 0;
+  elapsedMs.value = replyElapsedMs({
+    elapsedMs: props.msg.elapsedMs,
+    startedAt: props.msg.startedAt ?? fallbackStart,
+    streaming: props.msg.streaming,
+  });
 };
 watch(
   () => props.msg.streaming,
@@ -124,7 +127,11 @@ watch(
       window.clearInterval(elapsedTimer);
       elapsedTimer = undefined;
     }
-    if (!on) return;
+    if (!on) {
+      /* 流式结束(完成/中断):耗时已由 App 层定格并写回消息,这里同步一次显示 */
+      tickElapsed();
+      return;
+    }
     fallbackStart = Date.now();
     tickElapsed();
     elapsedTimer = window.setInterval(tickElapsed, 1000);
@@ -488,7 +495,14 @@ onBeforeUnmount(() => {
           <div class="flex-1"></div>
           <!-- 气泡右下角外侧的实时耗时:回复过程中就在这里持续计时,回复结束后由 StatsLine 接替 -->
           <span v-if="msg.streaming && elapsedText" class="reply-elapsed">耗时 {{ elapsedText }}</span>
-          <StatsLine v-if="!msg.streaming && msg.stats" :stats="msg.stats" :total-chars="totalChars" />
+          <!-- 结束后:输出速度 + 累计耗时。中断/报错的气泡没有用量统计,只显示耗时
+               (elapsedMs 由 App 层在中断时定格,「继续」后再累加) -->
+          <StatsLine
+            v-if="!msg.streaming && (msg.stats || elapsedMs > 0)"
+            :stats="msg.stats"
+            :total-chars="totalChars"
+            :elapsed-ms="elapsedMs"
+          />
         </div>
       </div>
     </div>

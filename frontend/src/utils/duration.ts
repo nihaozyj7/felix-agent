@@ -33,3 +33,22 @@ export function formatDuration(ms: number, tenths = false): string {
 function trimZero(n: number, digits: number): string {
   return String(Number(n.toFixed(digits)));
 }
+
+/**
+ * 一条回复气泡的累计执行耗时(ms)。
+ *
+ * 口径:已定格的 elapsedMs + 本次请求已运行时间(仅流式中)。中断/继续多次的气泡
+ * 靠这个公式把各段时长相加,而不是每次重头计时(那会只剩最后一次请求的时长)。
+ * 中断定格、完成落定、关窗兜底、气泡显示都走这一个函数,避免四处分头算。
+ *
+ * @param msg 只读取耗时相关的三个字段
+ * @param now 当前时间戳(测试注入用)
+ */
+export function replyElapsedMs(
+  msg: { elapsedMs?: number; startedAt?: number; streaming?: boolean },
+  now = Date.now()
+): number {
+  const base = msg.elapsedMs ?? 0;
+  if (!msg.streaming || !msg.startedAt) return base;
+  return base + Math.max(0, now - msg.startedAt);
+}
