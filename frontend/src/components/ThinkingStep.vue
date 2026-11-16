@@ -21,6 +21,8 @@ const props = defineProps<{
   compact?: boolean;
   /** 位于气泡最下方(正在思考的那一段):与上方内容留出间距,而不是给下方留间距 */
   afterBody?: boolean;
+  /** 初始就展开(工具条的展开详情里用):历史思考段直接显示成卡片全文,而不是一枚灯泡 */
+  expanded?: boolean;
 }>();
 
 /** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
@@ -37,8 +39,9 @@ const doneMeta = computed(() => {
   return parts.length ? parts.join(' · ') : '已思考';
 });
 
-/* 展开状态:思考中默认展开(灰色正文实时可见);思考一结束自动收成灯泡图标 */
-const open = ref(props.streaming);
+/* 展开状态:思考中默认展开(灰色正文实时可见);思考一结束自动收成灯泡图标。
+ * expanded(展开详情里用)则一开始就展开——那里的思考段是「翻记录」用的,不该再收成灯泡。 */
+const open = ref(props.streaming || !!props.expanded);
 watch(
   () => props.streaming,
   (s) => {
