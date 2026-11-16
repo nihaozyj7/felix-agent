@@ -4,11 +4,14 @@ import { ThinkIcon } from './icons';
 import StepCard from './StepCard.vue';
 
 /**
- * 思考过程块(正文区,按段序落在它真实发生的位置)。两种形态:
+ * 思考过程块(正文区,按段序落在它真实发生的位置)。三种形态:
  *
  *  1. 思考进行中:正常展开的卡片,想到哪显示到哪(限高内滚动并自动跟随);
  *  2. 思考结束:收成一枚灯泡图标——不占一整行、不带摘要文字,
- *     点开才展开全文,再点收起。
+ *     点开才展开全文,再点收起;
+ *  3. 详情时间线里(detail):默认收起成一行「思考过程 · 字数」的头部,
+ *     点开才在当前位置展开全文——那里要能一眼扫过整轮的时间顺序,
+ *     十几段思考全铺开会把工具调用挤散。
  *
  * 目的是让正文始终是气泡的视觉主角:思考过程是「想看时能查」的入口,而不是常驻版面的一块。
  */
@@ -21,8 +24,9 @@ const props = defineProps<{
   compact?: boolean;
   /** 位于气泡最下方(正在思考的那一段):与上方内容留出间距,而不是给下方留间距 */
   afterBody?: boolean;
-  /** 初始就展开(工具条的展开详情里用):历史思考段直接显示成卡片全文,而不是一枚灯泡 */
-  expanded?: boolean;
+  /** 位于工具条的展开详情(时间线)里:默认收起成一行「思考过程 · 字数」的头部,
+   *  点开才在当前位置展开全文;也不收成灯泡(那里要能对着工具调用逐条扫过去) */
+  detail?: boolean;
 }>();
 
 /** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
@@ -40,8 +44,8 @@ const doneMeta = computed(() => {
 });
 
 /* 展开状态:思考中默认展开(灰色正文实时可见);思考一结束自动收成灯泡图标。
- * expanded(展开详情里用)则一开始就展开——那里的思考段是「翻记录」用的,不该再收成灯泡。 */
-const open = ref(props.streaming || !!props.expanded);
+ * 详情时间线(detail)里一律默认收起——十几段思考全铺开会把工具调用挤散,也没人逐字看。 */
+const open = ref(props.streaming);
 watch(
   () => props.streaming,
   (s) => {
@@ -49,8 +53,9 @@ watch(
   }
 );
 
-/** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在) */
-const bulb = computed(() => !props.streaming && !open.value);
+/** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在)。
+ *  详情时间线里不缩成灯泡,而是保留一行可展开的头部(与工具调用行同一种形态)。 */
+const bulb = computed(() => !props.streaming && !open.value && !props.detail);
 
 const bodyRef = ref<HTMLDivElement | null>(null);
 
@@ -95,7 +100,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="round-think" :class="{ 'is-bulb': bulb, 'is-after': afterBody }">
+  <div class="round-think" :class="{ 'is-bulb': bulb, 'is-after': afterBody, 'is-detail': detail }">
     <!-- 思考结束:只剩一枚灯泡,点开看全文 -->
     <button
       v-if="bulb"

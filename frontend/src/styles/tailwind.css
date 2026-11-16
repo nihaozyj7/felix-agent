@@ -1019,6 +1019,8 @@
   }
   /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
   .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
+  /* 详情时间线里的思考行:与工具调用行同一种紧凑行,块间空白交给 .process-steps 的 gap */
+  .round-think.is-detail { margin-bottom: 0; }
   /* 灯泡图标:极轻的一个入口(低存在感,hover 才亮起来),点开展开思考全文 */
   .think-bulb {
     @apply inline-flex items-center justify-center w-[21px] h-[20px] rounded-md cursor-pointer -ml-1;
