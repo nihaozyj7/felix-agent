@@ -24,7 +24,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  *
  * 思考过程:正在思考时展开的卡片落在气泡最下方,思考结束即收成正文前的一枚灯泡,
  * 它浮在正文首行左侧、与正文第一行同排(点开在原位展开全文);点击工具调用条所在行
- * → 在该轮下方内联展开本块过程详情(思考段 + 工具调用,按发生顺序逐条)。
+ * → 在该轮下方内联展开本块过程详情(思考段 + 工具调用,按发生顺序逐条;思考段默认收起成一行头部)。
  * 块尾那张思考卡片只在折叠态出现:展开后详情区已经按发生顺序排好,再挂一份会把时间
  * 顺序打乱(夹在工具条与详情区之间)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
@@ -194,12 +194,13 @@ const detailSteps = computed<ProcessStep[]>(() => {
   const out: ProcessStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    /* 思考段逐条列出:折叠态的灯泡只给「立刻想看」,翻记录时在这里展开成卡片看全文 */
+    /* 思考段逐条列出、但默认收起成一行头部:折叠态的灯泡只给「立刻想看」,
+     * 翻记录时在这里点开看全文——详情区是时间线,十几段思考全铺开会把工具调用挤散 */
     if (s.type === 'think') {
       out.push({
         key: `think-${s.id}`,
         comp: ThinkingStep,
-        props: { text: s.text, streaming: false, expanded: true, compact: true },
+        props: { text: s.text, streaming: false, detail: true, compact: true },
       });
       continue;
     }
