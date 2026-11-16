@@ -111,7 +111,6 @@
    * 代码查看弹窗与文本预览(内容在 Portal 里,不在 .bubble 内,需单独列出) */
   .bubble,
   .step-content,
-  .think-peek,
   .codeblock,
   .code-viewer-body,
   .md-body {

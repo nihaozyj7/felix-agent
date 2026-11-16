@@ -10,6 +10,7 @@ import ToolStep from './ToolStep.vue';
 import WaveDots from './WaveDots.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
+type ThinkSeg = Extract<Seg, { type: 'think' }>;
 
 /**
  * 单轮回复块:一轮 = 「正文(完整 markdown)」+ 一条工具调用概览行。
@@ -21,7 +22,8 @@ type ToolSeg = Extract<Seg, { type: 'tool' }>;
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
  *
- * 点击工具调用条所在行 → 在该轮下方内联展开完整过程(思考段 + 工具调用详情)。
+ * 本轮的思考过程另在正文上方单独成块(可折叠,见 thinkText);
+ * 点击工具调用条所在行 → 在该轮下方内联展开工具调用详情。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
  */
@@ -42,7 +44,24 @@ const props = defineProps<{
 /** 正文段(一轮通常一段;多段时按段序依次渲染) */
 const bodySegs = computed(() => props.bodySegs);
 /** 思考段 */
-const thinkSegs = computed(() => props.segs.filter((s) => s.type === 'think'));
+const thinkSegs = computed<ThinkSeg[]>(() => props.segs.filter((s): s is ThinkSeg => s.type === 'think'));
+
+/* ---------- 思考过程(正文区,可折叠) ----------
+ * 本轮所有思考段合并成一个思考块,放在本块正文之上:
+ *  - 流式中默认展开,模型想到哪就显示到哪(限高内滚动,不挤占正文);
+ *  - 思考结束后自动收成一行「思考过程 · 最后一段话 · 字数」,点开可回看全文。
+ * 此前思考正文只能从「工具条 → 展开详情」里看到,回复一结束气泡里就没有任何思考痕迹。 */
+const thinkText = computed(() =>
+  thinkSegs.value
+    .map((s) => s.text.trim())
+    .filter(Boolean)
+    .join('\n\n')
+);
+/** 仍在思考:最后一段思考段还开着,且本块仍在流式中 */
+const thinkStreaming = computed(() => {
+  const last = thinkSegs.value[thinkSegs.value.length - 1];
+  return !!last && last.open === true && props.streaming;
+});
 /** 工具段(不含 show_files:展示附件由气泡尾部统一渲染) */
 const toolSegs = computed(() =>
   props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
@@ -135,141 +154,6 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
   return null;
 });
 
-/* ---------- 思考流预览(模型正在思考时在状态行下方内联显示) ---------- */
-/** 预览保留的正文上限:超出后从头部丢弃(丢掉的早就滑出可视区,看不出变化) */
-const PEEK_KEEP = 1200;
-
-/** 句末标点:一句话真的说完(硬边界)。换行也算一刀——压平前它确实是一行的结束 */
-const PEEK_HARD_MARKS = '。！？!?；;…';
-/** 次级标点(软边界):只在「还没有任何完整句子、正文却已经很长」时兜底,避免长时间一片空白 */
-const PEEK_SOFT_MARKS = '，,、：:';
-/** 触发软边界的正文长度阈值:短句仍在生成中就先按兵不动,免得逐字抖动 */
-const PEEK_SOFT_MIN = 120;
-/** 少于这个字数不显示预览:超短思考(只有半句话)在容器里一闪而过,
- *  反而像界面抖动,不如干脆不显示 */
-const PEEK_MIN_CHARS = 10;
-
-/**
- * 收拢思考正文里的空白:行内连续空白压成一个空格,换行保留且只保留一个。
- *
- * 模型的思考正文换行非常多(常见一句一行、段间空行),原样保留会让空行把
- * 有限的预览高度占满;但一句一行直接拼成一整段又太糊——保留一个换行当段落边界,
- * 读起来有自然断句,又不浪费行高。连续空行(段间空行)统一压成一个换行。
- * (完整思考正文的原始排版仍可点开本轮详情查看。)
- */
-function flattenPeek(text: string): string {
-  return text
-    .replace(/[^\S\n]+/g, ' ') // 行内连续空白(空格/制表/全角空格外的空白)压成一个空格
-    .replace(/[^\S\n]*\n[^\S\n]*/g, '\n') // 换行两侧的空白清掉,避免行尾空格导致额外折行
-    .replace(/\n{2,}/g, '\n') // 连续换行(段间空行)压成一个换行
-    .trim();
-}
-
-/**
- * 句子级采样(D):只取「已经说完」的部分——截到最后一个句末标点之后。
- *
- * 为什么不用「末尾 N 字」:模型吐字速度是阅读速度的十倍级,末尾窗口每个 chunk 都在变,
- * 内容整块替换、还不时把读者正看的那半句换掉,看上去就是「飞快地闪」。
- * 按句子推进后,一句话生成期间显示内容完全不变(computed 返回同一个字符串,
- * Vue 连 DOM 都不会碰),只在句号落下时前进一截,频率天然降到「几秒一次」,可以读。
- *
- * 还没有任何句末标点时返回空串(宁可先不显示,也不显示正在被切碎的半句);
- * 但正文已经很长仍无硬边界(模型输出整段无标点)时退回软边界,避免长时间空白。
- */
-function committedPeek(text: string): string {
-  let end = -1;
-  for (let i = text.length - 1; i >= 0; i--) {
-    if (PEEK_HARD_MARKS.includes(text[i])) {
-      end = i + 1;
-      break;
-    }
-  }
-  if (end < 0 && text.length >= PEEK_SOFT_MIN) {
-    for (let i = text.length - 1; i >= 0; i--) {
-      if (PEEK_SOFT_MARKS.includes(text[i])) {
-        end = i + 1;
-        break;
-      }
-    }
-  }
-  return end > 0 ? text.slice(0, end) : '';
-}
-
-/**
- * 思考流预览:模型「正在思考」时,把该思考段已说完的正文内联显示在状态行下方,
- * 让人不必点开详情就能看到模型在想什么。
- *
- * 只在「最后活动的段是仍在输出的思考段」时出现:工具执行、正文输出、回复完成后都自动消失
- * (回看全文仍走工具条展开);已经展开详情时不重复显示(展开区里就是完整思考正文)。
- */
-const thinkPeek = computed(() => {
-  if (!props.streaming || open.value) return '';
-  const s = runningSeg.value;
-  if (!s || s.type !== 'think' || !s.open || !s.text) return '';
-  const t = committedPeek(flattenPeek(s.text));
-  /* 内容太短不显示容器:短短半句话既看不清也会让气泡一鼓一瘪 */
-  if (t.length < PEEK_MIN_CHARS) return '';
-  return t.length > PEEK_KEEP ? t.slice(-PEEK_KEEP) : t;
-});
-
-/* ---------- 预览视口:固定 3 行 + rAF 缓动滚动(B) ---------- */
-/** 预览视口元素(高度固定 3 行,内容在其中向上流动) */
-const peekViewport = ref<HTMLElement | null>(null);
-let peekRaf = 0;
-
-/**
- * 把预览视口的 scrollTop 缓动追赶到底部,而不是直接跳到位。
- *
- * 句子级采样让内容一次「长高」一截(可能一两行),若直接滚到底,视觉上仍是一次硬跳;
- * 每帧只走剩余距离的 18%,约 0.2s 走完大半,读起来是文字被缓缓向上推的字幕感,
- * 视线可以跟着同一行往上走,不会丢位置。
- *
- * 内容变短(换了一个思考段、或头部超出上限被丢弃)时直接落位、不做缓动——
- * 否则会看到内容倒着往回滚;被丢弃的部分本来就在可视区上方,看不出跳变。
- */
-function settlePeekScroll() {
-  const el = peekViewport.value;
-  if (!el) return;
-  const target = Math.max(0, el.scrollHeight - el.clientHeight);
-  if (el.scrollTop > target + 1) {
-    el.scrollTop = target;
-    return;
-  }
-  cancelAnimationFrame(peekRaf);
-  const step = () => {
-    const box = peekViewport.value;
-    if (!box) {
-      peekRaf = 0;
-      return;
-    }
-    const goal = Math.max(0, box.scrollHeight - box.clientHeight);
-    const diff = goal - box.scrollTop;
-    if (Math.abs(diff) < 0.5) {
-      box.scrollTop = goal;
-      peekRaf = 0;
-      return;
-    }
-    box.scrollTop += diff * 0.18;
-    peekRaf = requestAnimationFrame(step);
-  };
-  peekRaf = requestAnimationFrame(step);
-}
-
-watch(thinkPeek, (text) => {
-  if (!text) {
-    /* 预览消失(工具开始 / 正文开始 / 回复结束):停掉未走完的缓动 */
-    cancelAnimationFrame(peekRaf);
-    peekRaf = 0;
-    return;
-  }
-  nextTick(settlePeekScroll);
-});
-
-onBeforeUnmount(() => {
-  cancelAnimationFrame(peekRaf);
-  peekRaf = 0;
-});
-
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
  * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中转圈 + 思考中/等待响应徽标),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
@@ -301,14 +185,8 @@ const detailSteps = computed<ProcessStep[]>(() => {
   const out: ProcessStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    if (s.type === 'think') {
-      out.push({
-        key: `think-${s.id}`,
-        comp: ThinkingStep,
-        props: { text: s.text, streaming: s.open, compact: true },
-      });
-      continue;
-    }
+    /* 思考过程已在本块正文区单独成块(见 thinkText),展开区里不再重复一份 */
+    if (s.type === 'think') continue;
     /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
     if (s.type === 'text') continue;
     if (s.tool === 'show_files') continue;
@@ -615,6 +493,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef" class="round-block">
+    <!-- 思考过程(正文区):本轮思考合并成一个可折叠块,流式中展开实时可见、结束后收起成一行摘要 -->
+    <ThinkingStep v-if="thinkText" class="round-think" :text="thinkText" :streaming="thinkStreaming" />
+
     <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
     <div v-if="bodySegs.length" class="round-body-row">
       <div class="round-body-main">
@@ -693,11 +574,6 @@ onBeforeUnmount(() => {
         :on-open="hasDetail ? toggle : undefined"
       />
     </div>
-
-    <!-- 思考流预览:模型正在思考时,状态行下方跟一截实时思考正文。
-         固定 3 行视口 + 句子级推进 + rAF 缓动滚动(文字缓缓上推,像字幕);
-         工具执行 / 正文输出 / 回复完成后自动消失,不占后续空间 -->
-    <div v-if="thinkPeek" ref="peekViewport" class="think-peek">{{ thinkPeek }}</div>
 
     <!-- 展开区:本轮思考过程 + 工具调用详情(未展开时完全不挂载) -->
     <div v-if="open" class="round-detail">
