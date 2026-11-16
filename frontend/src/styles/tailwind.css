@@ -988,8 +988,22 @@
   .round-status {
     @apply px-1.5 pt-0.5;
   }
-  /* 正文区的思考过程块(折叠卡片):与下方正文留一点间距 */
+  /* 正文区的思考过程块:思考中是一张展开卡片,思考结束后收成正文前的一枚灯泡图标 */
   .round-think { display: block; margin-bottom: 6px; }
+  .round-think.is-bulb { display: inline-flex; margin-bottom: -1px; }
+  /* 灯泡图标:极轻的一个入口(低存在感,hover 才亮起来),点开展开思考全文 */
+  .think-bulb {
+    @apply inline-flex items-center justify-center w-[21px] h-[20px] rounded-md cursor-pointer -ml-1;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 0;
+    padding: 0;
+    opacity: 0.75;
+    transition: opacity 150ms ease, background 150ms ease, color 150ms ease;
+  }
+  .think-bulb svg { width: 14px; height: 14px; }
+  .think-bulb:hover { opacity: 1; color: var(--text); background: var(--hover-overlay); }
+  .think-bulb:focus-visible { outline: 2px solid var(--status); outline-offset: 1px; }
   /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */
   .round-detail {
     @apply pt-1 pb-0.5;
