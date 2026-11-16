@@ -4,10 +4,10 @@ import { ThinkIcon } from './icons';
 import StepCard from './StepCard.vue';
 
 /**
- * 思考过程块(正文区,正文之上)。两种形态:
+ * 思考过程块(正文区,按段序落在它真实发生的位置)。两种形态:
  *
  *  1. 思考进行中:正常展开的卡片,想到哪显示到哪(限高内滚动并自动跟随);
- *  2. 思考结束:收成正文前的一枚灯泡图标——不占一整行、不带摘要文字,
+ *  2. 思考结束:收成一枚灯泡图标——不占一整行、不带摘要文字,
  *     点开才展开全文,再点收起。
  *
  * 目的是让正文始终是气泡的视觉主角:思考过程是「想看时能查」的入口,而不是常驻版面的一块。
@@ -19,6 +19,8 @@ const props = defineProps<{
   roundInfo?: string;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
+  /** 位于正文之后(工具循环里正文之后的思考):与正文之间留上间距,而不是给下方留间距 */
+  afterBody?: boolean;
 }>();
 
 /** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
@@ -44,7 +46,7 @@ watch(
   }
 );
 
-/** 折叠态(思考已结束且未点开):渲染成正文前的一枚灯泡图标 */
+/** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在) */
 const bulb = computed(() => !props.streaming && !open.value);
 
 const bodyRef = ref<HTMLDivElement | null>(null);
@@ -90,7 +92,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="round-think" :class="{ 'is-bulb': bulb }">
+  <div class="round-think" :class="{ 'is-bulb': bulb, 'is-after': afterBody }">
     <!-- 思考结束:只剩一枚灯泡,点开看全文 -->
     <button
       v-if="bulb"

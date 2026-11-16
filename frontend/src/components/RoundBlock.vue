@@ -22,7 +22,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
  *
- * 本轮的思考过程另在正文上方单独成块(见 thinkText):思考中展开、结束后收成灯泡图标;
+ * 本轮的思考过程按段序原位渲染(见 blockItems):思考中展开、结束后收成灯泡图标;
  * 点击工具调用条所在行 → 在该轮下方内联展开工具调用详情。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
@@ -46,21 +46,47 @@ const bodySegs = computed(() => props.bodySegs);
 /** 思考段 */
 const thinkSegs = computed<ThinkSeg[]>(() => props.segs.filter((s): s is ThinkSeg => s.type === 'think'));
 
-/* ---------- 思考过程(正文区) ----------
- * 本轮所有思考段合并成一个思考块,放在本块正文之上:
- *  - 流式中默认展开,模型想到哪就显示到哪(限高内滚动,不挤占正文);
- *  - 思考结束后收成正文前的一枚灯泡图标,点开才展开全文(见 ThinkingStep.vue)。
- * 此前思考正文只能从「工具条 → 展开详情」里看到,回复一结束气泡里就没有任何思考痕迹。 */
-const thinkText = computed(() =>
-  thinkSegs.value
-    .map((s) => s.text.trim())
-    .filter(Boolean)
-    .join('\n\n')
-);
-/** 仍在思考:最后一段思考段还开着,且本块仍在流式中 */
-const thinkStreaming = computed(() => {
-  const last = thinkSegs.value[thinkSegs.value.length - 1];
-  return !!last && last.open === true && props.streaming;
+/* ---------- 内容序列:思考过程按它在段序中的位置渲染 ----------
+ * 思考块不能统一挪到正文上方:一块里通常既有「正文之前的思考」又有「正文之后的思考」
+ * (工具循环里的中间推理),前者是正文的引子、后者是正文的补充,统一上移就把时间顺序整个颠倒了。
+ * 因此按段序原位插入,只在「正文段」处切分思考组——段落之间的工具调用不切分(工具本身已由
+ * 块尾那一条概览行统一表达),否则 think→tool→think 会散成一列灯泡。
+ * 每组思考:流式中默认展开(想到哪显示到哪,限高内滚动);结束后收成一枚灯泡图标,点开看全文。 */
+type BlockItem =
+  | { kind: 'think'; key: string; text: string; streaming: boolean; afterBody: boolean }
+  | { kind: 'body'; key: string; seg: Extract<Seg, { type: 'text' }> };
+
+const blockItems = computed<BlockItem[]>(() => {
+  const out: BlockItem[] = [];
+  const bodyById = new Map(bodySegs.value.map((b) => [b.id, b] as const));
+  let group: ThinkSeg[] = [];
+  let afterBody = false;
+  const flush = () => {
+    if (group.length === 0) return;
+    const text = group
+      .map((s) => s.text.trim())
+      .filter(Boolean)
+      .join('\n\n');
+    const key = `think-${group[0].id}`;
+    /* 仍在思考:本组最后一段思考段还开着,且本块仍在流式中 */
+    const streaming = !!props.streaming && group[group.length - 1].open === true;
+    group = [];
+    if (text) out.push({ kind: 'think', key, text, streaming, afterBody });
+  };
+  for (const s of props.segs) {
+    if (s.type === 'think') {
+      group.push(s);
+      continue;
+    }
+    if (s.type === 'text') {
+      flush();
+      afterBody = true;
+      const b = bodyById.get(s.id);
+      if (b) out.push({ kind: 'body', key: `body-${s.id}`, seg: b });
+    }
+  }
+  flush();
+  return out;
 });
 /** 工具段(不含 show_files:展示附件由气泡尾部统一渲染) */
 const toolSegs = computed(() =>
@@ -185,7 +211,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
   const out: ProcessStep[] = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    /* 思考过程已在本块正文区单独成块(见 thinkText),展开区里不再重复一份 */
+    /* 思考过程已按段序在正文区原位渲染(见 blockItems),展开区里不再重复一份 */
     if (s.type === 'think') continue;
     /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
     if (s.type === 'text') continue;
@@ -493,22 +519,27 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootRef" class="round-block">
-    <!-- 思考过程(正文区):流式中展开实时可见,思考结束后自动收成正文前的一枚灯泡图标(点开看全文) -->
-    <ThinkingStep v-if="thinkText" :text="thinkText" :streaming="thinkStreaming" />
-
-    <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
-    <div v-if="bodySegs.length" class="round-body-row">
-      <div class="round-body-main">
-        <FinalAnswer
-          v-for="b in bodySegs"
-          :key="b.id"
-          :seg="b"
-          :pk="`rb-${b.id}`"
-          plain
-          :on-open-path="onOpenPath"
-        />
+    <!-- 内容序列:思考过程与正文按段序原位渲染(正文之前的思考在上方、正文之后的在下方);
+         思考中展开实时可见,思考结束后收成灯泡图标(点开看全文) -->
+    <template v-for="it in blockItems" :key="it.key">
+      <ThinkingStep
+        v-if="it.kind === 'think'"
+        :text="it.text"
+        :streaming="it.streaming"
+        :after-body="it.afterBody"
+      />
+      <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示) -->
+      <div v-else class="round-body-row">
+        <div class="round-body-main">
+          <FinalAnswer
+            :seg="it.seg"
+            :pk="`rb-${it.seg.id}`"
+            plain
+            :on-open-path="onOpenPath"
+          />
+        </div>
       </div>
-    </div>
+    </template>
 
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
          工具条一行装得下多少条就显示多少条,放不下的更早调用才收起。整行可点开/收起本块详情。
