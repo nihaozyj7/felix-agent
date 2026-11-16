@@ -1006,6 +1006,12 @@
   .round-think.is-bulb:not(.is-after) {
     float: left;
     margin: calc(2px + 0.875 * var(--bubble-font-size, 14px)) 5px 0 0;
+    /* 必须显式抬到正文之上:正文容器 .final-answer 是 position: relative,
+     * 而按 CSS 绘画顺序定位元素绘制在浮动元素之后,整块正文会盖住这枚浮动灯泡,
+     * 命中测试全部落到正文上——表现就是「灯泡能看见但点不动」。
+     * relative(不脱流,仍是浮动)+ z-index:1 即可让灯泡重新可点。 */
+    position: relative;
+    z-index: 1;
   }
   /* float 后不再需要负外边距去抵消气泡内边距,否则灯泡会压到气泡左边框上 */
   .round-think.is-bulb:not(.is-after) .think-bulb {
