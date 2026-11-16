@@ -25,6 +25,8 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  * 思考过程:正在思考时展开的卡片落在气泡最下方,思考结束即收成正文前的一枚灯泡,
  * 它浮在正文首行左侧、与正文第一行同排(点开在原位展开全文);点击工具调用条所在行
  * → 在该轮下方内联展开本块过程详情(思考段 + 工具调用,按发生顺序逐条)。
+ * 块尾那张思考卡片只在折叠态出现:展开后详情区已经按发生顺序排好,再挂一份会把时间
+ * 顺序打乱(夹在工具条与详情区之间)。
  * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
  * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
  */
@@ -592,14 +594,19 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 块尾的思考(气泡最下方——此刻它是最新发生的动作,时间顺序思考 → 正文 → 工具依次往下长):
-         正在思考时是展开的卡片,已结束且本块还没有正文时是那枚灯泡 -->
-    <ThinkingStep v-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
-    <ThinkingStep
-      v-else-if="!bodySegs.length && doneThinkText"
-      :text="doneThinkText"
-      :streaming="false"
-      after-body
-    />
+         正在思考时是展开的卡片,已结束且本块还没有正文时是那枚灯泡。
+         工具条展开时整块不渲染:展开区里已经按发生顺序把思考与工具交替排在正确位置,
+         这里再挂一份就成了「工具条 → 思考卡片 → 展开区」,时间顺序全乱;
+         折叠态没别的地方可放,才落在这里。 -->
+    <template v-if="!open">
+      <ThinkingStep v-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
+      <ThinkingStep
+        v-else-if="!bodySegs.length && doneThinkText"
+        :text="doneThinkText"
+        :streaming="false"
+        after-body
+      />
+    </template>
 
     <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载) -->
     <div v-if="open" class="round-detail">
