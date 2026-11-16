@@ -107,6 +107,8 @@ const props = defineProps<{
   formCountdown: number;
   onAnswerForm: (callId: string, answers: string) => void;
   onCancelForm: (callId: string, answers: string) => void;
+  /** 用户在表单里开始操作 → 停止该表单的自动跳过计时 */
+  onFormInteract: (callId: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   /** 回退到此回复(截断其后对话 + 工作区代码回到该版本) */
   onRevertHere: (convId: string, msgId: string) => void;
@@ -284,7 +286,13 @@ defineExpose({ jumpToMsg, focusComposer });
       </div>
     </template>
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
-    <FormPanel :form="formAsk" :countdown="formCountdown" :on-answer="onAnswerForm" :on-cancel="onCancelForm" />
+    <FormPanel
+      :form="formAsk"
+      :countdown="formCountdown"
+      :on-answer="onAnswerForm"
+      :on-cancel="onCancelForm"
+      :on-interact="onFormInteract"
+    />
     <SendQueue :queued="queued" :on-send-now="onSendQueuedNow" :on-remove="onRemoveQueued" />
     <SuggestBar :items="suggestions" :on-pick="onPickSuggestion" :on-close="onCloseSuggestions" />
     <Composer

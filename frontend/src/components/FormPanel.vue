@@ -51,6 +51,8 @@ const props = defineProps<{
   countdown: number;
   onAnswer: (callId: string, answers: string) => void;
   onCancel: (callId: string, answers: string) => void;
+  /** 用户在表单里开始操作(点击选项/输入文字/按键)→ 调用方据此停止自动跳过倒计时 */
+  onInteract: (callId: string) => void;
 }>();
 
 /** 倒计时展示文本(mm:ss) */
@@ -74,6 +76,8 @@ const invalid = reactive<Record<string, boolean>>({});
 const hint = ref('');
 const hintWarn = ref(false);
 let hintTimer: number | undefined;
+/** 用户是否已在本表单里操作过(首次操作时通知外部停止自动跳过计时) */
+let userInteracted = false;
 const panelEl = ref<HTMLElement | null>(null);
 
 /** 多选默认值拆分:支持中英文逗号、顿号、分号 */
@@ -95,6 +99,7 @@ watch(
     extraText.value = '';
     hint.value = '';
     collapsed.value = false;
+    userInteracted = false;
     if (f) {
       for (const q of f.questions) {
         const def = (q.default ?? '').trim();
@@ -263,6 +268,14 @@ const toggleCollapse = () => {
   collapsed.value = !collapsed.value;
 };
 
+/** 用户一旦在面板里操作(点击/输入/按键),通知外部停止该表单的自动跳过计时;
+ *  只在首次操作时通知一次,后续输入不重复触发 */
+const notifyInteract = () => {
+  if (userInteracted || !props.form) return;
+  userInteracted = true;
+  props.onInteract(props.form.callId);
+};
+
 /* 快捷键:Ctrl/⌘ + Enter 提交,Esc 取消(仅在焦点位于面板内时生效) */
 const onKeydown = (e: KeyboardEvent) => {
   if (!props.form) return;
@@ -284,7 +297,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="form" ref="panelEl" class="ask-wrap">
+  <div
+    v-if="form"
+    ref="panelEl"
+    class="ask-wrap"
+    @pointerdown="notifyInteract"
+    @keydown="notifyInteract"
+    @input="notifyInteract"
+  >
     <div class="ask-card" :class="{ collapsed }" role="dialog" aria-label="表单提问">
       <!-- ============ 标题栏:点击收起 / 展开 ============ -->
       <div class="ask-head" @click="toggleCollapse">
