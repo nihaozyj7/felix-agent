@@ -204,8 +204,8 @@ function bodyOf(textIds: string[]): Extract<Seg, { type: 'text' }>[] {
 const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== 'show_files');
 
 /** 渲染分组:等待首字时(还没有任何段)给一个空块,让气泡里能显示「正在等待回复」。
- * 只含思考、既无正文也无工具调用的块在气泡里本来就没有可视内容,直接过滤掉——
- * 否则它会在气泡里留下一处空白和一条多余的块间分割线。 */
+ * 思考过程现在在气泡正文区单独成块,所以「只有思考」的块同样有可视内容,不能过滤;
+ * 真正没有可视内容的只有「空块」(段还没有到达)。 */
 const displayGroups = computed<
   { key: string; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] }[]
 >(() => {
@@ -214,7 +214,9 @@ const displayGroups = computed<
     bodySegs: bodyOf(b.textIds),
     segs: b.segs,
   }));
-  const visible = all.filter((g) => g.bodySegs.length > 0 || blockHasTool(g.segs));
+  const visible = all.filter(
+    (g) => g.bodySegs.length > 0 || blockHasTool(g.segs) || g.segs.some((s) => s.type === 'think' && !!s.text.trim())
+  );
   if (visible.length > 0) return visible;
   if (!props.msg.streaming) return [];
   /* 全被过滤掉(例如本块只有思考段):流式中仍保留一块,用来承载执行态行 */

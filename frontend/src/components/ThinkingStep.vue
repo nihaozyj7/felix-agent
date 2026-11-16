@@ -57,6 +57,26 @@ watch(
 
 const bodyRef = ref<HTMLDivElement | null>(null);
 
+/* 正文懒挂载:折叠态不把整段思考文本留在 DOM 里(历史气泡的思考动辄几万字,
+ * 长对话每个气泡都挂一份会明显抬高内存与首帧渲染成本);
+ * 收起时等折叠过渡(240ms)走完再移除,否则高度会瞬间归零、看着像闪了一下。 */
+const showBody = ref(open.value);
+let bodyTimer: number | undefined;
+watch(open, (o) => {
+  if (bodyTimer !== undefined) {
+    window.clearTimeout(bodyTimer);
+    bodyTimer = undefined;
+  }
+  if (o) {
+    showBody.value = true;
+    return;
+  }
+  bodyTimer = window.setTimeout(() => {
+    showBody.value = false;
+    bodyTimer = undefined;
+  }, 320);
+});
+
 /* 流式中内容区自动滚动到底部:按帧合并(每个 delta 都同步设置 scrollTop 会多出一次布局) */
 let scrollRaf = 0;
 watch(
@@ -73,6 +93,7 @@ watch(
 );
 onBeforeUnmount(() => {
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  if (bodyTimer !== undefined) window.clearTimeout(bodyTimer);
 });
 </script>
 
@@ -87,6 +108,6 @@ onBeforeUnmount(() => {
       {{ streaming ? '思考中…' : doneMeta }}
     </template>
     <!-- 思考正文:整段单文本节点渲染(流式时每帧只更新一个文本节点,不再逐行建 span) -->
-    <div class="thought-text" :class="{ 'thought-full': !streaming }" ref="bodyRef">{{ text }}<span v-if="streaming" class="stream-cursor" /></div>
+    <div v-if="showBody" class="thought-text" :class="{ 'thought-full': !streaming }" ref="bodyRef">{{ text }}<span v-if="streaming" class="stream-cursor" /></div>
   </StepCard>
 </template>
