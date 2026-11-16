@@ -988,13 +988,11 @@
   .round-status {
     @apply px-1.5 pt-0.5;
   }
-  /* 正文区的思考过程块:思考中是一张展开卡片,思考结束后收成一枚灯泡图标(位置随段序) */
+  /* 思考过程入口:结束态收成一枚灯泡(插在正文之前),点开原位展开成卡片 */
   .round-think { display: block; margin-bottom: 6px; }
   .round-think.is-bulb { display: inline-flex; margin-bottom: -1px; }
-  /* 正文之后的思考块(工具循环里的中间推理):间距留在它自己的上方,下方紧接正文结尾,
-   * 不再给下方留白(否则会和生产下一段内容的间距叠加) */
-  .round-think.is-after { margin-top: 8px; margin-bottom: 0; }
-  .round-think.is-after.is-bulb { margin-top: 6px; margin-bottom: 0; }
+  /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
+  .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
   /* 灯泡图标:极轻的一个入口(低存在感,hover 才亮起来),点开展开思考全文 */
   .think-bulb {
     @apply inline-flex items-center justify-center w-[21px] h-[20px] rounded-md cursor-pointer -ml-1;

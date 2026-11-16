@@ -19,7 +19,7 @@ const props = defineProps<{
   roundInfo?: string;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
-  /** 位于正文之后(工具循环里正文之后的思考):与正文之间留上间距,而不是给下方留间距 */
+  /** 位于气泡最下方(正在思考的那一段):与上方内容留出间距,而不是给下方留间距 */
   afterBody?: boolean;
 }>();
 
