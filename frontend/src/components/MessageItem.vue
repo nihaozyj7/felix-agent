@@ -204,7 +204,7 @@ function bodyOf(textIds: string[]): Extract<Seg, { type: 'text' }>[] {
 const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== 'show_files');
 
 /** 渲染分组:等待首字时(还没有任何段)给一个空块,让气泡里能显示「正在等待回复」。
- * 思考过程现在在气泡正文区单独成块,所以「只有思考」的块同样有可视内容,不能过滤;
+ * 思考过程由块内正文前那枚灯泡承担,所以「只有思考」的块同样有可视内容,不能过滤;
  * 真正没有可视内容的只有「空块」(段还没有到达)。 */
 const displayGroups = computed<
   { key: string; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] }[]
