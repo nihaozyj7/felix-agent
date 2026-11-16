@@ -51,8 +51,8 @@ export interface StreamPlayerOptions {
   tokRate: Ref<number>;
   /** 写回消息(patchMsg 绑定) */
   patch: (patch: Partial<ChatMessage>) => void;
-  /** done 后的收尾:标题生成 + 自动 git 提交 */
-  onFinished: () => void;
+  /** done 后的收尾:耗时落定 + 标题生成 + 自动 git 提交(带本次请求的用量与耗时) */
+  onFinished: (stats: ReplyStats | undefined) => void;
   /** 本轮全部结束(播放完 / 打断):发排队消息 */
   onIdle: () => void;
   /** 移除停止句柄(done 后气泡仍在播放时仍可被「停止/立即发送」收尾) */
@@ -295,7 +295,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
       if (outChars > 0) recordTokenRatio(opts.model, lastUsage.completionTokens, outChars);
       opts.tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
     }
-    opts.onFinished(); /* 标题生成 + git 提交 */
+    opts.onFinished(stats); /* 耗时落定 + 标题生成 + git 提交 */
     /* 本轮「全部结束」(接收完 + 播放完):若用户在此期间的发送已排队,自动发出队首 */
     opts.onIdle();
   };
