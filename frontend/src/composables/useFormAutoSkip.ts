@@ -6,7 +6,9 @@ import type { FormAsk } from '../components/FormPanel.vue';
  *
  * 对话开启「自动批准」时,ask_user 表单提问不再无限等待:表单出现即开始 5 分钟倒计时,
  * 到期仍未提交则自动跳过(回空,模型按「未获得回答」继续)。
- * 用户手动提交/取消、流式结束、关闭自动批准都会终止倒计时。
+ * 用户手动提交/取消、流式结束、关闭自动批准都会终止倒计时;
+ * 用户在表单里开始操作(点击选项/输入文字/按键)也会立刻终止该表单的倒计时——
+ * 人已经在填了就不该再被自动跳过,之后按普通表单无限等待。
  */
 
 export const FORM_AUTO_SKIP_MS = 5 * 60 * 1000;
@@ -29,9 +31,10 @@ export function useFormAutoSkip(opts: UseFormAutoSkipOptions) {
   const isFormPending = (callId: string): boolean =>
     Object.values(opts.formAsks.value).some((a) => a.callId === callId);
 
-  /** 停止单个表单的自动跳过倒计时(已提交/取消/超时/清理时调用) */
-  const stopFormAutoSkip = (callId: string) => {
-    formAutoDeadlines.delete(callId);
+  /** 停止单个表单的自动跳过倒计时(已提交/取消/超时/清理/用户开始操作时调用)。
+   *  返回是否真的取消了一个进行中的倒计时(未在计时时为 false,调用方可据此决定要不要提示) */
+  const stopFormAutoSkip = (callId: string): boolean => {
+    const running = formAutoDeadlines.delete(callId);
     if (formCountdowns.value[callId] !== undefined) {
       const next = { ...formCountdowns.value };
       delete next[callId];
@@ -41,6 +44,7 @@ export function useFormAutoSkip(opts: UseFormAutoSkipOptions) {
       window.clearInterval(formCountdownTimer);
       formCountdownTimer = undefined;
     }
+    return running;
   };
 
   /** 停止全部倒计时(关闭自动批准时调用,恢复手动填写) */

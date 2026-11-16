@@ -594,6 +594,12 @@ const { formCountdowns, stopFormAutoSkip, stopAllFormAutoSkips, startFormAutoSki
   },
 });
 
+/* 用户在表单里开始操作(点击选项/输入文字/按键)→ 停止该表单的自动跳过计时:
+ * 已在填写就不该再被倒计时跳过,避免填到一半被打断(未在计时则不提示) */
+const onFormInteract = (callId: string) => {
+  if (stopFormAutoSkip(callId)) toastMsg('已开始填写,自动跳过已取消');
+};
+
 
 /* ---------- 搜索(悬浮层,逻辑见 composables/useSearch) ---------- */
 const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = useSearch({
@@ -2030,6 +2036,7 @@ const toggleTheme = () =>
       :on-answer-tool-ask="answerToolAsk"
       :form-ask="activeFormAsk"
       :form-countdown="activeFormCountdown"
+      :on-form-interact="onFormInteract"
       :on-answer-form="answerForm"
       :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"
