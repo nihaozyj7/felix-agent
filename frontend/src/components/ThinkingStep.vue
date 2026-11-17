@@ -59,6 +59,10 @@ const open = ref(props.streaming);
 const mode = ref<'card' | 'bulb'>(props.streaming || props.detail ? 'card' : 'bulb');
 /** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在) */
 const bulb = computed(() => mode.value === 'bulb');
+/** 实时卡片(思考进行中、且不在详情时间线里):不渲染头部标题行——
+ *  「思考过程 · 思考中…」与工具条尾部的执行态重复,正文本身就是最好的说明。
+ *  思考一结束就收成灯泡,所以这里也不缺收起入口。 */
+const headless = computed(() => !props.detail && props.streaming);
 
 const bodyRef = ref<HTMLDivElement | null>(null);
 /** 根元素(灯泡 ↔ 卡片过渡作用在它身上:高度从 0 长出来 / 收回去) */
@@ -219,6 +223,7 @@ onBeforeUnmount(() => {
       v-else
       class-name="thought"
       :compact="compact"
+      :headless="headless"
       :open="open"
       :on-toggle="onToggle"
     >
