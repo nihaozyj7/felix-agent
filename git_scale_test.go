@@ -1,0 +1,140 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+/* ================= 影子仓库规模熔断 ================= */
+
+// TestShadowRepoScaleCircuitBreakerFiles 文件数超限:不建仓、不提交,对话快照照常保存
+func TestShadowRepoScaleCircuitBreakerFiles(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-scale-files"
+	ws := a.CreateWorkspace(conv)
+	if ws == "" {
+		t.Fatal("无工作区")
+	}
+
+	// 调小阈值,避免真的造两万个文件
+	oldFiles, oldBytes := shadowRepoMaxFiles, shadowRepoMaxFileBytes
+	shadowRepoMaxFiles, shadowRepoMaxFileBytes = 3, int64(1<<20)
+	defer func() { shadowRepoMaxFiles, shadowRepoMaxFileBytes = oldFiles, oldBytes }()
+
+	for i := 0; i < 5; i++ {
+		name := filepath.Join(ws, fmt.Sprintf("f%d.txt", i))
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[{"role":"user","content":"hi"}]`))
+	if !r.Ok {
+		t.Fatalf("熔断应视为成功(不报错): %+v", r)
+	}
+	if r.Committed {
+		t.Fatalf("熔断后不应产生提交: %+v", r)
+	}
+	if !strings.Contains(r.Message, "超出内置版本管理上限") {
+		t.Fatalf("熔断提示缺失: %q", r.Message)
+	}
+	// 对话快照必须照常落盘(熔断只管版本快照)
+	snapPath, err := convSnapshotPath(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(snapPath); err != nil {
+		t.Fatalf("熔断不应影响对话快照: %v", err)
+	}
+	// 不创建仓库目录
+	gitDir, err := gitDirFor(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(gitDir); !os.IsNotExist(err) {
+		t.Fatalf("熔断后不应创建 git 目录: %v", err)
+	}
+	if reason := shadowRepoDisabledReason(conv); reason == "" {
+		t.Fatal("熔断标记未写入")
+	}
+
+	// 标记生效:删掉多余文件后仍不建仓、不提交(不重新探测)
+	for i := 1; i < 5; i++ {
+		_ = os.Remove(filepath.Join(ws, fmt.Sprintf("f%d.txt", i)))
+	}
+	r2 := a.CommitWorkspace(conv, "第二次", "", json.RawMessage(`[{"role":"user","content":"hi2"}]`))
+	if r2.Committed {
+		t.Fatalf("熔断标记应持续生效: %+v", r2)
+	}
+	if _, err := os.Stat(gitDir); !os.IsNotExist(err) {
+		t.Fatalf("熔断标记生效时不应创建 git 目录: %v", err)
+	}
+}
+
+// TestShadowRepoScaleCircuitBreakerFileSize 单文件超限同样熔断
+func TestShadowRepoScaleCircuitBreakerFileSize(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-scale-bytes"
+	ws := a.CreateWorkspace(conv)
+
+	oldFiles, oldBytes := shadowRepoMaxFiles, shadowRepoMaxFileBytes
+	shadowRepoMaxFiles, shadowRepoMaxFileBytes = 20000, 16
+	defer func() { shadowRepoMaxFiles, shadowRepoMaxFileBytes = oldFiles, oldBytes }()
+
+	if err := os.WriteFile(filepath.Join(ws, "big.bin"), make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[]`))
+	if r.Committed || !strings.Contains(r.Message, "超出内置版本管理上限") {
+		t.Fatalf("单文件超限应熔断: %+v", r)
+	}
+	if !strings.Contains(r.Message, "B)") && !strings.Contains(r.Message, "KB)") {
+		t.Fatalf("提示应包含体积: %q", r.Message)
+	}
+}
+
+// TestShadowRepoScaleWithinLimit 未超限时正常建仓提交
+func TestShadowRepoScaleWithinLimit(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-scale-ok"
+	ws := a.CreateWorkspace(conv)
+
+	oldFiles, oldBytes := shadowRepoMaxFiles, shadowRepoMaxFileBytes
+	shadowRepoMaxFiles, shadowRepoMaxFileBytes = 20000, int64(1<<20)
+	defer func() { shadowRepoMaxFiles, shadowRepoMaxFileBytes = oldFiles, oldBytes }()
+
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[]`))
+	if !r.Committed {
+		t.Fatalf("未超限应正常提交: %+v", r)
+	}
+	if reason := shadowRepoDisabledReason(conv); reason != "" {
+		t.Fatalf("未超限不应熔断: %q", reason)
+	}
+}
+
+// TestHumanBytes 体积格式化的档位
+func TestHumanBytes(t *testing.T) {
+	cases := []struct {
+		in   int64
+		want string
+	}{
+		{512, "512B"},
+		{2048, "2.0KB"},
+		{3 << 20, "3.0MB"},
+		{2 << 30, "2.0GB"},
+	}
+	for _, c := range cases {
+		if got := humanBytes(c.in); got != c.want {
+			t.Errorf("humanBytes(%d)=%q want %q", c.in, got, c.want)
+		}
+	}
+}

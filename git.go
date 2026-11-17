@@ -417,6 +417,14 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: "git 目录不可用"}
 	}
+	/* 规模熔断:首次建仓前探测一次工作区规模,超限则整体关闭该对话的自动快照;
+	 * 已判定熔断的对话直接读标记,不再重复探测(见 git_scale.go) */
+	if reason := shadowRepoDisabledReason(convId); reason != "" {
+		return CommitResult{Ok: true, Message: reason}
+	}
+	if reason := checkShadowRepoScale(convId, ws, gitDir); reason != "" {
+		return CommitResult{Ok: true, Message: reason}
+	}
 	repo, err := ensureGitRepo(ws, gitDir)
 	if err != nil {
 		return CommitResult{Message: "git 仓库初始化失败:" + err.Error()}
