@@ -1049,6 +1049,28 @@ const sendPrompt = (
         /* agent:检测到回复疑似被中断,已自动续跑 */
         toastMsg(ev.content || '检测到回复被中断,已自动继续');
         break;
+      case 'guidance':
+        /* agent:引导已被模型下一次请求消费(投递时已给过提示,这里不再打扰) */
+        break;
+      case 'guidance_lost': {
+        /* agent:引导投递后本轮恰好结束,没能进入模型上下文 → 撤掉刚插的气泡,
+         * 退回排队(它会在本轮收尾时正常发出,那时再作为普通用户消息出现) */
+        const gText = ev.content || '';
+        const gConv = ev.convId || convId;
+        if (!gText) break;
+        setChat((s) => ({
+          ...s,
+          conversations: s.conversations.map((c) => {
+            if (c.id !== gConv) return c;
+            const idx = c.messages.map((m) => m.guide && m.text === gText).lastIndexOf(true);
+            if (idx < 0) return c;
+            return { ...c, messages: c.messages.filter((_, i) => i !== idx) };
+          }),
+        }));
+        enqueueSend(gConv, gText, [], [], []);
+        toastMsg('本轮回复刚好结束,引导已改为排队发送');
+        break;
+      }
       case 'model_retry':
     case 'ctx_budget': { const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 }; if (b.limit > 0) ctxBudget.value = b; break; }
         /* agent:模型调用失败(网络波动等),正在自动重试 */
@@ -1132,13 +1154,42 @@ const sendPrompt = (
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, flushQueue, sendQueuedNow, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, removeQueued, flushQueue, guideQueued, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
-  /* 用箭头延迟求值:dispatchSend / stopConvStream 在下方定义 */
+  /* 用箭头延迟求值:dispatchSend / stopConvStream / setChat 都在下方定义 */
   onDispatch: (convId, text, images, videos, files) => dispatchSend(convId, text, images, videos, files),
   onStop: (convId) => stopConvStream(convId),
+  /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加),
+   * 成功后在气泡列表里留一条带「引导」标记的用户消息 */
+  onGuide: async (convId, text) => {
+    const goApi = window.go?.main?.App;
+    if (!goApi?.InjectGuidance) return false;
+    let ok = false;
+    try {
+      ok = await goApi.InjectGuidance(convId, text);
+    } catch {
+      return false;
+    }
+    if (!ok) return false;
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: [
+                ...c.messages,
+                { id: uid(), role: 'user', time: nowTime(), text, guide: true } as ChatMessage,
+              ],
+            }
+          : c
+      ),
+    }));
+    toastMsg('引导已投递,模型下一次请求时生效');
+    return true;
+  },
 });
 
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
@@ -2058,7 +2109,7 @@ const toggleTheme = () =>
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :queued="activeId ? queuedFor(activeId) : []"
-      :on-send-queued-now="(queueId: string) => { if (activeId) sendQueuedNow(activeId, queueId); }"
+      :on-guide-queued="(queueId: string) => { if (activeId) guideQueued(activeId, queueId); }"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
       :suggestions="activeFollowups"
       :on-pick-suggestion="pickFollowup"

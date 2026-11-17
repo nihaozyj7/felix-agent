@@ -255,11 +255,23 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	ctx, cancel := context.WithCancel(parent)
 	e.mu.Lock()
 	e.streams[req.RequestId] = cancel
+	// 对话 → 正在运行的请求:引导注入按对话寻址(前端只持有对话 id)
+	e.convStream[req.ConvId] = req.RequestId
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
 		delete(e.streams, req.RequestId)
+		if e.convStream[req.ConvId] == req.RequestId {
+			delete(e.convStream, req.ConvId)
+		}
+		// 收尾时仍未消费的引导:已经没有下一次请求可用了,交回前端退回普通发送,
+		// 否则这条引导会被静默丢弃(用户以为发出去了,模型永远看不到)。
+		left := e.guidance[req.RequestId]
+		delete(e.guidance, req.RequestId)
 		e.mu.Unlock()
+		for _, g := range left {
+			e.host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+		}
 	}()
 
 	// 上下文
@@ -347,6 +359,14 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
+		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
+		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
+		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
+			for _, g := range gs {
+				messages = append(messages, map[string]any{"role": "user", "content": g})
+				e.host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+			}
+		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
 		// 供微压缩水位线与埋点使用。
 		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
@@ -624,6 +644,19 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 无工具调用 → 可能结束;先做异常中断检测(自动续跑)
 		if len(resp.ToolCalls) == 0 {
 			closeTextSeg()
+
+			// 用户在模型输出期间投递了引导:本轮答复只是中间产物,留作 assistant
+			// 消息后继续跑同一任务(引导由下一轮开头的 drain 追加进消息序列)。
+			if ctx.Err() == nil && e.hasGuidance(req.RequestId) {
+				if strings.TrimSpace(resp.Content) != "" || resp.Reasoning != "" {
+					assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
+					if resp.Reasoning != "" {
+						assistantMsg["reasoning_content"] = resp.Reasoning
+					}
+					messages = append(messages, assistantMsg)
+				}
+				continue
+			}
 
 			// 异常中断检测,分两级:
 			// 1. 硬性截断(没收到 [DONE] / finish_reason=length)——上游明确给出的

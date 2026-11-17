@@ -60,8 +60,8 @@ const props = defineProps<{
   onStop: () => void;
   /** 排队待发送的消息(在输入区上方以列表展示) */
   queued: QueuedSend[];
-  /** 立即发送某条排队消息(打断当前轮并马上发出) */
-  onSendQueuedNow: (queueId: string) => void;
+  /** 把某条排队消息作为「引导」投递给正在进行的回复(不打断本轮) */
+  onGuideQueued: (queueId: string) => void;
   /** 把某条排队消息移出队列 */
   onRemoveQueued: (queueId: string) => void;
   /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹),
@@ -293,7 +293,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-cancel="onCancelForm"
       :on-interact="onFormInteract"
     />
-    <SendQueue :queued="queued" :on-send-now="onSendQueuedNow" :on-remove="onRemoveQueued" />
+    <SendQueue :queued="queued" :busy="streaming" :on-guide="onGuideQueued" :on-remove="onRemoveQueued" />
     <SuggestBar :items="suggestions" :on-pick="onPickSuggestion" :on-close="onCloseSuggestions" />
     <Composer
       ref="composerRef"

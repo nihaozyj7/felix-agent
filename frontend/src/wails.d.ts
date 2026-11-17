@@ -83,6 +83,8 @@ export interface WailsStreamEvent {
     | 'loop_detected'
     | 'context_compacted'
     | 'auto_continue' // agent:回复疑似被中断,已自动续跑
+    | 'guidance' // agent:用户投递的引导已被并入模型本次请求
+    | 'guidance_lost' // agent:引导没赶上下一次请求(本轮刚结束),前端退回排队
     | 'model_retry' // agent:模型调用失败,正在自动重试
     | 'ctx_budget' | 'done'
     | 'error';
@@ -280,6 +282,9 @@ declare global {
         App: {
           StartStream: (req: WailsStreamRequest) => void;
           StopStream: (requestId: string) => void;
+          /** 引导注入:把一条纠错消息投递给该对话正在进行的回复(不打断本轮,
+           *  引擎在模型下一次请求前作为 user 消息追加);false = 当前没有运行中的回复 */
+          InjectGuidance: (convId: string, text: string) => Promise<boolean>;
           /** 关闭保护:有进行中的任务时宿主拦下关闭,用户确认「仍然关闭」后调用本方法放行 */
           ConfirmQuit: () => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
