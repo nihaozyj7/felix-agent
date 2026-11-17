@@ -1041,6 +1041,13 @@
   .round-think.is-bulb:not(.is-after) .think-bulb {
     margin-left: 0;
   }
+  /* 过程折叠入口正下方那一组的首段正文没有上间距(见 theme.css),而上一条灯泡定位公式里
+   * 的 12px 正是首段上间距:这里同步减掉,否则灯泡比正文首行低 12px、浮到第二行去。
+   * 作用域与 theme.css 那条压段落间距的规则严格一致。 */
+  .ai-reply-body.has-process-fold > .process-fold + .round-block .round-think.is-bulb:not(.is-after),
+  .ai-reply-body.has-process-fold > .process-fold + .fold-slot > .round-block:first-child .round-think.is-bulb:not(.is-after) {
+    margin-top: calc(0.875 * var(--bubble-font-size, 14px) - 10px);
+  }
   /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
   .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
   /* 详情时间线里的思考行:与工具调用行同一种紧凑行,块间空白交给 .process-steps 的 gap */
@@ -1095,6 +1102,8 @@
     margin-inline: 0;
     padding-inline: 0;
   }
+  /* 入口与下方正文的间距:见 theme.css 里「过程折叠入口下方的首段正文」那条——
+   * 段落 margin 的唯一生效点在那边(@layer 之外),写在这层里压不过它。 */
   .process-fold .process-fold-text {
     @apply flex-none whitespace-nowrap;
   }
