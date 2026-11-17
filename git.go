@@ -437,22 +437,32 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	// 其余忽略规则完全沿用用户自己的 git 配置(.gitignore + core.excludesFile,详见 userExcludePatterns)
 	wt.Excludes = shadowRepoExcludes()
 	dropTrackedMemoryFiles(repo)
-	// 先看有没有实质改动,无改动直接跳过(避免对大型工作区全量 add + 提交)
-	st, err := wt.Status()
-	if err != nil {
-		return CommitResult{Message: err.Error()}
+	/* 候选集替代全量 Status:go-git 的 Status 会把工作区每个文件读出来算哈希,
+	 * 几万文件的大工作区里每轮对话结束都要读上 GB 内容(见 git_candidates.go)。
+	 * 这里只对「mtime 变过的文件」与「索引里有、磁盘上已没了的文件」动手。 */
+	since := headCommitTime(repo)
+	tracked := trackedPaths(repo)
+	changed, removed := commitCandidates(ws, since, tracked)
+	if len(changed) == 0 && len(removed) == 0 {
+		return noChangeResult(repo)
 	}
-	if st.IsClean() {
-		head, _ := repo.Head()
-		h := ""
-		if head != nil {
-			// 返回完整 hash(前端把它记到该条回复上,供「回退到此回复」精确 reset)
-			h = head.Hash().String()
+	before := indexHashes(repo, allCandidatePaths(changed, removed))
+	for _, p := range changed {
+		if _, err := wt.Add(p); err != nil {
+			// 候选文件在遍历与 add 之间被删掉(临时文件)时,不该让整次提交失败
+			if _, serr := os.Stat(filepath.Join(ws, filepath.FromSlash(p))); serr != nil {
+				continue
+			}
+			return CommitResult{Message: "git add 失败:" + err.Error()}
 		}
-		return CommitResult{Hash: h, Committed: false, Ok: true, Message: "无改动,跳过提交"}
 	}
-	if err := wt.AddWithOptions(&git.AddOptions{All: true}); err != nil {
-		return CommitResult{Message: "git add 失败:" + err.Error()}
+	for _, p := range removed {
+		// 索引里已无该条目(如已被摘除的记忆文件)时 Remove 会报错,忽略即可
+		_, _ = wt.Remove(p)
+	}
+	if !indexChanged(repo, before, changed, removed) {
+		// mtime 变了但内容没变(touch、重写同样内容):不产生空提交
+		return noChangeResult(repo)
 	}
 
 	title = strings.TrimSpace(title)
