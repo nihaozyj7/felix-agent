@@ -205,6 +205,11 @@ body {
   width: 1em;
   height: 1em;
   margin-left: 4px;
+  /* 净占位为 0:圆点本身 1em + 左侧 4px如果计入行宽，
+   * 正文最长一行恰好接近气泡可用宽度时，这几十 px
+   * 会把最后几个字挤到下一行(完成后光标消失同一句话又能排成一行)。
+   * 负外边距抵消掉自身宽与左侧间隙，行内净占位为 0；圆点在视觉上仍在文字后 4px处。 */
+  margin-right: calc(-1em - 4px);
   vertical-align: -0.22em;
   border-radius: 50%;
   background: var(--status);
