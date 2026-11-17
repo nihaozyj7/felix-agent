@@ -360,6 +360,50 @@
   .ai-reply-body {
     @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
   }
+  /* ---- 引导(回复进行中投递的纠错消息)----
+   * 画在 AI 气泡末尾的一行:左侧「引导」小标 + 正文(默认单行截断)+ 投递时刻;
+   * 点击展开全文,展开态换行并保留原格式。 */
+  .msg-guides {
+    @apply flex flex-col gap-1 mt-0.5 min-w-0;
+    /* 引导不参与气泡宽度计算:引导常是长长一段,若让它撑开 fit-content,
+     * 一两句短正文的气泡也会被拉到 90% 上限、看着空荡。width:0 + min-width:100%
+     * 让它只跟随气泡既有宽度,长文本在该宽度内截断。 */
+    width: 0;
+    min-width: 100%;
+  }
+  .msg-guide {
+    @apply flex items-baseline gap-1.5 min-w-0 px-2 py-1 rounded-md text-[12px] cursor-pointer select-none;
+    background: color-mix(in srgb, var(--status) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--status) 20%, transparent);
+    color: var(--text);
+  }
+  .msg-guide:hover {
+    background: color-mix(in srgb, var(--status) 14%, transparent);
+  }
+  /* 引导不参与气泡宽度计算:单行截断时才不会被长文本撑宽或反过来把短内容压窄 */
+  .msg-guide-tag {
+    @apply flex-none text-[10px] leading-none px-1 py-0.5 rounded;
+    color: var(--status);
+    border: 1px solid color-mix(in srgb, var(--status) 35%, transparent);
+    align-self: center;
+  }
+  .msg-guide-text {
+    @apply flex-1 min-w-0 truncate;
+    line-height: 1.55;
+  }
+  .msg-guide.open .msg-guide-text {
+    @apply whitespace-pre-wrap break-words;
+  }
+  /* 展开成多行后,标签跟着第一行走而不是吊在中间 */
+  .msg-guide.open .msg-guide-tag {
+    align-self: flex-start;
+  }
+  .msg-guide-time {
+    @apply flex-none text-[10px] tracking-[0.02em] select-none;
+    color: var(--text-secondary);
+    align-self: center;
+  }
+
   /* ---- 中断提示条(异常中断 / 用户主动停止)----
    * 常驻在气泡下方:左侧色条区分类型(错误红 / 停止琥珀),
    * 右侧「查看详情」「继续」两个小按钮,详情展开为等宽文本块。 */

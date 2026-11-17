@@ -182,13 +182,26 @@ export interface ChatMessage {
   inContext?: boolean;
   /** 非正常结束信息(异常中断 / 用户停止;正常完成的回复没有该字段) */
   interrupt?: InterruptInfo;
-  /** 用户消息是「引导」:在本轮回复进行中投递,不打断对话(见 useSendQueue.guideQueued)。
-   *  气泡时间戳旁显示「引导」徽标,与普通发送区分。 */
+  /** 用户消息是「引导」:本轮回复进行中投递的纠错消息(旧数据形态)。
+   *  新数据不再留独立用户气泡:引导挂在 AI 回复气泡内(见 guides),这里仅兼容旧对话。 */
   guide?: boolean;
+  /** AI 回复进行中投递的引导(不打断本轮):渲染在该条 AI 气泡内的一行提示,
+   *  与独立用户气泡区分,溢出截断、点击展开全文。 */
+  guides?: GuideNote[];
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;
   /** agent 工具调用过程(仅 agent 模式 AI 消息) */
   steps?: AgentStep[];
+}
+
+/** 一条「引导」记录(回复进行中投递的纠错消息,不打断本轮,见 useSendQueue.guideQueued) */
+export interface GuideNote {
+  /** 引导正文(用户原话) */
+  text: string;
+  /** 投递时刻(HH:MM) */
+  time: string;
+  /** 投递时刻时间戳(ms;旧数据可能缺失) */
+  ts?: number;
 }
 
 /** agent 工具调用步骤(渲染在 AI 气泡上方的时间线) */
