@@ -944,13 +944,17 @@
     color: var(--status);
     opacity: 0.6;
   }
-  /* 减少动效时过程折叠直接切换(不淡入淡出;收起的高度过渡同时失效,脚本按固定时长收尾) */
+  /* 减少动效时过程折叠 / 块内详情都直接切换(不淡入淡出;收起的高度过渡同时失效,
+   * 脚本按固定时长收尾或直接跳过过渡) */
   @media (prefers-reduced-motion: reduce) {
     .fold-slot > *,
-    .fold-slot.closing > * {
+    .fold-slot.closing > *,
+    .round-detail > .process-steps > *,
+    .round-detail.closing > .process-steps > * {
       animation: none;
     }
-    .fold-slot.closing {
+    .fold-slot.closing,
+    .round-detail.closing {
       transition: none;
     }
   }
@@ -1052,6 +1056,26 @@
   /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */
   .round-detail {
     @apply pt-1 pb-0.5;
+  }
+  /* 展开动画:步骤逐条淡入上移。复用过程折叠区的 fold-in(位移同样 4px,曲线上一致),
+   * 节奏略紧一些——这里条目比整组正文密。--i 由脚本按顺序写入并限幅,步骤再多也不排队等。 */
+  .round-detail > .process-steps > * {
+    animation: fold-in 200ms var(--ease-out-soft) both;
+    animation-delay: calc(var(--i, 0) * 28ms);
+  }
+  /* 收起动画:高度由脚本钉住起始值再过渡到 0,过渡期间裁切;子项倒序淡出(--o 由脚本写入,
+   * 贴着最后一条的先消失),播完由脚本一次性移除 DOM。上内边距同时收掉,否则高度归零后
+   * 还会剩 4px 空白把下方内容顶开。 */
+  .round-detail.closing {
+    overflow: hidden;
+    padding-top: 0;
+    padding-bottom: 0;
+    transition: height 220ms var(--ease-out-soft), padding 220ms var(--ease-out-soft);
+  }
+  .round-detail.closing > .process-steps > * {
+    animation: fold-out 120ms var(--ease-out-soft) both;
+    animation-delay: calc(var(--o, 0) * 16ms);
+    pointer-events: none;
   }
 
   /* ---- 整条回复的过程折叠(MessageItem) ----
