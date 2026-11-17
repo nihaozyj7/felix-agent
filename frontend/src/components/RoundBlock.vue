@@ -69,7 +69,11 @@ const liveThink = computed<ThinkSeg | undefined>(() => {
   if (!props.streaming) return undefined;
   const list = thinkSegs.value;
   const last = list[list.length - 1];
-  return last && last.open ? last : undefined;
+  if (!last || !last.open) return undefined;
+  /* 思考段在模型吐出第一个 token 之前就已建立(text 为空,见 streamModel 的 think_begin):
+   * 此刻不能渲染卡片,否则取消展开的卡片先占一块空白区域,等很久才出现文字。
+   * 空档期的执行态由工具条的「思考中」徽标 / 状态行表达,信息不丢。 */
+  return last.text.trim() ? last : undefined;
 });
 /** 已结束的思考:合并成一份文本,交给正文前的那枚灯泡 */
 const doneThinkText = computed(() =>
