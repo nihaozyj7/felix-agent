@@ -94,13 +94,70 @@ function scrollBox(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+/* ---------- 详情区的展开 / 收起过渡 ----------
+ * 展开:步骤逐条淡入上移(--i 由脚本写入,错峰上限 6 档,与过程折叠区同一套节奏)。
+ * 收起:先钉住当前高度再过渡到 0、子项倒序淡出,动画播完才拆 DOM —— 直接用 v-if 拆掉会高度骤降。
+ * 减少动效时两段过渡全部跳过,退回瞬时切换(与过程折叠区一致)。 */
+/** 收起动画进行中(过渡期间展开区仍挂载,工具行继续保持吸顶,不闪) */
+const detailClosing = ref(false);
+/** 展开区容器(量高度做收起过渡) */
+const detailRef = ref<HTMLElement | null>(null);
+/** 收起过渡总时长:与 .round-detail.closing 的 height 220ms 对齐。
+ *  不用 transitionend 收尾:减少动效或零高度时那个事件不保证会来。 */
+const DETAIL_CLOSE_MS = 260;
+let detailCloseTimer = 0;
+onBeforeUnmount(() => window.clearTimeout(detailCloseTimer));
+
+const reduceMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** 给展开区里的步骤写错峰序号(展开 --i 正序淡入、收起 --o 倒序淡出) */
+function markDetailSteps() {
+  const box = detailRef.value;
+  if (!box) return;
+  const steps = Array.from(box.querySelectorAll<HTMLElement>('.process-steps > *'));
+  steps.forEach((el, i) => {
+    el.style.setProperty('--i', String(Math.min(i, 6)));
+    el.style.setProperty('--o', String(Math.min(Math.max(steps.length - 1 - i, 0), 5)));
+  });
+}
+
+const expandDetail = async () => {
+  window.clearTimeout(detailCloseTimer);
+  detailClosing.value = false;
+  open.value = true;
+  await nextTick();
+  markDetailSteps();
+};
+
+const collapseDetail = () => {
+  const box = detailRef.value;
+  if (!box || reduceMotion()) {
+    open.value = false;
+    return;
+  }
+  if (detailClosing.value) return;
+  detailClosing.value = true;
+  /* 先钉住当前高度并强制 reflow:否则「起始高度」与「0」落在同一帧会被合并,过渡不会触发 */
+  box.style.height = `${box.scrollHeight}px`;
+  void box.offsetHeight;
+  box.style.height = '0px';
+  detailCloseTimer = window.setTimeout(() => {
+    box.style.height = '';
+    open.value = false;
+    detailClosing.value = false;
+  }, DETAIL_CLOSE_MS);
+};
+
 const toggle = () => {
-  if (!hasDetail.value) return;
+  /* 收起过渡进行中(260ms)内不再接受点击:此刻高度已被脚本钉住,重开会与过渡打架 */
+  if (!hasDetail.value || detailClosing.value) return;
   /* 切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致)。
    * 详情一次插入可达上千 px,不锁的话浏览器滚动锚定与列表的「跟随底部 / 高度补测校正」
    * 会把视口挪走——表现为「点开详情后视口跳到中间」,而不是「从工具条下方往下展开」。 */
   scrollBox(rootRef.value)?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
-  open.value = !open.value;
+  if (open.value) collapseDetail();
+  else void expandDetail();
 };
 
 /** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带转圈。
@@ -599,7 +656,7 @@ onBeforeUnmount(() => {
          工具条展开时整块不渲染:展开区里已经按发生顺序把思考与工具交替排在正确位置,
          这里再挂一份就成了「工具条 → 思考卡片 → 展开区」,时间顺序全乱;
          折叠态没别的地方可放,才落在这里。 -->
-    <template v-if="!open">
+    <template v-if="!open && !detailClosing">
       <ThinkingStep v-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
       <ThinkingStep
         v-else-if="!bodySegs.length && doneThinkText"
@@ -609,8 +666,14 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载) -->
-    <div v-if="open" class="round-detail">
+    <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载)。
+         收起时先播过渡(高度收拢 + 子项倒序淡出),动画结束才拆掉 DOM,两个方向的高度变化都是连续的。 -->
+    <div
+      v-if="open || detailClosing"
+      ref="detailRef"
+      class="round-detail"
+      :class="{ closing: detailClosing }"
+    >
       <div class="process-steps">
         <component v-for="st in detailSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
       </div>
