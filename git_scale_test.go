@@ -138,3 +138,43 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+// TestShadowRepoScaleIgnoresGitignored 用户 .gitignore 排除掉的大文件/目录
+// 不计入熔断口径:用户已经治理过工作区,不该被误判成「超大项目」
+func TestShadowRepoScaleIgnoresGitignored(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-scale-ignored"
+	ws := a.CreateWorkspace(conv)
+
+	if err := os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("work/\nbig.bin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		name := filepath.Join(ws, "work", fmt.Sprintf("%d.txt", i))
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ws, "big.bin"), make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "small.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	oldFiles, oldBytes := shadowRepoMaxFiles, shadowRepoMaxFileBytes
+	shadowRepoMaxFiles, shadowRepoMaxFileBytes = 3, int64(16)
+	defer func() { shadowRepoMaxFiles, shadowRepoMaxFileBytes = oldFiles, oldBytes }()
+
+	r := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[]`))
+	if !r.Committed {
+		t.Fatalf("被忽略的大文件不应触发熔断: %+v", r)
+	}
+	if reason := shadowRepoDisabledReason(conv); reason != "" {
+		t.Fatalf("不应熔断: %q", reason)
+	}
+}

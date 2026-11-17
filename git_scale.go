@@ -67,35 +67,18 @@ func markShadowRepoDisabled(convId, reason string) {
 	_ = os.WriteFile(p, []byte(reason), 0o644)
 }
 
-// scanWorkspaceScale 统计工作区文件数与最大单文件字节数。
-// 只需要判定「是否越界」,所以越界后立刻停止遍历(count/maxSize 只作提示用,
-// 越界时是下界);读取失败的单条忽略,不让无权限的子目录卡住整次探测。
+// scanWorkspaceScale 统计「会被纳入版本管理」的文件数与最大单文件字节数。
+// 口径必须与提交侧一致:用户 .gitignore 排除掉的大文件与解包目录不算数 ——
+// 否则用户明明已经治理过工作区,程序还按原始体积误判熔断,把该有的版本历史砍掉。
 func scanWorkspaceScale(ws string) (files int, maxSize int64) {
-	count := 0
-	var biggest int64
-	_ = filepath.WalkDir(ws, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	ignore := newWorkspaceIgnore(ws, shadowRepoExcludes())
+	ignore.walk(ws, nil, func(rel string, info fs.FileInfo) {
+		files++
+		if sz := info.Size(); sz > maxSize {
+			maxSize = sz
 		}
-		if d.IsDir() {
-			// 影子仓库的工作区里不该有 .git,但用户可能自己放了一个,跳过它
-			if path != ws && d.Name() == ".git" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		count++
-		if info, ierr := d.Info(); ierr == nil {
-			if sz := info.Size(); sz > biggest {
-				biggest = sz
-			}
-		}
-		if count > shadowRepoMaxFiles || biggest > shadowRepoMaxFileBytes {
-			return fs.SkipAll
-		}
-		return nil
 	})
-	return count, biggest
+	return files, maxSize
 }
 
 // checkShadowRepoScale 首次建仓前的规模检查:超限则落熔断标记并返回非空原因。
