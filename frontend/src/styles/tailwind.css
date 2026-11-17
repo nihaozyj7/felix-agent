@@ -1104,6 +1104,15 @@
   .process-fold {
     margin-inline: 0;
     padding-inline: 0;
+    /* 上下内边距由 4px 收到 1px:这一行只是过程折叠的入口,原来上下各 4px 让它在
+     * 气泡顶部显得很占地方(整行 25px,里面的文字只有 11.5px)。收紧后整行约 19px,
+     * 可点区域仍覆盖整行宽度,点击手感不变。 */
+    padding-top: 1px;
+    padding-bottom: 1px;
+    /* 再整体上移 3px:卡片内边距(padding-top 10px)在这条入口上方叠出 11px 空白,
+     * 气泡顶部看着就是空的。负外边距把这一行拉进卡片内边距区,顶部留白收到 8px。
+     * 只在收起态生效——展开态它是 sticky 吸顶行,负外边距会让吸顶时往上露出 3px 缝隙。 */
+    margin-top: -3px;
     /* 整行(图标 + 文案 + 箭头)再往右微调 2px:图标是 13px 的图形,与 14px 见方的文字
      * 摆在同一左缘时,墨迹重心偏外、看上去像「图标比正文更靠左」。整体内收 2px 后
      * 与下方正文读起来是一条竖线;hover 底色仍铺满整行,不出现半截高亮。 */
@@ -1118,7 +1127,15 @@
   .process-fold .round-tools-chevron { transform: rotate(0deg); }
   .process-fold.open .round-tools-chevron { transform: rotate(180deg); }
   /* 展开态吸顶的层级高于块内工具条,两者同时吸顶时入口垫在上面,不会互相盖住 */
-  .process-fold.open { z-index: 4; }
+  /* 展开态是吸顶行:取消收起态那 3px 上移,否则吸顶时会往上露出 3px 缝隙、
+   * 把滚动内容透出来。 */
+  .process-fold.open { z-index: 4; margin-top: 0; }
+  /* 收起态:入口与下方正文之间再收 2px(盒子间距 6px -> 4px)。首段正文的上边距
+   * 已在 theme.css 里压平,所以这里减的就是纯视觉间隙,入口与正文贴成一块,
+   * 不再像两块分开的内容。展开态不适用(那时下方是折叠区,不是正文)。 */
+  .process-fold:not(.open) + .round-block {
+    margin-top: -2px;
+  }
   /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口的高度(行高约 25px + 2px 间隙) */
   .ai-reply-body.has-process-fold .round-block .round-tools.open { top: 27px; }
   /* 折叠区(仅展开态存在):与 .ai-reply-body 同款竖向 flex + gap,
