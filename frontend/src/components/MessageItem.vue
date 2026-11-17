@@ -12,8 +12,10 @@ import {
   FileIcon,
   FolderIcon,
   ForkIcon,
+  LayersIcon,
   RefreshIcon,
   RestoreIcon,
+  StepChevronIcon,
   StopIcon,
   TrashIcon,
   UserIcon,
@@ -227,6 +229,36 @@ const displayGroups = computed<
 /** 回复卡片是否有内容区:等待首字时也有一行执行态,故看渲染分组 */
 const hasBody = computed(() => displayGroups.value.length > 0 || attachSteps.value.length > 0);
 
+/* ---------- 过程折叠:收起态只留最后一组(正在进行的内容 / 最终结论) ----------
+ * 一轮回复会按正文切成好几组(每组 = 正文 + 工具调用条),已经走完的那几组用户通常不会回看:
+ * 收起态只渲染最后一组,更早的组连 DOM 都不建(长回复的渲染开销主要就来自这些隐藏块),
+ * 想翻前面的过程再点开;展开后入口黏在滚动容器顶部,随时能收回去。 */
+/** 收起态(默认):只渲染最后一组 */
+const folded = ref(true);
+/** 可折叠的组数(除最后一组外) */
+const foldCount = computed(() => Math.max(0, displayGroups.value.length - 1));
+/** 是否有可折叠的过程:只有一组时整条入口都不出现 */
+const foldable = computed(() => foldCount.value > 0);
+/** 收起态保留的那一组:最后一组即正在进行的过程 / 整轮的最终结论 */
+const lastGroup = computed(() => displayGroups.value[displayGroups.value.length - 1]);
+/** 折叠入口文案 */
+const foldLabel = computed(() => `前面 ${foldCount.value} 段过程`);
+/** 气泡内容区根元素(找外层滚动容器用) */
+const replyRef = ref<HTMLElement | null>(null);
+
+/** 展开 / 收起过程。切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致):
+ * 一次性插入或移除上千 px 内容时,浏览器的滚动锚定与列表的补高校正会把视口挪走。 */
+function toggleFold() {
+  let n: HTMLElement | null = replyRef.value?.parentElement ?? null;
+  while (n) {
+    const oy = getComputedStyle(n).overflowY;
+    if (oy === 'auto' || oy === 'scroll') break;
+    n = n.parentElement;
+  }
+  n?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
+  folded.value = !folded.value;
+}
+
 const attachBatches = (seg: ToolSeg): AttachmentBatch[] => [
   {
     group: seg.attachments![0].group || '',
@@ -410,17 +442,45 @@ onBeforeUnmount(() => {
          * 思考过程与工具详情(未展开不渲染)。 -->
         <!-- 无内容(整轮直接被中断/报错)时不画空气泡,只留下方提示条 -->
         <div v-if="hasBody" class="ai-reply">
-          <div class="ai-reply-body">
-            <template v-for="(grp, gi) in displayGroups" :key="grp.key">
-              <div v-if="gi > 0" class="round-sep" />
-              <RoundBlock
-                :body-segs="grp.bodySegs"
-                :segs="grp.segs"
-                :streaming="!!msg.streaming && gi === displayGroups.length - 1"
-                :elapsed="elapsedText || undefined"
-                :tok-rate="tokRate"
-                :on-open-path="onOpenPath"
-              />
+          <div ref="replyRef" class="ai-reply-body" :class="{ 'has-process-fold': foldable }">
+            <!-- 过程折叠入口:与工具调用条同款的一行(整行可点)。收起态点它展开前面更早的组,
+                 展开态黏在滚动容器顶部,随时可以收回;sticky 只在气泡范围内生效,滑出气泡自然解除。 -->
+            <button
+              v-if="foldable"
+              type="button"
+              class="round-tools process-fold"
+              :class="{ open: !folded }"
+              :aria-expanded="!folded"
+              @click="toggleFold"
+            >
+              <span class="round-tools-icon"><LayersIcon /></span>
+              <span class="process-fold-text">{{ folded ? foldLabel : '收起过程' }}</span>
+              <StepChevronIcon class="round-tools-chevron" />
+            </button>
+
+            <!-- 收起态:只渲染最后一组(正在进行的内容 / 最终结论),更早的组不建 DOM -->
+            <RoundBlock
+              v-if="folded && lastGroup"
+              :body-segs="lastGroup.bodySegs"
+              :segs="lastGroup.segs"
+              :streaming="!!msg.streaming"
+              :elapsed="elapsedText || undefined"
+              :tok-rate="tokRate"
+              :on-open-path="onOpenPath"
+            />
+            <!-- 展开态:全部组按时间顺序渲染,组间一条细线断开 -->
+            <template v-if="!folded">
+              <template v-for="(grp, gi) in displayGroups" :key="grp.key">
+                <div v-if="gi > 0" class="round-sep" />
+                <RoundBlock
+                  :body-segs="grp.bodySegs"
+                  :segs="grp.segs"
+                  :streaming="!!msg.streaming && gi === displayGroups.length - 1"
+                  :elapsed="elapsedText || undefined"
+                  :tok-rate="tokRate"
+                  :on-open-path="onOpenPath"
+                />
+              </template>
             </template>
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->

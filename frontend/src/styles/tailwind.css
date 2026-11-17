@@ -1044,6 +1044,21 @@
     @apply pt-1 pb-0.5;
   }
 
+  /* ---- 整条回复的过程折叠(MessageItem) ----
+   * 一轮回复会按正文切成好几组,收起态只留最后一组(正在进行的内容 / 最终结论),
+   * 更早的组连 DOM 都不建;入口复用工具调用条那一套样式(图标 + 文案 + 箭头,整行可点)。
+   * 展开后入口黏在滚动容器顶部,随时能收回去——与块内工具条同一套吸顶做法。 */
+  .process-fold .process-fold-text {
+    @apply flex-none whitespace-nowrap;
+  }
+  /* 箭头语义与块内工具条相反:收起态朝下(点开往下长),展开态朝上(点它收回) */
+  .process-fold .round-tools-chevron { transform: rotate(0deg); }
+  .process-fold.open .round-tools-chevron { transform: rotate(180deg); }
+  /* 展开态吸顶的层级高于块内工具条,两者同时吸顶时入口垫在上面,不会互相盖住 */
+  .process-fold.open { z-index: 4; }
+  /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口的高度(行高约 25px + 2px 间隙) */
+  .ai-reply-body.has-process-fold .round-block .round-tools.open { top: 27px; }
+
   /* ---- 块内展开区的时间线(点工具调用条展开思考与工具详情) ---- */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;
