@@ -2,7 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
-import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
+import {
+  animateSizeFrom,
+  bubbleBox,
+  cancelHeight,
+  captureSize,
+  growHeight,
+  shrinkHeight,
+} from '../utils/layoutMorph';
 import { StepChevronIcon, ToolIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
@@ -109,7 +116,10 @@ const detailRef = ref<HTMLElement | null>(null);
  *  不用 transitionend 收尾:减少动效或零高度时那个事件不保证会来。 */
 const DETAIL_CLOSE_MS = 260;
 let detailCloseTimer = 0;
-onBeforeUnmount(() => window.clearTimeout(detailCloseTimer));
+onBeforeUnmount(() => {
+  window.clearTimeout(detailCloseTimer);
+  thinkCloseSeq++;
+});
 
 /** 给展开区里的步骤写错峰序号(展开 --i 正序淡入、收起 --o 倒序淡出) */
 function markDetailSteps() {
@@ -153,9 +163,74 @@ const collapseDetail = () => {
   shrinkHeight(box, finish, DETAIL_CLOSE_MS);
 };
 
+/* ---------- 思考结束:卡片高度先收拢,再卸载 ----------
+ * 思考一结束,liveThink 立刻变空,模板里那个 v-if 就把整张卡片拆掉 —— 高度瞬间归零,
+ * 下方内容(正文 / 工具条)跟着骤跳,看着像闪了一下。ThinkingStep 内部那套「卡片→灯泡」
+ * 的过渡在这里跑不起来:那一层是靠 props.streaming 变化驱动的,而本组件是直接把组件卸载。
+ * 所以由这里接管:卡片多留一帧,按当时高度收到 0(下方内容被平滑推着上移),播完才真正卸载。 */
+/** 收拢进行中(期间卡片仍挂载,用 closingThinkText 渲染) */
+const thinkClosing = ref(false);
+/** 收拢期间渲染的正文(liveThink 已空,只能自己留一份) */
+const closingThinkText = ref('');
+/** 收拢期间的卡片容器(量高度、做高度过渡) */
+const thinkWrapRef = ref<HTMLElement | null>(null);
+/** 收拢总时长:与详情区收起同一档 */
+const THINK_CLOSE_MS = 260;
+/** 收拢代际:新思考开始 / 展开详情 / 卸载时递增,让旧的收尾回调失效 */
+let thinkCloseSeq = 0;
+
+/** 立刻结束进行中的收拢(展开详情、卸载时用):作废旧回调并还原内联样式 */
+function endThinkClose() {
+  if (!thinkClosing.value) return;
+  thinkCloseSeq++;
+  cancelHeight(thinkWrapRef.value);
+  thinkClosing.value = false;
+  closingThinkText.value = '';
+}
+
+watch(liveThink, (now, prev) => {
+  /* 新一轮思考开始:作废进行中的收拢,卡片照常渲染 */
+  if (now) {
+    endThinkClose();
+    return;
+  }
+  if (!prev) return;
+  const text = prev.text;
+  if (!text.trim()) return;
+  const seq = ++thinkCloseSeq;
+  closingThinkText.value = text;
+  thinkClosing.value = true;
+  void nextTick().then(() => {
+    if (seq !== thinkCloseSeq) return;
+    const wrap = thinkWrapRef.value;
+    /* 收拢期间详情区打开了(closing 分支不渲染),或者本块已切到别的形态:直接收尾 */
+    if (!wrap) {
+      thinkClosing.value = false;
+      closingThinkText.value = '';
+      return;
+    }
+    const box = bubbleBox(rootRef.value);
+    /* 卸载卡片会让气泡变窄(卡片比正文宽时)、高度也会差出几个像素(外边距 /
+     * 块尾那枚灯泡),这两步由 layoutMorph 的列过渡吸收 */
+    shrinkHeight(
+      wrap,
+      () => {
+        if (seq !== thinkCloseSeq) return;
+        const from = captureSize(box);
+        thinkClosing.value = false;
+        closingThinkText.value = '';
+        void nextTick().then(() => animateSizeFrom(box, from, { height: true }));
+      },
+      THINK_CLOSE_MS
+    );
+  });
+});
+
 const toggle = () => {
   /* 收起过渡进行中(260ms)内不再接受点击:此刻高度已被脚本钉住,重开会与过渡打架 */
   if (!hasDetail.value || detailClosing.value) return;
+  /* 思考收拢途中点开详情:卡片马上要让位给时间线,先把它收尾掉,免得两套过渡打架 */
+  endThinkClose();
   /* 切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致)。
    * 详情一次插入可达上千 px,不锁的话浏览器滚动锚定与列表的「跟随底部 / 高度补测校正」
    * 会把视口挪走——表现为「点开详情后视口跳到中间」,而不是「从工具条下方往下展开」。 */
@@ -661,7 +736,11 @@ onBeforeUnmount(() => {
          这里再挂一份就成了「工具条 → 思考卡片 → 展开区」,时间顺序全乱;
          折叠态没别的地方可放,才落在这里。 -->
     <template v-if="!open && !detailClosing">
-      <ThinkingStep v-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
+      <!-- 思考刚结束:卡片留住一帧,高度按当时尺寸收到 0,播完才卸载(见脚本 thinkClosing) -->
+      <div v-if="thinkClosing" ref="thinkWrapRef" class="round-think-closing">
+        <ThinkingStep :text="closingThinkText" :streaming="true" after-body />
+      </div>
+      <ThinkingStep v-else-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
       <ThinkingStep
         v-else-if="!bodySegs.length && doneThinkText"
         :text="doneThinkText"

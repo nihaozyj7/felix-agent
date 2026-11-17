@@ -140,6 +140,12 @@ function restoreHeight(el: HTMLElement): void {
   el.style.paddingBottom = s.pb;
 }
 
+/** 取消进行中的高度过渡并立刻还原内联样式(过渡期间状态又变回去时用):
+ *  定时器与内联的 height/overflow/transition 一并清掉,元素回到自然尺寸。 */
+export function cancelHeight(el: HTMLElement | null): void {
+  if (el) restoreHeight(el);
+}
+
 /** 区域从 0 长到自然高度(展开):下方内容被平滑推下去。调用时元素必须已挂载且尚未绘制。 */
 export function growHeight(el: HTMLElement | null, ms = SIZE_MS): void {
   if (!el) return;

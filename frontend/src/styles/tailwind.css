@@ -1054,6 +1054,10 @@
   }
   /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
   .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
+  /* 思考结束的收拢期间:卡片先留住一帧,高度由脚本收到 0(见 RoundBlock 的 thinkClosing)。
+   * flow-root 让卡片自己的上外边距留在盒子内部 —— 收拢时会切到 overflow:hidden,
+   * 外边距塌陷规则跟着变,容器高度会先跳 6px;固定成 flow-root 就没有这个切换。 */
+  .round-think-closing { display: flow-root; }
   /* 详情时间线里的思考行:与工具调用行同一种紧凑行,块间空白交给 .process-steps 的 gap */
   .round-think.is-detail { margin-bottom: 0; }
   /* 灯泡图标:极轻的一个入口(低存在感,hover 才亮起来),点开展开思考全文 */
