@@ -2021,11 +2021,13 @@ const toggleTheme = () =>
         :on-new-in-project="newConvInWorkspace"
       />
       <div
-        class="w-[5px] flex-none cursor-col-resize bg-border relative z-[5] transition-colors hover:bg-status"
-        :class="{ 'bg-status': dragging }"
+        class="sidebar-resizer"
+        :class="{ 'is-dragging': dragging }"
         @pointerdown="startResize"
         title="拖拽调整宽度"
-      ></div>
+      >
+        <span class="sidebar-resizer-line"></span>
+      </div>
     </template>
     <ChatPane
       ref="chatPaneRef"

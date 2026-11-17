@@ -1674,6 +1674,15 @@
     @apply flex-none h-[34px] border-t border-border flex items-center justify-end px-4 bg-sidebar;
   }
   .settings-foot .hint { @apply text-success; }
+  /* 侧栏拖拽条：整条空心（不填色），只在正中留一条 1px 细线；
+     命中区仍是 5px，抓取手感不变，悬停/拖拽时细线点亮 */
+  .sidebar-resizer { @apply w-[5px] flex-none relative z-[5] cursor-col-resize; }
+  .sidebar-resizer-line {
+    @apply absolute top-0 bottom-0 left-1/2 w-px bg-border transition-colors;
+    margin-left: -0.5px;
+  }
+  .sidebar-resizer:hover .sidebar-resizer-line,
+  .sidebar-resizer.is-dragging .sidebar-resizer-line { @apply bg-status; }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */
