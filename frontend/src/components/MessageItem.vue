@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { formatDuration, replyElapsedMs } from '../utils/duration';
@@ -232,31 +232,92 @@ const hasBody = computed(() => displayGroups.value.length > 0 || attachSteps.val
 /* ---------- 过程折叠:收起态只留最后一组(正在进行的内容 / 最终结论) ----------
  * 一轮回复会按正文切成好几组(每组 = 正文 + 工具调用条),已经走完的那几组用户通常不会回看:
  * 收起态只渲染最后一组,更早的组连 DOM 都不建(长回复的渲染开销主要就来自这些隐藏块),
- * 想翻前面的过程再点开;展开后入口黏在滚动容器顶部,随时能收回去。 */
+ * 想翻前面的过程再点开;展开后入口黏在滚动容器顶部,随时能收回去。
+ * 两个方向都带过渡:展开时插入的组逐条淡入上移;收起先淡出、把折叠区高度收拢到 0,
+ * 动画播完才真正拆掉 DOM,所以两个方向都不会出现高度骤变。 */
 /** 收起态(默认):只渲染最后一组 */
 const folded = ref(true);
+/** 收起动画进行中:先播完过渡再移除 DOM */
+const foldClosing = ref(false);
 /** 可折叠的组数(除最后一组外) */
 const foldCount = computed(() => Math.max(0, displayGroups.value.length - 1));
 /** 是否有可折叠的过程:只有一组时整条入口都不出现 */
 const foldable = computed(() => foldCount.value > 0);
+/** 折叠区里的组:除最后一组外都是「已经走完的过程」 */
+const foldedGroups = computed(() => displayGroups.value.slice(0, -1));
 /** 收起态保留的那一组:最后一组即正在进行的过程 / 整轮的最终结论 */
 const lastGroup = computed(() => displayGroups.value[displayGroups.value.length - 1]);
 /** 折叠入口文案 */
 const foldLabel = computed(() => `前面 ${foldCount.value} 段过程`);
 /** 气泡内容区根元素(找外层滚动容器用) */
 const replyRef = ref<HTMLElement | null>(null);
+/** 折叠区容器(仅展开态存在:量高度做收起过渡) */
+const foldSlotRef = ref<HTMLElement | null>(null);
+/** 收起过渡的总时长:与 tailwind.css 里 .fold-slot.closing 的 height 220ms + 子项错峰淡出对齐,
+ * 脚本按它收尾(不用 transitionend:减少动效或零高度时那个事件不保证会来) */
+const FOLD_CLOSE_MS = 260;
+let foldCloseTimer = 0;
+onBeforeUnmount(() => window.clearTimeout(foldCloseTimer));
 
-/** 展开 / 收起过程。切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致):
- * 一次性插入或移除上千 px 内容时,浏览器的滚动锚定与列表的补高校正会把视口挪走。 */
-function toggleFold() {
+/** 外层滚动容器(滚动锁事件派给它) */
+function scrollParentEl(): HTMLElement | null {
   let n: HTMLElement | null = replyRef.value?.parentElement ?? null;
   while (n) {
     const oy = getComputedStyle(n).overflowY;
-    if (oy === 'auto' || oy === 'scroll') break;
+    if (oy === 'auto' || oy === 'scroll') return n;
     n = n.parentElement;
   }
-  n?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
-  folded.value = !folded.value;
+  return null;
+}
+
+/** 展开过程:插入的组交给 CSS 逐条淡入(--i 是插入后按顺序写进去的序号,用来错峰) */
+async function expandFold() {
+  window.clearTimeout(foldCloseTimer);
+  foldClosing.value = false;
+  /* 一次性插入上千 px 内容:先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致),
+   * 否则浏览器的滚动锚定与列表的补高校正会把视口挪走 */
+  scrollParentEl()?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
+  folded.value = false;
+  await nextTick();
+  const slot = foldSlotRef.value;
+  if (!slot) return;
+  const total = foldedGroups.value.length;
+  [...slot.children].forEach((el, i) => {
+    const h = el as HTMLElement;
+    /* 错峰最多排到第 6 档:组数再多也不会有一条条排队等下去的感觉 */
+    h.style.setProperty('--i', String(Math.min(i, 6)));
+    /* 收起时倒序淡出(贴着最后一组的先走),同样限个上限 */
+    h.style.setProperty('--o', String(Math.min(Math.max(total - 1 - i, 0), 5)));
+  });
+}
+
+/** 收起过程:量出当前高度钉住 → 过渡到 0,淡出播完再真正移除 DOM */
+function collapseFold() {
+  if (foldClosing.value) return;
+  const slot = foldSlotRef.value;
+  if (!slot) {
+    folded.value = true;
+    return;
+  }
+  foldClosing.value = true;
+  /* 先钉住当前高度并强制 reflow:否则「起始高度」与「0」落在同一帧会被合并,过渡不会触发 */
+  slot.style.height = `${slot.scrollHeight}px`;
+  void slot.offsetHeight;
+  slot.style.height = '0px';
+  foldCloseTimer = window.setTimeout(() => {
+    folded.value = true;
+    foldClosing.value = false;
+    slot.style.height = '';
+  }, FOLD_CLOSE_MS);
+}
+
+/** 入口点击:收起方向走 collapseFold(延迟移除),展开方向走 expandFold */
+function toggleFold() {
+  if (!folded.value) {
+    collapseFold();
+    return;
+  }
+  void expandFold();
 }
 
 const attachBatches = (seg: ToolSeg): AttachmentBatch[] => [
@@ -458,9 +519,32 @@ onBeforeUnmount(() => {
               <StepChevronIcon class="round-tools-chevron" />
             </button>
 
-            <!-- 收起态:只渲染最后一组(正在进行的内容 / 最终结论),更早的组不建 DOM -->
+            <!-- 前面更早的组:收起态连 DOM 都不建(长回复的渲染开销主要就来自这些隐藏块)。
+                 展开时逐条淡入;收起时先播淡出、把高度收拢到 0,动画结束才真正拆掉,所以两个
+                 方向的高度变化都是连续的。 -->
+            <div
+              v-if="!folded"
+              ref="foldSlotRef"
+              class="fold-slot"
+              :class="{ closing: foldClosing }"
+            >
+              <template v-for="(grp, gi) in foldedGroups" :key="grp.key">
+                <div v-if="gi > 0" class="round-sep" />
+                <RoundBlock
+                  :body-segs="grp.bodySegs"
+                  :segs="grp.segs"
+                  :streaming="false"
+                  :elapsed="elapsedText || undefined"
+                  :tok-rate="tokRate"
+                  :on-open-path="onOpenPath"
+                />
+              </template>
+            </div>
+            <!-- 最后一组(正在进行的内容 / 最终结论):收起态下是唯一内容,展开态下是末尾那段。
+                 它常驻不重挂载,过渡期间只是被上方的折叠区推上推下,固有不闪跳。 -->
+            <div v-if="foldable && !folded" class="round-sep" />
             <RoundBlock
-              v-if="folded && lastGroup"
+              v-if="lastGroup"
               :body-segs="lastGroup.bodySegs"
               :segs="lastGroup.segs"
               :streaming="!!msg.streaming"
@@ -468,20 +552,6 @@ onBeforeUnmount(() => {
               :tok-rate="tokRate"
               :on-open-path="onOpenPath"
             />
-            <!-- 展开态:全部组按时间顺序渲染,组间一条细线断开 -->
-            <template v-if="!folded">
-              <template v-for="(grp, gi) in displayGroups" :key="grp.key">
-                <div v-if="gi > 0" class="round-sep" />
-                <RoundBlock
-                  :body-segs="grp.bodySegs"
-                  :segs="grp.segs"
-                  :streaming="!!msg.streaming && gi === displayGroups.length - 1"
-                  :elapsed="elapsedText || undefined"
-                  :tok-rate="tokRate"
-                  :on-open-path="onOpenPath"
-                />
-              </template>
-            </template>
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />

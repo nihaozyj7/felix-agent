@@ -944,6 +944,16 @@
     color: var(--status);
     opacity: 0.6;
   }
+  /* 减少动效时过程折叠直接切换(不淡入淡出;收起的高度过渡同时失效,脚本按固定时长收尾) */
+  @media (prefers-reduced-motion: reduce) {
+    .fold-slot > *,
+    .fold-slot.closing > * {
+      animation: none;
+    }
+    .fold-slot.closing {
+      transition: none;
+    }
+  }
   /* 用户偏好减少动效时退回纯主色静态文字(不能只停动画:停在某一帧会留下半截渐变) */
   @media (prefers-reduced-motion: reduce) {
     .round-tool-chip.running,
@@ -1058,6 +1068,29 @@
   .process-fold.open { z-index: 4; }
   /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口的高度(行高约 25px + 2px 间隙) */
   .ai-reply-body.has-process-fold .round-block .round-tools.open { top: 27px; }
+  /* 折叠区(仅展开态存在):与 .ai-reply-body 同款竖向 flex + gap,
+   * 组间距与分隔线的负外边距都照旧复用,组搬进这层包裹后视觉与原来完全一致。 */
+  .fold-slot {
+    @apply flex flex-col gap-1.5 min-w-0;
+  }
+  /* 展开动画:插入的组逐条淡入上移。位移压到 4px、曲线末段极缓,读作「滑到位」而不是「弹出来」;
+   * --i 由脚本按插入顺序写入(已限幅),组数多时不会一条条排队等太久。 */
+  .fold-slot > * {
+    @apply flex-none;
+    animation: fold-in 220ms var(--ease-out-soft) both;
+    animation-delay: calc(var(--i, 0) * 36ms);
+  }
+  /* 收起动画:高度由脚本钉住起始值再过渡到 0,过渡期间裁切;子项倒序淡出上移(--o 由脚本写入,
+   * 贴着最后一组的先消失),动画播完由脚本一次性移除 DOM —— 只靠 v-if 直接拆掉会高度骤降。 */
+  .fold-slot.closing {
+    overflow: hidden;
+    transition: height 220ms var(--ease-out-soft);
+  }
+  .fold-slot.closing > * {
+    animation: fold-out 140ms var(--ease-out-soft) both;
+    animation-delay: calc(var(--o, 0) * 20ms);
+    pointer-events: none;
+  }
 
   /* ---- 块内展开区的时间线(点工具调用条展开思考与工具详情) ---- */
   .process-steps {
@@ -1636,6 +1669,16 @@
 @keyframes wave-dot {
   0%, 100% { transform: translateY(0.08em); opacity: 0.5; }
   40% { transform: translateY(-0.12em); opacity: 1; }
+}
+/* 过程折叠区:展开时新插入的组淡入上移 / 收起时淡出上移(由 .fold-slot > * 与 .fold-slot.closing > * 引用)。
+ * 位移只有 4px:两组共用同一个位移量,一进一出方向一致,收起看起来就是「原路退回去」。 */
+@keyframes fold-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fold-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-4px); }
 }
 /* 工具调用条里新调用的滑入(由 .round-tool-chip.entering 引用)
  * 位移压到 6px:曲线本身末段极缓,位移再大就会显得"甩进来";小位移 + 长尾才像被放到位置上 */
