@@ -1154,7 +1154,7 @@ const sendPrompt = (
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, flushQueue, guideQueued, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
@@ -2110,6 +2110,7 @@ const toggleTheme = () =>
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :queued="activeId ? queuedFor(activeId) : []"
       :on-guide-queued="(queueId: string) => { if (activeId) guideQueued(activeId, queueId); }"
+      :on-update-queued="(queueId: string, text: string) => (activeId ? updateQueued(activeId, queueId, text) : false)"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
       :suggestions="activeFollowups"
       :on-pick-suggestion="pickFollowup"
