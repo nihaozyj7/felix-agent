@@ -463,6 +463,9 @@
     transition: grid-template-rows 240ms var(--ease-out-soft);
   }
   .step.open > .step-body { grid-template-rows: 1fr; }
+  /* 无头部形态(思考中的实时卡片):没有标题行可点,正文恒展开、且不需要分隔线 */
+  .step.headless > .step-body { grid-template-rows: 1fr; }
+  .step.headless > .step-body .step-content { @apply border-t-0; }
   .step-inner { @apply overflow-hidden min-h-0; }
   .step-content { @apply border-t border-border px-3 pt-2.5 pb-3 bg-bg; }
   .thought-text {
