@@ -483,6 +483,11 @@ onBeforeUnmount(() => {
       </div>
       <div class="bubble user">{{ msg.text }}</div>
       <div class="flex items-center gap-2 px-1 self-start">
+        <span
+          v-if="msg.guide"
+          class="text-[10px] leading-none px-1 py-0.5 rounded border border-border text-text-secondary"
+          title="这条消息是在回复进行中投递的引导:没有打断对话,模型下一次请求时读到了它"
+        >引导</span>
         <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">{{ msg.time }}</span>
         <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">

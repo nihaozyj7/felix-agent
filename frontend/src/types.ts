@@ -182,6 +182,9 @@ export interface ChatMessage {
   inContext?: boolean;
   /** 非正常结束信息(异常中断 / 用户停止;正常完成的回复没有该字段) */
   interrupt?: InterruptInfo;
+  /** 用户消息是「引导」:在本轮回复进行中投递,不打断对话(见 useSendQueue.guideQueued)。
+   *  气泡时间戳旁显示「引导」徽标,与普通发送区分。 */
+  guide?: boolean;
   /** 模型用量指标(仅 AI 消息) */
   stats?: ReplyStats;
   /** agent 工具调用过程(仅 agent 模式 AI 消息) */
