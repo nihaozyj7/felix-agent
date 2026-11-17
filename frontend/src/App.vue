@@ -878,6 +878,9 @@ const sendPrompt = (
       });
   };
 
+  /* 已提示过「关闭自动版本快照」的对话(见 git_scale.go 的规模熔断):只提示一次 */
+  const scaleWarned = new Set<string>();
+
   /* 流式结束收尾:耗时落定 + 自动 git 提交(对话快照 + 工作区改动) */
   const finishDone = (reqStats?: ReplyStats) => {
     /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
@@ -901,6 +904,12 @@ const sendPrompt = (
              * 气泡「回退到此回复」据此把工作区代码回到这条回复产生时的状态 */
             if (res.hash) patchMsg(convId, aiMsgId, { headCommit: res.hash });
             if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
+            /* 工作区规模超出内置版本管理上限时后端会整体熔断该对话的自动快照,
+             * 这里只提示一次,不打扰后续每一轮 */
+            if (res.message && res.message.includes('自动版本快照') && !scaleWarned.has(convId)) {
+              scaleWarned.add(convId);
+              toastMsg(res.message);
+            }
           })
           .catch(() => undefined);
       }, 120);
