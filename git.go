@@ -392,6 +392,9 @@ func (a *App) LoadConversation(convId string) ConvSnapshot {
 // CommitWorkspace 把对话快照与工作区文件改动一起提交。
 // 前端在每次对话完成(agent 或普通流式)后调用;无改动时不产生空提交。
 func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMessage) CommitResult {
+	// 同一对话的提交/回退串行,避免并发踩索引(见 workspace_commitlock.go)
+	unlock := lockConvWrite(convId)
+	defer unlock()
 	ws, err := workspaceFor(convId)
 	if err != nil {
 		return CommitResult{Message: "工作区不可用"}
@@ -591,6 +594,9 @@ type RevertResult struct {
 // RevertWorkspaceCode 只把工作区文件硬回退到指定版本,不改动对话快照。
 // 供「回退到此回复」使用:对话截断到哪条消息由前端按消息决定,这里只负责代码。
 func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
+	// 与提交共用同一把锁:回退过程中不能被另一个提交穿插
+	unlock := lockConvWrite(convId)
+	defer unlock()
 	if strings.TrimSpace(hash) == "" {
 		return RevertResult{Error: "该回复没有对应的版本"}
 	}
