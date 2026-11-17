@@ -1044,11 +1044,12 @@
   .round-think.is-bulb:not(.is-after) .think-bulb {
     margin-left: 0;
   }
-  /* 过程折叠入口正下方那一组的首段正文没有上间距(见 theme.css),而上一条灯泡定位公式里
-   * 的 12px 正是首段上间距:这里同步减掉,否则灯泡比正文首行低 12px、浮到第二行去。
-   * 作用域与 theme.css 那条压段落间距的规则严格一致。 */
-  .ai-reply-body.has-process-fold > .process-fold + .round-block .round-think.is-bulb:not(.is-after),
-  .ai-reply-body.has-process-fold > .process-fold + .fold-slot > .round-block:first-child .round-think.is-bulb:not(.is-after) {
+  /* 卡片顶部那一组的首段正文没有上间距(见 theme.css),而上一条灯泡定位公式里的 12px
+   * 正是首段上间距:这里同步减掉,否则灯泡比正文首行低 12px、浮到第二行去。
+   * 作用域与 theme.css 那条压段落间距的规则严格一致(三种顶部形态各一条)。 */
+  .ai-reply-body.has-process-fold > .process-fold + .round-block > .round-body-row:first-child > .round-think.is-bulb:not(.is-after),
+  .ai-reply-body.has-process-fold > .fold-slot > .round-block:first-child > .round-body-row:first-child > .round-think.is-bulb:not(.is-after),
+  .ai-reply-body > .round-block:first-child > .round-body-row:first-child > .round-think.is-bulb:not(.is-after) {
     margin-top: calc(0.875 * var(--bubble-font-size, 14px) - 10px);
   }
   /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
