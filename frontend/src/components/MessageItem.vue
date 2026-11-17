@@ -2,6 +2,7 @@
 import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
+import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
 import { formatDuration, replyElapsedMs } from '../utils/duration';
 import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
 import {
@@ -270,17 +271,24 @@ function scrollParentEl(): HTMLElement | null {
   return null;
 }
 
-/** 展开过程:插入的组交给 CSS 逐条淡入(--i 是插入后按顺序写进去的序号,用来错峰) */
+/** 展开过程:折叠区高度从 0 长出来(下方内容跟着平滑下移),插入的组交给 CSS 逐条淡入
+ *  (--i 是插入后按顺序写进去的序号,用来错峰) */
 async function expandFold() {
   window.clearTimeout(foldCloseTimer);
   foldClosing.value = false;
   /* 一次性插入上千 px 内容:先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致),
    * 否则浏览器的滚动锚定与列表的补高校正会把视口挪走 */
   scrollParentEl()?.dispatchEvent(new CustomEvent('felix-detail-toggle'));
+  /* 展开会让气泡变宽:先记下旧尺寸,DOM 更新后过渡到新尺寸 */
+  const bubble = bubbleBox(replyRef.value);
+  const from = captureSize(bubble);
   folded.value = false;
   await nextTick();
   const slot = foldSlotRef.value;
   if (!slot) return;
+  /* 同一帧内(尚未绘制)把折叠区压到 0 高再长出来,下方内容跟着平滑下移 */
+  growHeight(slot, FOLD_CLOSE_MS);
+  animateSizeFrom(bubble, from);
   const total = foldedGroups.value.length;
   [...slot.children].forEach((el, i) => {
     const h = el as HTMLElement;
@@ -300,15 +308,23 @@ function collapseFold() {
     return;
   }
   foldClosing.value = true;
-  /* 先钉住当前高度并强制 reflow:否则「起始高度」与「0」落在同一帧会被合并,过渡不会触发 */
-  slot.style.height = `${slot.scrollHeight}px`;
-  void slot.offsetHeight;
-  slot.style.height = '0px';
-  foldCloseTimer = window.setTimeout(() => {
-    folded.value = true;
-    foldClosing.value = false;
-    slot.style.height = '';
-  }, FOLD_CLOSE_MS);
+  /* 收起会让气泡变窄:先记下旧尺寸,拆掉 DOM 之后再过渡过去 */
+  const bubble = bubbleBox(replyRef.value);
+  let from = captureSize(bubble);
+  /* 高度收拢交给 layoutMorph(钉住当前高度 → 0,内部带强制 reflow) */
+  shrinkHeight(
+    slot,
+    () => {
+      /* 折叠区与末组之间那条分隔线跟着 folded 一起消失,这段位移没有区域能承担,
+       * 交给气泡列自己的高度过渡吸收(不收的话收尾会跳 7px) */
+      from = captureSize(bubble);
+      folded.value = true;
+      foldClosing.value = false;
+      foldCloseTimer = 0;
+      void nextTick().then(() => animateSizeFrom(bubble, from, { height: true }));
+    },
+    FOLD_CLOSE_MS
+  );
 }
 
 /** 入口点击:收起方向走 collapseFold(延迟移除),展开方向走 expandFold */
@@ -496,7 +512,8 @@ onBeforeUnmount(() => {
      *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
      *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
     <div class="flex-1 min-w-0 flex flex-col gap-1">
-      <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5">
+      <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
+      <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { ThinkIcon } from './icons';
 import StepCard from './StepCard.vue';
+import { animateSizeFrom, bubbleBox, captureSize, growHeight, reduceMotion } from '../utils/layoutMorph';
 
 /**
  * 思考过程块(正文区,按段序落在它真实发生的位置)。三种形态:
@@ -14,6 +15,12 @@ import StepCard from './StepCard.vue';
  *     十几段思考全铺开会把工具调用挤散。
  *
  * 目的是让正文始终是气泡的视觉主角:思考过程是「想看时能查」的入口,而不是常驻版面的一块。
+ *
+ * 灯泡↔卡片的切换是「卸载一棵、挂上另一棵」,单纯换 DOM 会让高度与气泡宽度瞬间跳变
+ * (下方正文整体位移),所以两个方向都带过渡:
+ *  - 灯泡 → 卡片:卡片挂载后在同一帧压到 0 高再长到自然高度,下方内容被推着走;
+ *  - 卡片 → 灯泡:高度先收拢,播完才换成灯泡并卸载卡片。
+ * 气泡宽度由外层 fit-content 列决定,单独由 layoutMorph 的宽度过渡接管。
  */
 const props = defineProps<{
   text: string;
@@ -46,18 +53,19 @@ const doneMeta = computed(() => {
 /* 展开状态:思考中默认展开(灰色正文实时可见);思考一结束自动收成灯泡图标。
  * 详情时间线(detail)里一律默认收起——十几段思考全铺开会把工具调用挤散,也没人逐字看。 */
 const open = ref(props.streaming);
-watch(
-  () => props.streaming,
-  (s) => {
-    open.value = s;
-  }
-);
 
-/** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在)。
- *  详情时间线里不缩成灯泡,而是保留一行可展开的头部(与工具调用行同一种形态)。 */
-const bulb = computed(() => !props.streaming && !open.value && !props.detail);
+/** 呈现形态:card = 思考卡片;bulb = 收成正文里的那枚灯泡。
+ *  详情时间线里永远是 card(那里不缩成灯泡,保留一行可展开的头部)。 */
+const mode = ref<'card' | 'bulb'>(props.streaming || props.detail ? 'card' : 'bulb');
+/** 折叠态(思考已结束且未点开):渲染成一枚灯泡图标(位置随内容序列,正文前/正文后都可能在) */
+const bulb = computed(() => mode.value === 'bulb');
 
 const bodyRef = ref<HTMLDivElement | null>(null);
+/** 根元素(灯泡 ↔ 卡片过渡作用在它身上:高度从 0 长出来 / 收回去) */
+const rootRef = ref<HTMLElement | null>(null);
+/** 灯泡 ↔ 卡片过渡的收尾定时器 */
+let modeTimer = 0;
+const CARD_MS = 240;
 
 /* 正文懒挂载:折叠态不把整段思考文本留在 DOM 里(历史气泡的思考动辄几万字,
  * 长对话每个气泡都挂一份会明显抬高内存与首帧渲染成本);
@@ -79,6 +87,94 @@ watch(open, (o) => {
   }, 320);
 });
 
+/** 灯泡 → 卡片:挂载卡片后从 0 高度长到自然高度,气泡宽度同步过渡 */
+async function expandCard() {
+  if (mode.value === 'card') {
+    open.value = true;
+    return;
+  }
+  window.clearTimeout(modeTimer);
+  modeTimer = 0;
+  const box = bubbleBox(rootRef.value);
+  const from = captureSize(box);
+  mode.value = 'card';
+  open.value = true;
+  await nextTick();
+  /* 同一帧内(尚未绘制)把卡片压到 0 高再长出来:不能等下一帧,否则会先闪一帧完整卡片 */
+  growHeight(rootRef.value, CARD_MS);
+  animateSizeFrom(box, from);
+}
+
+/** 卡片 → 灯泡:高度先收拢(下方正文跟着平滑上移),播完才换成灯泡并卸载卡片 */
+function collapseToBulb() {
+  if (mode.value === 'bulb') return;
+  window.clearTimeout(modeTimer);
+  modeTimer = 0;
+  const el = rootRef.value;
+  const box = bubbleBox(el);
+  const finish = () => {
+    /* 灯泡与卡片占的版面高度不同(卡片带下外边距、灯泡是浮动),换形态这一步的高度差
+     * 交给气泡列自己的高度过渡吸收 */
+    const from = captureSize(box);
+    mode.value = 'bulb';
+    open.value = false;
+    /* 换形态与清内联高度必须在同一帧完成:卡片卸载后高度交还给灯泡(否则会留一个 0 高盒子) */
+    void nextTick().then(() => {
+      const node = rootRef.value;
+      if (node) {
+        node.style.height = '';
+        node.style.transition = '';
+        node.style.overflow = '';
+      }
+      animateSizeFrom(box, from, { height: true });
+    });
+  };
+  if (!el || reduceMotion()) {
+    finish();
+    return;
+  }
+  el.style.overflow = 'hidden';
+  el.style.height = `${el.scrollHeight}px`;
+  void el.offsetHeight; // 强制 reflow:让当前高度成为过渡的起点
+  el.style.transition = `height ${CARD_MS}ms var(--ease-out-soft)`;
+  el.style.height = '0px';
+  modeTimer = window.setTimeout(() => {
+    modeTimer = 0;
+    finish();
+  }, CARD_MS + 20);
+}
+
+/** 头部点击:思考中 / 详情时间线里只切卡片内部(那层自带高度过渡);其余情况在灯泡与卡片之间换形态 */
+function onToggle() {
+  window.clearTimeout(modeTimer);
+  modeTimer = 0;
+  if (props.streaming || props.detail) {
+    open.value = !open.value;
+    return;
+  }
+  if (mode.value === 'bulb') void expandCard();
+  else collapseToBulb();
+}
+
+/* 思考开始/结束:开始时直接展开;结束时收成灯泡(带过渡,详情时间线里则只收起卡片内部) */
+watch(
+  () => props.streaming,
+  (s) => {
+    if (s) {
+      window.clearTimeout(modeTimer);
+      modeTimer = 0;
+      mode.value = 'card';
+      open.value = true;
+      return;
+    }
+    if (props.detail) {
+      open.value = false;
+      return;
+    }
+    collapseToBulb();
+  }
+);
+
 /* 流式中内容区自动滚动到底部:按帧合并(每个 delta 都同步设置 scrollTop 会多出一次布局) */
 let scrollRaf = 0;
 watch(
@@ -96,11 +192,16 @@ watch(
 onBeforeUnmount(() => {
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
   if (bodyTimer !== undefined) window.clearTimeout(bodyTimer);
+  if (modeTimer) window.clearTimeout(modeTimer);
 });
 </script>
 
 <template>
-  <div class="round-think" :class="{ 'is-bulb': bulb, 'is-after': afterBody, 'is-detail': detail }">
+  <div
+    ref="rootRef"
+    class="round-think"
+    :class="{ 'is-bulb': bulb, 'is-after': afterBody, 'is-detail': detail }"
+  >
     <!-- 思考结束:只剩一枚灯泡,点开看全文 -->
     <button
       v-if="bulb"
@@ -108,7 +209,7 @@ onBeforeUnmount(() => {
       class="think-bulb"
       :aria-label="`查看思考过程(${charText})`"
       :title="`查看思考过程 · ${charText}`"
-      @click="open = true"
+      @click="expandCard"
     >
       <ThinkIcon />
     </button>
@@ -119,7 +220,7 @@ onBeforeUnmount(() => {
       class-name="thought"
       :compact="compact"
       :open="open"
-      :on-toggle="() => (open = !open)"
+      :on-toggle="onToggle"
     >
       <template #icon><ThinkIcon /></template>
       <template #label>思考过程</template>

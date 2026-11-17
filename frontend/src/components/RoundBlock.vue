@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
+import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
 import { StepChevronIcon, ToolIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
@@ -95,21 +96,20 @@ function scrollBox(el: HTMLElement | null): HTMLElement | null {
 }
 
 /* ---------- 详情区的展开 / 收起过渡 ----------
- * 展开:步骤逐条淡入上移(--i 由脚本写入,错峰上限 6 档,与过程折叠区同一套节奏)。
+ * 展开:展开区高度从 0 长出来(下方不再瞬间跳位),块内步骤逐条淡入上移
+ *       (--i 由脚本写入,错峰上限 6 档,与过程折叠区同一套节奏)。
  * 收起:先钉住当前高度再过渡到 0、子项倒序淡出,动画播完才拆 DOM —— 直接用 v-if 拆掉会高度骤降。
+ * 两个方向气泡宽度都会变(展开区的内容可能更宽),由 layoutMorph 的宽度过渡接管。
  * 减少动效时两段过渡全部跳过,退回瞬时切换(与过程折叠区一致)。 */
 /** 收起动画进行中(过渡期间展开区仍挂载,工具行继续保持吸顶,不闪) */
 const detailClosing = ref(false);
-/** 展开区容器(量高度做收起过渡) */
+/** 展开区容器(量高度做高度过渡) */
 const detailRef = ref<HTMLElement | null>(null);
 /** 收起过渡总时长:与 .round-detail.closing 的 height 220ms 对齐。
  *  不用 transitionend 收尾:减少动效或零高度时那个事件不保证会来。 */
 const DETAIL_CLOSE_MS = 260;
 let detailCloseTimer = 0;
 onBeforeUnmount(() => window.clearTimeout(detailCloseTimer));
-
-const reduceMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** 给展开区里的步骤写错峰序号(展开 --i 正序淡入、收起 --o 倒序淡出) */
 function markDetailSteps() {
@@ -125,28 +125,32 @@ function markDetailSteps() {
 const expandDetail = async () => {
   window.clearTimeout(detailCloseTimer);
   detailClosing.value = false;
+  /* 展开会让气泡变宽:先记下旧尺寸,DOM 更新后过渡到新尺寸 */
+  const bubble = bubbleBox(rootRef.value);
+  const from = captureSize(bubble);
   open.value = true;
   await nextTick();
   markDetailSteps();
+  /* 同一帧内(尚未绘制)把展开区压到 0 高再长出来,下方内容跟着平滑下移 */
+  growHeight(detailRef.value, DETAIL_CLOSE_MS);
+  animateSizeFrom(bubble, from);
 };
 
 const collapseDetail = () => {
   const box = detailRef.value;
-  if (!box || reduceMotion()) {
-    open.value = false;
-    return;
-  }
-  if (detailClosing.value) return;
+  if (!box || detailClosing.value) return;
   detailClosing.value = true;
-  /* 先钉住当前高度并强制 reflow:否则「起始高度」与「0」落在同一帧会被合并,过渡不会触发 */
-  box.style.height = `${box.scrollHeight}px`;
-  void box.offsetHeight;
-  box.style.height = '0px';
-  detailCloseTimer = window.setTimeout(() => {
+  /* 收起会让气泡变窄:先记下旧尺寸,拆掉 DOM 之后再过渡过去 */
+  const bubble = bubbleBox(rootRef.value);
+  const finish = () => {
+    const from = captureSize(bubble);
     box.style.height = '';
     open.value = false;
     detailClosing.value = false;
-  }, DETAIL_CLOSE_MS);
+    void nextTick().then(() => animateSizeFrom(bubble, from));
+  };
+  /* 高度收拢交给 layoutMorph(钉住当前高度 → 0,内部带强制 reflow;减少动效时直接收尾) */
+  shrinkHeight(box, finish, DETAIL_CLOSE_MS);
 };
 
 const toggle = () => {

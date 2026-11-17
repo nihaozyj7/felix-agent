@@ -1010,6 +1010,11 @@
   }
   /* 思考过程入口:结束态收成一枚灯泡(插在正文之前),点开原位展开成卡片 */
   .round-think { display: block; margin-bottom: 6px; }
+  /* 灯泡 → 卡片:卡片内容轻微淡入(高度由脚本从 0 过渡到自然高度,见 utils/layoutMorph) */
+  .round-think > .step { animation: fold-in 200ms var(--ease-out-soft) both; }
+  @media (prefers-reduced-motion: reduce) {
+    .round-think > .step { animation: none; }
+  }
   .round-think.is-bulb { display: inline-flex; margin-bottom: -1px; }
   /* 正文前的灯泡:浮动在正文首行左侧,与正文第一行同排(不额外占一行)。
    * 垂直位置要算准两件事:AI 气泡的首段自带 12px 上边距(见 theme.css 的
