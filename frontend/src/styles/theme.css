@@ -196,13 +196,16 @@ body {
 /* 遮罩与弹窗骨架已迁移到 tailwind.css(@layer components:.overlay/.dialog/.dialog-head/.dialog-body,动画 keyframes 同步迁移) */
 /* ============ 流式回复动画 ============ */
 /* 消息进入动画已迁移到 tailwind.css(keyframes msg-in),模板用 animate-[msg-in_0.2s_ease] */
-/* 流式光标(呼吸小球:行内 6px 圆点,缩放 + 透明度;与空状态等待小球同源动画) */
+/* 流式光标(呼吸小球:行内圆点,缩放 + 透明度;与空状态等待小球同源动画)
+ * 直径取 1em —— 与所在文字同大,不再是一个偏小的装饰点。
+ * 垂直位置:1em 的圆要让圆心落在文字中线附近,基线以下压 0.22em;
+ * 用 em 而不是 px,字号设置变化后依然居中。 */
 .stream-cursor {
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 1em;
+  height: 1em;
   margin-left: 4px;
-  vertical-align: -0.05em;
+  vertical-align: -0.22em;
   border-radius: 50%;
   background: var(--status);
   animation: dot-breathe 1.2s ease-in-out infinite;
