@@ -307,6 +307,15 @@ body {
 .bubble.ai p:last-child {
   margin-bottom: 0;
 }
+/* 过程折叠入口正下方的首段正文不吃段落上间距。
+ * 入口与下方正文的视觉间隙原本 = 6px gap + 12px 段落上间距 + 半行距 ≈ 18px,
+ * 比正文段落之间还松,读作两摊内容;而这里是「过程入口 + 当前正文」,该读成一体。
+ * 收起态指紧随入口的那一组,展开态指折叠区里的第一组(分隔线在折叠区外)。
+ * 必须写在本文件:@layer 之外的这条 .bubble.ai p 才是段落 margin 的唯一生效点。 */
+.ai-reply-body.has-process-fold > .process-fold + .round-block .bubble.ai p:first-child,
+.ai-reply-body.has-process-fold > .process-fold + .fold-slot > .round-block:first-child .bubble.ai p:first-child {
+  margin-top: 0;
+}
 .bubble.ai ul,
 .bubble.ai ol {
   margin: 6px 0;
