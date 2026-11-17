@@ -442,7 +442,16 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	 * 这里只对「mtime 变过的文件」与「索引里有、磁盘上已没了的文件」动手。 */
 	since := headCommitTime(repo)
 	tracked := trackedPaths(repo)
-	changed, removed := commitCandidates(ws, since, tracked)
+	/* 本轮改动精确可知(只有 write/edit,没有 run_command)时只提交这些路径:
+	 * 免去遍历整个工作区,也避免把用户随手放进来的无关文件拉进版本历史。
+	 * 执行过命令的轮次目标不可知,回退到 mtime 预筛兜底。 */
+	dirty, unknownChange := takeDirty(convId)
+	var changed, removed []string
+	if len(dirty) > 0 && !unknownChange {
+		changed = dirty
+	} else {
+		changed, removed = commitCandidates(ws, since, tracked)
+	}
 	if len(changed) == 0 && len(removed) == 0 {
 		return noChangeResult(repo)
 	}

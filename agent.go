@@ -179,7 +179,13 @@ func (a *App) executeTool(ctx context.Context, name string, args json.RawMessage
 	if tool == nil {
 		return "", fmt.Errorf("未知工具: %s", name)
 	}
-	return tool.Handler(ctx, args)
+	result, err = tool.Handler(ctx, args)
+	if err == nil {
+		/* 登记对工作区的改动,供对话结束时版本提交挑候选(见 workspace_dirty.go);
+		 * 失败的工具不改动文件,不登记 */
+		a.noteToolWorkspaceChange(ctx, name, args)
+	}
+	return result, err
 }
 
 // requestLoopAsk 检测到疑似循环时弹窗询问用户是否继续;返回 true=继续, false=结束
