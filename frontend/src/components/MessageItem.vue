@@ -422,6 +422,13 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 /** 详情展开状态(默认收起:错误原文可能很长) */
 const interruptOpen = ref(false);
 
+/* ---------- 引导(回复进行中投递的纠错消息) ----------
+ * 默认单行溢出截断,点一行展开全文(展开态换行显示、带时间)。 */
+const guideOpen = ref<Record<number, boolean>>({});
+const toggleGuide = (i: number) => {
+  guideOpen.value = { ...guideOpen.value, [i]: !guideOpen.value[i] };
+};
+
 /* ---------- 入场动画 ----------
  * 只在「本条消息刚到达」时播一次 msg-in。播放结束就把标记清掉:
  * 虚拟滚动向上翻页会把已滚出窗口的消息卸载、并在重新进入窗口时挂载,
@@ -577,6 +584,27 @@ onBeforeUnmount(() => {
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+
+            <!-- 引导:回复进行中用户投递的纠错消息。属于这一轮,所以画在气泡里而不是
+                 另起一个用户气泡;默认单行截断(引导通常很长,整段铺开会把正文顶走),
+                 点一下展开全文。 -->
+            <div v-if="msg.guides && msg.guides.length" class="msg-guides">
+              <div
+                v-for="(g, gi) in msg.guides"
+                :key="gi"
+                class="msg-guide"
+                :class="{ open: !!guideOpen[gi] }"
+                :title="guideOpen[gi] ? '点击收起' : g.text"
+                role="button"
+                tabindex="0"
+                @click="toggleGuide(gi)"
+                @keydown.enter="toggleGuide(gi)"
+              >
+                <span class="msg-guide-tag">引导</span>
+                <span class="msg-guide-text">{{ g.text }}</span>
+                <span class="msg-guide-time">{{ g.time }}</span>
+              </div>
+            </div>
           </div>
         </div>
         <!-- 中断提示条(气泡下方):异常中断 / 用户主动停止 / 应用被关闭 →

@@ -1062,9 +1062,13 @@ const sendPrompt = (
           ...s,
           conversations: s.conversations.map((c) => {
             if (c.id !== gConv) return c;
-            const idx = c.messages.map((m) => m.guide && m.text === gText).lastIndexOf(true);
-            if (idx < 0) return c;
-            return { ...c, messages: c.messages.filter((_, i) => i !== idx) };
+            const msgs = c.messages.map((m) => {
+              if (!m.guides || !m.guides.length) return m;
+              const gi = m.guides.map((g) => g.text === gText).lastIndexOf(true);
+              if (gi < 0) return m;
+              return { ...m, guides: m.guides.filter((_, i) => i !== gi) };
+            });
+            return { ...c, messages: msgs };
           }),
         }));
         enqueueSend(gConv, gText, [], [], []);
@@ -1173,19 +1177,29 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
       return false;
     }
     if (!ok) return false;
+    /* 引导属于「这一轮」而不是一轮新的用户输入:挂到该对话正在进行的那条 AI 回复上,
+     * 在它的气泡内渲染成一行提示(见 MessageItem 的 msg-guides),不留独立用户气泡。 */
     setChat((s) => ({
       ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: [
-                ...c.messages,
-                { id: uid(), role: 'user', time: nowTime(), text, guide: true } as ChatMessage,
-              ],
-            }
-          : c
-      ),
+      conversations: s.conversations.map((c) => {
+        if (c.id !== convId) return c;
+        const msgs = c.messages.slice();
+        let target = -1;
+        let fallback = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          if (msgs[i].role === 'user') continue;
+          if (fallback < 0) fallback = i;
+          if (msgs[i].streaming) {
+            target = i;
+            break;
+          }
+        }
+        if (target < 0) target = fallback;
+        if (target < 0) return c;
+        const note = { text, time: nowTime(), ts: Date.now() };
+        msgs[target] = { ...msgs[target], guides: [...(msgs[target].guides || []), note] };
+        return { ...c, messages: msgs };
+      }),
     }));
     toastMsg('引导已投递,模型下一次请求时生效');
     return true;
