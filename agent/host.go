@@ -83,4 +83,8 @@ type Host interface {
 	// inputLimit / outputLimit 为该模型在「模型列表」里的输入上下文与输出上限,
 	// thresholdPct 为压缩阈值百分比;任一返回值 <= 0 表示未单独设置,引擎沿用请求解析值。
 	ContextOverrides(model string) (inputLimit, outputLimit int, thresholdPct float64)
+
+	// CurrentModel 返回该对话当前选中的模型名:用户在一次工具调用循环进行中切换
+	// 模型后,引擎在下一次模型请求前读取并改用新模型(空串 = 未切换,沿用请求模型)。
+	CurrentModel(convId string) string
 }

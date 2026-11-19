@@ -47,6 +47,9 @@ type App struct {
 	streamSeq uint64
 	// 事件发射钩子(测试注入;为空走 Wails runtime)
 	emitHook func(StreamEvent)
+	// 对话当前模型(运行中切换:前端下拉切换后写入,引擎每轮读取,见 stream_model.go)
+	convModelMu sync.Mutex
+	convModel   map[string]string
 	// 用户已确认「仍然关闭」(关闭保护放行标记,见 closeguard.go)
 	quitConfirmed atomic.Bool
 }

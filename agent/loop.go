@@ -383,6 +383,26 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
+		// 运行中切换模型:用户在模型下拉里换模型后,下一次模型请求立即改用新模型
+		// (工具循环可能跑很久,不能等整条回复结束才生效)。模型一变就必须同步刷新
+		// 预算口径与工具 schema —— 沿用旧模型的窗口会把新模型撑爆,工具的自身能力
+		// 说明(view_image 附图还是转调读图模型)也会跟着错。
+		if switched := e.host.CurrentModel(req.ConvId); switched != "" && switched != model {
+			prevModel := model
+			model = switched
+			tools = e.host.ToolSchemas(disabled, model)
+			fixedTokens = estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
+			actx = context.WithValue(actx, ModelKey, model)
+			actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
+			actx = context.WithValue(actx, VideoCapableKey, slices.Contains(cfg.VideoModels, model))
+			// 窗口是模型自身的属性:新模型在设置里配了窗口/输出上限就用它,否则回落到
+			// 默认窗口,绝不沿用旧模型的值(旧窗口更大时会直接超出新模型上限)。
+			ctxLimit = DefaultContextTokens
+			reservedOutput = resolveOutputReserve(0)
+			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
+			e.host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
+				Model: model, Content: fmt.Sprintf("已切换模型:%s → %s", prevModel, model)})
+		}
 		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
 		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
 		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
