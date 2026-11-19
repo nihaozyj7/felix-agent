@@ -318,13 +318,16 @@ body {
 /* 卡片顶部那一块正文不吃段落上间距——有没有过程折叠入口都一样。
  * 段落自带 12px 上边距(见上面 .bubble.ai p),叠在卡片的 10px 内边距上,
  * 气泡顶部就会空出一大块(≈25px),读作「气泡头是空的」。
- * 三种顶部形态各一条:有折叠行时收起态是紧随入口的那一组、展开态是折叠区里的第一组,
+ * 四种顶部形态各一条:有折叠行时收起态是紧随入口的那一组、展开态是折叠区里的第一组,
+ * 展开态末组(折叠区后面那一组)同样要压,否则它随开合在「紧跟入口」与「跟在折叠区后」
+ * 两种布局间切换时,首段上边距会多出/少掉整整一段(12px),收起收尾那一帧卡片高度就跳一下;
  * 没有折叠行时就是卡片里第一组。
  * 只压「该组第一行正文」那一段(路径收窄到 .round-body-row:first-child > .round-body-main),
  * 组内后续正文块的上间距不变,正文自身的段间距也不受影响。
  * 必须写在本文件:@layer 之外的这条 .bubble.ai p 才是段落 margin 的唯一生效点。 */
 .ai-reply-body.has-process-fold > .process-fold + .round-block > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
 .ai-reply-body.has-process-fold > .fold-slot > .round-block:first-child > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
+.ai-reply-body.has-process-fold > .fold-slot + .round-block > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
 .ai-reply-body > .round-block:first-child > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child {
   margin-top: 0;
 }
