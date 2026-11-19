@@ -119,6 +119,27 @@ func (a *App) SystemContext(ws string) string {
 // HTTPClient 返回用于 LLM 流式调用的 HTTP 客户端。
 func (a *App) HTTPClient() *http.Client { return a.llmHTTPClient() }
 
+// ContextOverrides 返回当前设置的「按模型输入上下文 / 输出上限 / 压缩阈值」覆盖值。
+// 每次调用重读最新设置,供引擎每轮刷新压缩判定口径:用户在长工具循环进行中
+// 调整后立即生效。返回值 <= 0 表示未单独设置,引擎沿用请求解析值。
+func (a *App) ContextOverrides(model string) (int, int, float64) {
+	s := a.loadSettings()
+	var input, output int
+	if mc, ok := s.ModelContexts[model]; ok {
+		if mc.Input >= 1024 {
+			input = mc.Input
+		}
+		if mc.Output > 0 {
+			output = mc.Output
+		}
+	}
+	th := s.CompressThreshold
+	if th <= 0 || th > 100 {
+		th = 0
+	}
+	return input, output, th
+}
+
 // agentConfig 从完整设置提取引擎所需的精简配置。
 func (s Settings) agentConfig() agent.Config {
 	return agent.Config{

@@ -77,4 +77,10 @@ type Host interface {
 	VideoDescribe(ctx context.Context, dataURI string, fps float64, prompt string) (string, error)
 	// VideoPrefs 返回视频处理相关设置:ffmpeg 路径(空 = 自动探测)与默认抽帧帧率。
 	VideoPrefs() (ffmpegPath string, fps float64)
+
+	// ContextOverrides 返回用户当前设置的上下文相关覆盖值(引擎每轮重读,运行中
+	// 调整「输入上下文 / 输出上限 / 压缩阈值」立即生效,不再沿用请求开始时的快照):
+	// inputLimit / outputLimit 为该模型在「模型列表」里的输入上下文与输出上限,
+	// thresholdPct 为压缩阈值百分比;任一返回值 <= 0 表示未单独设置,引擎沿用请求解析值。
+	ContextOverrides(model string) (inputLimit, outputLimit int, thresholdPct float64)
 }

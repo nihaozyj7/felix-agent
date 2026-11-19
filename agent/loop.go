@@ -54,6 +54,28 @@ func resolveOutputReserve(maxOutputTokens int) int {
 	return maxOutputTokens
 }
 
+// contextOverrides 宿主每轮重读的上下文设置覆盖(见 Host.ContextOverrides)。
+type contextOverrides struct {
+	inputLimit   int
+	outputLimit  int
+	thresholdPct float64
+}
+
+// apply 把覆盖合并进本轮预算口径:只覆盖 > 0 的项(<= 0 表示用户未单独设置,
+// 沿用请求解析值),返回合并后的口径。
+func (o contextOverrides) apply(ctxLimit, reservedOutput int, thresholdPct float64) (int, int, float64) {
+	if o.inputLimit > 0 {
+		ctxLimit = o.inputLimit
+	}
+	if o.outputLimit > 0 {
+		reservedOutput = resolveOutputReserve(o.outputLimit)
+	}
+	if o.thresholdPct > 0 {
+		thresholdPct = o.thresholdPct
+	}
+	return ctxLimit, reservedOutput, thresholdPct
+}
+
 // resolveEstThreshold 把「真实口径」的压缩阈值线折算成估算口径:
 // 估算器系统性偏低(bias>1)时阈值线下调,使 estInput > estThreshold 等价于
 // 「真实输入 > 窗口 × 阈值%」;bias <= 1(估算不偏低)时保持原值,
@@ -308,8 +330,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 输出预留与可发送消息预算(见函数注释)。
 	reservedOutput := resolveOutputReserve(req.MaxOutputTokens)
 	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
+	// 压缩阈值(%):请求快照为初值,每轮经宿主重读最新设置覆盖(见 contextOverrides.apply)。
+	thresholdPct := cfg.CompressThreshold
 
-	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, cfg.CompressThreshold, textFingerprint(system))
+	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, thresholdPct, textFingerprint(system))
 	var totalUsage Usage
 	start := time.Now()
 	var firstResp time.Time // 首个内容/工具增量时刻(首字延迟统计)
@@ -370,8 +394,15 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
 		// 供微压缩水位线与埋点使用。
 		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
+		// 每轮重读「输入上下文 / 输出上限 / 压缩阈值」的最新设置:用户在长工具循环
+		// 进行中调整后立即生效,不再沿用请求开始时的快照(否则窗口改大了还会按旧
+		// 窗口的阈值线反复压缩)。返回值 <= 0 的项沿用请求解析值。
+		if oIn, oOut, oTh := e.host.ContextOverrides(model); oIn > 0 || oOut > 0 || oTh > 0 {
+			ctxLimit, reservedOutput, thresholdPct = (contextOverrides{oIn, oOut, oTh}).apply(ctxLimit, reservedOutput, thresholdPct)
+			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
+		}
 		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
-		thresholdTokens := int(float64(ctxLimit) * cfg.CompressThreshold / 100)
+		thresholdTokens := int(float64(ctxLimit) * thresholdPct / 100)
 		// 微压缩水位线的防呆下限(窗口的 10%):用户把阈值调到极低时,清理会退化成
 		// 「每轮都改写历史前缀」,缓存全线失效,比不清理还贵。摘要压缩仍按用户原值判定。
 		pruneThreshold := thresholdTokens
