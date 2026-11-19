@@ -398,6 +398,13 @@ declare global {
           UIStateSave: (key: string, value: string) => Promise<string>;
           /** 删除一个键;返回空串表示成功 */
           UIStateDelete: (key: string) => Promise<string>;
+          /* 性能埋点(卡顿诊断,详见 utils/perfProbe.ts) */
+          /** 上报前端性能事件(JSON 对象或数组);返回空串表示成功 */
+          PerfReport: (payload: string) => Promise<string>;
+          /** 转储当前进程现场(goroutine 分布 + 堆统计),返回一行摘要 */
+          PerfDump: () => Promise<string>;
+          /** 性能日志目录(%AppData%\Felix\logs) */
+          PerfLogDir: () => Promise<string>;
         };
       };
     };

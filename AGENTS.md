@@ -36,6 +36,8 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 ## Architecture
 
 - `app.go` — App 根对象:LLM 调用(`callLLM`)、`startup` 后台连 MCP + 启动 MCP 自动保活
+- `perfmon/` + `perf_setup.go` — 性能埋点(卡顿诊断):与 `ctxlog` 同构的异步 JSONL 写入(`%AppData%\Felix\logs\perf-*.jsonl`),只记异常不记流水——`Start/End` 慢操作计时(超阈值或失败才落盘)、每 60s 本进程 CPU/内存/句柄采样(CPU>50% 或内存跳涨 200MB 才写,另每 10 分钟一条基线)、`PerfReport` 接收前端上报(强制 `ui.` 前缀并限 64KB)、`PerfDump` 按函数聚合转储 goroutine;LLM 与工具耗时已由 `ctxlog` 覆盖,不重复记
+- 前端 `utils/perfProbe.ts` — 渲染进程侧卡顿探针(主线程被占满时后端指标完全正常,只能靠它):`longtask`(单任务 >150ms)、`loopLag`(500ms 定时器迟到 ≥250ms)、`lowfps`(每秒采样,连续两个窗口低于**本机基线** 60% 才报——120Hz 屏满帧 121,写死 60 阈值会把明显掉帧判成正常);帧率判定必须放定时器里,rAF 回调里判定在主线程被饿死时根本不执行;`Ctrl+Alt+P` 手动快照并触发 `PerfDump`
 - `agent.go` — Agent 宿主侧:权限询问与自动批准(`permissionDecide`/`toolAskConfirmed`)、`tool_ask`/`tool_form` 请求与回传(`AnswerToolAsk`/`AnswerForm`)、`executeTool`(内置 + MCP)、`streamLLMWithTools`(委托 `agent.StreamLLM`);表单回传的结构化载荷在 `formanswers.go` 渲染成带 id 的可读文本(取消/超时不算失败)
 - `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(`Engine.Run`,轮数不设上限 + 循环检测)、`stream.go` SSE 流式解析、`context.go` system prompt 与 token 估算、`judge.go` 异常结束判定、`host.go`/`toolcontext.go` 宿主接口与工具上下文、`microcompact.go` 旧工具结果常态化占位化(最近若干轮之外的长结果换一行提示,不调模型,推迟昂贵的摘要压缩)、`parallel.go` 同轮只读工具(read/grep/glob/ls)并发预取(事件与消息仍按 calls 顺序产出);`runAgent` 适配在 `host_adapter.go`
 - `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具(ls/read/write/grep/glob/edit/ask_user/show_files/run_command 等)与命令权限策略;`show_files` 是模型可调用的**交付**工具(把成果文件展示为卡片,写工具改过的文件不再自动罗列);`write`/`edit` 目标在工作区外时由引擎(`agent/loop.go` `OutsideWriteTarget`)强制弹确认条,用户允许一次即放行(`agent.OutsideWriteKey` 标记 ctx)

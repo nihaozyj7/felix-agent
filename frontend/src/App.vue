@@ -31,6 +31,7 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
+import { startPerfProbe } from './utils/perfProbe';
 
 import type {
   AttachMode,
@@ -322,6 +323,15 @@ const contextTokens = computed(
 /* ---------- 启动时加载设置并应用 ---------- */
 onMounted(() => {
   const go = window.go;
+  /* 卡顿诊断埋点:常驻捕捉掉帧/长任务/事件循环延迟,异常才上报(见 utils/perfProbe.ts) */
+  startPerfProbe({
+    getContext: () => ({
+      conv: activeId.value ?? undefined,
+      msgs: active.value?.messages?.length ?? 0,
+      streaming: streamingConvIds.value.size > 0,
+    }),
+    onManual: (summary) => toastMsg(summary),
+  });
   /* 关闭保护:宿主拦下关闭(有任务在跑)时推事件,这里弹确认框;事件只注册一次 */
   window.runtime?.EventsOn?.('app:close-confirm', (ev: WailsCloseConfirmEvent) => {
     closeConfirm.value = { streams: ev.streams ?? 0, bgTasks: ev.bgTasks ?? 0 };

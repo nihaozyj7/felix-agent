@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   modelContexts: {},
   compressThreshold: 70,
   disableCtxLog: false,
+  disablePerfLog: false,
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
@@ -137,6 +138,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.disableBuiltinSearch !== 'boolean') base.disableBuiltinSearch = false;
   /* 上下文埋点:默认开启(零值 false = 未关闭) */
   if (typeof base.disableCtxLog !== 'boolean') base.disableCtxLog = false;
+  /* 性能埋点:默认开启(同上下文埋点) */
+  if (typeof base.disablePerfLog !== 'boolean') base.disablePerfLog = false;
   return base;
 }
 
