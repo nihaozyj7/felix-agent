@@ -151,6 +151,7 @@ func TestGoroutineTopGrouping(t *testing.T) {
 
 // TestInitPerfLogRespectsSwitch 开关打开时不启用埋点目录。
 func TestInitPerfLogRespectsSwitch(t *testing.T) {
+	isolateAppData(t)
 	a := newTestApp(t)
 	if err := a.SaveConfig(Settings{DisablePerfLog: true}); err != nil {
 		t.Fatalf("保存设置失败: %v", err)
