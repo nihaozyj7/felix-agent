@@ -46,21 +46,28 @@ const pct = computed(() => {
 /* 阈值附近(阈值-10% 至阈值)为警示区,达到阈值进入超限态 */
 /* 警示区 = 触发点前 10 个百分点(见 triggerPct) */
 /* 触发点(窗口占比):引擎按「实际输入(固定开销 + 消息估算)÷ 完整上下文窗口 ≥ 阈值%」判定压缩,
- * 所以刻度线就落在设置值上(设 70% 就画在 70%),与右侧数字一致——不再按扣掉输出预留后的
- * 消息预算换算(那样设 70% 会画在 33%)。有后端口径(ctx_budget)时用真实窗口/触发点换算。 */
-const triggerPct = computed(() => {
-  const b = props.ctxBudget;
-  const l = limit.value;
-  if (b && l > 0 && b.trigger > 0) return Math.min(100, (b.trigger / l) * 100);
-  return props.compressThreshold;
-});
+ * 后端阈值线就是「窗口 × 阈值%」,除回同一窗口必然等于阈值本身,所以刻度一律按设置百分比绘制。
+ * 不能用 ctx_budget 里的 trigger ÷ 当前窗口换算:trigger 是请求开始时的窗口快照,对话中途
+ * 改了输入上下文(或切了模型)后,旧触发点除新窗口会画到 35% 这种错位位置。 */
+const triggerPct = computed(() => props.compressThreshold);
 /* 说明:窗口里仍要留出输出预留(可发送预算 < 窗口),若消息量先撑满可发送预算,
- * 引擎会提前压缩一次兜底(极少见,阈值设得很高时才会遇到)。 */
-const budgetNote = computed(() => {
+ * 引擎会提前压缩一次兜底(极少见,阈值设得很高时才会遇到)。
+ *
+ * 后端口径是「本轮开始时」的窗口快照:窗口前后不一致(中途改设置/切模型)时不再展示旧数字,
+ * 只提示等下一轮刷新,避免拿旧窗口的固定开销/预算解释新窗口的进度条。 */
+const budgetStale = computed(() => {
+  const b = props.ctxBudget;
+  return !!b && b.limit > 0 && limit.value > 0 && b.limit !== limit.value;
+});
+const budgetDetail = computed(() => {
   const b = props.ctxBudget;
   if (!b || !b.trigger) return '';
+  if (budgetStale.value) {
+    return `\n后端口径待下一轮刷新(上次请求窗口 ${fmtTokens(b.limit)},当前 ${fmtTokens(limit.value)})`;
+  }
   const msgPart = Math.max(0, b.trigger - b.fixed);
-  return `\n触发点:窗口占用 ${fmtTokens(b.trigger)}(固定开销 ${fmtTokens(b.fixed)} + 消息 ${fmtTokens(msgPart)});可发送预算 ${fmtTokens(b.budget)}`;
+  return `\n后端口径:固定开销 ${fmtTokens(b.fixed)} / 消息预算 ${fmtTokens(b.budget)} / 本轮估算 ${fmtTokens(b.est)}` +
+    `\n触发点:窗口占用 ${fmtTokens(b.trigger)}(固定开销 ${fmtTokens(b.fixed)} + 消息 ${fmtTokens(msgPart)});可发送预算 ${fmtTokens(b.budget)}`;
 });
 const ctxState = computed(() => {
   const p = pct.value;
@@ -123,7 +130,7 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
               : ctxState === 'warn'
                 ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${Math.round(compressThreshold)}%)`
                 : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)` +
-                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') + (props.ctxBudget ? `\n后端口径:固定开销 ${fmtTokens(props.ctxBudget.fixed)} / 消息预算 ${fmtTokens(props.ctxBudget.budget)} / 本轮估算 ${fmtTokens(props.ctxBudget.est)}` : '') + budgetNote
+                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') + budgetDetail
           "
         >
           <ContextGaugeIcon />
