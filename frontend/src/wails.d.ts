@@ -83,6 +83,7 @@ export interface WailsStreamEvent {
     | 'loop_detected'
     | 'context_compacted'
     | 'auto_continue' // agent:回复疑似被中断,已自动续跑
+    | 'model_switched' // agent:运行中切换的模型已在下一次请求生效
     | 'guidance' // agent:用户投递的引导已被并入模型本次请求
     | 'guidance_lost' // agent:引导没赶上下一次请求(本轮刚结束),前端退回排队
     | 'model_retry' // agent:模型调用失败,正在自动重试
@@ -362,6 +363,8 @@ declare global {
           /** 提交 ask_user 表单回答(answers 为可读化回答文本) */
           AnswerForm: (callId: string, answers: string) => Promise<void>;
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
+    /** 记录该对话当前使用的模型(切换模型后,正在跑的工具循环下一轮即改用新模型) */
+    SetConversationModel: (convId: string, model: string) => Promise<void>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

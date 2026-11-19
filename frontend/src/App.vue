@@ -1108,6 +1108,10 @@ const sendPrompt = (
         /* agent:模型调用失败(网络波动等),正在自动重试 */
         toastMsg(ev.content || '模型调用失败,正在重试');
         break;
+      case 'model_switched':
+        /* agent:工具循环进行中切换的模型已在下一次请求生效 */
+        toastMsg(ev.content || '已切换模型,下一次请求生效');
+        break;
       case 'context_compacted':
         /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
          * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
@@ -1540,6 +1544,11 @@ const changeModel = (name: string) => {
     ensureConvWorkspace(id);
   }
   patchConv(convId, { model: name || undefined });
+  /* 通知 Go 端:工具调用循环可能还在跑,引擎会在下一次模型请求前改用新模型
+   * (只改前端状态的话,这条回复剩余的轮次仍会继续打旧模型)。空模型名表示恢复
+   * 默认,此时传实际生效的模型名,后端才知道该换成谁。 */
+  const effectiveModel = name || settings.value.defaultModel || modelOptions.value[0] || '';
+  window.go?.main?.App?.SetConversationModel?.(convId, effectiveModel);
   toastMsg(name ? `该对话模型已切换为 ${name}` : '该对话已改用默认模型');
 };
 
