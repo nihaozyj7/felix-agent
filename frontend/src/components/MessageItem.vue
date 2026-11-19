@@ -658,7 +658,11 @@ onBeforeUnmount(() => {
          * 思考过程与工具详情(未展开不渲染)。 -->
         <!-- 无内容(整轮直接被中断/报错)时不画空气泡,只留下方提示条 -->
         <div v-if="hasBody" class="ai-reply">
-          <div ref="replyRef" class="ai-reply-body" :class="{ 'has-process-fold': foldable }">
+          <div
+            ref="replyRef"
+            class="ai-reply-body"
+            :class="{ 'has-process-fold': foldable, 'fold-open': foldable && !folded }"
+          >
             <!-- 过程折叠入口:与工具调用条同款的一行(整行可点)。收起态点它展开前面更早的组,
                  展开态黏在滚动容器顶部,随时可以收回;sticky 只在气泡范围内生效,滑出气泡自然解除。 -->
             <button

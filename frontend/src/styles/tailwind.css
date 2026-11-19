@@ -1080,6 +1080,16 @@
     background-color: var(--bg);
     background-image: linear-gradient(var(--weak-card), var(--weak-card));
   }
+  /* 吸顶让位:这行标题贴 top:0 时,气泡里还有一行也吸在滚动容器顶部——整条回复的
+   * 「过程折叠入口」(z-index 4,压在标题行之上),标题行会被它盖掉大半个,想点它
+   * 收起时那一半点不到。于是标题行让出那一行的高度:入口行高约 19px、其 ::before
+   * 再向下外扩 3px,视觉底距内容盒顶 22.3px,取 28px 让标题行顶边正好贴住它(留 2~3px
+   * 缝)。不要多让:让位越大,标题行与入口之间那条缝里就越会露出正滚过去的正文
+   * (按入口高度整行让位成 34px 时,缝里能跑出一整行字,实拍很脏)。
+   * 块内工具条不用让:它在 DOM 上位于思考卡片之后,等它黏上去时思考卡片的黏住区间
+   * 早已结束、标题行随包含块滚出,全页扫描证实二者从不重叠。
+   * 用类而非 :has:状态类由 MessageItem 直接绑定,不依赖引擎版本。 */
+  .ai-reply-body.fold-open .round-think > .step.open > .step-head { top: 28px; }
   @media (prefers-reduced-motion: reduce) {
     .round-think > .step { animation: none; }
   }
