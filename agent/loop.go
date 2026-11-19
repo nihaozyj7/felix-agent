@@ -379,6 +379,17 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 上一轮之后新增的消息(工具结果/新用户消息)只能估算,叠加在真实值上。
 	lastPromptTokens := 0
 	lastPromptMsgCount := 0
+	// 待降级的工具附图消息:模型调用成功后把这条消息原地降级为一行占位,
+	// 图片/视频的 base64 只活一轮。这三个状态必须跨轮存活 —— 降级发生在
+	// 「下一轮调用成功之后」,若在每轮开头重置,pendingVisionIdx 永远是 -1,
+	// 降级代码从不执行,附图就一直堆在 messages 里:token 估算按固定值计看不见
+	// 这层体积,请求体却随轮数线性膨胀(实测长循环累积几十张 2MB 截图,把网关的
+	// 请求体上限撑爆,表现为「跑了几十轮后必然中断」)。
+	var (
+		pendingVisionIdx = -1
+		pendingImages    []VisionImage
+		pendingVideos    []VisionVideo
+	)
 
 	for round := 0; ; round++ {
 		roundStart := time.Now()
@@ -446,11 +457,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved)})
 			}
 		}
-		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息;
-		// pendingVisionIdx 指向该消息下标,模型调用成功后据此原地降级为一行占位
+		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息,
+		// 下标记进 pendingVisionIdx(跨轮状态,见循环外的声明),下次调用成功后降级。
 		var roundImages []VisionImage
 		var roundVideos []VisionVideo
-		pendingVisionIdx := -1
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
@@ -489,6 +499,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, compactReason(overThreshold, overBudget)), compactTarget)
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
+				// 压缩会删旧消息重建 messages,此前记下的附图下标随之失效(指向别的消息),
+				// 必须作废待降级状态,否则会把无关消息替换成占位。
+				pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃)"
@@ -508,6 +521,26 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
 		if msgBudget > 0 {
 			SetContextPressure(float64(estForCall-fixedTokens) / float64(msgBudget))
+		}
+		// 请求体体积护栏:附图/视频以 base64 data URI 内联在消息里,token 估算按固定值
+		// 计完全看不见这层体积(一张 1.5MB 截图 ≈ 2MB 请求体),只有真实序列化才知道。
+		// 即便「媒体只活一轮」已生效,单轮内并行调用多个截图/读图工具也可能一次塞进
+		// 十几张图。越过上限就把最老的媒体消息降级为占位(保留最近一条),否则会被
+		// 上游/网关的请求体上限拒绝(网关 32MB 处截断后还会报成 "missing model field",
+		// 极难定位)。
+		if hasVisionContent(messages) {
+			if before := PayloadBytes(messages); before > maxRequestPayloadBytes {
+				trimmed := 0
+				for before > maxRequestPayloadBytes && degradeOldestVisionMessage(messages, 1) {
+					trimmed++
+					before = PayloadBytes(messages)
+				}
+				if trimmed > 0 {
+					ctxLogMediaTrim(req, round, trimmed, before)
+					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图/视频(需要时重新调用工具查看)", trimmed)})
+				}
+			}
 		}
 		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
@@ -645,6 +678,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				ctxOverflow := WithCompactReason(ctx, "overflow")
 				ctxLogOverflow(req, round, true)
 				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
+					pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil // messages 已重建,下标作废
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
@@ -671,8 +705,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 模型需要再看时照原参数重调 view_image)。
 		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
 		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-			messages[pendingVisionIdx] = mediaPlaceholder(roundImages, roundVideos)
+			messages[pendingVisionIdx] = mediaPlaceholder(pendingImages, pendingVideos)
 			pendingVisionIdx = -1
+			pendingImages, pendingVideos = nil, nil
 		}
 		totalUsage.PromptTokens += resp.Usage.PromptTokens
 		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
@@ -940,11 +975,16 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// (Chat Completions 的 tool 消息不能带图,只能降级到随后的 user 消息;
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
 		if len(roundImages) > 0 || len(roundVideos) > 0 {
+			// 上一条附图若还没降级(它那轮调用一直失败重试中),先降掉再追加:
+			// 否则新消息会顶掉待降级下标,旧图就永久留在上下文里了。
+			if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
+				messages[pendingVisionIdx] = mediaPlaceholder(pendingImages, pendingVideos)
+				pendingVisionIdx = -1
+				pendingImages, pendingVideos = nil, nil
+			}
 			messages = append(messages, mediaAttachMessage(roundImages, roundVideos))
-			// 记下下标,下一轮开始(见上文)把这条消息原地降级为占位;
-			// 最后一轮不再降级,故此处赋值可能「无人再读」,属预期。
-			//lint:ignore SA4006 下一轮复用;最后一轮不再降级属预期
 			pendingVisionIdx = len(messages) - 1
+			pendingImages, pendingVideos = roundImages, roundVideos
 		}
 
 		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定

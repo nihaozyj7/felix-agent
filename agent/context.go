@@ -1,6 +1,9 @@
 package agent
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 /* ---------------- 上下文构建(消息组装 + system prompt) ---------------- */
 
@@ -236,6 +239,50 @@ func mediaPlaceholder(images []VisionImage, videos []VisionVideo) map[string]any
 // 保留一行占位是因为该消息要顶替原有的 vision 消息,不能直接留空。
 func visionImagePlaceholder(images []VisionImage) map[string]any {
 	return mediaPlaceholder(images, nil)
+}
+
+// maxRequestPayloadBytes 单次请求消息体的体积上限(只用于内联媒体的护栏)。
+// 取值低于常见上游/网关的请求体上限(网关 32MB),留出 system prompt 与工具结果的余量。
+const maxRequestPayloadBytes = 20 << 20
+
+// PayloadBytes 返回消息序列化后的字节数。
+// token 估算对图片按固定值计,看不出 base64 到底占了多大请求体,只能真的序列化一次。
+func PayloadBytes(messages []map[string]any) int {
+	b, err := json.Marshal(messages)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// hasMediaPart 判断 content parts 里是否含图片/视频(纯 text part 不算)。
+func hasMediaPart(parts []map[string]any) bool {
+	for _, p := range parts {
+		switch p["type"] {
+		case "image_url", "video_url":
+			return true
+		}
+	}
+	return false
+}
+
+// degradeOldestVisionMessage 把最早的一条媒体消息降级为一行占位,返回是否有改动。
+// keep 是末尾要保留的媒体消息条数(传 1 即保留最近一轮刚附的那条)。
+// 一次只降一条,体积由调用方重新序列化后决定还要不要继续降。
+func degradeOldestVisionMessage(messages []map[string]any, keep int) bool {
+	var idxs []int
+	for i, m := range messages {
+		if parts, ok := m["content"].([]map[string]any); ok && hasMediaPart(parts) {
+			idxs = append(idxs, i)
+		}
+	}
+	if len(idxs) <= keep {
+		return false
+	}
+	i := idxs[0]
+	messages[i] = map[string]any{"role": "user",
+		"content": "[早期附件内容已移除(请求体过大,媒体不保留在上下文中;需要时按原参数重新调用工具查看)]"}
+	return true
 }
 
 /* ---------------- 消息 token 估算 ---------------- */

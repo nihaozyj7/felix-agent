@@ -327,6 +327,18 @@ func ctxLogToolCall(convId, reqId string, round int, tool, argHash string, dup i
 	})
 }
 
+// ctxLogMediaTrim 记录一次「请求体过大 → 移除历史附图」的护栏动作。
+// 与 prune 分开记:这里的收益是请求体字节数,不是 token。
+func ctxLogMediaTrim(req StreamRequest, round, trimmed, bytesAfter int) {
+	ctxlog.Emit(req.ConvId, "media_trim", map[string]any{
+		"reqId":      req.RequestId,
+		"round":      round,
+		"trimmed":    trimmed,
+		"bytesAfter": bytesAfter,
+		"limit":      maxRequestPayloadBytes,
+	})
+}
+
 // ctxLogPrune 记录一次旧工具结果微压缩。
 // 这条埋点专为验证「清理是否值得」而设:pruned 条数与 savedRunes 是收益,
 // 该轮及下一轮 llm 事件的 cacheHit 是否归零是代价(改写历史前缀会整段失配)。
