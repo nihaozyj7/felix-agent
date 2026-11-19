@@ -328,6 +328,14 @@ const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
 
 
 
+/** 打开性能日志目录(%AppData%\\Felix\\logs):卡顿发生后直接翻 perf-*.jsonl */
+const openPerfLogDir = async () => {
+  const app = window.go?.main?.App;
+  if (!app?.PerfLogDir) return;
+  const dir = await app.PerfLogDir().catch(() => '');
+  if (dir) await app.OpenExternal(dir).catch(() => undefined);
+};
+
 /** 视频抽帧帧率:输入框是字符串,这里解析并夹到 0.1~10(非法/空 = 回退默认 2) */
 const setVideoFps = (raw: string) => {
   const n = Number(raw);
@@ -1502,6 +1510,7 @@ const sendHint = computed(
                   <span class="slider-val">{{ Math.round(draft.compressThreshold) }}%</span>
                 </div>
               </div>
+              <div class="setting-row"><div class="setting-label">性能埋点<small>卡顿诊断:记录慢操作/掉帧/长任务/进程资源(不含对话正文);卡顿时按 Ctrl+Alt+P 抓现场</small></div><div class="setting-ctrl"><button class="btn-ghost" @click="openPerfLogDir">打开日志目录</button><label class="switch" :title="draft.disablePerfLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disablePerfLog" @change="set('disablePerfLog', !($event.target as HTMLInputElement).checked)" aria-label="性能埋点" /><span></span></label></div></div>
               <div class="setting-row"><div class="setting-label">上下文埋点<small>记录每轮上下文占用/压缩/工具回填的量化日志(不含对话正文),写入数据目录 logs,用于诊断压缩效果</small></div><div class="setting-ctrl"><label class="switch" :title="draft.disableCtxLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" /><span></span></label></div></div>
             </div>
           </section>

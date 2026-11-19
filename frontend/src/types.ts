@@ -505,6 +505,8 @@ export interface Settings {
   compressThreshold: number;
   /** 关闭上下文埋点(关闭后不再向 %AppData%\Felix\logs 写入量化日志) */
   disableCtxLog: boolean;
+  /** 关闭性能埋点(关闭后不再记录慢操作/掉帧/长任务,见 utils/perfProbe.ts) */
+  disablePerfLog: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)

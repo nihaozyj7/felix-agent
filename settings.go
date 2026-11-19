@@ -82,7 +82,10 @@ type Settings struct {
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
-	DisableCtxLog     bool    `json:"disableCtxLog"`
+	DisableCtxLog bool `json:"disableCtxLog"`
+	// 性能埋点(卡顿诊断):记录慢操作、掉帧、长任务与进程资源,
+	// 写入数据目录 logs\perf-*.jsonl;流畅时日志几乎不增长
+	DisablePerfLog bool `json:"disablePerfLog"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)

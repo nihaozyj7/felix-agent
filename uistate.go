@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"felix/perfmon"
 )
 
 /* ================= 前端 UI 状态存储(localStorage 的后端替代) =================
@@ -126,6 +128,8 @@ func (a *App) UIStateSave(key, value string) string {
 	if key == "" {
 		return "key 不能为空"
 	}
+	// 性能埋点:界面每次交互(宽度、主题、索引)都会落盘,磁盘忙时这里会拖慢前端响应
+	defer perfmon.Start("uistate", 100, map[string]any{"key": key}).End(nil)
 	dir, err := uiStateDir()
 	if err != nil {
 		return err.Error()
