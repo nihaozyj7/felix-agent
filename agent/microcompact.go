@@ -40,10 +40,17 @@ const (
 	toolCachePathPrefix = "[结果已保存] "
 	// microCompactMark 占位文本前缀:用于识别「已清理」,避免重复处理
 	microCompactMark = "【旧工具结果已清理】"
+	// microCompactArgsMinRunes 调用参数超过该长度才瘦身成 "{}"。
+	// 取 200:write/edit 一次携带整个文件正文是几十 KB 级的大头,
+	// 而 read/grep 这类短参数清掉省不下多少,却要多改一处历史前缀。
+	microCompactArgsMinRunes = 200
+	// microCompactArgsEmpty 参数瘦身后的占位(合法 JSON 对象,部分服务端会解析历史参数)
+	microCompactArgsEmpty = "{}"
 )
 
-// pruneOldToolResults 把 msgs[:upto] 中过长的 tool 正文换成一行占位。
-// 只处理 role == "tool" 的消息,其余消息原样不动。
+// pruneOldToolResults 把 msgs[:upto] 中过长的 tool 正文换成一行占位,
+// 并把「结果已占位」的那些调用的参数(args)一并瘦身成 "{}"。
+// 除 tool 正文外,只改 assistant 消息里 tool_calls 的 arguments,消息结构不动。
 // 候选不足 minBatch 时不做任何修改(返回 0),以免高频改动前缀。
 // 返回:pruned 实际占位化的条数;savedRunes 估算节省的字符数。
 func pruneOldToolResults(msgs []map[string]any, upto, minBatch int) (pruned, savedRunes int) {
@@ -96,6 +103,40 @@ func pruneOldToolResults(msgs []map[string]any, upto, minBatch int) (pruned, sav
 	}
 	for _, c := range cands {
 		msgs[c.idx]["content"] = c.text
+	}
+	/* 参数也是历史膨胀的大头:write/edit 一次携带整个文件正文,上百轮工具调用下来
+	 * 是几十万字符级。结果既已占位,参数只留「工具名 + 摘要」(已在占位文本里)即可。
+	 * 只清「结果本次被占位」的调用——结果仍完整保留时清掉参数会让原文无从追溯。 */
+	prunedIDs := make(map[string]struct{}, len(cands))
+	for _, c := range cands {
+		if id, _ := msgs[c.idx]["tool_call_id"].(string); id != "" {
+			prunedIDs[id] = struct{}{}
+		}
+	}
+	if len(prunedIDs) > 0 {
+		for i := 0; i < upto; i++ {
+			tcs, ok := msgs[i]["tool_calls"].([]ToolCall)
+			if !ok || len(tcs) == 0 {
+				continue
+			}
+			next := make([]ToolCall, len(tcs))
+			copy(next, tcs)
+			changed := false
+			for k := range next {
+				if _, hit := prunedIDs[next[k].ID]; !hit {
+					continue
+				}
+				n := len([]rune(next[k].Function.Arguments))
+				if n > microCompactArgsMinRunes {
+					next[k].Function.Arguments = microCompactArgsEmpty
+					total += n - len(microCompactArgsEmpty)
+					changed = true
+				}
+			}
+			if changed {
+				msgs[i]["tool_calls"] = next
+			}
+		}
 	}
 	return len(cands), total
 }
