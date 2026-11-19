@@ -226,8 +226,17 @@ export function useConversations(opts: UseConversationsOptions) {
         : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
   });
 
-  /** 最近多少条消息(约两三个问答)的过程正文原样发送给模型 */
+  /** 兜底条数:数据异常找不到用户提问时,原样发送最近这么多条消息 */
   const HISTORY_RECENT_KEEP = 6;
+
+  /** 原样发送的起点:最后一条用户提问及其之后的全部消息。
+   *
+   *  上一轮回复里的过程旁白对「接着往下干」有用(模型能看到最后做了哪些步骤、
+   *  结论是怎么来的),所以整条回复原样保留、不做结论裁剪;更早的回复才只留结论。 */
+  const recentKeepFrom = (msgs: ChatMessage[]): number => {
+    for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return i;
+    return Math.max(0, msgs.length - HISTORY_RECENT_KEEP);
+  };
 
   /** 旧气泡 → 模型消息:丢过程、留结论(用户消息原样;规则见 utils/historyCondense) */
   const toCondensedMsg = (m: ChatMessage): WailsChatMessage =>
@@ -237,13 +246,13 @@ export function useConversations(opts: UseConversationsOptions) {
    *  新的手动上下文管理已移除,不再产生该字段)。
    *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
    *  否则 compacted.count 的「过滤后条数」口径会错位。
-   *  内容层面:最近 HISTORY_RECENT_KEEP 条原样,更早的 AI 气泡只留结论
+   *  内容层面:上一轮(最后一条用户提问起)原样,更早的 AI 气泡只留结论
    *  (见 utils/historyCondense 的 condenseConclusion)。过滤与条数口径不变,只改 content。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] => {
     const kept = msgs.filter(
       (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
     );
-    const keepFrom = Math.max(0, kept.length - HISTORY_RECENT_KEEP);
+    const keepFrom = recentKeepFrom(kept);
     return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
   };
 
