@@ -270,8 +270,12 @@ const waitingConvIds = computed(() => {
   return s;
 });
 
-/* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径) */
-watch(activeId, (id) => clearConvDone(id || ''));
+/* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径);
+ * 预算口径按对话隔离,切对话后旧对话的快照不再代表当前进度条 */
+watch(activeId, (id) => {
+  clearConvDone(id || '');
+  ctxBudget.value = null;
+});
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
 const convThinking = computed<ThinkingLevel>(() =>
@@ -1094,8 +1098,13 @@ const sendPrompt = (
         toastMsg('本轮回复刚好结束,引导已改为排队发送');
         break;
       }
+      case 'ctx_budget': {
+        /* 引擎每轮下发本轮的预算口径(窗口/固定开销/消息预算/触发点) */
+        const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 };
+        if (b.limit > 0) ctxBudget.value = b;
+        break;
+      }
       case 'model_retry':
-    case 'ctx_budget': { const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 }; if (b.limit > 0) ctxBudget.value = b; break; }
         /* agent:模型调用失败(网络波动等),正在自动重试 */
         toastMsg(ev.content || '模型调用失败,正在重试');
         break;
