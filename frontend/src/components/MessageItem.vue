@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
-import type { AttachmentBatch, ChatMessage, ProcessStep, Seg } from '../types';
+import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
 import { formatDuration, replyElapsedMs } from '../utils/duration';
@@ -23,6 +23,7 @@ import {
   VideoIcon,
 } from './icons';
 import RoundBlock from './RoundBlock.vue';
+import GuideLine from './GuideLine.vue';
 import LogoMark from './LogoMark.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
@@ -158,38 +159,119 @@ const elapsedText = computed(() =>
 /** 段所属轮次(Go 端 round=0 因 omitempty 不下发,按 0 处理) */
 const roundOf = (s: Seg): number => s.round ?? 0;
 
-/** 按段序归拢数据层段(相邻且同 round 的段并为一段,即 run-length 分组)。
- *  这里刻意不按 round 全局排序后合并:round 是渲染用的辅助字段,历史数据里可能不可靠
- *  (续写撞名曾把旧工具段的 round 改写成新请求的值),全局排序会把远处的段拎回来重排,
- *  正文与工具条因此错位。段数组本身即时间序,顺序分组在任何 round 数据下都不会重排。 */
-const roundEntries = computed<{ round: number; segs: Seg[] }[]>(() => {
-  const out: { round: number; segs: Seg[] }[] = [];
-  for (const s of dataSegs.value) {
-    const r = roundOf(s);
-    const last = out[out.length - 1];
-    if (last && last.round === r) last.segs.push(s);
-    else out.push({ round: r, segs: [s] });
+/* ---------- 引导按投递时刻插回段序 ----------
+ * 引导是「回复进行中投递的纠错消息」,投递那一刻模型往往正在跑某个工具。
+ * 早先统一画在气泡末尾,因果顺序被抹平了(读起来像「所有工具跑完用户才纠正」)。
+ * 这里按时间戳把它插回段序:插在「投递时刻之前最后一个工具段」之后——思考段/正文段
+ * 没有时间戳,工具段是唯一可用的锚点,而引导本来就都发生在某次工具执行期间或之后。
+ * 段数组本身即时间序,这里只做插入,从不重排既有段(round 是渲染辅助字段,历史数据可能不可靠,
+ * 全局排序会把远处的段拎回来重排,正文与工具条因此错位)。 */
+type FlowToken = { seg: Seg } | { guide: GuideNote };
+
+const flowTokens = computed<FlowToken[]>(() => {
+  const segs = dataSegs.value;
+  const guides = props.msg.guides ?? [];
+  if (guides.length === 0) return segs.map((seg) => ({ seg }));
+  /* 每条引导的落点用「段下标」表达(after = 插在该段之后,-1 = 插在序列开头)。
+   * 必须同时看前后两个方向:只按「ts >= 本工具段起始」判断的话,一条紧随其后的引导
+   * 会被插到更早的工具段后面(遍历到早段时把后续引导一并吐出去),顺序就反了。 */
+  const slots = guides.map((g) => {
+    let last = -1; // 最后一个起始时刻 ≤ 引导时刻的工具段
+    let first = -1; // 第一个有时间戳的工具段(引导比它们都早时的落点基准)
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.type !== 'tool' || typeof s.ts !== 'number') continue;
+      if (first < 0) first = i;
+      if (typeof g.ts === 'number' && s.ts <= g.ts) last = i;
+    }
+    if (last >= 0) return { guide: g, after: last };
+    if (first >= 0) return { guide: g, after: first - 1 };
+    /* 本轮还没有任何工具段:只能排在已有内容之后 */
+    return { guide: g, after: segs.length - 1 };
+  });
+  const byAfter = new Map<number, GuideNote[]>();
+  for (const s of slots) {
+    const arr = byAfter.get(s.after) ?? [];
+    arr.push(s.guide);
+    byAfter.set(s.after, arr);
+  }
+  const out: FlowToken[] = [];
+  for (const g of byAfter.get(-1) ?? []) out.push({ guide: g });
+  for (let i = 0; i < segs.length; i++) {
+    out.push({ seg: segs[i] });
+    for (const g of byAfter.get(i) ?? []) out.push({ guide: g });
   }
   return out;
 });
 
-/** 正文切块:有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round
- * → 单块,天然兼容)。切块依据只有正文——工具调用条的数量不由这里管,
- * 「为什么会有几百个调用挤在一行」的正确解法是让模型每轮都写正文(见 prompts/tool_guide.md
- * 的「过程要写进正文」),只在这里按数量硬拆,拆出来的块没有正文可当标题,反而更难读。
+/** 分块:块边界 = 一条引导 / 含正文的轮次开头。
+ *  有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round → 单块,天然兼容);
+ *  引导单独成一项——它之前的块到此为止,之后的内容另起一块,在引导下方继续长。
+ *  切块依据只有正文与引导——工具调用条的数量不由这里管,「为什么会有几百个调用挤在一行」的
+ *  正确解法是让模型每轮都写正文(见 prompts/tool_guide.md 的「过程要写进正文」),
+ *  只在这里按数量硬拆,拆出来的块没有正文可当标题,反而更难读。
  *  segs 是数据层口径(工具执行状态实时,不等播放进度)。 */
-const textBlocks = computed<{ key: string; textIds: string[]; segs: Seg[] }[]>(() => {
-  const out: { key: string; textIds: string[]; segs: Seg[] }[] = [];
-  for (const e of roundEntries.value) {
-    const texts = e.segs.filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text');
-    const last = out[out.length - 1];
-    const split = !last || texts.length > 0;
-    if (split) {
-      /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
-      out.push({ key: `blk-${out.length}`, textIds: texts.map((t) => t.id), segs: [...e.segs] });
-    } else {
-      last.segs.push(...e.segs);
+type RoundRow = { kind: 'round'; key: string; textIds: string[]; segs: Seg[] };
+type GuideRow = { kind: 'guide'; key: string; guide: GuideNote };
+type FlowRow = RoundRow | GuideRow;
+
+/** 段所属的轮次序号(按段序 run-length:相邻且同 round 的段同号)。
+ *  不能拿 round 号做全局映射——round 是渲染辅助字段,历史数据里可能重复(续写撞名曾把
+ *  旧工具段的 round 改写成新请求的值),同一个 round 号可能在段序里出现两处。 */
+const segEntryIndex = computed<Map<Seg, number>>(() => {
+  const map = new Map<Seg, number>();
+  let idx = -1;
+  let prev: number | null = null;
+  for (const s of dataSegs.value) {
+    const r = roundOf(s);
+    if (prev === null || prev !== r) idx++;
+    prev = r;
+    map.set(s, idx);
+  }
+  return map;
+});
+
+/** 哪些轮次里出现过正文:只有这些轮次才会开新块(切块依据仍然只有正文,
+ *  与「没有正文的轮次并入上一块」的老口径一致)。 */
+const entryHasText = computed<Set<number>>(() => {
+  const set = new Set<number>();
+  const idxOf = segEntryIndex.value;
+  for (const s of dataSegs.value) {
+    if (s.type === 'text') set.add(idxOf.get(s) ?? -1);
+  }
+  return set;
+});
+
+const flowBlocks = computed<FlowRow[]>(() => {
+  const out: FlowRow[] = [];
+  let cur: RoundRow | null = null;
+  /** 上一段的轮次序号(null = 上一项是引导或还没开始,下一段必然开启新块) */
+  let prevEntry: number | null = null;
+  const entryOf = segEntryIndex.value;
+  const withText = entryHasText.value;
+  for (const tk of flowTokens.value) {
+    if ('guide' in tk) {
+      cur = null;
+      prevEntry = null;
+      const g = tk.guide;
+      out.push({ kind: 'guide', key: `gd-${g.ts ?? g.time}-${out.length}`, guide: g });
+      continue;
     }
+    const s = tk.seg;
+    const e = entryOf.get(s) ?? -1;
+    const startsEntry = prevEntry === null || prevEntry !== e;
+    prevEntry = e;
+    /* 切块必须在「轮次边界」上判定,不能按「遇到正文段」判定:一轮常以思考段开头,
+     * 思考段到达时这一轮会不会有正文还不知道;若在那里就把轮次消费掉,等正文段真正到达时
+     * 已不满足边界条件,于是整轮的正文与它之后的全部工具段被并进上一块——
+     * 表现就是「每段思考+正文都渲染在同一块里,工具调用条全挤到气泡末尾」。 */
+    if (!cur || (startsEntry && withText.has(e))) {
+      /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
+      cur = { kind: 'round', key: `blk-${out.length}`, textIds: [], segs: [] };
+      out.push(cur);
+    }
+    cur.segs.push(s);
+    if (s.type === 'text') cur.textIds.push(s.id);
   }
   return out;
 });
@@ -206,25 +288,33 @@ function bodyOf(textIds: string[]): Extract<Seg, { type: 'text' }>[] {
 /** 块内是否有可展示的工具调用(show_files 的附件由气泡尾部渲染,不算) */
 const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== 'show_files');
 
+/** 渲染项:round 块(正文 + 工具条)或一条引导行,按真实发生顺序混排 */
+type DisplayGroup =
+  | { kind: 'guide'; key: string; guide: GuideNote }
+  | { kind: 'round'; key: string; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] };
+
 /** 渲染分组:等待首字时(还没有任何段)给一个空块,让气泡里能显示「正在等待回复」。
  * 思考过程由块内正文前那枚灯泡承担,所以「只有思考」的块同样有可视内容,不能过滤;
- * 真正没有可视内容的只有「空块」(段还没有到达)。 */
-const displayGroups = computed<
-  { key: string; bodySegs: Extract<Seg, { type: 'text' }>[]; segs: Seg[] }[]
->(() => {
-  const all = textBlocks.value.map((b) => ({
-    key: b.key,
-    bodySegs: bodyOf(b.textIds),
-    segs: b.segs,
-  }));
+ * 引导行本身永远可见。真正没有可视内容的只有「空块」(段还没有到达)。 */
+const displayGroups = computed<DisplayGroup[]>(() => {
+  const all: DisplayGroup[] = flowBlocks.value.map((b) =>
+    b.kind === 'guide'
+      ? b
+      : { kind: 'round', key: b.key, bodySegs: bodyOf(b.textIds), segs: b.segs }
+  );
   const visible = all.filter(
-    (g) => g.bodySegs.length > 0 || blockHasTool(g.segs) || g.segs.some((s) => s.type === 'think' && !!s.text.trim())
+    (g) =>
+      g.kind === 'guide' ||
+      g.bodySegs.length > 0 ||
+      blockHasTool(g.segs) ||
+      g.segs.some((s) => s.type === 'think' && !!s.text.trim())
   );
   if (visible.length > 0) return visible;
   if (!props.msg.streaming) return [];
   /* 全被过滤掉(例如本块只有思考段):流式中仍保留一块,用来承载执行态行 */
   const last = all[all.length - 1];
-  return [last ? { ...last, bodySegs: [] } : { key: 'blk-empty', bodySegs: [], segs: [] }];
+  if (last && last.kind === 'round') return [{ ...last, bodySegs: [] }];
+  return [{ kind: 'round', key: 'blk-empty', bodySegs: [], segs: [] }];
 });
 
 /** 回复卡片是否有内容区:等待首字时也有一行执行态,故看渲染分组 */
@@ -248,8 +338,38 @@ const foldable = computed(() => foldCount.value > 0);
 const foldedGroups = computed(() => displayGroups.value.slice(0, -1));
 /** 收起态保留的那一组:最后一组即正在进行的过程 / 整轮的最终结论 */
 const lastGroup = computed(() => displayGroups.value[displayGroups.value.length - 1]);
-/** 折叠入口文案 */
+/** 折叠入口文案:展开/收起两态都用它。
+ *  早先展开态改成「收起过程」,两段文案字数不同,入口宽度来回差几十 px、气泡也跟着收放,
+ *  展开收起看起来一抖一抖;现在文案与下面的 meta 在两态完全一致,唯一的视觉变化只有箭头翻转
+ *  (箭头朝上 = 已展开,再点收起,与块内工具条的表现一致)。 */
 const foldLabel = computed(() => `前面 ${foldCount.value} 段过程`);
+
+/** 折叠区里的工具调用统计:入口右侧的 meta。口径与块内工具条相同(排除 show_files 的附件行) */
+const foldTools = computed(() => {
+  let total = 0;
+  let failed = 0;
+  for (const g of foldedGroups.value) {
+    if (g.kind !== 'round') continue;
+    for (const s of g.segs) {
+      if (s.type !== 'tool' || s.tool === 'show_files') continue;
+      total += 1;
+      if (s.status === 'error' || s.status === 'denied') failed += 1;
+    }
+  }
+  return { total, failed };
+});
+
+/** 入口 meta:折叠区里的工具调用数(+ 失败数)。
+ *  这条入口原来只有「前面 N 段过程」几个字,下面一整段过程被藏起来却看不出藏了什么,
+ *  行看着空荡;补上调用数后,收起态也能看出「前面这段过程干了不少活」。
+ *  两态都显示同一份统计,宽度不随状态切换变化。 */
+const foldMeta = computed(() => {
+  const { total, failed } = foldTools.value;
+  const parts: string[] = [];
+  if (total > 0) parts.push(`${total} 个工具调用`);
+  if (failed > 0) parts.push(`${failed} 个失败`);
+  return parts.join(' · ');
+});
 /** 气泡内容区根元素(找外层滚动容器用) */
 const replyRef = ref<HTMLElement | null>(null);
 /** 折叠区容器(仅展开态存在:量高度做收起过渡) */
@@ -287,7 +407,9 @@ async function expandFold() {
   const slot = foldSlotRef.value;
   if (!slot) return;
   /* 同一帧内(尚未绘制)把折叠区压到 0 高再长出来,下方内容跟着平滑下移 */
-  growHeight(slot, FOLD_CLOSE_MS);
+  /* absorbGap:折叠区前后各有一条 6px 的父级 flex gap,展开时它们要跟着一起出现,
+   * 否则展开收尾那一刻下方内容会先被两条 gap 顶一下 */
+  growHeight(slot, FOLD_CLOSE_MS, true);
   animateSizeFrom(bubble, from);
   const total = foldedGroups.value.length;
   [...slot.children].forEach((el, i) => {
@@ -312,6 +434,8 @@ function collapseFold() {
   const bubble = bubbleBox(replyRef.value);
   let from = captureSize(bubble);
   /* 高度收拢交给 layoutMorph(钉住当前高度 → 0,内部带强制 reflow) */
+  /* absorbGap:折叠区收成 0 高后,它前后的两条 flex gap 也会随 DOM 一起消失;
+   * 由负 margin 在同一段过渡里吃掉,收尾那一帧下方内容才不会突然上跳 */
   shrinkHeight(
     slot,
     () => {
@@ -323,7 +447,8 @@ function collapseFold() {
       foldCloseTimer = 0;
       void nextTick().then(() => animateSizeFrom(bubble, from, { height: true }));
     },
-    FOLD_CLOSE_MS
+    FOLD_CLOSE_MS,
+    true
   );
 }
 
@@ -423,10 +548,11 @@ const totalChars = computed(() => segmentsToFullText(segs.value).length + segmen
 const interruptOpen = ref(false);
 
 /* ---------- 引导(回复进行中投递的纠错消息) ----------
- * 默认单行溢出截断,点一行展开全文(展开态换行显示、带时间)。 */
-const guideOpen = ref<Record<number, boolean>>({});
-const toggleGuide = (i: number) => {
-  guideOpen.value = { ...guideOpen.value, [i]: !guideOpen.value[i] };
+ * 默认单行溢出截断,点一行展开全文(展开态换行显示、带时间)。
+ * 展开状态按分组 key 记:引导已按投递时刻插进段序,下标不再稳定。 */
+const guideOpen = ref<Record<string, boolean>>({});
+const toggleGuide = (key: string) => {
+  guideOpen.value = { ...guideOpen.value, [key]: !guideOpen.value[key] };
 };
 
 /* ---------- 入场动画 ----------
@@ -541,10 +667,12 @@ onBeforeUnmount(() => {
               class="round-tools process-fold"
               :class="{ open: !folded }"
               :aria-expanded="!folded"
+              :title="folded ? '展开前面更早的过程' : '收起前面的过程'"
               @click="toggleFold"
             >
               <span class="round-tools-icon"><LayersIcon /></span>
-              <span class="process-fold-text">{{ folded ? foldLabel : '收起过程' }}</span>
+              <span class="process-fold-text">{{ foldLabel }}</span>
+              <span v-if="foldMeta" class="round-tools-meta">{{ foldMeta }}</span>
               <StepChevronIcon class="round-tools-chevron" />
             </button>
 
@@ -559,7 +687,14 @@ onBeforeUnmount(() => {
             >
               <template v-for="(grp, gi) in foldedGroups" :key="grp.key">
                 <div v-if="gi > 0" class="round-sep" />
+                <GuideLine
+                  v-if="grp.kind === 'guide'"
+                  :guide="grp.guide"
+                  :open="!!guideOpen[grp.key]"
+                  :on-toggle="() => toggleGuide(grp.key)"
+                />
                 <RoundBlock
+                  v-else
                   :body-segs="grp.bodySegs"
                   :segs="grp.segs"
                   :streaming="false"
@@ -568,12 +703,20 @@ onBeforeUnmount(() => {
                   :on-open-path="onOpenPath"
                 />
               </template>
+              <!-- 折叠区与末组之间的分隔线放在槽内末位:它随折叠区一起被高度裁掉,
+                   不会在收起动画收尾、DOM 被移除的那一帧单独消失(那会跳「一条线 + 两条 gap」)。 -->
+              <div class="round-sep" />
             </div>
             <!-- 最后一组(正在进行的内容 / 最终结论):收起态下是唯一内容,展开态下是末尾那段。
                  它常驻不重挂载,过渡期间只是被上方的折叠区推上推下,固有不闪跳。 -->
-            <div v-if="foldable && !folded" class="round-sep" />
+            <GuideLine
+              v-if="lastGroup && lastGroup.kind === 'guide'"
+              :guide="lastGroup.guide"
+              :open="!!guideOpen[lastGroup.key]"
+              :on-toggle="() => toggleGuide(lastGroup.key)"
+            />
             <RoundBlock
-              v-if="lastGroup"
+              v-else-if="lastGroup"
               :body-segs="lastGroup.bodySegs"
               :segs="lastGroup.segs"
               :streaming="!!msg.streaming"
@@ -584,27 +727,6 @@ onBeforeUnmount(() => {
 
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
-
-            <!-- 引导:回复进行中用户投递的纠错消息。属于这一轮,所以画在气泡里而不是
-                 另起一个用户气泡;默认单行截断(引导通常很长,整段铺开会把正文顶走),
-                 点一下展开全文。 -->
-            <div v-if="msg.guides && msg.guides.length" class="msg-guides">
-              <div
-                v-for="(g, gi) in msg.guides"
-                :key="gi"
-                class="msg-guide"
-                :class="{ open: !!guideOpen[gi] }"
-                :title="guideOpen[gi] ? '点击收起' : g.text"
-                role="button"
-                tabindex="0"
-                @click="toggleGuide(gi)"
-                @keydown.enter="toggleGuide(gi)"
-              >
-                <span class="msg-guide-tag">引导</span>
-                <span class="msg-guide-text">{{ g.text }}</span>
-                <span class="msg-guide-time">{{ g.time }}</span>
-              </div>
-            </div>
           </div>
         </div>
         <!-- 中断提示条(气泡下方):异常中断 / 用户主动停止 / 应用被关闭 →
