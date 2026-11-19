@@ -109,8 +109,27 @@ export function animateSizeFrom(
 /** 过渡中的元素 → 原始内联样式(收尾时整份还原) */
 const heightSaved = new WeakMap<
   HTMLElement,
-  { height: string; overflow: string; transition: string; pt: string; pb: string }
+  {
+    height: string;
+    overflow: string;
+    transition: string;
+    pt: string;
+    pb: string;
+    mt: string;
+    mb: string;
+  }
 >();
+
+/** 父级 flex 的竖向 gap(px)。折叠区前后各有一条 gap,而收起态(折叠区不在)只有一条:
+ *  区域收成 0 高后若不处理,结构上多出来的那条 gap 会让下方内容多占 6px,
+ *  移除 DOM 的那一帧刚好少掉这 6px —— 卡片高度跟着跳一下,看上去就是「抖一下」。
+ *  absorbGap 打开时,这段差额由 margin-top 承担并同步过渡(起点 -gap、终点 0)。
+ *  只吃一侧:多出来的是一条 gap,两侧都吃会多减 6px,反而反向弹一次。 */
+function parentRowGap(el: HTMLElement): number {
+  const p = el.parentElement;
+  if (!p) return 0;
+  return parseFloat(getComputedStyle(p).rowGap || '0') || 0;
+}
 const heightTimers = new WeakMap<HTMLElement, number>();
 
 function saveHeight(el: HTMLElement): void {
@@ -121,6 +140,8 @@ function saveHeight(el: HTMLElement): void {
     transition: el.style.transition,
     pt: el.style.paddingTop,
     pb: el.style.paddingBottom,
+    mt: el.style.marginTop,
+    mb: el.style.marginBottom,
   });
 }
 
@@ -138,6 +159,8 @@ function restoreHeight(el: HTMLElement): void {
   el.style.overflow = s.overflow;
   el.style.paddingTop = s.pt;
   el.style.paddingBottom = s.pb;
+  el.style.marginTop = s.mt;
+  el.style.marginBottom = s.mb;
 }
 
 /** 取消进行中的高度过渡并立刻还原内联样式(过渡期间状态又变回去时用):
@@ -146,31 +169,47 @@ export function cancelHeight(el: HTMLElement | null): void {
   if (el) restoreHeight(el);
 }
 
-/** 区域从 0 长到自然高度(展开):下方内容被平滑推下去。调用时元素必须已挂载且尚未绘制。 */
-export function growHeight(el: HTMLElement | null, ms = SIZE_MS): void {
+/** 区域从 0 长到自然高度(展开):下方内容被平滑推下去。调用时元素必须已挂载且尚未绘制。
+ *  absorbGap=true 时把前后两条父级 flex gap 一起过渡(起点 -gap、终点 0),
+ *  展开开始时下方内容不会被这两条 gap 先顶一下。 */
+export function growHeight(el: HTMLElement | null, ms = SIZE_MS, absorbGap = false): void {
   if (!el) return;
   restoreHeight(el);
   if (reduceMotion()) return;
   const cs = getComputedStyle(el);
   const padTop = cs.paddingTop;
   const padBottom = cs.paddingBottom;
+  const gap = absorbGap ? parentRowGap(el) : 0;
   saveHeight(el);
   el.style.overflow = 'hidden';
   el.style.transition = 'none';
   el.style.height = '0px';
   el.style.paddingTop = '0px';
   el.style.paddingBottom = '0px';
-  /* 高度为 0 且 overflow:hidden 时 scrollHeight 仍是内容高度(裁切不影响测量) */
-  const target = el.scrollHeight;
+  if (gap) el.style.marginTop = `-${gap}px`;
+  /* 目标高度连同 padding 一起量:先把内边距与 height:auto 还原成目标形态量一次亚像素高度,
+   * 量完立刻压回 0 —— 全在同一帧内完成,不会绘制出中间态。
+   * 不用 scrollHeight:它把结果圆整成整数,与自然高度差一两像素时,过渡结束交还 auto
+   * 的那一帧下方内容会轻微跳一下(折叠区越靠上越明显)。 */
+  el.style.paddingTop = padTop;
+  el.style.paddingBottom = padBottom;
+  el.style.height = 'auto';
+  const target = el.getBoundingClientRect().height;
+  el.style.height = '0px';
+  el.style.paddingTop = '0px';
+  el.style.paddingBottom = '0px';
   if (!target) {
     restoreHeight(el);
     return;
   }
   void el.offsetHeight; // 强制 reflow:让 0 成为过渡的起点
-  el.style.transition = `height ${ms}ms ${SIZE_EASE}, padding-top ${ms}ms ${SIZE_EASE}, padding-bottom ${ms}ms ${SIZE_EASE}`;
+  el.style.transition =
+    `height ${ms}ms ${SIZE_EASE}, padding-top ${ms}ms ${SIZE_EASE}, padding-bottom ${ms}ms ${SIZE_EASE}` +
+    (gap ? `, margin-top ${ms}ms ${SIZE_EASE}` : '');
   el.style.height = `${target}px`;
   el.style.paddingTop = padTop;
   el.style.paddingBottom = padBottom;
+  if (gap) el.style.marginTop = '0px';
   heightTimers.set(
     el,
     window.setTimeout(() => restoreHeight(el), ms + 40)
@@ -178,8 +217,15 @@ export function growHeight(el: HTMLElement | null, ms = SIZE_MS): void {
 }
 
 /** 区域从当前高度收到 0(收起)。then 在收拢播完后调用,调用方在那里移除 DOM。
- *  收拢期间 el 自己有 overflow:hidden,内容随高度一起被裁掉,不会溢出到下方。 */
-export function shrinkHeight(el: HTMLElement | null, then?: () => void, ms = SIZE_MS): void {
+ *  收拢期间 el 自己有 overflow:hidden,内容随高度一起被裁掉,不会溢出到下方。
+ *  absorbGap=true 时同时把前后两条父级 flex gap 用负 margin 吃掉:区域收成 0 后
+ *  两条 gap 若还留着,移除 DOM 的那一帧下方内容会突然上跳 2×gap。 */
+export function shrinkHeight(
+  el: HTMLElement | null,
+  then?: () => void,
+  ms = SIZE_MS,
+  absorbGap = false
+): void {
   if (!el) {
     then?.();
     return;
@@ -189,16 +235,21 @@ export function shrinkHeight(el: HTMLElement | null, then?: () => void, ms = SIZ
     then?.();
     return;
   }
+  const gap = absorbGap ? parentRowGap(el) : 0;
   saveHeight(el);
-  const target = el.scrollHeight;
+  /* 起点用亚像素高度(不用 scrollHeight 的整数近似):差一两像素时,点开的那一帧会先跳一下 */
+  const target = el.getBoundingClientRect().height;
   el.style.overflow = 'hidden';
   el.style.transition = 'none';
   el.style.height = `${target}px`;
   void el.offsetHeight; // 强制 reflow:让当前高度成为过渡的起点
-  el.style.transition = `height ${ms}ms ${SIZE_EASE}, padding-top ${ms}ms ${SIZE_EASE}, padding-bottom ${ms}ms ${SIZE_EASE}`;
+  el.style.transition =
+    `height ${ms}ms ${SIZE_EASE}, padding-top ${ms}ms ${SIZE_EASE}, padding-bottom ${ms}ms ${SIZE_EASE}` +
+    (gap ? `, margin-top ${ms}ms ${SIZE_EASE}` : '');
   el.style.height = '0px';
   el.style.paddingTop = '0px';
   el.style.paddingBottom = '0px';
+  if (gap) el.style.marginTop = `-${gap}px`;
   heightTimers.set(
     el,
     window.setTimeout(() => {

@@ -1059,6 +1059,27 @@
   .round-think { display: block; margin-bottom: 6px; }
   /* 灯泡 → 卡片:卡片内容轻微淡入(高度由脚本从 0 过渡到自然高度,见 utils/layoutMorph) */
   .round-think > .step { animation: fold-in 200ms var(--ease-out-soft) both; }
+  /* 思考卡片展开后的头部吸顶:思考正文在完成态不限高(thought-full),一段长思考可以有
+   * 几屏那么高,头部若不黏住,想收起就得一路滚回去找那行标题。
+   *  - sticky 会被祖先的 overflow:hidden/auto 打断,所以思考卡片的 .step 放开裁剪
+   *    (折叠动画的裁剪由内层 .step-inner 负责,不受影响);
+   *  - 底部圆角改由 .step-body 自己裁,否则放开 overflow 后内容会溢出卡片的下圆角;
+   *  - 吸顶时正文从标题行下方滚过,底色必须完全不透明:卡片色 --weak-card 是半透明的,
+   *    单用会透出滚动的正文,于是用「页面底色 --bg + 卡片色渐变」两层铺满。 */
+  .round-think > .step { overflow: visible; }
+  .round-think > .step > .step-body {
+    border-bottom-left-radius: 0.5rem;
+    border-bottom-right-radius: 0.5rem;
+    overflow: hidden;
+  }
+  .round-think > .step.open > .step-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    @apply rounded-t-lg;
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--weak-card), var(--weak-card));
+  }
   @media (prefers-reduced-motion: reduce) {
     .round-think > .step { animation: none; }
   }
@@ -1090,9 +1111,10 @@
   }
   /* 卡片顶部那一组的首段正文没有上间距(见 theme.css),而上一条灯泡定位公式里的 12px
    * 正是首段上间距:这里同步减掉,否则灯泡比正文首行低 12px、浮到第二行去。
-   * 作用域与 theme.css 那条压段落间距的规则严格一致(三种顶部形态各一条)。 */
+   * 作用域与 theme.css 那条压段落间距的规则严格一致(四种顶部形态各一条)。 */
   .ai-reply-body.has-process-fold > .process-fold + .round-block > .round-body-row:first-child > .round-think.is-bulb:not(.is-after),
   .ai-reply-body.has-process-fold > .fold-slot > .round-block:first-child > .round-body-row:first-child > .round-think.is-bulb:not(.is-after),
+  .ai-reply-body.has-process-fold > .fold-slot + .round-block > .round-body-row:first-child > .round-think.is-bulb:not(.is-after),
   .ai-reply-body > .round-block:first-child > .round-body-row:first-child > .round-think.is-bulb:not(.is-after) {
     margin-top: calc(0.875 * var(--bubble-font-size, 14px) - 10px);
   }
@@ -1199,10 +1221,11 @@
      * 可点区域仍覆盖整行宽度,点击手感不变。 */
     padding-top: 1px;
     padding-bottom: 1px;
-    /* 再整体上移 3px:卡片内边距(padding-top 10px)在这条入口上方叠出 11px 空白,
-     * 气泡顶部看着就是空的。负外边距把这一行拉进卡片内边距区,顶部留白收到 8px。
-     * 只在收起态生效——展开态它是 sticky 吸顶行,负外边距会让吸顶时往上露出 3px 缝隙。 */
-    margin-top: -3px;
+    /* 这里刻意不写任何两态不同的外边距:收起态原先用 margin-top:-3px 把入口拉进卡片内边距
+     * (顶部留白 11px -> 8px),展开态又归零,于是每次切换入口自己就矮/高 3px。
+     * 那 3px 现在统一由父级 .ai-reply-body.has-process-fold 的 padding-top 承担,
+     * 入口在两态的盒子尺寸严格一致,展开收起只剩内容本身的高度变化。 */
+    margin-top: 0;
     /* 整行(图标 + 文案 + 箭头)再往右微调 2px:图标是 13px 的图形,与 14px 见方的文字
      * 摆在同一左缘时,墨迹重心偏外、看上去像「图标比正文更靠左」。整体内收 2px 后
      * 与下方正文读起来是一条竖线;hover 底色仍铺满整行,不出现半截高亮。 */
@@ -1216,16 +1239,26 @@
   /* 箭头语义与块内工具条相反:收起态朝下(点开往下长),展开态朝上(点它收回) */
   .process-fold .round-tools-chevron { transform: rotate(0deg); }
   .process-fold.open .round-tools-chevron { transform: rotate(180deg); }
-  /* 展开态吸顶的层级高于块内工具条,两者同时吸顶时入口垫在上面,不会互相盖住 */
-  /* 展开态是吸顶行:取消收起态那 3px 上移,否则吸顶时会往上露出 3px 缝隙、
-   * 把滚动内容透出来。 */
-  .process-fold.open { z-index: 4; margin-top: 0; }
-  /* 收起态:入口与下方正文之间再收 2px(盒子间距 6px -> 4px)。首段正文的上边距
-   * 已在 theme.css 里压平,所以这里减的就是纯视觉间隙,入口与正文贴成一块,
-   * 不再像两块分开的内容。展开态不适用(那时下方是折叠区,不是正文)。 */
-  .process-fold:not(.open) + .round-block {
-    margin-top: -2px;
+  /* 展开态吸顶的层级高于块内工具条,两者同时吸顶时入口垫在上面,不会互相盖住。
+   * 两态的外边距一致(见上面 .process-fold),这里只抬层级。 */
+  .process-fold.open { z-index: 4; }
+  /* 有过程折叠入口时卡片顶部留白收 3px(10px -> 7px):这段留白原来由入口自己的
+   * margin-top:-3px 消化,两态不一致;改由父级统一承担,入口便不再随展开/收起改变尺寸。 */
+  .ai-reply-body.has-process-fold { padding-top: 7px; }
+  /* 入口与正文/箭头之间:meta 用 ml-auto 把行尾余量吃掉,在 fit-content 宽度下余量为 0,
+   * 文字与 meta 之间要显式留一点空隙,否则两段文字黏在一起读作一句话 */
+  /* 统计推到行尾(靠箭头一侧):早先这里写死 margin-left:7px,特异性高于
+   * .round-tools-meta 自带的 ml-auto,统计就黏在文案后面、行尾空出一大片。
+   * 现在 margin-left:auto 吃掉全部余量把它顶到右边,原先那 7px 改用 padding 表达,
+   * 文案很长时两者也不会黏成一句。 */
+  .process-fold .round-tools-meta {
+    margin-left: auto;
+    padding-left: 7px;
   }
+  /* 入口与下方内容的间距:两态统一取父级 flex 的 gap(6px = 展开态的值)。
+   * 收起态原先在这里再收 2px(margin-top:-2px),于是点开/收起的那一帧,
+   * 入口与下方内容之间的间隙 4px <-> 6px 来回跳,看上去就是「抖一下」;
+   * 现在两态都由 gap 决定,切换时只有内容本身在增减。 */
   /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口的高度(行高约 25px + 2px 间隙) */
   .ai-reply-body.has-process-fold .round-block .round-tools.open { top: 27px; }
   /* 折叠区(仅展开态存在):与 .ai-reply-body 同款竖向 flex + gap,
