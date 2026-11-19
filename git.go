@@ -19,6 +19,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+
+	"felix/perfmon"
 )
 
 /* ================= 版本管理:内置回退 git(影子仓库) =================
@@ -392,6 +394,10 @@ func (a *App) LoadConversation(convId string) ConvSnapshot {
 // CommitWorkspace 把对话快照与工作区文件改动一起提交。
 // 前端在每次对话完成(agent 或普通流式)后调用;无改动时不产生空提交。
 func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMessage) CommitResult {
+	// 性能埋点:提交走在前端 await 的同步 RPC 里,慢会直接表现为界面卡住
+	sp := perfmon.Start("git.commit", 200, map[string]any{"msgBytes": len(messages)}).Conv(convId)
+	defer func() { sp.End(nil) }()
+
 	// 同一对话的提交/回退串行,避免并发踩索引(见 workspace_commitlock.go)
 	unlock := lockConvWrite(convId)
 	defer unlock()

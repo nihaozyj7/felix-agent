@@ -96,6 +96,7 @@ func (a *App) startup(ctx context.Context) {
 	// (失败只记日志,不阻断启动;用户此时若正好打开技能列表,下一次刷新即可看到)
 	safeGo("启动落地内置技能", ensureBuiltinSkills)
 	a.initCtxLog()
+	a.initPerfLog()
 	webdoc.SweepLeftoversAsync()
 	// 图片临时文件(temp\<对话id>\ 与 temp\pasted\)从不过期会无限增长,启动时清旧的
 	SweepTempImagesAsync()
