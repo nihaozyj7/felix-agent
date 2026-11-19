@@ -435,11 +435,50 @@ func (a *App) GetConfig() Settings {
 	return a.loadSettings()
 }
 
+/* ---------------- 保存设置:防误覆盖 ---------------- */
+
+// settingsBackupFile 保存前留存的上一版设置(误写后可改回原名恢复)
+const settingsBackupFile = settingsFile + ".bak"
+
+// readStoredSettingsRaw 读磁盘上的原始设置(不解密密钥、不做规范化),
+// 只用于判断「盘上是否已有用户配置」。
+func readStoredSettingsRaw(dir string) (Settings, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	if err != nil {
+		return Settings{}, false
+	}
+	var cfg Settings
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Settings{}, false
+	}
+	return cfg, true
+}
+
+// isBlankShellSettings 判断设置是否为「空壳」:API 地址、密钥、模型列表与默认模型全空,
+// 典型的零值 Settings(如测试里 SaveConfig(Settings{DisablePerfLog: true}))。
+// 正常保存不会命中:前端 normalizeSettings 会给空地址兜底默认值;用户即便清空密钥,
+// 模型列表通常也还在。
+func isBlankShellSettings(cfg Settings) bool {
+	return strings.TrimSpace(cfg.APIServer) == "" &&
+		strings.TrimSpace(cfg.APIKey) == "" &&
+		len(normalizeModels(cfg.Models)) == 0 &&
+		strings.TrimSpace(cfg.DefaultModel) == ""
+}
+
 // SaveConfig 保存设置
 func (a *App) SaveConfig(cfg Settings) error {
 	dir, err := settingsDir()
 	if err != nil {
 		return err
+	}
+	// 空壳覆盖守卫:盘上已有用户配置时,拒绝用零值设置整份覆盖。
+	// SaveConfig 是整文件覆盖写,一份零值 Settings 会把 API 地址、密钥、模型列表
+	// 一起抹掉;历史上有个测试忘了隔离 APPDATA,跑一次 go test 用户就得重配密钥。
+	if isBlankShellSettings(cfg) {
+		if old, ok := readStoredSettingsRaw(dir); ok && !isBlankShellSettings(old) {
+			return fmt.Errorf("拒绝保存:新设置为空(API 地址、密钥、模型列表全空),"+
+				"而 %s 已有配置,疑似误传零值设置", settingsFile)
+		}
 	}
 	cfg.Models = normalizeModels(cfg.Models)
 	if len(cfg.Models) == 0 {
@@ -473,7 +512,12 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, settingsFile), data, 0o644)
+	// 覆写前留存上一版:守卫只是第一道防线,用户改坏配置也能就地回滚
+	path := filepath.Join(dir, settingsFile)
+	if old, rerr := os.ReadFile(path); rerr == nil && len(old) > 0 {
+		_ = os.WriteFile(filepath.Join(dir, settingsBackupFile), old, 0o644)
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 /* ================= 拉取模型列表(GET /models,OpenAI 兼容) ================= */
