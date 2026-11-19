@@ -120,3 +120,39 @@ func TestPruneOldToolResultsKeepsPairs(t *testing.T) {
 		}
 	}
 }
+
+// TestPruneOldToolResultsTrimsArgs 结果被占位后,对应调用的长参数一并瘦身为 "{}";
+// 结果未占位(短结果)的调用,参数原样保留——否则原文无从追溯。
+func TestPruneOldToolResultsTrimsArgs(t *testing.T) {
+	bigArgs := `{"path":"a.go","content":"` + strings.Repeat("代码", 200) + `"}`
+	if len([]rune(bigArgs)) <= microCompactArgsMinRunes {
+		t.Fatalf("测试参数应超过瘦身阈值")
+	}
+	msgs := []map[string]any{
+		assistantCall("c1", "write", bigArgs),
+		toolMsg("c1", longText(1200)), // 长结果 → 占位
+		assistantCall("c2", "write", bigArgs),
+		toolMsg("c2", "短结果"), // 短结果 → 不占位
+	}
+	n, saved := pruneOldToolResults(msgs, len(msgs), 1)
+	if n != 1 {
+		t.Fatalf("只有一条长结果应被占位, got %d", n)
+	}
+	if saved <= 0 {
+		t.Fatalf("saved 应包含参数瘦身的收益, got %d", saved)
+	}
+	tcs, _ := msgs[0]["tool_calls"].([]ToolCall)
+	if got := tcs[0].Function.Arguments; got != microCompactArgsEmpty {
+		t.Fatalf("长参数应瘦身为 %q, got %q", microCompactArgsEmpty, got)
+	}
+	// 占位文本仍要说明「原来调了什么」:工具名 + 参数摘要
+	ph, _ := msgs[1]["content"].(string)
+	if !strings.Contains(ph, "write") || !strings.Contains(ph, "a.go") {
+		t.Fatalf("占位应保留工具名与参数摘要, got %q", ph)
+	}
+	// 结果没被占位的调用,参数必须保留
+	tcs2, _ := msgs[2]["tool_calls"].([]ToolCall)
+	if got := tcs2[0].Function.Arguments; got != bigArgs {
+		t.Fatalf("结果未占位时参数不应被清")
+	}
+}

@@ -225,16 +225,59 @@ export function useConversations(opts: UseConversationsOptions) {
         : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
   });
 
+  /** 最近多少条消息(约两三个问答)的过程正文原样发送给模型 */
+  const HISTORY_RECENT_KEEP = 6;
+  /** 旧气泡结论正文的保留上限(字符);超出按「首部 70% + 尾部 30%」截断 */
+  const HISTORY_CONCLUSION_MAX = 4000;
+
+  /** 单个 AI 气泡送给模型的历史正文(只保留结论)。
+   *
+   *  一个气泡里可能有几十段正文——「我先读一遍现有文档」「现在用脚本逐处改写」
+   *  「替换已全部完成」这类阶段性旁白是当时的工作过程,对下一次对话没有价值;
+   *  留在上下文里反而会让模型继续模仿「叙述代替执行」的模式(把该调工具的
+   *  动作写进正文,一个工具都不调)。这里只取最后一段(工作完成后的结论/概要);
+   *  末段极短时连同前一段一起保留,避免丢掉真结论。 */
+  const conclusionText = (m: ChatMessage): string => {
+    const texts = (m.segments || [])
+      .filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text' && Boolean(s.text.trim()))
+      .map((s) => s.text);
+    let out: string;
+    if (texts.length > 1) {
+      out = texts[texts.length - 1];
+      if (out.length < 80) out = texts[texts.length - 2] + '\n\n' + out;
+    } else if (texts.length === 1) {
+      out = texts[0];
+    } else {
+      out = blocksToText(m.blocks || []) || m.text || '';
+    }
+    const chars = [...out];
+    if (chars.length <= HISTORY_CONCLUSION_MAX) return out;
+    const head = Math.floor(HISTORY_CONCLUSION_MAX * 0.7);
+    const tail = HISTORY_CONCLUSION_MAX - head;
+    return (
+      chars.slice(0, head).join('') +
+      `\n\n…(此处省略 ${chars.length - head - tail} 字)…\n\n` +
+      chars.slice(chars.length - tail).join('')
+    );
+  };
+
+  /** 旧气泡 → 模型消息:丢过程、留结论(用户消息原样) */
+  const toCondensedMsg = (m: ChatMessage): WailsChatMessage =>
+    m.role === 'user' ? toWailsMsg(m) : { role: 'assistant', content: conclusionText(m) };
+
   /** 构建发送给模型的上下文:只取非空消息(inContext === false 仅作旧数据兼容,
    *  新的手动上下文管理已移除,不再产生该字段)。
    *  空消息(如被中断的流式占位)与 Go 端 buildAgentMessages 的跳过逻辑保持一致,
-   *  否则 compacted.count 的「过滤后条数」口径会错位。 */
-  const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] =>
-    msgs
-      .filter(
-        (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
-      )
-      .map(toWailsMsg);
+   *  否则 compacted.count 的「过滤后条数」口径会错位。
+   *  内容层面:最近 HISTORY_RECENT_KEEP 条原样,更早的 AI 气泡只留结论
+   *  (见 conclusionText)。过滤与条数口径不变,只改 content。 */
+  const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] => {
+    const kept = msgs.filter(
+      (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
+    );
+    const keepFrom = Math.max(0, kept.length - HISTORY_RECENT_KEEP);
+    return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
+  };
 
   /** 把一条被中断的 AI 气泡里「已完成的工具轮次」物化成模型消息(「继续」续跑用)。
    *
