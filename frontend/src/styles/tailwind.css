@@ -1115,6 +1115,47 @@
     transition: opacity 150ms ease, background 150ms ease, color 150ms ease;
   }
   .think-bulb svg { width: 14px; height: 14px; }
+  /* 无正文时的折叠形态(预览行):灯泡 + 一行截断的思考正文 + 字数,整行可点展开全文。
+   * width:auto 是必须的——基础灯泡写死了 w-[21px],不覆盖就只能露出一枚图标。
+   * 文本宽度上限按 em 固定:气泡宽度由内容 fit-content 撑开,长思考若不设上限会一路顶到
+   * 90% 宽,单行省略也读不出多少信息;上限之外的截断交给 text-overflow。 */
+  .think-bulb-preview {
+    @apply flex items-center gap-1.5;
+    width: fit-content;
+    justify-content: flex-start;
+    max-width: min(34em, 100%);
+    height: auto;
+    padding: 2px 4px;
+    opacity: 1;
+    text-align: left;
+  }
+  .think-bulb-preview .think-bulb-icon {
+    @apply flex-none inline-flex items-center justify-center w-[21px] h-[20px];
+    margin-left: -4px;
+  }
+  /* 文本不能是 flex:1(min-width:0 + basis 0 在 fit-content 气泡里会算出 0 宽):
+   * 用 inline-block 让它按内容宽度自然撑开,再由 max-width + ellipsis 截断。 */
+  .think-preview-text {
+    @apply inline-block align-middle text-[12.5px];
+    max-width: min(30em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    line-height: 1.75;
+  }
+  .think-preview-meta {
+    @apply flex-none text-[10.5px] tabular-nums;
+    color: var(--text-secondary);
+    opacity: 0.7;
+  }
+  /* 预览行是顶在正文位的一行(不复用「浮在正文首行左侧」那套 float):
+   * 它下面就是工具调用条,必须独占一行,否则工具条会被浮动挤到文字右侧。 */
+  .round-think.is-bulb:has(.think-bulb-preview) {
+    display: block;
+    float: none;
+    margin: 0 0 2px;
+  }
   .think-bulb:hover { opacity: 1; color: var(--text); background: var(--hover-overlay); }
   .think-bulb:focus-visible { outline: 2px solid var(--status); outline-offset: 1px; }
   /* 展开区:紧凑时间线(左侧极淡竖线由 .process-steps 提供) */

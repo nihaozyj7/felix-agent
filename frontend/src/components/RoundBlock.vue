@@ -669,6 +669,17 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 本块没有正文、但思考已经结束(模型想完直接调工具):把思考收成「灯泡 + 一行截断正文」
+         顶在正文的位置——工具条在上、思考摘要在下,读起来就是「先想了这些,再去调工具」;
+         点开原位展开全文。这是首轮回复最常见的形态,灯泡若落在工具条下方会离它所解释的
+         内容太远,顺序也反了。 -->
+    <div
+      v-else-if="doneThinkText && !open && !detailClosing"
+      class="round-body-row round-think-preview-row"
+    >
+      <ThinkingStep :text="doneThinkText" :streaming="false" preview />
+    </div>
+
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
          工具条一行装得下多少条就显示多少条,放不下的更早调用才收起。整行可点开/收起本块详情。
          只要本块有工具调用就显示——包括「本轮还没有正文」的流式阶段:否则工具行被隐藏、
@@ -745,12 +756,6 @@ onBeforeUnmount(() => {
         <ThinkingStep :text="closingThinkText" :streaming="true" after-body />
       </div>
       <ThinkingStep v-else-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
-      <ThinkingStep
-        v-else-if="!bodySegs.length && doneThinkText"
-        :text="doneThinkText"
-        :streaming="false"
-        after-body
-      />
     </template>
 
     <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载)。

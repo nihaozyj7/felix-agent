@@ -34,6 +34,9 @@ const props = defineProps<{
   /** 位于工具条的展开详情(时间线)里:默认收起成一行「思考过程 · 字数」的头部,
    *  点开才在当前位置展开全文;也不收成灯泡(那里要能对着工具调用逐条扫过去) */
   detail?: boolean;
+  /** 无正文可显示时的折叠形态:灯泡后面跟一行截断的思考正文(顶替缺失的正文),
+   *  点开原位展开全文。只用于「思考结束、本块没写正文就直接调工具」的那一块。 */
+  preview?: boolean;
 }>();
 
 /** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
@@ -41,6 +44,9 @@ const charText = computed(() => {
   const n = props.text.length;
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k 字` : `${n} 字`;
 });
+
+/** 折叠态预览行文本:思考正文压成单行(空白折叠),截断交给 CSS */
+const previewText = computed(() => props.text.replace(/\s+/g, ' ').trim());
 
 /** 完成态 meta:思考段分段信息(如「第 2/3 段」)+ 字数 */
 const doneMeta = computed(() => {
@@ -206,9 +212,23 @@ onBeforeUnmount(() => {
     class="round-think"
     :class="{ 'is-bulb': bulb, 'is-after': afterBody, 'is-detail': detail }"
   >
-    <!-- 思考结束:只剩一枚灯泡,点开看全文 -->
+    <!-- 思考结束:只剩一枚灯泡,点开看全文。
+         本块没有正文时(思考完直接调工具)灯泡后面接一行截断的思考正文:
+         让它顶替缺失的正文占住位置,点开仍是原位展开的全文卡片。 -->
     <button
-      v-if="bulb"
+      v-if="bulb && preview"
+      type="button"
+      class="think-bulb think-bulb-preview"
+      :aria-label="`展开思考过程全文(${charText})`"
+      :title="`展开思考过程全文 · ${charText}`"
+      @click="expandCard"
+    >
+      <span class="think-bulb-icon"><ThinkIcon /></span>
+      <span class="think-preview-text">{{ previewText }}</span>
+      <span class="think-preview-meta">{{ charText }}</span>
+    </button>
+    <button
+      v-else-if="bulb"
       type="button"
       class="think-bulb"
       :aria-label="`查看思考过程(${charText})`"
