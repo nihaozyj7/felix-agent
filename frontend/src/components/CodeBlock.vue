@@ -5,15 +5,21 @@ import { CloseIcon, RunIcon } from './icons';
 import HtmlPreview from './HtmlPreview.vue';
 import Portal from './Portal.vue';
 
-const props = defineProps<{
-  code: string;
-  lang?: string;
-  /** 是否正在流式生成(生成期间自动滚动到底部,不弹窗) */
-  streaming?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    code: string;
+    lang?: string;
+    /** 是否正在流式生成(生成期间自动滚动到底部,不弹窗) */
+    streaming?: boolean;
+    /** 是否允许超过 20 行时折叠(弹层内全文阅读场景传 false) */
+    expandable?: boolean;
+  }>(),
+  /* 布尔 prop 未传时 Vue 会 cast 成 false,这里必须显式给默认值 true */
+  { expandable: true }
+);
 
-/** 内联内容区默认显示的最大行数 */
-const MAX_INLINE_LINES = 5;
+/** 气泡内直接显示的最大行数;超过则在气泡里不渲染代码内容,只留入口 */
+const MAX_INLINE_LINES = 20;
 
 /** 是否为 HTML 代码块(可提供预览) */
 const isHtmlLang = (lang?: string) => {
@@ -29,9 +35,10 @@ const viewerOpen = ref(false);
 const previewOpen = ref(false);
 const copied = ref(false);
 
-/* 超过 5 行视为折叠:悬停引导 + 点击弹窗 */
-const collapsible = computed(() => lines.value > MAX_INLINE_LINES);
-const showGuide = computed(() => collapsible.value && !props.streaming);
+/* 超过 20 行视为折叠:气泡内不显示代码,点击弹出层查看 */
+const collapsible = computed(() => props.expandable && lines.value > MAX_INLINE_LINES);
+/* 生成期间仍显示内容(边生成边看),生成结束且超限才折叠 */
+const folded = computed(() => collapsible.value && !props.streaming);
 
 const handleCopy = async () => {
   try {
@@ -48,7 +55,7 @@ const handleRun = () => {
 };
 
 const handleBodyClick = () => {
-  if (showGuide.value) viewerOpen.value = true;
+  if (folded.value) viewerOpen.value = true;
 };
 
 const codeLineViews = computed(() =>
@@ -90,18 +97,21 @@ const codeLineViews = computed(() =>
     </figcaption>
     <div
       class="code-body"
-      :class="{ collapsible: showGuide }"
+      :class="{ folded }"
       @click="handleBodyClick"
-      :title="showGuide ? '点击查看完整代码' : undefined"
+      :title="folded ? '点击查看完整代码' : undefined"
     >
-      <div class="code-scroll">
+      <template v-if="folded">
+        <div class="code-collapsed">
+          <span>代码已折叠 · 共 {{ lines }} 行</span>
+          <button class="code-copy" @click.stop="viewerOpen = true">查看代码</button>
+        </div>
+      </template>
+      <div v-else class="code-scroll">
         <div v-for="ln in codeLineViews" :key="ln.no" class="code-line">
           <span class="ln">{{ ln.no }}</span>
           <span class="lc">{{ ln.text }}</span>
         </div>
-      </div>
-      <div v-if="showGuide" class="code-guide">
-        <span>点击查看完整代码 · 共 {{ lines }} 行</span>
       </div>
     </div>
   </figure>
