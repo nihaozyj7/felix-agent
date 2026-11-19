@@ -1379,17 +1379,17 @@
   .code-copy:hover { border-color: var(--status); color: var(--status); }
   .code-copy.copied { border-color: var(--success); color: var(--success); }
   .code-body { @apply relative bg-default py-1.5; }
+  /* 气泡内最多 20 行(20 × 12px × 1.6 行高 = 384px);超过 20 行的代码块在气泡里不渲染内容 */
   .code-scroll {
-    @apply max-h-[96px] overflow-y-auto text-xs leading-[1.6];
+    @apply max-h-[384px] overflow-y-auto text-xs leading-[1.6];
     font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
   }
-  .code-body.collapsible { @apply cursor-pointer; }
-  .code-body.collapsible .code-guide {
-    @apply absolute inset-0 flex items-center justify-center bg-[rgba(0,0,0,0.4)] text-white text-xs tracking-[0.02em] opacity-0 pointer-events-none;
-    transition: opacity 0.15s;
+  .code-body.folded { @apply cursor-pointer select-none; }
+  .code-collapsed {
+    @apply flex items-center justify-center gap-2.5 px-3 py-4 text-xs tracking-[0.02em] text-text-secondary;
+    transition: color 0.15s;
   }
-  .code-body.collapsible:hover .code-guide { @apply opacity-100; }
-  .code-body.collapsible:hover .code-line { @apply opacity-45; }
+  .code-body.folded:hover .code-collapsed { color: var(--status); }
   .code-viewer { @apply w-[800px] max-w-[92vw]; }
   .code-viewer-body .code-line .lc { @apply whitespace-pre-wrap break-all overflow-x-visible; }
   .code-viewer-body {

@@ -115,7 +115,7 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
                       <br v-if="isLastQuoteLine(b, qi)" />
                     </template>
                   </blockquote>
-                  <CodeBlock v-else-if="b.type === 'code'" :code="b.text" :lang="b.lang" />
+                  <CodeBlock v-else-if="b.type === 'code'" :code="b.text" :lang="b.lang" :expandable="false" />
                   <div v-else-if="b.type === 'table'" class="md-block">
                     <div class="md-table-wrap">
                       <table class="md-table">
