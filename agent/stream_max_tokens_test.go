@@ -33,7 +33,7 @@ func TestStreamLLMMaxOutput(t *testing.T) {
 			}))
 			defer srv.Close()
 			onThink, onThinkEnd, onText, onTool := noopStreamCBs()
-			if _, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 1, c.maxOutput, 0, 0,
+			if _, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", c.maxOutput, 0, 0,
 				StreamIdleTime, onThink, onThinkEnd, onText, onTool); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

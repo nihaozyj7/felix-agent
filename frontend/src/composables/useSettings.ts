@@ -2,8 +2,6 @@ import { ref } from 'vue';
 import type { Settings } from '../types';
 import { SOUND_STYLES } from '../utils/notification';
 import type { ModelContexts } from '../utils/context';
-import type { ModelParams } from '../utils/sampling';
-import { PARAM_INHERIT } from '../utils/sampling';
 import { readThemeMirror, writeThemeMirror } from '../utils/theme';
 
 /**
@@ -39,10 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   historyLimit: 0,
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: 'medium',
-  temperature: 0.7,
-  topP: 1,
   modelContexts: {},
-  modelParams: {},
   compressThreshold: 70,
   disableCtxLog: false,
   disablePerfLog: false,
@@ -112,9 +107,6 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
     else if (dt === false) base.defaultThinking = 'off';
     else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
   }
-  if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
-  /* top_p 合法区间 (0,1]:0 会把候选池删空,越界回退默认 1.0(不截断,与 Go 侧同规则) */
-  if (typeof base.topP !== 'number' || !(base.topP > 0 && base.topP <= 1)) base.topP = 1;
   /* 按模型上下文:只保留 models 中存在的模型;输入 <1024、输出 <1 视为未设置 */
   {
     const src = (base.modelContexts || {}) as Record<string, { input?: number; output?: number }>;
@@ -127,22 +119,6 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
       next[name] = { input, output };
     }
     base.modelContexts = next;
-  }
-  /* 按模型采样参数:只保留 models 中存在的模型;越界值回退「跟随全局」(-1),两项都跟随则删掉条目(与 Go 侧 normalizeModelParams 同规则) */
-  {
-    const src = (base.modelParams || {}) as Record<string, { temperature?: number; topP?: number }>;
-    const next: ModelParams = {};
-    for (const [name, mp] of Object.entries(src)) {
-      if (!base.models.includes(name) || !mp) continue;
-      const t =
-        typeof mp.temperature === 'number' && mp.temperature >= 0 && mp.temperature <= 2
-          ? mp.temperature
-          : PARAM_INHERIT;
-      const p = typeof mp.topP === 'number' && mp.topP > 0 && mp.topP <= 1 ? mp.topP : PARAM_INHERIT;
-      if (t === PARAM_INHERIT && p === PARAM_INHERIT) continue;
-      next[name] = { temperature: t, topP: p };
-    }
-    base.modelParams = next;
   }
   /* 压缩阈值:0-100(%) */
   if (typeof base.compressThreshold !== 'number' || base.compressThreshold < 0 || base.compressThreshold > 100) {

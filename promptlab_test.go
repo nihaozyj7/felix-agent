@@ -549,7 +549,6 @@ func labSetup(t *testing.T, env labEnv, disabledSkills []string) *App {
 	cfg.DefaultModel = env.model
 	cfg.Models = []string{env.model}
 	cfg.PermissionMode = "auto"
-	cfg.Temperature = 0 // 降低采样方差;engine 仅在 ≠0.7 时注入
 	cfg.DefaultThinking = "off"
 	cfg.Language = "中文"
 	cfg.DisabledSkills = disabledSkills

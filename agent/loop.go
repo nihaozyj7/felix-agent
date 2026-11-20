@@ -584,18 +584,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					attFirstMs = time.Since(attStart).Milliseconds()
 				}
 			}
-			/* 采样参数:每轮经宿主重读(模型级配置覆盖全局),用户在工具循环进行中
-			 * 调整设置后,下一次模型请求即生效。宿主未实现 Sampler 时沿用配置快照。 */
-			samplingTemp, samplingTopP := cfg.Temperature, cfg.TopP
-			if sp, ok := e.host.(Sampler); ok {
-				if t, p := sp.SamplingParams(model); t >= 0 {
-					samplingTemp = t
-					if p >= 0 {
-						samplingTopP = p
-					}
-				}
-			}
-			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, samplingTemp, samplingTopP, req.MaxOutputTokens, round, attempt, StreamIdleTime,
+			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, req.MaxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
