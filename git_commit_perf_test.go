@@ -107,6 +107,42 @@ func TestCommitWorkspacePerfSegments(t *testing.T) {
 	t.Fatalf("git.commit 事件都不带分段字段: %v", commitEvents)
 }
 
+// TestCommitWorkspaceBulkEvent 单轮 Add 路径数超过 bulkAddWarnFiles 时,
+// 必须单独记一条 git.commit.bulk:长尾提交要能归因到「某一轮跑出了大量产物」。
+func TestCommitWorkspaceBulkEvent(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	conv := "conv-bulk"
+	a.CreateWorkspace(conv)
+	ws := testWorkspacePath(conv)
+
+	logDir := t.TempDir()
+	perfmon.SetDir(logDir)
+	defer perfmon.SetDir("")
+
+	total := bulkAddWarnFiles + 100
+	for i := 0; i < total; i++ {
+		if err := os.WriteFile(filepath.Join(ws, fileNameFor(i)), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.CommitWorkspace(conv, "大批量", "", json.RawMessage(`[]`))
+	perfmon.Flush(2 * time.Second)
+
+	var bulk map[string]any
+	for _, ev := range loadPerfEvents(t, logDir) {
+		if ev["kind"] == "git.commit.bulk" {
+			bulk = ev
+		}
+	}
+	if bulk == nil {
+		t.Fatalf("变更 %d 个文件却没有 git.commit.bulk 事件", total)
+	}
+	if files, _ := bulk["files"].(float64); int(files) != total {
+		t.Fatalf("bulk 事件的 files=%v,期望 %d", bulk["files"], total)
+	}
+}
+
 // fileNameFor 生成第 i 个测试文件名(分散到不同名字,避免大小写与排序影响)
 func fileNameFor(i int) string {
 	return "f" + strings.Repeat("0", 3-len(intToStr(i))) + intToStr(i) + ".txt"

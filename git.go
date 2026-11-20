@@ -475,6 +475,15 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	mark("msCand")
 	before := indexHashes(repo, allCandidatePaths(changed, removed))
+	/* 单轮 Add 的路径数明显偏多时单独记一条事件:Add 的成本与「读到的字节数」成正比,
+	 * 某一轮 run_command 跑出大量产物(构建目录、解包结果)是长尾提交的常见起因,
+	 * 只有把它单独记下来,事后才能把「卡的那一次」归因到具体某一轮,而不是整体变慢。 */
+	if n := len(changed) + len(removed); n > bulkAddWarnFiles {
+		sp.Field("bulkFiles", n)
+		perfmon.EmitConv(convId, "git.commit.bulk", map[string]any{
+			"files": n, "added": len(changed), "removed": len(removed), "msgBytes": len(messages),
+		})
+	}
 	for _, p := range changed {
 		if _, err := wt.Add(p); err != nil {
 			// 候选文件在遍历与 add 之间被删掉(临时文件)时,不该让整次提交失败
@@ -511,7 +520,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	mark("msCommit")
 	// 提交成功后计算本轮文件变更(对比父提交),供前端展示在对话末尾
-	diff := workspaceDiffFor(repo, hash)
+	diff := workspaceDiffFor(repo, ws, hash)
 	mark("msDiff")
 	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg, Diff: diff}
 }
@@ -525,19 +534,38 @@ type FileDiff struct {
 	Removed   int    `json:"removed"`   // 删除行数
 	Diff      string `json:"diff"`      // unified diff 文本(可能截断;二进制文件为空)
 	Truncated bool   `json:"truncated"` // diff 文本是否被截断
+	Note      string `json:"note"`      // 未生成 diff 的原因(文件过大/变更过多),有值时 Diff 为空
 }
 
 // WorkspaceDiff 一轮对话的文件变更汇总
 type WorkspaceDiff struct {
 	Files []FileDiff `json:"files"`
-	Total int        `json:"total"` // 变更文件总数
+	Total int        `json:"total"`  // 变更文件总数(含只列名、未生成 diff 的)
+	Skipped int      `json:"skipped"` // 因体积/数量上限未生成 diff 的文件数
 }
 
 // diffTextLimit 单个文件 diff 文本的最大长度(rune),超过截断,防止对话末尾刷屏
 const diffTextLimit = 40000
 
+/* diff 生成的两道上限(见性能审查报告 R2)
+ *
+ * ch.Patch() 是纯 CPU 且没有上限:一轮提交若涉及几百个大文件(或几个几十 MB 的
+ * 文本),逐个生成 unified diff 会把「回复收尾」拖成十几秒 —— 而这段计算发生在
+ * 前端 await 的 RPC 里。这两道闸把成本封住:超出部分只报文件名,不生成内容。 */
+const (
+	// diffMaxFiles 最多为多少个文件生成 unified diff
+	diffMaxFiles = 200
+	// diffMaxFileBytes 单文件超过该大小不生成 diff(超大文本/二进制的 patch 成本高、展示价值低)
+	diffMaxFileBytes = 2 << 20
+	// diffMaxListed 最多列出多少个变更文件名(再多的只计数)
+	diffMaxListed = 1000
+)
+
+// bulkAddWarnFiles 单轮 Add 路径数超过它时单独记一条 git.commit.bulk
+const bulkAddWarnFiles = 500
+
 // workspaceDiffFor 计算指定提交相对其父提交的文件变更;首次提交(无父)返回 nil。
-func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
+func workspaceDiffFor(repo *git.Repository, ws string, hash plumbing.Hash) *WorkspaceDiff {
 	commit, err := repo.CommitObject(hash)
 	if err != nil || commit.NumParents() == 0 {
 		return nil
@@ -568,6 +596,21 @@ func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
 		if isMemoryVCSExcluded(path) || isPasteVCSExcluded(path) {
 			continue
 		}
+		// 超出数量/体积上限:只报文件名,不付 patch 生成的 CPU 成本
+		if len(wd.Files) >= diffMaxListed {
+			wd.Skipped++
+			continue
+		}
+		if len(wd.Files) >= diffMaxFiles {
+			wd.Files = append(wd.Files, FileDiff{Path: path, Note: "变更文件过多,仅列名"})
+			wd.Skipped++
+			continue
+		}
+		if sz := changeSize(ws, path); sz > diffMaxFileBytes {
+			wd.Files = append(wd.Files, FileDiff{Path: path, Note: "文件 " + humanBytes(sz) + ",未生成 diff"})
+			wd.Skipped++
+			continue
+		}
 		patch, err := ch.Patch()
 		if err != nil {
 			continue
@@ -589,6 +632,16 @@ func workspaceDiffFor(repo *git.Repository, hash plumbing.Hash) *WorkspaceDiff {
 	sort.Slice(wd.Files, func(i, j int) bool { return wd.Files[i].Path < wd.Files[j].Path })
 	wd.Total = len(wd.Files)
 	return wd
+}
+
+// changeSize 用 os.Stat 量「变更后」的文件大小(纯删除的文件 stat 不到,返回 -1)。
+// 比从对象库取 blob 便宜得多:这里只用来决定「要不要生成 diff」,不需要精确摘要。
+func changeSize(ws, path string) int64 {
+	info, err := os.Stat(filepath.Join(ws, filepath.FromSlash(path)))
+	if err != nil {
+		return -1
+	}
+	return info.Size()
 }
 
 // diffLineCounts 从 unified diff 文本统计新增/删除行数(排除 ---/+++ 头)
