@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 /* ================= 影子仓库规模熔断 =================
@@ -14,8 +15,9 @@ import (
  * 「只 stat、不读内容」的遍历,也会让每轮对话结束的收尾变成可感知的卡顿;
  * 大二进制反复变化更会让 objects 目录无上限膨胀(go-git 不做 gc)。
  *
- * 因此只在**首次**为某对话创建影子仓库前探测一次工作区规模:超限就整体关闭
- * 该对话的自动快照,并留下标记文件,避免之后每轮都重新探测。熔断只关闭
+ * 因此对每个对话的工作区探测规模:建仓前必探一次;已有仓库的按间隔复核(见
+ * shadowRepoScaleRecheck,避免「先建仓、后膨胀」的工作区永远逃过熔断)。超限就
+ * 整体关闭该对话的自动快照,并留下标记文件,之后每轮直接读标记不再探测。熔断只关闭
  * 「自动版本快照」——对话消息照常保存(快照写在工作区外),只是「回退到此回复」
  * 对该对话失效,并在提交结果里给出明确提示。
  */
@@ -25,6 +27,10 @@ var (
 	shadowRepoMaxFiles = 20000
 	// shadowRepoMaxFileBytes 单个文件大小上限
 	shadowRepoMaxFileBytes = int64(50 << 20)
+	// shadowRepoScaleRecheck 已有仓库的规模复核间隔。复核要遍历工作区(本机最大工作区
+	// 实测 122ms),不能每轮都做;但只在建仓前判一次又会让「先建仓、后膨胀」的工作区
+	// 永远逃过熔断(报告 §2.7)。折中:隔一段时间复核一次。
+	shadowRepoScaleRecheck = 6 * time.Hour
 )
 
 // shadowRepoMarkerPath 熔断标记文件路径(%AppData%\Felix\git\<convId>.disabled)。
@@ -36,6 +42,40 @@ func shadowRepoMarkerPath(convId string) (string, error) {
 		return "", err
 	}
 	return dir + ".disabled", nil
+}
+
+// shadowRepoScaleStampPath 规模复核的时间戳文件(与熔断标记并列,互不干扰)。
+func shadowRepoScaleStampPath(convId string) (string, error) {
+	dir, err := gitDirFor(convId)
+	if err != nil {
+		return "", err
+	}
+	return dir + ".scale", nil
+}
+
+// scaleCheckDue 判断是否需要复核工作区规模:没有时间戳(从没探过)或已过间隔。
+func scaleCheckDue(convId string) bool {
+	p, err := shadowRepoScaleStampPath(convId)
+	if err != nil {
+		return false
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return true
+	}
+	return time.Since(fi.ModTime()) >= shadowRepoScaleRecheck
+}
+
+// markScaleChecked 记录本次复核时刻(写失败只会让下次多探一次,不影响正确性)。
+func markScaleChecked(convId string) {
+	p, err := shadowRepoScaleStampPath(convId)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(p, []byte(time.Now().Format(time.RFC3339)), 0o644)
 }
 
 // shadowRepoDisabledReason 返回该对话的熔断原因;空串表示未熔断。
@@ -81,13 +121,18 @@ func scanWorkspaceScale(ws string) (files int, maxSize int64) {
 	return files, maxSize
 }
 
-// checkShadowRepoScale 首次建仓前的规模检查:超限则落熔断标记并返回非空原因。
-// 已经有仓库的对话不再探测(保持历史对话行为不变)。
+// checkShadowRepoScale 规模检查:超限则落熔断标记并返回非空原因。
+//
+// 建仓前必须探一次(否则会给几万文件的工作区硬建仓库);已有仓库的对话则按
+// shadowRepoScaleRecheck 间隔复核 —— 否则它只在建仓那一刻被判定过,之后再怎么膨胀
+// 都逃过熔断(本机就有个 54526 文件的工作区一直在提交,见报告 §2.7)。
+// 判定口径不变:只看「用户自己的 git 配置过滤后」剩下的文件,不替用户决定忽略规则。
 func checkShadowRepoScale(convId, ws, gitDir string) string {
-	if _, err := os.Stat(gitDir); err == nil {
+	if _, err := os.Stat(gitDir); err == nil && !scaleCheckDue(convId) {
 		return ""
 	}
 	files, maxSize := scanWorkspaceScale(ws)
+	markScaleChecked(convId)
 	if files <= shadowRepoMaxFiles && maxSize <= shadowRepoMaxFileBytes {
 		return ""
 	}
