@@ -141,12 +141,21 @@ func (a *App) ContextOverrides(model string) (int, int, float64) {
 }
 
 // SamplingParams 返回某模型本轮实际使用的采样参数(温度 / top_p)。
-// 引擎每轮请求前调用一次(见 agent.Sampler),因此用户在设置里调整后,
-// 正在跑的工具循环下一轮即生效;返回 <0 表示让引擎沿用配置快照。
-// 功能1:暂只回全局值(模型级覆盖在「模型级生成参数」功能里接入)。
+// 模型在「模型列表 → 编辑模型 → 生成参数」里单独配了就优先用它,
+// 未配置项(ParamInherit)回退全局设置。引擎每轮请求前调用一次
+// (见 agent.Sampler),因此用户在设置里调整后,正在跑的工具循环下一轮即生效。
 func (a *App) SamplingParams(model string) (float64, float64) {
 	s := a.loadSettings()
-	return s.Temperature, s.TopP
+	t, p := s.Temperature, s.TopP
+	if mp, ok := s.ModelParams[model]; ok {
+		if mp.Temperature >= 0 {
+			t = mp.Temperature
+		}
+		if mp.TopP > 0 {
+			p = mp.TopP
+		}
+	}
+	return t, p
 }
 
 // agentConfig 从完整设置提取引擎所需的精简配置。
