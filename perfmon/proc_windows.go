@@ -47,8 +47,11 @@ func Sample() map[string]any {
 
 	var creation, exit, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err == nil {
-		// 累计 CPU 时间(内核 + 用户),换算成毫秒
-		out["cpuMs"] = float64(kernel.Nanoseconds()+user.Nanoseconds()) / 1e6
+		// 累计 CPU 时间(内核 + 用户),换算成毫秒。
+		// 注意:GetProcessTimes 给的 kernel/user 是「时长」(自进程启动起的 100ns 计数),
+		// 不是 FILETIME 时间戳;用 Filetime.Nanoseconds()(按 1601 纪元换算)会把
+		// 100ns 计数当成纪元纳秒,折成 float64 后溢出成 -4.8e12 这样的负巨值。
+		out["cpuMs"] = round1(ftDurationMs(kernel) + ftDurationMs(user))
 	}
 
 	var mem processMemoryCounters
@@ -63,6 +66,12 @@ func Sample() map[string]any {
 		out["handles"] = handles
 	}
 	return out
+}
+
+// ftDurationMs 把 GetProcessTimes 返回的「时长」Filetime(100 纳秒计数)换算成毫秒。
+// 不经过 Filetime.Nanoseconds():那个函数把值当 FILETIME 时间戳(1601 纪元)处理。
+func ftDurationMs(ft windows.Filetime) float64 {
+	return float64(uint64(ft.HighDateTime)<<32|uint64(ft.LowDateTime)) / 10000
 }
 
 func round1(v float64) float64 {
