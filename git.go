@@ -397,6 +397,14 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	// 性能埋点:提交走在前端 await 的同步 RPC 里,慢会直接表现为界面卡住
 	sp := perfmon.Start("git.commit", 200, map[string]any{"msgBytes": len(messages)}).Conv(convId)
 	defer func() { sp.End(nil) }()
+	/* 分段计时:一次提交要经过「写快照 / 收集候选 / Add / Commit / 生成 diff」五段,
+	 * 合成一个 ms 数字无法定位长尾(实测出现过 1950s 的提交却分不清卡在哪一段)。
+	 * 每跨过一段打一个字段,随 Span 一起落盘;埋点关闭时 sp 为 nil,Field 安全空转。 */
+	last := time.Now()
+	mark := func(name string) {
+		sp.Field(name, float64(time.Since(last).Microseconds())/1000)
+		last = time.Now()
+	}
 
 	// 同一对话的提交/回退串行,避免并发踩索引(见 workspace_commitlock.go)
 	unlock := lockConvWrite(convId)
@@ -421,6 +429,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err := os.WriteFile(snapPath, data, 0o644); err != nil {
 		return CommitResult{Message: "快照写入失败"}
 	}
+	mark("msSnap")
 
 	gitDir, err := gitDirFor(convId)
 	if err != nil {
@@ -464,6 +473,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if len(changed) == 0 && len(removed) == 0 {
 		return noChangeResult(repo)
 	}
+	mark("msCand")
 	before := indexHashes(repo, allCandidatePaths(changed, removed))
 	for _, p := range changed {
 		if _, err := wt.Add(p); err != nil {
@@ -478,6 +488,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		// 索引里已无该条目(如已被摘除的记忆文件)时 Remove 会报错,忽略即可
 		_, _ = wt.Remove(p)
 	}
+	mark("msAdd")
 	if !indexChanged(repo, before, changed, removed) {
 		// mtime 变了但内容没变(touch、重写同样内容):不产生空提交
 		return noChangeResult(repo)
@@ -498,8 +509,10 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	if err != nil {
 		return CommitResult{Message: "提交失败:" + err.Error()}
 	}
+	mark("msCommit")
 	// 提交成功后计算本轮文件变更(对比父提交),供前端展示在对话末尾
 	diff := workspaceDiffFor(repo, hash)
+	mark("msDiff")
 	return CommitResult{Hash: hash.String(), Committed: true, Ok: true, Message: msg, Diff: diff}
 }
 
