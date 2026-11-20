@@ -78,6 +78,7 @@ type Settings struct {
 	/* ---- 生成参数 ---- */
 	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
+	TopP            float64 `json:"topP"`            // 核采样 top_p 0~1(默认 1.0 = 不截断候选池,越低越保守)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
@@ -118,6 +119,11 @@ const settingsFile = "settings.json"
  * 避免推理模型(如 deepseek-flash 思考模式)与第三方网关拒绝 temperature 参数(400)。 */
 const defaultTemperature = agent.DefaultTemperature
 
+/* top_p 默认值:1.0 = 不截断候选池(等价于不传);仅当用户显式调低时才注入请求,
+ * 避免与温度双重收敛(候选池被砍掉后「低概率但唯一正确」的 token 先被删),
+ * 也避免第三方网关拒绝 top_p 参数(400)。 */
+const defaultTopP = agent.DefaultTopP
+
 // settingsDir 返回设置与数据所在的应用目录(%AppData%\Felix)
 func settingsDir() (string, error) {
 	return appDir()
@@ -137,6 +143,7 @@ func defaultSettings() Settings {
 		},
 		DefaultThinking: "medium",
 		Temperature:     defaultTemperature,
+		TopP:            defaultTopP,
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
 		CompressThreshold: 70,
@@ -265,6 +272,10 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.Temperature < 0 || cfg.Temperature > 2 {
 		cfg.Temperature = defaultTemperature
+	}
+	// top_p 合法区间 (0,1]:0 会把候选词删空,越界值一律回退默认 1.0(不截断)
+	if cfg.TopP <= 0 || cfg.TopP > 1 {
+		cfg.TopP = defaultTopP
 	}
 	// 默认思考强度:仅接受 off/low/medium/high 四档,其余(含旧 bool 值残留)回退 medium
 	switch cfg.DefaultThinking {

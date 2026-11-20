@@ -1498,6 +1498,20 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
+                  top_p<small>核采样:按概率累加到该值就删掉后面的候选词(1.00 = 不截断)。只在调低时才发给模型;与温度同时压低会双重收敛,建议二选一</small>
+                </div>
+                <div class="setting-ctrl">
+                  <input
+                    type="range" min="5" max="100" step="5"
+                    :value="Math.round(draft.topP * 100)"
+                    @input="set('topP', Number(($event.target as HTMLInputElement).value) / 100)"
+                    aria-label="top_p"
+                  />
+                  <span class="slider-val">{{ draft.topP.toFixed(2) }}</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
                   压缩阈值<small>上下文占比达到该值后,继续对话将自动压缩旧消息</small>
                 </div>
                 <div class="setting-ctrl">

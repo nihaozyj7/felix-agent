@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   settingsShortcut: { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' },
   defaultThinking: 'medium',
   temperature: 0.7,
+  topP: 1,
   modelContexts: {},
   compressThreshold: 70,
   disableCtxLog: false,
@@ -109,6 +110,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
     else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
   }
   if (typeof base.temperature !== 'number' || base.temperature < 0 || base.temperature > 2) base.temperature = 0.7;
+  /* top_p 合法区间 (0,1]:0 会把候选池删空,越界回退默认 1.0(不截断,与 Go 侧同规则) */
+  if (typeof base.topP !== 'number' || !(base.topP > 0 && base.topP <= 1)) base.topP = 1;
   /* 按模型上下文:只保留 models 中存在的模型;输入 <1024、输出 <1 视为未设置 */
   {
     const src = (base.modelContexts || {}) as Record<string, { input?: number; output?: number }>;

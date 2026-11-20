@@ -377,6 +377,10 @@ func ThinkingParamFor(model, level string) map[string]any {
 // 才注入请求,避免推理模型/第三方网关拒绝 temperature 参数(400)。
 const DefaultTemperature = 0.7
 
+// DefaultTopP 核采样默认值 1.0(= 不截断候选池,等价于不传该参数):
+// 仅当用户显式调低时才注入 top_p。
+const DefaultTopP = 1.0
+
 // Resp 一次流式模型调用的解析结果。
 type Resp struct {
 	Content   string     `json:"content"`
@@ -444,7 +448,7 @@ func pickCacheTokens(prompt, promptHit, promptMiss, cacheHit, cacheMiss, cached,
 // idleTimeout 为流式响应空闲超时:从最后一次收到数据开始计时,超过该时长
 // 无任何数据到达视为连接卡死,主动断开(替代总时长超时,长思考不断流)。
 func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, maxOutput int, round, attempt int,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature, topP float64, maxOutput int, round, attempt int,
 	idleTimeout time.Duration,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*Resp, error) {
@@ -470,6 +474,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	 * (不附加参数),避免推理模型 / 第三方网关拒绝 temperature 参数。 */
 	if temperature >= 0 && temperature != DefaultTemperature {
 		body["temperature"] = temperature
+	}
+	/* 核采样:与温度同构——默认 1.0(不截断)时不传,只有用户显式调低候选池才注入。
+	 * 端点若是自建网关,参数是否真正透传给上游无法从外部验证。 */
+	if topP > 0 && topP < DefaultTopP {
+		body["top_p"] = topP
 	}
 	if tp := ThinkingParamFor(model, thinking); tp != nil {
 		for k, v := range tp {

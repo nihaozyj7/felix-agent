@@ -226,10 +226,10 @@ func (a *App) AnswerLoop(requestId string, continueLoop bool) {
 
 // streamLLMWithTools 流式调用(委托 agent.StreamLLM;保留宿主侧包装,便于现有代码与测试兼容)。
 func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, system string,
-	messages []map[string]any, tools []map[string]any, thinking string, temperature float64, round int,
+	messages []map[string]any, tools []map[string]any, thinking string, temperature, topP float64, round int,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 	return agent.StreamLLM(ctx, a.llmHTTPClient(), baseURL, apiKey, model, system,
-		messages, tools, thinking, temperature, 0, round, 0, agentStreamIdleTime,
+		messages, tools, thinking, temperature, topP, 0, round, 0, agentStreamIdleTime,
 		onThinkDelta, onThinkEnd, onTextDelta, onToolStart)
 }

@@ -499,6 +499,8 @@ export interface Settings {
   /* ---- 生成参数 ---- */
   defaultThinking: ThinkingLevel; // 新建对话默认的思考强度(对话界面下拉框只对当前对话生效)
   temperature: number; // 温度 0-2(默认 0.7)
+  /** 核采样 top_p(0~1,默认 1.0):只在显式调低(<1)时才注入请求;模型级可单独覆盖 */
+  topP: number;
   /** 按模型设置的上下文上限(模型名 → {输入, 输出};0 = 未设置,输入回退内置表、输出不注入限制) */
   modelContexts: ModelContexts;
   /** 上下文压缩阈值(%):上下文占比达到该值后触发压缩(Go 端自动压缩旧消息) */
