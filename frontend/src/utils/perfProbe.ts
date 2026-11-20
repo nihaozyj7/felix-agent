@@ -48,8 +48,12 @@ const LONG_TASK_MS = 150;
 const FPS_WINDOW_MS = 1000;
 /** 掉帧判定:低于「基线帧率 × 该比例」才算掉帧 */
 const LOW_FPS_RATIO = 0.6;
-/** 掉帧绝对下限:再高的基线也不低于这个帧数才算「能看」(约 20fps) */
-const MIN_FPS_FLOOR = 20;
+/** 掉帧绝对下限(fps):低于它一律算卡顿。取 45 而不是早先的 20 —— 20fps 的下限
+ *  等于允许把 20~44fps 的严重掉帧记成正常(本机稳态 60~73)。 */
+const MIN_FPS_FLOOR = 45;
+/** 稳态基线的滑动窗口长度(窗口数,约等于秒数)与最少样本数 */
+const BASELINE_WINDOWS = 30;
+const BASELINE_MIN_SAMPLES = 5;
 /** 连续几个窗口都掉帧才上报(滤掉一次性重排造成的单窗口抖动) */
 const LOW_FPS_STREAK = 2;
 /** 事件循环延迟探测周期与报警阈值(ms) */
@@ -131,11 +135,43 @@ function frameTick(): void {
   requestAnimationFrame(frameTick);
 }
 
-/** 帧率评估:每秒算一次 fps,连续两个窗口低于基线 60% 才上报 */
+/** 取中位数(数组按值排序的副本,不改动入参) */
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** 帧率判定结果 baseline=近期稳态帧率,threshold=报警阈值 */
+export interface FpsVerdict {
+  baseline: number;
+  threshold: number;
+  low: boolean;
+}
+
+/** 根据「近期稳态样本」判定某一窗口的 fps 是否属于掉帧。
+ *  纯函数(不碰 DOM):样本不足时返回 null 表示「还判断不了」。
+ *  导出是为了能被独立验证 —— 掉帧误报的代价是整个 lowfps 事件失去意义。 */
+export function fpsVerdict(fps: number, steady: number[]): FpsVerdict | null {
+  if (steady.length < BASELINE_MIN_SAMPLES) return null;
+  const baseline = median(steady);
+  const threshold = Math.max(MIN_FPS_FLOOR, baseline * LOW_FPS_RATIO);
+  return { baseline, threshold, low: fps < threshold };
+}
+
+/** 帧率评估:每秒算一次 fps,连续两个窗口低于「近期稳态帧率」的 60% 才上报。
+ *
+ *  基线为什么不能用「历史最高帧率」:高刷屏满帧能取到 121,阈值就被抬到 73,
+ *  而 WebView2 的实际稳态只有 60~73 —— 常态帧率全被记成掉帧(日志里 75% 的
+ *  lowfps 是这么来的)。改为近 BASELINE_WINDOWS 个窗口的中位数:它跟随本机
+ *  当前的真实稳态,掉帧时中位数不会被自己拖低(低于 MIN_FPS_FLOOR 的窗口
+ *  根本不进样本池,避免「一直掉帧 → 基线降低 → 不再报警」的自指)。 */
 function startFpsProbe(): void {
   let last = performance.now();
-  /** 见过的最高帧率,近似本机满帧(120Hz 屏约 121,60Hz 屏约 60) */
-  let baseline = 0;
+  /** 近期稳态样本(只收达到 MIN_FPS_FLOOR 的窗口) */
+  const steady: number[] = [];
+  /** 见过的最高帧率:只作为 peakFps 附在事件里,不参与阈值计算 */
+  let peak = 0;
   let lowStreak = 0;
   window.setInterval(() => {
     const now = performance.now();
@@ -145,17 +181,38 @@ function startFpsProbe(): void {
     if (document.visibilityState !== 'visible') {
       frameCount = 0;
       lowStreak = 0;
+      steady.length = 0; // 切回前台重新采稳态,否则后台的窗口会污染基线
       return;
     }
     if (elapsed <= 0) return;
     const fps = Math.round((frameCount * 1000) / elapsed);
     frameCount = 0;
-    if (fps > baseline) baseline = fps;
-    const threshold = Math.max(MIN_FPS_FLOOR, baseline * LOW_FPS_RATIO);
-    if (fps < threshold) {
+    if (fps > peak) peak = fps;
+    if (fps >= MIN_FPS_FLOOR) {
+      steady.push(fps);
+      if (steady.length > BASELINE_WINDOWS) steady.shift();
+    }
+    // 样本不足时(启动、刚切回前台)不判定:此时还不知道本机稳态是多少
+    if (steady.length < BASELINE_MIN_SAMPLES) {
+      lowStreak = 0;
+      return;
+    }
+    const verdict = fpsVerdict(fps, steady);
+    if (!verdict) {
+      lowStreak = 0;
+      return;
+    }
+    if (verdict.low) {
       lowStreak++;
       if (lowStreak >= LOW_FPS_STREAK) {
-        push('lowfps', { fps, baseline, threshold: Math.round(threshold), streak: lowStreak, winMs: Math.round(elapsed) });
+        push('lowfps', {
+          fps,
+          baseline: Math.round(verdict.baseline),
+          threshold: Math.round(verdict.threshold),
+          streak: lowStreak,
+          winMs: Math.round(elapsed),
+          peakFps: peak,
+        });
       }
     } else {
       lowStreak = 0;
