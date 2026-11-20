@@ -204,11 +204,16 @@ export interface WailsFileDiff {
   removed: number;
   diff: string;
   truncated: boolean;
+  /** 未生成 diff 的原因(文件过大 / 变更过多);有值时 diff 为空 */
+  note?: string;
 }
 
 export interface WailsWorkspaceDiff {
   files: WailsFileDiff[];
+  /** 变更文件总数(含只列名、未生成 diff 的) */
   total: number;
+  /** 因体积/数量上限未生成 diff 的文件数 */
+  skipped?: number;
 }
 
 /** 删除对话时工作区的影响评估(与 Go 端 WorkspaceDeleteImpact 对应) */
