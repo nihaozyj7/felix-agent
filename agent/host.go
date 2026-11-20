@@ -88,3 +88,10 @@ type Host interface {
 	// 模型后,引擎在下一次模型请求前读取并改用新模型(空串 = 未切换,沿用请求模型)。
 	CurrentModel(convId string) string
 }
+
+// Sampler 是宿主的可选能力:按模型解析「温度 / top_p」。引擎每轮模型请求前
+// 重读(与 ContextOverrides 同构):模型级配置优先、未配置回退全局设置。
+// 返回 <0 的项表示沿用引擎侧的配置快照。宿主不实现时引擎只用 Config 的全局值。
+type Sampler interface {
+	SamplingParams(model string) (temperature, topP float64)
+}
