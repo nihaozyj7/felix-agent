@@ -2,7 +2,6 @@
 import { computed } from 'vue';
 import type { ProcessState } from '../types';
 import { BodyIcon, StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
-import WaveDots from './WaveDots.vue';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
@@ -13,7 +12,7 @@ import WaveDots from './WaveDots.vue';
 const props = defineProps<{
   /** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
   state: ProcessState;
-  /** 工具名序列(调用顺序;运行中的那个带转圈) */
+  /** 工具名序列(调用顺序;运行中的那个带下划线) */
   tools: string[];
   /** 正在执行的工具在 tools 中的下标(-1 = 无) */
   runningIdx: number;
@@ -81,34 +80,31 @@ const rateText = computed(() =>
     @keydown.enter.prevent="onOpen && onOpen()"
     @keydown.space.prevent="onOpen && onOpen()"
   >
-    <!-- 等待首个响应(尚无任何段):文案 + 三球波浪加载
-         (文案不带省略号——后面的三球本身就是「…」,两者叠加显得重复) -->
+    <!-- 等待首个响应(尚无任何段):只留文案。
+         状态行里的加载图形(三点跳动 / 转圈)已全部去掉,执行态只由文字自己表达 -->
     <template v-if="state === 'waiting'">
       <span class="proc-status-text">正在等待回复</span>
-      <WaveDots />
       <span v-if="rateText" class="proc-status-meta">
         <span class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 
-    <!-- 思考中:文案 + 三球波浪(不用转圈;转圈只留给正在执行的工具与正文输出) -->
+    <!-- 思考中:图标 + 文案(不带加载图形) -->
     <template v-else-if="state === 'thinking'">
       <span class="proc-status-icon"><ThinkIcon /></span>
       <span class="proc-status-text">思考中</span>
-      <WaveDots />
       <span class="proc-status-meta">
         <span v-if="elapsed">{{ elapsed }}</span>
         <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
     </template>
 
-    <!-- 工具循环:工具名序列(执行中的那个带转圈)+ 调用次数 + 已用时长 -->
+    <!-- 工具循环:工具名序列(执行中的那个带下划线高亮)+ 调用次数 + 已用时长 -->
     <template v-else-if="state === 'tools'">
       <span class="proc-status-icon"><ToolIcon /></span>
       <span class="proc-status-tools">
         <span v-for="t in shownTools" :key="t.i" class="proc-status-tool" :class="{ running: t.i === runningIdx }">
           <code class="tool-name">{{ t.name }}</code>
-          <span v-if="t.i === runningIdx" class="proc-spin" />
         </span>
       </span>
       <span class="proc-status-meta">
@@ -117,12 +113,11 @@ const rateText = computed(() =>
       </span>
     </template>
 
-    <!-- 正文输出中:状态文案 + 转圈 + 时长 + 实时速率(不再只留一颗呼吸灯) -->
+    <!-- 正文输出中:状态文案 + 时长 + 实时速率 -->
     <template v-else-if="state === 'output'">
       <span class="proc-status-icon"><BodyIcon /></span>
       <span class="proc-status-text">输出中</span>
       <span class="proc-status-meta">
-        <span class="proc-spin" />
         <span v-if="elapsed">{{ elapsed }}</span>
         <span v-if="rateText" class="proc-status-rate">{{ rateText }}</span>
       </span>
