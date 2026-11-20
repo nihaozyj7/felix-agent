@@ -81,6 +81,9 @@ type Settings struct {
 	TopP            float64 `json:"topP"`            // 核采样 top_p 0~1(默认 1.0 = 不截断候选池,越低越保守)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
+	// 采样参数按模型设置的覆盖值:模型名 → {温度, top_p};
+	// 各项为 ParamInherit(-1)时跟随上面的全局值(温度 0 是合法取值,不能用 0 表示未设置)
+	ModelParams map[string]ModelParams `json:"modelParams"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
 	DisableCtxLog bool `json:"disableCtxLog"`
@@ -111,6 +114,16 @@ type Settings struct {
 type ModelContext struct {
 	Input  int `json:"input"`
 	Output int `json:"output"`
+}
+
+// ParamInherit 采样参数的「跟随全局」标记。温度 0 与 top_p(0,1] 都是合法值,
+// 所以不能用 0 表示未设置,-1 作哨兵。
+const ParamInherit = -1.0
+
+// ModelParams 单模型的采样参数覆盖:-1(ParamInherit)= 跟随全局设置。
+type ModelParams struct {
+	Temperature float64 `json:"temperature"` // 0~2
+	TopP        float64 `json:"topP"`        // (0,1]
 }
 
 const settingsFile = "settings.json"
@@ -146,6 +159,7 @@ func defaultSettings() Settings {
 		TopP:            defaultTopP,
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
+		ModelParams:       map[string]ModelParams{},
 		CompressThreshold: 70,
 		NotifyVolume:      100,
 		Models:            []string{},
@@ -291,6 +305,7 @@ func normalizeDisplaySettings(cfg *Settings) {
 		cfg.NotifyVolume = 100
 	}
 	normalizeModelContexts(cfg)
+	normalizeModelParams(cfg)
 }
 
 // normalizeModelContexts 清理按模型上下文配置:只保留 models 中实际存在的模型
@@ -319,6 +334,33 @@ func normalizeModelContexts(cfg *Settings) {
 		out[name] = mc
 	}
 	cfg.ModelContexts = out
+}
+
+// normalizeModelParams 清理按模型的采样参数配置:只保留 models 中实际存在的模型,
+// 越界值回退「跟随全局」,两项都跟随的条目整体删除,避免 settings.json 堆积空壳。
+func normalizeModelParams(cfg *Settings) {
+	allowed := make(map[string]bool, len(cfg.Models))
+	for _, m := range cfg.Models {
+		allowed[m] = true
+	}
+	out := make(map[string]ModelParams, len(cfg.ModelParams))
+	for name, mp := range cfg.ModelParams {
+		name = strings.TrimSpace(name)
+		if name == "" || !allowed[name] {
+			continue
+		}
+		if mp.Temperature < 0 || mp.Temperature > 2 {
+			mp.Temperature = ParamInherit
+		}
+		if mp.TopP <= 0 || mp.TopP > 1 {
+			mp.TopP = ParamInherit
+		}
+		if mp.Temperature == ParamInherit && mp.TopP == ParamInherit {
+			continue
+		}
+		out[name] = mp
+	}
+	cfg.ModelParams = out
 }
 
 func (a *App) loadSettings() Settings {
