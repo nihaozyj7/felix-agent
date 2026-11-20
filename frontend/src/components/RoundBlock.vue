@@ -15,7 +15,6 @@ import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
 import ToolStep from './ToolStep.vue';
-import WaveDots from './WaveDots.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 type ThinkSeg = Extract<Seg, { type: 'think' }>;
@@ -25,7 +24,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  *
  * 预期形态(概览行把本块所有工具调用按时间顺序挤在一行,更早的会被挤出左侧):
  *   开始功能 A:打开对话提速。
- *                 读取文件,搜索文本,编辑文件 ⣾    5 个工具调用
+ *                 读取文件,搜索文本,编辑文件    5 个工具调用
  *
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
@@ -243,7 +242,7 @@ const toggle = () => {
   else void expandDetail();
 };
 
-/** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带转圈。
+/** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带下划线 + 主色 shimmer。
  * 一行能放下多少就显示多少,真放不下时更早的才被挤出左侧(点开详情才逐条展开)。 */
 const stripItems = computed(() =>
   toolSegs.value.map((s) => ({
@@ -293,7 +292,7 @@ const state = computed<ProcessState>(() => {
 /** 工具调用条尾部的实时执行态(流式中才有),让用户知道模型此刻在等什么:
  *  - thinking:最后活动的段是思考段 → 模型正在思考
  *  - waiting :没有任何段在进行(段都闭合、新段还没到) → 正在等待下一次响应
- *  - null    :工具执行中(工具条自身那条带转圈)或正文正在输出(正文有流式光标),都不需要额外提示 */
+ *  - null    :工具执行中(工具条自身那条带下划线)或正文正在输出(正文有流式光标),都不需要额外提示 */
 const liveState = computed<'thinking' | 'waiting' | null>(() => {
   if (!props.streaming) return null;
   if (props.segs.length === 0) return 'waiting';
@@ -304,7 +303,7 @@ const liveState = computed<'thinking' | 'waiting' | null>(() => {
 });
 
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
- * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中转圈 + 思考中/等待响应徽标),
+ * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中下划线 + 思考中/等待响应文案),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
  * 其余情况(还没有任何内容可看)必须给出一行状态,否则气泡内容区会整片空白。 */
 const showStatus = computed(() => {
@@ -716,13 +715,12 @@ onBeforeUnmount(() => {
           @animationend.self="onChipEnterEnd(t.key)"
         >
           {{ t.name }}
-          <span v-if="t.running" class="proc-spin" />
         </span>
       </span>
-      <!-- 实时执行态:思考中 / 等待响应——与工具名一样用逗号分隔、文案主色高亮,后面跟三球波浪 -->
+      <!-- 实时执行态:思考中 / 等待响应——与工具名一样用逗号分隔,靠主色 + shimmer 扫光表达
+           (加载图形一律不加:三点跳动 / 转圈在工具条里与工具名争抢注意力) -->
       <span v-if="liveState" class="round-tools-live" :class="{ 'no-sep': !firstVisibleKey }">
         <span class="round-tools-live-text">{{ liveState === 'thinking' ? '思考中' : '等待响应' }}</span>
-        <WaveDots />
       </span>
       <span class="round-tools-meta">
         <span v-if="metaText">{{ metaText }}</span>
