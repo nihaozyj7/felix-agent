@@ -336,6 +336,9 @@ onMounted(() => {
     }),
     onManual: (summary) => toastMsg(summary),
   });
+  /* 归因打点:真实日志里最早的那条长任务(227ms)发生在启动首屏,那时 msgs=0、
+   * 还没有任何 mark 可对上。打一个 boot 让启动阶段的长任务至少能归到「启动渲染」。 */
+  perfMark('boot');
   /* 关闭保护:宿主拦下关闭(有任务在跑)时推事件,这里弹确认框;事件只注册一次 */
   window.runtime?.EventsOn?.('app:close-confirm', (ev: WailsCloseConfirmEvent) => {
     closeConfirm.value = { streams: ev.streams ?? 0, bgTasks: ev.bgTasks ?? 0 };
