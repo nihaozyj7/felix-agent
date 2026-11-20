@@ -17,8 +17,10 @@
 
 /** 需要从旧 localStorage 迁移的键前缀(应用自身的键统一为 wrc-*) */
 const MIGRATE_PREFIX = 'wrc-';
-/** 写后端节流(ms):与原先 localStorage 的 debounce 量级一致 */
-const SAVE_DELAY = 200;
+/** 写后端节流(ms):界面偏好这类高频键(侧栏宽度、对话索引)连续变化时
+ *  只需落最后一次。原先 200ms 会把拖动宽度时的多次写盘放大成 RPC 洪水,
+ *  后端每次都要写文件;400ms 仍在「用户停手后立刻生效」的感知范围内。 */
+const SAVE_DELAY = 400;
 
 /** 内存镜像:同步读的权威来源 */
 const mem = new Map<string, string>();

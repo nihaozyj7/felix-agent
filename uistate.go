@@ -92,6 +92,46 @@ func uiStateFilePath(dir, key string) string {
 	return filepath.Join(dir, fmt.Sprintf("%s_%08x.json", safeUIStateName(key), sum))
 }
 
+// uiStateWrite 写入单个 UI 状态文件:写临时文件 → rename 覆盖,**不 fsync**。
+//
+// 为什么去掉 fsync:UIStateSave 走在前端同步交互路径上(改宽度、切对话、切主题都会调),
+// 而 fsync 在磁盘忙 / 杀软扫描时要 1 秒(实测 UIStateSave 峰值 1028ms),用户直接感知为
+// 「界面顿一下」。界面偏好丢了只是回到上一次的值(重新点一次就好),而 rename 已经保证
+// 「要么旧内容、要么新内容」不会留半截文件 —— 只有蓝屏/断电这种场景才可能丢最后一次,
+// 代价完全可接受。
+//
+// 也不用「rename 之后后台补 fsync」:那需要打开目标文件句柄,而 Windows 上普通打开的
+// 句柄会挡住别人对这个文件的覆盖 rename 与删除(实测 UIStateDelete 直接失败),为一次
+// 可省略的落盘引入真实的功能故障,不划算。工具写工作区文件另走 atomicWriteFile(同步
+// fsync),那里不能丢内容。
+func uiStateWrite(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".felix-ui-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	// Windows 上目标被其他进程独占时会失败,此时原文件保持不变(不会损坏)
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 // UIStateLoad 读出全部 UI 状态,供前端在挂载前一次性预热内存镜像。
 // 目录不存在/为空时返回空 map(视为首次启动,不报错);
 // 单个文件损坏只跳过该键,不影响其它键。
@@ -138,7 +178,7 @@ func (a *App) UIStateSave(key, value string) string {
 	if err != nil {
 		return err.Error()
 	}
-	if err := atomicWriteFile(uiStateFilePath(dir, key), data, 0o644); err != nil {
+	if err := uiStateWrite(uiStateFilePath(dir, key), data); err != nil {
 		return err.Error()
 	}
 	return ""
