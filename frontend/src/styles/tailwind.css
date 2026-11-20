@@ -1549,8 +1549,8 @@
   }
   .chip:hover { border-color: var(--status); color: var(--status); background: rgba(0, 122, 204, 0.08); }
   /* ---- 设置 v2:模型列表表格 ----
-   * 列:模型名称 / 输入上下文 / 输出上限 / 温度 / top_p / 图片 / 视频 / 操作。
-   * 温度与 top_p 是「模型级采样参数」的只读展示(未单独配置时显示「全局」)。
+   * 列:模型名称 / 输入上下文 / 输出上限 / temperature / top_p / 图片 / 视频 / 操作。
+   * temperature 与 top_p 是「模型级采样参数」的只读展示(未单独配置时显示「全局」)。
    * 表头与行共用同一套 grid 列,保证纵向对齐;行底色跟随默认模型高亮。 */
   .model-table {
     @apply flex flex-col border border-border rounded-md overflow-hidden;
@@ -1558,7 +1558,7 @@
   .model-thead,
   .model-tr {
     @apply grid items-center gap-2 px-3;
-    grid-template-columns: minmax(0, 1fr) 96px 96px 60px 60px 40px 40px 60px;
+    grid-template-columns: minmax(0, 1fr) 96px 96px 80px 60px 40px 40px 60px;
   }
   .model-thead {
     @apply bg-sidebar text-text-secondary select-none;
@@ -1765,7 +1765,7 @@
     max-height: calc(100vh - 64px);
   }
   .model-edit-row { @apply flex items-center gap-2.5 mb-1.5; }
-  .model-edit-row .dlg-label { @apply mb-0 flex-none w-[64px] justify-end; }
+  .model-edit-row .dlg-label { @apply mb-0 flex-none w-[84px] justify-end; }
   .model-edit-row .qs-input { @apply flex-1 min-w-0; }
   .dlg-head {
     @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar border-b border-border;

@@ -444,7 +444,7 @@ const saveModelEdit = () => {
   if (rawTemp) {
     const v = Number(rawTemp);
     if (!Number.isFinite(v) || v < 0 || v > 2) {
-      modelEditErr.value = '温度需在 0~2 之间(留空 = 跟随全局)';
+      modelEditErr.value = 'temperature 需在 0~2 之间(留空 = 跟随全局)';
       return;
     }
     temp = v;
@@ -514,8 +514,8 @@ const topPLabel = (m: string): string => {
 const temperatureHint = (m: string): string => {
   const t = paramOf(m, draft.value.modelParams).temperature;
   return t >= 0
-    ? `已单独设置:温度 ${t}`
-    : `未单独设置:跟随全局温度 ${draft.value.temperature.toFixed(1)}`;
+    ? `已单独设置:temperature ${t}`
+    : `未单独设置:跟随全局 temperature ${draft.value.temperature.toFixed(1)}`;
 };
 
 const topPHint = (m: string): string => {
@@ -1391,7 +1391,7 @@ const sendHint = computed(
                   <span class="mt-col-name">模型名称</span>
                   <span class="mt-col-num">输入上下文</span>
                   <span class="mt-col-num">输出上限</span>
-                  <span class="mt-col-num">温度</span>
+                  <span class="mt-col-num">temperature</span>
                   <span class="mt-col-num">top_p</span>
                   <span class="mt-col-vision">图片</span>
                   <span class="mt-col-video">视频</span>
@@ -1440,7 +1440,7 @@ const sendHint = computed(
                 </div>
               </div>
               <div class="hint" style="margin-top: 6px">
-                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限、生成参数(温度/top_p)与图片支持
+                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限、生成参数(temperature / top_p)与图片支持
               </div>
             </div>
 
@@ -1554,21 +1554,21 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  温度<small>越低越稳定,越高越有创造力</small>
+                  temperature<small>越低越稳定,越高越有创造力</small>
                 </div>
                 <div class="setting-ctrl">
                   <input
                     type="range" min="0" max="200"
                     :value="Math.round(draft.temperature * 100)"
                     @input="set('temperature', Number(($event.target as HTMLInputElement).value) / 100)"
-                    aria-label="温度"
+                    aria-label="temperature"
                   />
                   <span class="slider-val">{{ draft.temperature.toFixed(1) }}</span>
                 </div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  top_p<small>核采样:按概率累加到该值就删掉后面的候选词(1.00 = 不截断)。只在调低时才发给模型;与温度同时压低会双重收敛,建议二选一</small>
+                  top_p<small>核采样:按概率累加到该值就删掉后面的候选词(1.00 = 不截断)。只在调低时才发给模型;与 temperature 同时压低会双重收敛,建议二选一</small>
                 </div>
                 <div class="setting-ctrl">
                   <input
@@ -2020,7 +2020,7 @@ const sendHint = computed(
           <div class="dlg-section">
             <div class="dlg-label"><span class="section-no">03</span>生成参数</div>
             <div class="model-edit-row">
-              <label class="dlg-label sub" for="model-edit-temp">温度</label>
+              <label class="dlg-label sub" for="model-edit-temp">temperature</label>
               <input
                 id="model-edit-temp"
                 class="qs-input mono"
@@ -2042,7 +2042,7 @@ const sendHint = computed(
               />
             </div>
             <div class="dlg-label sub" style="margin-top: 6px">
-              温度 0~2、top_p 大于 0 且不超过 1;留空表示跟随设置里的全局值。两者同时压低是双重收敛,建议只调一个(代码场景:温度 0、top_p 留空)
+              temperature 0~2、top_p 大于 0 且不超过 1;留空表示跟随设置里的全局值。两者同时压低是双重收敛,建议只调一个(代码场景:temperature 0、top_p 留空)
             </div>
           </div>
           <div class="dlg-section">
