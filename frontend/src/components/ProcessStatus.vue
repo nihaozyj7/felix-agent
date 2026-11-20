@@ -80,10 +80,10 @@ const rateText = computed(() =>
     @keydown.enter.prevent="onOpen && onOpen()"
     @keydown.space.prevent="onOpen && onOpen()"
   >
-    <!-- 等待首个响应(尚无任何段):只留文案。
+    <!-- 等待首个响应(尚无任何段):只留文案(主色 + 扫光,见 .proc-status-waiting)。
          状态行里的加载图形(三点跳动 / 转圈)已全部去掉,执行态只由文字自己表达 -->
     <template v-if="state === 'waiting'">
-      <span class="proc-status-text">正在等待回复</span>
+      <span class="proc-status-text proc-status-waiting">正在等待回复</span>
       <span v-if="rateText" class="proc-status-meta">
         <span class="proc-status-rate">{{ rateText }}</span>
       </span>

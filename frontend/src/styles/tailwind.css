@@ -555,6 +555,38 @@
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
+  /* ---- 等待首个响应时的文案('正在等待回复'):主色高亮 + 与运行中工具名同一套 shimmer ----
+   * 首个请求还没回来时气泡里只有这一行字,此前是纯灰静态文案,读起来像卡住了。
+   * 复用 tool-text-shimmer:光带做在文字本体上(background-clip:text → color 必须 transparent),
+   * 扫光之外仍是实色主色,只动背景绘制,不影响状态行的高度与宽度测量。 */
+  .proc-status-waiting {
+    background-image: linear-gradient(
+      90deg,
+      var(--status) 0%,
+      var(--status) 46%,
+      color-mix(in srgb, var(--status) 20%, #ffffff) 50%,
+      var(--status) 54%,
+      var(--status) 100%
+    );
+    /* 两倍宽 + repeat-x:背景移出边界时露出的一段仍是实色主色,文字不会消失 */
+    background-size: 200% 100%;
+    background-repeat: repeat-x;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: tool-text-shimmer 1.6s linear infinite;
+  }
+  /* 减少动效:退回纯主色静态文字(不能只停动画,停在某一帧会留半截渐变) */
+  @media (prefers-reduced-motion: reduce) {
+    .proc-status-waiting {
+      animation: none;
+      background-image: none;
+      -webkit-background-clip: border-box;
+      background-clip: border-box;
+      color: var(--status);
+    }
+  }
+
 
   /* ---- 输入区按钮(发送 / 排队发送 / 停止 三态共用同一个位置)的呼吸光晕 ----
    * 回复进行中显示的那个按钮(停止 / 排队发送)处在"正在干活"的状态,用 1.7s 的光晕呼吸做提示,
