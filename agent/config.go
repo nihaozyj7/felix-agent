@@ -6,10 +6,6 @@ package agent
 type Config struct {
 	// Language 回复语言(注入 system prompt 强制模型使用该语言回复)。
 	Language string
-	// Temperature 生成温度(仅当显式调整时才注入请求,见引擎流式调用)。
-	Temperature float64
-	// TopP 核采样 top_p(默认 1.0 = 不传;仅当显式调低时才注入请求)。
-	TopP float64
 	// CompressThreshold 上下文压缩阈值(%),占比达到后触发压缩。
 	CompressThreshold float64
 	// PermissionMode 工具权限模式:"auto" | "ask" | "yolo"。

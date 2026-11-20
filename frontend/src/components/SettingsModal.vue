@@ -10,8 +10,6 @@ import { useSettingsScan } from '../composables/useSettingsScan';
 import { useSectionNav } from '../composables/useSectionNav';
 import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
 import type { ModelContexts } from '../utils/context';
-import type { ModelParams } from '../utils/sampling';
-import { PARAM_INHERIT, paramOf } from '../utils/sampling';
 import type { SoundStyle } from '../utils/notification';
 
 const props = defineProps<{
@@ -370,9 +368,6 @@ const modelEditDraft = ref({
   name: '',
   input: '',
   output: '',
-  /** 生成参数:留空 = 跟随全局(空串不能当 0,温度 0 是合法取值) */
-  temp: '',
-  topP: '',
   vision: false,
   video: false,
 });
@@ -381,14 +376,11 @@ const modelEditErr = ref<string | null>(null);
 /** 打开编辑弹层:用当前模型配置回填草稿(输入/输出按原始数字回填,便于二次编辑) */
 const openEditModel = (m: string) => {
   const c = ctxOf(m);
-  const p = paramOf(m, draft.value.modelParams);
   modelEditName.value = m;
   modelEditDraft.value = {
     name: m,
     input: c.input > 0 ? String(c.input) : '',
     output: c.output > 0 ? String(c.output) : '',
-    temp: p.temperature >= 0 ? String(p.temperature) : '',
-    topP: p.topP > 0 ? String(p.topP) : '',
     vision: draft.value.visionModels.includes(m),
     video: draft.value.videoModels.includes(m),
   };
@@ -436,27 +428,6 @@ const saveModelEdit = () => {
     modelEditErr.value = '输入上下文至少 1024 tokens(留空 = 按内置表自动匹配)';
     return;
   }
-  /* 采样参数:留空 = 跟随全局;越界值当场报错,不静默清零 */
-  const rawTemp = modelEditDraft.value.temp.trim();
-  const rawTopP = modelEditDraft.value.topP.trim();
-  let temp = PARAM_INHERIT;
-  let topP = PARAM_INHERIT;
-  if (rawTemp) {
-    const v = Number(rawTemp);
-    if (!Number.isFinite(v) || v < 0 || v > 2) {
-      modelEditErr.value = 'temperature 需在 0~2 之间(留空 = 跟随全局)';
-      return;
-    }
-    temp = v;
-  }
-  if (rawTopP) {
-    const v = Number(rawTopP);
-    if (!Number.isFinite(v) || !(v > 0 && v <= 1)) {
-      modelEditErr.value = 'top_p 需大于 0 且不超过 1(留空 = 跟随全局)';
-      return;
-    }
-    topP = v;
-  }
   const models = draft.value.models.map((x) => (x === origin ? name : x));
   const visionModels = draft.value.visionModels.filter((x) => x !== origin);
   if (modelEditDraft.value.vision) visionModels.push(name);
@@ -465,10 +436,7 @@ const saveModelEdit = () => {
   const map: ModelContexts = { ...(draft.value.modelContexts || {}) };
   delete map[origin];
   if (input || output) map[name] = { input, output };
-  const params: ModelParams = { ...(draft.value.modelParams || {}) };
-  delete params[origin];
-  if (temp !== PARAM_INHERIT || topP !== PARAM_INHERIT) params[name] = { temperature: temp, topP };
-  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts: map, modelParams: params };
+  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts: map };
   if (draft.value.defaultModel === origin) next = { ...next, defaultModel: name };
   if (draft.value.titleModel === origin) next = { ...next, titleModel: name };
   /* 读图模型跟随改名;取消图片标记则清空(它必须真能看图) */
@@ -497,32 +465,6 @@ const modelCtxLabel = (m: string): string => {
 const outputLabel = (m: string): string => {
   const v = ctxOf(m).output;
   return v > 0 ? fmtTokens(v) : '不限';
-};
-
-/** 表格里展示的温度:已单独设置 → 数值,未设置 → 「全局」 */
-const temperatureLabel = (m: string): string => {
-  const t = paramOf(m, draft.value.modelParams).temperature;
-  return t >= 0 ? t.toFixed(1) : '全局';
-};
-
-/** 表格里展示的 top_p:已单独设置 → 数值,未设置 → 「全局」 */
-const topPLabel = (m: string): string => {
-  const p = paramOf(m, draft.value.modelParams).topP;
-  return p > 0 ? p.toFixed(2) : '全局';
-};
-
-const temperatureHint = (m: string): string => {
-  const t = paramOf(m, draft.value.modelParams).temperature;
-  return t >= 0
-    ? `已单独设置:temperature ${t}`
-    : `未单独设置:跟随全局 temperature ${draft.value.temperature.toFixed(1)}`;
-};
-
-const topPHint = (m: string): string => {
-  const p = paramOf(m, draft.value.modelParams).topP;
-  return p > 0
-    ? `已单独设置:top_p ${p}`
-    : `未单独设置:跟随全局 top_p ${draft.value.topP.toFixed(2)}`;
 };
 
 /** 输入上下文的来源提示(表格单元格 title) */
@@ -560,9 +502,7 @@ const removeModel = (m: string) => {
   const videoModels = draft.value.videoModels.filter((x) => x !== m);
   const modelContexts: ModelContexts = { ...(draft.value.modelContexts || {}) };
   delete modelContexts[m];
-  const modelParams: ModelParams = { ...(draft.value.modelParams || {}) };
-  delete modelParams[m];
-  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts, modelParams };
+  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts };
   if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
   if (draft.value.videoHelperModel === m) next = { ...next, videoHelperModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
@@ -1391,8 +1331,6 @@ const sendHint = computed(
                   <span class="mt-col-name">模型名称</span>
                   <span class="mt-col-num">输入上下文</span>
                   <span class="mt-col-num">输出上限</span>
-                  <span class="mt-col-num">temperature</span>
-                  <span class="mt-col-num">top_p</span>
                   <span class="mt-col-vision">图片</span>
                   <span class="mt-col-video">视频</span>
                   <span class="mt-col-ops">操作</span>
@@ -1409,8 +1347,6 @@ const sendHint = computed(
                   </span>
                   <span class="mt-col-num mt-val" :title="modelCtxHint(m)">{{ modelCtxLabel(m) }}</span>
                   <span class="mt-col-num mt-val" title="输出 token 上限;未设置 = 不限制(请求不注入 max_tokens)">{{ outputLabel(m) }}</span>
-                  <span class="mt-col-num mt-val" :title="temperatureHint(m)">{{ temperatureLabel(m) }}</span>
-                  <span class="mt-col-num mt-val" :title="topPHint(m)">{{ topPLabel(m) }}</span>
                   <span
                     class="mt-col-vision mt-val"
                     :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '未标记:该模型不支持图片输入'"
@@ -1440,7 +1376,7 @@ const sendHint = computed(
                 </div>
               </div>
               <div class="hint" style="margin-top: 6px">
-                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限、生成参数(temperature / top_p)与图片支持
+                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限与图片/视频支持
               </div>
             </div>
 
@@ -1550,34 +1486,6 @@ const sendHint = computed(
                       @click="set('defaultThinking', o.value)"
                     >{{ o.label }}</button>
                   </div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  temperature<small>越低越稳定,越高越有创造力</small>
-                </div>
-                <div class="setting-ctrl">
-                  <input
-                    type="range" min="0" max="200"
-                    :value="Math.round(draft.temperature * 100)"
-                    @input="set('temperature', Number(($event.target as HTMLInputElement).value) / 100)"
-                    aria-label="temperature"
-                  />
-                  <span class="slider-val">{{ draft.temperature.toFixed(1) }}</span>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  top_p<small>核采样:按概率累加到该值就删掉后面的候选词(1.00 = 不截断)。只在调低时才发给模型;与 temperature 同时压低会双重收敛,建议二选一</small>
-                </div>
-                <div class="setting-ctrl">
-                  <input
-                    type="range" min="5" max="100" step="5"
-                    :value="Math.round(draft.topP * 100)"
-                    @input="set('topP', Number(($event.target as HTMLInputElement).value) / 100)"
-                    aria-label="top_p"
-                  />
-                  <span class="slider-val">{{ draft.topP.toFixed(2) }}</span>
                 </div>
               </div>
               <div class="setting-row">
@@ -2018,35 +1926,7 @@ const sendHint = computed(
             </div>
           </div>
           <div class="dlg-section">
-            <div class="dlg-label"><span class="section-no">03</span>生成参数</div>
-            <div class="model-edit-row">
-              <label class="dlg-label sub" for="model-edit-temp">temperature</label>
-              <input
-                id="model-edit-temp"
-                class="qs-input mono"
-                type="text"
-                :placeholder="`留空 = 跟随全局(${draft.temperature.toFixed(1)})`"
-                v-model="modelEditDraft.temp"
-                spellcheck="false"
-              />
-            </div>
-            <div class="model-edit-row">
-              <label class="dlg-label sub" for="model-edit-topp">top_p</label>
-              <input
-                id="model-edit-topp"
-                class="qs-input mono"
-                type="text"
-                :placeholder="`留空 = 跟随全局(${draft.topP.toFixed(2)})`"
-                v-model="modelEditDraft.topP"
-                spellcheck="false"
-              />
-            </div>
-            <div class="dlg-label sub" style="margin-top: 6px">
-              temperature 0~2、top_p 大于 0 且不超过 1;留空表示跟随设置里的全局值。两者同时压低是双重收敛,建议只调一个(代码场景:temperature 0、top_p 留空)
-            </div>
-          </div>
-          <div class="dlg-section">
-            <div class="dlg-label"><span class="section-no">04</span>图片输入</div>
+            <div class="dlg-label"><span class="section-no">03</span>图片输入</div>
             <div class="approval-row" style="margin-bottom: 0">
               <div class="approval-main">
                 <span class="approval-name">支持图片输入</span>
@@ -2059,7 +1939,7 @@ const sendHint = computed(
             </div>
           </div>
           <div class="dlg-section">
-            <div class="dlg-label"><span class="section-no">05</span>视频输入</div>
+            <div class="dlg-label"><span class="section-no">04</span>视频输入</div>
             <div class="approval-row" style="margin-bottom: 0">
               <div class="approval-main">
                 <span class="approval-name">支持视频输入</span>

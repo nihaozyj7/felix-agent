@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"felix/agent"
 )
 
 /* ================= 应用设置(持久化到用户配置目录) ================= */
@@ -77,13 +75,8 @@ type Settings struct {
 	NotifyVolume int `json:"notifyVolume"`
 	/* ---- 生成参数 ---- */
 	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
-	Temperature     float64 `json:"temperature"`     // 温度 0-2(默认 0.7,越低越稳定)
-	TopP            float64 `json:"topP"`            // 核采样 top_p 0~1(默认 1.0 = 不截断候选池,越低越保守)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
-	// 采样参数按模型设置的覆盖值:模型名 → {温度, top_p};
-	// 各项为 ParamInherit(-1)时跟随上面的全局值(温度 0 是合法取值,不能用 0 表示未设置)
-	ModelParams map[string]ModelParams `json:"modelParams"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
 	DisableCtxLog bool `json:"disableCtxLog"`
@@ -116,26 +109,7 @@ type ModelContext struct {
 	Output int `json:"output"`
 }
 
-// ParamInherit 采样参数的「跟随全局」标记。温度 0 与 top_p(0,1] 都是合法值,
-// 所以不能用 0 表示未设置,-1 作哨兵。
-const ParamInherit = -1.0
-
-// ModelParams 单模型的采样参数覆盖:-1(ParamInherit)= 跟随全局设置。
-type ModelParams struct {
-	Temperature float64 `json:"temperature"` // 0~2
-	TopP        float64 `json:"topP"`        // (0,1]
-}
-
 const settingsFile = "settings.json"
-
-/* 温度默认值:与多数模型的默认一致;仅当用户显式调整(≠默认)时才注入请求,
- * 避免推理模型(如 deepseek-flash 思考模式)与第三方网关拒绝 temperature 参数(400)。 */
-const defaultTemperature = agent.DefaultTemperature
-
-/* top_p 默认值:1.0 = 不截断候选池(等价于不传);仅当用户显式调低时才注入请求,
- * 避免与温度双重收敛(候选池被砍掉后「低概率但唯一正确」的 token 先被删),
- * 也避免第三方网关拒绝 top_p 参数(400)。 */
-const defaultTopP = agent.DefaultTopP
 
 // settingsDir 返回设置与数据所在的应用目录(%AppData%\Felix)
 func settingsDir() (string, error) {
@@ -155,11 +129,8 @@ func defaultSettings() Settings {
 			Ctrl: true, Alt: true, Shift: false, Meta: false, Code: "KeyK",
 		},
 		DefaultThinking: "medium",
-		Temperature:     defaultTemperature,
-		TopP:            defaultTopP,
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
-		ModelParams:       map[string]ModelParams{},
 		CompressThreshold: 70,
 		NotifyVolume:      100,
 		Models:            []string{},
@@ -284,13 +255,6 @@ func normalizeDisplaySettings(cfg *Settings) {
 	if cfg.SettingsShortcut == nil || strings.TrimSpace(cfg.SettingsShortcut.Code) == "" {
 		cfg.SettingsShortcut = &ShortcutConfig{Ctrl: true, Alt: true, Code: "KeyK"}
 	}
-	if cfg.Temperature < 0 || cfg.Temperature > 2 {
-		cfg.Temperature = defaultTemperature
-	}
-	// top_p 合法区间 (0,1]:0 会把候选词删空,越界值一律回退默认 1.0(不截断)
-	if cfg.TopP <= 0 || cfg.TopP > 1 {
-		cfg.TopP = defaultTopP
-	}
 	// 默认思考强度:仅接受 off/low/medium/high 四档,其余(含旧 bool 值残留)回退 medium
 	switch cfg.DefaultThinking {
 	case "off", "low", "medium", "high":
@@ -305,7 +269,6 @@ func normalizeDisplaySettings(cfg *Settings) {
 		cfg.NotifyVolume = 100
 	}
 	normalizeModelContexts(cfg)
-	normalizeModelParams(cfg)
 }
 
 // normalizeModelContexts 清理按模型上下文配置:只保留 models 中实际存在的模型
@@ -334,33 +297,6 @@ func normalizeModelContexts(cfg *Settings) {
 		out[name] = mc
 	}
 	cfg.ModelContexts = out
-}
-
-// normalizeModelParams 清理按模型的采样参数配置:只保留 models 中实际存在的模型,
-// 越界值回退「跟随全局」,两项都跟随的条目整体删除,避免 settings.json 堆积空壳。
-func normalizeModelParams(cfg *Settings) {
-	allowed := make(map[string]bool, len(cfg.Models))
-	for _, m := range cfg.Models {
-		allowed[m] = true
-	}
-	out := make(map[string]ModelParams, len(cfg.ModelParams))
-	for name, mp := range cfg.ModelParams {
-		name = strings.TrimSpace(name)
-		if name == "" || !allowed[name] {
-			continue
-		}
-		if mp.Temperature < 0 || mp.Temperature > 2 {
-			mp.Temperature = ParamInherit
-		}
-		if mp.TopP <= 0 || mp.TopP > 1 {
-			mp.TopP = ParamInherit
-		}
-		if mp.Temperature == ParamInherit && mp.TopP == ParamInherit {
-			continue
-		}
-		out[name] = mp
-	}
-	cfg.ModelParams = out
 }
 
 func (a *App) loadSettings() Settings {
