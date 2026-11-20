@@ -12,6 +12,7 @@ import type { ChatMessage, ReplyStats, Seg } from '../types';
 import type { WailsStreamEvent, WailsUsage } from '../wails.d';
 import { nextStopAfter, scanBatchStops } from '../utils/sentences';
 import { recordSpeed, recordTokenRatio, tokenRatio } from '../utils/speed';
+import { perfMark } from '../utils/perfProbe';
 
 /**
  * 一次流式回复的「渲染播放器」(从 App.vue 的 sendPrompt 闭包里抽出):
@@ -236,6 +237,9 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     renderRaf = requestAnimationFrame(() => {
       renderRaf = 0;
       renderDirty = false;
+      /* 归因打点:这一帧要跑整棵消息树的 diff + Markdown 重渲染,
+       * 长时间卡顿的 nearMark 多半落在这里(见 utils/perfProbe) */
+      perfMark('stream-patch');
       opts.patch({
         segments: smodel.segments,
         view: buildPlayViewLocal(),
@@ -259,6 +263,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     opts.clearStopHandle();
     cancelRender();
     const closed = closeStreamModel(smodel);
+    /* 归因打点:收尾这一次 patch 会关闭全部段、落全文并触发大范围重渲染 */
+    perfMark('play-complete');
     const stats: ReplyStats | undefined = lastUsage
       ? {
           promptTokens: lastUsage.promptTokens,

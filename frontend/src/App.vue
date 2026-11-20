@@ -31,7 +31,7 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
-import { startPerfProbe } from './utils/perfProbe';
+import { perfMark, startPerfProbe } from './utils/perfProbe';
 
 import type {
   AttachMode,
@@ -746,6 +746,8 @@ const sendPrompt = (
   }
 ) => {
   const { appendUser, history, isFirst, compacted, images, videos, files, resumeMsgId } = opts;
+  /* 归因打点:一轮回复从这里起步,卡顿发生时能对上「是发送导致的」 */
+  perfMark('send');
   /* 新一轮开始 → 上一轮的推荐已过期(先清掉,免得点了一条推荐却又触发新一轮) */
   clearFollowups(convId);
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */

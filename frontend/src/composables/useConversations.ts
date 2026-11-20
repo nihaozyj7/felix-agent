@@ -6,6 +6,7 @@ import { segmentsToText } from '../streamModel';
 import { blocksToText } from '../utils/markdown';
 import { condenseConclusion } from '../utils/historyCondense';
 import { nowTime, uid } from '../utils/ids';
+import { perfMark } from '../utils/perfProbe';
 
 /**
  * 会话增删改与消息补丁(从 App.vue 抽出):
@@ -34,7 +35,11 @@ export function useConversations(opts: UseConversationsOptions) {
   const conversations = computed(() => opts.chat.value.conversations);
   const active = computed(() => conversations.value.find((c) => c.id === opts.chat.value.activeId) || null);
 
-  const selectConv = (id: string) => opts.setChat((s) => ({ ...s, activeId: id }));
+  const selectConv = (id: string) => {
+    /* 归因打点:切换对话会挂载整份消息列表(大对话是最重的一次同步渲染) */
+    if (id !== opts.chat.value.activeId) perfMark('open-conv');
+    opts.setChat((s) => ({ ...s, activeId: id }));
+  };
 
   /** 为新对话登记默认工作区文件夹(Go 端创建 %AppData%\Felix\workspace\<id>),回填路径 */
   const ensureConvWorkspace = (convId: string) => {
