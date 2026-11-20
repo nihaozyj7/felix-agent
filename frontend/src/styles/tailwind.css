@@ -1376,6 +1376,23 @@
     font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
   }
   .code-line { @apply flex; }
+  /* ---- 超长正文折叠条(FinalAnswer:超过 2 万字的单条正文默认只挂载首屏若干块) ---- */
+  .fold-bar {
+    @apply mt-2.5 flex flex-wrap items-center gap-2 text-[12px] tracking-[0.02em] text-text-secondary select-none;
+  }
+  /* 正文里的折叠条不该像代码块那样用深色底(bg-default 是代码底),
+   * 保持透明底 + 细边框,hover 才亮出主色 */
+  .fold-toggle {
+    @apply inline-flex items-center h-[24px] px-2.5 border border-border rounded-full bg-transparent text-text-secondary;
+    transition: all 0.15s;
+  }
+  .fold-toggle:hover {
+    border-color: var(--status);
+    color: var(--status);
+    background: color-mix(in srgb, var(--status) 8%, transparent);
+  }
+  .fold-note { @apply opacity-70; }
+
   .code-line .ln {
     @apply flex-none w-[46px] text-right pr-3 text-text-secondary select-none;
     border-right: 1px solid var(--border);
