@@ -92,6 +92,7 @@ func TestCommitWorkspacePerfSegments(t *testing.T) {
 				t.Fatalf("git.commit 事件缺分段字段 %s: %v", field, ev)
 			}
 		}
+		t.Logf("分段落盘: %v", ev)
 		// 至少有一段确实记到了耗时(全 0 说明打点位置不对)
 		sum := 0.0
 		for _, field := range []string{"msSnap", "msCand", "msAdd", "msCommit", "msDiff"} {
