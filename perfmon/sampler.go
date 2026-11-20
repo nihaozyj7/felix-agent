@@ -1,6 +1,7 @@
 package perfmon
 
 import (
+	"runtime"
 	"sync"
 	"time"
 )
@@ -13,7 +14,7 @@ import (
  */
 
 const (
-	// procCPUHighPct 单核占用百分比阈值:持续超过它才记录
+	// procCPUHighPct 单核占用百分比阈值(110 ≈ 1.1 个核心满载):持续超过它才记录
 	procCPUHighPct = 50.0
 	// procMemJumpMB 工作集相比上次记录的增长阈值
 	procMemJumpMB = 200.0
@@ -73,7 +74,12 @@ func sampleOnce(interval time.Duration) {
 	if !shouldRecord(now, cpuPct, ws) {
 		return
 	}
+	/* cpuPct 是「单核百分比」(1.1 个核心满载记作 110),不是占全机百分比;
+	 * 只看它会误以为进程吃满了整机。再给 cpuPctAllCores(占全部核心)
+	 * 与 cores,两者对照即可读出真实负载。 */
 	s["cpuPct"] = round1(cpuPct)
+	s["cores"] = runtime.NumCPU()
+	s["cpuPctAllCores"] = round1(cpuPct / float64(runtime.NumCPU()))
 	s["intervalS"] = int(interval / time.Second)
 	Emit("proc", s)
 
