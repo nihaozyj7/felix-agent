@@ -321,6 +321,7 @@ watch(
   () => {
     heights.clear();
     enterIds.clear();
+    measuredWindowKey = ''; // 新对话的渲染窗口要重新量一次
     /* 切对话先把「尾部锚定」打开:渲染窗口直接从末尾往前推,
      * 首帧就是最终形态。旧做法是先把视口位置归零、再用收敛式滚动逐帧追到底,
      * 而「底部在哪」依赖尚未实测的高度,追的过程就是「先渲染中间消息再纠正」。 */
@@ -449,11 +450,25 @@ onBeforeUnmount(() => {
 });
 
 /* 渲染窗口变化后补测高度(窗口平移不改变总高度,ResizeObserver 不会触发);
- * 单条消息高度变化由 ResizeObserver 覆盖,不必跟着消息数据每帧测量。 */
+ * 单条消息高度变化由 ResizeObserver 覆盖,不必跟着消息数据每帧测量。
+ *
+ * watch 源必须用标量(start/end/virtual):range 每次求值都会返回新对象,
+ * 直接 watch(range) 时流式每帧 patch 都会换上新的 props.messages 数组 →
+ * range 重算出新对象 → 即使窗口没变也触发一次遍历 + 读 N 个 offsetHeight,
+ * 与「不必跟着消息数据每帧测量」的实现意图矛盾。
+ * 另外窗口内消息 id 集合没变时也不测(高度变化已由 ResizeObserver 覆盖)。 */
+let measuredWindowKey = '';
 watch(
-  [range, virtual],
+  [() => range.value.start, () => range.value.end, virtual],
   () => {
-    if (virtual.value) nextTick(scheduleMeasure);
+    if (!virtual.value) {
+      measuredWindowKey = '';
+      return;
+    }
+    const key = rendered.value.map((m) => m.id).join('|');
+    if (key === measuredWindowKey) return;
+    measuredWindowKey = key;
+    nextTick(scheduleMeasure);
   },
   { flush: 'post' }
 );

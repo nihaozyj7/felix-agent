@@ -1,6 +1,7 @@
 import { ref, shallowRef, watch, onMounted } from 'vue';
 import type { ChatMessage, Conversation } from '../types';
 import { getItem, setItem, flushUIStore } from '../utils/uiStore';
+import { messagesForDisk } from '../utils/diskMessages';
 
 /**
  * 对话状态持久化 composable(React useChatStore 的 Vue 版,P0 状态分层):
@@ -161,7 +162,7 @@ export function useChatStore() {
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;
       if (!prev && empty) continue; // 全新空对话不落盘
-      go.main.App.SaveConversation(c.id, c.title, c.summary, (c.messages || []) as unknown)
+      go.main.App.SaveConversation(c.id, c.title, c.summary, messagesForDisk(c.messages || []) as unknown)
         .then((res) => {
           /* 成功才记录:失败(工作区未就绪等)不标记,下次变更重试 */
           if (res && res.ok) lastSavedRef.set(c.id, c);
