@@ -340,6 +340,12 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		start = 1
 	}
 	removable := turns[start:]
+	// 旧摘要原文(若有):阶段② 的摘要在它基础上追加;纯免费裁剪时也必须原样保住,
+	// 不能被本轮的「工具结果缓存路径索引」顶掉(见下方重组)。
+	oldSummaryText := ""
+	if start > 0 {
+		oldSummaryText = summaryText(turns[0][0])
+	}
 
 	var removedMsgs []map[string]any
 	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
@@ -448,11 +454,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 				h.Emit(StreamEvent{Kind: "context_compacted", ConvId: convId, RequestId: agent.RequestId(ctx),
 					Content: "上下文接近上限,正在压缩旧对话摘要(可能需要十几秒)…"})
 			}
-			oldSummary := ""
-			if start > 0 {
-				oldSummary = summaryText(turns[0][0])
-			}
-			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, summaryModel, oldSummary, compactedBlocks)
+			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, summaryModel, oldSummaryText, compactedBlocks)
 		} else {
 			// 没有任何可用模型(标题模型为空且当前模型未知):明确记录原因,
 			// 而不是让「摘要为空」看起来像一次无来由的失败。
@@ -481,6 +483,17 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 			}
 		}
 		summary = head + "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
+	}
+
+	/* 纯免费裁剪(R14 阶段①)不会调用摘要模型,此时 summary 里只有本轮新收集的
+	 * [已清理的工具结果缓存] 索引。若已有旧摘要块,重组时必须把索引接在旧摘要尾部
+	 * 一起回写:否则重组分支「summary 非空 → 跳过 turns[:start]」会把旧摘要整段丢掉,
+	 * 本次 Run 的后续轮次就看不到早期历史(前端要等下一次请求才把摘要补回来)。
+	 * 有阶段②整块移除时 summary 已是「旧摘要 + 新追加段」,不需要再拼。 */
+	if len(compactedBlocks) == 0 && oldSummaryText != "" {
+		if idx := strings.TrimSpace(summary); idx != "" {
+			summary = strings.TrimSpace(oldSummaryText + "\n\n" + idx)
+		}
 	}
 
 	// 重组:摘要块 + 保留回合(含阶段①裁剪结果)。

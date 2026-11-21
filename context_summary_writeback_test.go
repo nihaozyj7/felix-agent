@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,6 +102,52 @@ func TestCompactReplacesOldSummaryBlock(t *testing.T) {
 	}
 	if strings.Count(content, "第一段摘要") != 1 {
 		t.Errorf("旧摘要不应重复, got %q", content)
+	}
+}
+
+// TestCompactFreePruneKeepsOldSummary R16 回归:已有旧摘要时,如果本轮只做免费裁剪
+// (阶段①把占用压到目标线以内,阶段② 没有整块移除、不调摘要模型),重组不能把旧摘要
+// 顶掉——此时 summary 只是本轮新收集的工具缓存路径索引,必须接在旧摘要尾部一起回写。
+func TestCompactFreePruneKeepsOldSummary(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	app := &App{}
+	messages := []map[string]any{
+		{"role": "user", "content": agent.SummaryMsgPrefix + "\n第一段摘要"},
+		{"role": "user", "content": "开始任务"},
+	}
+	// 单个回合 41 条(1 条 user + 20 组工具往返),超过 compactIntraTurnKeepMsgs,
+	// 阶段①b 会占位化最前面 5 个工具的旧结果;占用随之降到目标线以内,阶段② 不再整块移除。
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("call_%d", i)
+		messages = append(messages,
+			map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+				map[string]any{"id": id, "type": "function", "function": map[string]any{"name": "read", "arguments": `{"path":"x"}`}},
+			}},
+			map[string]any{"role": "tool", "tool_call_id": id,
+				"content": "[结果已保存] C:\\tmp\\cache\\r.txt (共 4000 字符)\n" + strings.Repeat("z", 4000)},
+		)
+	}
+	removed, _, summary := app.compactMessages(context.Background(), "ct-freeprune", "", "", Settings{}, &messages, 2000)
+	if removed == 0 {
+		t.Fatalf("用例应触发免费裁剪: removed=%d", removed)
+	}
+	if !strings.Contains(summary, "第一段摘要") || !strings.Contains(summary, "工具结果缓存") {
+		t.Fatalf("本轮 summary 应是「旧摘要 + 缓存索引」, got %q", summary)
+	}
+	if countSummaryBlocks(messages) != 1 {
+		t.Fatalf("摘要块应只有 1 个, got %d", countSummaryBlocks(messages))
+	}
+	all := ""
+	for _, m := range messages {
+		if c, _ := m["content"].(string); c != "" {
+			all += c + "\n"
+		}
+	}
+	if !strings.Contains(all, "第一段摘要") {
+		t.Error("纯免费裁剪后旧摘要不应从 messages 里消失")
+	}
+	if !strings.Contains(all, "工具结果缓存") {
+		t.Error("本轮的缓存路径索引应写回 messages")
 	}
 }
 
