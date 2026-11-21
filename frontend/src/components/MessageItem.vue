@@ -204,12 +204,15 @@ const flowTokens = computed<FlowToken[]>(() => {
   return out;
 });
 
-/** 分块:块边界 = 一条引导 / 含正文的轮次开头。
- *  有正文的轮次开新块,没有正文的轮次并入上一块(旧数据/纯正文回复无 round → 单块,天然兼容);
+/** 分块:块边界 = 一条引导 / 一个「过程轮次」的开头。
+ *  开新块要同时满足两条:这轮写了正文,且这轮跑过过程性工具(show_files 不算——它是交付)。
+ *  只按正文切会把结尾那句补充说明(例如交付卡片之后的一句「已附上,双击即可」)单独切成一块,
+ *  于是收起态只剩这一句,真正的结论被折进「前面 N 段过程」——读起来就像回复被分割线切碎了。
+ *  纯正文的收尾轮次现在并回上一块,没有正文的轮次同样并块(旧数据/纯正文回复无 round → 单块)。
  *  引导单独成一项——它之前的块到此为止,之后的内容另起一块,在引导下方继续长。
- *  切块依据只有正文与引导——工具调用条的数量不由这里管,「为什么会有几百个调用挤在一行」的
- *  正确解法是让模型每轮都写正文(见 prompts/tool_guide.md 的「过程要写进正文」),
- *  只在这里按数量硬拆,拆出来的块没有正文可当标题,反而更难读。
+ *  工具调用条的数量不由这里管,「为什么会有几百个调用挤在一行」的正确解法是让模型每轮都写
+ *  正文(见 prompts/tool_guide.md 的「过程要写进正文」),只在这里按数量硬拆,拆出来的块
+ *  没有正文可当标题,反而更难读。
  *  segs 是数据层口径(工具执行状态实时,不等播放进度)。 */
 type RoundRow = { kind: 'round'; key: string; textIds: string[]; segs: Seg[] };
 type GuideRow = { kind: 'guide'; key: string; guide: GuideNote };
@@ -231,13 +234,24 @@ const segEntryIndex = computed<Map<Seg, number>>(() => {
   return map;
 });
 
-/** 哪些轮次里出现过正文:只有这些轮次才会开新块(切块依据仍然只有正文,
- *  与「没有正文的轮次并入上一块」的老口径一致)。 */
+/** 哪些轮次里出现过正文 */
 const entryHasText = computed<Set<number>>(() => {
   const set = new Set<number>();
   const idxOf = segEntryIndex.value;
   for (const s of dataSegs.value) {
     if (s.type === 'text') set.add(idxOf.get(s) ?? -1);
+  }
+  return set;
+});
+
+/** 哪些轮次里跑过过程性工具(show_files 是交付,不算过程)。
+ *  开新块的第二个条件:一轮只有正文、没有真正干活的工具调用,说明它是收尾/补充说明,
+ *  并回上一块;否则它会把上面那条完整结论顶进折叠区。 */
+const entryHasProcessTool = computed<Set<number>>(() => {
+  const set = new Set<number>();
+  const idxOf = segEntryIndex.value;
+  for (const s of dataSegs.value) {
+    if (s.type === 'tool' && s.tool !== 'show_files') set.add(idxOf.get(s) ?? -1);
   }
   return set;
 });
@@ -249,6 +263,7 @@ const flowBlocks = computed<FlowRow[]>(() => {
   let prevEntry: number | null = null;
   const entryOf = segEntryIndex.value;
   const withText = entryHasText.value;
+  const withTool = entryHasProcessTool.value;
   for (const tk of flowTokens.value) {
     if ('guide' in tk) {
       cur = null;
@@ -265,7 +280,8 @@ const flowBlocks = computed<FlowRow[]>(() => {
      * 思考段到达时这一轮会不会有正文还不知道;若在那里就把轮次消费掉,等正文段真正到达时
      * 已不满足边界条件,于是整轮的正文与它之后的全部工具段被并进上一块——
      * 表现就是「每段思考+正文都渲染在同一块里,工具调用条全挤到气泡末尾」。 */
-    if (!cur || (startsEntry && withText.has(e))) {
+    /* 有正文 + 跑过过程性工具 = 新一轮叙述,才切块(纯正文的收尾轮次并回上一块) */
+    if (!cur || (startsEntry && withText.has(e) && withTool.has(e))) {
       /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
       cur = { kind: 'round', key: `blk-${out.length}`, textIds: [], segs: [] };
       out.push(cur);
