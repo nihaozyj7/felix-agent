@@ -79,7 +79,14 @@ export function toolLabel(name: string): string {
 
 /** 各内置工具参数 key → 中文标签(授权窗口可读化展示) */
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
-  run_command: { command: '命令', purpose: '用途', impact: '可能后果', timeout: '超时(秒)', background: '后台启动' },
+  run_command: {
+    command: '命令',
+    purpose: '用途',
+    impact: '可能后果',
+    timeout: '超时(秒)',
+    background: '后台启动',
+    workdir: '工作目录',
+  },
   write: { path: '文件路径', content: '内容' },
   edit: { path: '文件路径', old: '原文', new: '新内容', replace_all: '全部替换' },
   glob: { pattern: '模式', dir: '目录' },
