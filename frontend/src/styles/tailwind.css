@@ -1353,6 +1353,12 @@
     @apply text-xs text-status font-semibold flex-none;
     font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
   }
+  /* 工具调用标题里的短句(「读取 a.go 文件」):参数值主色等宽、带浅底,
+   * 与句子的中文部分拉开层次,一眼能看出这次动的是哪个对象 */
+  .tool-title-arg {
+    @apply text-status px-1 py-px rounded-sm bg-default;
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
   .step.tool .step-icon { @apply w-auto h-auto inline-flex items-center; }
   .mini-label { @apply text-[10px] font-semibold tracking-[0.1em] text-text-secondary mb-1.5; }
   .tool-params,

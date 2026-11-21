@@ -62,6 +62,12 @@ const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined)
 /** 展开后的参数描述(一句话 + 中文标签明细;解析不了则回落到原始 JSON) */
 const desc = computed(() => describeToolCall(props.seg.tool, props.seg.args));
 
+/**
+ * 头部标题:优先「动作 + 对象」的短句(读取 a.go 文件 / 查看 src 目录),
+ * 参数解析不出来时才回落到工具中文名。折叠着的工具条仍是纯工具名,不受影响。
+ */
+const titleParts = computed(() => desc.value?.title ?? []);
+
 /** 结果是否被气泡截断(完整输出已落盘,可按 resultPath 取回) */
 const resultTruncated = computed(
   () => !!props.seg.resultPath && (props.seg.resultChars || 0) > [...(props.seg.result || '')].length
@@ -94,7 +100,15 @@ async function openFullResult() {
 <template>
   <StepCard class-name="tool" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ToolIcon /></template>
-    <template #label><code class="tool-name">{{ name }}</code></template>
+    <template #label>
+      <span v-if="titleParts.length" class="tool-title">
+        <template v-for="(p, i) in titleParts" :key="i">
+          <code v-if="p.code" class="tool-title-arg">{{ p.t }}</code>
+          <template v-else>{{ p.t }}</template>
+        </template>
+      </span>
+      <code v-else class="tool-name">{{ name }}</code>
+    </template>
     <template v-if="previewText" #preview>{{ previewText }}</template>
     <template #meta>
       <span class="dot status-dot" :class="dotClass" />

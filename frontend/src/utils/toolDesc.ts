@@ -27,8 +27,14 @@ export interface DescRow {
 }
 
 export interface ToolCallDesc {
+  /** 展开后的完整句子(带补充说明) */
   parts: DescPart[];
+  /** 句中没提到的其余参数 */
   rows: DescRow[];
+  /** 头部标题用的短句(工具调用栏展开后那一行,如「读取 a.go 文件」);空数组表示没有更好的说法 */
+  title: DescPart[];
+  /** 句中已表达的参数键(调用方据此剔除重复项) */
+  used: string[];
 }
 
 function squeeze(s: string): string {
@@ -72,8 +78,12 @@ const DESKTOP_ACTIONS: Record<string, string> = {
 };
 
 /**
- * 生成工具调用的可读描述:parts 是自然语言句子,rows 是句中没提到的其余参数。
- * 返回 null 表示参数不可解析(或为空),调用方应回落到原始 JSON。
+ * 生成工具调用的可读描述:
+ *   - title:头部标题用的短句,如「读取 a.go 文件」「查看 src 目录」「修改 a.go 文件」
+ *     (工具调用栏展开后,每条工具那一行的标题就是它)
+ *   - parts:展开区里的完整句子(带行号等补充说明)
+ *   - rows:句中没提到的其余参数
+ * 返回 null 表示参数不可解析(或为空),调用方应回落到工具名与原始 JSON。
  */
 export function describeToolCall(tool: string, args?: string): ToolCallDesc | null {
   const raw = (args || '').trim();
@@ -88,9 +98,14 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
   }
 
   const parts: DescPart[] = [];
+  const title: DescPart[] = [];
   const used = new Set<string>();
   const add = (t: string, code = false): void => {
     if (t) parts.push(code ? { t, code: true } : { t });
+  };
+  /* 头部短句:只保留「动作 + 对象」,句子里的补充说明(行号、方位词、坐标等)留在展开区 */
+  const T = (t: string, code = false): void => {
+    if (t) title.push(code ? { t, code: true } : { t });
   };
   const use = (...keys: string[]): void => {
     for (const k of keys) used.add(k);
@@ -102,6 +117,9 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       add('查看');
       add(clip(get('path') || '.', 80), true);
       add('目录结构');
+      T('查看');
+      T(clip(get('path') || '.', 50), true);
+      T('目录');
       use('path');
       break;
 
@@ -116,6 +134,9 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
         else if (s !== undefined) add(`（从第 ${s} 行起）`);
         else add(`（读到第 ${e} 行）`);
       }
+      T('读取');
+      T(clip(get('path'), 50), true);
+      T('文件');
       use('path', 'start_line', 'end_line');
       break;
     }
@@ -123,12 +144,18 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
     case 'write':
       add('写入');
       add(clip(get('path'), 80), true);
+      T('写入');
+      T(clip(get('path'), 50), true);
+      T('文件');
       use('path');
       break;
 
     case 'edit':
       add('修改');
       add(clip(get('path'), 80), true);
+      T('修改');
+      T(clip(get('path'), 50), true);
+      T('文件');
       use('path');
       break;
 
@@ -139,6 +166,9 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       add('中按');
       add(clip(get('pattern'), 80), true);
       add('查找文件');
+      T('查找');
+      T(clip(get('pattern'), 50), true);
+      T('文件');
       use('dir', 'pattern');
       break;
     }
@@ -149,6 +179,9 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       add(clip(dir || '工作区', 60), true);
       add('中搜索');
       add(clip(get('pattern'), 80), true);
+      T('搜索');
+      T(clip(get('pattern'), 50), true);
+      T('文本');
       use('dir', 'pattern');
       break;
     }
@@ -157,9 +190,12 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       const cmd = text(get('command'));
       if (cmd.includes('\n')) {
         add('执行多行命令（内容见下）');
+        T('执行多行命令');
       } else {
         add('执行命令');
         add(clip(cmd, 100), true);
+        T('执行命令');
+        T(clip(cmd, 60), true);
       }
       use('command');
       break;
@@ -168,6 +204,8 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
     case 'view_image':
       add('查看图片');
       add(clip(get('path'), 80), true);
+      T('查看图片');
+      T(clip(get('path'), 50), true);
       use('path');
       break;
 
@@ -177,12 +215,16 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       if (p) {
         add('观看视频');
         add(clip(p, 80), true);
+        T('观看视频');
+        T(clip(p, 50), true);
         use('path');
       } else if (Array.isArray(imgs) && imgs.length) {
         add(`观看 ${imgs.length} 张连续图片帧`);
+        T(`观看 ${imgs.length} 张图片帧`);
         use('images');
       } else {
         add('观看视频');
+        T('观看视频');
       }
       break;
     }
@@ -190,6 +232,8 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
     case 'web_fetch':
       add('抓取网页');
       add(clip(get('url'), 100), true);
+      T('抓取网页');
+      T(clip(get('url'), 60), true);
       use('url');
       break;
 
@@ -199,15 +243,21 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       if (url) {
         add('截取页面');
         add(clip(url, 100), true);
+        T('截取页面');
+        T(clip(url, 60), true);
         use('url');
       } else if (path) {
         add('截取本地页面');
         add(clip(path, 80), true);
+        T('截取本地页面');
+        T(clip(path, 50), true);
         use('path');
       } else if (get('html')) {
         add('截取内联 HTML 页面');
+        T('截取内联页面');
       } else {
         add('页面截图');
+        T('页面截图');
       }
       break;
     }
@@ -233,6 +283,21 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
           use('note');
         }
       }
+      if (action === 'remove') {
+        T(global ? '忘记全局记忆' : '忘记工作区记忆');
+        const tk = get('keyword');
+        if (tk) {
+          T('：');
+          T(clip(tk, 30), true);
+        }
+      } else {
+        T(global ? '记住全局记忆' : '记住工作区记忆');
+        const tn = get('note');
+        if (tn) {
+          T('：');
+          T(clip(tn, 40));
+        }
+      }
       use('action', 'scope');
       break;
     }
@@ -240,6 +305,8 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
     case 'use_skill':
       add('加载技能');
       add(clip(get('skill'), 40), true);
+      T('加载技能');
+      T(clip(get('skill'), 40), true);
       use('skill');
       break;
 
@@ -247,21 +314,26 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       const files = get('files');
       const n = Array.isArray(files) ? files.length : 0;
       add(n ? `展示 ${n} 个文件` : '展示文件');
+      T(n ? `展示 ${n} 个文件` : '展示文件');
       use('files');
       break;
     }
 
     case 'ask_user':
       add('向你提问');
+      T('向你提问');
       break;
 
     case 'background': {
       const action = text(get('action'));
       add(BG_ACTIONS[action] || '后台任务');
       const id = get('task_id');
+      T(BG_ACTIONS[action] || '后台任务');
       if (id) {
         add(' ');
         add(clip(id, 40), true);
+        T(' ');
+        T(clip(id, 40), true);
         use('task_id');
       }
       use('action');
@@ -290,6 +362,19 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       } else {
         add(DESKTOP_ACTIONS[action] || '操作桌面');
       }
+      /* 标题只要「动作 + 对象」,坐标与按键序列这类细节留给展开区 */
+      if (action === 'launch') {
+        T('启动程序');
+        T(clip(get('path'), 50), true);
+      } else if (action === 'type') {
+        T('输入文本');
+        T(clip(get('text'), 40), true);
+      } else if (action === 'key') {
+        T('发送按键');
+        T(clip(get('keys'), 30), true);
+      } else {
+        T(DESKTOP_ACTIONS[action] || '操作桌面');
+      }
       use('action');
       break;
     }
@@ -299,12 +384,16 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       const label = toolLabel(tool);
       add('调用');
       add(label, true);
+      T('调用');
+      T(label, true);
       const mainKey = ['query', 'q', 'url', 'path', 'text', 'input', 'prompt', 'title'].find(
         (k) => typeof obj[k] === 'string' && (obj[k] as string).trim()
       );
       if (mainKey) {
         add('：');
         add(clip(obj[mainKey], 80), true);
+        T('：');
+        T(clip(obj[mainKey], 60), true);
         use(mainKey);
       }
       break;
@@ -323,5 +412,5 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
     rows.push({ label: toolArgLabel(tool, k), value: block ? t : clip(t, 160), block });
   }
 
-  return { parts, rows };
+  return { title, parts, rows, used: [...used] };
 }
