@@ -21,6 +21,7 @@ import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { useSearch } from './composables/useSearch';
 import { createStreamPlayer } from './composables/useStreamPlayer';
 import { useSendQueue } from './composables/useSendQueue';
+import { pruneImageThumbs } from './composables/useImageThumbs';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
@@ -301,6 +302,17 @@ const waitingConvIds = computed(() => {
   return s;
 });
 
+/** 切换对话后释放其它对话的附图缩略图缓存(R13):只保留当前对话消息里的附图与
+ *  输入区已附件,其它对话的图下次再看时重新取,内存不随「看过多少带图消息」单调增长。 */
+const pruneThumbsForActiveConv = (): void => {
+  const keep: string[] = [];
+  for (const m of active.value?.messages ?? []) {
+    for (const img of m.images ?? []) keep.push(img.path);
+  }
+  for (const img of pickedImages.value) keep.push(img.path);
+  pruneImageThumbs(keep);
+};
+
 /* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径);
  * 预算口径按对话隔离,切对话后旧对话的快照不再代表当前进度条 */
 watch(activeId, (id, oldId) => {
@@ -310,6 +322,8 @@ watch(activeId, (id, oldId) => {
    * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
   if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
   restoreAttachDraft(id || '');
+  /* 附图缩略图缓存按对话清理(R13):切换后只留当前对话还看得到的图(附件草稿已恢复,含在其中) */
+  pruneThumbsForActiveConv();
 });
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
