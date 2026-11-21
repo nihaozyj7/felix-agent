@@ -34,6 +34,13 @@ function nextIdle(): Promise<void> {
   });
 }
 
+/** 落盘前剥掉只在播放期有意义的字段:view 是流式播放视图(已播正文的截断副本),
+ *  只给渲染层用;流式期间 400ms 停顿就会 debounce 落盘,带着它写磁盘让 payload 近乎翻倍,
+ *  重启后还会残留半截播放视图。收尾时播放器会置 view: undefined,这里再兜一道
+ *  (关窗时正处在播放中,内存里仍有 view)。
+ *  保留 streaming:启动修复逻辑靠它识别「上次异常退出留下的没跑完的气泡」。 */
+const messageForDisk = (m: ChatMessage): ChatMessage => (m.view === undefined ? m : { ...m, view: undefined });
+
 export function useChatStore() {
   const chat = shallowRef<ChatState>(makeSeed());
   /** 启动恢复完成(索引已读、首帧可渲染;消息可能仍在后台加载) */
@@ -161,13 +168,7 @@ export function useChatStore() {
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;
       if (!prev && empty) continue; // 全新空对话不落盘
-      /* 落盘前剥掉只在播放期有意义的字段:view 是流式播放视图(已播正文的截断副本),
-   * 只给渲染层用;流式期间 400ms 停顿就会 debounce 落盘,带着它写磁盘让 payload 近乎翻倍,
-   * 重启后还会残留半截播放视图。收尾时播放器会置 view: undefined,这里再兜一道
-   * (关窗时正处在播放中,内存里仍有 view)。
-   * 保留 streaming:启动修复逻辑靠它识别「上次异常退出留下的没跑完的气泡」。 */
-  const messageForDisk = (m: ChatMessage): ChatMessage => (m.view === undefined ? m : { ...m, view: undefined });
-  go.main.App.SaveConversation(c.id, c.title, c.summary, (c.messages || []).map(messageForDisk) as unknown)
+      go.main.App.SaveConversation(c.id, c.title, c.summary, (c.messages || []).map(messageForDisk) as unknown)
         .then((res) => {
           /* 成功才记录:失败(工作区未就绪等)不标记,下次变更重试 */
           if (res && res.ok) lastSavedRef.set(c.id, c);
