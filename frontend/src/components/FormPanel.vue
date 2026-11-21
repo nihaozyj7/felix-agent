@@ -87,33 +87,104 @@ const splitDefaults = (s: string): string[] =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-/* 表单到达时重置回答(带默认值的项预填 default) */
-watch(
-  () => props.form,
-  (f) => {
-    for (const k of Object.keys(singleValues)) delete singleValues[k];
-    for (const k of Object.keys(multiValues)) delete multiValues[k];
-    for (const k of Object.keys(otherChecked)) delete otherChecked[k];
-    for (const k of Object.keys(otherText)) delete otherText[k];
-    for (const k of Object.keys(invalid)) delete invalid[k];
-    extraText.value = '';
-    hint.value = '';
-    collapsed.value = false;
-    userInteracted = false;
-    if (f) {
-      for (const q of f.questions) {
-        const def = (q.default ?? '').trim();
-        if (q.type === 'multi') {
-          // 只保留确实存在于 options 里的默认项
-          const opts = q.options ?? [];
-          multiValues[q.id] = splitDefaults(def).filter((x) => opts.includes(x));
-        } else {
-          singleValues[q.id] = def;
-        }
-        otherChecked[q.id] = false;
-        otherText[q.id] = '';
-      }
+/* ============ 答案草稿按「表单实例」(callId)保留 ============
+ * 多对话可各自挂着一张待填表单(并发流式),用户切来切去时已填内容必须各自保留:
+ * 切到别的对话时 props.form 变 null、切回来又变回原对象,旧实现每次引用变化都无条件
+ * 重置,已填答案全部丢失。改为按 callId 存草稿快照,只有 callId 真正变化(换了一张表单)
+ * 才重置,并在回到旧表单时回填该实例的草稿。 */
+interface FormDraft {
+  single: Record<string, string>;
+  multi: Record<string, string[]>;
+  other: Record<string, boolean>;
+  otherText: Record<string, string>;
+  extra: string;
+  collapsed: boolean;
+  userInteracted: boolean;
+}
+/** callId → 已填草稿(只保留最近 MAX_FORM_DRAFTS 张,长进程里不无限增长) */
+const drafts = new Map<string, FormDraft>();
+const MAX_FORM_DRAFTS = 16;
+/** 当前面板正在展示的表单 callId(空 = 当前没有表单) */
+let activeCallId = '';
+
+/** 清空全部回答状态(重置/回填前统一走这里) */
+const resetAnswerState = (): void => {
+  for (const k of Object.keys(singleValues)) delete singleValues[k];
+  for (const k of Object.keys(multiValues)) delete multiValues[k];
+  for (const k of Object.keys(otherChecked)) delete otherChecked[k];
+  for (const k of Object.keys(otherText)) delete otherText[k];
+  for (const k of Object.keys(invalid)) delete invalid[k];
+  extraText.value = '';
+  hint.value = '';
+};
+
+/** 把当前填写内容存为该表单的草稿(切走前调用) */
+const saveDraft = (): void => {
+  if (!activeCallId) return;
+  drafts.set(activeCallId, {
+    single: { ...singleValues },
+    multi: Object.fromEntries(Object.entries(multiValues).map(([k, v]) => [k, [...v]])),
+    other: { ...otherChecked },
+    otherText: { ...otherText },
+    extra: extraText.value,
+    collapsed: collapsed.value,
+    userInteracted,
+  });
+  /* 超出上限时丢掉最久之前的草稿(Map 按插入顺序迭代) */
+  while (drafts.size > MAX_FORM_DRAFTS) {
+    const oldest = drafts.keys().next().value;
+    if (oldest === undefined) break;
+    drafts.delete(oldest);
+  }
+};
+
+/** 回填某张表单的草稿 */
+const restoreDraft = (d: FormDraft): void => {
+  resetAnswerState();
+  for (const [k, v] of Object.entries(d.single)) singleValues[k] = v;
+  for (const [k, v] of Object.entries(d.multi)) multiValues[k] = [...v];
+  for (const [k, v] of Object.entries(d.other)) otherChecked[k] = v;
+  for (const [k, v] of Object.entries(d.otherText)) otherText[k] = v;
+  extraText.value = d.extra;
+  collapsed.value = d.collapsed;
+  userInteracted = d.userInteracted;
+};
+
+/** 表单首次出现:按默认值预填(带默认值的项取 default) */
+const fillDefaults = (f: FormAsk): void => {
+  resetAnswerState();
+  collapsed.value = false;
+  userInteracted = false;
+  for (const q of f.questions) {
+    const def = (q.default ?? '').trim();
+    if (q.type === 'multi') {
+      // 只保留确实存在于 options 里的默认项
+      const opts = q.options ?? [];
+      multiValues[q.id] = splitDefaults(def).filter((x) => opts.includes(x));
+    } else {
+      singleValues[q.id] = def;
     }
+    otherChecked[q.id] = false;
+    otherText[q.id] = '';
+  }
+};
+
+/* 只在 callId 变化时切换表单状态(props.form 因切对话变成 null/变回原对象不算换表单) */
+watch(
+  () => props.form?.callId ?? '',
+  (callId) => {
+    if (callId === activeCallId) return;
+    saveDraft();
+    activeCallId = callId;
+    if (!callId || !props.form) {
+      /* 只是切走了:保留填写状态,切回来时由 restoreDraft 恢复 */
+      for (const k of Object.keys(invalid)) delete invalid[k];
+      hint.value = '';
+      return;
+    }
+    const d = drafts.get(callId);
+    if (d) restoreDraft(d);
+    else fillDefaults(props.form);
   },
   { immediate: true }
 );
@@ -255,13 +326,22 @@ const submit = () => {
     });
     return;
   }
-  props.onAnswer(props.form.callId, buildPayload(false));
+  const callId = props.form.callId;
+  const payload = buildPayload(false);
+  /* 已提交:丢弃该表单草稿;先把 activeCallId 归零,避免随后的 form=null 又把草稿存回去 */
+  drafts.delete(callId);
+  activeCallId = '';
+  props.onAnswer(callId, payload);
 };
 
 /** 取消:把已填内容一并回传(标记 cancelled),模型据此知道哪些只是「填了但未确认」 */
 const cancel = () => {
   if (!props.form) return;
-  props.onCancel(props.form.callId, buildPayload(true));
+  const callId = props.form.callId;
+  const payload = buildPayload(true);
+  drafts.delete(callId);
+  activeCallId = '';
+  props.onCancel(callId, payload);
 };
 
 const toggleCollapse = () => {
