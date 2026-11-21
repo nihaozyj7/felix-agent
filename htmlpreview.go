@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
 	"mime"
 	"os"
 	"path/filepath"
@@ -29,9 +30,32 @@ var (
 )
 
 const (
-	inlineTextMax = 1 << 20  // script/css 内联上限 1MB
-	inlineImgMax  = 10 << 20 // 图片 data URI 上限 10MB
+	inlineTextMax  = 1 << 20  // script/css 单资源内联上限 1MB
+	inlineImgMax   = 10 << 20 // 图片 data URI 单资源上限 10MB
+	inlineTotalMax = 32 << 20 // 一次预览的累计内联上限 32MB(base64 后的字节数)
 )
+
+/* inlineBudget 一次内联操作的累计预算。
+ *
+ * 只有单资源上限是不够的:20 张 8MB 的图 base64 后约 213MB,叠加 4 趟重建与
+ * Wails JSON 序列化,整串作为 srcDoc 进 WebView2 会让界面长时间卡死甚至崩掉
+ * 渲染进程。这里按「真正写进文档的字节数」累计(文本按原文、图片按 base64 后
+ * 长度),用尽后停止继续内联、保留剩余资源的原引用,并在文档里留一条可读提示。 */
+type inlineBudget struct {
+	used int // 已占用的字节数
+	skip int // 因超限而保留原引用的资源数
+}
+
+// add 申请 n 字节预算;返回 false 表示预算不足,调用方应保留原引用。
+// 超限一次后 used 不再增长,后续资源会持续返回 false(即「停止继续内联」)。
+func (b *inlineBudget) add(n int) bool {
+	if b.used+n > inlineTotalMax {
+		b.skip++
+		return false
+	}
+	b.used += n
+	return true
+}
 
 // isRelURL 判断资源引用是否为"相对路径"(需要解析/内联)。
 // http(s)/data/blob/about/# 锚点、协议相对 // 均保持原样。
@@ -110,14 +134,19 @@ func (r *inlineResolver) dirAllowedReal(dir string) bool {
 	return ok
 }
 
-// fileDataURI 把文件读成 data URI(base64),超大文件返回 false。
-func fileDataURI(r *inlineResolver, rel string) (string, bool) {
+// fileDataURI 把文件读成 data URI(base64);超出单资源上限或累计预算时返回 false。
+func fileDataURI(r *inlineResolver, rel string, budget *inlineBudget) (string, bool) {
 	full, ok := r.resolve(rel)
 	if !ok {
 		return "", false
 	}
 	info, err := os.Stat(full)
 	if err != nil || info.Size() > inlineImgMax {
+		return "", false
+	}
+	// 先按 base64 后的长度申请预算,预算不足就不读文件(避免把几十 MB 读进内存才发现超限)。
+	// 申请成功但随后读取失败时预算不退还:偏保守,不会让输出越过上限。
+	if !budget.add(base64.StdEncoding.EncodedLen(int(info.Size()))) {
 		return "", false
 	}
 	data, err := os.ReadFile(full)
@@ -131,14 +160,17 @@ func fileDataURI(r *inlineResolver, rel string) (string, bool) {
 	return "data:" + m + ";base64," + base64.StdEncoding.EncodeToString(data), true
 }
 
-// readInlineText 读入可内联的文本资源(script/css),超大返回 false。
-func readInlineText(r *inlineResolver, rel string) (string, bool) {
+// readInlineText 读入可内联的文本资源(script/css);超出单资源上限或累计预算时返回 false。
+func readInlineText(r *inlineResolver, rel string, budget *inlineBudget) (string, bool) {
 	full, ok := r.resolve(rel)
 	if !ok {
 		return "", false
 	}
 	info, err := os.Stat(full)
 	if err != nil || info.Size() > inlineTextMax {
+		return "", false
+	}
+	if !budget.add(int(info.Size())) {
 		return "", false
 	}
 	data, err := os.ReadFile(full)
@@ -148,10 +180,26 @@ func readInlineText(r *inlineResolver, rel string) (string, bool) {
 	return string(data), true
 }
 
+// insertInlineNotice 在文档里放一条可见提示(内联预算用尽时调用)。
+// 超限后剩余相对资源保留原引用,而 srcDoc 没有文件基址 → 资源加载不到,
+// 用户需要知道「是预览降级,不是页面本身坏了」。提示用内联样式,不依赖外部 CSS。
+func insertInlineNotice(html string, budget *inlineBudget) string {
+	notice := fmt.Sprintf(`<div style="position:sticky;top:0;z-index:2147483647;padding:8px 12px;`+
+		`background:#8a4b00;color:#fff;font:14px/1.5 system-ui,sans-serif">`+
+		`预览提示:相对资源内联累计超过 %dMB 上限,已停止继续内联;%d 处资源保留原引用,页面可能显示不全。</div>`,
+		inlineTotalMax>>20, budget.skip)
+	// 优先插在 </body> 前(尽量落在可渲染区域),没有 body 就放到文档最前
+	if i := strings.LastIndex(strings.ToLower(html), "</body>"); i >= 0 {
+		return html[:i] + notice + html[i:]
+	}
+	return notice + html
+}
+
 // inlineHtmlAssets 把 html 里的相对资源内联,返回可独立渲染的完整文档。
 // dir 是 HTML 文件所在目录(相对引用以此为准)。
 func inlineHtmlAssets(html, ws, dir string) string {
 	res := newInlineResolver(ws, dir)
+	budget := &inlineBudget{}
 	// <script src="rel"></script> → <script>内容</script>
 	html = reScriptSrc.ReplaceAllStringFunc(html, func(m string) string {
 		sub := reScriptSrc.FindStringSubmatch(m)
@@ -159,9 +207,9 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(res, rel)
+		content, ok := readInlineText(res, rel, budget)
 		if !ok {
-			return m // 读不到就保留原引用
+			return m // 读不到/超上限/预算用尽 → 保留原引用
 		}
 		return "<script>\n" + content + "\n</script>"
 	})
@@ -172,7 +220,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		content, ok := readInlineText(res, rel)
+		content, ok := readInlineText(res, rel, budget)
 		if !ok {
 			return m
 		}
@@ -185,7 +233,7 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(res, rel)
+		data, ok := fileDataURI(res, rel, budget)
 		if !ok {
 			return m
 		}
@@ -198,12 +246,15 @@ func inlineHtmlAssets(html, ws, dir string) string {
 		if !isRelURL(rel) {
 			return m
 		}
-		data, ok := fileDataURI(res, rel)
+		data, ok := fileDataURI(res, rel, budget)
 		if !ok {
 			return m
 		}
 		return "url(\"" + data + "\")"
 	})
+	if budget.skip > 0 {
+		html = insertInlineNotice(html, budget)
+	}
 	return html
 }
 
