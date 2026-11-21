@@ -10,9 +10,22 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"felix/agent"
 )
+
+// TestCompactionSummaryTimeoutSane 摘要超时不能压得太短:历史实测的压缩耗时
+// 30/38/65/31 秒,超时过短会把大部分压缩变成「摘要失败 → 旧历史直接丢弃」,
+// 比多等几十秒更糟;同时要远小于无上限挂死。
+func TestCompactionSummaryTimeoutSane(t *testing.T) {
+	if compactionSummaryTimeout < 30*time.Second {
+		t.Errorf("compactionSummaryTimeout = %v, 不应低于实测样本量级(30s)", compactionSummaryTimeout)
+	}
+	if compactionSummaryTimeout > 90*time.Second {
+		t.Errorf("compactionSummaryTimeout = %v, 过长会让压缩阶段长时间无反馈", compactionSummaryTimeout)
+	}
+}
 
 // TestCompactEmitsPreNoticeAndCapsSummaryCall 压缩调用摘要模型前先推一条可感知提示
 // (压缩期间前端零事件,长时静默看起来像卡死),且摘要请求带输出上限与独立超时上下文。

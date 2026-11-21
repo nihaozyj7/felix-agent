@@ -47,13 +47,22 @@ const (
 	runCmdPreviewTail = 2500
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
 	compactKeepTurns = 2
+	// compactIntraTurnKeepMsgs 单回合内免费裁剪的「尾部保留消息数」:更早的工具结果
+	// 全部占位化,最近这段保留原文。取 30(≈15 轮 tool_calls + tool 往返数),
+	// 与 agent/microcompact.go 的 microCompactKeepRounds 口径对齐(那边按轮数算「最近
+	// K 轮不清理」);单回合长循环里真正需要的正是「最近这十几轮」的上下文。
+	compactIntraTurnKeepMsgs = 30
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
 	compactTargetRatio = 0.6
 	// summaryRollupChars 拼接式摘要块的长度上限:超过后整体重写合并成一段(低频)
 	summaryRollupChars = 3000
 	// compactionSummaryTimeout 摘要生成调用的独立超时。压缩发生在两轮模型调用之间,
 	// 期间前端收不到任何流式事件;上游卡住时不能把整条任务挂死到 HTTP 客户端超时。
-	compactionSummaryTimeout = 20 * time.Second
+	// 取 45s:历史日志里 4 次压缩实测 30/38/65/31 秒(当时还没有 max_tokens 上限),
+	// 超时砍到 20s 会把大部分压成「摘要失败 → 旧历史直接丢弃」,比多等几十秒更糟;
+	// 45s 覆盖绝大多数样本,仍远小于原来的无上限挂死。配合压缩前的「正在压缩」提示,
+	// 用户已能看到等待原因。
+	compactionSummaryTimeout = 45 * time.Second
 	// compactionSummaryMaxTokens 摘要输出上限:摘要只需要「要点 + 缓存路径」,
 	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。
 	compactionSummaryMaxTokens = 2000
@@ -331,17 +340,39 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		start = 1
 	}
 	removable := turns[start:]
-	if len(removable) <= compactKeepTurns {
-		return 0, 0, ""
-	}
 
 	var removedMsgs []map[string]any
 	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
 	var compactedBlocks []map[string]any
 	remain := agent.EstimateMessagesTokens(msgs)
 
-	// 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)
-	for i := 0; i < len(removable)-compactKeepTurns; i++ {
+	// 超窗自救的口径修正:上游已经报 400 超窗,说明我们的估算不可信(窗口填大了、
+	// 网关/上游按自己的口径裁剪、图片按别的口径算……),此时不能再拿「估算还没到
+	// 目标线」当作不压缩的理由。强制把目标压到当前估算的一半以下,保证这次一定
+	// 腾出可观体积,而不是「压缩了一次但什么也没变」。
+	if agent.CompactReason(ctx) == "overflow" {
+		if half := remain / 2; half < target {
+			target = half
+			if target < 1 {
+				target = 1
+			}
+			stopAt = target
+		}
+	}
+
+	/* 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)。
+	 *
+	 * R14:这一段必须在「可整块压缩的回合数」早退之前。单回合长工具循环(agent 一口气
+	 * 跑几十轮工具)里整个对话只有一个回合;若先按回合数早退,摘要压缩、免费裁剪、超窗
+	 * 自救全部 removed=0,只能等上游 400 把本次推理作废。免费裁剪不依赖多回合,
+	 * 单回合同样能占位化「最近若干轮之外」的旧工具结果。
+	 */
+	// ①a 旧回合(最近 compactKeepTurns 个回合之外的完整回合):整回合裁剪
+	cropEnd := len(removable) - compactKeepTurns
+	if cropEnd < 0 {
+		cropEnd = 0
+	}
+	for i := 0; i < cropEnd; i++ {
 		if remain <= target {
 			break
 		}
@@ -355,6 +386,35 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		remain -= saved
 		removedMsgs = append(removedMsgs, pruned...)
 		removable[i] = kept
+	}
+	// ①b 最近回合(含单回合长循环的当前回合):每个回合保留最后
+	// compactIntraTurnKeepMsgs 条消息(≈最近若干轮工具往返),只占位化更早的工具结果。
+	// 这些旧结果本就是「预览 + 缓存路径」,占位化损失极小,却能把长循环从超窗边缘拉回。
+	for i := 0; i < len(removable); i++ {
+		if remain <= target {
+			break
+		}
+		turn := removable[i]
+		if len(turn) <= compactIntraTurnKeepMsgs+1 {
+			continue
+		}
+		split := len(turn) - compactIntraTurnKeepMsgs
+		kept, saved, pruned := pruneToolResults(turn[:split])
+		if len(pruned) == 0 {
+			continue
+		}
+		// 前缀裁剪结果 + 原样保留的尾部(新建切片,避免复用底层数组串数据)
+		nextTurn := make([]map[string]any, 0, len(turn))
+		nextTurn = append(nextTurn, kept...)
+		nextTurn = append(nextTurn, turn[split:]...)
+		remain -= saved
+		removedMsgs = append(removedMsgs, pruned...)
+		removable[i] = nextTurn
+	}
+
+	// 免费裁剪后连「整块移除」都没得做:没有任何可压缩内容
+	if len(removable) <= compactKeepTurns && len(removedMsgs) == 0 {
+		return 0, 0, ""
 	}
 
 	// 阶段②:仍超预算 → 最旧完整回合摘要化(或降级丢弃)
@@ -413,7 +473,12 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
 		head := strings.TrimSpace(summary)
 		if head == "" {
-			head = "(旧对话摘要生成失败,以下为被清理的工具结果缓存,需要细节请按路径 read)"
+			// 区分「摘要模型失败」与「只做了免费裁剪」:后者没有摘要失败,不能误导用户
+			if len(compactedBlocks) > 0 {
+				head = "(旧对话摘要生成失败,以下为被清理的工具结果缓存,需要细节请按路径 read)"
+			} else {
+				head = "(已清理旧工具结果,以下为完整输出的缓存路径,需要细节请按路径 read)"
+			}
 		}
 		summary = head + "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
 	}
