@@ -306,7 +306,8 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 //	③ 摘要生成失败时降级为直接丢弃被压缩回合,保证对话继续。
 //
 // 摘要块(以 summaryMsgPrefix 开头)永不被压缩;保底保留最近 compactKeepTurns 个回合。
-// 被移除的原始消息直接丢弃(归档功能已移除,不落盘)。
+// 被移除的原始消息直接丢弃(归档功能已移除,不落盘),但生成的摘要块会写回
+// messages 首部:同一次 Run 的后续轮次即可看到「旧历史里有什么」,不用等下次请求。
 // 返回:removed 被移除的消息条数(0 = 未触发);
 //
 //	coveredFront 被覆盖的「前端历史条数」(user + 纯文本 assistant),前端据此
@@ -417,10 +418,19 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		summary = head + "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
 	}
 
-	// 重组:摘要块(若有)+ 保留回合(含阶段①裁剪结果)
+	// 重组:摘要块 + 保留回合(含阶段①裁剪结果)。
+	// R16:新摘要必须写回 messages —— 只删不摘时,同一次 Run 的后续轮次完全不知道
+	// 被删掉的旧历史里有什么(前端要等下一次请求才把摘要带回来)。写入位置与
+	// BuildAgentMessages 一致:序列最前面的 user 摘要块;旧摘要块已被合并进
+	// summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,避免出现两段摘要。
 	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
-	for _, t := range turns[:start] {
-		merged = append(merged, t...)
+	if s := strings.TrimSpace(summary); s != "" {
+		merged = append(merged, map[string]any{"role": "user", "content": agent.SummaryMsgPrefix + "\n" + s})
+	} else {
+		// 摘要生成失败:保留旧摘要块原样,信息不丢(与拼接式更新的失败保底一致)
+		for _, t := range turns[:start] {
+			merged = append(merged, t...)
+		}
 	}
 	for i, t := range removable {
 		if i < toRemove {
