@@ -205,7 +205,7 @@ func TestCompactMessages(t *testing.T) {
 	os.Setenv("APPDATA", t.TempDir())
 	defer os.Setenv("APPDATA", old)
 	app := &App{}
-	cfg := Settings{} // TitleModel 空 → 摘要生成失败,降级为直接丢弃
+	cfg := Settings{} // 标题模型空、ctx 也未带当前模型 → 无摘要,降级为直接丢弃
 	convId := "ct-compact"
 
 	bigTurn := []map[string]any{
@@ -288,7 +288,13 @@ func TestCompactFreeCropFirst(t *testing.T) {
 	// 占位化:tool 消息保留(序列合法),正文被换成一两行占位
 	for _, m := range messages {
 		if m["role"] == "tool" {
-			c, _ := m["content"].(string); if !strings.Contains(c, "旧工具结果已清理") { t.Errorf("tool 消息未占位化: %q", c) }; if len([]rune(c)) >= 30000 { t.Errorf("tool 正文未裁剪: %d", len([]rune(c))) } 
+			c, _ := m["content"].(string)
+			if !strings.Contains(c, "旧工具结果已清理") {
+				t.Errorf("tool 消息未占位化: %q", c)
+			}
+			if len([]rune(c)) >= 30000 {
+				t.Errorf("tool 正文未裁剪: %d", len([]rune(c)))
+			}
 		}
 	}
 }
@@ -555,4 +561,3 @@ func TestToolCacheDirSanitizesConvID(t *testing.T) {
 	}
 	clearToolCache("../../evil")
 }
-

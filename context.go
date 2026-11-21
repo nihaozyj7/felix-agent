@@ -370,11 +370,16 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if toRemove == 0 && len(removedMsgs) == 0 {
 		return 0, 0, ""
 	}
+	// 摘要模型:优先设置里的标题/摘要模型;未配置时退回当前对话模型(引擎每轮经
+	// ctx 注入 ModelKey)。压缩是「任务不能中断」的必需动作,不能因为没配标题模型
+	// 就退化成「静默丢弃旧历史」——那是压缩质量最差的一种降级。
+	summaryModel := resolveCompactionModel(cfg, agent.Model(ctx))
+
 	// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
 	// (见 compaction_merge.go)。旧摘要字节不变,缓存前缀才不会被整体打穿。
 	// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
 	if len(compactedBlocks) > 0 {
-		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
+		if summaryModel != "" {
 			// 摘要要同步调一次模型(数秒到十几秒),这段时间前端收不到任何流式事件,
 			// 看起来像卡死;先推一条轻提示。复用前端已处理的 context_compacted 事件,
 			// 但不带 CoveredCount —— 该字段会触发前端回写已压缩进度,这里只是提示。
@@ -386,7 +391,14 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 			if start > 0 {
 				oldSummary = summaryText(turns[0][0])
 			}
-			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, titleModel, oldSummary, compactedBlocks)
+			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, summaryModel, oldSummary, compactedBlocks)
+		} else {
+			// 没有任何可用模型(标题模型为空且当前模型未知):明确记录原因,
+			// 而不是让「摘要为空」看起来像一次无来由的失败。
+			ctxlog.Emit(convId, "compact_summary", map[string]any{
+				"model": "", "ok": false, "truncated": false,
+				"hint": "未配置摘要模型且当前对话模型未知,旧历史只能直接丢弃",
+			})
 		}
 	}
 
@@ -453,6 +465,15 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 	return out
 }
 
+// resolveCompactionModel 选择摘要生成用的模型:设置里的标题/摘要模型优先,
+// 未配置时退回当前对话模型(空串 = 连当前模型都未知,无法生成摘要)。
+func resolveCompactionModel(cfg Settings, currentModel string) string {
+	if m := strings.TrimSpace(cfg.TitleModel); m != "" {
+		return m
+	}
+	return strings.TrimSpace(currentModel)
+}
+
 // summaryInputDigest 摘要输入的头尾保留:总长超过「头 + 尾」预算时,保留开头
 // (任务目标/约定)与结尾(最近进展/待办/失败结论),中段用一行标记替代。
 // 只留头部的旧做法会把「刚才做到哪、下一步做什么」整段丢掉,摘要随之失真。
@@ -501,6 +522,7 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 	// 是不是输入被截得太狠。埋点关闭时为空操作。
 	ctxlog.Emit(agent.ConvId(ctx), "compact_summary", map[string]any{
 		"model":      model,
+		"ok":         true,
 		"inputChars": len([]rune(text)),
 		"keptChars":  kept,
 		"truncated":  kept < len([]rune(text)),

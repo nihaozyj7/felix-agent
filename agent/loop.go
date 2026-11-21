@@ -499,14 +499,16 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if compactTarget < 0 {
 				compactTarget = 0
 			}
-			ctxThreshold := WithCompactThreshold(WithCompactReason(ctx, compactReason(overThreshold, overBudget)), compactTarget)
+			// 压缩上下文挂在 actx 上:它带着本轮模型(ModelKey),摘要模型未配置时
+			// 宿主可退回当前对话模型,而不是退化成「直接丢弃旧历史」。
+			ctxThreshold := WithCompactThreshold(WithCompactReason(actx, compactReason(overThreshold, overBudget)), compactTarget)
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				// 压缩会删旧消息重建 messages,此前记下的附图下标随之失效(指向别的消息),
 				// 必须作废待降级状态,否则会把无关消息替换成占位。
 				pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil
 				note := ",旧对话已摘要化"
 				if summary == "" {
-					note = "(摘要生成失败,旧消息已直接丢弃)"
+					note = "(摘要生成失败,旧消息已直接丢弃;可检查「标题生成模型」或当前模型是否可用)"
 					if covered == 0 {
 						note = "(仅清理旧工具结果,完整输出可按路径 read 取回)"
 					}
@@ -677,7 +679,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if !overflowRecovered && IsContextOverflowError(err) {
 				overflowRecovered = true
 				forced := msgBudget * 5 / 6
-				ctxOverflow := WithCompactReason(ctx, "overflow")
+				ctxOverflow := WithCompactReason(actx, "overflow")
 				ctxLogOverflow(req, round, true)
 				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
 					pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil // messages 已重建,下标作废
