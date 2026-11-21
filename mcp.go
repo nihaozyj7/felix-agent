@@ -308,7 +308,9 @@ func mcpReconnectBackoff(fails int) time.Duration {
 func (a *App) ensureConnections() {
 	a.mcp.refreshMu.Lock()
 	defer a.mcp.refreshMu.Unlock()
-	cfg := a.loadSettings()
+	// 与 RefreshMCP 同口径:保活/重连也必须覆盖内置 server(它不在 mcpServers 里,
+	// 用原始配置遍历会让内置搜索断线后永不恢复)
+	servers := mergeBuiltinServers(a.loadSettings())
 
 	// 快照阶段(短锁):区分「需重连」与「需心跳」两类
 	type pingTarget struct {
@@ -323,7 +325,7 @@ func (a *App) ensureConnections() {
 	var targets []pingTarget
 	var toReconnect []reconnectTask
 	a.mcp.mu.Lock()
-	for _, sc := range cfg.MCPServers {
+	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
 		if name == "" || !sc.Enabled {
 			continue

@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"felix/ctxlog"
 )
 
 /* ================= 应用设置(持久化到用户配置目录) ================= */
@@ -299,13 +302,43 @@ func normalizeModelContexts(cfg *Settings) {
 	cfg.ModelContexts = out
 }
 
+// loadSettingsFromDir 从 dir 读取并解析设置;settings.json 损坏(截断/写坏)时
+// 回读 .bak(上一次成功保存的完整版本),绝不静默按默认值返回——否则 API 地址、
+// 模型列表、密钥会全部表现为「丢了」。两个文件都不可用时才回退默认设置。
+//
+// 主文件与 .bak 都遵循「先拷一份 defaults 再 unmarshal」:旧配置里缺字段时
+// 保留默认值(如 AutoContinue/FollowupSuggest 默认 true、CompressThreshold 默认 70),
+// 而不是让缺失字段变成零值——并非所有字段都有 normalize 兜底。
+func loadSettingsFromDir(dir string, defaults Settings) Settings {
+	path := filepath.Join(dir, settingsFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return defaults // 首次启动(文件还不存在)属正常情况
+	}
+	cfg := defaults // 缺失字段保留默认值(与旧 loadSettings 的语义一致)
+	perr := json.Unmarshal(data, &cfg)
+	if perr == nil {
+		return cfg
+	}
+	// settings.json 解析失败:先记日志(不静默),再回读上一版备份
+	ctxlog.Emit("", "settings_corrupt", map[string]any{"bytes": len(data), "err": perr.Error()})
+	if bakData, berr := os.ReadFile(filepath.Join(dir, settingsBackupFile)); berr == nil {
+		bak := defaults // 同样先拷默认值,再让 .bak 覆盖实际存在的字段
+		if berr := json.Unmarshal(bakData, &bak); berr == nil {
+			log.Printf("settings.json 解析失败(%v),已回读 %s", perr, settingsBackupFile)
+			ctxlog.Emit("", "settings_recovered", map[string]any{"from": settingsBackupFile})
+			return bak
+		}
+	}
+	log.Printf("settings.json 解析失败(%v),且无可用备份,回退默认设置", perr)
+	return defaults
+}
+
 func (a *App) loadSettings() Settings {
 	cfg := defaultSettings()
 	dir, err := settingsDir()
 	if err == nil {
-		if data, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
-			_ = json.Unmarshal(data, &cfg)
-		}
+		cfg = loadSettingsFromDir(dir, cfg)
 	}
 	// 密钥:DPAPI 密文解密供内存使用(解密失败说明密文损坏/跨用户读取,置空密钥,
 	// 避免拿密文当密钥调 LLM;密文由 SaveConfig 加密落盘,loadSettings 不做迁移)
@@ -430,17 +463,20 @@ func (a *App) GetConfig() Settings {
 const settingsBackupFile = settingsFile + ".bak"
 
 // readStoredSettingsRaw 读磁盘上的原始设置(不解密密钥、不做规范化),
-// 只用于判断「盘上是否已有用户配置」。
+// 只用于判断「盘上是否已有用户配置」。settings.json 损坏时同样回读 .bak,
+// 否则一份坏文件会让空壳覆盖守卫失效。
 func readStoredSettingsRaw(dir string) (Settings, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
-	if err != nil {
-		return Settings{}, false
+	for _, name := range []string{settingsFile, settingsBackupFile} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var cfg Settings
+		if err := json.Unmarshal(data, &cfg); err == nil {
+			return cfg, true
+		}
 	}
-	var cfg Settings
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Settings{}, false
-	}
-	return cfg, true
+	return Settings{}, false
 }
 
 // isBlankShellSettings 判断设置是否为「空壳」:API 地址、密钥、模型列表与默认模型全空,
@@ -501,12 +537,14 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if err != nil {
 		return err
 	}
-	// 覆写前留存上一版:守卫只是第一道防线,用户改坏配置也能就地回滚
+	// 覆写前留存上一版:守卫只是第一道防线,用户改坏配置也能就地回滚。
+	// 旧文件本身已损坏(半截 JSON)时不备份,避免把已有的好备份覆盖成坏数据;
+	// 两处写盘都走原子写(tmp + fsync + rename),避免截断留下半截 settings.json。
 	path := filepath.Join(dir, settingsFile)
-	if old, rerr := os.ReadFile(path); rerr == nil && len(old) > 0 {
-		_ = os.WriteFile(filepath.Join(dir, settingsBackupFile), old, 0o644)
+	if old, rerr := os.ReadFile(path); rerr == nil && len(old) > 0 && json.Valid(old) {
+		_ = atomicWriteFile(filepath.Join(dir, settingsBackupFile), old, 0o644)
 	}
-	return os.WriteFile(path, data, 0o644)
+	return atomicWriteFile(path, data, 0o644)
 }
 
 /* ================= 拉取模型列表(GET /models,OpenAI 兼容) ================= */
