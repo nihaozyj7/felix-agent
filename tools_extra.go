@@ -401,7 +401,7 @@ func init() {
 			if err := requireUTF8Text(full, data); err != nil {
 				return "", err
 			}
-			replaced, _, count, loose, aerr := applyReplaceDetail(string(data), p.Old, p.New, p.ReplaceAll)
+			replaced, matched, count, loose, aerr := applyReplaceDetail(string(data), p.Old, p.New, p.ReplaceAll)
 			if aerr != nil {
 				return "", aerr
 			}
@@ -411,6 +411,9 @@ func init() {
 			noteChangedFile(ctx, full)
 			forgetReads(ctx) // 文件内容已变,之前的「读取未变化」记录作废(见 readcache.go)
 			msg := fmt.Sprintf("%s: 已替换 %d 处", p.Path, count)
+			if count < matched {
+				msg += fmt.Sprintf("(原文共命中 %d 处,只替换了第一处;要全部替换请传 replace_all:true,要改其它处请把 old 写得更独特)", matched)
+			}
 			if loose {
 				msg += "(原文行尾空白与文件不一致,已按整行宽松匹配;请复核该处上下文)"
 			}
