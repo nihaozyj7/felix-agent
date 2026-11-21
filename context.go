@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"felix/agent"
+	"felix/ctxlog"
 )
 
 /* ================= 上下文管理:工具结果价值分级 + 摘要压缩 =================
@@ -56,6 +57,11 @@ const (
 	// compactionSummaryMaxTokens 摘要输出上限:摘要只需要「要点 + 缓存路径」,
 	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。
 	compactionSummaryMaxTokens = 2000
+	// compactionInputHeadChars / compactionInputTailChars 摘要输入的「头 + 尾」保留字符数。
+	// 被压缩的旧对话里,开头是任务目标与约定,结尾是最近进展/待办/失败结论,
+	// 中段多为过程性输出;只留头部会丢掉「刚才做到哪、下一步要做什么」。
+	compactionInputHeadChars = 12000
+	compactionInputTailChars = 18000
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -447,6 +453,22 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 	return out
 }
 
+// summaryInputDigest 摘要输入的头尾保留:总长超过「头 + 尾」预算时,保留开头
+// (任务目标/约定)与结尾(最近进展/待办/失败结论),中段用一行标记替代。
+// 只留头部的旧做法会把「刚才做到哪、下一步做什么」整段丢掉,摘要随之失真。
+// 返回摘要输入文本与保留的字符数(供埋点记录 input/kept)。
+func summaryInputDigest(text string) (string, int) {
+	r := []rune(text)
+	keep := compactionInputHeadChars + compactionInputTailChars
+	if len(r) <= keep {
+		return text, len(r)
+	}
+	omitted := len(r) - keep
+	head := string(r[:compactionInputHeadChars])
+	tail := string(r[len(r)-compactionInputTailChars:])
+	return head + fmt.Sprintf("\n…(中段已省略 %d 字符;结论与待办通常在结尾,尾部已保留)…\n", omitted) + tail, keep
+}
+
 // buildCompactionSummary 调低成本模型把被压缩的对话块压成摘要;失败返回空串
 func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model string, msgs []map[string]any) string {
 	var sb strings.Builder
@@ -474,7 +496,16 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 	if text == "" {
 		return ""
 	}
-	prompt := promptText("compaction", map[string]any{"Conversation": truncate(text, 30000)})
+	digest, kept := summaryInputDigest(text)
+	// 记录摘要输入体积与保留量:压缩质量差时(摘要漏掉结尾待办)能据此判断
+	// 是不是输入被截得太狠。埋点关闭时为空操作。
+	ctxlog.Emit(agent.ConvId(ctx), "compact_summary", map[string]any{
+		"model":      model,
+		"inputChars": len([]rune(text)),
+		"keptChars":  kept,
+		"truncated":  kept < len([]rune(text)),
+	})
+	prompt := promptText("compaction", map[string]any{"Conversation": digest})
 	// 挂 ctx:用户停止生成时压缩请求一并取消;再加独立短超时,避免上游卡住时
 	// 压缩阶段(前端零事件)挂死整条任务。限定输出长度让摘要更快返回。
 	sctx, cancel := context.WithTimeout(ctx, compactionSummaryTimeout)
