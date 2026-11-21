@@ -104,26 +104,27 @@ func (a *App) startup(ctx context.Context) {
 	// 图片临时文件(temp\<对话id>\ 与 temp\pasted\)从不过期会无限增长,启动时清旧的
 	SweepTempImagesAsync()
 	go func() {
-		// 启动时后台连接已启用的 MCP server(不阻塞界面)
+		// 启动时后台连接 MCP server(不阻塞界面)
 		// recover 兜底:任何未预料的 panic 都不能让整个应用崩溃
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("startup 后台 MCP 连接 panic: %v", r)
 			}
 		}()
-		cfg := a.loadSettings()
-		enabled := 0
-		for _, sc := range cfg.MCPServers {
-			if sc.Enabled {
-				enabled++
-			}
-		}
-		if enabled > 0 {
-			a.RefreshMCP()
-		}
+		a.startMCPOnStartup()
 		// 启动后台保活:每 60s 心跳探测,断线自动重连(不再依赖手动刷新)
 		a.mcp.startAutoReconnect(a)
 	}()
+}
+
+// startMCPOnStartup 启动时连接 MCP server。
+// 不能只按「用户启用了几个 server」决定是否调用:内置 DeepSeek 搜索不登记在
+// settings.json 的 mcpServers 里(见 mergeBuiltinServers),默认配置下用户 server
+// 数就是 0,只看数量会让内置搜索永不连接,工具 schema 里也看不到它。
+// RefreshMCP 内部已按 mergeBuiltinServers 取并集,且幂等;全禁用时不会发起任何
+// 连接(只是空转),某个 server 连不上也只会留下一条 error 状态,故无条件调用。
+func (a *App) startMCPOnStartup() {
+	a.RefreshMCP()
 }
 
 /* ================= 大模型对话 ================= */

@@ -200,3 +200,54 @@ func TestSearchAPIKeyEncrypted(t *testing.T) {
 		t.Errorf("解密后密钥 = %q,期望 sk-plain", got)
 	}
 }
+
+// builtinConn 取内置 server 当前连接(测试用)。
+func builtinConn(a *App) *mcpConn {
+	a.mcp.mu.Lock()
+	defer a.mcp.mu.Unlock()
+	return a.mcp.conns[builtinmcp.DeepSeekName]
+}
+
+/* ================= R26:默认配置下内置搜索也必须连接 =================
+ *
+ * 内置 server 不登记在 settings.json 的 mcpServers 里,所以「用户启用了 ≥1 个
+ * server 才 RefreshMCP」的条件在默认配置下恒为假:内置搜索整轮不可用,
+ * 保活也不会 Ping/重连它。下面锁住三条路径:启动连接、后台保活、工具 schema。 */
+
+// TestStartMCPOnStartupConnectsBuiltin 默认配置(无任何用户 MCP server)下启动即连接内置搜索。
+func TestStartMCPOnStartupConnectsBuiltin(t *testing.T) {
+	a := newBuiltinTestApp(t) // 默认设置:DisableBuiltinSearch=false、mcpServers 为空
+	a.startMCPOnStartup()
+	if conn := builtinConn(a); conn == nil || conn.status != "connected" {
+		t.Fatalf("启动时未连接内置搜索: %+v", conn)
+	}
+	// 启动连接后工具 schema 必须覆盖到内置搜索
+	var found bool
+	for _, s := range a.mcpToolSchemas() {
+		if fn, ok := s["function"].(map[string]any); ok && fn["name"] == searchToolName() {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("启动连接后 mcpToolSchemas 未包含内置搜索工具")
+	}
+}
+
+// TestEnsureConnectionsCoversBuiltin 后台保活也遍历内置 server:未连接要拉起,关闭开关后不连接。
+func TestEnsureConnectionsCoversBuiltin(t *testing.T) {
+	a := newBuiltinTestApp(t)
+	a.ensureConnections()
+	if conn := builtinConn(a); conn == nil || conn.status != "connected" {
+		t.Fatalf("保活未连接内置搜索: %+v", conn)
+	}
+
+	a2 := newBuiltinTestApp(t)
+	if err := a2.SaveConfig(Settings{DisableBuiltinSearch: true}); err != nil {
+		t.Fatalf("保存设置失败: %v", err)
+	}
+	a2.ensureConnections()
+	if conn := builtinConn(a2); conn != nil {
+		t.Fatalf("关闭内置搜索后保活不应连接: %+v", conn)
+	}
+}
+
