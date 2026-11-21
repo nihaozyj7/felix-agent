@@ -21,6 +21,9 @@ const props = defineProps<{
   contextTokens: number;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
+  /** 草稿归属的对话 id(空串 = 尚未创建对话):输入框正文按它保存/恢复,
+   *  切换对话时半句话留在原对话,切回不丢,也不会被 Enter 发到新对话 */
+  draftKey: string;
   /** 已附加的图片(缩略图 + 可移除) */
   attachments: PickedImage[];
   /** 已附加的视频(首帧缩略图 + 时长 + 可移除) */
@@ -104,6 +107,17 @@ const thinkingTitle = computed(() => {
 });
 
 const text = ref('');
+/* 正文草稿按对话隔离:切换对话时把当前正文存进旧对话的槽,再恢复目标对话的草稿。
+ * 之前正文是单一 ref,切对话后原样保留 → 在 A 打的半句会被 Enter 发到 B,A 的草稿也丢了。
+ * 附件草稿在 App 层按同样的 convId 保存(见 App.vue 的 attachDrafts)。 */
+const drafts = new Map<string, string>();
+watch(
+  () => props.draftKey,
+  (key, oldKey) => {
+    if (oldKey !== undefined) drafts.set(oldKey, text.value);
+    text.value = drafts.get(key) ?? '';
+  }
+);
 const taRef = ref<HTMLTextAreaElement | null>(null);
 /** 输入框容器(拖放高亮 / 闪光的作用目标) */
 const boxRef = ref<HTMLDivElement | null>(null);

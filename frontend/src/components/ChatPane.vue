@@ -312,6 +312,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :streaming="streaming"
       :context-tokens="contextTokens"
       :send-shortcut="sendShortcut"
+      :draft-key="convId"
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
       :auto-approve="autoApprove"

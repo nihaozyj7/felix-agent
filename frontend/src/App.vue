@@ -143,6 +143,37 @@ const noteAttachOrder = (paths: string[]): void => {
 const dropAttachOrder = (path: string): void => {
   attachOrder.value = attachOrder.value.filter((p) => p !== path);
 };
+/* 附件草稿按对话隔离(正文草稿在 Composer 内按同样的 convId 各自保存):
+ * 切对话时把当前附件存进旧对话的槽,切回时恢复,避免 A 的附件被发到 B、A 的草稿丢失。 */
+interface AttachDraft {
+  images: PickedImage[];
+  videos: PickedVideo[];
+  files: PickedFile[];
+  order: string[];
+}
+const attachDrafts = new Map<string, AttachDraft>();
+/** 切走前把当前附件存进旧对话的草稿槽(没有附件则清掉该槽,不占内存) */
+const saveAttachDraft = (convId: string): void => {
+  if (!convId) return;
+  if (!pickedImages.value.length && !pickedVideos.value.length && !pickedFiles.value.length) {
+    attachDrafts.delete(convId);
+    return;
+  }
+  attachDrafts.set(convId, {
+    images: pickedImages.value,
+    videos: pickedVideos.value,
+    files: pickedFiles.value,
+    order: attachOrder.value,
+  });
+};
+/** 切到某对话时恢复它自己的附件草稿(没有则清空输入区) */
+const restoreAttachDraft = (convId: string): void => {
+  const d = convId ? attachDrafts.get(convId) : undefined;
+  pickedImages.value = d ? d.images : [];
+  pickedVideos.value = d ? d.videos : [];
+  pickedFiles.value = d ? d.files : [];
+  attachOrder.value = d ? d.order : [];
+};
 /** 输入区附件张数上限,与后端 agent.MaxAttachedImages 共用同一口径(用户附件与 view_image 同源):
  *  启动时以后端 App.AttachImageLimit 的值为准,拿不到(纯浏览器预览)才用这里的兜底值 */
 let MAX_ATTACH_IMAGES = 4;
@@ -272,9 +303,13 @@ const waitingConvIds = computed(() => {
 
 /* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径);
  * 预算口径按对话隔离,切对话后旧对话的快照不再代表当前进度条 */
-watch(activeId, (id) => {
+watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
   ctxBudget.value = null;
+  /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
+   * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
+  if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
+  restoreAttachDraft(id || '');
 });
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
@@ -570,6 +605,8 @@ const {
      * 该对话的排队消息一并丢弃(对话都没了,没有可发的去处) */
     stopConvStream(convId);
     clearQueue(convId);
+    /* 该对话的输入区附件草稿一并丢弃(对话都没了,没有可恢复的去处) */
+    attachDrafts.delete(convId);
   },
   /* 「自动批准模式」开启时,新建对话默认勾选输入区的「自动批准」 */
   autoApproveByDefault: () => settings.value.autoApproveDefault === true,
