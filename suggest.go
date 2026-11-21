@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
+	"time"
 )
 
 /* ================= 后续推荐(正常结束后预测用户接下来要发的话) =================
@@ -11,6 +13,12 @@ import (
  * 用法:前端在对话正常结束(done 事件)后调用 GenerateSuggestions,把最近几条
  * 用户提问与 AI 最后的回复原文传上来(截取由后端统一做),后端用**当前对话模型**
  * 但关闭思考发一次非流式请求,解析出几条短句给前端做一键发送的推荐条。
+ *
+ * 生命周期:推荐只是锦上添花,但每条回复结束都额外发一次请求。前端用 token 丢弃
+ * 过期结果并不代表请求已经停下——后端必须能取消,否则用户已经发了下一条消息,
+ * 推荐请求还在占上游并发。这里给每次推荐一个可取消 ctx + 专用短超时,
+ * 新消息(StartStream)/停止生成(StopStream)/新一轮推荐都会取消上一个。
+ * 「切换对话」目前没有 Go 侧钩子(纯前端状态),靠 18s 超时兜底,且前端会丢弃结果。
  */
 
 const (
@@ -20,6 +28,57 @@ const (
 	suggestItemLimit    = 3   // 最多推荐几条
 	suggestItemMaxRune  = 60  // 单条推荐超过该长度视为段落,直接丢弃
 )
+
+// suggestTimeout 追问推荐的专用超时(与对话请求无关):推荐晚到就没有价值,
+// 不能让一次请求长期占用上游并发。声明为变量便于测试覆盖。
+var suggestTimeout = 18 * time.Second
+
+// 推荐请求的单飞与取消:同一时刻只保留最近一次,新请求/显式取消即作废旧请求。
+var (
+	suggestMu     sync.Mutex
+	suggestCancel context.CancelFunc
+	suggestSeq    uint64
+)
+
+// beginSuggestion 为一次推荐创建可取消 ctx(挂在 App 生命周期上下文下),
+// 并登记为「当前推荐请求」。新请求会取消上一个(推荐结果只对最近一次有效)。
+// 返回的 done 在请求结束时清理登记;期间若已被新请求/取消操作取代,不覆盖新登记。
+func (a *App) beginSuggestion() (context.Context, func()) {
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, suggestTimeout)
+	suggestMu.Lock()
+	prev := suggestCancel
+	suggestCancel = cancel
+	suggestSeq++
+	seq := suggestSeq
+	suggestMu.Unlock()
+	if prev != nil {
+		prev()
+	}
+	return ctx, func() {
+		cancel()
+		suggestMu.Lock()
+		if suggestSeq == seq {
+			suggestCancel = nil
+		}
+		suggestMu.Unlock()
+	}
+}
+
+// cancelSuggestions 取消正在进行的追问推荐请求(新消息/停止生成时调用)。
+func cancelSuggestions() {
+	suggestMu.Lock()
+	cancel := suggestCancel
+	suggestCancel = nil
+	suggestSeq++
+	suggestMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
 
 // SuggestInput 后续推荐的输入(前端传原文,截取在后端完成)。
 type SuggestInput struct {
@@ -61,8 +120,12 @@ func (a *App) GenerateSuggestions(in SuggestInput) SuggestResult {
 		"Count":        suggestItemLimit,
 	})
 
+	/* 取消语义:新消息/停止/新一轮推荐会 cancel 这次请求;18s 专用超时兜底 */
+	ctx, done := a.beginSuggestion()
+	defer done()
+
 	/* 关闭思考:推荐只是猜几句短话,思考态纯属浪费延迟与 token */
-	reply, err := callLLMWithParams(context.Background(), sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
+	reply, err := callLLMWithParams(ctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
 		thinkingParamFor(model, thinkingOff))
 	if err != nil {
 		return SuggestResult{Error: "推荐生成失败:" + err.Error()}
