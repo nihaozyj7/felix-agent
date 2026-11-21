@@ -259,6 +259,35 @@ func (g *loopGuard) reset() {
 
 /* ---------------- 主循环 ---------------- */
 
+// resetIndexesAfterCompact 压缩重建 messages 之后,修复所有「按旧序列下标寻址」的
+// 跨轮状态(R18)。压缩会插入摘要块、整块删除旧回合,旧下标既可能越界也指向别的消息:
+//   - roundMsgStart 记录每轮开始时 messages 的长度,microcompact 靠它划出「最近 K 轮」
+//     的边界。压缩即代表上下文刚被大幅清理,直接从当前长度重新起算,让后续若干轮
+//     不再改写刚重建的前缀(否则缓存再次整段失效),之后自然重新积累;
+//   - lastPromptTokens/lastPromptMsgCount 是「上一轮真实输入」的校准基准,被删掉的
+//     部分已不在序列里,继续沿用会把真实水位算得虚高,归零重新校准;
+//   - pendingVisionIdx 指向待降级的附图消息,压缩后可能指向无关消息,必须作废。
+func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, lastPromptTokens, lastPromptMsgCount, pendingVisionIdx *int, pendingImages *[]VisionImage, pendingVideos *[]VisionVideo) {
+	if roundMsgStart != nil {
+		*roundMsgStart = []int{len(messages)}
+	}
+	if lastPromptTokens != nil {
+		*lastPromptTokens = 0
+	}
+	if lastPromptMsgCount != nil {
+		*lastPromptMsgCount = 0
+	}
+	if pendingVisionIdx != nil {
+		*pendingVisionIdx = -1
+	}
+	if pendingImages != nil {
+		*pendingImages = nil
+	}
+	if pendingVideos != nil {
+		*pendingVideos = nil
+	}
+}
+
 // Run 执行一轮 agent 对话(工具调用循环),通过 host.Emit 推送过程事件。
 // ws 为当前对话工作区(宿主解析后传入);结束时发 done 或 error。
 func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
@@ -503,9 +532,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 宿主可退回当前对话模型,而不是退化成「直接丢弃旧历史」。
 			ctxThreshold := WithCompactThreshold(WithCompactReason(actx, compactReason(overThreshold, overBudget)), compactTarget)
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
-				// 压缩会删旧消息重建 messages,此前记下的附图下标随之失效(指向别的消息),
-				// 必须作废待降级状态,否则会把无关消息替换成占位。
-				pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil
+				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
+				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
+				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃;可检查「标题生成模型」或当前模型是否可用)"
@@ -682,13 +711,29 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				ctxOverflow := WithCompactReason(actx, "overflow")
 				ctxLogOverflow(req, round, true)
 				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
-					pendingVisionIdx, pendingImages, pendingVideos = -1, nil, nil // messages 已重建,下标作废
+					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
 						CoveredCount: covered})
 					continue
 				}
+				// R14 兜底:压缩一条也没删掉(整段对话就是一个超长单回合,没有可整块
+				// 移除的旧回合)时,退回强制 microcompact —— 把旧工具结果正文全面占位化
+				// (连最近轮次也清,宁可牺牲原文也不能让本轮直接 400 失败),再重试同一轮。
+				// 这不是「压缩」而是「抢救」:request 只会有这一次。
+				if pruned, saved := pruneOldToolResults(messages, len(messages), 1); pruned > 0 {
+					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
+					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
+					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved)})
+					continue
+				}
+				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」
+				msg := "上下文超出模型窗口,且已无可压缩内容(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
+				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
+				return
 			}
 			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
