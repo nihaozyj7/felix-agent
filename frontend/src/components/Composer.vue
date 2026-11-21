@@ -644,7 +644,21 @@ const onPaste = async (e: ClipboardEvent) => {
 
 defineExpose({ focusInput });
 
+/** 输入法组合中(拼音候选框弹出):此时派发的 Enter 是「上屏选词」,不是发送。
+ *  不能用 Vue 的 v-model 组合保护(输入框是手写 :value + @input),只能自己记标记;
+ *  部分输入法在 compositionend 之后才派发 Enter,所以 keydown 与 submit 两处都要兜。 */
+let composing = false;
+const onCompositionStart = () => {
+  composing = true;
+};
+const onCompositionEnd = (e: Event) => {
+  composing = false;
+  /* 组合结束再收口一次:某些输入法在 compositionend 之后才把最终文本写进 value */
+  text.value = (e.target as HTMLTextAreaElement).value;
+};
+
 const submit = () => {
+  if (composing) return; // 组合期间(或刚结束还没收到最终文本)不发送
   if (!trimmed.value) return;
   props.onSend(trimmed.value);
   text.value = '';
@@ -673,6 +687,9 @@ const hintText = computed(() =>
 );
 
 const onKeyDown = (e: KeyboardEvent) => {
+  /* 输入法组合期间的 Enter(keyCode 229 / isComposing)是选词键:
+   * 既不能 preventDefault(会拦下候选上屏),更不能把未上屏的拼音当消息发出去 */
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && isSendEnter(e)) {
     e.preventDefault();
     submit();
@@ -961,7 +978,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @paste="onPaste" @contextmenu="onTextContextMenu" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
