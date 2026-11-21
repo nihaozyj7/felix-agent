@@ -30,6 +30,7 @@ import { nowTime, short, uid } from './utils/ids';
 import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
+import { messagesForDisk } from './utils/diskMessages';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -968,7 +969,9 @@ const sendPrompt = (
       window.setTimeout(() => {
         const convNow = chat.value.conversations.find((c) => c.id === convId);
         if (!convNow) return;
-        go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, convNow.messages)
+        /* 版本快照也是落盘:同样剥掉播放视图 view(与 SaveConversation 共用 useChatStore 的同一口径),
+         * 否则流式期间收尾提交会把截断副本写进 git 快照 */
+        go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, messagesForDisk(convNow.messages))
           .then((res) => {
             /* 把本次提交(无改动时是当前 HEAD)记到这条回复上:
              * 气泡「回退到此回复」据此把工作区代码回到这条回复产生时的状态 */
