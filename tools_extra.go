@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"felix/agent"
@@ -68,10 +69,18 @@ func eolName(eol string) string {
 //  1. 换行符:old/new 里写 \n 或 \r\n 都能命中 CRLF 文件与 LF 文件;未改动的字节保持原样,
 //     只有插入的 new 采用文件自身的主换行风格(CRLF 文件仍写 CRLF,LF 文件仍写 LF);
 //  2. BOM:文件开头的 UTF-8 BOM 不参与匹配,写回时原样保留;
-//  3. 行尾空白:多行 old 命中失败时,再做一次逐行(忽略行尾空格/tab)的整行对齐匹配。
+//  3. 行尾空白:多行 old 命中失败时,再做一次逐行(忽略行尾空格/tab)的整行对齐匹配;
+//     这条路径是「猜」,所以多义必须报错、重叠必须跳过,命中成功后由 applyReplaceDetail
+//     回报 loose,让调用方在结果里注明「需要复核」。
 func applyReplace(content, old, new string, replaceAll bool) (out string, matched, replaced int, err error) {
+	out, matched, replaced, _, err = applyReplaceDetail(content, old, new, replaceAll)
+	return out, matched, replaced, err
+}
+
+// applyReplaceDetail 同 applyReplace,并额外返回是否走了「忽略行尾空白」的宽松匹配。
+func applyReplaceDetail(content, old, new string, replaceAll bool) (out string, matched, replaced int, loose bool, err error) {
 	if old == "" {
-		return "", 0, 0, fmt.Errorf("old(要替换的原文)不能为空:先用 read 读出目标位置(start_line/end_line 小范围读),再把原文整段填进 old")
+		return "", 0, 0, false, fmt.Errorf("old(要替换的原文)不能为空:先用 read 读出目标位置(start_line/end_line 小范围读),再把原文整段填进 old")
 	}
 	// BOM 不参与匹配,写回时补回(必须 Ordinal 比较,否则 U+FEFF 会被语言学比较忽略)
 	bom := ""
@@ -92,26 +101,36 @@ func applyReplace(content, old, new string, replaceAll bool) (out string, matche
 	}
 	if matched == 0 {
 		// 兜底:逐行对齐匹配,忽略行尾空白差异(仅多行 old,避免误伤同行其它内容)
-		if fixed, m, r, ok := replaceIgnoringTrailingSpace(content, old, new, replaceAll, style); ok {
-			return bom + fixed, m, r, nil
+		fixed, m, r, ok, ferr := replaceIgnoringTrailingSpace(content, old, new, replaceAll, style)
+		if ferr != nil {
+			return "", m, 0, false, ferr
 		}
-		return "", 0, 0, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配;先用 read 带 start_line/end_line 确认该处当前内容;文件行尾为 %s,edit 已自动兼容 CRLF/LF%s)", eolName(style), editMissHint(content, old))
+		if ok {
+			return bom + fixed, m, r, true, nil
+		}
+		return "", 0, 0, false, fmt.Errorf("未找到要替换的内容(请确认原文精确匹配;先用 read 带 start_line/end_line 确认该处当前内容;文件行尾为 %s,edit 已自动兼容 CRLF/LF%s)", eolName(style), editMissHint(content, old))
 	}
 	if replaceAll || matched == 1 {
-		return bom + strings.ReplaceAll(content, usedOld, usedNew), matched, matched, nil
+		return bom + strings.ReplaceAll(content, usedOld, usedNew), matched, matched, false, nil
 	}
 	// 多处匹配且未要求全部:只替换第一处
 	idx := strings.Index(content, usedOld)
-	return bom + content[:idx] + usedNew + content[idx+len(usedOld):], matched, 1, nil
+	return bom + content[:idx] + usedNew + content[idx+len(usedOld):], matched, 1, false, nil
 }
 
 // replaceIgnoringTrailingSpace 逐行匹配时忽略行尾空白差异,用于容忍原文行尾多/少空格或 tab。
 // 要求整行对齐(匹配段的首行从行首开始、末行到行尾结束),因此不会破坏同行其它内容。
 // 仅在 old 为多行文本时启用(单行 old 的空白差异由普通匹配覆盖)。
-func replaceIgnoringTrailingSpace(content, old, new string, replaceAll bool, style string) (string, int, int, bool) {
+//
+// 这条路径本质是猜(行尾空白不同也照样命中),因此两条安全约束:
+//  1. 命中多处且未要求全部替换时报错,不再静默取第一处——否则 new 会被插到语义不同的
+//     等价块上,表现为「该改的那段没动、另一段被替换」,看上去就是原文凭空消失了;
+//  2. replaceAll 下逐处跳过与前一次替换区间重叠的命中,避免切片下界大于上界而 panic
+//     (old 各行为重复内容时必然重叠,例如三行内容相同的块)。
+func replaceIgnoringTrailingSpace(content, old, new string, replaceAll bool, style string) (fixed string, matched, replaced int, ok bool, err error) {
 	oldLF := normalizeEOL(old)
 	if !strings.Contains(oldLF, "\n") {
-		return "", 0, 0, false
+		return "", 0, 0, false, nil
 	}
 	oldLines := strings.Split(strings.TrimSuffix(oldLF, "\n"), "\n")
 	for i := range oldLines {
@@ -135,19 +154,26 @@ func replaceIgnoringTrailingSpace(content, old, new string, replaceAll bool, sty
 	// 找出所有整行对齐的命中起点
 	var hits []int
 	for i := 0; i+len(oldLines) <= len(spans); i++ {
-		ok := true
+		hit := true
 		for j := range oldLines {
 			if lineText(i+j) != oldLines[j] {
-				ok = false
+				hit = false
 				break
 			}
 		}
-		if ok {
+		if hit {
 			hits = append(hits, i)
 		}
 	}
 	if len(hits) == 0 {
-		return "", 0, 0, false
+		return "", 0, 0, false, nil
+	}
+	if len(hits) > 1 && !replaceAll {
+		lines := make([]string, 0, len(hits))
+		for _, h := range hits {
+			lines = append(lines, strconv.Itoa(h+1))
+		}
+		return "", len(hits), 0, false, fmt.Errorf("原文在文件中按行尾空白宽松匹配到 %d 处(第 %s 行),无法确定改哪一处:请把 old 写长一些(带上相邻的独特行)以区分目标,或确认要全部替换时传 replace_all:true", len(hits), strings.Join(lines, "、"))
 	}
 	pick := hits
 	if !replaceAll {
@@ -166,12 +192,16 @@ func replaceIgnoringTrailingSpace(content, old, new string, replaceAll bool, sty
 	var b strings.Builder
 	prev := 0
 	for _, h := range pick {
+		if spans[h].start < prev {
+			continue // 与前一次替换区间重叠(如 old 各行为重复内容),跳过以免切片越界
+		}
 		b.WriteString(content[prev:spans[h].start])
 		b.WriteString(insert)
 		prev = blockEnd(h)
+		replaced++
 	}
 	b.WriteString(content[prev:])
-	return b.String(), len(hits), len(pick), true
+	return b.String(), len(hits), replaced, true, nil
 }
 
 // editMissHint 在精确匹配失败时给出定位线索:old 首行(去缩进后)在文件中出现过则报出行号。
@@ -325,7 +355,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all:true 全部替换;new 留空表示删除该片段。",
+		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all:true 全部替换;new 留空表示删除该片段。精确匹配失败时会退回「忽略行尾空白」的整行宽松匹配,命中多处会报错要求写长 old,单义命中时结果中会注明。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -371,7 +401,7 @@ func init() {
 			if err := requireUTF8Text(full, data); err != nil {
 				return "", err
 			}
-			replaced, _, count, aerr := applyReplace(string(data), p.Old, p.New, p.ReplaceAll)
+			replaced, _, count, loose, aerr := applyReplaceDetail(string(data), p.Old, p.New, p.ReplaceAll)
 			if aerr != nil {
 				return "", aerr
 			}
@@ -380,7 +410,11 @@ func init() {
 			}
 			noteChangedFile(ctx, full)
 			forgetReads(ctx) // 文件内容已变,之前的「读取未变化」记录作废(见 readcache.go)
-			return fmt.Sprintf("%s: 已替换 %d 处", p.Path, count), nil
+			msg := fmt.Sprintf("%s: 已替换 %d 处", p.Path, count)
+			if loose {
+				msg += "(原文行尾空白与文件不一致,已按整行宽松匹配;请复核该处上下文)"
+			}
+			return msg, nil
 		},
 	})
 
