@@ -11,8 +11,17 @@ import (
 	"time"
 )
 
-// judgeTimeout 异常结束判断调用的超时:轻量分类任务,不需要长等待。
-const judgeTimeout = 60 * time.Second
+// judgeTimeout 异常结束判断调用的超时:轻量分类任务(输出一个短 JSON),
+// 不需要长等待。这个调用位于「回复收尾 → done 事件」的关键路径上:
+// 判定跑完前端才收到 done,原先 60s 超时意味着最坏情况用户多等一分钟。
+// 收到数秒级后,超时按「正常结束」处理(fail-open),用户最多多等几秒。
+// 声明为变量便于测试覆盖。
+var judgeTimeout = 8 * time.Second
+
+// judgeMaxOutputTokens 判定输出的 token 上限:只需要一个 short JSON
+// ({"abnormal":bool,"reason":"..."}),不限制输出会让模型先长篇思考再回答,
+// 拖慢收尾——思考参数在下文显式关闭,输出上限兜住「关不掉思考」的模型。
+const judgeMaxOutputTokens = 512
 
 // judgeSystemPrompt 异常结束判断的内置默认 system prompt。
 // 唯一来源是可编辑片段 prompts/judge.md(嵌入二进制);用户覆盖经宿主注入。
@@ -37,7 +46,13 @@ func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey,
 			{"role": "system", "content": sysPrompt},
 			{"role": "user", "content": "以下是助手回复的最后部分,请判断结尾是否被异常中断:\n\n" + truncate(lastText, 2000)},
 		},
-		"stream": false,
+		"stream":     false,
+		"max_tokens": judgeMaxOutputTokens,
+	}
+	// 对已收录思考家族的模型显式关闭思考:判定只是轻量分类,思考态纯属浪费收尾时间
+	// 与 token。无法关闭思考的家族(如 Always 档)不注入参数,由输出上限兜住。
+	for k, v := range ThinkingParamFor(model, ThinkingOff) {
+		body[k] = v
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {

@@ -113,6 +113,71 @@ func TestRunAgentSwitchModelMidLoop(t *testing.T) {
 	}
 }
 
+// 集成:运行中切到「内置窗口表已收录、但设置里没有单独配置」的模型时,
+// 预算必须按内置表切到新模型自己的窗口(R23:Go 侧也要有窗口表,
+// 否则 1M 窗口的模型会被按 128K 提前压缩)。
+func TestRunAgentSwitchModelUsesBuiltinWindow(t *testing.T) {
+	old := os.Getenv("APPDATA")
+	os.Setenv("APPDATA", t.TempDir())
+	defer os.Setenv("APPDATA", old)
+
+	const oldModel = "mock-model"
+	const newModel = "gpt-5-mini" // 内置表:400000
+
+	app := &App{ctx: context.Background(), toolAskMap: map[string]*toolAskEntry{},
+		loopAskMap: map[string]chan bool{}, mcp: newMCPManager()}
+
+	var mu sync.Mutex
+	var budgetLimits []int
+	app.emitHook = func(ev StreamEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ev.Kind == "ctx_budget" {
+			budgetLimits = append(budgetLimits, ev.CtxLimit)
+		}
+	}
+
+	round := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		mu.Lock()
+		round++
+		it := round
+		mu.Unlock()
+		if it == 1 {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"ls","arguments":""}}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\".\"}"}}]}}]}`+"\n\n")
+			fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`+"\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			app.SetConversationModel("test-conv", newModel) // 工具执行期间切换
+			return
+		}
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"完成"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	settings := Settings{APIServer: srv.URL, APIKey: "test-key", DefaultModel: oldModel,
+		Models: []string{oldModel, newModel}, PermissionMode: "auto"}
+
+	app.runAgent(StreamRequest{Prompt: "看下目录", ConvId: "test-conv", RequestId: "req-switch",
+		Model: oldModel, MaxContextTokens: 131072}, settings, srv.URL, "test-key", oldModel)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(budgetLimits) < 2 {
+		t.Fatalf("应有 2 次 ctx_budget 事件,实际 %v", budgetLimits)
+	}
+	if budgetLimits[0] != 131072 {
+		t.Errorf("第 1 轮窗口应为请求值 131072, got %d", budgetLimits[0])
+	}
+	if budgetLimits[1] != 400000 {
+		t.Errorf("切到内置表收录的 gpt-5-mini 后窗口应为 400000, got %d", budgetLimits[1])
+	}
+}
+
 // SetConversationModel / CurrentModel 按对话隔离:一个对话切换不影响其他对话。
 func TestConversationModelIsolatedByConv(t *testing.T) {
 	a := &App{}

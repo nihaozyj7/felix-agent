@@ -16,6 +16,78 @@ const (
 	ContinuePrompt = "请继续。"
 )
 
+/* ---------------- 内置模型上下文窗口表 ---------------- */
+
+// modelContextTable 内置模型上下文窗口表:键为模型名关键词(小写、包含即命中),
+// 顺序即匹配优先级(更具体的模型名在前),值 = 输入上下文 token 上限。
+//
+// 单一数据来源约定:这张表与前端 frontend/src/utils/context.ts 的
+// MODEL_CONTEXT_TABLE 逐条对应(前端负责展示与 StartStream 请求参数,Go 侧在
+// 「运行中切换模型」时按新模型窗口重算预算)。改表必须两处同步,
+// agent/context_window_test.go 会直接读前端文件校验一致性。
+//
+// 只登记当前在售的主流模型;未收录的模型回退 DefaultContextTokens(用户可在
+// 设置里按模型单独配置,配置值经 Host.ContextOverrides 优先于本表)。
+var modelContextTable = []struct {
+	Key   string
+	Limit int
+}{
+	// DeepSeek V4.1-Flash / V4-Pro:1M
+	{"deepseek-flash", 1_048_576},
+	{"deepseek-v4", 1_048_576},
+	// OpenAI GPT-6 家族:1.05M
+	{"gpt-6", 1_050_000},
+	{"gpt-5", 400_000},
+	// Anthropic Claude 5 代:1M
+	{"claude-fable-5", 1_000_000},
+	{"claude-opus-5", 1_000_000},
+	{"claude-sonnet-5", 1_000_000},
+	{"claude-haiku-5", 1_000_000},
+	// Google Gemini 4 / 3.8:1M
+	{"gemini-4", 1_048_576},
+	{"gemini-3.8", 1_048_576},
+	// 阿里通义千问 Qwen3.7 / 3.8:1M
+	{"qwen3.8", 1_048_576},
+	{"qwen3.7", 1_048_576},
+	// 月之暗面 Kimi K3 / K3.1:1M
+	{"kimi-k3", 1_048_576},
+	{"moonshot-k3", 1_048_576},
+	// 智谱 GLM-5.x:5.3/5.2 为 1M,5.1 及更早为 200K
+	{"glm-5.3", 1_048_576},
+	{"glm-5.2", 1_048_576},
+	{"glm-5.1", 200_000},
+	// 字节豆包 Seed 2.x:turbo 版 256K
+	{"doubao-seed-2-1-turbo", 262_144},
+	{"doubao-seed-2-1", 1_048_576},
+	{"doubao-seed-evolving", 1_048_576},
+	// xAI Grok 4.x:500K
+	{"grok-4", 500_000},
+}
+
+// BuiltinContextLimit 按内置表解析模型上下文窗口;未收录返回 0(调用方据此回退默认)。
+func BuiltinContextLimit(model string) int {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return 0
+	}
+	for _, e := range modelContextTable {
+		if strings.Contains(m, e.Key) {
+			return e.Limit
+		}
+	}
+	return 0
+}
+
+// ResolveContextLimit 带兜底的窗口解析:内置表命中即用,未收录模型回退
+// DefaultContextTokens(与前端 resolveContextLimit 的口径一致)。
+// 运行中切换模型时用它重算预算,避免把大窗口模型按 128K 撑爆。
+func ResolveContextLimit(model string) int {
+	if n := BuiltinContextLimit(model); n > 0 {
+		return n
+	}
+	return DefaultContextTokens
+}
+
 // ToolCall 模型返回的一个工具调用。
 type ToolCall struct {
 	ID       string `json:"id"`

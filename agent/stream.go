@@ -504,9 +504,13 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
 	}
 
-	// tool_calls 增量累积:index -> 累积器
+	/* tool_calls 增量累积:index -> 累积器。
+	 * 参数分片用 strings.Builder 追加:直接 `+=` 每次都要「已累积整串 + 本次分片」
+	 * 重新分配并复制一遍,单个大参数(write 整文件正文、长 JSON)呈平方级复制。
+	 * Builder 是均摊线性的,累积器本身是指针(可原地写),行为与事件序列不变。 */
 	type tcAcc struct {
-		ID, Name, Args string
+		ID, Name string
+		Args     strings.Builder
 	}
 	tcMap := map[int]*tcAcc{}
 
@@ -677,7 +681,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 						onToolStart(tc.Index, acc.Name)
 					}
 				}
-				acc.Args += tc.Function.Arguments
+				acc.Args.WriteString(tc.Function.Arguments)
 			}
 		}
 	}
@@ -714,7 +718,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			Function: struct {
 				Name      string `json:"name"`
 				Arguments string `json:"arguments"`
-			}{acc.Name, acc.Args},
+			}{acc.Name, acc.Args.String()},
 		})
 	}
 	return out, nil

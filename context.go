@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"felix/agent"
+	"felix/ctxlog"
 )
 
 /* ================= 上下文管理:工具结果价值分级 + 摘要压缩 =================
@@ -46,10 +47,30 @@ const (
 	runCmdPreviewTail = 2500
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
 	compactKeepTurns = 2
+	// compactIntraTurnKeepMsgs 单回合内免费裁剪的「尾部保留消息数」:更早的工具结果
+	// 全部占位化,最近这段保留原文。取 30(≈15 轮 tool_calls + tool 往返数),
+	// 与 agent/microcompact.go 的 microCompactKeepRounds 口径对齐(那边按轮数算「最近
+	// K 轮不清理」);单回合长循环里真正需要的正是「最近这十几轮」的上下文。
+	compactIntraTurnKeepMsgs = 30
 	// compactTargetRatio 压缩后 messages 的目标占比(limit × 60%)
 	compactTargetRatio = 0.6
 	// summaryRollupChars 拼接式摘要块的长度上限:超过后整体重写合并成一段(低频)
 	summaryRollupChars = 3000
+	// compactionSummaryTimeout 摘要生成调用的独立超时。压缩发生在两轮模型调用之间,
+	// 期间前端收不到任何流式事件;上游卡住时不能把整条任务挂死到 HTTP 客户端超时。
+	// 取 45s:历史日志里 4 次压缩实测 30/38/65/31 秒(当时还没有 max_tokens 上限),
+	// 超时砍到 20s 会把大部分压成「摘要失败 → 旧历史直接丢弃」,比多等几十秒更糟;
+	// 45s 覆盖绝大多数样本,仍远小于原来的无上限挂死。配合压缩前的「正在压缩」提示,
+	// 用户已能看到等待原因。
+	compactionSummaryTimeout = 45 * time.Second
+	// compactionSummaryMaxTokens 摘要输出上限:摘要只需要「要点 + 缓存路径」,
+	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。
+	compactionSummaryMaxTokens = 2000
+	// compactionInputHeadChars / compactionInputTailChars 摘要输入的「头 + 尾」保留字符数。
+	// 被压缩的旧对话里,开头是任务目标与约定,结尾是最近进展/待办/失败结论,
+	// 中段多为过程性输出;只留头部会丢掉「刚才做到哪、下一步要做什么」。
+	compactionInputHeadChars = 12000
+	compactionInputTailChars = 18000
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -294,7 +315,8 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 //	③ 摘要生成失败时降级为直接丢弃被压缩回合,保证对话继续。
 //
 // 摘要块(以 summaryMsgPrefix 开头)永不被压缩;保底保留最近 compactKeepTurns 个回合。
-// 被移除的原始消息直接丢弃(归档功能已移除,不落盘)。
+// 被移除的原始消息直接丢弃(归档功能已移除,不落盘),但生成的摘要块会写回
+// messages 首部:同一次 Run 的后续轮次即可看到「旧历史里有什么」,不用等下次请求。
 // 返回:removed 被移除的消息条数(0 = 未触发);
 //
 //	coveredFront 被覆盖的「前端历史条数」(user + 纯文本 assistant),前端据此
@@ -318,17 +340,39 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		start = 1
 	}
 	removable := turns[start:]
-	if len(removable) <= compactKeepTurns {
-		return 0, 0, ""
-	}
 
 	var removedMsgs []map[string]any
 	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
 	var compactedBlocks []map[string]any
 	remain := agent.EstimateMessagesTokens(msgs)
 
-		// 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)
-	for i := 0; i < len(removable)-compactKeepTurns; i++ {
+	// 超窗自救的口径修正:上游已经报 400 超窗,说明我们的估算不可信(窗口填大了、
+	// 网关/上游按自己的口径裁剪、图片按别的口径算……),此时不能再拿「估算还没到
+	// 目标线」当作不压缩的理由。强制把目标压到当前估算的一半以下,保证这次一定
+	// 腾出可观体积,而不是「压缩了一次但什么也没变」。
+	if agent.CompactReason(ctx) == "overflow" {
+		if half := remain / 2; half < target {
+			target = half
+			if target < 1 {
+				target = 1
+			}
+			stopAt = target
+		}
+	}
+
+	/* 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)。
+	 *
+	 * R14:这一段必须在「可整块压缩的回合数」早退之前。单回合长工具循环(agent 一口气
+	 * 跑几十轮工具)里整个对话只有一个回合;若先按回合数早退,摘要压缩、免费裁剪、超窗
+	 * 自救全部 removed=0,只能等上游 400 把本次推理作废。免费裁剪不依赖多回合,
+	 * 单回合同样能占位化「最近若干轮之外」的旧工具结果。
+	 */
+	// ①a 旧回合(最近 compactKeepTurns 个回合之外的完整回合):整回合裁剪
+	cropEnd := len(removable) - compactKeepTurns
+	if cropEnd < 0 {
+		cropEnd = 0
+	}
+	for i := 0; i < cropEnd; i++ {
 		if remain <= target {
 			break
 		}
@@ -342,6 +386,35 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		remain -= saved
 		removedMsgs = append(removedMsgs, pruned...)
 		removable[i] = kept
+	}
+	// ①b 最近回合(含单回合长循环的当前回合):每个回合保留最后
+	// compactIntraTurnKeepMsgs 条消息(≈最近若干轮工具往返),只占位化更早的工具结果。
+	// 这些旧结果本就是「预览 + 缓存路径」,占位化损失极小,却能把长循环从超窗边缘拉回。
+	for i := 0; i < len(removable); i++ {
+		if remain <= target {
+			break
+		}
+		turn := removable[i]
+		if len(turn) <= compactIntraTurnKeepMsgs+1 {
+			continue
+		}
+		split := len(turn) - compactIntraTurnKeepMsgs
+		kept, saved, pruned := pruneToolResults(turn[:split])
+		if len(pruned) == 0 {
+			continue
+		}
+		// 前缀裁剪结果 + 原样保留的尾部(新建切片,避免复用底层数组串数据)
+		nextTurn := make([]map[string]any, 0, len(turn))
+		nextTurn = append(nextTurn, kept...)
+		nextTurn = append(nextTurn, turn[split:]...)
+		remain -= saved
+		removedMsgs = append(removedMsgs, pruned...)
+		removable[i] = nextTurn
+	}
+
+	// 免费裁剪后连「整块移除」都没得做:没有任何可压缩内容
+	if len(removable) <= compactKeepTurns && len(removedMsgs) == 0 {
+		return 0, 0, ""
 	}
 
 	// 阶段②:仍超预算 → 最旧完整回合摘要化(或降级丢弃)
@@ -358,16 +431,35 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if toRemove == 0 && len(removedMsgs) == 0 {
 		return 0, 0, ""
 	}
+	// 摘要模型:优先设置里的标题/摘要模型;未配置时退回当前对话模型(引擎每轮经
+	// ctx 注入 ModelKey)。压缩是「任务不能中断」的必需动作,不能因为没配标题模型
+	// 就退化成「静默丢弃旧历史」——那是压缩质量最差的一种降级。
+	summaryModel := resolveCompactionModel(cfg, agent.Model(ctx))
+
 	// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
 	// (见 compaction_merge.go)。旧摘要字节不变,缓存前缀才不会被整体打穿。
 	// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
 	if len(compactedBlocks) > 0 {
-		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
+		if summaryModel != "" {
+			// 摘要要同步调一次模型(数秒到十几秒),这段时间前端收不到任何流式事件,
+			// 看起来像卡死;先推一条轻提示。复用前端已处理的 context_compacted 事件,
+			// 但不带 CoveredCount —— 该字段会触发前端回写已压缩进度,这里只是提示。
+			if h := agent.HostFrom(ctx); h != nil {
+				h.Emit(StreamEvent{Kind: "context_compacted", ConvId: convId, RequestId: agent.RequestId(ctx),
+					Content: "上下文接近上限,正在压缩旧对话摘要(可能需要十几秒)…"})
+			}
 			oldSummary := ""
 			if start > 0 {
 				oldSummary = summaryText(turns[0][0])
 			}
-			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, titleModel, oldSummary, compactedBlocks)
+			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, summaryModel, oldSummary, compactedBlocks)
+		} else {
+			// 没有任何可用模型(标题模型为空且当前模型未知):明确记录原因,
+			// 而不是让「摘要为空」看起来像一次无来由的失败。
+			ctxlog.Emit(convId, "compact_summary", map[string]any{
+				"model": "", "ok": false, "truncated": false,
+				"hint": "未配置摘要模型且当前对话模型未知,旧历史只能直接丢弃",
+			})
 		}
 	}
 
@@ -381,15 +473,29 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
 		head := strings.TrimSpace(summary)
 		if head == "" {
-			head = "(旧对话摘要生成失败,以下为被清理的工具结果缓存,需要细节请按路径 read)"
+			// 区分「摘要模型失败」与「只做了免费裁剪」:后者没有摘要失败,不能误导用户
+			if len(compactedBlocks) > 0 {
+				head = "(旧对话摘要生成失败,以下为被清理的工具结果缓存,需要细节请按路径 read)"
+			} else {
+				head = "(已清理旧工具结果,以下为完整输出的缓存路径,需要细节请按路径 read)"
+			}
 		}
 		summary = head + "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
 	}
 
-	// 重组:摘要块(若有)+ 保留回合(含阶段①裁剪结果)
+	// 重组:摘要块 + 保留回合(含阶段①裁剪结果)。
+	// R16:新摘要必须写回 messages —— 只删不摘时,同一次 Run 的后续轮次完全不知道
+	// 被删掉的旧历史里有什么(前端要等下一次请求才把摘要带回来)。写入位置与
+	// BuildAgentMessages 一致:序列最前面的 user 摘要块;旧摘要块已被合并进
+	// summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,避免出现两段摘要。
 	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
-	for _, t := range turns[:start] {
-		merged = append(merged, t...)
+	if s := strings.TrimSpace(summary); s != "" {
+		merged = append(merged, map[string]any{"role": "user", "content": agent.SummaryMsgPrefix + "\n" + s})
+	} else {
+		// 摘要生成失败:保留旧摘要块原样,信息不丢(与拼接式更新的失败保底一致)
+		for _, t := range turns[:start] {
+			merged = append(merged, t...)
+		}
 	}
 	for i, t := range removable {
 		if i < toRemove {
@@ -434,6 +540,31 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 	return out
 }
 
+// resolveCompactionModel 选择摘要生成用的模型:设置里的标题/摘要模型优先,
+// 未配置时退回当前对话模型(空串 = 连当前模型都未知,无法生成摘要)。
+func resolveCompactionModel(cfg Settings, currentModel string) string {
+	if m := strings.TrimSpace(cfg.TitleModel); m != "" {
+		return m
+	}
+	return strings.TrimSpace(currentModel)
+}
+
+// summaryInputDigest 摘要输入的头尾保留:总长超过「头 + 尾」预算时,保留开头
+// (任务目标/约定)与结尾(最近进展/待办/失败结论),中段用一行标记替代。
+// 只留头部的旧做法会把「刚才做到哪、下一步做什么」整段丢掉,摘要随之失真。
+// 返回摘要输入文本与保留的字符数(供埋点记录 input/kept)。
+func summaryInputDigest(text string) (string, int) {
+	r := []rune(text)
+	keep := compactionInputHeadChars + compactionInputTailChars
+	if len(r) <= keep {
+		return text, len(r)
+	}
+	omitted := len(r) - keep
+	head := string(r[:compactionInputHeadChars])
+	tail := string(r[len(r)-compactionInputTailChars:])
+	return head + fmt.Sprintf("\n…(中段已省略 %d 字符;结论与待办通常在结尾,尾部已保留)…\n", omitted) + tail, keep
+}
+
 // buildCompactionSummary 调低成本模型把被压缩的对话块压成摘要;失败返回空串
 func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model string, msgs []map[string]any) string {
 	var sb strings.Builder
@@ -461,9 +592,23 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 	if text == "" {
 		return ""
 	}
-	prompt := promptText("compaction", map[string]any{"Conversation": truncate(text, 30000)})
-	// 挂 ctx:用户停止生成时压缩请求一并取消
-	reply, err := callLLMWithCtx(ctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil)
+	digest, kept := summaryInputDigest(text)
+	// 记录摘要输入体积与保留量:压缩质量差时(摘要漏掉结尾待办)能据此判断
+	// 是不是输入被截得太狠。埋点关闭时为空操作。
+	ctxlog.Emit(agent.ConvId(ctx), "compact_summary", map[string]any{
+		"model":      model,
+		"ok":         true,
+		"inputChars": len([]rune(text)),
+		"keptChars":  kept,
+		"truncated":  kept < len([]rune(text)),
+	})
+	prompt := promptText("compaction", map[string]any{"Conversation": digest})
+	// 挂 ctx:用户停止生成时压缩请求一并取消;再加独立短超时,避免上游卡住时
+	// 压缩阶段(前端零事件)挂死整条任务。限定输出长度让摘要更快返回。
+	sctx, cancel := context.WithTimeout(ctx, compactionSummaryTimeout)
+	defer cancel()
+	reply, err := callLLMWithParams(sctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
+		map[string]any{"max_tokens": compactionSummaryMaxTokens})
 	if err != nil {
 		return ""
 	}

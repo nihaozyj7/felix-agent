@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // TestGenerateSuggestionsRequestShape 校验后续推荐请求的形状:
@@ -100,6 +103,172 @@ func TestGenerateSuggestionsParse(t *testing.T) {
 	// 超过上限只取前几条
 	if got := parseSuggestions("a\nb\nc\nd", 3); len(got) != 3 {
 		t.Fatalf("上限未生效:%v", got)
+	}
+}
+
+// TestGenerateSuggestionsTimeout 推荐请求有独立的短超时:推荐晚到就没有价值,
+// 不能长期占用上游并发(回归:原先用 context.Background(),只能等 HTTP 客户端 120s)。
+func TestGenerateSuggestionsTimeout(t *testing.T) {
+	isolateAppData(t)
+	cancelSuggestions()
+	old := suggestTimeout
+	suggestTimeout = 80 * time.Millisecond
+	defer func() {
+		suggestTimeout = old
+		cancelSuggestions()
+	}()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(500 * time.Millisecond) // 模拟慢推荐
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"items\":[\"继续\"]}"}}]}`)
+	}))
+	defer srv.Close()
+
+	a := newTestApp(t)
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.Models = []string{"m"}
+	cfg.DefaultModel = "m"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	res := a.GenerateSuggestions(SuggestInput{Model: "m", LastReply: "x"})
+	elapsed := time.Since(start)
+	if res.Error == "" {
+		t.Fatalf("超过专用超时后应返回错误, res=%+v", res)
+	}
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("推荐超时未生效: 耗时 %v, suggestTimeout=80ms", elapsed)
+	}
+}
+
+// TestCancelSuggestionsInFlight 停止生成/新消息时取消正在跑推荐请求:
+// 请求应立刻返回,而不是等上游把结果算完。
+func TestCancelSuggestionsInFlight(t *testing.T) {
+	isolateAppData(t)
+	cancelSuggestions()
+	old := suggestTimeout
+	suggestTimeout = 5 * time.Second
+	defer func() {
+		suggestTimeout = old
+		cancelSuggestions()
+	}()
+
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		// 客户端取消或服务关闭时放行;单靠 r.Context() 在部分连接状态下感知不到
+		// 客户端断开,这里用 release 兜住,避免 httptest.Server.Close 卡住。
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release) // 先于 srv.Close 执行,放行阻塞的 handler
+
+	a := newTestApp(t)
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.Models = []string{"m"}
+	cfg.DefaultModel = "m"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan SuggestResult, 1)
+	go func() { done <- a.GenerateSuggestions(SuggestInput{Model: "m", LastReply: "x"}) }()
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		t.Fatal("推荐请求未到达 mock 服务")
+	}
+	cancelSuggestions()
+	select {
+	case res := <-done:
+		if res.Error == "" {
+			t.Fatalf("取消后应返回错误, res=%+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后推荐请求未及时返回")
+	}
+}
+
+// TestStartStreamCancelsSuggestions 新消息发出(StartStream)时取消上一轮推荐。
+func TestStartStreamCancelsSuggestions(t *testing.T) {
+	isolateAppData(t)
+	cancelSuggestions()
+	old := suggestTimeout
+	suggestTimeout = 5 * time.Second
+	defer func() {
+		suggestTimeout = old
+		cancelSuggestions()
+	}()
+
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	a := newTestApp(t)
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.Models = []string{"m"}
+	cfg.DefaultModel = "m"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var events []StreamEvent
+	a.emitHook = func(ev StreamEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, ev)
+	}
+
+	done := make(chan SuggestResult, 1)
+	go func() { done <- a.GenerateSuggestions(SuggestInput{Model: "m", LastReply: "x"}) }()
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		t.Fatal("推荐请求未到达 mock 服务")
+	}
+
+	// 清掉密钥:StartStream 会先取消推荐、随后因未配置密钥发 error 事件返回,
+	// 不会进入引擎(本用例只验证取消联动)。
+	cfg.APIKey = ""
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	a.StartStream(StreamRequest{Prompt: "下一问", ConvId: "c", RequestId: "r"})
+
+	select {
+	case res := <-done:
+		if res.Error == "" {
+			t.Fatalf("新消息发出后推荐应被取消, res=%+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartStream 未取消正在跑的推荐请求")
 	}
 }
 

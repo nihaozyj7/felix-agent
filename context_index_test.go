@@ -44,7 +44,7 @@ func TestCompactKeepsCacheIndexWhenSummaryFails(t *testing.T) {
 	os.Setenv("APPDATA", t.TempDir())
 	defer os.Setenv("APPDATA", old)
 	app := &App{}
-	cfg := Settings{} // TitleModel 空 → 摘要生成失败
+	cfg := Settings{} // TitleModel 空且 ctx 未带当前模型 → 无摘要,退化为直接丢弃
 	convId := "ct-index"
 
 	bigTurn := []map[string]any{
