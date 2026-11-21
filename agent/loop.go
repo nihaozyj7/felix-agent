@@ -311,10 +311,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传)。
 	messages := BuildAgentMessagesWithMedia(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages, req.VisionVideos)
 
-	// 上下文预算:前端解析模型上下文窗口后传入;0 = 兜底默认
+	// 上下文预算:前端解析模型上下文窗口后传入;0 = 按内置窗口表兜底
+	// (与前端 MODEL_CONTEXT_TABLE 同源,见 ResolveContextLimit)
 	ctxLimit := req.MaxContextTokens
 	if ctxLimit <= 0 {
-		ctxLimit = DefaultContextTokens
+		ctxLimit = ResolveContextLimit(model)
 	}
 	// 预算修正:每次请求除消息外还固定携带 system prompt 与工具 schema,
 	// 它们同样占用上下文窗口。若只按「消息」估算,阈值判定会严重偏乐观
@@ -406,9 +407,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			actx = context.WithValue(actx, ModelKey, model)
 			actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
 			actx = context.WithValue(actx, VideoCapableKey, slices.Contains(cfg.VideoModels, model))
-			// 窗口是模型自身的属性:新模型在设置里配了窗口/输出上限就用它,否则回落到
-			// 默认窗口,绝不沿用旧模型的值(旧窗口更大时会直接超出新模型上限)。
-			ctxLimit = DefaultContextTokens
+			// 窗口是模型自身的属性:新模型在设置里配了窗口/输出上限就用它,否则按
+			// 内置窗口表取新模型自己的窗口(与前端同一张表),绝不沿用旧模型的值
+			// (旧窗口更大时会直接超出新模型上限,反之会过早压缩)。
+			ctxLimit = ResolveContextLimit(model)
 			reservedOutput = resolveOutputReserve(0)
 			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 			e.host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
