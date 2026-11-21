@@ -205,10 +205,12 @@ const flowTokens = computed<FlowToken[]>(() => {
 });
 
 /** 分块:块边界 = 一条引导 / 一个「过程轮次」的开头。
- *  开新块要同时满足两条:这轮写了正文,且这轮跑过过程性工具(show_files 不算——它是交付)。
- *  只按正文切会把结尾那句补充说明(例如交付卡片之后的一句「已附上,双击即可」)单独切成一块,
- *  于是收起态只剩这一句,真正的结论被折进「前面 N 段过程」——读起来就像回复被分割线切碎了。
- *  纯正文的收尾轮次现在并回上一块,没有正文的轮次同样并块(旧数据/纯正文回复无 round → 单块)。
+ *  开新块只看一条:这一轮写了正文,且上一块里已经跑过过程性工具(show_files 不算——它是交付)。
+ *  末块因此永远是「最后一次干活之后的叙述」:最后一段正文前面若还挂着一串工具调用,
+ *  那些工具连同正文一起留在过程区折叠,收起态露出来的才是真正的结论,
+ *  而不是「一句铺垫 + 十几个调用条」;反过来,紧跟在交付卡片后的收尾补句没有过程工具,
+ *  仍与上一块并成一块(不会只剩一句「已附上,双击即可」)。
+ *  没有正文的轮次并块(旧数据/纯正文回复无 round → 单块)。
  *  引导单独成一项——它之前的块到此为止,之后的内容另起一块,在引导下方继续长。
  *  工具调用条的数量不由这里管,「为什么会有几百个调用挤在一行」的正确解法是让模型每轮都写
  *  正文(见 prompts/tool_guide.md 的「过程要写进正文」),只在这里按数量硬拆,拆出来的块
@@ -244,30 +246,20 @@ const entryHasText = computed<Set<number>>(() => {
   return set;
 });
 
-/** 哪些轮次里跑过过程性工具(show_files 是交付,不算过程)。
- *  开新块的第二个条件:一轮只有正文、没有真正干活的工具调用,说明它是收尾/补充说明,
- *  并回上一块;否则它会把上面那条完整结论顶进折叠区。 */
-const entryHasProcessTool = computed<Set<number>>(() => {
-  const set = new Set<number>();
-  const idxOf = segEntryIndex.value;
-  for (const s of dataSegs.value) {
-    if (s.type === 'tool' && s.tool !== 'show_files') set.add(idxOf.get(s) ?? -1);
-  }
-  return set;
-});
-
 const flowBlocks = computed<FlowRow[]>(() => {
   const out: FlowRow[] = [];
   let cur: RoundRow | null = null;
   /** 上一段的轮次序号(null = 上一项是引导或还没开始,下一段必然开启新块) */
   let prevEntry: number | null = null;
+  /** 当前块里是否已跑过过程性工具(show_files 是交付,不算过程) */
+  let curHasProcess = false;
   const entryOf = segEntryIndex.value;
   const withText = entryHasText.value;
-  const withTool = entryHasProcessTool.value;
   for (const tk of flowTokens.value) {
     if ('guide' in tk) {
       cur = null;
       prevEntry = null;
+      curHasProcess = false;
       const g = tk.guide;
       out.push({ kind: 'guide', key: `gd-${g.ts ?? g.time}-${out.length}`, guide: g });
       continue;
@@ -280,14 +272,19 @@ const flowBlocks = computed<FlowRow[]>(() => {
      * 思考段到达时这一轮会不会有正文还不知道;若在那里就把轮次消费掉,等正文段真正到达时
      * 已不满足边界条件,于是整轮的正文与它之后的全部工具段被并进上一块——
      * 表现就是「每段思考+正文都渲染在同一块里,工具调用条全挤到气泡末尾」。 */
-    /* 有正文 + 跑过过程性工具 = 新一轮叙述,才切块(纯正文的收尾轮次并回上一块) */
-    if (!cur || (startsEntry && withText.has(e) && withTool.has(e))) {
+    /* 切块只看一件事:这一轮有正文,且上一块里已经跑过过程性工具。
+     * 于是末块永远是「最后一次干活之后的叙述」——若最后一段正文前面还挂着一串工具调用,
+     * 那些工具连同正文一起留在过程区折叠,收起态露出来的才是真正的结论;
+     * 反过来,紧跟在交付(show_files)后面的收尾补句没有过程工具,仍与上一块并成一块。 */
+    if (!cur || (startsEntry && withText.has(e) && curHasProcess)) {
       /* key 用块序号:round 可能重复出现(被污染/被续写复用),不能当唯一键 */
       cur = { kind: 'round', key: `blk-${out.length}`, textIds: [], segs: [] };
+      curHasProcess = false;
       out.push(cur);
     }
     cur.segs.push(s);
     if (s.type === 'text') cur.textIds.push(s.id);
+    if (s.type === 'tool' && s.tool !== 'show_files') curHasProcess = true;
   }
   return out;
 });
