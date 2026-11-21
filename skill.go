@@ -143,7 +143,7 @@ func ensureBuiltinSkillsIn(root string) {
 		dir := filepath.Join(root, name)
 		writeBuiltinFile(filepath.Join(dir, "SKILL.md"), []byte(content), builtinSkillLegacy[name])
 		for file, data := range builtinSkillExtras[name] {
-			writeBuiltinFile(filepath.Join(dir, file), data, nil)
+			writeBuiltinFile(filepath.Join(dir, file), data, builtinSkillExtraLegacy[name][file])
 		}
 	}
 	retireBuiltinSkillsIn(root)

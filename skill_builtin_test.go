@@ -112,6 +112,47 @@ func TestEnsureBuiltinSkillsUpgradesUnedited(t *testing.T) {
 	}
 }
 
+// 验证附属文件同样受「未编辑才升级」覆盖:老用户本机已有旧版 ANALYSIS.md 时,
+// 内置更新必须能到达它(否则正文改了却只对全新安装生效),用户改过的仍原样保留。
+func TestEnsureBuiltinSkillsUpgradesExtraFile(t *testing.T) {
+	legacy := builtinSkillExtraLegacy["coding"]["ANALYSIS.md"]
+	if len(legacy) == 0 {
+		t.Fatal("builtinSkillExtraLegacy 应记录 coding/ANALYSIS.md 的旧版正文,否则老用户无法升级")
+	}
+	edited := "# 我自己的拆分指引\n"
+	for _, tc := range []struct {
+		name    string
+		content string
+		wantNew bool
+	}{
+		{"未编辑的旧版", legacy[0], true},
+		{"用户编辑过", edited, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "coding", "ANALYSIS.md")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ensureBuiltinSkillsIn(root)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.content
+			if tc.wantNew {
+				want = string(builtinSkillExtras["coding"]["ANALYSIS.md"])
+			}
+			if strings.TrimSpace(string(data)) != strings.TrimSpace(want) {
+				t.Errorf("附属文件内容不符:未编辑的旧版应升级为新版,编辑过的应原样保留")
+			}
+		})
+	}
+}
+
 // 验证 explore 技能已退役:其纪律改为常驻 system prompt,不再落地技能文件。
 //
 // 依据 docs/promptlab/README.md 实测:纪律常驻后仍保留技能时,prompt tokens +2.5%、
