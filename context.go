@@ -50,6 +50,12 @@ const (
 	compactTargetRatio = 0.6
 	// summaryRollupChars 拼接式摘要块的长度上限:超过后整体重写合并成一段(低频)
 	summaryRollupChars = 3000
+	// compactionSummaryTimeout 摘要生成调用的独立超时。压缩发生在两轮模型调用之间,
+	// 期间前端收不到任何流式事件;上游卡住时不能把整条任务挂死到 HTTP 客户端超时。
+	compactionSummaryTimeout = 20 * time.Second
+	// compactionSummaryMaxTokens 摘要输出上限:摘要只需要「要点 + 缓存路径」,
+	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。
+	compactionSummaryMaxTokens = 2000
 )
 
 // noiseCommandRe 安装/构建类命令白名单:成功时输出几乎必然是无用噪音(进度/依赖树/横幅)。
@@ -327,7 +333,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	var compactedBlocks []map[string]any
 	remain := agent.EstimateMessagesTokens(msgs)
 
-		// 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)
+	// 阶段①:免费裁剪旧工具结果(就地占位化:保留 tool_calls 结构,只换正文,不调模型)
 	for i := 0; i < len(removable)-compactKeepTurns; i++ {
 		if remain <= target {
 			break
@@ -363,6 +369,13 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// 仅当本次整块移除了完整回合时才调模型;纯免费裁剪阶段不生成摘要。
 	if len(compactedBlocks) > 0 {
 		if titleModel := strings.TrimSpace(cfg.TitleModel); titleModel != "" {
+			// 摘要要同步调一次模型(数秒到十几秒),这段时间前端收不到任何流式事件,
+			// 看起来像卡死;先推一条轻提示。复用前端已处理的 context_compacted 事件,
+			// 但不带 CoveredCount —— 该字段会触发前端回写已压缩进度,这里只是提示。
+			if h := agent.HostFrom(ctx); h != nil {
+				h.Emit(StreamEvent{Kind: "context_compacted", ConvId: convId, RequestId: agent.RequestId(ctx),
+					Content: "上下文接近上限,正在压缩旧对话摘要(可能需要十几秒)…"})
+			}
 			oldSummary := ""
 			if start > 0 {
 				oldSummary = summaryText(turns[0][0])
@@ -462,8 +475,12 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 		return ""
 	}
 	prompt := promptText("compaction", map[string]any{"Conversation": truncate(text, 30000)})
-	// 挂 ctx:用户停止生成时压缩请求一并取消
-	reply, err := callLLMWithCtx(ctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil)
+	// 挂 ctx:用户停止生成时压缩请求一并取消;再加独立短超时,避免上游卡住时
+	// 压缩阶段(前端零事件)挂死整条任务。限定输出长度让摘要更快返回。
+	sctx, cancel := context.WithTimeout(ctx, compactionSummaryTimeout)
+	defer cancel()
+	reply, err := callLLMWithParams(sctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
+		map[string]any{"max_tokens": compactionSummaryMaxTokens})
 	if err != nil {
 		return ""
 	}
