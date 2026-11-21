@@ -187,6 +187,49 @@ func TestCommitWorkspaceRejectsNullSnapshotButStillCommits(t *testing.T) {
 	}
 }
 
+// TestSparseSettingsKeepDefaults 稀疏 settings.json(旧配置升级)必须保留默认值:
+// 缺失字段的零值会让 AutoContinue/FollowupSuggest 变 false、CompressThreshold 变 0,
+// 而并非所有字段都有 normalize 兜底 → 旧配置升级后静默改变行为。
+// 主文件与 .bak 回读两条路径都必须保持旧 loadSettings「先拷 defaults 再 unmarshal」的语义。
+func TestSparseSettingsKeepDefaults(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	dir := mustSettingsDir(t)
+
+	// 只含显式字段的稀疏配置(模拟旧版本写下的 settings.json)
+	sparse := `{"apiServer":"https://sparse.example/v1","models":["m"],"defaultModel":"m"}`
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(sparse), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultsKept := func(t *testing.T, cfg Settings, tag string) {
+		t.Helper()
+		if cfg.APIServer != "https://sparse.example/v1" || cfg.DefaultModel != "m" {
+			t.Fatalf("%s: 显式字段丢失: apiServer=%q defaultModel=%q", tag, cfg.APIServer, cfg.DefaultModel)
+		}
+		if !cfg.AutoContinue || !cfg.FollowupSuggest {
+			t.Fatalf("%s: 缺失字段应保留默认 true: autoContinue=%v followupSuggest=%v",
+				tag, cfg.AutoContinue, cfg.FollowupSuggest)
+		}
+		if cfg.CompressThreshold != 70 {
+			t.Fatalf("%s: compressThreshold = %v, 期望默认 70", tag, cfg.CompressThreshold)
+		}
+		if cfg.NotifyVolume != 100 || cfg.Language != "中文" || cfg.DefaultThinking != "medium" || cfg.SendShortcut != "enter" {
+			t.Fatalf("%s: 其它默认值丢失: volume=%d lang=%q thinking=%q shortcut=%q",
+				tag, cfg.NotifyVolume, cfg.Language, cfg.DefaultThinking, cfg.SendShortcut)
+		}
+	}
+	assertDefaultsKept(t, a.loadSettings(), "主文件")
+
+	// 主文件损坏 → 回读 .bak;稀疏的 .bak 同样不能把缺失字段变成零值
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"apiServer":`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, settingsBackupFile), []byte(sparse), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultsKept(t, a.loadSettings(), ".bak")
+}
+
 // TestSaveConversationConcurrentAtomic 并发保存同一对话:锁 + 原子写保证落盘文件
 // 永远是一份完整 JSON(旧实现两个句柄 truncate/write 交错会写出半截文件)。
 func TestSaveConversationConcurrentAtomic(t *testing.T) {

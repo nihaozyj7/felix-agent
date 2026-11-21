@@ -305,13 +305,17 @@ func normalizeModelContexts(cfg *Settings) {
 // loadSettingsFromDir 从 dir 读取并解析设置;settings.json 损坏(截断/写坏)时
 // 回读 .bak(上一次成功保存的完整版本),绝不静默按默认值返回——否则 API 地址、
 // 模型列表、密钥会全部表现为「丢了」。两个文件都不可用时才回退默认设置。
+//
+// 主文件与 .bak 都遵循「先拷一份 defaults 再 unmarshal」:旧配置里缺字段时
+// 保留默认值(如 AutoContinue/FollowupSuggest 默认 true、CompressThreshold 默认 70),
+// 而不是让缺失字段变成零值——并非所有字段都有 normalize 兜底。
 func loadSettingsFromDir(dir string, defaults Settings) Settings {
 	path := filepath.Join(dir, settingsFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return defaults // 首次启动(文件还不存在)属正常情况
 	}
-	var cfg Settings
+	cfg := defaults // 缺失字段保留默认值(与旧 loadSettings 的语义一致)
 	perr := json.Unmarshal(data, &cfg)
 	if perr == nil {
 		return cfg
@@ -319,7 +323,7 @@ func loadSettingsFromDir(dir string, defaults Settings) Settings {
 	// settings.json 解析失败:先记日志(不静默),再回读上一版备份
 	ctxlog.Emit("", "settings_corrupt", map[string]any{"bytes": len(data), "err": perr.Error()})
 	if bakData, berr := os.ReadFile(filepath.Join(dir, settingsBackupFile)); berr == nil {
-		var bak Settings
+		bak := defaults // 同样先拷默认值,再让 .bak 覆盖实际存在的字段
 		if berr := json.Unmarshal(bakData, &bak); berr == nil {
 			log.Printf("settings.json 解析失败(%v),已回读 %s", perr, settingsBackupFile)
 			ctxlog.Emit("", "settings_recovered", map[string]any{"from": settingsBackupFile})
