@@ -729,7 +729,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved)})
 					continue
 				}
-				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」
+				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」,
+				// 同时落一条 recovered=false 的埋点,便于事后统计「超窗且无法自救」的发生率。
+				ctxLogOverflow(req, round, false)
 				msg := "上下文超出模型窗口,且已无可压缩内容(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
 				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}

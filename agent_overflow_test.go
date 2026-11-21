@@ -5,16 +5,21 @@ package main
  * 结果正文占位化后重试同一轮;连工具结果都没得清时给出明确根因。 */
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"felix/agent"
+	"felix/ctxlog"
 )
 
 // singleTurnHistory 构造单用户回合的长工具循环历史(前端「继续」时物化出的形态)。
@@ -127,6 +132,9 @@ func TestRunAgentOverflowRecoversSingleTurn(t *testing.T) {
 // 而不是笼统的「模型调用失败」。
 func TestRunAgentOverflowNoCompressible(t *testing.T) {
 	isolateAppData(t)
+	logDir := t.TempDir()
+	ctxlog.SetDir(logDir)
+	defer ctxlog.SetDir("")
 	srv, stats := newOverflowMock(t)
 
 	a := newTestApp(t)
@@ -160,5 +168,31 @@ func TestRunAgentOverflowNoCompressible(t *testing.T) {
 	}
 	if strings.Contains(ev.Error, "模型调用失败") {
 		t.Errorf("不应退化为笼统的模型调用失败, got %q", ev.Error)
+	}
+
+	// 「超窗且无法自救」必须留下埋点(recovered=false),便于统计发生率
+	ctxlog.Flush(2 * time.Second)
+	entries, _ := os.ReadDir(logDir)
+	var rec map[string]any
+	for _, e := range entries {
+		f, err := os.Open(filepath.Join(logDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+		for sc.Scan() {
+			var r map[string]any
+			if json.Unmarshal(sc.Bytes(), &r) == nil && r["kind"] == "overflow" {
+				rec = r
+			}
+		}
+		f.Close()
+	}
+	if rec == nil {
+		t.Fatal("超窗失败应写入 overflow 埋点")
+	}
+	if recovered, _ := rec["recovered"].(bool); recovered {
+		t.Errorf("无法自救时 recovered 应为 false, rec=%v", rec)
 	}
 }
