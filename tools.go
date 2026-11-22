@@ -31,6 +31,17 @@ import (
 type ToolHandler = agent.ToolHandler
 type Tool = agent.Tool
 
+/* ---------------- read 工具的单次读取上限 ---------------- */
+
+// readMaxChars 是 read 工具单次返回的字符上限(远超早期的 2 万字符):
+// 中等大小的源文件一次就能读完,不必来回翻页;超出的部分继续用
+// start_line/end_line 翻页。整文件模式与行号模式共用这一口径。
+const readMaxChars = 100000
+
+// readMaxBytes 是整文件模式一次读入内存的字节兜底:
+// 按最坏 4 字节/字符算也足以撑满 readMaxChars,同时避免把数百 MB 文件读进内存。
+const readMaxBytes = 1 << 20
+
 /* ---------------- 内置工具注册 ---------------- */
 
 var builtinTools []*Tool
@@ -194,14 +205,14 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "read",
-		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文(超 200KB 截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀。图片文件不返回内容,只提示这是图片(改用 view_image 看)。",
+		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文(单次最多 100000 字符,超出截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀。图片文件不返回内容,只提示这是图片(改用 view_image 看)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" },
 				"start_line": { "type": "number", "description": "可选:起始行号(从 1 开始)。与 end_line 任传一个即启用按行读取,输出每行带「行号: 内容」前缀(与 grep 一致)" },
-				"end_line": { "type": "number", "description": "可选:结束行号(从 1 开始,含)。缺省读到文件末尾;输出超 20000 字符自动截断,可继续用 start_line 翻页" }
+				"end_line": { "type": "number", "description": "可选:结束行号(从 1 开始,含)。缺省读到文件末尾;输出超 100000 字符自动截断,可继续用 start_line 翻页" }
 			},
 			"required": ["path"]
 		}`),
@@ -245,29 +256,34 @@ func init() {
 				// 同一路径+同一区间且文件未变时只回一行提示(见 readcache.go)
 				return dedupRead(ctx, full, p.StartLine, p.EndLine, out), nil
 			}
-			const limit = 200 << 10
-			// 先预检大小,避免一次性把数百 MB 文件读进内存
+			// 整文件模式:先预检类型,再用 LimitReader 兜住读入量(避免把数百 MB
+			// 文件读进内存),最后按字符(readMaxChars)截断输出。
 			if info, serr := os.Stat(full); serr != nil {
 				return "", serr
 			} else if info.IsDir() {
 				return "", fmt.Errorf("%s 是目录,请用 ls 查看", p.Path)
-			} else if info.Size() > limit {
-				f, ferr := os.Open(full)
-				if ferr != nil {
-					return "", ferr
-				}
-				defer f.Close()
-				data, rerr := io.ReadAll(io.LimitReader(f, limit))
-				if rerr != nil {
-					return "", rerr
-				}
-				return dedupRead(ctx, full, 0, 0, string(data)+"\n…(文件过大,已截断前 200KB)"), nil
 			}
-			data, err := os.ReadFile(full)
-			if err != nil {
-				return "", err
+			f, ferr := os.Open(full)
+			if ferr != nil {
+				return "", ferr
 			}
-			return dedupRead(ctx, full, 0, 0, string(data)), nil
+			defer f.Close()
+			raw, rerr := io.ReadAll(io.LimitReader(f, readMaxBytes))
+			if rerr != nil {
+				return "", rerr
+			}
+			// 按字节截断可能切在多字节字符中间,先修正为合法 UTF-8
+			text := strings.ToValidUTF8(string(raw), "")
+			out := text
+			truncated := int64(len(raw)) >= readMaxBytes // 读入量被字节兜底截断
+			if r := []rune(text); len(r) > readMaxChars {
+				out = string(r[:readMaxChars])
+				truncated = true
+			}
+			if truncated {
+				out += fmt.Sprintf("\n…(单次最多返回 %d 字符,已截断;继续读请传 start_line/end_line 翻页)", readMaxChars)
+			}
+			return dedupRead(ctx, full, 0, 0, out), nil
 		},
 	})
 
@@ -571,7 +587,7 @@ func loadGitignoreMatcher(dir string) (gitignore.Matcher, error) {
 }
 
 // formatLines 把文件内容按行号区间格式化输出:每行带「行号: 内容」前缀(1-based,与 grep 一致)。
-// 空行保留(行号精确对应);Windows \r\n 的 \r 去掉;输出超 20K 字符截断,提示可继续用 start_line 翻页。
+// 空行保留(行号精确对应);Windows \r\n 的 \r 去掉;输出超 readMaxChars 字符截断,提示可继续用 start_line 翻页。
 func formatLines(data []byte, from, to int) (string, error) {
 	lines := strings.Split(string(data), "\n")
 	// 文件以 \n 结尾时 split 会多出一个空串,不算行
@@ -593,13 +609,15 @@ func formatLines(data []byte, from, to int) (string, error) {
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "(行号区间 %d-%d,共 %d 行;文件总行数 %d)\n", from, to, to-from+1, total)
-	const maxChars = 20000
+	used := 0 // 已写入的字符数(按 rune 计,中文不会再被字节数提前截断)
 	for i := from - 1; i < to; i++ {
 		s := fmt.Sprintf("%d: %s\n", i+1, strings.TrimSuffix(lines[i], "\r"))
-		if sb.Len()+len(s) > maxChars {
-			sb.WriteString("…(输出超 20000 字符已截断,可传 start_line 继续翻页)")
+		n := len([]rune(s))
+		if used+n > readMaxChars {
+			sb.WriteString(fmt.Sprintf("…(输出超 %d 字符已截断,可传 start_line 继续翻页)", readMaxChars))
 			break
 		}
+		used += n
 		sb.WriteString(s)
 	}
 	return sb.String(), nil
