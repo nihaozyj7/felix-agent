@@ -178,7 +178,8 @@ func TestFeedResult(t *testing.T) {
 		wantSub  string
 	}{
 		{"小结果直接回填", "read", `{"path":"a.txt"}`, "hello", false, false, "hello"},
-		{"大 read 落盘+预览", "read", `{"path":"big.txt"}`, big, false, true, "[结果已保存]"},
+		{"read 大结果在 readMaxChars 内直接回填", "read", `{"path":"big.txt"}`, big, false, false, "这是一段很长的工具输出内容用于测试。"},
+		{"read 超 readMaxChars 才落盘", "read", `{"path":"huge.txt"}`, strings.Repeat("长内容", 40000), false, true, "[结果已保存]"}, // 120000 字符 > 100000
 		{"npm install 大输出判噪音", "run_command", `{"command":"npm install lodash"}`, strings.Repeat("added 1 package\n", 300), false, true, "已省略"},
 		{"失败大输出头尾预览", "read", `{"path":"x"}`, big, true, true, "中段已省略"},
 		{"grep 直接回填不落盘", "grep", `{"pattern":"foo"}`, strings.Repeat("a.txt:1: foo\n", 50), false, false, "a.txt:1: foo"},

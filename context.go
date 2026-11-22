@@ -190,6 +190,15 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	if toolName == "grep" || toolName == "ls" {
 		return result, ""
 	}
+	// read 是模型主动索取的文件内容,体积已由 readMaxChars 限住:这里若再套
+	// toolCacheThreshold(4000 字符)只会让它拿到预览 + 缓存路径,「一次读全文」
+	// 的意图永远落空。超出 readMaxChars 才走落盘 + 预览。
+	if toolName == "read" {
+		if len([]rune(result)) <= readMaxChars {
+			return result, ""
+		}
+		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
+	}
 	// 网页抓取 / 搜索类结果以「一次性消费」为主(读完要点就不必再留正文):
 	// 超过阈值同样落盘 + 头部预览,模型需要原文时按路径 read 回来。
 	if toolName == "web_fetch" || isBuiltinMCPTool(toolName) {
