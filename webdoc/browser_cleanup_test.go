@@ -68,8 +68,11 @@ func assertClean(t *testing.T, dirs []string) {
 	if len(dirs) == 0 {
 		t.Fatal("没有捕获到任何 profile 目录(测试钩子未生效)")
 	}
-	// 给系统一点时间回收(优雅退出是异步的)
-	deadline := time.Now().Add(3 * time.Second)
+	/* 给系统一点时间回收(优雅退出是异步的)。
+	 * 窗口给到 15s:单跑本包时 Edge 约 1~3s 退完,但 `go test ./...` 下各包并行、
+	 * 机器负载高时曾观察到 3s 窗口不够而报「残留进程 1 个」的 flaky。放宽上限
+	 * 只在失败路径上多等,通过路径仍然一发现干净就返回,不拖慢正常跑。 */
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var liveDirs, liveProcs []string
 		for _, dir := range dirs {
@@ -90,7 +93,9 @@ func assertClean(t *testing.T, dirs []string) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("收尾不干净: 残留目录 %v,残留进程 %d 个", liveDirs, len(liveProcs))
+			// 失败时把命令行带出来,便于判断是「退得慢」还是「真的没杀干净」
+			t.Fatalf("收尾不干净: 残留目录 %v,残留进程 %d 个:\n%s",
+				liveDirs, len(liveProcs), strings.Join(liveProcs, "\n"))
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -103,7 +108,7 @@ func TestBrowserCleanupAfterSuccess(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write([]byte("<html><body><p>done</p></body></html>"))
+		_, _ = w.Write([]byte("<html><body><p>done</p></body></html>"))
 	}))
 	defer srv.Close()
 
