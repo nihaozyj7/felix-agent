@@ -14,7 +14,7 @@ import (
 /* ---------------- 引擎常量与循环检测 ---------------- */
 
 const (
-	// agentToolTime 单个工具执行上限(含 run_command 之外的 MCP/内置工具)。
+	// agentToolTime 单个工具执行上限(含命令工具之外的 MCP/内置工具)。
 	agentToolTime = 300 * time.Second
 	// loopRepeatTimes 「完全重复」连续多少轮判定为循环:工具调用(名称+参数)完全一致,
 	// 且工具结果也完全一致——这才是真正陷入死循环的铁证。
@@ -125,7 +125,8 @@ func DecidePermission(tool *Tool, cfg Config, confirmed bool) (bool, string) {
 
 // DecidePermissionArgs 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
 // 只读工具直接放行(带参数时按 tool.IsReadOnly 判定,如 background 的 read/wait);
-// NoConfirm 工具(run_command)永不询问——其风控在工具内部(极危命令黑名单);// AlwaysAsk 工具在 auto/ask 模式必须用户确认;
+// NoConfirm 工具永不询问——其风控在工具内部(命令执行的极危黑名单);
+// AlwaysAsk 工具在 auto/ask 模式必须用户确认;
 // 其余写工具按全局模式:yolo 放行、auto 放行、ask 需要确认;单工具覆盖
 // (cfg.ToolPermissions)优先于全局模式。confirmed 表示该调用 id 是否已被用户确认。
 func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirmed bool) (bool, string) {
@@ -963,10 +964,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 执行(tool_begin 幂等:流中已上报工具名,这里补全参数)
 			e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
-			// 执行。run_command 自带超时(最长 30 分钟),agent 层不额外套 300s 硬超时。
+			// 执行。自带超时的工具(命令执行)由自己控制超时,agent 层不额外套 300s 硬超时。
 			toolCtx := actx
 			tCancel := func() {}
-			if toolName != "run_command" {
+			if !tool.NoTimeout {
 				toolCtx, tCancel = context.WithTimeout(actx, agentToolTime)
 			}
 			// 注入工具调用上下文(ask_user 发表单/阻塞需要 callId、requestId)

@@ -311,24 +311,21 @@ func TestForgetEmptyKeywordRejected(t *testing.T) {
 	}
 }
 
-// 验证 run_command 必选参数
+// 验证命令执行工具的必选参数与权限标记(工具名随本机 shell 变化)
 func TestRunCommandRequiredArgs(t *testing.T) {
-	tool := findBuiltinTool("run_command")
+	tool := findBuiltinTool(shellToolName())
 	if tool == nil {
-		t.Fatal("run_command tool missing")
+		t.Fatal("命令执行工具未注册")
 	}
-	// 缺 purpose / impact → 拒绝
-	_, err := tool.Handler(context.Background(), json.RawMessage(`{"command":"dir"}`))
-	if err == nil || !strings.Contains(err.Error(), "purpose") {
-		t.Fatalf("expected purpose error, got %v", err)
+	// 缺 command → 拒绝;purpose/impact 已移除,不再要求
+	_, err := tool.Handler(context.Background(), json.RawMessage(`{"command":"  "}`))
+	if err == nil || !strings.Contains(err.Error(), "command") {
+		t.Fatalf("expected command error, got %v", err)
 	}
-	_, err = tool.Handler(context.Background(), json.RawMessage(`{"command":"dir","purpose":"x"}`))
-	if err == nil || !strings.Contains(err.Error(), "impact") {
-		t.Fatalf("expected impact error, got %v", err)
-	}
-	// 权限标记:不再逐次询问,危险命令交给工具内部的极危黑名单
-	if tool.NoConfirm != true || tool.AlwaysAsk {
-		t.Fatal("run_command 应标记 NoConfirm(不询问),且不再是 AlwaysAsk")
+	// 权限标记:不再逐次询问(危险命令交给工具内部的极危黑名单),
+	// 且自带超时(引擎不再额外套 300s)
+	if !tool.NoConfirm || tool.AlwaysAsk || !tool.NoTimeout {
+		t.Fatal("命令工具应标记 NoConfirm/NoTimeout,且不再是 AlwaysAsk")
 	}
 }
 
@@ -399,12 +396,12 @@ func TestRunCommandChineseOutput(t *testing.T) {
 	}
 }
 
-// run_command 不再逐次询问:任何权限模式下都直接放行(危险命令由工具内部的
+// 命令工具不再逐次询问:任何权限模式下都直接放行(危险命令由工具内部的
 // 极危黑名单拒绝),不再出现确认条。
 func TestRunCommandNoConfirmAlwaysAllowed(t *testing.T) {
-	tool := findBuiltinTool("run_command")
+	tool := findBuiltinTool(shellToolName())
 	if tool == nil || !tool.NoConfirm {
-		t.Fatal("run_command should be NoConfirm")
+		t.Fatal("命令执行工具应为 NoConfirm")
 	}
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
 	for _, mode := range []string{"ask", "auto", "yolo"} {

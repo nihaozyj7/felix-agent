@@ -31,7 +31,7 @@ import (
 // createNoWindow 对应 win32 CREATE_NO_WINDOW 标志
 const createNoWindow = 0x08000000
 
-// configureShellCommand 给 run_command 启动的 cmd.exe 设置 CREATE_NO_WINDOW:
+// configureShellCommand 给命令工具启动的 cmd.exe 设置 CREATE_NO_WINDOW:
 // 只隐藏它自己的控制台,**不设** HideWindow —— 命令里可能拉起 GUI 程序
 // (如 start notepad.exe / start 某个 exe),SW_HIDE 会被那个直接子进程继承,
 // 于是程序起来了但窗口不可见(与 openers.go「打开工作区点了没反应」同源)。
@@ -63,7 +63,7 @@ func hideWindow(cmd *exec.Cmd) {
  * taskkill /T 是按「父进程 → 子进程」的链递归的:一旦中间层(cmd.exe)先退出,
  * 孙进程就被系统重新挂到别处,链断了再也杀不到。孙进程若是 GUI 程序
  * (如 build\app.exe),会继承 cmd.exe 的 stdout 管道并一直持有,导致 os/exec
- * 的 Wait 等不到 EOF —— 表现为「run_command 超时 60s 后仍卡几十分钟」。
+ * 的 Wait 等不到 EOF —— 表现为「命令工具超时 60s 后仍卡几十分钟」。
  *
  * Job Object 是内核级容器:成员退出不会脱离容器,TerminateJobObject 一次
  * 就能收干净整棵树,不受父子链断裂影响。

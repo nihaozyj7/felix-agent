@@ -392,7 +392,7 @@ func init() {
 				return "", fmt.Errorf("%s 是目录,edit 只支持文件", p.Path)
 			}
 			if info.Size() > 2<<20 {
-				return "", fmt.Errorf("文件过大(超过 2MB),请改用 run_command 或分片处理")
+				return "", fmt.Errorf("文件过大(超过 2MB),请改用 %s 或分片处理", shellToolName())
 			}
 			data, err := os.ReadFile(full)
 			if err != nil {

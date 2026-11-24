@@ -47,7 +47,7 @@ const (
 	commandTruncTailRunes = 2000
 )
 
-// shellKind 本机 shell 类型(run_command 用哪种 shell 解释命令)。
+// shellKind 本机 shell 类型(命令工具用哪种 shell 解释命令)。
 type shellKind int
 
 const (
@@ -97,6 +97,27 @@ func detectShell() shellInfo {
 		shellCache = shellInfo{kind: shellCmd, path: "cmd"}
 	})
 	return shellCache
+}
+
+// shellToolName 命令执行工具的**工具名**,随探测到的 shell 变化:
+// pwsh / powershell / cmd / sh。工具名就是 shell 名,模型看到工具列表即知道
+// 该写哪种语法的命令,不必再在描述里反复交代「本机是 PowerShell 不是 cmd」。
+func shellToolName() string {
+	switch detectShell().kind {
+	case shellPS7:
+		return "pwsh"
+	case shellPS5:
+		return "powershell"
+	case shellCmd:
+		return "cmd"
+	}
+	return "sh"
+}
+
+// isShellTool 判断是否为命令执行工具:工具名随本机 shell 变化(pwsh 等),
+// 历史对话里还留有旧名 run_command,一并认作命令工具。
+func isShellTool(name string) bool {
+	return name == "run_command" || name == shellToolName()
 }
 
 // shellLabel 返回给模型与报错文本看的 shell 名称。
@@ -383,7 +404,7 @@ func commandFailureText(waitErr error, out, command, dir string) string {
 	return sb.String()
 }
 
-// resolveWorkdir 解析 run_command 的 workdir 参数,返回真正的执行目录:
+// resolveWorkdir 解析命令工具的 workdir 参数,返回真正的执行目录:
 //   - 空            → 工作区根目录(默认,与改造前行为一致);
 //   - 相对路径      → 相对工作区(如 "frontend"、"build/bin");
 //   - 绝对路径      → 原样使用(允许指向工作区外:权限确认条会原样显示命令行与参数,

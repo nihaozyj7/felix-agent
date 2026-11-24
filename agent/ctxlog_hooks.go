@@ -295,7 +295,7 @@ func textFingerprint(s string) string {
 }
 
 // ctxLogRoundEnd 记录一轮的耗时分段:模型调用 vs 工具执行 vs 等用户确认。
-// 用户体感「一轮对话跑很久」时,靠它判断时间花在模型、工具(如 run_command 长命令)
+// 用户体感「一轮对话跑很久」时,靠它判断时间花在模型、工具(如命令工具长命令)
 // 还是权限确认等待上;estMsgs/msgs 同时给出该轮结束时的上下文体积。
 func ctxLogRoundEnd(req StreamRequest, round int, llmMs, toolMs, askMs int64, totalMs int64, tools int, msgs, estMsgs int) {
 	ctxlog.Emit(req.ConvId, "round_end", map[string]any{

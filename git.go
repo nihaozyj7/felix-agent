@@ -548,7 +548,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	mark("msCand")
 	before := indexHashes(repo, allCandidatePaths(changed, removed))
 	/* 单轮 Add 的路径数明显偏多时单独记一条事件:Add 的成本与「读到的字节数」成正比,
-	 * 某一轮 run_command 跑出大量产物(构建目录、解包结果)是长尾提交的常见起因,
+	 * 某一轮命令工具跑出大量产物(构建目录、解包结果)是长尾提交的常见起因,
 	 * 只有把它单独记下来,事后才能把「卡的那一次」归因到具体某一轮,而不是整体变慢。 */
 	if n := len(changed) + len(removed); n > bulkAddWarnFiles {
 		sp.Field("bulkFiles", n)

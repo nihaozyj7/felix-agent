@@ -8,7 +8,7 @@ package main
  * 每次都要重踩一遍 DPI 缩放、查窗口拿不到 hwnd、脚本异常后窗口残留等坑,
  * 调试脚本的时间远超验证本身。本工具把这些坑固化进 Go 实现。
  *
- * 分工:run_command 跑命令行(静默)、screenshot 拍浏览器页面、desktop 操作真实窗口。
+ * 分工:命令工具 跑命令行(静默)、screenshot 拍浏览器页面、desktop 操作真实窗口。
  *
  * 安全模型(刻意保守):
  *   - 读类(windows / shot / wait)标 ReadOnly,免确认;
@@ -351,7 +351,7 @@ func init() {
 		Name:        "desktop",
 		Description: desktopDescWhat + desktopDescArgs,
 		ReadOnly:    false,
-		// 写类动作会真的动用户的电脑(点鼠标、敲键盘、开关程序),与 run_command
+		// 写类动作会真的动用户的电脑(点鼠标、敲键盘、开关程序),与 命令工具
 		// 同级:auto/ask 模式必须确认一次;yolo 模式放行(见 command_policy.go)。
 		AlwaysAsk: true,
 		ReadOnlyByArgs: func(args json.RawMessage) bool {

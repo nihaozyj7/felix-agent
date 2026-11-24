@@ -512,40 +512,33 @@ func init() {
 		},
 	})
 
+	// 工具名 = 本机 shell 名(pwsh / powershell / cmd / sh):模型看到工具名即知道
+	// 该写哪种语法,描述里不必再交代一遍。
 	registerTool(&Tool{
-		Name:        "run_command",
-		Description: "执行命令行命令。本机 shell 是 PowerShell 7(pwsh),命令写入临时 .ps1 后经 `pwsh -NoProfile -File` 执行,多行脚本可直接写在 command 里。默认在当前对话工作区根目录下执行,可用 workdir 指定子目录。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。抹盘/分区/改引导/关机/删盘根或用户目录/删库这类极危命令会被本地黑名单直接拒绝(不需用户确认),其余命令一律直接执行。",
+		Name:        shellToolName(),
+		Description: fmt.Sprintf("执行本机命令(本机 shell 为 %s,工具名即 shell 名)。命令按该 shell 语法书写,多行脚本可原样写进 command。默认在对话工作区根目录执行,workdir 指定子目录。timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id。只返回命令输出。抹盘/分区/改引导/关机/删盘根或用户目录/删库这类极危命令由本地黑名单直接拒绝。", shellToolName()),
 		ReadOnly:    false,
-		NoConfirm:   true, // 权限不再逐次询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
-		Schema: json.RawMessage(`{
+		NoConfirm:   true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
+		NoTimeout:   true, // 自带超时(最长 30 分钟),引擎不再额外套 300s
+		Schema: json.RawMessage(fmt.Sprintf(`{
 			"type": "object",
 			"properties": {
-				"command": { "type": "string", "description": "要执行的完整命令(PowerShell 语法),如 \"git status\" 或 \"go test ./...\"" },
-				"workdir": { "type": "string", "description": "可选:执行目录。相对路径相对工作区(如 \"frontend\"),也接受绝对路径;不传 = 工作区根目录。要在子目录里执行就直接填它,不要写 \"cd 子目录 && ...\"" },
-				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
-				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
-				"timeout": { "type": "number", "description": "可选:超时秒数,不填 = 30 秒(历史 44% 的调用没填,结果长命令被误杀)。按类型选档:查询类(git status/Get-ChildItem)5~10;构建/单元测试 120~300;首次全量编译、npm install、拉依赖 600;上限 1800。超时被杀后不要原样重试,先调大它,长驻进程改用 background=true" },
-				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id,不等待执行结束" }
+				"command": { "type": "string", "description": "要执行的命令(%s 语法)" },
+				"workdir": { "type": "string", "description": "可选:执行目录(相对工作区,如 \"frontend\";不传 = 工作区根目录)。要在子目录执行就填它,别写 \"cd 子目录 && ...\"" },
+				"timeout": { "type": "number", "description": "可选:超时秒数,默认 30、上限 1800。查询类 5~10,构建/测试 120~300,装依赖 600;超时后调大再试,长驻进程改用 background=true" },
+				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id" }
 			},
-			"required": ["command", "purpose", "impact"]
-		}`),
+			"required": ["command"]
+		}`, shellToolName())),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
 				Command string `json:"command"`
-				Purpose string `json:"purpose"`
-				Impact  string `json:"impact"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(p.Command) == "" {
 				return "", fmt.Errorf("command 不能为空")
-			}
-			if strings.TrimSpace(p.Purpose) == "" {
-				return "", fmt.Errorf("purpose(命令功能说明)必填")
-			}
-			if strings.TrimSpace(p.Impact) == "" {
-				return "", fmt.Errorf("impact(可能造成的后果)必填")
 			}
 			return runCommand(ctx, args)
 		},

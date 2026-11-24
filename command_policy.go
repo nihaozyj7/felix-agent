@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-/* ================= run_command 极危命令黑名单 =================
+/* ================= 命令工具极危命令黑名单 =================
  *
  * 本机是单人自用环境,命令权限**不再逐次询问**(用户明确「审核条给我也不会看」),
  * 只保留一道硬闸:命中黑名单的**极度危险**命令直接拒绝执行,并把原因回给模型。
@@ -365,7 +365,7 @@ func blockedCommandArgs(args json.RawMessage) string {
 // runCommandYoloSkipConfirm 判断工具在 yolo 模式下是否可直接放行(动作级风险):
 // 仅当全局模式为 yolo,且该动作被判定为低危。
 //
-// run_command 已不再逐次询问(见 tools.go 的 NoConfirm),这里只剩 desktop:
+//命令工具已不再逐次询问(见 tools.go 的 NoConfirm),这里只剩 desktop:
 // 写类动作(click/type/key/launch/close…)只影响用户眼前的桌面,不删文件不改代码;
 // yolo 模式本就是「别问我」的语义,再逐次打断会把一串 GUI 冒烟测试变成不停点确认。
 func runCommandYoloSkipConfirm(cfg Settings, tool *Tool, args json.RawMessage, ws string) bool {

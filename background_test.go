@@ -107,8 +107,8 @@ func TestBgLifecycle(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
 
-	out, err := bgCall(t, "run_command", ctx, map[string]any{
-		"command": echoCmd(), "purpose": "测试", "impact": "无", "background": true,
+	out, err := bgCall(t, shellToolName(), ctx, map[string]any{
+		"command": echoCmd(), "background": true,
 	})
 	if err != nil {
 		t.Fatalf("后台启动失败: %v", err)
@@ -146,8 +146,8 @@ func TestBgKill(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
 
-	out, err := bgCall(t, "run_command", ctx, map[string]any{
-		"command": slowCmd(), "purpose": "测试", "impact": "无", "background": true,
+	out, err := bgCall(t, shellToolName(), ctx, map[string]any{
+		"command": slowCmd(), "background": true,
 	})
 	if err != nil {
 		t.Fatalf("后台启动失败: %v", err)
@@ -183,8 +183,8 @@ func TestBgKill(t *testing.T) {
 func TestBgConvIsolation(t *testing.T) {
 	app := NewApp()
 	ctxA := bgCtx(t.TempDir(), "convA", app)
-	out, err := bgCall(t, "run_command", ctxA, map[string]any{
-		"command": echoCmd(), "purpose": "测试", "impact": "无", "background": true,
+	out, err := bgCall(t, shellToolName(), ctxA, map[string]any{
+		"command": echoCmd(), "background": true,
 	})
 	if err != nil {
 		t.Fatalf("后台启动失败: %v", err)
@@ -211,8 +211,8 @@ func TestBgWait(t *testing.T) {
 	app := NewApp()
 	ctx := bgCtx(t.TempDir(), "convA", app)
 
-	out, err := bgCall(t, "run_command", ctx, map[string]any{
-		"command": exit7Cmd(), "purpose": "测试", "impact": "无", "background": true,
+	out, err := bgCall(t, shellToolName(), ctx, map[string]any{
+		"command": exit7Cmd(), "background": true,
 	})
 	if err != nil {
 		t.Fatalf("后台启动失败: %v", err)

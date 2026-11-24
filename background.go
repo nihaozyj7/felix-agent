@@ -17,12 +17,12 @@ import (
 	"felix/agent"
 )
 
-/* ================= 后台任务:run_command background:true =================
+/* ================= 后台任务:命令工具 background:true =================
  *
  * 让 agent 启动长驻进程(如游戏控制程序、本地服务器)后与对话并行运行,
- * 而不是被同步 run_command 阻塞到超时。参考 reasonix 的
+ * 而不是被同步命令工具阻塞到超时。参考 reasonix 的
  * bash(run_in_background) / bash_output / kill_shell / wait 裁剪:
- *   - run_command 增加 background 参数:启动即返回任务 id
+ *   -命令工具增加 background 参数:启动即返回任务 id
  *   - background(action=read):读取任务输出与状态(offset 续读,filter 行过滤)
  *   - background(action=kill):强制终止进程树
  *   - background(action=wait):阻塞等待任务结束
@@ -127,7 +127,7 @@ func (w *bgLineWriter) Flush() {
 
 /* ---------------- 任务与注册表 ---------------- */
 
-// bgTask 一个后台任务(run_command background:true 启动的进程)
+// bgTask 一个后台任务(命令工具 background:true 启动的进程)
 type bgTask struct {
 	id       string // 任务 id,如 bg-<unixnano>
 	convId   string // 所属对话 id(隔离维度)
@@ -340,7 +340,7 @@ func startBackgroundTask(ctx context.Context, command, dir string) (string, erro
 func init() {
 	registerTool(&Tool{
 		Name:        "background",
-		Description: "管理后台任务(run_command 以 background:true 启动的长驻进程):action=read 读输出、action=wait 阻塞等待结束、action=kill 强制终止进程树。task_id 为任务启动时返回的 id。",
+		Description: "管理后台任务(命令工具以 background:true 启动的长驻进程):action=read 读输出、action=wait 阻塞等待结束、action=kill 强制终止进程树。task_id 为任务启动时返回的 id。",
 		ReadOnly:    false,
 		ReadOnlyByArgs: func(args json.RawMessage) bool {
 			var p struct {

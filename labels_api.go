@@ -13,11 +13,14 @@ import (
  * 来源下发给前端,前端只在「拿不到后端数据」时用本地兜底表(纯浏览器预览模式)。
  */
 
-// ToolLabelSets 工具显示名数据(内置工具 / MCP 服务 / MCP 工具)。
+// ToolLabelSets 工具显示名数据(内置工具 / MCP 服务 / MCP 工具 / 本机 shell 名)。
 type ToolLabelSets struct {
 	Builtin    map[string]string            `json:"builtin"`
 	McpServers map[string]string            `json:"mcpServers"`
 	McpTools   map[string]map[string]string `json:"mcpTools"`
+	// Shell 命令执行工具的名字(pwsh / powershell / cmd / sh):它就是本机 shell 名,
+	// 前端据此把「执行命令」类的参数标签、摘要文案对齐到实际工具名。
+	Shell string `json:"shell"`
 }
 
 // ToolLabelSets 返回工具中文显示名表,供前端启动时覆盖本地兜底映射。
@@ -30,6 +33,7 @@ func (a *App) ToolLabelSets() ToolLabelSets {
 		Builtin:    maps.Clone(builtinToolLabels),
 		McpServers: maps.Clone(mcpServerLabels),
 		McpTools:   tools,
+		Shell:      shellToolName(),
 	}
 }
 

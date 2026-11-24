@@ -70,13 +70,13 @@ func TestNoteToolWorkspaceChange(t *testing.T) {
 		t.Fatalf("应只登记 notes/a.md,实得 %v", paths)
 	}
 
-	// run_command → unknown
-	if _, err := a.executeTool(ctx, "run_command", json.RawMessage(
-		`{"command":"echo hi","purpose":"测试","impact":"无"}`)); err != nil {
-		t.Fatalf("run_command 失败: %v", err)
+	// 命令执行 → unknown
+	if _, err := a.executeTool(ctx, shellToolName(), json.RawMessage(
+		`{"command":"echo hi"}`)); err != nil {
+		t.Fatalf("命令执行失败: %v", err)
 	}
 	if _, u := takeDirty(conv); !u {
-		t.Fatal("run_command 后应标记 unknown")
+		t.Fatal("执行命令后应标记 unknown")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestCommitWorkspaceOnlyDirtyPaths(t *testing.T) {
 	}
 }
 
-// TestCommitWorkspaceUnknownChangeFallsBack 执行过 run_command 时回退到遍历兜底,
+// TestCommitWorkspaceUnknownChangeFallsBack 执行过命令时回退到遍历兜底,
 // 命令间接改动的文件也能进版本库
 func TestCommitWorkspaceUnknownChangeFallsBack(t *testing.T) {
 	isolateAppData(t)
@@ -119,9 +119,9 @@ func TestCommitWorkspaceUnknownChangeFallsBack(t *testing.T) {
 	ws := a.CreateWorkspace(conv)
 
 	ctx := toolCtxOf(conv, ws)
-	if _, err := a.executeTool(ctx, "run_command", json.RawMessage(
-		`{"command":"echo x","purpose":"测试","impact":"无"}`)); err != nil {
-		t.Fatalf("run_command 失败: %v", err)
+	if _, err := a.executeTool(ctx, shellToolName(), json.RawMessage(
+		`{"command":"echo x"}`)); err != nil {
+		t.Fatalf("命令执行失败: %v", err)
 	}
 	// 命令「顺带」产生的文件(测试里直接写,模拟命令的副作用)
 	if err := os.WriteFile(filepath.Join(ws, "generated.txt"), []byte("out"), 0o644); err != nil {

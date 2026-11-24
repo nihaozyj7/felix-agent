@@ -17,14 +17,14 @@ func TestSplitCmdSegments(t *testing.T) {
 		want int
 	}{
 		{"echo a", 1},
-		{"echo a | del b", 2},   // 管道
-		{"echo a && del b", 2},  // && 连续连接符(切出空段被过滤)
-		{`echo "a & b"`, 2},     // 引号不保护连接符,实际会执行 b
-		{"echo a & echo b", 2},  // 单 & 分隔
-		{"echo a^&b", 1},        // ^ 转义 &,视为普通字符
-		{"echo a`&b", 1},        // PowerShell 的反引号转义
-		{"echo a; del b", 2},    // 分号
-		{"echo a\n del b", 2},   // 换行
+		{"echo a | del b", 2},  // 管道
+		{"echo a && del b", 2}, // && 连续连接符(切出空段被过滤)
+		{`echo "a & b"`, 2},    // 引号不保护连接符,实际会执行 b
+		{"echo a & echo b", 2}, // 单 & 分隔
+		{"echo a^&b", 1},       // ^ 转义 &,视为普通字符
+		{"echo a`&b", 1},       // PowerShell 的反引号转义
+		{"echo a; del b", 2},   // 分号
+		{"echo a\n del b", 2},  // 换行
 		{"", 0},
 	}
 	for _, c := range cases {
@@ -43,7 +43,7 @@ func TestTokenizeSegment(t *testing.T) {
 		{`echo "hello world" > out.txt`, "echo", []string{"hello world"}}, // 重定向目标不混入参数
 		{`python -c "print(1)"`, "python", []string{"-c", "print(1)"}},
 		{`dir /s /b`, "dir", []string{"/s", "/b"}},
-		{`> out.txt`, "", nil}, // 纯重定向 → 无命令
+		{`> out.txt`, "", nil},                        // 纯重定向 → 无命令
 		{`2>err.txt echo hi`, "echo", []string{"hi"}}, // 自含目标的重定向不影响命令
 	}
 	for _, c := range cases {
@@ -182,16 +182,16 @@ func TestRunCommandBlacklistBlocksExecution(t *testing.T) {
 // yolo 下只剩 desktop 动作免确认;run_command 已由 NoConfirm 处理,不参与。
 func TestRunCommandYoloSkipConfirmDesktopOnly(t *testing.T) {
 	ws := t.TempDir()
-	cmdTool := findBuiltinTool("run_command")
+	cmdTool := findBuiltinTool(shellToolName())
 	if cmdTool == nil {
-		t.Fatal("run_command 缺失")
+		t.Fatal("命令执行工具缺失")
 	}
-	if cmdTool.NoConfirm != true {
-		t.Fatal("run_command 应标记 NoConfirm")
+	if !cmdTool.NoConfirm {
+		t.Fatal("命令执行工具应标记 NoConfirm")
 	}
 	args, _ := json.Marshal(map[string]any{"command": "echo hi"})
 	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, cmdTool, args, ws) {
-		t.Fatal("run_command 不应再走命令级跳过逻辑")
+		t.Fatal("命令工具不应再走命令级跳过逻辑")
 	}
 	if desktopTool := findBuiltinTool("desktop"); desktopTool != nil {
 		if !runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, desktopTool, args, ws) {

@@ -451,13 +451,13 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	}
 }
 
-// run_command 不再逐次询问:连最严格的 ask 模式下也直接执行,不弹确认条
+// 命令工具不再逐次询问:连最严格的 ask 模式下也直接执行,不弹确认条
 func TestCascadeRunCommandNoConfirm(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"Write-Output hi\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
+			fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":%q,"arguments":""}}]}}]}`, shellToolName()),
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"Write-Output hi\",\"timeout\":5}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"执行完毕"}}]}`,
@@ -477,24 +477,24 @@ func TestCascadeRunCommandNoConfirm(t *testing.T) {
 	var got string
 	for _, ev := range collector.events() {
 		if ev.Kind == "tool_ask" {
-			t.Fatalf("run_command 不应弹确认条,却收到 %+v", ev)
+			t.Fatalf("命令工具不应弹确认条,却收到 %+v", ev)
 		}
-		if ev.Kind == "tool_result" && ev.Tool == "run_command" {
+		if ev.Kind == "tool_result" && ev.Tool == shellToolName() {
 			got = ev.Result
 		}
 	}
 	if !strings.Contains(got, "hi") {
-		t.Fatalf("run_command 结果 = %q", got)
+		t.Fatalf("命令结果 = %q", got)
 	}
 }
 
-// run_command 危险模式识别:yolo 模式下低危命令直接执行,不弹窗
+// 命令工具:yolo 模式下低危命令直接执行,不弹窗
 func TestCascadeRunCommandYoloLowRiskAutoRuns(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
+			fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":%q,"arguments":""}}]}}]}`, shellToolName()),
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi\",\"timeout\":5}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"执行完毕"}}]}`,
@@ -517,12 +517,12 @@ func TestCascadeRunCommandYoloLowRiskAutoRuns(t *testing.T) {
 	}
 	var got string
 	for _, ev := range collector.events() {
-		if ev.Kind == "tool_result" && ev.Tool == "run_command" {
+		if ev.Kind == "tool_result" && ev.Tool == shellToolName() {
 			got = ev.Result
 		}
 	}
 	if !strings.Contains(got, "hi") {
-		t.Fatalf("run_command 结果 = %q", got)
+		t.Fatalf("命令结果 = %q", got)
 	}
 }
 

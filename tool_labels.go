@@ -12,23 +12,30 @@ import "felix/builtinmcp"
 
 // builtinToolLabels 内置工具的中文显示名
 var builtinToolLabels = map[string]string{
-	"ls":          "列出目录",
-	"read":        "读取文件",
-	"write":       "写入文件",
-	"edit":        "编辑文件",
-	"glob":        "搜索文件",
-	"grep":        "搜索文本",
-	"memory":      "记忆",
-	"use_skill":   "加载技能",
-	"ask_user":    "向你提问",
-	"show_files":  "展示文件",
-	"run_command": "执行命令",
-	"background":  "后台任务",
-	"view_image":  "读图",
-	"view_video":  "看视频",
-	"web_fetch":   "网页抓取",
-	"screenshot":  "页面截图",
-	"desktop":     "操作桌面",
+	"ls":         "列出目录",
+	"read":       "读取文件",
+	"write":      "写入文件",
+	"edit":       "编辑文件",
+	"glob":       "搜索文件",
+	"grep":       "搜索文本",
+	"memory":     "记忆",
+	"use_skill":  "加载技能",
+	"ask_user":   "向你提问",
+	"show_files": "展示文件",
+	"background": "后台任务",
+	"view_image": "读图",
+	"view_video": "看视频",
+	"web_fetch":  "网页抓取",
+	"screenshot": "页面截图",
+	"desktop":    "操作桌面",
+}
+
+// 命令执行工具的显示名:工具名随探测到的 shell 变化(pwsh/powershell/cmd/sh),
+// 静态表里登记不了,由 init 补上;历史对话里的旧名 run_command 一并保留,
+// 旧气泡照样显示中文。
+func init() {
+	builtinToolLabels[shellToolName()] = "执行命令"
+	builtinToolLabels["run_command"] = "执行命令"
 }
 
 // mcpServerLabels MCP 服务的中文显示名(未登记的沿用服务名本身)

@@ -59,7 +59,7 @@ var promptSpecs = []promptSpec{
 		Key:   "tool_guide",
 		Title: "工具使用约定",
 		Desc:  "工具「怎么用」的策略指引(并行调用、先 grep 再 read、改完就跑检查等);工具描述本身只说明是什么",
-		Vars:  nil,
+		Vars:  []string{"shell 本机 shell 名(即命令工具的名字:pwsh/powershell/cmd/sh)"},
 	},
 	{
 		Key:   "explore_discipline",

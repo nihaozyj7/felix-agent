@@ -21,7 +21,7 @@ import (
  *   - 抓取/搜索结果(web_fetch、内置 MCP 工具):一次性消费为主,阈值内全文
  *     回填,超过阈值落盘成结果文件 + 头部预览(要原文再按路径 read);
  *   - 噪音结果(安装/构建类命令成功、或大量重复行):只回填一行状态,完整输出落盘;
- *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read 头部、run_command 头尾)。
+ *   - 常规结果:≤ 阈值直接回填;超过阈值落盘 + 预览(read 头部、命令工具 头尾)。
  * 预览的定位是「给模型足够线索判断要不要读全文」,不是代替读全文。
  *
  * 摘要压缩(窗口守卫,低频触发):当前实际输入(固定开销 + 消息估算)占完整上下文窗口
@@ -42,7 +42,7 @@ const (
 	toolCacheIndexMax = 12
 	// noiseOutputChars 噪音判定下限:输出短于该值不判噪音(小输出直接回填)
 	noiseOutputChars = 1000
-	// runCmdPreviewHead / runCmdPreviewTail run_command 预览:结论在尾部,头 500 + 尾 2500
+	// runCmdPreviewHead / runCmdPreviewTail命令工具预览:结论在尾部,头 500 + 尾 2500
 	runCmdPreviewHead = 500
 	runCmdPreviewTail = 2500
 	// compactKeepTurns 压缩时保底保留的最近回合数(最近一个完整回合 + 当前 prompt 回合)
@@ -77,7 +77,7 @@ const (
 // go 单独分支(仅 get/mod/install/build,不含 test——测试输出必须完整保留)。
 var noiseCommandRe = regexp.MustCompile(`(?i)^\s*((npm|pnpm|yarn|bun|pip|pip3|pipenv|poetry|cargo|apt|apt-get|brew)\s+(install|add|update|upgrade|build|i|b)|go\s+(get|mod|install|build))\b`)
 
-// isNoiseCommand 判断 run_command 的参数是否为安装/构建类命令(解析失败保守返回 false)
+// isNoiseCommand 判断命令工具的参数是否为安装/构建类命令(解析失败保守返回 false)
 func isNoiseCommand(args json.RawMessage) bool {
 	var p struct {
 		Command string `json:"command"`
@@ -208,7 +208,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
-	if (toolName == "run_command" && isNoiseCommand(args) && len([]rune(result)) > noiseOutputChars) || isRepeatLineNoise(result) {
+	if (isShellTool(toolName) && isNoiseCommand(args) && len([]rune(result)) > noiseOutputChars) || isRepeatLineNoise(result) {
 		if path, werr := writeToolCache(convId, toolName, args, result); werr == nil {
 			return fmt.Sprintf("(输出共 %d 行 / %d 字符,已省略。完整输出已保存: %s,确需查看可用 read 读取。)",
 				countLines(result), len([]rune(result)), path), path
@@ -219,7 +219,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		return result, ""
 	}
 	var preview string
-	if toolName == "run_command" {
+	if isShellTool(toolName) {
 		preview = dynamicHeadTail(result)
 	} else {
 		preview = headPreview(result, dynamicPreviewChars())

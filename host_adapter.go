@@ -105,7 +105,8 @@ func (a *App) SystemContext(ws string) string {
 	}
 	// 工具使用约定:工具「怎么用」属于 system prompt 的职责,
 	// 工具描述只说明自己是什么(片段 prompts/tool_guide.md,用户可覆盖)。
-	if guide := strings.TrimSpace(promptText("tool_guide", nil)); guide != "" {
+	// 命令工具的名字随本机 shell 变化,片段里用 {{.shell}} 引用。
+	if guide := strings.TrimSpace(promptText("tool_guide", map[string]any{"shell": shellToolName()})); guide != "" {
 		sb.WriteString(guide)
 		sb.WriteString("\n\n")
 	}
@@ -170,7 +171,7 @@ func (a *App) OutsideWriteTarget(tool string, args json.RawMessage, ws string) s
 }
 
 // CommandYoloSkip 判断工具在 yolo 模式下是否可直接放行(动作级风险)。
-// run_command 不再走这条路径(它已 NoConfirm,恒放行),剩下的是 desktop。
+//命令工具不再走这条路径(它已 NoConfirm,恒放行),剩下的是 desktop。
 func (a *App) CommandYoloSkip(cfg agent.Config, tool *agent.Tool, args json.RawMessage, ws string) bool {
 	if cfg.PermissionMode != "yolo" || tool.Name != "desktop" {
 		return false
@@ -200,7 +201,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
 }
 
-// RegisterBgTask 注册后台任务(工具 handler 经此登记 run_command background 任务)。
+// RegisterBgTask 注册后台任务(工具 handler 经此登记命令工具background 任务)。
 func (a *App) RegisterBgTask(task agent.BgTask) {
 	if t, ok := task.(*bgTask); ok {
 		a.registerBgTask(t)
