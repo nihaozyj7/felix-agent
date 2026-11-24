@@ -88,7 +88,7 @@ const kvToText = (kv?: Record<string, string>): string =>
   kv ? Object.entries(kv).map(([k, v]) => `${k}=${v}`).join('\n') : '';
 
 /* ---- 内置工具清单(设置界面开关用;readOnly 只影响权限下拉是否可用) ---- */
-const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean }[] = [
+const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean; alwaysAuto?: boolean }[] = [
   { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
   { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
   { name: 'view_image', desc: '查看图片真实内容(模型支持读图时直接附到上下文,否则交给设置中的读图模型代看)', readOnly: true },
@@ -100,7 +100,7 @@ const BUILTIN_TOOLS: { name: string; desc: string; readOnly?: boolean; alwaysAsk
   { name: 'grep', desc: '递归搜索文本', readOnly: true },
   { name: 'memory', desc: '读写长期记忆(add 记住 / remove 删除;scope: project 工作区 / global 全局)' },
   { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
-  { name: 'run_command', desc: '执行命令行命令(yolo 低危放行,高危仍确认;background 可后台启动)', alwaysAsk: true },
+  { name: 'run_command', desc: '执行命令行命令(本机 shell 为 PowerShell 7;极危命令由本地黑名单直接拒绝,其余不再逐次确认;background 可后台启动)', alwaysAuto: true },
   { name: 'background', desc: '管理后台任务(action: read 读输出 / wait 等结束 / kill 终止;read、wait 免确认,仅 kill 需确认)' },
   { name: 'web_fetch', desc: '抓取网页转 Markdown 正文(HTTP 直取,JS 页面自动用无头浏览器渲染)', readOnly: true },
   { name: 'show_files', desc: '把成果文件作为交付物展示给用户(卡片可查看内容/预览/打开/另存/打开所在位置;仅在真正交付时调用)', readOnly: true },
@@ -1755,9 +1755,9 @@ const sendHint = computed(
               </div>
               <select
                 class="qs-input perm"
-                :value="t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
-                :disabled="!!t.readOnly || !!t.alwaysAsk"
-                :title="t.readOnly ? '只读工具默认放行' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
+                :value="t.alwaysAuto ? 'auto' : t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
+                :disabled="!!t.readOnly || !!t.alwaysAsk || !!t.alwaysAuto"
+                :title="t.readOnly ? '只读工具默认放行' : t.alwaysAuto ? '该工具不再逐次确认(极危命令由本地黑名单直接拒绝),此设置不生效' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
                 :aria-label="`${t.name} 权限`"
                 @change="setToolPerm(t.name, ($event.target as HTMLSelectElement).value as 'auto' | 'ask')"
               >

@@ -169,12 +169,13 @@ func (a *App) OutsideWriteTarget(tool string, args json.RawMessage, ws string) s
 	return outsideWriteTarget(tool, args, ws)
 }
 
-// CommandYoloSkip 判断 run_command 在 yolo 模式下是否可直接放行(命令级风险)。
+// CommandYoloSkip 判断工具在 yolo 模式下是否可直接放行(动作级风险)。
+// run_command 不再走这条路径(它已 NoConfirm,恒放行),剩下的是 desktop。
 func (a *App) CommandYoloSkip(cfg agent.Config, tool *agent.Tool, args json.RawMessage, ws string) bool {
-	if tool.Name != "run_command" || cfg.PermissionMode != "yolo" {
+	if cfg.PermissionMode != "yolo" || tool.Name != "desktop" {
 		return false
 	}
-	return classifyCommandArgs(args, ws) == CommandRiskLow
+	return true
 }
 
 // ToolLabel 返回工具的可读显示名:内置工具取中文名,MCP 工具为「服务 / 工具」;未知工具返回空。

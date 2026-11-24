@@ -62,6 +62,6 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 ## Conventions
 
 - Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/` 引擎、`webdoc/` 抓取、`builtinmcp/` 内置 MCP server),注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
-- 工具权限:只读默认放行;写操作默认受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试),目标在工作区外时强制弹一次确认条(与权限模式无关),用户允许后放行(对话开启「自动批准」时由前端自动应答);`run_command` 必须提供 `command`/`purpose`/`impact` 且需用户确认
+- 工具权限:只读默认放行;写操作默认受工作区约束(逃逸拒绝,见 `pathInWorkspace` 测试),目标在工作区外时强制弹一次确认条(与权限模式无关),用户允许后放行(对话开启「自动批准」时由前端自动应答);`run_command` 必须提供 `command`/`purpose`/`impact`,并标记 `NoConfirm`——不再逐次询问用户,危险命令只由 `command_policy.go` 的极危黑名单硬拦(命中即拒绝执行,原因回给模型)
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` localStorage key;样式用 CSS 变量,勿硬编码颜色
 - 暴露给前端的功能实现为 `App` 的方法(可放任意 .go 文件,`main.go` 绑定 `app` 实例,前端 `window.go` 自动可见)

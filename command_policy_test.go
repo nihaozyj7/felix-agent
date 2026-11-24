@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-/* ================= command_policy:危险模式识别测试 ================= */
+/* ================= command_policy:极危命令黑名单测试 ================= */
 
 func TestSplitCmdSegments(t *testing.T) {
 	cases := []struct {
@@ -16,9 +19,10 @@ func TestSplitCmdSegments(t *testing.T) {
 		{"echo a", 1},
 		{"echo a | del b", 2},   // 管道
 		{"echo a && del b", 2},  // && 连续连接符(切出空段被过滤)
-		{`echo "a & b"`, 2},     // cmd 语义:引号不保护 &,实际会执行 b
+		{`echo "a & b"`, 2},     // 引号不保护连接符,实际会执行 b
 		{"echo a & echo b", 2},  // 单 & 分隔
 		{"echo a^&b", 1},        // ^ 转义 &,视为普通字符
+		{"echo a`&b", 1},        // PowerShell 的反引号转义
 		{"echo a; del b", 2},    // 分号
 		{"echo a\n del b", 2},   // 换行
 		{"", 0},
@@ -52,12 +56,13 @@ func TestTokenizeSegment(t *testing.T) {
 
 func TestNormalizeCmdName(t *testing.T) {
 	cases := map[string]string{
-		"del":                        "del",
+		"del":                         "del",
 		`C:\Windows\System32\del.exe`: "del",
-		"/usr/bin/rm":                "rm",
-		"@echo":                      "echo",
-		"Remove-Item":                "remove-item",
-		"PYTHON.EXE":                 "python",
+		"/usr/bin/rm":                 "rm",
+		"@echo":                       "echo",
+		"& Remove-Item":               "remove-item", // PowerShell 的调用运算符
+		"Remove-Item":                 "remove-item",
+		"PYTHON.EXE":                  "python",
 	}
 	for in, want := range cases {
 		if got := normalizeCmdName(in); got != want {
@@ -66,133 +71,134 @@ func TestNormalizeCmdName(t *testing.T) {
 	}
 }
 
-func TestClassifyCommand(t *testing.T) {
-	ws := t.TempDir()
-	low := []string{
-		"dir",
+// 极度危险的命令必须被拦(口径:一次误操作就不可挽回)。
+func TestBlockedCommandBanned(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	cases := []string{
+		// 抹盘/分区/引导
+		"format C:",
+		"diskpart",
+		"bcdedit /set {default} safeboot minimal",
+		"bootrec /fixmbr",
+		"mkfs.ext4 /dev/sdb",
+		"dd if=/dev/zero of=/dev/sda",
+		"Clear-Disk -Number 1 -RemoveData",
+		"vssadmin delete shadows /all",
+		// 关机/重启
+		"shutdown /s /t 0",
+		"shutdown -h now",
+		"Stop-Computer",
+		"Restart-Computer -Force",
+		// 删根/系统目录/用户主目录
+		"rm -rf /",
+		"rm -rf ~",
+		"rm -rf .",
+		"rm -rf C:\\",
+		"Remove-Item -Recurse -Force C:\\Windows",
+		`del /s /q C:\`,
+		"rmdir /s /q C:\\Users",
+		"rm -rf " + home,
+		"rm -rf --no-preserve-root /",
+		// 删库
+		`mysql -e "drop database prod"`,
+		"psql -c 'DROP SCHEMA public CASCADE'",
+		// 包装器里藏着的危险命令
+		`cmd /c del /s /q C:\`,
+		`pwsh -Command "Remove-Item C:\ -Recurse -Force"`,
+		`bash -c "rm -rf /"`,
+		"echo hi; rm -rf /",
+		"echo hi | rm -rf /",
+	}
+	for _, c := range cases {
+		if reason := blockedCommand(c); reason == "" {
+			t.Errorf("blockedCommand(%q) 应拦截,实际放行", c)
+		}
+	}
+}
+
+// 有风险但影响局部/可恢复的操作不拦:拦了只会让模型反复换写法。
+func TestBlockedCommandAllowed(t *testing.T) {
+	cases := []string{
 		"git status",
-		`git commit -am "fix bug"`,
-		"npm install axios",
-		"python test.py",
+		"npm run build",
 		"go test ./...",
-		"git diff",
-		"cd ..", // cd 只读豁免
-		`echo C:\Windows`, // echo 打印路径无害
-		"echo hi > out.txt", // 重定向到工作区内文件
-		`node .\script.js`, // 工作区内相对路径
-		"2>&1 echo hi", // 重定向转接,命令本身低危
-		// 包装器的可靠低危形态(无选项,脚本明确且低危)
+		"git reset --hard HEAD",
+		"git push --force origin main",
+		"taskkill /f /im notepad.exe",
+		"rm -rf node_modules",
+		"rm -rf ./dist",
+		"Remove-Item -Recurse -Force ./dist",
+		"del /q temp.txt",
+		"echo hi > out.txt",
+		"shutdown /a", // 取消关机是无害动作
+		"Write-Output hello",
+		`pwsh -Command "Get-Date"`,
 		"cmd /c dir",
 		`bash -c "echo hi"`,
-		`powershell -Command "Get-Date"`,
-		"ssh host ls", // host 后脚本低危
-		"ssh host",    // 无脚本
-		"wsl echo hi",
-		"docker ps",             // 非执行形态
-		"docker exec web echo hi",
-		"kubectl exec pod -- echo hi",
+		"Get-ChildItem | Select-Object -First 5",
 	}
-	high := []string{
-		"del /q temp.txt",
-		"Remove-Item -Recurse -Force x",
-		"rm -rf temp",
-		"git push --force origin main",
-		"git reset --hard HEAD",
-		"git clean -fd",
-		"git checkout -- .",
-		"npm publish",
-		"pip uninstall requests",
-		"docker system prune -f",
-		"docker rm -f web",
-		"taskkill /f /im notepad.exe",
-		"mysql -e \"DROP DATABASE x\"",
-		"reg delete HKLM\\Software\\X",
-		"mkfs.ext4 /dev/sdb",
-		"echo hi | rm -rf /tmp", // 管道第二段命中
-		`python C:\Windows\evil.py`, // 工作区外绝对路径
-		"echo hi > C:\\Windows\\evil.txt", // 重定向越界
-		"git -C .. status", // .. 越界
-		// review 回归:cmd 引号不保护连接符 / shell 包装器 / 纯重定向 / 根路径
-		`echo "x & rm -rf /tmp"`, // 引号内 & 在 cmd 中会执行 rm
-		"cmd /c del /q temp.txt", // 包装器绕过
-		`powershell -Command "Remove-Item C:\Windows\x"`,
-		`bash -c "rm -rf /tmp"`,
-		`> C:\Windows\evil.txt`, // 纯重定向段(无命令名)
-		// review 二轮:带引号重定向目标 / docker exec / wsl / %变量 / find
-		`echo hi > "C:\Windows\evil.txt"`, // 引号包裹的重定向目标
-		"docker exec web rm -rf /data",   // docker exec 内命令
-		"wsl rm -rf /tmp",                // wsl 脚本提取
-		"ssh host rm -rf /tmp",           // ssh:host 后才是脚本
-		"kubectl exec pod -- rm -rf /data", // kubectl exec
-		"copy %TEMP%\\x.txt .",           // %VAR% 无法验证
-		"find . -delete",                 // find 删除
-		"find . -exec rm {} \\;",
-		// review 三轮:带选项的包装器无法可靠定位命令起点 → 一律高危
-		`ssh -L 8080:localhost:80 host rm -rf /tmp`,
-		`ssh -p 2222 host "rm -rf /tmp"`,
-		"wsl -d Ubuntu rm -rf /tmp",
-		"docker exec -e FOO=bar web rm -rf /data",
-		"kubectl exec -c web pod -- rm -rf /data",
-		"bash script.sh", // 执行脚本文件,内容无法静态分析
-		"powershell script.ps1",
-	}
-	for _, c := range low {
-		if got := classifyCommand(c, ws); got != CommandRiskLow {
-			t.Errorf("classifyCommand(%q) = %v, want LOW", c, got)
-		}
-	}
-	for _, c := range high {
-		if got := classifyCommand(c, ws); got != CommandRiskHigh {
-			t.Errorf("classifyCommand(%q) = %v, want HIGH", c, got)
+	for _, c := range cases {
+		if reason := blockedCommand(c); reason != "" {
+			t.Errorf("blockedCommand(%q) 误拦(%s)", c, reason)
 		}
 	}
 }
 
-func TestClassifyCommandArgsEdge(t *testing.T) {
-	// 参数缺失 / 非法 JSON / command 为空 → 一律高危(宁可多问)
+func TestDangerousDeleteTarget(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	bad := []string{"/", `C:\`, "C:", "*", ".", "..", "~", "%USERPROFILE%", home,
+		`C:\Windows`, `C:\Program Files`}
+	good := []string{"", "temp.txt", "./dist", `C:\proj\app\build`, "node_modules", "/tmp/x"}
+	for _, s := range bad {
+		if !dangerousDeleteTarget(s) {
+			t.Errorf("dangerousDeleteTarget(%q) 应为危险", s)
+		}
+	}
+	for _, s := range good {
+		if dangerousDeleteTarget(s) {
+			t.Errorf("dangerousDeleteTarget(%q) 不应判危险", s)
+		}
+	}
+}
+
+// 命中黑名单时命令不会被执行:错误文本要说清原因并提示不要重试。
+// 用 Windows 上不存在的 mkfs 做样本来保证「万一漏拦也不会真跑」。
+func TestRunCommandBlacklistBlocksExecution(t *testing.T) {
 	ws := t.TempDir()
-	if got := classifyCommandArgs(nil, ws); got != CommandRiskHigh {
-		t.Errorf("nil args = %v, want HIGH", got)
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	args, _ := json.Marshal(map[string]any{"command": "mkfs.ext4 /dev/sdb", "timeout": 5})
+	_, err := runCommand(ctx, args)
+	if err == nil {
+		t.Fatal("极危命令应被拒绝")
 	}
-	if got := classifyCommandArgs(json.RawMessage(`{"timeout":5}`), ws); got != CommandRiskHigh {
-		t.Errorf("缺 command = %v, want HIGH", got)
-	}
-	if got := classifyCommandArgs(json.RawMessage(`{bad`), ws); got != CommandRiskHigh {
-		t.Errorf("坏 JSON = %v, want HIGH", got)
-	}
-	if got := classifyCommandArgs(json.RawMessage(`{"command":""}`), ws); got != CommandRiskHigh {
-		t.Errorf("空 command = %v, want HIGH", got)
+	msg := err.Error()
+	for _, want := range []string{"黑名单", "格式化文件系统", "mkfs.ext4"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("拒绝文本缺少 %q,实际:\n%s", want, msg)
+		}
 	}
 }
 
-func TestRunCommandYoloSkipConfirm(t *testing.T) {
-	tool := findBuiltinTool("run_command")
-	if tool == nil {
+// yolo 下只剩 desktop 动作免确认;run_command 已由 NoConfirm 处理,不参与。
+func TestRunCommandYoloSkipConfirmDesktopOnly(t *testing.T) {
+	ws := t.TempDir()
+	cmdTool := findBuiltinTool("run_command")
+	if cmdTool == nil {
 		t.Fatal("run_command 缺失")
 	}
-	ws := t.TempDir()
-	lowArgs, _ := json.Marshal(map[string]any{"command": "echo hi", "purpose": "x", "impact": "y", "timeout": 5})
-	highArgs, _ := json.Marshal(map[string]any{"command": "rm -rf temp", "purpose": "x", "impact": "y", "timeout": 5})
-	badArgs := json.RawMessage(`{"timeout":5}`)
-
-	if !runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, tool, lowArgs, ws) {
-		t.Fatal("yolo + 低危命令应放行")
+	if cmdTool.NoConfirm != true {
+		t.Fatal("run_command 应标记 NoConfirm")
 	}
-	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, tool, highArgs, ws) {
-		t.Fatal("yolo + 高危命令不应放行")
+	args, _ := json.Marshal(map[string]any{"command": "echo hi"})
+	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, cmdTool, args, ws) {
+		t.Fatal("run_command 不应再走命令级跳过逻辑")
 	}
-	if runCommandYoloSkipConfirm(Settings{PermissionMode: "auto"}, tool, lowArgs, ws) {
-		t.Fatal("auto 模式应保持全确认")
-	}
-	if runCommandYoloSkipConfirm(Settings{PermissionMode: "ask"}, tool, lowArgs, ws) {
-		t.Fatal("ask 模式应保持全确认")
-	}
-	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, tool, badArgs, ws) {
-		t.Fatal("参数缺失应按高危处理,不应放行")
-	}
-	if other := findBuiltinTool("write"); other != nil {
-		if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, other, lowArgs, ws) {
-			t.Fatal("非 run_command 工具不受命令风险影响")
+	if desktopTool := findBuiltinTool("desktop"); desktopTool != nil {
+		if !runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, desktopTool, args, ws) {
+			t.Fatal("yolo 模式下 desktop 应免确认")
+		}
+		if runCommandYoloSkipConfirm(Settings{PermissionMode: "ask"}, desktopTool, args, ws) {
+			t.Fatal("非 yolo 模式 desktop 仍应确认")
 		}
 	}
 }
