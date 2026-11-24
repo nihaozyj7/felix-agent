@@ -514,17 +514,17 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令(默认在当前对话工作区根目录下,可用 workdir 指定子目录)。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
+		Description: "执行命令行命令。本机 shell 是 PowerShell 7(pwsh),命令写入临时 .ps1 后经 `pwsh -NoProfile -File` 执行,多行脚本可直接写在 command 里。默认在当前对话工作区根目录下执行,可用 workdir 指定子目录。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
 		ReadOnly:    false,
 		AlwaysAsk:   true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"command": { "type": "string", "description": "要执行的完整命令,如 \"dir\" 或 \"go test ./...\"" },
+				"command": { "type": "string", "description": "要执行的完整命令(PowerShell 语法),如 \"git status\" 或 \"go test ./...\"" },
 				"workdir": { "type": "string", "description": "可选:执行目录。相对路径相对工作区(如 \"frontend\"),也接受绝对路径;不传 = 工作区根目录。要在子目录里执行就直接填它,不要写 \"cd 子目录 && ...\"" },
 				"purpose": { "type": "string", "description": "执行这个命令的目的/功能说明" },
 				"impact": { "type": "string", "description": "执行后可能造成的后果,如 \"会删除 build 目录下的产物\"" },
-				"timeout": { "type": "number", "description": "可选:超时秒数,不填 = 30 秒(历史 44% 的调用没填,结果长命令被误杀)。按类型选档:查询类(dir/type/git status)5~10;构建/单元测试 120~300;首次全量编译、npm install、拉依赖 600;上限 1800。超时被杀后不要原样重试,先调大它,长驻进程改用 background=true" },
+				"timeout": { "type": "number", "description": "可选:超时秒数,不填 = 30 秒(历史 44% 的调用没填,结果长命令被误杀)。按类型选档:查询类(git status/Get-ChildItem)5~10;构建/单元测试 120~300;首次全量编译、npm install、拉依赖 600;上限 1800。超时被杀后不要原样重试,先调大它,长驻进程改用 background=true" },
 				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id,不等待执行结束" }
 			},
 			"required": ["command", "purpose", "impact"]

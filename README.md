@@ -39,7 +39,7 @@
 ├── tools_extra.go      # 增强工具:glob / edit
 ├── file_write.go       # 工具写文件:原子写(临时文件+rename)、权限沿用、非 UTF-8 文本校验
 ├── panic_guard.go      # 常驻 goroutine 的 panic 隔离(safeGo),避免单个 panic 让应用闪退
-├── command.go          # run_command 执行:cmd/sh 子进程、超时、进程树强杀、输出编码
+├── command.go          # run_command 执行:pwsh/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
 ├── background.go       # 后台任务:run_command background:true + background(action=read/wait/kill)
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + memory 工具(action=add/remove)
@@ -212,7 +212,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `read` | 读文件:默认全文(单次最多 **100000 字符**,超出截断);`start_line/end_line` 行号区间读取并翻页大文件;图片文件只提示「这是图片」,看图走 `view_image` | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
-| `run_command` | 执行命令(cmd/sh);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存;执行前需确认 | tools.go + command.go + command_policy.go + background.go |
+| `run_command` | 执行命令(Windows 用 PowerShell 7 `pwsh`,其余用 sh;探测不到 PowerShell 才回退 cmd);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;多行脚本可内联(落成临时 .ps1 执行);**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default,allowOther,showIf}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);`allowOther` 在选项末尾追加「其他…」自由输入行;`showIf={id,values}` 让该题只在父题选中指定值时出现(不满足则整题不渲染、不计必填);表单末尾**恒提供一个「补充说明」自由输入框**(可选)。前端回传结构化 JSON(`formanswers.go`:每题带 `id`/`values`,未展示的条件题标 `skipped`),宿主渲染成带 id 的可读文本交给模型;用户**取消/超时都不算工具失败**(回传取消说明 + 已填内容,模型可换问法或继续) | tools_extra.go + formanswers.go |

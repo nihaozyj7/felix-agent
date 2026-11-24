@@ -26,7 +26,7 @@ const (
 	maxCommandTimeout     = 30 * time.Minute
 
 	// 超时/取消后等进程真正退出的宽限期,以及进程退出后等管道关闭的宽限期。
-	// 后者是必须的:命令里若拉起了 GUI 程序(如 build\app.exe),cmd.exe 会立刻
+	// 后者是必须的:命令里若拉起了 GUI 程序(如 build\app.exe),shell 会立刻
 	// 退出而那个程序仍继承着 stdout 管道,os/exec 的 Wait 等不到 EOF 就永远挂住
 	// —— 这正是「超时 60s 却卡半小时」的根因。
 	commandKillGrace = 5 * time.Second
@@ -47,47 +47,160 @@ const (
 	commandTruncTailRunes = 2000
 )
 
-// newShellCommand 构造执行命令的子进程(Windows 用 cmd /c 执行临时批处理,
-// 其余平台用 sh -c),工作目录为 ws。返回 cmd 与清理函数(删除临时脚本,
-// 必须在进程退出后调用,避免 Windows 下 cmd 尚未读完脚本就删的竞态)。
-func newShellCommand(command, ws string) (*exec.Cmd, func(), error) {
-	cleanup := func() {}
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		// 直接经 cmd /c 传递含引号命令时,Go 的 \" 转义与 cmd 的引号规则冲突,
-		// 会把 python -c "..." 这类命令拆坏,故写入临时 .cmd 批处理再执行。
-		// 注意不能带 UTF-8 BOM:中文系统 cmd 按 GBK 读取批处理,BOM 会被解码成
-		// "锘緻" 前缀,把 @echo off 破坏成非法命令。
-		// 方案:无 BOM 的 UTF-8 文件。前两行(@echo off / chcp 65001)是 ASCII,
-		// 初始代码页下正常执行;chcp 65001 切到 UTF-8 后,后续命令行(可含中文)
-		// 按 UTF-8 解析,子进程输出也走 UTF-8。
-		// 临时批处理写到系统 %TEMP%(随机名,0600):避免落入工作区被 git 收录,
-		// 也避免脚本内容(含命令)残留在对话历史快照里。
-		tmp, err := os.CreateTemp("", "felix-cmd-*.cmd")
-		if err != nil {
-			return nil, cleanup, err
+// shellKind 本机 shell 类型(run_command 用哪种 shell 解释命令)。
+type shellKind int
+
+const (
+	shellPosix shellKind = iota // 非 Windows:sh -c
+	shellPS7                    // Windows:pwsh(PowerShell 7),执行临时 .ps1
+	shellPS5                    // Windows:powershell(PowerShell 5.1),执行临时 .ps1
+	shellCmd                    // Windows 兜底:cmd /c 执行临时 .cmd
+)
+
+// shellInfo 探测结果:类型 + 可执行文件路径。
+type shellInfo struct {
+	kind shellKind
+	path string
+}
+
+var (
+	shellOnce  sync.Once
+	shellCache shellInfo
+)
+
+// detectShell 探测本机 shell:Windows 优先 PowerShell 7(pwsh),其次 Windows
+// PowerShell 5.1,最后回退 cmd.exe;其他平台用 sh。结果缓存(进程生命周期内
+// PATH 不会变),代价只有首次一次 LookPath。
+//
+// 为什么不再固定用 cmd.exe:本机是单人自用环境,PATH 上必有 pwsh,
+// 而 cmd 的引号/编码/语法坑(见下)远多于 PowerShell。
+func detectShell() shellInfo {
+	shellOnce.Do(func() {
+		if runtime.GOOS != "windows" {
+			shellCache = shellInfo{kind: shellPosix, path: "sh"}
+			return
 		}
-		script := tmp.Name()
-		cleanup = func() { os.Remove(script) }
-		if _, err := tmp.Write([]byte("@echo off\r\nchcp 65001 >nul\r\n" + command + "\r\n")); err != nil {
-			tmp.Close()
-			cleanup()
-			return nil, func() {}, err
+		cands := []struct {
+			kind shellKind
+			name string
+		}{
+			{shellPS7, "pwsh"},
+			{shellPS5, "powershell"},
+			{shellCmd, "cmd"},
 		}
-		if err := tmp.Close(); err != nil {
-			cleanup()
-			return nil, func() {}, err
+		for _, c := range cands {
+			if p, err := exec.LookPath(c.name); err == nil {
+				shellCache = shellInfo{kind: c.kind, path: p}
+				return
+			}
 		}
-		cmd = exec.Command("cmd", "/c", script)
-		// 隐藏命令行窗口:应用是 GUI 程序,不让 cmd 派生新控制台窗口闪现。
-		// 具体平台差异见 proc_windows.go / proc_other.go。
-		configureShellCommand(cmd)
-		// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8
-		cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
-	} else {
-		cmd = exec.Command("sh", "-c", command)
-		configureShellCommand(cmd)
+		shellCache = shellInfo{kind: shellCmd, path: "cmd"}
+	})
+	return shellCache
+}
+
+// shellLabel 返回给模型与报错文本看的 shell 名称。
+func shellLabel(k shellKind) string {
+	switch k {
+	case shellPS7:
+		return "PowerShell 7(pwsh)"
+	case shellPS5:
+		return "Windows PowerShell 5.1"
+	case shellCmd:
+		return "cmd.exe"
 	}
+	return "sh"
+}
+
+// PowerShell 脚本前后缀。
+//   - $ErrorActionPreference 保持 Continue:让错误照样打到 stderr,模型能看到;
+//   - Console.OutputEncoding 设为 UTF-8:否则中文输出按系统代码页(OEM/GBK)
+//     写进管道,回来是乱码;
+//   - $ProgressPreference 关掉进度条:Invoke-WebRequest 之类的进度会刷满 stderr;
+//   - 尾部补 exit $LASTEXITCODE:pwsh -File 本身不传递原生命令的退出码
+//     (git/go/npm 失败也返回 0),不补的话工具会把失败当成功。
+const (
+	psPrelude  = "$ErrorActionPreference = 'Continue'\r\n$ProgressPreference = 'SilentlyContinue'\r\n[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
+	psEpilogue = "\r\nif ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\r\n"
+)
+
+// newShellCommand 构造执行命令的子进程。Windows 上把命令写入临时 .ps1 交给
+// PowerShell 执行(探测不到 PowerShell 才回退 cmd /c + 临时 .cmd);其他平台
+// 用 sh -c。工作目录为 ws;返回 cmd 与清理函数(删除临时脚本,必须在进程退出
+// 后调用,避免解释器尚未读完脚本就被删的竞态)。
+func newShellCommand(command, ws string) (*exec.Cmd, func(), error) {
+	si := detectShell()
+	switch si.kind {
+	case shellPosix:
+		cmd := exec.Command("sh", "-c", command)
+		configureShellCommand(cmd)
+		cmd.Dir = ws
+		return cmd, func() {}, nil
+	case shellCmd:
+		return newCmdShellCommand(command, ws)
+	}
+	return newPSShellCommand(command, ws, si)
+}
+
+// newPSShellCommand 把命令写成临时 .ps1 后交给 PowerShell 执行。
+//
+// 用 -File 而不是 -Command:命令含引号/换行时,-Command 的引号转义与 Go 侧
+// 转义会打架(与当初 cmd 不用 /c 直传是同一个坑);写文件还能让多行脚本原样
+// 执行,不必折成一行。
+//
+// 脚本带 UTF-8 BOM:Windows PowerShell 5.1 读无 BOM 文件按 ANSI(中文系统为
+// GBK)解码,中文会烂;PowerShell 7 也正确跳过 BOM。临时脚本落在系统 %TEMP%,
+// 避免落入工作区被 git 收录、也避免命令内容残留在对话快照里。
+func newPSShellCommand(command, ws string, si shellInfo) (*exec.Cmd, func(), error) {
+	tmp, err := os.CreateTemp("", "felix-cmd-*.ps1")
+	if err != nil {
+		return nil, func() {}, err
+	}
+	script := tmp.Name()
+	cleanup := func() { os.Remove(script) }
+	if _, err := tmp.WriteString("\ufeff" + psPrelude + command + psEpilogue); err != nil {
+		tmp.Close()
+		cleanup()
+		return nil, func() {}, err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	cmd := exec.Command(si.path, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script)
+	// 隐藏控制台窗口:应用是 GUI 程序,不让 shell 派生新窗口闪现(见 proc_windows.go)。
+	configureShellCommand(cmd)
+	// python 在管道模式下默认按 locale 编码(GBK)输出,强制 UTF-8;
+	// NO_COLOR 关掉 PowerShell 7 的 ANSI 上色——错误信息里的 \x1b[31;1m 之类
+	// 会当成正文塞给模型,既占 token 又干扰阅读。
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "NO_COLOR=1")
+	cmd.Dir = ws
+	return cmd, cleanup, nil
+}
+
+// newCmdShellCommand 是探测不到 PowerShell 时的兜底:cmd /c 执行临时批处理。
+// 注意不能带 UTF-8 BOM:中文系统 cmd 按 GBK 读取批处理,BOM 会被解码成
+// "锘緻" 前缀,把 @echo off 破坏成非法命令。前两行是 ASCII,初始代码页下正常
+// 执行;chcp 65001 切到 UTF-8 后,后续命令行(可含中文)按 UTF-8 解析。
+func newCmdShellCommand(command, ws string) (*exec.Cmd, func(), error) {
+	tmp, err := os.CreateTemp("", "felix-cmd-*.cmd")
+	if err != nil {
+		return nil, func() {}, err
+	}
+	script := tmp.Name()
+	cleanup := func() { os.Remove(script) }
+	if _, err := tmp.WriteString("@echo off\r\nchcp 65001 >nul\r\n" + command + "\r\n"); err != nil {
+		tmp.Close()
+		cleanup()
+		return nil, func() {}, err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return nil, func() {}, err
+	}
+	cmd := exec.Command("cmd", "/c", script)
+	configureShellCommand(cmd)
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	cmd.Dir = ws
 	return cmd, cleanup, nil
 }
@@ -234,7 +347,7 @@ func isNoOutput(out string) bool {
 //
 // 失败且没有任何输出时只回一句 "exit status 1",等于让模型盲试:历史数据里
 // 381 次「同工具连续重试」大多是这种情况。这里补上退出码、执行目录、命令首行,
-// 并按本机 shell(cmd.exe)列出常见原因,让它换个方向而不是重跑同一条命令。
+// 并按本机 shell 列出常见原因,让它换个方向而不是重跑同一条命令。
 func commandFailureText(waitErr error, out, command, dir string) string {
 	code := "非零"
 	var exitErr *exec.ExitError
@@ -250,9 +363,16 @@ func commandFailureText(waitErr error, out, command, dir string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "命令执行失败(退出码 %s)", code)
 	if isNoOutput(out) {
-		sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或语法不被 cmd.exe 接受")
-		sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 head/tail/ls/grep/rm/cp 等 Unix 命令;用了 Select-Object/Remove-Item 等 PowerShell cmdlet;多行脚本被拆坏(先 write 成文件再执行);要在子目录执行却没填 workdir。")
-		sb.WriteString("\n不要原样重试:先 `where 命令名` 确认它存在,或换成等价写法(dir / type / findstr / powershell -NoProfile -Command)。")
+		switch detectShell().kind {
+		case shellCmd:
+			sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或语法不被 cmd.exe 接受")
+			sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 head/tail/ls/grep/rm/cp 等 Unix 命令;用了 Select-Object/Remove-Item 等 PowerShell cmdlet;多行脚本被拆坏(先 write 成文件再执行);要在子目录执行却没填 workdir。")
+			sb.WriteString("\n不要原样重试:先 `where 命令名` 确认它存在,或换成等价写法(dir / type / findstr / powershell -NoProfile -Command)。")
+		default:
+			sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或 PowerShell 语法错误")
+			sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 PowerShell 没有的 head/tail/findstr/grep(改用 Select-Object -First/-Last、Select-String);管道/重定向写法不对;要在子目录执行却没填 workdir。")
+			sb.WriteString("\n不要原样重试:先 `Get-Command 命令名`(或 `where.exe 命令名`)确认它存在,再考虑换等价写法。")
+		}
 	} else {
 		sb.WriteString(",输出见下")
 	}
@@ -292,7 +412,8 @@ func resolveWorkdir(ws, workdir string) (string, error) {
 	return w, nil
 }
 
-// runCommand 在对话工作区目录下执行命令(Windows 用 cmd /c,其余用 sh -c)。
+// runCommand 在对话工作区目录下执行命令(shell 由 detectShell 探测:Windows
+// 优先 pwsh,其余平台 sh)。
 // 返回内容只包含执行输出(隐藏命令行本身);支持可选 timeout(秒),
 // 超时后获取进程句柄强制杀死整个进程树,避免子进程残留。
 // background=true 时后台启动:立即返回任务 id,进程与 agent 循环并行运行,
@@ -358,7 +479,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
-	// 用 Job Object 追踪整棵进程树:taskkill 靠父子链递归,cmd.exe 一旦先退出,
+	// 用 Job Object 追踪整棵进程树:taskkill 靠父子链递归,shell 一旦先退出,
 	// 孙进程就被重新挂到别处、链断了再也杀不到,而它恰好持有 stdout 管道。
 	tree := newProcessTree(cmd)
 	defer tree.Close()
