@@ -98,9 +98,7 @@ func slowCmd() string {
 }
 
 func exit7Cmd() string {
-	if runtime.GOOS == "windows" {
-		return "exit /b 7"
-	}
+	// pwsh 与 sh 语义一致:脚本里 exit 7 就是退出码 7(cmd 才要 exit /b)
 	return "exit 7"
 }
 

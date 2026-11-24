@@ -122,8 +122,8 @@ func describeNonImage(data []byte) string {
 	}
 	if len(data) >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF)) {
 		return fmt.Sprintf("文件不是有效图片:开头字节 % X 是 UTF-16 文本的标记(BOM),内容是文本而不是图片。"+
-			"常见原因是用 PowerShell 的 `>` 重定向保存二进制输出(如 `adb exec-out screencap -p > x.png`),PowerShell 5.1 会按 UTF-16 写出。"+
-			"请改用 `cmd /c adb exec-out screencap -p > x.png`(cmd 按字节写)或让程序自己写出文件,再重新查看", head)
+			"常见原因是用 Windows PowerShell 5.1 的 `>` 重定向保存二进制输出(它按 UTF-16 文本写出)。"+
+			"PowerShell 的 `>`/`Out-File` 是文本重定向,任何版本都不适合保存二进制:请改用 `cmd /c adb exec-out screencap -p > x.png`(按原始字节写)或让程序自己写出文件,再重新查看", head)
 	}
 	return fmt.Sprintf("文件不是有效图片:开头字节 % X 不属于 PNG/JPEG/GIF/WebP/BMP 任何一种格式", head)
 }

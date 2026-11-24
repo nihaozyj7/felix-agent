@@ -60,7 +60,8 @@ func TestRunCommandWorkdir(t *testing.T) {
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
 	command := "pwd"
 	if runtime.GOOS == "windows" {
-		command = "cd"
+		// pwsh 里裸 `cd` 是 Set-Location,无参数会回到用户主目录;取当前路径用 Get-Location
+		command = "(Get-Location).Path"
 	}
 	args, _ := json.Marshal(map[string]any{"command": command, "workdir": "frontend", "timeout": 10})
 	out, err := runCommand(ctx, args)

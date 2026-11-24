@@ -113,16 +113,77 @@ func newProcessTree(cmd *exec.Cmd) *processTree {
 
 // Kill 强制终止整棵进程树:先 TerminateJobObject(内核级,不受父子链断裂影响),
 // 再用 taskkill /T 兜底(Job 未建立时这是唯一手段)。
+//
+// 还要额外补一刀:实测 Store 版 PowerShell 7(app execution alias 启动)拉起的
+// native 子进程**不会**落在同一个 Job 里(Job 内 active=1 只有 shell 自己),
+// 只做 TerminateJobObject + taskkill 会留下 node/powershell 之类的孙进程继续
+// 跑、继续占着输出管道与工作目录。因此杀之前先把「pid → 父 pid」快照下来——
+// shell 一死父链就断了,那时再枚举已经无从递归。
 func (t *processTree) Kill() {
 	if t == nil {
 		return
 	}
+	descendants := descendantPIDs(uint32(t.pid), processParents())
 	t.mu.Lock()
 	if t.job != 0 {
 		_ = windows.TerminateJobObject(t.job, 1)
 	}
 	t.mu.Unlock()
 	killProcessTree(t.pid)
+	for _, pid := range descendants {
+		terminatePID(pid)
+	}
+}
+
+// processParents 快照当前全部进程的 pid→父 pid 映射。
+func processParents() map[uint32]uint32 {
+	parents := make(map[uint32]uint32, 512)
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return parents
+	}
+	defer windows.CloseHandle(snap)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snap, &entry); err != nil {
+		return parents
+	}
+	for {
+		parents[entry.ProcessID] = entry.ParentProcessID
+		if err := windows.Process32Next(snap, &entry); err != nil {
+			break
+		}
+	}
+	return parents
+}
+
+// descendantPIDs 返回 root 的全部后代 pid(广度优先,基于 processParents 的快照)。
+func descendantPIDs(root uint32, parents map[uint32]uint32) []uint32 {
+	var out []uint32
+	seen := map[uint32]bool{root: true}
+	queue := []uint32{root}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for pid, ppid := range parents {
+			if ppid == cur && !seen[pid] {
+				seen[pid] = true
+				out = append(out, pid)
+				queue = append(queue, pid)
+			}
+		}
+	}
+	return out
+}
+
+// terminatePID 强杀单个进程;已退出或无权限时静默忽略。
+func terminatePID(pid uint32) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	_ = windows.TerminateProcess(h, 1)
 }
 
 // Close 释放 Job 句柄。命令正常结束时清掉 KILL_ON_JOB_CLOSE,保留旧行为

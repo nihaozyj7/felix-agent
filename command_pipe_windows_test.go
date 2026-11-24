@@ -22,12 +22,13 @@ import (
  */
 
 // 超时后台进程仍占着 stdout 管道时,run_command 必须按时返回而不是卡死。
-// 复现:start /b 让 cmd.exe 立刻退出,ping 继续继承并占用管道。
+// 复现:pwsh 起一个 cmd,cmd 用 start /b 拉起 ping 后立即退出 → 孙进程继续
+// 继承并占用 shell 的 stdout 管道。
 func TestRunCommandTimeoutWhenOrphanHoldsPipe(t *testing.T) {
 	ws := t.TempDir()
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
 	// 残留进程的 cwd 挪到 %TEMP%,避免占着测试临时目录导致清理失败
-	command := `start "" /b cmd /c "cd /d %TEMP% & ping -n 5 127.0.0.1"`
+	command := `cmd /c 'cd /d %TEMP% & start "" /b ping -n 5 127.0.0.1'`
 	args, _ := json.Marshal(map[string]any{"command": command, "timeout": 3})
 
 	start := time.Now()
