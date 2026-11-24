@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"felix/agent"
 )
 
 // 提示词编辑 API:列表包含全部系统片段与内置工具描述
@@ -51,7 +53,7 @@ func TestSaveAndResetPrompt(t *testing.T) {
 	if err := a.SavePrompt("tool.ls", "自定义 ls 描述"); err != nil {
 		t.Fatalf("保存工具描述失败: %v", err)
 	}
-	if got := toolDescription(findBuiltinTool("ls")); got != "自定义 ls 描述" {
+	if got := toolDescription("ls", agent.ToolView{}); got != "自定义 ls 描述" {
 		t.Fatalf("工具描述覆盖未生效: %q", got)
 	}
 	if it := findPromptInfo(t, a, "tool.ls"); !it.Customized || it.Kind != "tool" {
@@ -118,6 +120,50 @@ func TestPreviewPrompt(t *testing.T) {
 	if _, err := a.PreviewPrompt("not_exists", "x"); err == nil {
 		t.Error("未知片段预览应报错")
 	}
+}
+
+// 导出:把当前生效的全部片段写成一份完整文件(含自定义内容),可直接整份编辑
+func TestExportPrompts(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	writePromptOverrideForTest(t, "identity", "自定义身份")
+
+	path, err := a.ExportPrompts()
+	if err != nil {
+		t.Fatalf("导出失败: %v", err)
+	}
+	if path != mustPromptPath(t) {
+		t.Fatalf("导出路径应为提示词文件本身,实际 %s", path)
+	}
+	docs, err := readPromptOverrideDocs()
+	if err != nil {
+		t.Fatalf("导出文件无法解析: %v", err)
+	}
+	if len(docs) != len(builtinPromptDocs()) {
+		t.Fatalf("导出应包含全部 %d 段,实际 %d", len(builtinPromptDocs()), len(docs))
+	}
+	if docs["identity"] != "自定义身份" {
+		t.Fatalf("导出应保留自定义内容,实际 %q", docs["identity"])
+	}
+	for _, s := range promptSpecs {
+		if strings.TrimSpace(docs[s.Key]) == "" {
+			t.Errorf("导出文件缺少片段 %s", s.Key)
+		}
+	}
+	// 导出后生效内容不变(导出不改变当前行为)
+	if got := toolDescription("ls", agent.ToolView{}); !strings.Contains(got, "列出目录内容") {
+		t.Fatalf("导出后工具描述异常: %q", got)
+	}
+}
+
+// mustPromptPath 取提示词文件路径(测试辅助)
+func mustPromptPath(t *testing.T) string {
+	t.Helper()
+	path, err := promptOverridePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func findPromptInfo(t *testing.T, a *App, key string) PromptInfo {

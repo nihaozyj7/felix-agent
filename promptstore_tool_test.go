@@ -1,40 +1,34 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"felix/agent"
 )
 
-// 内置工具描述:默认用代码内描述,用户覆盖 prompts/tool.<name>.md 后整段替换
+// 内置工具描述:默认来自提示词文件,用户自定义后整段替换
 func TestToolDescriptionOverride(t *testing.T) {
 	isolateAppData(t)
 	ls := findBuiltinTool("ls")
 	if ls == nil {
 		t.Fatal("缺少内置工具 ls")
 	}
-	if got := toolDescription(ls); got != ls.Description {
-		t.Fatalf("未覆盖时应返回代码内描述,got %q", got)
-	}
-	dir, err := promptOverrideDir()
-	if err != nil {
-		t.Fatal(err)
+	if got := toolDescription("ls", agent.ToolView{}); !strings.Contains(got, "列出目录内容") {
+		t.Fatalf("未自定义时应返回提示词文件里的描述,got %q", got)
 	}
 	want := "自定义 ls 描述:只列文件名"
-	if err := os.WriteFile(filepath.Join(dir, "tool.ls.md"), []byte(want), 0o644); err != nil {
-		t.Fatal(err)
+	writePromptOverrideForTest(t, "tool.ls", want)
+	if got := toolDescription("ls", agent.ToolView{}); got != want {
+		t.Fatalf("工具描述自定义未生效,got %q", got)
 	}
-	if got := toolDescription(ls); got != want {
-		t.Fatalf("工具描述覆盖未生效,got %q", got)
-	}
-	// 覆盖应体现在发给模型的 schema 里
+	// 自定义应体现在发给模型的 schema 里
 	var found bool
 	for _, s := range builtinToolSchemas() {
 		fn, _ := s["function"].(map[string]any)
 		if fn["name"] == "ls" {
 			if fn["description"] != want {
-				t.Fatalf("schema 描述未覆盖,got %v", fn["description"])
+				t.Fatalf("schema 描述未使用自定义内容,got %v", fn["description"])
 			}
 			found = true
 		}
@@ -42,24 +36,52 @@ func TestToolDescriptionOverride(t *testing.T) {
 	if !found {
 		t.Fatal("schema 中找不到 ls")
 	}
-	// 空文件视为未覆盖
-	if err := os.WriteFile(filepath.Join(dir, "tool.ls.md"), []byte("  \n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := toolDescription(ls); got != ls.Description {
-		t.Fatalf("空覆盖应回落默认,got %q", got)
-	}
 }
 
-// 所有内置工具都能用 tool.<name> 作为片段名(合法 key)
+// 每个内置工具在提示词文件里都必须有对应段落,且片段名合法
 func TestToolDescKeysValid(t *testing.T) {
+	docs := builtinPromptDocs()
 	for _, tool := range builtinTools {
 		key := toolDescKey(tool.Name)
 		if !isValidPromptKey(key) {
 			t.Errorf("工具 %s 的片段名 %q 不合法", tool.Name, key)
 		}
-		if strings.TrimSpace(tool.Description) == "" {
-			t.Errorf("工具 %s 缺少默认描述", tool.Name)
+		if strings.TrimSpace(docs[key]) == "" {
+			t.Errorf("工具 %s 缺少提示词段落 %s", tool.Name, key)
 		}
+		if got := toolDescription(tool.Name, agent.ToolView{VisionCapable: true}); strings.TrimSpace(got) == "" {
+			t.Errorf("工具 %s 渲染出的描述为空", tool.Name)
+		}
+	}
+}
+
+// 命令工具的描述段落固定为 tool.shell(工具名随本机 shell 变,片段名不变)
+func TestShellToolDescKey(t *testing.T) {
+	if got := toolDescKey(shellToolName()); got != promptShellKey {
+		t.Fatalf("命令工具片段名应为 %s,实际 %s", promptShellKey, got)
+	}
+	if got := toolDescKey("run_command"); got != promptShellKey {
+		t.Fatalf("历史名 run_command 也应映射到 %s,实际 %s", promptShellKey, got)
+	}
+	// 渲染出的描述里要写出本机 shell 名,模型才知道该写哪种语法
+	desc := toolDescription(shellToolName(), agent.ToolView{})
+	if !strings.Contains(desc, shellToolName()) {
+		t.Fatalf("命令工具描述未体现本机 shell 名: %q", desc)
+	}
+}
+
+// 动态工具的描述按能力分档渲染(view_image 三档)
+func TestViewImageDescriptionByView(t *testing.T) {
+	self := toolDescription("view_image", agent.ToolView{VisionCapable: true})
+	if !strings.Contains(self, "直接附加到本轮上下文") {
+		t.Fatalf("支持读图时的描述异常: %s", self)
+	}
+	helper := toolDescription("view_image", agent.ToolView{HelperModel: "vision-helper"})
+	if !strings.Contains(helper, "vision-helper") || !strings.Contains(helper, "代看") {
+		t.Fatalf("配置读图模型时的描述异常: %s", helper)
+	}
+	none := toolDescription("view_image", agent.ToolView{})
+	if !strings.Contains(none, "尚未配置读图模型") {
+		t.Fatalf("都不可用时的描述异常: %s", none)
 	}
 }

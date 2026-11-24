@@ -41,9 +41,25 @@ func TestSavePromptRejectsUnknownVars(t *testing.T) {
 	if err := a.SavePrompt("memory_convention", "{{.Anything}}"); err == nil {
 		t.Fatalf("无变量片段不应接受变量引用")
 	}
-	// 工具描述不做模板校验(纯文本)
-	if err := a.SavePrompt("tool.ls", "列出目录 {{.Whatever}}"); err != nil {
-		t.Fatalf("工具描述是纯文本,不应做变量校验:%v", err)
+	// 工具描述也是模板(可按模型能力分档),同样校验变量名
+	if err := a.SavePrompt("tool.ls", "列出目录 {{.Whatever}}"); err == nil {
+		t.Fatalf("工具描述引用未知变量应被拒绝")
+	}
+	if err := a.SavePrompt("tool.ls", "列出目录 {{.MaxImages}} 张图"); err != nil {
+		t.Fatalf("工具描述引用已声明变量应可保存:%v", err)
+	}
+}
+
+// TestToolDefaultsDeclareAllVars 校验每个内置工具的描述模板只引用声明过的变量。
+func TestToolDefaultsDeclareAllVars(t *testing.T) {
+	spec := promptSpec{Key: "tool", Vars: promptToolVarsHint}
+	for key, tpl := range builtinPromptDocs() {
+		if !strings.HasPrefix(key, "tool.") {
+			continue
+		}
+		if unknown := promptUndeclaredVars(tpl, spec); len(unknown) > 0 {
+			t.Errorf("工具片段 %s 引用了未声明变量 %v", key, unknown)
+		}
 	}
 }
 

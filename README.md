@@ -44,9 +44,9 @@
 ├── background.go       # 后台任务:pwsh background:true + background(action=read/wait/kill)
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + memory 工具(action=add/remove)
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
-├── promptstore.go      # 可编辑提示词片段:内置默认(embed prompts/*.md)+ 用户覆盖 + text/template 渲染 + 回落
-├── prompts_api.go      # 提示词编辑 API:ListPrompts / SavePrompt / ResetPrompt / PreviewPrompt / PromptDir
-├── prompts/            # 系统提示词出厂默认模板(嵌入二进制):tool_guide / memory_convention / explore_discipline / meta / compaction / attach_note
+├── promptstore.go      # 可编辑提示词:单文件解析(prompts/default.md)+ 用户自定义 + text/template 渲染 + 回落
+├── prompts_api.go      # 提示词编辑 API:ListPrompts / SavePrompt / ResetPrompt / PreviewPrompt / ExportPrompts / PromptDir
+├── prompts/            # 提示词出厂默认:default.md(一个文件装全部片段:系统提示词 + 内置工具描述,嵌入二进制)
 ├── web_fetch.go        # 内置工具 web_fetch:网页抓取(参数解析与结果排版;抓取实现在 webdoc/ 子包)
 ├── mcp.go              # MCP 客户端:stdio/http/sse/builtin 连接、工具暴露(mcp__server__tool)、命名清洗、自动重连
 ├── builtinmcp/         # 内置 MCP server(进程内运行,免安装):DeepSeek 网页搜索(search 工具)
@@ -268,13 +268,13 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 提示词编辑(用户可改的内置提示词)
 
-内置提示词不再硬编码,统一抽成**片段**(设置 → 提示词):
+全部可编辑提示词只有**一个文件**,按 `## 片段名` 分段(设置 → 提示词可按段编辑):
 
-- **出厂默认**:`prompts/*.md`(宿主侧)与 `agent/prompts/*.md`(引擎侧:identity / judge / auto_continue),`//go:embed` 打进二进制,随版本更新;
-- **用户覆盖**:`%AppData%\Felix\prompts\<片段名>.md`,同名即覆盖,「重置为默认」删除文件即还原;
-- **模板语法**:`text/template`,变量由调用点提供(`{{.Language}}` / `{{.Workspace}}` / `{{.Reason}}` / `{{.Text}}` / `{{.Conversation}}` / `{{.Images}}`);未提供的变量渲染为空,不会产生 `<no value>` 噪音;
-- **安全回落**:覆盖文件语法错误、渲染失败或内容为空时一律回落出厂默认并记日志——写坏一个模板不会让对话不可用;保存时前端会先用样例变量预渲染校验;
-- **工具描述**:内置工具的 `description` 也可整段覆盖(片段名 `tool.<工具名>`,纯文本替换,直接进发给模型的 schema);
+- **出厂默认**:`prompts/default.md`(系统提示词 10 段 + 内置工具描述 17 段),`//go:embed` 打进二进制,随版本更新;文件头写明格式规则与全部可注入变量;
+- **用户自定义**:`%AppData%\Felix\prompts\default.md`,格式与内置文件相同,**只写需要改的片段**,没写的自动沿用默认(升级新增的片段不会被挡住);「重置为默认」删除该段即可;面板上的「导出整份文件」把当前生效的全部片段写成一份完整文件,便于脱离面板整份编辑;
+- **模板语法**:`text/template`,变量由调用点提供(`{{.Language}}` / `{{.Workspace}}` / `{{.Reason}}` / `{{.Text}}` / `{{.Conversation}}` / `{{.Paths}}` 等),完整清单见文件头;未提供的变量渲染为空,不会产生 `<no value>` 噪音;
+- **安全回落**:自定义内容语法错误、渲染失败或整个文件格式错误时一律回落出厂默认并记日志——写坏一个模板不会让对话不可用;保存时前端会先用样例变量预渲染校验;
+- **工具描述**:同样来自这个文件(片段名 `tool.<工具名>`,命令工具固定 `tool.shell`),直接进发给模型的 schema;`view_image` / `view_video` / `screenshot` / `desktop` 的描述按 `VisionCapable` / `HelperModel` / `VideoCapable` 等变量条件渲染,参数 schema 仍由 `Tool.DynamicSchema` 给;
 - **缓存**:片段内容参与 system prompt 稳定前缀,改动会让已有对话的提示词缓存失效一次(下一轮生效)。
 
 ### 提示词行为实验室(promptlab)

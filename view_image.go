@@ -24,19 +24,8 @@ import (
  * maxViewImageBytes;单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
  */
 
-// view_image 三种能力视图下的描述文本(力求简短:只讲清「调用后发生什么」与参数)。
-const (
-	// 支持读图:图片作为视觉输入进上下文,返回一句确认(缩放的图会带括号备注)。
-	viewImageDescSelf = "查看图片内容。图片会作为视觉输入直接附加到本轮上下文,返回一句确认;图片仅本轮可见、不持久保存。"
-	viewImageDescHelperPrefix = "查看图片内容。当前模型不支持图片输入,本工具会把图片交给读图模型("
-	viewImageDescHelperSuffix = ")代看,返回它的文字描述。"
-	viewImageDescNoHelper = "查看图片内容。当前模型不支持图片输入且尚未配置读图模型,调用会失败。"
-)
-
-// viewImageLimitNote 描述里的张数说明(与 agent.MaxAttachedImages 同口径),避免模型一次塞太多图。
-func viewImageLimitNote() string {
-	return fmt.Sprintf("单轮最多携带 %d 张图片。", agent.MaxAttachedImages)
-}
+// view_image 的参数随能力变化:支持读图的模型只要 path;不支持的模型必须带 prompt
+// (交给读图模型代看)。描述文字在提示词文件里按同一组变量分档渲染。
 
 // viewImageSchema 返回 view_image 的参数 schema:需要 prompt 时(读图模型代看)列为必填。
 func viewImageSchema(needPrompt bool) json.RawMessage {
@@ -61,20 +50,13 @@ func viewImageSchema(needPrompt bool) json.RawMessage {
 
 func init() {
 	registerTool(&Tool{
-		Name: "view_image",
-		Description: viewImageDescSelf,
+		Name:     "view_image",
 		ReadOnly: true,
 		Schema:   viewImageSchema(false),
-		// 按当前模型能力切换「说明 + 参数」:支持读图的模型只需 path;
+		// 按当前模型能力切换参数:支持读图的模型只需 path;
 		// 不支持的模型必须带 prompt(交给读图模型),未配置读图模型时明确劝阻调用。
-		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
-			if v.VisionCapable {
-				return viewImageDescSelf + viewImageLimitNote(), viewImageSchema(false)
-			}
-			if v.HelperModel != "" {
-				return viewImageDescHelperPrefix + v.HelperModel + viewImageDescHelperSuffix, viewImageSchema(true)
-			}
-			return viewImageDescNoHelper, viewImageSchema(true)
+		DynamicSchema: func(v agent.ToolView) json.RawMessage {
+			return viewImageSchema(!v.VisionCapable)
 		},
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {

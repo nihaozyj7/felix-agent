@@ -1,45 +1,47 @@
 package agent
 
 import (
-	"embed"
 	"regexp"
 	"strings"
 	"text/template"
 )
 
-/* ================= 提示词片段:内置默认 + 模板渲染 =================
+/* ================= 提示词片段:默认来源注入 + 模板渲染 =================
  *
  * 引擎用到的系统提示词不再硬编码在调用点,而是以「片段」为单位:
- *   - 内置默认为本包 prompts/<片段名>.md(嵌入二进制,随版本更新)
- *   - 宿主经 Config.PromptFunc 注入渲染结果,可优先读取用户覆盖文件
+ *   - 出厂默认由宿主注入(见 PromptDefaultSource):全应用只有一份提示词文件,
+ *     引擎包不自带 prompts/ 目录,避免同一段文字维护两处
+ *   - 宿主经 Config.PromptFunc 注入渲染结果,可优先读取用户自定义内容
  *   - 模板语法为 text/template(标准库),变量由调用点传入
  *
- * 片段命名用下划线小写(identity / judge / auto_continue),与宿主的
- * %AppData%\Felix\prompts\<片段名>.md 覆盖文件一一对应。
+ * 片段命名用下划线小写(identity / judge / auto_continue),与宿主提示词文件里的
+ * 「## 片段名」一一对应。
  */
 
-//go:embed prompts/*.md
-var promptFS embed.FS
-
-// PromptFunc 渲染一个可编辑的提示词片段:宿主实现「用户覆盖优先 → 模板替换 →
+// PromptFunc 渲染一个可编辑的提示词片段:宿主实现「用户自定义优先 → 模板替换 →
 // 失败回落内置默认」,返回最终注入模型的文本。
-// key 为片段名(如 identity),def 为引擎内置默认模板(供宿主回落与 UI 展示默认值)。
+// key 为片段名(如 identity),def 为引擎侧已知的内置默认模板(供宿主回落与 UI 展示默认值)。
 type PromptFunc func(key, def string, vars map[string]any) string
 
-// 片段名常量(与 prompts/<name>.md 对应)。
+// PromptDefaultSource 由宿主注入:返回片段的内置默认模板。
+// 引擎包里没有提示词文件,把它做成变量是为了「只有一份提示词来源」——
+// 宿主在启动时把它的提示词文件接进来,引擎测试可自行注入固定文本。
+var PromptDefaultSource func(key string) (string, bool)
+
+// 片段名常量(与宿主提示词文件里的片段名对应)。
 const (
 	PromptIdentity     = "identity"
 	PromptJudge        = "judge"
 	PromptAutoContinue = "auto_continue"
 )
 
-// PromptDefault 返回引擎内置的默认模板文本;不存在返回空串。
+// PromptDefault 返回引擎侧片段的内置默认模板;未注入来源或片段不存在返回空串。
 func PromptDefault(key string) string {
-	data, err := promptFS.ReadFile("prompts/" + key + ".md")
-	if err != nil {
+	if PromptDefaultSource == nil {
 		return ""
 	}
-	return strings.TrimSpace(string(data))
+	tpl, _ := PromptDefaultSource(key)
+	return strings.TrimSpace(tpl)
 }
 
 // promptVarPattern 匹配模板里的变量引用 {{.Name}},用于补齐未提供的变量。
@@ -65,6 +67,9 @@ func fillMissingPromptVars(tpl string, vars map[string]any) map[string]any {
 // 语法错误或执行失败返回 (空串, false),由调用方回落默认文本,
 // 避免用户写坏模板导致对话直接不可用。
 func RenderPromptTemplate(tpl string, vars map[string]any) (string, bool) {
+	if strings.TrimSpace(tpl) == "" {
+		return "", false
+	}
 	t, err := template.New("prompt").Option("missingkey=zero").Parse(tpl)
 	if err != nil {
 		return "", false
@@ -76,8 +81,8 @@ func RenderPromptTemplate(tpl string, vars map[string]any) (string, bool) {
 	return strings.TrimSpace(sb.String()), true
 }
 
-// prompt 取一个片段的最终文本:优先委托宿主(支持用户覆盖),
-// 否则(测试/无宿主)直接渲染内置默认模板。
+// prompt 取一个片段的最终文本:优先委托宿主(支持用户自定义),
+// 否则(测试/无宿主)直接渲染注入的内置默认模板。
 func (c Config) prompt(key string, vars map[string]any) string {
 	def := PromptDefault(key)
 	if c.PromptFunc != nil {

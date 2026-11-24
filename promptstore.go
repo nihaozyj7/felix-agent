@@ -2,45 +2,63 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 
 	"felix/agent"
 )
 
-/* ================= 可编辑提示词片段(用户覆盖 + 模板替换) =================
+/* ================= 可编辑提示词(单文件 + 模板替换) =================
  *
- * 背景:系统内置提示词原先硬编码在代码里,生产场景(不同行业/语言/规范)
- * 需要用户自行调整。此处把它统一抽成「片段」:
- *   - 出厂默认:本包 prompts/<片段名>.md,嵌入二进制(//go:embed),随版本更新
- *   - 用户覆盖:%AppData%\Felix\prompts\<片段名>.md,同名即覆盖,删除即还原默认
- *   - 模板语法:text/template(标准库),变量由各调用点提供,见 promptSpecs[].Vars
+ * 全部可编辑提示词集中在一个 markdown 文件里,按「## 片段名」分段:
+ *   - 出厂默认:本包 prompts/default.md,嵌入二进制(//go:embed),随版本更新
+ *   - 用户自定义:%AppData%\Felix\prompts\default.md,格式相同;只写要改的片段,
+ *     没写的片段自动沿用出厂默认(所以升级新增的片段不会被用户文件挡住)
  *
- * 安全性:覆盖文件解析/渲染失败一律回落出厂默认并记日志——用户写坏一个
- * 模板不应该让整个对话不可用。
+ * 为什么是单文件:片段散成二十多个文件时,「哪几段被改过、整体长什么样」只能
+ * 一个个点开看;单文件可以直接用编辑器整份读改,缺段回落又把「只覆盖部分」的
+ * 自由度留了下来。
+ *
+ * 模板语法:标准库 text/template,变量见 default.md 文件头的「可注入变量总表」。
+ * 安全性:覆盖文件解析/渲染失败一律回落出厂默认并记日志——用户写坏一段模板
+ * 不应该让整个对话不可用。
  *
  * 缓存提醒:片段内容参与 system prompt 稳定前缀,改动会让供应商侧
  * prompt-cache 对已有多话失效一次(见 memory.go 的缓存说明)。
  */
 
-//go:embed prompts/*.md
+//go:embed prompts/default.md
 var promptAssets embed.FS
 
-// promptDirName 用户覆盖文件目录名(位于 %AppData%\Felix\ 下)
-const promptDirName = "prompts"
+const (
+	// promptDirName 用户提示词文件所在目录名(位于 %AppData%\Felix\ 下)
+	promptDirName = "prompts"
+	// promptDocName 提示词文件名:出厂默认与用户自定义共用同一格式与文件名
+	promptDocName = "default.md"
+	// promptShellKey 命令工具描述的片段名。工具名随本机 shell 变化(pwsh/cmd/sh),
+	// 片段名固定,同一份提示词文件换机器后仍然有效。
+	promptShellKey = "tool.shell"
+)
+
+// promptSectionPattern 段落标题行:「## 片段名」独占一行。
+// 正文里出现的「### 小标题」不算分段(不在匹配范围内)。
+var promptSectionPattern = regexp.MustCompile(`^##[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$`)
 
 // promptSpec 一个可编辑提示词片段的元信息(设置面板列表项与文档用)。
 type promptSpec struct {
-	Key   string   // 片段名:文件名前缀,也是覆盖文件名
+	Key   string   // 片段名:文件里的「## 片段名」
 	Title string   // 面板显示名
 	Desc  string   // 用途说明
 	Vars  []string // 模板可用变量(仅文档与面板提示用,不参与校验)
 }
 
-// promptSpecs 全部可编辑片段;顺序即面板显示顺序。
+// promptSpecs 全部系统提示词片段;顺序即面板显示顺序。
 // 工具描述(tool.<工具名>)是动态片段,不在此表,见 PromptInfo 的 Kind=tool。
 var promptSpecs = []promptSpec{
 	{
@@ -74,7 +92,7 @@ var promptSpecs = []promptSpec{
 		Vars:  nil,
 	},
 	{
-		Key:   "auto_continue",
+		Key:   agent.PromptAutoContinue,
 		Title: "中断续跑",
 		Desc:  "检测到回复被截断时追加的续跑指令",
 		Vars:  []string{"Reason 判定原因(如 回复因长度限制被截断)"},
@@ -118,7 +136,7 @@ func promptSpecByKey(key string) (promptSpec, bool) {
 // promptKeyPattern 合法片段名:小写字母/数字/下划线,工具描述为 tool.<工具名>。
 var promptKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?$`)
 
-// isValidPromptKey 校验片段名,防止路径穿越(覆盖文件名直接由 key 拼出)。
+// isValidPromptKey 校验片段名,防止路径穿越并挡住明显写错的分段标题。
 func isValidPromptKey(key string) bool {
 	if len(key) > 64 || !promptKeyPattern.MatchString(key) {
 		return false
@@ -126,16 +144,142 @@ func isValidPromptKey(key string) bool {
 	return !strings.Contains(key, "..")
 }
 
-// builtinPromptDefault 返回片段的出厂默认模板;不存在返回空串。
-// 引擎片段(identity / judge / auto_continue)的默认嵌入在 agent 包,这里回落读取。
-func builtinPromptDefault(key string) string {
-	if data, err := promptAssets.ReadFile(promptDirName + "/" + key + ".md"); err == nil {
-		return strings.TrimSpace(string(data))
+/* ---------------- 文档解析 ---------------- */
+
+// parsePromptDoc 把一份提示词文档拆成「片段名 → 正文模板」。
+// 规则见 prompts/default.md 文件头:行首「## 片段名」分段,其余内容归入当前段,
+// 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略。
+func parsePromptDoc(text string) (map[string]string, error) {
+	docs := make(map[string]string)
+	key := ""
+	var lines []string
+
+	flush := func() error {
+		if key == "" {
+			return nil
+		}
+		body := strings.TrimSpace(strings.Join(lines, "\n"))
+		if body == "" {
+			return fmt.Errorf("片段 %s 没有正文", key)
+		}
+		docs[key] = body
+		return nil
 	}
-	return agent.PromptDefault(key)
+
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	for _, raw := range strings.Split(text, "\n") {
+		if m := promptSectionPattern.FindStringSubmatch(raw); m != nil {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			k := m[1]
+			if !isValidPromptKey(k) {
+				return nil, fmt.Errorf("片段名不合法: %q", k)
+			}
+			if _, dup := docs[k]; dup {
+				return nil, fmt.Errorf("片段 %s 重复出现", k)
+			}
+			key, lines = k, nil
+			continue
+		}
+		if key != "" {
+			lines = append(lines, raw)
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return docs, nil
 }
 
-// promptOverrideDir 用户覆盖目录 %AppData%\Felix\prompts(不存在则创建)。
+// serializePromptDoc 把片段集合写回文档格式。
+// 顺序按内置定义来(系统提示词 → 内置工具),未登记的片段按字母序排在最后,
+// 让用户手写的文件与程序写回的格式保持一致。
+func serializePromptDoc(docs map[string]string) string {
+	var sb strings.Builder
+	sb.WriteString(promptOverrideHeader)
+	sb.WriteString("\n")
+	for _, key := range promptDocOrder(docs) {
+		sb.WriteString("\n## ")
+		sb.WriteString(key)
+		sb.WriteString("\n\n")
+		sb.WriteString(strings.TrimSpace(docs[key]))
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// promptOverrideHeader 用户自定义文件的文件头说明(程序写回时带上)。
+const promptOverrideHeader = `<!--
+Felix 提示词自定义文件:只写需要修改的片段即可,没写的片段自动沿用内置默认。
+格式:每段以「## 片段名」独占一行开始,正文到下一个 ## 行为止;
+     正文按 Go text/template 渲染(可用变量见内置 default.md 文件头)。
+片段名与内置文件一致,不要改名。删除某段即恢复该段的默认内容。
+-->`
+
+// promptDocOrder 片段在文件里的排列顺序:系统提示词 → 内置工具 → 其余(字母序)。
+func promptDocOrder(docs map[string]string) []string {
+	order := make([]string, 0, len(docs))
+	seen := make(map[string]bool, len(docs))
+	add := func(key string) {
+		if _, ok := docs[key]; ok && !seen[key] {
+			seen[key] = true
+			order = append(order, key)
+		}
+	}
+	for _, spec := range promptSpecs {
+		add(spec.Key)
+	}
+	// 命令工具的片段名固定为 tool.shell,不随本机 shell 变
+	add(promptShellKey)
+	for _, t := range builtinTools {
+		if isShellTool(t.Name) {
+			continue
+		}
+		add(toolDescKey(t.Name))
+	}
+	rest := make([]string, 0, len(docs))
+	for key := range docs {
+		if !seen[key] {
+			rest = append(rest, key)
+		}
+	}
+	sort.Strings(rest)
+	return append(order, rest...)
+}
+
+/* ---------------- 内置默认 / 用户自定义 ---------------- */
+
+// builtinPromptDocs 解析后的出厂默认片段(惰性,进程内只解析一次)。
+var builtinPromptDocs = sync.OnceValue(func() map[string]string {
+	data, err := promptAssets.ReadFile(promptDirName + "/" + promptDocName)
+	if err != nil {
+		log.Printf("读取内置提示词文件失败: %v", err)
+		return map[string]string{}
+	}
+	docs, err := parsePromptDoc(string(data))
+	if err != nil {
+		log.Printf("解析内置提示词文件失败: %v", err)
+		return map[string]string{}
+	}
+	return docs
+})
+
+// builtinPromptDefault 返回片段的出厂默认模板;不存在返回空串。
+func builtinPromptDefault(key string) string {
+	return builtinPromptDocs()[key]
+}
+
+// init 把出厂默认接给引擎包:全应用只有 prompts/default.md 一份提示词来源,
+// 引擎包不再自带 prompts/ 目录(避免同一段文字维护两处)。
+func init() {
+	agent.PromptDefaultSource = func(key string) (string, bool) {
+		tpl, ok := builtinPromptDocs()[key]
+		return tpl, ok
+	}
+}
+
+// promptOverrideDir 用户自定义文件所在目录 %AppData%\Felix\prompts(不存在则创建)。
 func promptOverrideDir() (string, error) {
 	base, err := appDataDir()
 	if err != nil {
@@ -148,70 +292,121 @@ func promptOverrideDir() (string, error) {
 	return dir, nil
 }
 
-// readPromptOverride 读用户覆盖内容;不存在或读取失败返回 ("", false)。
-func readPromptOverride(key string) (string, bool) {
-	if !isValidPromptKey(key) {
-		return "", false
-	}
+// promptOverridePath 用户自定义文件的完整路径。
+func promptOverridePath() (string, error) {
 	dir, err := promptOverrideDir()
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, key+".md"))
-	if err != nil {
-		return "", false
-	}
-	text := string(data)
-	if strings.TrimSpace(text) == "" {
-		return "", false // 空文件视为未覆盖,回落默认
-	}
-	return text, true
+	return filepath.Join(dir, promptDocName), nil
 }
+
+// readPromptOverrideDocs 读并解析用户自定义文件;文件不存在返回空集合。
+// 解析失败返回错误(调用方回落默认,面板上则提示用户文件写坏了)。
+func readPromptOverrideDocs() (map[string]string, error) {
+	path, err := promptOverridePath()
+	if err != nil {
+		return map[string]string{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return map[string]string{}, nil
+		}
+		return map[string]string{}, err
+	}
+	docs, err := parsePromptDoc(string(data))
+	if err != nil {
+		return map[string]string{}, fmt.Errorf("自定义提示词文件格式有误: %v", err)
+	}
+	return docs, nil
+}
+
+// writePromptOverrideDocs 把片段集合写回用户自定义文件(空集合视为删除文件)。
+func writePromptOverrideDocs(docs map[string]string) error {
+	path, err := promptOverridePath()
+	if err != nil {
+		return err
+	}
+	if len(docs) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.WriteFile(path, []byte(serializePromptDoc(docs)), 0o644); err != nil {
+		return fmt.Errorf("写入自定义提示词文件失败: %v", err)
+	}
+	return nil
+}
+
+/* ---------------- 渲染 ---------------- */
 
 // renderPrompt 渲染提示词模板;失败返回 ("", false)。
 func renderPrompt(tpl string, vars map[string]any) (string, bool) {
 	return agent.RenderPromptTemplate(tpl, vars)
 }
 
-// promptRender 取片段的最终文本:用户覆盖优先,渲染失败逐级回落。
-// def 传调用点自带的内置默认(引擎包片段来自 agent.PromptDefault,
-// 宿主包片段来自 builtinPromptDefault)。
-func promptRender(key, def string, vars map[string]any) string {
-	if override, ok := readPromptOverride(key); ok {
-		if text, ok := renderPrompt(override, vars); ok && text != "" {
+// promptText 取片段的最终文本:用户自定义优先,渲染失败逐级回落出厂默认。
+func promptText(key string, vars map[string]any) string {
+	if override, err := readPromptOverrideDocs(); err != nil {
+		log.Printf("读取自定义提示词失败(本次使用内置默认): %v", err)
+	} else if tpl, ok := override[key]; ok && strings.TrimSpace(tpl) != "" {
+		if text, ok := renderPrompt(tpl, vars); ok && text != "" {
 			return text
 		}
-		log.Printf("提示词片段 %s 的用户覆盖渲染失败,已回落内置默认", key)
+		log.Printf("提示词片段 %s 的自定义内容渲染失败,已回落内置默认", key)
 	}
+	def := builtinPromptDefault(key)
 	if text, ok := renderPrompt(def, vars); ok && text != "" {
 		return text
+	}
+	if def == "" {
+		return ""
 	}
 	log.Printf("提示词片段 %s 内置默认渲染失败,按原文注入", key)
 	return strings.TrimSpace(def)
 }
 
+// agentPromptFunc 提供给引擎的渲染入口(注入 agent.Config.PromptFunc):
+// 覆盖优先级与回落策略完全由宿主决定,引擎只拿最终文本。def 是引擎侧给的
+// 内置默认(宿主会把它接到同一个提示词文件,正常路径下与内置段落一致)。
+func agentPromptFunc(key, def string, vars map[string]any) string {
+	if text := promptText(key, vars); text != "" {
+		return text
+	}
+	if text, ok := renderPrompt(def, vars); ok && text != "" {
+		return text
+	}
+	return strings.TrimSpace(def)
+}
+
 /* ---------------- 工具描述片段(tool.<工具名>) ---------------- */
 
-// toolDescKey 内置工具描述对应的片段名:tool.<工具名>。
-func toolDescKey(toolName string) string { return "tool." + toolName }
-
-// toolDescription 返回内置工具当前生效的描述文本:
-// 用户在 prompts/tool.<工具名>.md 写的内容整段替换原描述,否则用代码内默认。
-// 工具描述不做模板渲染(无变量),避免用户误写 {{ }} 影响 schema。
-func toolDescription(t *agent.Tool) string {
-	if override, ok := readPromptOverride(toolDescKey(t.Name)); ok {
-		return strings.TrimSpace(override)
+// toolDescKey 内置工具描述对应的片段名:命令工具固定为 tool.shell,其余 tool.<工具名>。
+func toolDescKey(toolName string) string {
+	if isShellTool(toolName) {
+		return promptShellKey
 	}
-	return t.Description
+	return "tool." + toolName
 }
 
-// promptText 宿主侧便捷入口:渲染出厂默认在 prompts/<key>.md 的片段。
-func promptText(key string, vars map[string]any) string {
-	return promptRender(key, builtinPromptDefault(key), vars)
+// toolPromptVars 工具描述模板可用的变量(与 default.md 文件头的总表对应)。
+// 动态工具靠这些变量条件渲染「当前模型看到什么」(能读图 / 交给读图模型代看 / 都不行)。
+func toolPromptVars(view agent.ToolView) map[string]any {
+	return map[string]any{
+		"shell":         shellToolName(),
+		"VisionCapable": view.VisionCapable,
+		"HelperModel":   view.HelperModel,
+		"MaxImages":     agent.MaxAttachedImages,
+		"VideoCapable":  view.VideoCapable,
+		"VideoHelper":   view.VideoHelper,
+		"MaxVideos":     agent.MaxAttachedVideos,
+		"MaxViewports":  screenshotMaxViewports,
+	}
 }
 
-// agentPromptFunc 提供给引擎的渲染入口(注入 agent.Config.PromptFunc):
-// 覆盖优先级与回落策略完全由宿主决定,引擎只拿最终文本。
-func agentPromptFunc(key, def string, vars map[string]any) string {
-	return promptRender(key, def, vars)
+// toolDescription 返回内置工具当前生效的描述文本(来自提示词文件,可被用户覆盖)。
+func toolDescription(toolName string, view agent.ToolView) string {
+	return promptText(toolDescKey(toolName), toolPromptVars(view))
 }

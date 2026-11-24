@@ -387,7 +387,9 @@ declare global {
           ResetPrompt: (key: string) => Promise<void>;
           /** 用样例变量渲染预览 */
           PreviewPrompt: (key: string, text: string) => Promise<string>;
-          /** 覆盖目录 %AppData%\Felix\prompts */
+          /** 把全部生效片段导出成一份完整文件(整份编辑用),返回文件路径 */
+          ExportPrompts: () => Promise<string>;
+          /** 提示词文件所在目录 %AppData%\Felix\prompts */
           PromptDir: () => Promise<string>;
           /** 系统已安装字体列表(内容字体下拉;非 Windows 返回空) */
           ListSystemFonts: () => Promise<string[]>;

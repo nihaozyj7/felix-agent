@@ -3,53 +3,74 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"felix/agent"
 )
 
-/* ================= 提示词片段编辑 API(设置面板) =================
+/* ================= 提示词编辑 API(设置面板) =================
  *
- * 前端「提示词」分区通过这四个方法完成:列出片段、保存覆盖、重置为默认、
- * 渲染预览。覆盖文件写在 %AppData%\Felix\prompts\<片段名>.md,删除即还原。
+ * 前端「提示词」分区通过这几个方法完成:列出片段、保存、重置为默认、渲染预览、
+ * 导出整份文件。用户自定义内容统一写在 %AppData%\Felix\prompts\default.md
+ * (与出厂默认同一格式,只写要改的片段),删掉某段即恢复该段默认。
  */
 
 // PromptInfo 一个可编辑提示词片段(面板列表项 + 编辑内容)。
 type PromptInfo struct {
-	Key        string   `json:"key"`        // 片段名(也是覆盖文件名)
+	Key        string   `json:"key"`        // 片段名(文件里的「## 片段名」)
 	Title      string   `json:"title"`      // 显示名
 	Desc       string   `json:"desc"`       // 用途说明
 	Vars       []string `json:"vars"`       // 模板可用变量说明
 	Kind       string   `json:"kind"`       // prompt = 系统提示词片段;tool = 内置工具描述
 	Default    string   `json:"default"`    // 出厂默认文本
-	Current    string   `json:"current"`    // 当前生效文本(有覆盖时为覆盖内容)
-	Customized bool     `json:"customized"` // 是否已有用户覆盖
+	Current    string   `json:"current"`    // 当前生效文本(有自定义时为自定义内容)
+	Customized bool     `json:"customized"` // 是否已被用户自定义
 }
 
 // promptSampleVars 预览用样例变量:让用户在面板里看到模板替换后的效果。
 var promptSampleVars = map[string]any{
-	"Language":     "中文",
-	"Workspace":    `C:\Users\me\project`,
-	"Reason":       "回复因长度限制被截断",
-	"Text":         "帮我看下这个报错是什么原因",
-	"Conversation": "[用户] 帮我修一下构建脚本\n[助手] 已定位到 package.json 的 build 命令\n[工具结果] ok",
-	"Images":       `- C:\Users\me\AppData\Local\Temp\felix\c1\a.png`,
-	"UserMessages": "- 帮我看下这个报错是什么原因\n- 直接把构建脚本改好",
-	"LastReply":    "已定位到 package.json 的 build 命令,需要把 vite build 换成 vite build --mode prod。",
-	"Count":        3,
+	"Language":      "中文",
+	"Workspace":     `C:\Users\me\project`,
+	"Reason":        "回复因长度限制被截断",
+	"Text":          "帮我看下这个报错是什么原因",
+	"Conversation":  "[用户] 帮我修一下构建脚本\n[助手] 已定位到 package.json 的 build 命令\n[工具结果] ok",
+	"Paths":         "- C:\\Users\\me\\project\\a.png\n- C:\\Users\\me\\project\\src\\",
+	"UserMessages":  "- 帮我看下这个报错是什么原因\n- 直接把构建脚本改好",
+	"LastReply":     "已定位到 package.json 的 build 命令,需要把 vite build 换成 vite build --mode prod。",
+	"Count":         3,
+	"shell":         shellToolName(),
+	"VisionCapable": true,
+	"HelperModel":   "vision-helper",
+	"MaxImages":     agent.MaxAttachedImages,
+	"VideoCapable":  true,
+	"VideoHelper":   "video-helper",
+	"MaxVideos":     agent.MaxAttachedVideos,
+	"MaxViewports":  screenshotMaxViewports,
+}
+
+// promptToolVarsHint 工具描述模板可用的变量(面板里展示,与 default.md 文件头一致)。
+var promptToolVarsHint = []string{
+	"shell 本机 shell 名", "VisionCapable 当前模型能否读图", "HelperModel 读图模型名",
+	"MaxImages view_image 单轮图片数", "VideoCapable 当前模型能否看视频",
+	"VideoHelper 视频代看模型名", "MaxVideos view_video 单轮视频数",
+	"MaxViewports screenshot 单轮视口数",
 }
 
 // ListPrompts 列出全部可编辑提示词片段(系统提示词 + 内置工具描述)。
 func (a *App) ListPrompts() []PromptInfo {
+	overrides, err := readPromptOverrideDocs()
+	if err != nil {
+		// 用户手写的自定义文件格式有误:仍然列出片段(全部显示默认内容),
+		// 真正阻止误覆盖的是 SavePrompt/ExportPrompts 里的报错。
+		overrides = map[string]string{}
+	}
 	out := make([]PromptInfo, 0, len(promptSpecs)+len(builtinTools))
 	for _, spec := range promptSpecs {
 		def := builtinPromptDefault(spec.Key)
-		override, customized := readPromptOverride(spec.Key)
-		current := def
-		if customized {
-			current = strings.TrimSpace(override)
+		current, customized := def, false
+		if tpl, ok := overrides[spec.Key]; ok && strings.TrimSpace(tpl) != "" {
+			current, customized = strings.TrimSpace(tpl), true
 		}
 		out = append(out, PromptInfo{
 			Key:        spec.Key,
@@ -62,25 +83,19 @@ func (a *App) ListPrompts() []PromptInfo {
 			Customized: customized,
 		})
 	}
-	view := a.promptToolView()
 	for _, t := range builtinTools {
-		// 默认文本取「模型实际看到的说明」:带 Dynamic 的工具(view_image)会按当前
-		// 默认模型的能力渲染不同文案,直接展示静态 Description 会与生效内容不符。
-		def := t.Description
-		if t.Dynamic != nil {
-			if dynDesc, _ := t.Dynamic(view); dynDesc != "" {
-				def = dynDesc
-			}
-		}
-		override, customized := readPromptOverride(toolDescKey(t.Name))
-		current := def
-		if customized {
-			current = strings.TrimSpace(override)
+		key := toolDescKey(t.Name)
+		// 面板里展示模板原文(与系统片段一致),渲染效果由「预览」按当前模型能力给出
+		def := builtinPromptDefault(key)
+		current, customized := def, false
+		if tpl, ok := overrides[key]; ok && strings.TrimSpace(tpl) != "" {
+			current, customized = strings.TrimSpace(tpl), true
 		}
 		out = append(out, PromptInfo{
-			Key:        toolDescKey(t.Name),
+			Key:        key,
 			Title:      "工具:" + t.Name,
-			Desc:       "内置工具 " + t.Name + " 提供给模型的描述(整段替换,影响模型何时调用它;默认文本随当前模型能力渲染)",
+			Desc:       "内置工具 " + t.Name + " 提供给模型的描述(整段替换,影响模型何时调用它;可用 {{if}} 按模型能力分档)",
+			Vars:       promptToolVarsHint,
 			Kind:       "tool",
 			Default:    def,
 			Current:    current,
@@ -98,6 +113,8 @@ func (a *App) promptToolView() agent.ToolView {
 		Model:         cfg.DefaultModel,
 		VisionCapable: slices.Contains(cfg.VisionModels, cfg.DefaultModel),
 		HelperModel:   normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels),
+		VideoCapable:  slices.Contains(cfg.VideoModels, cfg.DefaultModel),
+		VideoHelper:   cfg.VideoHelperModel,
 	}
 }
 
@@ -106,14 +123,29 @@ func promptExists(key string) bool {
 	if _, ok := promptSpecByKey(key); ok {
 		return true
 	}
-	if name, ok := strings.CutPrefix(key, "tool."); ok {
-		return findBuiltinTool(name) != nil
+	if key == promptShellKey {
+		return findBuiltinTool(shellToolName()) != nil
 	}
-	return false
+	name, ok := strings.CutPrefix(key, "tool.")
+	if !ok {
+		return false
+	}
+	t := findBuiltinTool(name)
+	return t != nil && toolDescKey(name) == key
 }
 
-// SavePrompt 保存片段的用户覆盖(写入 %AppData%\Felix\prompts\<key>.md)。
-// 提示词片段会校验模板语法;工具描述为纯文本,不做模板处理。
+// promptSpecFor 返回片段名对应的元信息(工具描述用临时构造的 spec 承载变量表)。
+func promptSpecFor(key string) (promptSpec, bool) {
+	if spec, ok := promptSpecByKey(key); ok {
+		return spec, true
+	}
+	if promptExists(key) {
+		return promptSpec{Key: key, Vars: promptToolVarsHint}, true
+	}
+	return promptSpec{}, false
+}
+
+// SavePrompt 保存片段的用户自定义内容(写入提示词文件的对应段落)。
 func (a *App) SavePrompt(key, text string) error {
 	if !isValidPromptKey(key) {
 		return fmt.Errorf("片段名不合法: %q", key)
@@ -124,27 +156,25 @@ func (a *App) SavePrompt(key, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("内容为空,若要恢复默认请点「重置为默认」")
 	}
-	if spec, ok := promptSpecByKey(key); ok {
-		if _, ok := renderPrompt(text, promptSampleVars); !ok {
-			return fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对")
-		}
-		// 变量名写错时 text/template 只会渲染成空,不会报错,这里显式拦下来
-		if unknown := promptUndeclaredVars(text, spec); len(unknown) > 0 {
-			return fmt.Errorf("模板引用了未知变量 %s;本片段可用变量:%s",
-				strings.Join(unknown, "、"), promptVarHint(spec))
-		}
+	spec, _ := promptSpecFor(key)
+	if _, ok := renderPrompt(text, promptSampleVars); !ok {
+		return fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对")
 	}
-	dir, err := promptOverrideDir()
+	// 变量名写错时 text/template 只会渲染成空,不会报错,这里显式拦下来
+	if unknown := promptUndeclaredVars(text, spec); len(unknown) > 0 {
+		return fmt.Errorf("模板引用了未知变量 %s;本片段可用变量:%s",
+			strings.Join(unknown, "、"), promptVarHint(spec))
+	}
+	// 用户手写的文件有格式错误时不要覆盖它——那会把用户已有内容整份冲掉
+	overrides, err := readPromptOverrideDocs()
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, key+".md"), []byte(text), 0o644); err != nil {
-		return fmt.Errorf("写入覆盖文件失败: %v", err)
-	}
-	return nil
+	overrides[key] = strings.TrimSpace(text)
+	return writePromptOverrideDocs(overrides)
 }
 
-// ResetPrompt 删除片段的用户覆盖,恢复出厂默认(无覆盖文件也算成功)。
+// ResetPrompt 删除片段的自定义内容,恢复出厂默认(未自定义过也算成功)。
 func (a *App) ResetPrompt(key string) error {
 	if !isValidPromptKey(key) {
 		return fmt.Errorf("片段名不合法: %q", key)
@@ -152,43 +182,71 @@ func (a *App) ResetPrompt(key string) error {
 	if !promptExists(key) {
 		return fmt.Errorf("未知的提示词片段: %q", key)
 	}
-	dir, err := promptOverrideDir()
+	overrides, err := readPromptOverrideDocs()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, key+".md")
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("删除覆盖文件失败: %v", err)
+	if _, ok := overrides[key]; !ok {
+		return nil
 	}
-	return nil
+	delete(overrides, key)
+	return writePromptOverrideDocs(overrides)
 }
 
 // PreviewPrompt 用样例变量渲染一段片段文本(面板实时预览)。
-// 工具描述为纯文本,原样返回;渲染失败返回错误(与保存时的校验一致)。
+// 渲染失败返回错误(与保存时的校验一致)。
 func (a *App) PreviewPrompt(key, text string) (string, error) {
 	if !isValidPromptKey(key) || !promptExists(key) {
 		return "", fmt.Errorf("未知的提示词片段: %q", key)
 	}
-	if _, isPrompt := promptSpecByKey(key); !isPrompt {
-		return strings.TrimSpace(text), nil
-	}
-	spec, _ := promptSpecByKey(key)
+	spec, _ := promptSpecFor(key)
 	if unknown := promptUndeclaredVars(text, spec); len(unknown) > 0 {
 		return "", fmt.Errorf("模板引用了未知变量 %s;本片段可用变量:%s",
 			strings.Join(unknown, "、"), promptVarHint(spec))
 	}
-	rendered, ok := renderPrompt(text, promptSampleVars)
+	vars := promptSampleVars
+	if strings.HasPrefix(key, "tool.") {
+		vars = toolPromptVars(a.promptToolView()) // 工具描述按当前模型的真实能力预览
+	}
+	rendered, ok := renderPrompt(text, vars)
 	if !ok {
 		return "", fmt.Errorf("模板语法有误,请检查 {{ }} 是否成对")
 	}
 	return rendered, nil
 }
 
-// PromptDir 返回提示词覆盖目录(面板展示路径、方便用户直接改文件)。
+// PromptDir 返回提示词文件所在目录(面板展示路径、方便用户直接改文件)。
 func (a *App) PromptDir() string {
 	dir, err := promptOverrideDir()
 	if err != nil {
 		return ""
 	}
 	return dir
+}
+
+// ExportPrompts 把当前生效的全部片段(出厂默认 + 用户自定义)写成一份完整文件,
+// 返回文件路径。之后用户可以整份编辑这一个文件,而不是在面板里逐段改。
+func (a *App) ExportPrompts() (string, error) {
+	overrides, err := readPromptOverrideDocs()
+	if err != nil {
+		return "", err
+	}
+	docs := make(map[string]string, len(builtinPromptDocs()))
+	for key, tpl := range builtinPromptDocs() {
+		docs[key] = tpl
+	}
+	for key, tpl := range overrides {
+		docs[key] = strings.TrimSpace(tpl)
+	}
+	if err := writePromptOverrideDocs(docs); err != nil {
+		return "", err
+	}
+	path, err := promptOverridePath()
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", err
+	}
+	return path, nil
 }

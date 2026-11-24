@@ -39,12 +39,12 @@ func readWorkspaceFile(ws, name string) string {
 	return string(data)
 }
 
-// memoryConventionText 记忆约定出厂默认:来自可编辑片段 prompts/memory_convention.md。
+// memoryConventionText 记忆约定出厂默认:来自提示词文件的 memory_convention 段。
 // 运行时注入的是 promptText("memory_convention", nil)(支持用户覆盖),本变量供长度/
 // 措辞断言使用。
 var memoryConventionText = builtinPromptDefault("memory_convention")
 
-// exploreDisciplineText 探索纪律出厂默认:来自可编辑片段 prompts/explore_discipline.md。
+// exploreDisciplineText 探索纪律出厂默认:来自提示词文件的 explore_discipline 段。
 //
 // 为什么常驻而不是靠 explore 技能按需 use_skill 加载(promptlab 实测结论):
 //   - 技能正文的成本 = 正文长度 × 轮数,且 use_skill 本身要多一次完整往返(约 4k token);
@@ -75,7 +75,7 @@ func workspaceMemory(ws string) string {
 		sb.WriteString("\n\n")
 	}
 	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 memory(action=add)
-	// (内容来自可编辑片段 prompts/memory_convention.md,用户可覆盖)
+	// (内容来自提示词文件的 memory_convention 段,用户可覆盖)
 	sb.WriteString(promptText("memory_convention", nil))
 	sb.WriteString("\n")
 	// 探索纪律同样恒常:措辞固定,构成稳定前缀(改动会让所有对话缓存失效一次)
@@ -265,9 +265,8 @@ func replaceMemoryLine(dir, name, keyword, note string) (string, error) {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "memory",
-		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、replace 按关键字定位单条并改写正文、remove 删除整条;scope=project 为当前对话工作区的 MEMORY.md,scope=global 为全局记忆(所有对话共享)。",
-		ReadOnly:    false,
+		Name:     "memory",
+		ReadOnly: false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

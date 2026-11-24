@@ -2042,6 +2042,13 @@ const previewPrompt = async (key: string, text: string): Promise<string> => {
   return go.main.App.PreviewPrompt(key, text);
 };
 
+/** 把全部生效片段导出成一份完整文件(整份编辑用),返回文件路径 */
+const exportPrompts = async (): Promise<string> => {
+  const go = window.go;
+  if (!go?.main?.App?.ExportPrompts) throw new Error('浏览器预览模式不支持导出提示词');
+  return go.main.App.ExportPrompts();
+};
+
 /** 提示词片段目录(%AppData%\Felix\prompts):设置面板展示与「打开目录」用 */
 const promptDir = ref('');
 const loadPromptDir = async (): Promise<void> => {
@@ -2291,6 +2298,7 @@ const toggleTheme = () =>
     :onSavePrompt="savePrompt"
     :onResetPrompt="resetPrompt"
     :onPreviewPrompt="previewPrompt"
+    :onExportPrompts="exportPrompts"
     :promptDir="promptDir"
   />
   <!-- 气泡路径点击:文本预览弹层 -->

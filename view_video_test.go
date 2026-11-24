@@ -25,30 +25,49 @@ func viewVideoCtx(ws string, capable bool, sink *[]agent.VisionVideo) context.Co
 	return context.WithValue(ctx, agent.AttachVideosKey, sink)
 }
 
+// viewVideoSchemaFor 按能力视图取 view_video 的生效描述与参数 schema
+// (描述来自提示词文件,按同一组变量分档渲染)。
+func viewVideoSchemaFor(t *testing.T, view agent.ToolView) (string, map[string]any) {
+	t.Helper()
+	for _, s := range builtinToolSchemasFor(view) {
+		fn, _ := s["function"].(map[string]any)
+		if fn["name"] == "view_video" {
+			desc, _ := fn["description"].(string)
+			params, _ := fn["parameters"].(map[string]any)
+			return desc, params
+		}
+	}
+	t.Fatal("未找到 view_video schema")
+	return "", nil
+}
+
 // TestViewVideoSchemaDynamic 校验三种能力视图下的说明与参数差异。
 func TestViewVideoSchemaDynamic(t *testing.T) {
 	tool := findBuiltinTool("view_video")
 	if tool == nil {
 		t.Fatal("view_video 未注册")
 	}
-	if tool.Dynamic == nil {
-		t.Fatal("view_video 应带 Dynamic(按模型能力切换说明)")
+	if tool.DynamicSchema == nil {
+		t.Fatal("view_video 应带 DynamicSchema(按模型能力切换参数)")
 	}
 
-	desc, schema := tool.Dynamic(agent.ToolView{VideoCapable: true})
+	desc, params := viewVideoSchemaFor(t, agent.ToolView{VideoCapable: true})
 	if !strings.Contains(desc, "附加到本轮上下文") {
 		t.Fatalf("支持视频时说明不对:%s", desc)
 	}
-	if strings.Contains(string(schema), "required") {
-		t.Fatalf("支持视频时不应把 prompt 设为必填:%s", schema)
+	if req, _ := params["required"].([]any); len(req) != 0 {
+		t.Fatalf("支持视频时不应把 prompt 设为必填:%v", params["required"])
 	}
 
-	desc, schema = tool.Dynamic(agent.ToolView{VideoHelper: "mimo-pro"})
-	if !strings.Contains(desc, "mimo-pro") || !strings.Contains(string(schema), "prompt") {
-		t.Fatalf("配置代看模型时说明/参数不对:%s / %s", desc, schema)
+	desc, params = viewVideoSchemaFor(t, agent.ToolView{VideoHelper: "mimo-pro"})
+	if !strings.Contains(desc, "mimo-pro") {
+		t.Fatalf("配置代看模型时说明不对:%s", desc)
+	}
+	if req, _ := params["required"].([]any); len(req) != 1 || req[0] != "prompt" {
+		t.Fatalf("配置代看模型时 prompt 应为必填:%v", params["required"])
 	}
 
-	desc, _ = tool.Dynamic(agent.ToolView{})
+	desc, _ = viewVideoSchemaFor(t, agent.ToolView{})
 	if !strings.Contains(desc, "尚未配置视频代看模型") {
 		t.Fatalf("未配置时说明不对:%s", desc)
 	}

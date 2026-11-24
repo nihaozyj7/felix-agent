@@ -16,9 +16,11 @@ const props = defineProps<{
   onReset: (key: string) => Promise<void>;
   /** 用样例变量渲染预览 */
   onPreview: (key: string, text: string) => Promise<string>;
+  /** 把全部片段导出成一份完整文件(便于整份编辑),返回文件路径 */
+  onExport: () => Promise<string>;
   /** 在资源管理器打开片段目录 */
   onOpenDir: (path: string) => void;
-  /** 片段覆盖目录(展示用) */
+  /** 提示词文件所在目录(展示用) */
   promptDir: string;
 }>();
 
@@ -160,6 +162,21 @@ async function doPreview() {
   }
 }
 
+/** 导出的整份文件路径(导出后可在资源管理器定位) */
+const exportedPath = ref('');
+
+/** 把当前生效的全部片段写成一份完整文件,之后可脱离面板整份编辑 */
+async function doExport() {
+  msg.value = null;
+  try {
+    exportedPath.value = await props.onExport();
+    await reload();
+    msg.value = { ok: true, text: '已导出全部片段到同一个文件,可直接用编辑器整份修改' };
+  } catch (e) {
+    msg.value = { ok: false, text: errText(e) };
+  }
+}
+
 onMounted(reload);
 </script>
 
@@ -207,8 +224,8 @@ onMounted(reload);
           <span v-for="v in active.vars" :key="v" class="chip">{{ v }}</span>
         </div>
         <div v-else-if="active.kind === 'tool'" class="pm-vars">
-          <span class="pm-vars-label">纯文本</span>
-          <span class="hint">工具描述不做模板替换,整段替换原有说明。</span>
+          <span class="pm-vars-label">模板</span>
+          <span class="hint">工具描述同样按模板渲染,可用条件判断按模型能力分档。</span>
         </div>
 
         <textarea
@@ -224,6 +241,7 @@ onMounted(reload);
           <button type="button" class="btn-solid" :disabled="!dirty" @click="save">保存</button>
           <button type="button" class="btn-ghost" @click="doPreview">预览</button>
           <button type="button" class="btn-ghost" :disabled="!active.customized" @click="reset">重置为默认</button>
+          <button type="button" class="btn-ghost" @click="doExport">导出整份文件</button>
           <span v-if="msg" class="hint" :style="{ color: msg.ok ? 'var(--success, var(--text-secondary))' : 'var(--error)' }">{{ msg.text }}</span>
         </div>
 
@@ -234,9 +252,10 @@ onMounted(reload);
 
         <div class="pm-foot">
           <span class="hint">
-            修改后下一轮对话生效;内容参与 system prompt 稳定前缀,改动会让已有的提示词缓存失效一次。
+            全部提示词都在 prompts\default.md 一个文件里(这里只展示单段);保存后下一轮对话生效,
+            内容参与 system prompt 稳定前缀,改动会让已有的提示词缓存失效一次。
           </span>
-          <button v-if="promptDir" type="button" class="pm-link" @click="onOpenDir(promptDir)">打开片段目录</button>
+          <button v-if="promptDir" type="button" class="pm-link" @click="onOpenDir(promptDir)">打开提示词目录</button>
         </div>
       </template>
       <div v-else-if="loading" class="hint">加载中…</div>

@@ -182,10 +182,11 @@ type Tool struct {
 	ReadOnlyByArgs func(args json.RawMessage) bool `json:"-"`
 	Schema         json.RawMessage                 `json:"schema"` // OpenAI function parameters JSON Schema
 	Handler        ToolHandler                     `json:"-"`
-	// Dynamic 按当前模型能力定制描述与参数 schema(可选;为 nil 时用 Description/Schema)。
-	// 引擎不解释其内容,只把当前视图交给宿主渲染:同一个工具在不同能力模型下
-	// 可以是「附图给我」也可以是「传 prompt 让读图模型代看」。
-	Dynamic func(ToolView) (description string, schema json.RawMessage) `json:"-"`
+	// DynamicSchema 按当前模型能力定制参数 schema(可选;为 nil 时用 Schema)。
+	// 同一个工具在不同能力模型下参数不同:支持读图的模型只需要 path,
+	// 不支持的模型必须带 prompt(交给读图模型代看)。
+	// 描述文字不在这里给——工具描述属于提示词,统一由提示词文件渲染。
+	DynamicSchema func(ToolView) json.RawMessage `json:"-"`
 }
 
 // IsReadOnly 判断该次调用是否只读:有 ReadOnlyByArgs 钩子时按参数判定,否则取 ReadOnly。

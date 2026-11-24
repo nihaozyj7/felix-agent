@@ -50,9 +50,8 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 
 func init() {
 	registerTool(&Tool{
-		Name:        "ls",
-		Description: "列出目录内容。返回条目名称与大小;默认只列当前层,depth 控制递归层级;按工作区 .gitignore 过滤;依赖目录(node_modules 等)不展开;大目录截断 200 项。",
-		ReadOnly:    true,
+		Name:     "ls",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -204,9 +203,8 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "read",
-		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文,单次最多 100000 字符;传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀;图片文件不返回内容。",
-		ReadOnly:    true,
+		Name:     "read",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -288,9 +286,8 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "write",
-		Description: "写入文件,不存在则创建(覆盖原内容)。path 为目标文件路径(父目录不存在时自动创建,工作区外需用户确认一次),content 为要写入的完整内容。",
-		ReadOnly:    false,
+		Name:     "write",
+		ReadOnly: false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -327,9 +324,8 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;默认返回匹配的「文件:行号:内容」(上限 60 条)。",
-		ReadOnly:    true,
+		Name:     "grep",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -515,11 +511,10 @@ func init() {
 	// 工具名 = 本机 shell 名(pwsh / powershell / cmd / sh):模型看到工具名即知道
 	// 该写哪种语法,描述里不必再交代一遍。
 	registerTool(&Tool{
-		Name:        shellToolName(),
-		Description: fmt.Sprintf("%s 工具,执行命令并返回输出。多行脚本可原样写进 command;默认在对话工作区根目录执行,workdir 指定执行目录;timeout 为超时秒数;background=true 时后台启动并立即返回任务 id。", shellToolName()),
-		ReadOnly:    false,
-		NoConfirm:   true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
-		NoTimeout:   true, // 自带超时(最长 30 分钟),引擎不再额外套 300s
+		Name:      shellToolName(),
+		ReadOnly:  false,
+		NoConfirm: true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
+		NoTimeout: true, // 自带超时(最长 30 分钟),引擎不再额外套 300s
 		Schema: json.RawMessage(fmt.Sprintf(`{
 			"type": "object",
 			"properties": {
@@ -780,20 +775,15 @@ func builtinToolSchemas() []map[string]any {
 }
 
 // builtinToolSchemasFor 按当前对话视图渲染内置工具 schema。
-// view 描述当前模型能力:带 Dynamic 的工具据此渲染「当前模型看到什么说明」与参数
-// (如 view_image 在支持读图的模型下只要 path,不支持时还需要 prompt)。
+// view 描述当前模型能力:动态工具据此渲染参数 schema(如 view_image 在支持读图的
+// 模型下只要 path,不支持时还需要 prompt),描述文字则统一来自提示词文件。
 func builtinToolSchemasFor(view agent.ToolView) []map[string]any {
 	out := make([]map[string]any, 0, len(builtinTools))
 	for _, t := range builtinTools {
-		desc := toolDescription(t)
+		desc := toolDescription(t.Name, view)
 		schemaRaw := t.Schema
-		if t.Dynamic != nil {
-			dynDesc, dynSchema := t.Dynamic(view)
-			// 用户用片段 tool.<工具名> 显式覆盖描述时,以用户的为准
-			if _, overridden := readPromptOverride(toolDescKey(t.Name)); !overridden && dynDesc != "" {
-				desc = dynDesc
-			}
-			if len(dynSchema) > 0 {
+		if t.DynamicSchema != nil {
+			if dynSchema := t.DynamicSchema(view); len(dynSchema) > 0 {
 				schemaRaw = dynSchema
 			}
 		}

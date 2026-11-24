@@ -9,46 +9,136 @@ import (
 	"felix/agent"
 )
 
-// 工具使用约定:注入 system prompt(与是否有工作区无关),且支持用户覆盖
-func TestToolGuideInSystemPrompt(t *testing.T) {
-	isolateAppData(t)
-	for _, ws := range []string{t.TempDir(), ""} {
-		sys := buildAgentSystem(defaultSettings(), ws)
-		if !strings.Contains(sys, "## 工具使用约定") {
-			t.Fatalf("system prompt 缺少工具使用约定(ws=%q): %q", ws, sys)
-		}
-	}
-	dir, err := promptOverrideDir()
+/* ---------------- 测试辅助 ---------------- */
+
+// writePromptOverrideForTest 按单文件格式写入/替换一段自定义内容。
+func writePromptOverrideForTest(t *testing.T, key, text string) {
+	t.Helper()
+	docs, err := readPromptOverrideDocs()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("读自定义提示词文件失败: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "tool_guide.md"), []byte("## 工具使用约定\n- 自定义纪律"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sys := buildAgentSystem(defaultSettings(), "")
-	if !strings.Contains(sys, "自定义纪律") {
-		t.Fatalf("工具使用约定的用户覆盖未生效: %q", sys)
+	docs[key] = text
+	if err := writePromptOverrideDocs(docs); err != nil {
+		t.Fatalf("写自定义提示词文件失败: %v", err)
 	}
 }
 
-// 提示词片段:出厂默认全部可读、非空
+// writePromptFileForTest 直接覆盖用户提示词文件原文(用于制造格式错误)。
+func writePromptFileForTest(t *testing.T, content string) {
+	t.Helper()
+	path, err := promptOverridePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+/* ---------------- 文档解析 ---------------- */
+
+// 单文件格式:「## 片段名」分段,文件头与片段之外的文字被忽略
+func TestParsePromptDoc(t *testing.T) {
+	doc := `<!-- 文件头说明 -->
+## identity
+
+你是助手。
+{{if .Workspace}}工作区 {{.Workspace}}{{end}}
+
+## tool.ls
+
+### 小标题属于正文
+列出目录。
+
+## tail
+没有。
+`
+	docs, err := parsePromptDoc(doc)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if len(docs) != 3 {
+		t.Fatalf("应解析出 3 段,实际 %d: %v", len(docs), docs)
+	}
+	if !strings.Contains(docs["identity"], "{{if .Workspace}}") {
+		t.Errorf("identity 正文被截断: %q", docs["identity"])
+	}
+	if !strings.Contains(docs["tool.ls"], "### 小标题属于正文") {
+		t.Errorf("三级标题应留在正文里: %q", docs["tool.ls"])
+	}
+	if docs["tail"] != "没有。" {
+		t.Errorf("末段正文异常: %q", docs["tail"])
+	}
+}
+
+// 格式错误要报错:重复段名、空正文、非法段名
+func TestParsePromptDocErrors(t *testing.T) {
+	cases := []struct{ name, doc, want string }{
+		{"重复", "## identity\n甲\n## identity\n乙\n", "重复"},
+		{"空正文", "## identity\n\n## tool.ls\n列目录\n", "没有正文"},
+		{"非法段名", "## Tool.LS\n列目录\n", "不合法"},
+	}
+	for _, c := range cases {
+		_, err := parsePromptDoc(c.doc)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: 期望错误含 %q,实际 %v", c.name, c.want, err)
+		}
+	}
+}
+
+// 写回的文档能被重新解析成同样内容(序列化/解析一致)
+func TestSerializePromptDocRoundTrip(t *testing.T) {
+	docs := map[string]string{
+		"identity": "你是助手。",
+		"tool.ls":  "列目录。\n\n第二段。",
+		"custom":   "手写片段",
+	}
+	text := serializePromptDoc(docs)
+	back, err := parsePromptDoc(text)
+	if err != nil {
+		t.Fatalf("回写内容无法解析: %v\n%s", err, text)
+	}
+	for k, v := range docs {
+		if back[k] != v {
+			t.Errorf("片段 %s 往返不一致:\n%q\n%q", k, back[k], v)
+		}
+	}
+	// 顺序:系统片段在前,未登记的按字母序在后
+	if strings.Index(text, "## identity") > strings.Index(text, "## tool.ls") {
+		t.Error("系统提示词应排在内置工具之前")
+	}
+}
+
+/* ---------------- 内置默认 ---------------- */
+
+// 出厂默认:全部系统提示词片段都有内容;引擎片段与 agent 侧读到的一致(同一份来源)
 func TestBuiltinPromptDefaultsPresent(t *testing.T) {
 	for _, s := range promptSpecs {
 		def := builtinPromptDefault(s.Key)
 		if strings.TrimSpace(def) == "" {
-			t.Errorf("片段 %s 缺少内置默认 prompts/%s.md", s.Key, s.Key)
+			t.Errorf("片段 %s 缺少内置默认(prompts/default.md)", s.Key)
 		}
 		if s.Title == "" || s.Desc == "" {
 			t.Errorf("片段 %s 缺少标题或说明", s.Key)
 		}
 	}
-	// 引擎包片段:默认嵌入在 agent 包,builtinPromptDefault 需能回落读到
 	for _, key := range []string{agent.PromptIdentity, agent.PromptJudge, agent.PromptAutoContinue} {
-		if strings.TrimSpace(agent.PromptDefault(key)) == "" {
+		def := builtinPromptDefault(key)
+		if strings.TrimSpace(def) == "" {
 			t.Errorf("引擎片段 %s 缺少内置默认", key)
 		}
-		if builtinPromptDefault(key) != agent.PromptDefault(key) {
-			t.Errorf("引擎片段 %s 未回落到 agent 包默认", key)
+		if agent.PromptDefault(key) != def {
+			t.Errorf("引擎片段 %s 与提示词文件不一致(引擎应回落到同一份来源)", key)
+		}
+	}
+}
+
+// 提示词文件里不能有「没有使用方」的片段(段名拼错时及时发现)
+func TestBuiltinPromptDocSectionsKnown(t *testing.T) {
+	for key := range builtinPromptDocs() {
+		if !promptExists(key) {
+			t.Errorf("片段 %s 没有对应的使用方(段名写错?)", key)
 		}
 	}
 }
@@ -77,50 +167,58 @@ func TestPromptKeyValidation(t *testing.T) {
 	}
 }
 
-// 用户覆盖:优先覆盖文件;模板渲染替换变量
-func TestPromptRenderOverride(t *testing.T) {
+/* ---------------- 用户自定义生效 ---------------- */
+
+// 工具使用约定:注入 system prompt(与是否有工作区无关),且支持用户自定义
+func TestToolGuideInSystemPrompt(t *testing.T) {
 	isolateAppData(t)
-	vars := map[string]any{"Language": "日语"}
-	def := "默认:{{.Language}}"
-	if got := promptRender("identity", def, vars); got != "默认:日语" {
-		t.Fatalf("未覆盖时应渲染默认,got %q", got)
+	for _, ws := range []string{t.TempDir(), ""} {
+		sys := buildAgentSystem(defaultSettings(), ws)
+		if !strings.Contains(sys, "## 工具使用约定") {
+			t.Fatalf("system prompt 缺少工具使用约定(ws=%q): %q", ws, sys)
+		}
 	}
-	dir, err := promptOverrideDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "identity.md"), []byte("覆盖:请用{{.Language}}回答"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := promptRender("identity", def, vars); got != "覆盖:请用日语回答" {
-		t.Fatalf("覆盖文件未生效,got %q", got)
+	writePromptOverrideForTest(t, "tool_guide", "## 工具使用约定\n- 自定义纪律")
+	sys := buildAgentSystem(defaultSettings(), "")
+	if !strings.Contains(sys, "自定义纪律") {
+		t.Fatalf("工具使用约定的自定义内容未生效: %q", sys)
 	}
 }
 
-// 用户覆盖损坏(语法错误/空文件)时回落出厂默认,不能影响对话可用性
-func TestPromptRenderFallbackOnBrokenOverride(t *testing.T) {
+// 自定义片段优先,模板变量照常替换
+func TestPromptTextOverride(t *testing.T) {
 	isolateAppData(t)
-	dir, err := promptOverrideDir()
-	if err != nil {
-		t.Fatal(err)
+	vars := map[string]any{"Language": "日语"}
+	if got := promptText("identity", vars); !strings.Contains(got, "你是 Felix") {
+		t.Fatalf("未自定义时应返回内置默认,got %q", got)
 	}
+	writePromptOverrideForTest(t, "identity", "覆盖:请用{{.Language}}回答")
+	if got := promptText("identity", vars); got != "覆盖:请用日语回答" {
+		t.Fatalf("自定义内容未生效,got %q", got)
+	}
+}
+
+// 自定义内容损坏(模板语法错误 / 文件格式错误)时回落出厂默认,不能影响对话可用性
+func TestPromptTextFallbackOnBrokenOverride(t *testing.T) {
+	isolateAppData(t)
 	vars := map[string]any{"Language": "英语"}
-	def := "默认:{{.Language}}"
-	cases := []string{"坏模板:{{.Language", "", "   \n"}
-	for _, content := range cases {
-		if err := os.WriteFile(filepath.Join(dir, "identity.md"), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := promptRender("identity", def, vars); got != "默认:英语" {
-			t.Fatalf("覆盖内容 %q 应回落默认,got %q", content, got)
-		}
+	// 1. 模板语法错误
+	writePromptOverrideForTest(t, "identity", "坏模板:{{.Language")
+	if got := promptText("identity", vars); !strings.Contains(got, "你是 Felix") {
+		t.Fatalf("坏模板应回落默认,got %q", got)
+	}
+	// 2. 整个文件格式错误(重复段名):读取失败也要回落默认
+	writePromptFileForTest(t, "## identity\n甲\n## identity\n乙\n")
+	if got := promptText("identity", vars); !strings.Contains(got, "你是 Felix") {
+		t.Fatalf("坏文件应回落默认,got %q", got)
 	}
 }
 
 // 未提供的模板变量渲染为空(不产生 <no value> 噪音)
 func TestPromptMissingVarRendersEmpty(t *testing.T) {
 	isolateAppData(t)
-	got := promptRender("identity", "语言「{{.Language}}」工作区[{{.Missing}}]", map[string]any{"Language": "中文"})
+	writePromptOverrideForTest(t, "identity", "语言「{{.Language}}」工作区[{{.Missing}}]")
+	got := promptText("identity", map[string]any{"Language": "中文"})
 	if strings.Contains(got, "<no value>") {
 		t.Fatalf("缺失变量不应输出 <no value>: %q", got)
 	}
@@ -129,46 +227,32 @@ func TestPromptMissingVarRendersEmpty(t *testing.T) {
 	}
 }
 
-// 用户覆盖能一路生效到 agent 引擎的 system prompt(经 Config.PromptFunc)
+// 自定义内容能一路生效到 agent 引擎的 system prompt(经 Config.PromptFunc)
 func TestBuildAgentSystemUsesOverride(t *testing.T) {
 	isolateAppData(t)
-	dir, err := promptOverrideDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "identity.md"), []byte("自定义身份，语言 {{.Language}}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writePromptOverrideForTest(t, "identity", "自定义身份，语言 {{.Language}}")
 	sys := buildAgentSystem(defaultSettings(), "")
 	if !strings.Contains(sys, "自定义身份，语言 中文") {
-		t.Fatalf("覆盖未注入 system prompt:\n%s", sys)
+		t.Fatalf("自定义未注入 system prompt:\n%s", sys)
 	}
-	// 恢复默认(删覆盖文件)后回到出厂措辞
-	if err := os.Remove(filepath.Join(dir, "identity.md")); err != nil {
+	// 删掉自定义段后回到出厂措辞
+	if err := (&App{}).ResetPrompt("identity"); err != nil {
 		t.Fatal(err)
 	}
 	if sys := buildAgentSystem(defaultSettings(), ""); !strings.Contains(sys, "你是 Felix，一个智能可靠的 AI 助手。") {
-		t.Fatalf("删除覆盖后未回落默认:\n%s", sys)
+		t.Fatalf("重置后未回落默认:\n%s", sys)
 	}
 }
 
-// 记忆约定/探索纪律片段支持覆盖
+// 记忆约定/探索纪律片段支持自定义
 func TestMemoryPromptsOverride(t *testing.T) {
 	isolateAppData(t)
 	ws := t.TempDir()
-	dir, err := promptOverrideDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "memory_convention.md"), []byte("## 记忆约定\n- 自定义约定"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "explore_discipline.md"), []byte("## 探索纪律\n- 自定义纪律"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writePromptOverrideForTest(t, "memory_convention", "## 记忆约定\n- 自定义约定")
+	writePromptOverrideForTest(t, "explore_discipline", "## 探索纪律\n- 自定义纪律")
 	got := workspaceMemory(ws)
 	if !strings.Contains(got, "自定义约定") || !strings.Contains(got, "自定义纪律") {
-		t.Fatalf("覆盖未生效:\n%s", got)
+		t.Fatalf("自定义内容未生效:\n%s", got)
 	}
 }
 
@@ -188,5 +272,28 @@ func TestAgentIdentityTemplate(t *testing.T) {
 	}
 	if strings.Contains(noWS, "当前工作区") {
 		t.Fatalf("工作区为空时不应输出工作区行:\n%s", noWS)
+	}
+}
+
+// 用户文件里多余的空行/CRLF 不该影响解析
+func TestPromptDocCRLFAndBlankLines(t *testing.T) {
+	docs, err := parsePromptDoc("## identity\r\n\r\n你是助手。\r\n\r\n\r\n## tool.ls\r\n列目录。\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if docs["identity"] != "你是助手。" || docs["tool.ls"] != "列目录。" {
+		t.Fatalf("CRLF/空行处理异常: %v", docs)
+	}
+}
+
+// 提示词文件路径固定在 prompts/default.md
+func TestPromptOverridePath(t *testing.T) {
+	isolateAppData(t)
+	path, err := promptOverridePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(path) != promptDocName || filepath.Base(filepath.Dir(path)) != promptDirName {
+		t.Fatalf("自定义文件路径异常: %s", path)
 	}
 }

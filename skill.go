@@ -386,9 +386,8 @@ func loadSkillBody(path string) string {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "use_skill",
-		Description: "加载一个技能的完整正文到当前回合。skill 为技能名(与 system prompt 索引中的名称一致)。",
-		ReadOnly:    true,
+		Name:     "use_skill",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

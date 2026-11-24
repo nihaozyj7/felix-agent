@@ -104,7 +104,7 @@ func (a *App) SystemContext(ws string) string {
 		sb.WriteString("\n\n")
 	}
 	// 工具使用约定:工具「怎么用」属于 system prompt 的职责,
-	// 工具描述只说明自己是什么(片段 prompts/tool_guide.md,用户可覆盖)。
+	// 工具描述只说明自己是什么(提示词文件的 tool_guide 段,用户可覆盖)。
 	// 命令工具的名字随本机 shell 变化,片段里用 {{.shell}} 引用。
 	if guide := strings.TrimSpace(promptText("tool_guide", map[string]any{"shell": shellToolName()})); guide != "" {
 		sb.WriteString(guide)

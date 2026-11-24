@@ -339,9 +339,8 @@ func startBackgroundTask(ctx context.Context, command, dir string) (string, erro
 
 func init() {
 	registerTool(&Tool{
-		Name:        "background",
-		Description: "管理后台任务:读取输出、等待结束或终止进程树(针对 shell 工具以 background:true 启动的长驻进程)。action 为 read/wait/kill,task_id 为任务启动时返回的 id。",
-		ReadOnly:    false,
+		Name:     "background",
+		ReadOnly: false,
 		ReadOnlyByArgs: func(args json.RawMessage) bool {
 			var p struct {
 				Action string `json:"action"`
