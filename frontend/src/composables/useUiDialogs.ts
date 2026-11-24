@@ -1,0 +1,68 @@
+import { ref } from 'vue';
+
+/* 瞬态 UI 状态(从 App.vue 外提):toast、文本预览层、exe 二次确认、关闭二次确认。
+ *
+ * 这四者的共同点是与业务无关、只由事件或用户操作驱动、随时可丢弃:
+ * 集中在一处后 App.vue 只留业务状态,模板也用显式方法代替 `xxx = null` 的直接赋值,
+ * 谁在什么时候关掉弹层一目了然。
+ */
+
+/** 预览层内容:标题(文件名)+ 正文 + 是否被截断 */
+type PreviewView = { title: string; content: string; truncated: boolean };
+
+export function useUiDialogs() {
+  /** 全局提示条文案(null 表示不显示;下一次 toast 直接覆盖) */
+  const toast = ref<string | null>(null);
+  /** 气泡路径点击的文本预览层 */
+  const textPreview = ref<PreviewView | null>(null);
+  /** 待确认执行的 exe 路径(exe 打开前必须二次确认) */
+  const exeConfirmPath = ref<string | null>(null);
+  /** 宿主拦下关闭时的确认框载荷(streams = 正在生成回复的对话数,bgTasks = 运行中的后台任务数) */
+  const closeConfirm = ref<{ streams: number; bgTasks: number } | null>(null);
+
+  const toastMsg = (msg: string): void => {
+    toast.value = msg;
+  };
+
+  const showTextPreview = (title: string, content: string, truncated: boolean): void => {
+    textPreview.value = { title, content, truncated };
+  };
+  const closeTextPreview = (): void => {
+    textPreview.value = null;
+  };
+
+  const askExeConfirm = (path: string): void => {
+    exeConfirmPath.value = path;
+  };
+  const closeExeConfirm = (): void => {
+    exeConfirmPath.value = null;
+  };
+
+  /** 宿主推来「有任务在跑,确认关闭」时弹确认框 */
+  const showCloseConfirm = (ev: { streams?: number; bgTasks?: number }): void => {
+    closeConfirm.value = { streams: ev.streams ?? 0, bgTasks: ev.bgTasks ?? 0 };
+  };
+  const closeCloseConfirm = (): void => {
+    closeConfirm.value = null;
+  };
+  /** 确认「仍然关闭」:通知宿主放行(宿主随即退出应用) */
+  const confirmCloseAnyway = (): void => {
+    closeConfirm.value = null;
+    void window.go?.main?.App?.ConfirmQuit?.();
+  };
+
+  return {
+    toast,
+    textPreview,
+    exeConfirmPath,
+    closeConfirm,
+    toastMsg,
+    showTextPreview,
+    closeTextPreview,
+    askExeConfirm,
+    closeExeConfirm,
+    showCloseConfirm,
+    closeCloseConfirm,
+    confirmCloseAnyway,
+  };
+}

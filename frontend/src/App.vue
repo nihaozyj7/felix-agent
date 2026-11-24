@@ -24,6 +24,7 @@ import { useSendQueue } from './composables/useSendQueue';
 import { pruneImageThumbs } from './composables/useImageThumbs';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { useAttachments } from './composables/useAttachments';
+import { useUiDialogs } from './composables/useUiDialogs';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
@@ -110,20 +111,25 @@ const model = computed<string>(() => {
 });
 
 /* ---------- 瞬态状态 ---------- */
-const toast = ref<string | null>(null);
+/* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
 /** 最近一次上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度) */ const ctxBudget = ref<any>(null);
-/* 气泡路径点击:文本预览弹出层 / exe 二次确认 */
-const textPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
-const exeConfirmPath = ref<string | null>(null);
-/* 关闭保护:宿主在「有进行中的任务」时拦下关闭并推事件,这里据此弹二次确认框
- * (streams = 正在生成回复的对话数,bgTasks = 运行中的后台任务数) */
-const closeConfirm = ref<{ streams: number; bgTasks: number } | null>(null);
-/** 确认「仍然关闭」:通知宿主放行关闭(宿主随即退出应用) */
-const confirmCloseAnyway = () => {
-  closeConfirm.value = null;
-  void window.go?.main?.App?.ConfirmQuit?.();
-};
 /* 输入区附件(状态、顺序表、按对话草稿、三类入口)全部委托给 composables/useAttachments,见下方实例化 */
+/* 瞬态 UI 状态(toast/预览层/两个确认框):业务无关、随时可丢弃,集中在一处 */
+const {
+  toast,
+  textPreview,
+  exeConfirmPath,
+  closeConfirm,
+  toastMsg,
+  showTextPreview,
+  closeTextPreview,
+  askExeConfirm,
+  closeExeConfirm,
+  showCloseConfirm,
+  closeCloseConfirm,
+  confirmCloseAnyway,
+} = useUiDialogs();
+
 /* 附件草稿按对话隔离(正文草稿在 Composer 内按同样的 convId 各自保存):切对话时把当前附件
  * 存进旧对话的槽,切回时恢复,避免 A 的附件被发到 B、A 的草稿丢失。实现见 useAttachments。 */
 const {
@@ -361,7 +367,7 @@ onMounted(() => {
   perfMark('boot');
   /* 关闭保护:宿主拦下关闭(有任务在跑)时推事件,这里弹确认框;事件只注册一次 */
   window.runtime?.EventsOn?.('app:close-confirm', (ev: WailsCloseConfirmEvent) => {
-    closeConfirm.value = { streams: ev.streams ?? 0, bgTasks: ev.bgTasks ?? 0 };
+    showCloseConfirm({ streams: ev.streams, bgTasks: ev.bgTasks });
   });
   /* 工具中文名与附图上限的唯一来源在后端:启动时拉一次,覆盖前端兜底表 */
   go?.main?.App?.ToolLabelSets?.()
@@ -496,10 +502,6 @@ watch([() => settings.value.historyLimit, () => conversations.value.length], () 
   });
 });
 
-const toastMsg = (msg: string) => {
-  toast.value = msg;
-};
-
 /* ---------- 气泡路径点击打开 ----------
  * 按路径类型分流:目录→资源管理器;exe→二次确认;文本→自带预览层;其他→默认程序。 */
 const openPath = async (path: string) => {
@@ -518,7 +520,7 @@ const openPath = async (path: string) => {
     return;
   }
   if (info.isExecutable) {
-    exeConfirmPath.value = path;
+    askExeConfirm(path);
     return;
   }
   if (info.isText) {
@@ -527,11 +529,7 @@ const openPath = async (path: string) => {
       toastMsg(res.error);
       return;
     }
-    textPreview.value = {
-      title: path.split(/[\\/]/).pop() || path,
-      content: res.content,
-      truncated: res.truncated,
-    };
+    showTextPreview(path.split(/[\\/]/).pop() || path, res.content, res.truncated);
     return;
   }
   const err = await go.main.App.OpenExternal(path);
@@ -2074,7 +2072,7 @@ const toggleTheme = () =>
     :title="textPreview.title"
     :content="textPreview.content"
     :truncated="textPreview.truncated"
-    :on-close="() => (textPreview = null)"
+    :on-close="() => closeTextPreview()"
   />
   <!-- 编辑回复内容:弹层(懒加载,仅在打开时挂载) -->
   <EditMessageModal
@@ -2141,11 +2139,11 @@ const toggleTheme = () =>
   </div>
 
   <!-- 气泡路径点击:exe 二次确认 -->
-  <div v-if="exeConfirmPath" class="overlay" @click="exeConfirmPath = null">
+  <div v-if="exeConfirmPath" class="overlay" @click="closeExeConfirm()">
     <div class="dialog w-[420px]" @click.stop>
       <div class="dialog-head">
         <span>确认运行可执行程序</span>
-        <button class="icon-btn" aria-label="关闭" @click="exeConfirmPath = null">
+        <button class="icon-btn" aria-label="关闭" @click="closeExeConfirm()">
           <CloseIcon />
         </button>
       </div>
@@ -2153,7 +2151,7 @@ const toggleTheme = () =>
         <p class="set-hint">点击的路径是可执行程序,运行前请确认其来源可信:</p>
         <code class="block my-2.5 px-2.5 py-2 font-mono text-[12.5px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-md">{{ exeConfirmPath }}</code>
         <div class="flex justify-end gap-2">
-          <button class="btn-outline" @click="exeConfirmPath = null">取消</button>
+          <button class="btn-outline" @click="closeExeConfirm()">取消</button>
           <button class="btn-solid" @click="() => void confirmRunExe()">确认运行</button>
         </div>
       </div>
@@ -2161,11 +2159,11 @@ const toggleTheme = () =>
   </div>
 
   <!-- 关闭保护:还有任务在跑时二次确认,防止误关窗口打断进行中的工作 -->
-  <div v-if="closeConfirm" class="overlay" @click="closeConfirm = null">
+  <div v-if="closeConfirm" class="overlay" @click="closeCloseConfirm()">
     <div class="dialog w-[440px]" @click.stop>
       <div class="dialog-head">
         <span>仍有任务在进行</span>
-        <button class="icon-btn" aria-label="关闭" @click="closeConfirm = null">
+        <button class="icon-btn" aria-label="关闭" @click="closeCloseConfirm()">
           <CloseIcon />
         </button>
       </div>
@@ -2177,7 +2175,7 @@ const toggleTheme = () =>
         </ul>
         <p class="set-hint">确定要现在关闭吗?</p>
         <div class="flex justify-end gap-2">
-          <button class="btn-outline" @click="closeConfirm = null">取消</button>
+          <button class="btn-outline" @click="closeCloseConfirm()">取消</button>
           <button class="btn-danger" @click="confirmCloseAnyway">仍然关闭</button>
         </div>
       </div>
