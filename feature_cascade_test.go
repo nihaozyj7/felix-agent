@@ -451,13 +451,13 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	}
 }
 
-// run_command 危险模式识别:yolo 模式下高危命令仍需弹窗确认;确认后执行成功
-func TestCascadeRunCommandAlwaysAskInYolo(t *testing.T) {
+// run_command 不再逐次询问:连最严格的 ask 模式下也直接执行,不弹确认条
+func TestCascadeRunCommandNoConfirm(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":""}}]}}]}`,
-			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo hi & del /q temp.txt\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"Write-Output hi\",\"purpose\":\"测试\",\"impact\":\"无\",\"timeout\":5}"}}]}}]}`,
 		},
 		{
 			`{"choices":[{"delta":{"content":"执行完毕"}}]}`,
@@ -467,21 +467,18 @@ func TestCascadeRunCommandAlwaysAskInYolo(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-cmd"
 	a.CreateWorkspace(conv)
-	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.PermissionMode = "yolo" })
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.PermissionMode = "ask" })
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	go a.StartStream(StreamRequest{Prompt: "执行命令", ConvId: conv, RequestId: "req-cmd", Model: "mock-model"})
-	// 命令含高危段(del)→ yolo 下仍弹窗确认
-	ask := collector.waitKind("tool_ask", 5*time.Second)
-	if ask == nil {
-		t.Fatal("yolo 下高危命令未弹窗确认")
-	}
-	a.AnswerToolAsk(ask.CallId, true)
 	if !collector.waitEnded(5 * time.Second) {
 		t.Fatal("流未结束")
 	}
 	var got string
 	for _, ev := range collector.events() {
+		if ev.Kind == "tool_ask" {
+			t.Fatalf("run_command 不应弹确认条,却收到 %+v", ev)
+		}
 		if ev.Kind == "tool_result" && ev.Tool == "run_command" {
 			got = ev.Result
 		}

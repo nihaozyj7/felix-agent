@@ -169,6 +169,10 @@ type Tool struct {
 	Description string `json:"description"`
 	ReadOnly    bool   `json:"readOnly"`  // 只读工具默认放行
 	AlwaysAsk   bool   `json:"alwaysAsk"` // 危险工具(如 run_command):除 yolo 外必须用户确认
+	// NoConfirm 永不询问用户(任何权限模式下都直接放行):工具自己已内置风控,
+	// 或风险由宿主在工具内部硬拦。run_command 用它——命令权限只保留宿主侧的
+	// 极危黑名单硬拦截,不再逐次弹确认条。
+	NoConfirm bool `json:"noConfirm"`
 	// ReadOnlyByArgs 按调用参数判定只读的可选钩子(为 nil 时回落到 ReadOnly)。
 	// 用于「一个工具里既有只读操作又有写操作」的场景(如 background:
 	// action=read/wait 只读、action=kill 要确认)。

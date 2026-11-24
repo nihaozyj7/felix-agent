@@ -125,11 +125,14 @@ func DecidePermission(tool *Tool, cfg Config, confirmed bool) (bool, string) {
 
 // DecidePermissionArgs 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
 // 只读工具直接放行(带参数时按 tool.IsReadOnly 判定,如 background 的 read/wait);
-// AlwaysAsk 工具(如 run_command)在 auto/ask 模式必须用户确认;
+// NoConfirm 工具(run_command)永不询问——其风控在工具内部(极危命令黑名单);// AlwaysAsk 工具在 auto/ask 模式必须用户确认;
 // 其余写工具按全局模式:yolo 放行、auto 放行、ask 需要确认;单工具覆盖
 // (cfg.ToolPermissions)优先于全局模式。confirmed 表示该调用 id 是否已被用户确认。
 func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirmed bool) (bool, string) {
 	if tool.IsReadOnly(args) {
+		return true, ""
+	}
+	if tool.NoConfirm {
 		return true, ""
 	}
 	if tool.AlwaysAsk {
@@ -932,7 +935,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				allowed, why = false, "outside"
 			}
 			if !allowed && (why == "ask" || why == "always" || why == "outside") {
-				// run_command 命令级风险:yolo 模式下仅高危命令仍需确认,低危直接放行;
+				// yolo 模式下动作级低危工具(desktop)免确认,见 CommandYoloSkip;
 				// 工作区外写入不参与该跳过(始终要一次确认)
 				if why != "outside" && e.host.CommandYoloSkip(cfg, tool, argsRaw, ws) {
 					allowed = true

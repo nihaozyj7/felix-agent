@@ -514,9 +514,9 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "run_command",
-		Description: "执行命令行命令。本机 shell 是 PowerShell 7(pwsh),命令写入临时 .ps1 后经 `pwsh -NoProfile -File` 执行,多行脚本可直接写在 command 里。默认在当前对话工作区根目录下执行,可用 workdir 指定子目录。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。",
+		Description: "执行命令行命令。本机 shell 是 PowerShell 7(pwsh),命令写入临时 .ps1 后经 `pwsh -NoProfile -File` 执行,多行脚本可直接写在 command 里。默认在当前对话工作区根目录下执行,可用 workdir 指定子目录。command / purpose(命令目的) / impact(可能后果) 三个参数都必填;timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id(不受 timeout 限制)。返回内容只含命令输出。抹盘/分区/改引导/关机/删盘根或用户目录/删库这类极危命令会被本地黑名单直接拒绝(不需用户确认),其余命令一律直接执行。",
 		ReadOnly:    false,
-		AlwaysAsk:   true,
+		NoConfirm:   true, // 权限不再逐次询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

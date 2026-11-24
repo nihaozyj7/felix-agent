@@ -444,6 +444,12 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", err
 	}
 
+	// 极危命令硬拦截(抹盘/分区/引导/关机/删盘根或用户目录/删库):不再询问用户,
+	// 直接拒绝并把原因回给模型。后台任务同样走这道闸。
+	if reason := blockedCommand(command); reason != "" {
+		return "", errors.New(blockedCommandText(command, reason))
+	}
+
 	// 后台模式:启动后立即返回,进程与 agent 循环并行运行
 	if p.Background {
 		return startBackgroundTask(ctx, command, dir)

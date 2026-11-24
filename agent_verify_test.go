@@ -326,9 +326,9 @@ func TestRunCommandRequiredArgs(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "impact") {
 		t.Fatalf("expected impact error, got %v", err)
 	}
-	// 危险工具标记
-	if !tool.AlwaysAsk {
-		t.Fatal("run_command should be AlwaysAsk")
+	// 权限标记:不再逐次询问,危险命令交给工具内部的极危黑名单
+	if tool.NoConfirm != true || tool.AlwaysAsk {
+		t.Fatal("run_command 应标记 NoConfirm(不询问),且不再是 AlwaysAsk")
 	}
 }
 
@@ -399,23 +399,19 @@ func TestRunCommandChineseOutput(t *testing.T) {
 	}
 }
 
-// 验证 yolo 模式下 run_command(AlwaysAsk)仍要求用户确认,不可自动放行
-func TestAlwaysAskYoloStillApproval(t *testing.T) {
+// run_command 不再逐次询问:任何权限模式下都直接放行(危险命令由工具内部的
+// 极危黑名单拒绝),不再出现确认条。
+func TestRunCommandNoConfirmAlwaysAllowed(t *testing.T) {
 	tool := findBuiltinTool("run_command")
-	if tool == nil || !tool.AlwaysAsk {
-		t.Fatal("run_command should be AlwaysAsk")
+	if tool == nil || !tool.NoConfirm {
+		t.Fatal("run_command should be NoConfirm")
 	}
 	a := &App{toolAskMap: map[string]*toolAskEntry{}}
-	// yolo 模式下:未确认 → 拒绝并要求确认(why=always)
-	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "yolo"}, "call-x")
-	if allowed || why != "always" {
-		t.Fatalf("yolo should still require approval, got allowed=%v why=%q", allowed, why)
-	}
-	// 确认过(工具确认表已有该 callId)→ 放行
-	a.toolAskMap["call-y"] = &toolAskEntry{ch: make(chan bool, 1)}
-	allowed, _ = a.permissionDecide(tool, Settings{PermissionMode: "yolo"}, "call-y")
-	if !allowed {
-		t.Fatal("approved call should be allowed")
+	for _, mode := range []string{"ask", "auto", "yolo"} {
+		allowed, why := a.permissionDecide(tool, Settings{PermissionMode: mode}, "call-"+mode)
+		if !allowed {
+			t.Fatalf("%s 模式应直接放行,got allowed=%v why=%q", mode, allowed, why)
+		}
 	}
 }
 
