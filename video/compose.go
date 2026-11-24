@@ -45,7 +45,7 @@ func (t Tool) ComposeImages(ctx context.Context, images []string, outPath string
 		return fmt.Errorf("无法读取首帧 %s:%v", filepath.Base(images[0]), err)
 	}
 	cfg, _, cfgErr := image.DecodeConfig(f)
-	f.Close()
+	_ = f.Close()
 	w, h := 640, 480
 	if cfgErr == nil {
 		if fw, fh := fitSize(cfg.Width, cfg.Height, MaxHeight); fw > 0 {

@@ -50,7 +50,7 @@ func detachAnimatedGIFs(req *agent.StreamRequest) []agent.ImageInput {
 	keep := make([]agent.ImageInput, 0, len(req.Images))
 	for _, img := range req.Images {
 		if isAnimatedGIF(img.Path) {
-			req.Videos = append(req.Videos, agent.VideoInput{Path: img.Path, Name: img.Name})
+			req.Videos = append(req.Videos, agent.VideoInput(img))
 			continue
 		}
 		keep = append(keep, img)

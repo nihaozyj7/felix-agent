@@ -484,7 +484,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	 * 保证对话本身不受影响(只是没有用量统计)。 */
 	if resp.StatusCode == http.StatusBadRequest {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if !strings.Contains(strings.ToLower(string(data)), "stream_options") {
 			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
 		}
@@ -498,7 +498,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			return nil, err
 		}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))
@@ -694,7 +694,6 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	// 流结束:若思考段仍开着(本轮只有思考无正文),闭合它
 	if thinkSeg != "" && onThinkEnd != nil {
 		onThinkEnd(thinkSeg)
-		thinkSeg = ""
 	}
 
 	// 按 index 升序还原 tool_calls

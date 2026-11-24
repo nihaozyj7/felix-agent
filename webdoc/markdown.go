@@ -569,7 +569,7 @@ func collapseSpaces(s string) string {
 			pending = true
 			continue
 		}
-		if pending && b.Len() > 0 && !(isCJK(last) && isCJK(r)) {
+		if pending && b.Len() > 0 && (!isCJK(last) || !isCJK(r)) {
 			b.WriteByte(' ')
 		}
 		pending = false

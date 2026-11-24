@@ -102,7 +102,7 @@ func init() {
 			var (
 				out      = filepath.Join(workDir, "media.mp4")
 				name     string
-				fps      = p.FPS
+				fps      float64
 				duration float64
 				rawSec   float64 // 素材原始时长(秒):超上限时用于告知「只分析了前 N 秒」
 			)

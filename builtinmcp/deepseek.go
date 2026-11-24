@@ -182,7 +182,7 @@ func postSearch(ctx context.Context, url, apiKey string, body []byte) (int, []by
 	if err != nil {
 		return 0, nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, searchBodyLimit))
 	if err != nil {
 		return res.StatusCode, nil, err

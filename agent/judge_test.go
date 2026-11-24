@@ -21,7 +21,7 @@ func TestJudgeAbnormalEndTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(300 * time.Millisecond) // 模拟慢判定
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\":false}"}}]}`)
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\":false}"}}]}`)
 	}))
 	defer srv.Close()
 
@@ -43,7 +43,7 @@ func TestJudgeRequestParams(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &got)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\": true, \"reason\": \"以冒号结尾\"}"}}]}`)
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\": true, \"reason\": \"以冒号结尾\"}"}}]}`)
 	}))
 	defer srv.Close()
 
@@ -73,7 +73,7 @@ func TestJudgeUnknownModelNoThinkingParam(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &got)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\":false}"}}]}`)
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"abnormal\":false}"}}]}`)
 	}))
 	defer srv.Close()
 

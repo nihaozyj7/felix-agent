@@ -68,7 +68,7 @@ func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey,
 	if err != nil {
 		return false, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		return false, "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(string(data), 300))

@@ -1,0 +1,60 @@
+# golangci-lint 配置(v2 语法)。
+# 安装:go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+# 用法:golangci-lint run ./...
+#
+# 选型原则:只开「发现真实缺陷」的检查器,不引入风格类规则(命名/行长/注释格式),
+# 以免与现有代码风格冲突产生海量噪音、把门禁变成摆设。
+#
+# 不启用 formatters(gofmt/goimports):本仓库文件统一 CRLF(core.autocrlf=true),
+# 而 gofmt 的输出是 LF,实测会对内容完全正确的文件报「未格式化」,
+# 门禁将永远无法通过。格式检查仍按 AGENTS.md 的命令手工跑。
+version: "2"
+
+run:
+  timeout: 15m
+
+linters:
+  # standard = errcheck govet ineffassign staticcheck unused
+  default: standard
+  enable:
+    - bodyclose # HTTP resp.Body 未关闭(本项目多处手写 SSE/直取)
+    - misspell  # 注释与字符串里的英文拼写
+    - unconvert # 无意义的类型转换
+
+  settings:
+    staticcheck:
+      # QF* 是「可以这么写」的快速修复建议,不是缺陷;项目不强制风格,
+      # 保留 SA*(真实缺陷)、S1*(可简化)、ST1*(代码规范)中的缺陷项。
+      # ST1003(Id 应为 ID)与项目既有命名(ConvId/RequestId 且与前端 JSON 绑定)冲突。
+      checks:
+        - all
+        - -QF1001
+        - -QF1006
+        - -QF1012
+        - -ST1003
+    errcheck:
+      # 关闭类调用失败在本项目里没有补救动作(也拿不到有用信息),与现有
+      # `_ = x.Close()` 风格一致;HTTP body 由 bodyclose 单独把关,不会漏。
+      # Win32 API(LazyProc.Call / CloseHandle / LocalFree)的返回值同理:
+      # 这些是无错误的资源释放与 UI 调用,项目统一忽略。
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - golang.org/x/sys/windows.CloseHandle
+        - golang.org/x/sys/windows.LocalFree
+        - (*golang.org/x/sys/windows.LazyProc).Call
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - std-error-handling
+      - common-false-positives
+      - legacy
+    rules:
+      # 测试里常出现形似英文的路径/样例字符串,misspell 会误报;
+      # 测试的清理与写响应失败不影响断言,不必逐处显式忽略
+      - path: _test\.go
+        linters:
+          - misspell
+          - errcheck

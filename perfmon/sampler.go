@@ -29,7 +29,6 @@ var (
 	lastAt      time.Time
 	lastRecord  time.Time
 	lastRecWS   float64
-	lastRecCPU  float64
 	haveLastCPU bool
 )
 
@@ -83,7 +82,7 @@ func sampleOnce(interval time.Duration) {
 	s["intervalS"] = int(interval / time.Second)
 	Emit("proc", s)
 
-	lastRecord, lastRecWS, lastRecCPU = now, ws, cpuPct
+	lastRecord, lastRecWS = now, ws
 }
 
 // shouldRecord 判断这次采样是否值得落盘。

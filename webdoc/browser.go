@@ -277,8 +277,12 @@ type cdpConn struct {
 // dialCDP 连接一个 page target 的调试地址。
 func dialCDP(ctx context.Context, wsURL string) (*cdpConn, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	ws, _, err := dialer.DialContext(ctx, wsURL, nil)
+	ws, resp, err := dialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
+		// 握手失败时 resp 可能非 nil(拿到了非 101 的响应),必须关掉
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, fmt.Errorf("连接浏览器调试通道失败: %w", err)
 	}
 	c := &cdpConn{

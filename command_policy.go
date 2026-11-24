@@ -350,18 +350,6 @@ func blockedCommandText(command, reason string) string {
 		"若确实需要执行,请让用户自己在终端里手动运行。"
 }
 
-// blockedCommandArgs 从工具参数 JSON 中取出 command 并做黑名单检查;
-// 参数解析失败时返回空(交给 runCommand 自己报参数错误)。
-func blockedCommandArgs(args json.RawMessage) string {
-	var p struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(args, &p); err != nil {
-		return ""
-	}
-	return blockedCommand(p.Command)
-}
-
 // runCommandYoloSkipConfirm 判断工具在 yolo 模式下是否可直接放行(动作级风险):
 // 仅当全局模式为 yolo,且该动作被判定为低危。
 //

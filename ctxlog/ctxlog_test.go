@@ -33,10 +33,10 @@ func readAll(t *testing.T, dir string) []map[string]any {
 			out = append(out, rec)
 		}
 		if err := sc.Err(); err != nil {
-			f.Close()
+			_ = f.Close()
 			t.Fatalf("扫描 %s 失败: %v", e.Name(), err)
 		}
-		f.Close()
+		_ = f.Close()
 	}
 	return out
 }

@@ -46,7 +46,7 @@ func SetDir(d string) {
 	mu.Lock()
 	dir = d
 	if file != nil {
-		file.Close()
+		_ = file.Close()
 		file = nil
 	}
 	fileDate, fileSeq, fileSize = "", 0, 0
@@ -124,7 +124,7 @@ func writeOne(rec map[string]any) error {
 	date := now.Format("2006-01-02")
 	if file == nil || date != fileDate || fileSize+int64(len(line)) > sizeLimit {
 		if file != nil {
-			file.Close()
+			_ = file.Close()
 			file = nil
 		}
 		if date != fileDate {

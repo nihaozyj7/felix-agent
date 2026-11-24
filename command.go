@@ -121,18 +121,6 @@ func isShellTool(name string) bool {
 }
 
 // shellLabel 返回给模型与报错文本看的 shell 名称。
-func shellLabel(k shellKind) string {
-	switch k {
-	case shellPS7:
-		return "PowerShell 7(pwsh)"
-	case shellPS5:
-		return "Windows PowerShell 5.1"
-	case shellCmd:
-		return "cmd.exe"
-	}
-	return "sh"
-}
-
 // PowerShell 脚本前后缀。
 //   - $ErrorActionPreference 保持 Continue:让错误照样打到 stderr,模型能看到;
 //   - Console.OutputEncoding 设为 UTF-8:否则中文输出按系统代码页(OEM/GBK)

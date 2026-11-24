@@ -14,7 +14,7 @@ func TestSweepKeepsOwnedDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建测试目录失败: %v", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	// 属主 = 当前进程(存活);同时把目录时间推得很旧
 	writeOwnerFile(dir)

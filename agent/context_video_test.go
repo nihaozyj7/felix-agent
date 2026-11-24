@@ -111,7 +111,7 @@ func TestEstimateVideoPartTokens(t *testing.T) {
 	low := estimateVideoPartTokens(0.5)
 	def := estimateVideoPartTokens(2)
 	high := estimateVideoPartTokens(10)
-	if !(low < def && def < high) {
+	if low >= def || def >= high {
 		t.Fatalf("估算应随 fps 递增:0.5fps=%d 2fps=%d 10fps=%d", low, def, high)
 	}
 	if def != EstimateVideoTokens {
