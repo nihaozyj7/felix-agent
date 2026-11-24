@@ -45,7 +45,7 @@ func TestAttachPrefixEmptyPrompt(t *testing.T) {
 	}
 	req := &agent.StreamRequest{Files: []agent.FileInput{{Path: file}}}
 	attachAttachmentPrefix(req)
-	if !strings.HasPrefix(req.Prompt, "附件:") {
+	if !strings.HasPrefix(req.Prompt, "用户上传附件如下:") {
 		t.Fatalf("空提问时应只留清单,实际 %q", req.Prompt)
 	}
 }

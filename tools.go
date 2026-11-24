@@ -289,7 +289,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write",
-		Description: "整体写入文件(覆盖原内容;局部修改请用 edit)。参数 {path, content};父目录不存在时自动创建;工作区外的绝对路径需用户确认一次。",
+		Description: "文件写入,不存在则创建(覆盖原内容;局部修改请用 edit)。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -516,7 +516,7 @@ func init() {
 	// 该写哪种语法,描述里不必再交代一遍。
 	registerTool(&Tool{
 		Name:        shellToolName(),
-		Description: fmt.Sprintf("执行本机命令(本机 shell 为 %s,工具名即 shell 名)。命令按该 shell 语法书写,多行脚本可原样写进 command。默认在对话工作区根目录执行,workdir 指定子目录。timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id。只返回命令输出。抹盘/分区/改引导/关机/删盘根或用户目录/删库这类极危命令由本地黑名单直接拒绝。", shellToolName()),
+		Description: fmt.Sprintf("%s 工具,多行脚本可原样写进 command。默认在对话工作区根目录执行,workdir 指定子目录。timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id。只返回命令输出。", shellToolName()),
 		ReadOnly:    false,
 		NoConfirm:   true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
 		NoTimeout:   true, // 自带超时(最长 30 分钟),引擎不再额外套 300s

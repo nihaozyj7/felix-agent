@@ -26,7 +26,7 @@ func TestAttachNoteFormat(t *testing.T) {
 	}
 	attachAttachmentPrefix(req)
 
-	want := "这个文件讲了什么\n\n附件:\n```\n" + file + "\n```"
+	want := "这个文件讲了什么\n\n用户上传附件如下:\n```\n" + file + "\n```"
 	if req.Prompt != want {
 		t.Fatalf("附件清单格式不符\nwant:\n%q\ngot:\n%q", want, req.Prompt)
 	}

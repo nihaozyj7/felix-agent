@@ -17,8 +17,8 @@ func TestExploreDisciplineInline(t *testing.T) {
 	if !strings.Contains(sys, "## 探索纪律") {
 		t.Fatalf("system prompt 缺少探索纪律: %q", sys)
 	}
-	// 两条核心纪律必须在场:先定位后区间精读、只写结论带行号
-	for _, want := range []string{"grep", "start_line", "end_line", "文件:行号"} {
+	// 两条核心纪律必须在场:先定位后区间精读、只写结论
+	for _, want := range []string{"grep", "start_line", "end_line"} {
 		if !strings.Contains(sys, want) {
 			t.Fatalf("探索纪律缺少关键措辞 %q: %q", want, sys)
 		}

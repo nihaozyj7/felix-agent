@@ -577,7 +577,7 @@ func parseAskForm(args json.RawMessage) (string, error) {
 func init() {
 	registerTool(&Tool{
 		Name:        "show_files",
-		Description: "把文件作为「交付物」展示给用户:气泡里出现文件卡片,用户可查看内容、预览、用默认程序打开、另存、打开所在位置。",
+		Description: "呈现用户所需要的文件,比如编译后的 exe,用户所需要的 ppt、md 文件等等,结合用户的需求按需展示。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
