@@ -27,16 +27,10 @@ import (
 // view_image 三种能力视图下的描述文本(力求简短:只讲清「调用后发生什么」与参数)。
 const (
 	// 支持读图:图片作为视觉输入进上下文,返回一句确认(缩放的图会带括号备注)。
-	viewImageDescSelf = "查看指定图片内容。调用后该图片会作为视觉输入直接附加到本轮上下文," +
-		"返回结果是一句确认;图片仅本轮可见、不持久保存。" +
-		"参数 path:图片路径(相对工作区或绝对路径)。"
-	viewImageDescHelperPrefix = "向支持多模态的大模型询问关于指定图片的信息。当前模型不支持图片输入," +
-		"本工具会把图片交给读图模型("
-	viewImageDescHelperSuffix = ")代看,返回它的文字描述。" +
-		"参数 path:图片路径(相对工作区或绝对路径);prompt:你想知道的关于图片的信息(必填)。"
-	viewImageDescNoHelper = "向支持多模态的大模型询问关于指定图片的信息,但当前模型不支持图片输入且尚未配置读图模型,调用会失败。" +
-		"请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。" +
-		"参数 path:图片路径;prompt:你想知道的关于图片的信息(必填)。"
+	viewImageDescSelf = "查看图片内容。图片会作为视觉输入直接附加到本轮上下文,返回一句确认;图片仅本轮可见、不持久保存。"
+	viewImageDescHelperPrefix = "查看图片内容。当前模型不支持图片输入,本工具会把图片交给读图模型("
+	viewImageDescHelperSuffix = ")代看,返回它的文字描述。"
+	viewImageDescNoHelper = "查看图片内容。当前模型不支持图片输入且尚未配置读图模型,调用会失败。"
 )
 
 // viewImageLimitNote 描述里的张数说明(与 agent.MaxAttachedImages 同口径),避免模型一次塞太多图。
@@ -68,8 +62,7 @@ func viewImageSchema(needPrompt bool) json.RawMessage {
 func init() {
 	registerTool(&Tool{
 		Name: "view_image",
-		Description: "查看图片内容。当前模型支持图片输入时,图片会作为视觉输入直接附加到本轮上下文;" +
-			"不支持时把图片交给设置中的「读图模型」代看(此时必须传 prompt)。",
+		Description: viewImageDescSelf,
 		ReadOnly: true,
 		Schema:   viewImageSchema(false),
 		// 按当前模型能力切换「说明 + 参数」:支持读图的模型只需 path;

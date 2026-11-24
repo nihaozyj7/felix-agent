@@ -268,7 +268,7 @@ func TestDesktopDynamicDescription(t *testing.T) {
 		t.Fatalf("有读图模型时说明异常: %s", helper)
 	}
 	none, _ := tool.Dynamic(agent.ToolView{Model: "t"})
-	if !strings.Contains(none, "读图模型") || !strings.Contains(none, "设置") {
+	if !strings.Contains(none, "读图模型") || !strings.Contains(none, "尚未配置") {
 		t.Fatalf("无读图能力时说明异常: %s", none)
 	}
 }

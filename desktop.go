@@ -330,8 +330,6 @@ func clipStr(s string, max int) string {
 /* ---------------- 工具注册 ---------------- */
 
 const desktopDescWhat = "操作本机 Windows 桌面:枚举窗口、截窗口图、模拟鼠标键盘、启动/关闭程序。" +
-	"动作:windows(列窗口)/shot(截图)/wait(等窗口出现或消失)为只读;" +
-	"click/drag/type/key/focus/launch/close 会真的操作电脑,需用户确认。" +
 	"鼠标坐标一律相对窗口客户区(click/drag 必须给 hwnd),不接受屏幕绝对坐标。"
 
 const desktopDescArgs = "参数按 action 取用:" +
@@ -379,8 +377,7 @@ func desktopDynamic(v agent.ToolView) (string, json.RawMessage) {
 		return base + "当前模型不支持图片输入,shot 的截图会交给读图模型(" + v.HelperModel + ")代看,返回文字结论;" +
 			"不传 prompt 时按内置检查清单代看。", desktopSchema()
 	}
-	return base + "但当前模型不支持图片输入且尚未配置读图模型,shot 只能落盘不能自动查看;" +
-		"请提示用户在「设置 → 模型」里指定读图模型,在此之前尽量用 windows 的文本信息判断。", desktopSchema()
+	return base + "但当前模型不支持图片输入且尚未配置读图模型,shot 只能落盘不能自动查看。", desktopSchema()
 }
 
 // desktopSchema 工具参数 schema:所有字段可选,由各动作在代码里校验必填项。

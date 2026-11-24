@@ -266,15 +266,15 @@ func replaceMemoryLine(dir, name, keyword, note string) (string, error) {
 func init() {
 	registerTool(&Tool{
 		Name:        "memory",
-		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、action=replace 按关键字定位单条并改写正文(合并同类条目用)、action=remove 按关键字删除条目(整行);scope:project = 当前对话工作区的 MEMORY.md,global = 全局记忆(所有对话共享)。体积超限或关键字没命中时会回填现有条目清单。",
+		Description: "读写长期记忆(每轮对话都会携带)。action=add 追加一条事实、replace 按关键字定位单条并改写正文、remove 删除整条;scope=project 为当前对话工作区的 MEMORY.md,scope=global 为全局记忆(所有对话共享)。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"action": { "type": "string", "enum": ["add", "replace", "remove"], "description": "操作:add 追加事实、replace 按关键字定位单条改写成 note、remove 按关键字删除" },
 				"scope": { "type": "string", "enum": ["project", "global"], "description": "project = 当前工作区记忆;global = 全局记忆(所有对话共享)" },
-				"note": { "type": "string", "description": "add/replace 用:要记住的事实,如 \"用户偏好简体中文回复\"(replace 时是整条新正文,会替换掉旧行)" },
-				"keyword": { "type": "string", "description": "replace/remove 用:定位记忆条目的关键字,如 \"简体中文\";replace 要求恰好命中 1 条" }
+				"note": { "type": "string", "description": "add/replace 用:要记住的事实(replace 时是整条新正文,会替换掉旧行)" },
+				"keyword": { "type": "string", "description": "replace/remove 用:定位条目的关键字;replace 要求恰好命中 1 条" }
 			},
 			"required": ["action", "scope"]
 		}`),

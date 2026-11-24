@@ -34,15 +34,10 @@ import (
 
 const (
 	// viewVideoDescSelf 支持视频输入时的说明。
-	viewVideoDescSelf = "查看指定视频内容。可以用 path 传入一个视频文件(工具内部按 fps 抽帧并压到 480P 重编码)," +
-		"也可以用 images 传入一组按时间顺序排列的连续图片帧 + interval(相邻帧间隔秒数),由工具合成视频。" +
-		"调用后视频会作为视觉输入直接附加到本轮上下文,返回一句确认;视频仅本轮可见、不持久保存,需要再看时重新调用本工具。"
-	viewVideoDescHelperPrefix = "向支持多模态的大模型询问关于某段视频的信息。当前模型不支持视频输入," +
-		"本工具会抽帧/合成出 480P 视频后交给视频代看模型("
-	viewVideoDescHelperSuffix = ")代看,返回它的文字描述。" +
-		"参数支持 path(视频文件)或 images + interval(连续图片帧与间隔);prompt:你想知道的关于视频的信息(必填)。"
-	viewVideoDescNoHelper = "向支持多模态的大模型询问关于某段视频的信息,但当前模型不支持视频输入且尚未配置视频代看模型,调用会失败。" +
-		"请提示用户在「设置 → 模型」里指定视频代看模型(并先勾选该模型支持视频输入);在此之前不要调用本工具。"
+	viewVideoDescSelf = "查看视频内容。path 传入视频文件(工具内部按 fps 抽帧并压到 480P 重编码),或 images 传入一组按时间顺序排列的连续图片帧 + interval(相邻帧间隔秒数)由工具合成视频;视频会作为视觉输入直接附加到本轮上下文。"
+	viewVideoDescHelperPrefix = "查看视频内容。当前模型不支持视频输入,本工具会抽帧/合成出 480P 视频后交给视频代看模型("
+	viewVideoDescHelperSuffix = ")代看,返回它的文字描述。"
+	viewVideoDescNoHelper = "查看视频内容。当前模型不支持视频输入且尚未配置视频代看模型,调用会失败。"
 )
 
 // viewVideoLimitNote 描述里的限额说明(与 agent.MaxAttachedVideos 同口径)。
@@ -74,9 +69,7 @@ func viewVideoSchema(needPrompt bool) json.RawMessage {
 func init() {
 	registerTool(&Tool{
 		Name: "view_video",
-		Description: "查看视频内容。当前模型支持视频输入时,视频会作为视觉输入直接附加到本轮上下文;" +
-			"不支持时把视频交给设置中的「视频代看模型」代看(此时必须传 prompt)。" +
-			"支持传入视频文件(path),也支持传入一组连续图片帧 + 帧间隔(images/interval),由工具合成 480P 视频。",
+		Description: viewVideoDescSelf,
 		ReadOnly: true,
 		Schema:   viewVideoSchema(false),
 		// 按当前模型能力切换「说明 + 参数」:支持视频的模型只需 path/images;不支持的必须带 prompt。

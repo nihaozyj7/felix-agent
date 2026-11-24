@@ -355,7 +355,7 @@ func globMatch(pattern, name string) bool {
 func init() {
 	registerTool(&Tool{
 		Name:        "edit",
-		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all:true 全部替换;new 留空表示删除该片段。精确匹配失败时会退回「忽略行尾空白」的整行宽松匹配,命中多处会报错要求写长 old,单义命中时结果中会注明。",
+		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;行尾 CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all=true 全部替换;new 留空表示删除该片段。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -423,7 +423,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "ask_user",
-		Description: "向用户提问收集信息(表单)。参数 {title, questions:[...]},每项 {id, title, type, options, required, placeholder, default, allowOther, showIf};type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options,default 可预填。allowOther=true 时选项末尾追加「其他…」自由输入;showIf={id,values} 让该题只在父题选中指定值时出现(父题未满足时该题不显示、不计必填)。表单末尾始终提供自由输入框;调用后暂停等待用户提交,用户提交/取消/超时都会返回对应的说明文本。",
+		Description: "向用户提问收集信息(表单)。title 为表单标题,questions 每项 {id, title, type, options, required, placeholder, default, allowOther, showIf}:type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options;allowOther=true 时选项末尾追加「其他…」自由输入;showIf={id,values} 让该题只在父题选中指定值时出现。表单末尾始终提供自由输入框;调用后暂停等待用户提交。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -577,7 +577,7 @@ func parseAskForm(args json.RawMessage) (string, error) {
 func init() {
 	registerTool(&Tool{
 		Name:        "show_files",
-		Description: "呈现用户所需要的文件,比如编译后的 exe,用户所需要的 ppt、md 文件等等,结合用户的需求按需展示。",
+		Description: "把成果文件呈现给用户(交付卡片):编译后的 exe、生成的 ppt、md 等。files 为文件路径列表(只能是文件,不能传目录),intro 为这批文件是什么、用户拿到后怎么用,group 为多个文件时的分组标题。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",

@@ -51,7 +51,7 @@ func registerTool(t *Tool) { builtinTools = append(builtinTools, t) }
 func init() {
 	registerTool(&Tool{
 		Name:        "ls",
-		Description: "列出目录内容(默认不递归,depth 控制递归层数)。返回条目名称与大小;不显示 .git 内部目录与对话数据;按工作区 .gitignore 过滤;依赖目录(node_modules 等)只列自身不展开;大目录截断 200 项。",
+		Description: "列出目录内容。返回条目名称与大小;默认只列当前层,depth 控制递归层级;按工作区 .gitignore 过滤;依赖目录(node_modules 等)不展开;大目录截断 200 项。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -205,14 +205,14 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "read",
-		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文(单次最多 100000 字符,超出截断);传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀。图片文件不返回内容,只提示这是图片(改用 view_image 看)。",
+		Description: "读取文件内容(路径相对工作区或绝对路径)。默认返回全文,单次最多 100000 字符;传 start_line/end_line 按行号区间读取,输出每行带「行号: 内容」前缀;图片文件不返回内容。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" },
 				"start_line": { "type": "number", "description": "可选:起始行号(从 1 开始)。与 end_line 任传一个即启用按行读取,输出每行带「行号: 内容」前缀(与 grep 一致)" },
-				"end_line": { "type": "number", "description": "可选:结束行号(从 1 开始,含)。缺省读到文件末尾;输出超 100000 字符自动截断,可继续用 start_line 翻页" }
+				"end_line": { "type": "number", "description": "可选:结束行号(从 1 开始,含);缺省读到文件末尾" }
 			},
 			"required": ["path"]
 		}`),
@@ -289,7 +289,7 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "write",
-		Description: "文件写入,不存在则创建(覆盖原内容;局部修改请用 edit)。",
+		Description: "写入文件,不存在则创建(覆盖原内容)。path 为目标文件路径(父目录不存在时自动创建,工作区外需用户确认一次),content 为要写入的完整内容。",
 		ReadOnly:    false,
 		Schema: json.RawMessage(`{
 			"type": "object",
@@ -328,14 +328,14 @@ func init() {
 
 	registerTool(&Tool{
 		Name:        "grep",
-		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;默认返回匹配的「文件:行号:内容」(上限 60 条),mode=files 只列命中文件、mode=count 只给命中数量。",
+		Description: "在目录下按关键字递归搜索文本(支持简单正则)。跳过 .git/node_modules 等目录与二进制文件,单次最多扫描 32MB;默认返回匹配的「文件:行号:内容」(上限 60 条)。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
 				"pattern": { "type": "string", "description": "搜索的正则表达式" },
 				"dir": { "type": "string", "description": "搜索目录;支持相对路径(相对当前对话工作区,如 \"src\" 或 \"./src\")或绝对路径;留空表示工作区根目录" },
-				"mode": { "type": "string", "enum": ["content", "files", "count"], "description": "可选:content(默认)=返回匹配行;files=只列命中的文件名(想知道「改哪些文件」用它);count=只给命中条数与文件数" }
+				"mode": { "type": "string", "enum": ["content", "files", "count"], "description": "可选:content(默认)=返回匹配行;files=只列命中的文件名;count=只给命中条数与文件数" }
 			},
 			"required": ["pattern"]
 		}`),
@@ -516,7 +516,7 @@ func init() {
 	// 该写哪种语法,描述里不必再交代一遍。
 	registerTool(&Tool{
 		Name:        shellToolName(),
-		Description: fmt.Sprintf("%s 工具,多行脚本可原样写进 command。默认在对话工作区根目录执行,workdir 指定子目录。timeout 为超时秒数(默认 30,上限 1800);background=true 时后台启动并立即返回任务 id。只返回命令输出。", shellToolName()),
+		Description: fmt.Sprintf("%s 工具,执行命令并返回输出。多行脚本可原样写进 command;默认在对话工作区根目录执行,workdir 指定执行目录;timeout 为超时秒数;background=true 时后台启动并立即返回任务 id。", shellToolName()),
 		ReadOnly:    false,
 		NoConfirm:   true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
 		NoTimeout:   true, // 自带超时(最长 30 分钟),引擎不再额外套 300s
@@ -524,8 +524,8 @@ func init() {
 			"type": "object",
 			"properties": {
 				"command": { "type": "string", "description": "要执行的命令(%s 语法)" },
-				"workdir": { "type": "string", "description": "可选:执行目录(相对工作区,如 \"frontend\";不传 = 工作区根目录)。要在子目录执行就填它,别写 \"cd 子目录 && ...\"" },
-				"timeout": { "type": "number", "description": "可选:超时秒数,默认 30、上限 1800。查询类 5~10,构建/测试 120~300,装依赖 600;超时后调大再试,长驻进程改用 background=true" },
+				"workdir": { "type": "string", "description": "可选:执行目录(相对工作区,如 \"frontend\";不传 = 工作区根目录)" },
+				"timeout": { "type": "number", "description": "可选:超时秒数,默认 30、上限 1800" },
 				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id" }
 			},
 			"required": ["command"]

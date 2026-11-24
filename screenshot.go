@@ -73,20 +73,13 @@ func init() {
 const (
 	// screenshotDescWhat 三种视图共用的能力描述。
 	screenshotDescWhat = "把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。"
-	// screenshotDescArgs 三种视图共用的参数说明。
-	screenshotDescArgs = "参数(三选一):url 页面地址(http/https);path 本地文件或目录(目录取其中 index.html,如 dist/index.html);" +
-		"html 内联 HTML 片段(配 baseDir 指定相对资源基准目录)。" +
-		"viewports 视口列表,每项 {width,height,dpr,mobile}:width/height 是 CSS 像素(决定响应式断点),dpr 只影响清晰度;" +
-		"不传则按 1440×900 截一张,最多 4 个。"
 	screenshotDescSelf = screenshotDescWhat +
-		"调用后截图会作为视觉输入附加到本轮上下文,由你直接查看。" + screenshotDescArgs
+		"截图会作为视觉输入附加到本轮上下文,由你直接查看。"
 	screenshotDescHelperPrefix = screenshotDescWhat +
 		"当前模型不支持图片输入,截图会交给读图模型("
-	screenshotDescHelperSuffix = ")代看,返回它的文字结论。" + screenshotDescArgs +
-		"prompt:你想确认的视觉问题(必填)。"
+	screenshotDescHelperSuffix = ")代看,返回它的文字结论。"
 	screenshotDescNoHelper = screenshotDescWhat +
-		"但当前模型不支持图片输入且尚未配置读图模型,调用会失败。" +
-		"请提示用户在「设置 → 模型」里指定读图模型;在此之前不要调用本工具。"
+		"但当前模型不支持图片输入且尚未配置读图模型,调用会失败。"
 )
 
 // screenshotSchema 返回参数 schema:需要 prompt 时(读图模型代看)列为必填。
@@ -116,12 +109,12 @@ func screenshotSchema(needPrompt bool) json.RawMessage {
 					"properties": {
 						"width": { "type": "number", "description": "CSS 像素宽(决定响应式断点),常用 375 / 768 / 1280 / 1440" },
 						"height": { "type": "number", "description": "CSS 像素高,常用 812 / 800 / 900" },
-						"dpr": { "type": "number", "description": "设备像素比,默认 1;想看清晰细节用 2(输出像素 = CSS × dpr)" },
+						"dpr": { "type": "number", "description": "设备像素比,默认 1;输出像素 = CSS × dpr" },
 						"mobile": { "type": "boolean", "description": "是否模拟移动端(同时启用触摸模拟;页面需声明 viewport meta 才按 device-width 布局)" }
 					}
 				}
 			},
-			"fullPage": { "type": "boolean", "description": "可选:截整页(含首屏以下内容),默认只截首屏。整页图很高,细节会被视觉通道压缩,确认「有没有内容缺失」用它、查细节用默认截图" },
+			"fullPage": { "type": "boolean", "description": "可选:截整页(含首屏以下内容),默认只截首屏" },
 			"maxHeight": { "type": "number", "description": "可选:仅 fullPage 用,整页高度上限(CSS 像素),默认 8000;超出部分会被裁掉并在结果里注明" }` + promptPart + `
 		},
 		"required": ` + required + `

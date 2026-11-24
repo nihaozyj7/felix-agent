@@ -25,7 +25,7 @@ const (
 func init() {
 	registerTool(&Tool{
 		Name:        "web_fetch",
-		Description: "抓取网页并转成 Markdown(HTTP 直取,需要 JS 时可用无头浏览器渲染)。url 必填;maxChars 控制返回正文上限(默认 8000,最大 30000);mode 为 auto / http / browser。",
+		Description: "抓取网页并转成 Markdown(HTTP 直取;需要执行 JS 时可用无头浏览器渲染)。url 为网页地址,maxChars 为返回正文字符上限,mode 为抓取方式。",
 		ReadOnly:    true,
 		Schema: json.RawMessage(`{
 			"type": "object",
