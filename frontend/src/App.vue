@@ -33,6 +33,7 @@ import { applyToolLabelSets, toolLabel } from './utils/toolNames';
 import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
+import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -787,19 +788,8 @@ const sendPrompt = (
   const thinking = convTh ?? settings.value.defaultThinking;
 
   if (appendUser) {
-    /* 附件只留路径与文件名:气泡渲染时再取缩略图,避免 base64 进对话数据 */
-    const imgs = (images || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
-    const vids = (videos || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
-    const fls = (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }));
-    const userMsg: ChatMessage = {
-      id: uid(),
-      role: 'user',
-      time: nowTime(),
-      text: prompt,
-      ...(imgs.length ? { images: imgs } : {}),
-      ...(vids.length ? { videos: vids } : {}),
-      ...(fls.length ? { files: fls } : {}),
-    };
+    /* 附件只留路径与文件名(缩略图渲染时再按 path 取),构造见 utils/streamPayload */
+    const userMsg = buildUserMessage({ id: uid(), time: nowTime(), prompt, images, videos, files });
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
@@ -845,7 +835,7 @@ const sendPrompt = (
               ...c,
               messages: [
                 ...c.messages,
-                { id: aiMsgId, role: 'ai', time: nowTime(), text: '', think: '', streaming: true, startedAt: Date.now() } as ChatMessage,
+                buildAiPlaceholder(aiMsgId, nowTime(), Date.now()),
               ],
             }
           : c
@@ -1196,21 +1186,23 @@ const sendPrompt = (
    * 输出上限仅在「模型列表 → 输出上限」有值时注入 max_tokens(0 = 不限制) */
   const maxContextTokens = resolveContextLimit(model.value, settings.value.modelContexts);
   const maxOutputTokens = outputLimitFor(model.value, settings.value.modelContexts) ?? 0;
-  go.main.App.StartStream({
-    prompt,
-    history,
-    model: model.value,
-    convId,
-    requestId,
-    thinking,
-    maxContextTokens,
-    maxOutputTokens,
-    compactedSummary: compacted?.summary || '',
-    compactedCount,
-    images: (images || []).map((p) => ({ path: p.path, name: p.name })),
-    videos: (videos || []).map((p) => ({ path: p.path, name: p.name })),
-    files: (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir })),
-  });
+  go.main.App.StartStream(
+    buildStreamPayload({
+      prompt,
+      history,
+      model: model.value,
+      convId,
+      requestId,
+      thinking,
+      maxContextTokens,
+      maxOutputTokens,
+      compactedSummary: compacted?.summary || '',
+      compactedCount,
+      images,
+      videos,
+      files,
+    })
+  );
 };
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
