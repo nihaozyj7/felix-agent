@@ -33,9 +33,10 @@ func TestDesktopSchemaValid(t *testing.T) {
 		t.Fatalf("action 字段解析失败: %v", err)
 	}
 	want := []string{
-		desktopActWindows, desktopActShot, desktopActWait,
+		desktopActWindows, desktopActShot, desktopActOcr, desktopActWait,
 		desktopActClick, desktopActDrag, desktopActType, desktopActKey,
-		desktopActFocus, desktopActLaunch, desktopActClose,
+		desktopActScroll, desktopActFocus, desktopActLaunch, desktopActClose,
+		desktopActBatch,
 	}
 	if len(act.Enum) != len(want) {
 		t.Fatalf("action 枚举 %v,期望 %v", act.Enum, want)
@@ -60,13 +61,16 @@ func TestDesktopReadOnlyByArgs(t *testing.T) {
 		{desktopActWindows, true},
 		{desktopActShot, true},
 		{desktopActWait, true},
+		{desktopActOcr, true},
 		{desktopActClick, false},
 		{desktopActDrag, false},
 		{desktopActType, false},
 		{desktopActKey, false},
+		{desktopActScroll, false},
 		{desktopActFocus, false},
 		{desktopActLaunch, false},
 		{desktopActClose, false},
+		{desktopActBatch, false},
 	}
 	for _, c := range cases {
 		args := json.RawMessage(`{"action":"` + c.action + `"}`)

@@ -41,6 +41,8 @@ func desktopClick(int, int, string, bool) error { return errDesktopUnsupported()
 
 func desktopDrag(int, int, int, int) error { return errDesktopUnsupported() }
 
+func desktopScroll(int, int, int, bool) error { return errDesktopUnsupported() }
+
 func desktopTypeText(string) error { return errDesktopUnsupported() }
 
 func desktopSendKeys([]desktopKeyStroke) error { return errDesktopUnsupported() }

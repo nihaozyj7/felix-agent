@@ -47,6 +47,9 @@ const (
 	desktopActFocus   = "focus"
 	desktopActLaunch  = "launch"
 	desktopActClose   = "close"
+	desktopActOcr     = "ocr"
+	desktopActScroll  = "scroll"
+	desktopActBatch   = "batch"
 )
 
 // desktopReadOnlyActions 只读动作:不做任何输入注入与进程操作,免确认。
@@ -54,6 +57,7 @@ var desktopReadOnlyActions = map[string]bool{
 	desktopActWindows: true,
 	desktopActShot:    true,
 	desktopActWait:    true,
+	desktopActOcr:     true,
 }
 
 const (
@@ -115,6 +119,15 @@ type desktopParams struct {
 	Timeout float64  `json:"timeout"`
 	Prompt  string   `json:"prompt"`
 	All     bool     `json:"all"`
+
+	// OCR / 文字定位(见 desktop_ocr.go):click 与 wait 也接受 text。
+	Match    string            `json:"match"`     // ocr:只显示包含该子串的行
+	MinScore float64           `json:"min_score"` // ocr:置信度阈值,默认 0.40
+	Index    int               `json:"index"`     // click/wait 命中多行时选第几个,默认 0(最可信)
+	Amount   int               `json:"amount"`    // scroll:滚动格数,正=向下,默认 3
+	Horizontal bool            `json:"horizontal"`// scroll:true=左右滚
+	Steps    []json.RawMessage `json:"steps"`     // batch:步骤列表
+	Delay    int               `json:"delay"`     // batch:每步之间的等待毫秒数,默认 0
 }
 
 // desktopHwnd 解析 hwnd:接受十进制与 0x 十六进制两种写法(模型抄返回值时两种都可能)。
@@ -355,20 +368,27 @@ func desktopSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"action": { "type": "string", "enum": ["windows", "shot", "wait", "click", "drag", "type", "key", "focus", "launch", "close"], "description": "动作:windows 列窗口、shot 截图、wait 等窗口、click/drag 鼠标、type/key 键盘、focus 置前、launch 启动、close 关闭" },
+			"action": { "type": "string", "enum": ["windows", "shot", "ocr", "wait", "click", "drag", "type", "key", "scroll", "focus", "launch", "close", "batch"], "description": "动作:windows 列窗口、shot 截图、ocr 读界面文字(带坐标)、wait 等窗口或文字、click/drag 鼠标、type/key 键盘、scroll 滚轮、focus 置前、launch 启动、close 关闭、batch 一次执行多步" },
 			"hwnd": { "type": "string", "description": "窗口句柄(windows 动作返回的十进制或 0x 十六进制)" },
 			"pid": { "type": "number", "description": "进程 id(wait/close 可用 pid 定位)" },
-			"x": { "type": "number", "description": "click/drag:客户区相对横坐标(不是屏幕坐标)" },
+			"x": { "type": "number", "description": "click/drag:客户区相对横坐标(不是屏幕坐标);click 传了 text 时忽略 x/y" },
 			"y": { "type": "number", "description": "click/drag:客户区相对纵坐标" },
 			"to_x": { "type": "number", "description": "drag:终点客户区横坐标" },
 			"to_y": { "type": "number", "description": "drag:终点客户区纵坐标" },
 			"button": { "type": "string", "enum": ["left", "right", "middle"], "description": "click 的鼠标键,默认 left" },
 			"double": { "type": "boolean", "description": "click 是否双击,默认 false" },
-			"text": { "type": "string", "description": "type 要输入的文本(逐字符注入,不支持输入法)" },
+			"text": { "type": "string", "description": "type 要输入的文本(逐字符注入,不支持输入法);click/wait 传 text 时改为按界面文字定位(需 SnapCpp)" },
 			"keys": { "type": "string", "description": "key 的按键序列,如 {Ctrl}c、{Enter}、{F5}、{Alt}{Tab};普通字符直接写" },
 			"title": { "type": "string", "description": "wait:按标题子串匹配窗口" },
 			"filter": { "type": "string", "description": "windows:标题/类名/进程名子串过滤" },
-			"gone": { "type": "boolean", "description": "wait:true 等窗口消失,默认等出现" },
+			"gone": { "type": "boolean", "description": "wait:true 等窗口(或文字,配合 text)消失,默认等出现" },
+			"match": { "type": "string", "description": "ocr:只显示包含该子串的行" },
+			"min_score": { "type": "number", "description": "ocr:置信度阈值,默认 0.4;文字太淡时降到 0.2" },
+			"index": { "type": "number", "description": "click/wait 命中多行时选第几个(0=最可信,默认)" },
+			"amount": { "type": "number", "description": "scroll:滚动格数,正=向下,默认 3" },
+			"horizontal": { "type": "boolean", "description": "scroll:true 时左右滚" },
+			"steps": { "type": "array", "items": { "type": "object" }, "description": "batch:步骤列表,每项是 {\"action\":..., 其余字段同普通调用};不能嵌套 batch" },
+			"delay": { "type": "number", "description": "batch:每步之间的等待毫秒数,默认 0" },
 			"force": { "type": "boolean", "description": "close:温和关闭超时后是否强杀进程树" },
 			"path": { "type": "string", "description": "launch:可执行文件路径(相对路径锚定当前工作区)" },
 			"args": { "type": "array", "items": { "type": "string" }, "description": "launch:命令行参数" },
@@ -391,35 +411,46 @@ func runDesktop(ctx context.Context, args json.RawMessage) (string, error) {
 	}
 	p.Action = strings.ToLower(strings.TrimSpace(p.Action))
 	if p.Action == "" {
-		return "", fmt.Errorf("缺少 action(可选 windows/shot/wait/click/drag/type/key/focus/launch/close)")
+		return "", fmt.Errorf("缺少 action(可选 windows/shot/ocr/wait/click/drag/type/key/scroll/focus/launch/close/batch)")
 	}
 	// 一旦要操作桌面就把 DPI 感知切到 Per-Monitor-V2,否则高 DPI 屏上
 	// 枚举出来的 rect 与 GetCursorPos/BitBlt 的坐标不在同一坐标系。
 	desktopInitDPI()
 
+	return desktopDispatch(ctx, p)
+}
+
+// desktopDispatch 按 action 分派到具体实现(batch 内部复用同一套分派)。
+func desktopDispatch(ctx context.Context, p desktopParams) (string, error) {
 	switch p.Action {
 	case desktopActWindows:
 		return desktopActionWindows(p)
 	case desktopActShot:
 		return desktopActionShot(ctx, p)
+	case desktopActOcr:
+		return desktopActionOcr(ctx, p)
 	case desktopActWait:
 		return desktopActionWait(ctx, p)
 	case desktopActClick:
-		return desktopActionClick(p)
+		return desktopActionClick(ctx, p)
 	case desktopActDrag:
 		return desktopActionDrag(p)
 	case desktopActType:
 		return desktopActionType(p)
 	case desktopActKey:
 		return desktopActionKey(p)
+	case desktopActScroll:
+		return desktopActionScroll(p)
 	case desktopActFocus:
 		return desktopActionFocus(p)
 	case desktopActLaunch:
 		return desktopActionLaunch(ctx, p)
 	case desktopActClose:
 		return desktopActionClose(ctx, p)
+	case desktopActBatch:
+		return desktopActionBatch(ctx, p)
 	}
-	return "", fmt.Errorf("未知 action %q(可选 windows/shot/wait/click/drag/type/key/focus/launch/close)", p.Action)
+	return "", fmt.Errorf("未知 action %q(可选 windows/shot/ocr/wait/click/drag/type/key/scroll/focus/launch/close/batch)", p.Action)
 }
 
 // desktopActionWindows 列窗口。
@@ -481,8 +512,27 @@ func desktopActionShot(ctx context.Context, p desktopParams) (string, error) {
 	return fmt.Sprintf("%s。截图已存到 %s。%s", meta, saved.Name, review), nil
 }
 
-// desktopActionWait 等窗口出现或消失。
+// desktopActionOcr 读界面文字:截图 → SnapCpp OCR → 带坐标的文本行。
+// 相比 shot 的优势是走文本通道而不是视觉通道:几百毫秒出结果,不耗图片 token。
+func desktopActionOcr(ctx context.Context, p desktopParams) (string, error) {
+	src, err := desktopOcrPrepare(p)
+	if err != nil {
+		return "", err
+	}
+	if err := src.run(ctx); err != nil {
+		return "", err
+	}
+	return formatDesktopOcr(&src, p), nil
+}
+
+// desktopActionWait 等窗口出现或消失;带 text 时改为等界面文字出现或消失。
 func desktopActionWait(ctx context.Context, p desktopParams) (string, error) {
+	if target := strings.TrimSpace(p.Text); target != "" {
+		if strings.TrimSpace(p.Hwnd) == "" {
+			return "", fmt.Errorf("等文字要给 hwnd(全屏文字太杂、也分不清是哪家的界面);只想等窗口出现就用 title")
+		}
+		return desktopWaitText(ctx, p, target)
+	}
 	if strings.TrimSpace(p.Hwnd) == "" && strings.TrimSpace(p.Title) == "" && p.PID == 0 {
 		return "", fmt.Errorf("wait 至少要给 hwnd、title、pid 之一,否则不知道等什么")
 	}
@@ -526,8 +576,11 @@ func desktopActionWait(ctx context.Context, p desktopParams) (string, error) {
 	}
 }
 
-// desktopActionClick 客户区坐标点击。
-func desktopActionClick(p desktopParams) (string, error) {
+// desktopActionClick 客户区坐标点击;给了 text 则改为按界面文字定位。
+func desktopActionClick(ctx context.Context, p desktopParams) (string, error) {
+	if target := strings.TrimSpace(p.Text); target != "" {
+		return desktopClickText(ctx, p, target)
+	}
 	hwnd, w, sx, sy, err := desktopResolvePoint(p)
 	if err != nil {
 		return "", err
@@ -569,6 +622,111 @@ func desktopActionDrag(p desktopParams) (string, error) {
 		hwnd, clipStr(w.Title, 40), p.X, p.Y, p.ToX, p.ToY, sx, sy, tx, ty), nil
 }
 
+// desktopClickText 按界面文字定位并点击:OCR 出坐标 → 点文字框中心。
+//
+// 这一步替代了「shot 截图 → 视觉模型看位置 → 模型算坐标 → 再 click」的整条链路,
+// 模型只需要说「点『确定』」。
+func desktopClickText(ctx context.Context, p desktopParams, target string) (string, error) {
+	if strings.TrimSpace(p.Hwnd) == "" {
+		return "", fmt.Errorf("按文字点击必须给 hwnd:文字坐标要换算成客户区相对坐标才能点;" +
+			"不知道是哪个窗口时先用 windows 或 wait{title} 定位")
+	}
+	src, err := desktopOcrPrepare(p)
+	if err != nil {
+		return "", err
+	}
+	if err := src.run(ctx); err != nil {
+		return "", err
+	}
+	hits := desktopMatchText(&src, target)
+	if len(hits) == 0 {
+		return "", fmt.Errorf("窗口里没找到文字「%s」(OCR 耗时 %s)。%s",
+			target, src.CostNote, desktopOcrCandidatesHint(&src, target))
+	}
+	idx := p.Index
+	if idx < 0 || idx >= len(hits) {
+		idx = 0
+	}
+	hit := hits[idx]
+	// 复用坐标换算与遮挡校验(desktopResolvePoint 会先置前,并拒绝盲点被遮挡的位置)。
+	cp := p
+	cp.X, cp.Y = hit.CX, hit.CY
+	hwnd, w, sx, sy, err := desktopResolvePoint(cp)
+	if err != nil {
+		return "", err
+	}
+	button := strings.ToLower(strings.TrimSpace(p.Button))
+	if button == "" {
+		button = "left"
+	}
+	switch button {
+	case "left", "right", "middle":
+	default:
+		return "", fmt.Errorf("button 只能是 left/right/middle,收到 %q", p.Button)
+	}
+	if err := desktopClick(int(sx), int(sy), button, p.Double); err != nil {
+		return "", err
+	}
+	kind := "点击"
+	if p.Double {
+		kind = "双击"
+	}
+	注 := ""
+	if len(hits) > 1 {
+		注 = fmt.Sprintf("(画面上还有 %d 处含「%s」的文字,已取最可信的一处;要别的传 index)", len(hits)-1, target)
+	}
+	return fmt.Sprintf("已在窗口 0x%08X«%s»%s文字「%s」(%d,%d,OCR 置信度 %.2f,耗时 %s)%s键。%s",
+		hwnd, clipStr(w.Title, 40), kind, clipStr(hit.Line.Text, 30), hit.CX, hit.CY,
+		hit.Line.Score, src.CostNote, button, 注), nil
+}
+
+// desktopWaitText 轮询 OCR,等某行文字出现(或消失)。
+// 取代「固定 sleep 几秒再截图看」:文字一出来就返回,顺带给坐标。
+func desktopWaitText(ctx context.Context, p desktopParams, target string) (string, error) {
+	src, err := desktopOcrPrepare(p)
+	if err != nil {
+		return "", err
+	}
+	timeout := desktopTimeout(p.Timeout)
+	start := time.Now()
+	deadline := start.Add(timeout)
+	var lastErr error
+	for {
+		lastErr = nil
+		if err := src.run(ctx); err != nil {
+			lastErr = err
+		} else {
+			hits := desktopMatchText(&src, target)
+			found := len(hits) > 0
+			if found != p.Gone {
+				elapsed := time.Since(start).Round(time.Millisecond)
+				if p.Gone {
+					return fmt.Sprintf("已确认文字「%s」从窗口消失(用时 %s,OCR 耗时 %s)。",
+						target, elapsed, src.CostNote), nil
+				}
+				return fmt.Sprintf("文字「%s」已出现(%d,%d,置信度 %.2f;客户区相对坐标可直接 click)。用时 %s,OCR 耗时 %s。",
+					target, hits[0].CX, hits[0].CY, hits[0].Line.Score, elapsed, src.CostNote), nil
+			}
+		}
+		if time.Now().After(deadline) {
+			if lastErr != nil {
+				return "", fmt.Errorf("等文字「%s」超时(%s),期间 OCR 一直失败: %v", target, timeout, lastErr)
+			}
+			if p.Gone {
+				return "", fmt.Errorf("等文字「%s」消失超时(%s),它还在界面上", target, timeout)
+			}
+			return "", fmt.Errorf("等文字「%s」出现超时(%s)。%s",
+				target, timeout, desktopOcrCandidatesHint(&src, target))
+		}
+		// OCR 一次要几百毫秒,轮询间隔不宜太小(会把 CPU 吃满)。
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+}
+
 // desktopResolvePoint 把 hwnd + 客户区坐标换算成屏幕坐标(写类动作的公共前置)。
 func desktopResolvePoint(p desktopParams) (uint64, desktopWindow, int32, int32, error) {
 	hwnd, err := desktopHwnd(p.Hwnd)
@@ -592,6 +750,104 @@ func desktopResolvePoint(p desktopParams) (uint64, desktopWindow, int32, int32, 
 		}
 	}
 	return hwnd, w, sx, sy, nil
+}
+
+// desktopActionScroll 在窗口内滚动滚轮(光标必须落在目标窗口上,故先置前并校验遮挡)。
+func desktopActionScroll(p desktopParams) (string, error) {
+	hwnd, err := desktopHwnd(p.Hwnd)
+	if err != nil {
+		return "", err
+	}
+	w, ok := desktopWindowByHwnd(hwnd)
+	if !ok {
+		return "", fmt.Errorf("窗口 0x%08X 不存在(可能已关闭)", hwnd)
+	}
+	amount := p.Amount
+	if amount == 0 {
+		amount = 3
+	}
+	sp := p
+	if p.X == 0 && p.Y == 0 {
+		sp.X, sp.Y = w.Client.W/2, w.Client.H/2
+	}
+	_, w, sx, sy, err := desktopResolvePoint(sp)
+	if err != nil {
+		return "", err
+	}
+	if err := desktopScroll(int(sx), int(sy), amount, p.Horizontal); err != nil {
+		return "", err
+	}
+	dir := "向下"
+	if p.Horizontal {
+		dir = "向右"
+	}
+	n := amount
+	if n < 0 {
+		n = -n
+		if p.Horizontal {
+			dir = "向左"
+		} else {
+			dir = "向上"
+		}
+	}
+	return fmt.Sprintf("已在窗口 0x%08X«%s»客户区 (%d,%d) 处%s滚动 %d 格。",
+		hwnd, clipStr(w.Title, 40), sp.X, sp.Y, dir, n), nil
+}
+
+// desktopActionBatch 一次调用执行多步动作。
+//
+// 这是为了解决「每做一步都要截图 → 等模型看 → 再决定下一步」的往返开销:
+// 一串确定的操作(点输入框 → 输入 → 回车 → 等结果文字)合成一次调用,
+// 中间不再回到模型,最后由某一步的 ocr/wait 结果作验收。
+func desktopActionBatch(ctx context.Context, p desktopParams) (string, error) {
+	if len(p.Steps) == 0 {
+		return "", fmt.Errorf("batch 需要 steps:[{action:..., ...}, ...](每项字段与普通调用相同)")
+	}
+	var done strings.Builder
+	for i, raw := range p.Steps {
+		var sp desktopParams
+		if err := json.Unmarshal(raw, &sp); err != nil {
+			return "", fmt.Errorf("第 %d 步参数解析失败: %w", i+1, err)
+		}
+		sp.Action = strings.ToLower(strings.TrimSpace(sp.Action))
+		if sp.Action == "" {
+			return "", fmt.Errorf("第 %d 步缺少 action", i+1)
+		}
+		if sp.Action == desktopActBatch {
+			return "", fmt.Errorf("batch 不能嵌套 batch")
+		}
+		// hwnd 继承:整批操作同一个窗口时不必每步重复写。
+		if strings.TrimSpace(sp.Hwnd) == "" && strings.TrimSpace(p.Hwnd) != "" {
+			sp.Hwnd = p.Hwnd
+		}
+		out, err := desktopDispatch(ctx, sp)
+		if err != nil {
+			return "", fmt.Errorf("batch 第 %d/%d 步(%s)失败: %v\n已完成的部分:\n%s",
+				i+1, len(p.Steps), sp.Action, err, strings.TrimRight(done.String(), "\n"))
+		}
+		fmt.Fprintf(&done, "  %d. %s → %s\n", i+1, sp.Action, indentLines(out, "     "))
+		delay := sp.Delay
+		if delay <= 0 {
+			delay = p.Delay
+		}
+		if delay > 0 && i+1 < len(p.Steps) {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(time.Duration(delay) * time.Millisecond):
+			}
+		}
+	}
+	return fmt.Sprintf("batch %d 步全部完成:\n%s", len(p.Steps), strings.TrimRight(done.String(), "\n")), nil
+}
+
+// indentLines 给多行结果加缩进,让 batch 的逐步输出可读。
+func indentLines(s, prefix string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i := 1; i < len(lines); i++ {
+		lines[i] = prefix + lines[i]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // desktopActionType 逐字符输入文本。

@@ -100,6 +100,8 @@ const (
 	desktopMouseRightUp    = 0x0010
 	desktopMouseMiddleDown = 0x0020
 	desktopMouseMiddleUp   = 0x0040
+	desktopMouseWheel      = 0x0800
+	desktopMouseHWheel     = 0x01000
 
 	desktopKeyUp      = 0x0002
 	desktopKeyUnicode = 0x0004
@@ -437,6 +439,40 @@ func desktopDrag(fromX, fromY, toX, toY int) error {
 	}
 	time.Sleep(30 * time.Millisecond)
 	return desktopSendMouseInput(desktopMouseLeftUp, 0)
+}
+
+// desktopScroll 在指定屏幕坐标处滚轮滚动。
+//
+// 滚轮事件作用于「光标下的窗口」,所以必须先 SetCursorPos 把光标移过去;
+// amount 的符号按约定:垂直正=向下、水平正=向右(WHEEL delta 向下为负)。
+// 分格发送而不是一次发大步长:很多控件的平滑滚动会把大 delta 直接吞掉。
+func desktopScroll(sx, sy, amount int, horizontal bool) error {
+	if err := desktopUnsupported64(); err != nil {
+		return err
+	}
+	if amount == 0 {
+		amount = 3
+	}
+	if r, _, _ := procSetCursorPos.Call(uintptr(sx), uintptr(sy)); r == 0 {
+		return fmt.Errorf("移动鼠标到 (%d,%d) 失败", sx, sy)
+	}
+	time.Sleep(30 * time.Millisecond)
+	flag := uint32(desktopMouseWheel)
+	if horizontal {
+		flag = desktopMouseHWheel
+	}
+	dir := 1
+	if amount < 0 {
+		dir = -1
+		amount = -amount
+	}
+	for i := 0; i < amount; i++ {
+		if err := desktopSendMouseInput(flag, uint32(int32(-120*dir))); err != nil {
+			return err
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	return nil
 }
 
 // desktopSendMouseInput 发一次鼠标键事件(位置由 SetCursorPos 决定)。
