@@ -51,36 +51,18 @@ type shotViewportArg struct {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "screenshot",
-		Description: screenshotDescSelf,
-		ReadOnly:    true,
-		Schema:      screenshotSchema(false),
-		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
-			if v.VisionCapable {
-				return screenshotDescSelf, screenshotSchema(false)
-			}
-			if v.HelperModel != "" {
-				return screenshotDescHelperPrefix + v.HelperModel + screenshotDescHelperSuffix, screenshotSchema(true)
-			}
-			return screenshotDescNoHelper, screenshotSchema(true)
+		Name:     "screenshot",
+		ReadOnly: true,
+		Schema:   screenshotSchema(false),
+		DynamicSchema: func(v agent.ToolView) json.RawMessage {
+			return screenshotSchema(!v.VisionCapable)
 		},
 		Handler: runScreenshot,
 	})
 }
 
-/* 三种能力视图下的说明:只说「调用后发生什么 + 参数」,
+/* 说明文字在提示词文件里按能力分档(三种视图共用「能力描述 + 当前模型怎么看得到」)。
  * 「什么时候该用、别自己写脚本」属于 system prompt 的 tool_guide 片段。 */
-const (
-	// screenshotDescWhat 三种视图共用的能力描述。
-	screenshotDescWhat = "把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。"
-	screenshotDescSelf = screenshotDescWhat +
-		"截图会作为视觉输入附加到本轮上下文,由你直接查看。"
-	screenshotDescHelperPrefix = screenshotDescWhat +
-		"当前模型不支持图片输入,截图会交给读图模型("
-	screenshotDescHelperSuffix = ")代看,返回它的文字结论。"
-	screenshotDescNoHelper = screenshotDescWhat +
-		"但当前模型不支持图片输入且尚未配置读图模型,调用会失败。"
-)
 
 // screenshotSchema 返回参数 schema:需要 prompt 时(读图模型代看)列为必填。
 //

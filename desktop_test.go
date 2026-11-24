@@ -16,9 +16,9 @@ import (
 // TestDesktopSchemaValid schema 必须是合法 JSON 对象,且 action 枚举覆盖全部动作。
 func TestDesktopSchemaValid(t *testing.T) {
 	var doc struct {
-		Type       string                    `json:"type"`
+		Type       string                     `json:"type"`
 		Properties map[string]json.RawMessage `json:"properties"`
-		Required   []string                  `json:"required"`
+		Required   []string                   `json:"required"`
 	}
 	if err := json.Unmarshal(desktopSchema(), &doc); err != nil {
 		t.Fatalf("schema 不是合法 JSON: %v", err)
@@ -257,17 +257,17 @@ func TestDesktopActionsRequireTarget(t *testing.T) {
 }
 
 // TestDesktopDynamicDescription 说明文案随模型能力变化(能读图/有读图模型/都没有)。
+// 描述来自提示词文件,按同一组变量分档渲染。
 func TestDesktopDynamicDescription(t *testing.T) {
-	tool := desktopToolForTest(t)
-	self, _ := tool.Dynamic(agent.ToolView{Model: "v", VisionCapable: true})
+	self := toolDescription("desktop", agent.ToolView{Model: "v", VisionCapable: true})
 	if !strings.Contains(self, "附加到本轮上下文") {
 		t.Fatalf("能读图时说明异常: %s", self)
 	}
-	helper, _ := tool.Dynamic(agent.ToolView{Model: "t", HelperModel: "helper-model"})
+	helper := toolDescription("desktop", agent.ToolView{Model: "t", HelperModel: "helper-model"})
 	if !strings.Contains(helper, "helper-model") || !strings.Contains(helper, "代看") {
 		t.Fatalf("有读图模型时说明异常: %s", helper)
 	}
-	none, _ := tool.Dynamic(agent.ToolView{Model: "t"})
+	none := toolDescription("desktop", agent.ToolView{Model: "t"})
 	if !strings.Contains(none, "读图模型") || !strings.Contains(none, "尚未配置") {
 		t.Fatalf("无读图能力时说明异常: %s", none)
 	}

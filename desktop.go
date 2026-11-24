@@ -329,26 +329,10 @@ func clipStr(s string, max int) string {
 
 /* ---------------- 工具注册 ---------------- */
 
-const desktopDescWhat = "操作本机 Windows 桌面:枚举窗口、截窗口图、模拟鼠标键盘、启动/关闭程序。" +
-	"鼠标坐标一律相对窗口客户区(click/drag 必须给 hwnd),不接受屏幕绝对坐标。"
-
-const desktopDescArgs = "参数按 action 取用:" +
-	"windows{filter? 标题/类名/进程名子串, all? 连隐藏窗口一起列};" +
-	"shot{hwnd? 不传=全屏, prompt? 想问的视觉问题};" +
-	"wait{hwnd?/title?/pid?(至少一个), gone? true=等窗口消失, timeout? 秒};" +
-	"click{hwnd, x, y, button? left/right/middle, double?};" +
-	"drag{hwnd, x, y, to_x, to_y};" +
-	"type{hwnd?, text};" +
-	"key{hwnd?, keys 如 {Ctrl}c、{Enter}、{F5}、{Alt}{Tab}};" +
-	"focus{hwnd};" +
-	"launch{path 可执行文件, args?, workdir?, timeout?};" +
-	"close{hwnd?/pid?, force? 超时后强杀}。"
-
 func init() {
 	registerTool(&Tool{
-		Name:        "desktop",
-		Description: desktopDescWhat + desktopDescArgs,
-		ReadOnly:    false,
+		Name:     "desktop",
+		ReadOnly: false,
 		// 写类动作会真的动用户的电脑(点鼠标、敲键盘、开关程序),与 命令工具
 		// 同级:auto/ask 模式必须确认一次;yolo 模式放行(见 command_policy.go)。
 		AlwaysAsk: true,
@@ -362,22 +346,8 @@ func init() {
 			return desktopReadOnlyActions[strings.TrimSpace(p.Action)]
 		},
 		Schema:  desktopSchema(),
-		Dynamic: desktopDynamic,
 		Handler: runDesktop,
 	})
-}
-
-// desktopDynamic 按当前模型能力补一句「截完图你怎么看得到」的说明。
-func desktopDynamic(v agent.ToolView) (string, json.RawMessage) {
-	base := desktopDescWhat + desktopDescArgs
-	if v.VisionCapable {
-		return base + "shot 的截图会作为视觉输入附加到本轮上下文,由你直接查看。", desktopSchema()
-	}
-	if v.HelperModel != "" {
-		return base + "当前模型不支持图片输入,shot 的截图会交给读图模型(" + v.HelperModel + ")代看,返回文字结论;" +
-			"不传 prompt 时按内置检查清单代看。", desktopSchema()
-	}
-	return base + "但当前模型不支持图片输入且尚未配置读图模型,shot 只能落盘不能自动查看。", desktopSchema()
 }
 
 // desktopSchema 工具参数 schema:所有字段可选,由各动作在代码里校验必填项。

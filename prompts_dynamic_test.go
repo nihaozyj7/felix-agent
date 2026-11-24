@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// TestListPromptsViewImageDynamic 校验面板里 view_image 的默认/当前文本是「按当前
-// 默认模型能力渲染的动态描述」,而不是静态 Description(否则面板显示的「当前生效」
-// 与实际发给模型的内容不一致)。
+// TestListPromptsViewImageDynamic 校验面板里 view_image 展示的是提示词文件里的
+// 模板原文(可编辑),而「预览」按当前默认模型能力渲染出实际发给模型的那一档。
 func TestListPromptsViewImageDynamic(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	a := NewApp()
@@ -22,21 +21,24 @@ func TestListPromptsViewImageDynamic(t *testing.T) {
 
 	info := findPromptInfo(t, a, "tool.view_image")
 
-	// 默认模型能看图时,动态描述自称可直接看图
-	if !strings.Contains(info.Default, "直接附加") {
-		t.Errorf("vision 模型的默认描述应为动态文案,实际 %q", info.Default)
+	// 面板文本是模板原文(三档分支都在),未自定义时等于出厂默认
+	if !strings.Contains(info.Default, "{{if .VisionCapable}}") {
+		t.Errorf("面板应展示模板原文,实际 %q", info.Default)
 	}
 	if info.Current != info.Default {
 		t.Errorf("未覆盖时当前文本应等于默认文本")
 	}
-	// 静态 Description 与动态文案不同(证明面板不再用静态文本)
-	static := findBuiltinTool("view_image").Description
-	if info.Default == static {
-		t.Errorf("面板仍展示静态 Description,未使用动态描述")
+	// 预览按默认模型能力(能看图)渲染出「直接附加」那一档
+	preview, err := a.PreviewPrompt("tool.view_image", info.Default)
+	if err != nil {
+		t.Fatalf("预览失败:%v", err)
+	}
+	if !strings.Contains(preview, "直接附加到本轮上下文") || strings.Contains(preview, "{{") {
+		t.Errorf("vision 模型的预览应为渲染后的动态文案,实际 %q", preview)
 	}
 }
 
-// TestListPromptsViewImageHelper 校验默认模型不支持读图时,面板显示的是「交给读图模型」那条文案。
+// TestListPromptsViewImageHelper 校验默认模型不支持读图时,预览渲染出「交给读图模型」那条文案。
 func TestListPromptsViewImageHelper(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	a := NewApp()
@@ -50,8 +52,12 @@ func TestListPromptsViewImageHelper(t *testing.T) {
 	}
 
 	info := findPromptInfo(t, a, "tool.view_image")
-	if !strings.Contains(info.Default, "vision-model") {
-		t.Errorf("不支持读图的模型下描述应点名读图模型,实际 %q", info.Default)
+	preview, err := a.PreviewPrompt("tool.view_image", info.Default)
+	if err != nil {
+		t.Fatalf("预览失败:%v", err)
+	}
+	if !strings.Contains(preview, "vision-model") {
+		t.Errorf("不支持读图的模型下预览应点名读图模型,实际 %q", preview)
 	}
 }
 

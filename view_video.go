@@ -32,18 +32,8 @@ import (
  * 依赖:本机 ffmpeg(设置里可指定路径,否则 PATH 探测)。
  */
 
-const (
-	// viewVideoDescSelf 支持视频输入时的说明。
-	viewVideoDescSelf = "查看视频内容。path 传入视频文件(工具内部按 fps 抽帧并压到 480P 重编码),或 images 传入一组按时间顺序排列的连续图片帧 + interval(相邻帧间隔秒数)由工具合成视频;视频会作为视觉输入直接附加到本轮上下文。"
-	viewVideoDescHelperPrefix = "查看视频内容。当前模型不支持视频输入,本工具会抽帧/合成出 480P 视频后交给视频代看模型("
-	viewVideoDescHelperSuffix = ")代看,返回它的文字描述。"
-	viewVideoDescNoHelper = "查看视频内容。当前模型不支持视频输入且尚未配置视频代看模型,调用会失败。"
-)
-
-// viewVideoLimitNote 描述里的限额说明(与 agent.MaxAttachedVideos 同口径)。
-func viewVideoLimitNote() string {
-	return fmt.Sprintf("单轮最多携带 %d 个视频。", agent.MaxAttachedVideos)
-}
+// view_video 的参数随能力变化:支持视频的模型只需 path/images;不支持的必须带 prompt。
+// 描述文字在提示词文件里按同一组变量分档渲染。
 
 // viewVideoSchema 返回 view_video 的参数 schema:需要 prompt 时(代看模型)列为必填。
 func viewVideoSchema(needPrompt bool) json.RawMessage {
@@ -68,19 +58,12 @@ func viewVideoSchema(needPrompt bool) json.RawMessage {
 
 func init() {
 	registerTool(&Tool{
-		Name: "view_video",
-		Description: viewVideoDescSelf,
+		Name:     "view_video",
 		ReadOnly: true,
 		Schema:   viewVideoSchema(false),
-		// 按当前模型能力切换「说明 + 参数」:支持视频的模型只需 path/images;不支持的必须带 prompt。
-		Dynamic: func(v agent.ToolView) (string, json.RawMessage) {
-			if v.VideoCapable {
-				return viewVideoDescSelf + viewVideoLimitNote(), viewVideoSchema(false)
-			}
-			if v.VideoHelper != "" {
-				return viewVideoDescHelperPrefix + v.VideoHelper + viewVideoDescHelperSuffix, viewVideoSchema(true)
-			}
-			return viewVideoDescNoHelper, viewVideoSchema(true)
+		// 按当前模型能力切换参数:支持视频的模型只需 path/images;不支持的必须带 prompt。
+		DynamicSchema: func(v agent.ToolView) json.RawMessage {
+			return viewVideoSchema(!v.VideoCapable)
 		},
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {

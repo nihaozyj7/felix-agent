@@ -99,7 +99,7 @@ type ToolCall struct {
 }
 
 // BuildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
-// 身份骨架来自可编辑片段 prompts/identity.md,记忆与 skill 索引经
+// 身份骨架来自可编辑片段 prompts/default.md 的 identity 段,记忆与 skill 索引经
 // host.SystemContext 注入,引擎不感知其实现。
 func BuildAgentSystem(cfg Config, ws string, host Host) string {
 	lang := strings.TrimSpace(cfg.Language)

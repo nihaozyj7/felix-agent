@@ -226,9 +226,8 @@ func editMissHint(content, old string) string {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "glob",
-		Description: "按 glob 模式递归查找文件/目录(支持 * ? [] 与 ** 递归通配)。自动跳过 .git/node_modules 等目录;返回最多 200 条,目录带 / 后缀。",
-		ReadOnly:    true,
+		Name:     "glob",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -354,9 +353,8 @@ func globMatch(pattern, name string) bool {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "edit",
-		Description: "对文件做一处精确文本替换(old → new)。old 必须精确匹配原文(含换行用 \\n;行尾 CRLF/LF 与文件开头 BOM 均容错);默认只替换第一处,replace_all=true 全部替换;new 留空表示删除该片段。",
-		ReadOnly:    false,
+		Name:     "edit",
+		ReadOnly: false,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -422,9 +420,8 @@ func init() {
 	})
 
 	registerTool(&Tool{
-		Name:        "ask_user",
-		Description: "向用户提问收集信息(表单)。title 为表单标题,questions 每项 {id, title, type, options, required, placeholder, default, allowOther, showIf}:type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options;allowOther=true 时选项末尾追加「其他…」自由输入;showIf={id,values} 让该题只在父题选中指定值时出现。表单末尾始终提供自由输入框;调用后暂停等待用户提交。",
-		ReadOnly:    true,
+		Name:     "ask_user",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -489,7 +486,7 @@ type askFormQuestion struct {
 	Placeholder string         `json:"placeholder"`
 	Default     string         `json:"default"`
 	AllowOther  bool           `json:"allowOther"` // 选项末尾追加「其他…」自由输入
-	ShowIf      *askFormShowIf `json:"showIf"`    // 条件显示:父题选中指定值时才出现
+	ShowIf      *askFormShowIf `json:"showIf"`     // 条件显示:父题选中指定值时才出现
 }
 
 // askFormShowIf 条件题:父题的选中项(任一命中)包含 values 中的值时本題才显示
@@ -576,9 +573,8 @@ func parseAskForm(args json.RawMessage) (string, error) {
 
 func init() {
 	registerTool(&Tool{
-		Name:        "show_files",
-		Description: "把成果文件呈现给用户(交付卡片):编译后的 exe、生成的 ppt、md 等。files 为文件路径列表(只能是文件,不能传目录),intro 为这批文件是什么、用户拿到后怎么用,group 为多个文件时的分组标题。",
-		ReadOnly:    true,
+		Name:     "show_files",
+		ReadOnly: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {

@@ -127,7 +127,7 @@ func TestScreenshotToolRegistered(t *testing.T) {
 		t.Fatal("screenshot 只读取页面,应标记为只读(否则每次都弹确认)")
 	}
 	// 支持读图的模型:url/path/html 三选一,required 里不该出现任何一个
-	_, schema := tool.Dynamic(agent.ToolView{Model: "vision", VisionCapable: true})
+	schema := tool.DynamicSchema(agent.ToolView{Model: "vision", VisionCapable: true})
 	var parsed struct {
 		Properties map[string]any `json:"properties"`
 		Required   []string       `json:"required"`
@@ -144,7 +144,7 @@ func TestScreenshotToolRegistered(t *testing.T) {
 		t.Fatalf("三选一入口不该把任何一个列进 required,实际 %v", parsed.Required)
 	}
 	// 不支持读图且已配读图模型:prompt 必填,且仍不该把 url 列成必填
-	_, schema2 := tool.Dynamic(agent.ToolView{Model: "text", HelperModel: "helper"})
+	schema2 := tool.DynamicSchema(agent.ToolView{Model: "text", HelperModel: "helper"})
 	var parsed2 struct {
 		Properties map[string]any `json:"properties"`
 		Required   []string       `json:"required"`

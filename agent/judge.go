@@ -24,11 +24,11 @@ var judgeTimeout = 8 * time.Second
 const judgeMaxOutputTokens = 512
 
 // judgeSystemPrompt 异常结束判断的内置默认 system prompt。
-// 唯一来源是可编辑片段 prompts/judge.md(嵌入二进制);用户覆盖经宿主注入。
+// 唯一来源是提示词文件 prompts/default.md 的 judge 段;用户覆盖经宿主注入。
 func judgeSystemPrompt() string { return PromptDefault(PromptJudge) }
 
 // JudgeAbnormalEnd 判断助手最后一段回复是否被异常中断(话没说完就被截断)。
-// sysPrompt 为判定用的 system prompt(来自可编辑片段 prompts/judge.md),
+// sysPrompt 为判定用的 system prompt(来自提示词文件 prompts/default.md 的 judge 段),
 // 传空则用内置默认渲染。非流式调用同一 API,返回 (是否异常, 判断理由, 错误)。
 // 调用失败时返回错误,由调用方按「正常结束」处理(fail-open,不打断用户)。
 func JudgeAbnormalEnd(ctx context.Context, client *http.Client, baseURL, apiKey, model, lastText, sysPrompt string) (bool, string, error) {

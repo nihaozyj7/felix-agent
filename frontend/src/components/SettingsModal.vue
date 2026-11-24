@@ -38,7 +38,9 @@ const props = defineProps<{
   onResetPrompt: (key: string) => Promise<void>;
   /** 提示词:样例变量渲染预览 */
   onPreviewPrompt: (key: string, text: string) => Promise<string>;
-  /** 提示词:覆盖目录(展示 + 打开) */
+  /** 提示词:导出整份文件(返回路径) */
+  onExportPrompts: () => Promise<string>;
+  /** 提示词:文件所在目录(展示 + 打开) */
   promptDir: string;
 }>();
 
@@ -1781,14 +1783,15 @@ const sendHint = computed(
           <!-- ===== 提示词 ===== -->
           <section id="set-sec-prompts" class="set-section">
             <div class="section-desc" style="margin-bottom: 8px">
-              系统内置提示词(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述)都可以自行编辑;
-              保存后写入用户目录,「重置为默认」即可恢复出厂内容。
+              全部提示词都在 prompts\default.md 一个文件里(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述),
+              面板按片段分开展示;保存后写入用户目录的同一个文件,「重置为默认」即删除该段的自定义内容。
             </div>
             <PromptsPanel
               :onList="onListPrompts"
               :onSave="onSavePrompt"
               :onReset="onResetPrompt"
               :onPreview="onPreviewPrompt"
+              :onExport="onExportPrompts"
               :onOpenDir="onOpenDir"
               :promptDir="promptDir"
             />
