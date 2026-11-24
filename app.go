@@ -36,7 +36,7 @@ type App struct {
 	// 循环检测确认:requestId -> 等待中的确认(用户决定继续/结束)
 	loopAskMu  sync.Mutex
 	loopAskMap map[string]chan bool
-	// 后台任务注册表(run_command background:true 启动):task id -> 任务
+	// 后台任务注册表(命令工具 background:true 启动):task id -> 任务
 	bgMu    sync.Mutex
 	bgTasks map[string]*bgTask
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)

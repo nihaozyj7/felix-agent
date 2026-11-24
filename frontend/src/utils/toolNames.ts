@@ -12,6 +12,11 @@ let TOOL_LABELS: Record<string, string> = {
   use_skill: '加载技能',
   show_files: '展示文件',
   ask_user: '向你提问',
+  // 命令执行工具的显示名:真实工具名随本机 shell 变化,后端下发为准,这里是兜底
+  pwsh: '执行命令',
+  powershell: '执行命令',
+  cmd: '执行命令',
+  sh: '执行命令',
   run_command: '执行命令',
   background: '后台任务',
   view_image: '读图',
@@ -36,6 +41,28 @@ export interface ToolLabelSetsPayload {
   builtin?: Record<string, string>;
   mcpServers?: Record<string, string>;
   mcpTools?: Record<string, Record<string, string>>;
+  /** 命令执行工具的名字 = 本机 shell 名(pwsh / powershell / cmd / sh) */
+  shell?: string;
+}
+
+/** 命令执行工具的当前名字(启动时由后端下发;浏览器预览模式下回落 'pwsh') */
+let SHELL_TOOL = 'pwsh';
+
+/** 命令执行工具的所有已知名字(含历史对话里的旧名)。 */
+const SHELL_TOOL_ALIASES = new Set(['run_command', 'pwsh', 'powershell', 'cmd', 'sh']);
+
+/** 后端下发的本机 shell 名(命令工具的当前工具名) */
+export function shellToolName(): string {
+  return SHELL_TOOL;
+}
+
+/**
+ * 把「命令执行工具」的各种名字归一化为 run_command:
+ * 工具名随本机 shell 变化(pwsh/powershell/cmd/sh),而参数标签、摘要文案、
+ * 权限设置等表按同一个 key 查,分散判断必然漏改。
+ */
+export function canonicalTool(name: string): string {
+  return SHELL_TOOL_ALIASES.has(name) ? 'run_command' : name;
 }
 
 /**
@@ -44,6 +71,7 @@ export interface ToolLabelSetsPayload {
  */
 export function applyToolLabelSets(sets: ToolLabelSetsPayload | null | undefined): void {
   if (!sets) return;
+  if (sets.shell) SHELL_TOOL = sets.shell;
   if (sets.builtin) TOOL_LABELS = { ...TOOL_LABELS, ...sets.builtin };
   if (sets.mcpServers) Object.assign(MCP_SERVER_LABELS, sets.mcpServers);
   if (sets.mcpTools) {
@@ -81,8 +109,6 @@ export function toolLabel(name: string): string {
 const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   run_command: {
     command: '命令',
-    purpose: '用途',
-    impact: '可能后果',
     timeout: '超时(秒)',
     background: '后台启动',
     workdir: '工作目录',
@@ -143,7 +169,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
 
 /** 单个参数 key 的中文标签(未知 key 原样返回),供需要自行拆分布局的组件使用 */
 export function toolArgLabel(tool: string, key: string): string {
-  return (TOOL_ARG_LABELS[tool] || {})[key] || key;
+  return (TOOL_ARG_LABELS[canonicalTool(tool)] || {})[key] || key;
 }
 
 const MAX_ARG_VALUE = 200;
@@ -156,7 +182,7 @@ export function formatToolArgs(tool: string, args: string): { label: string; val
   } catch {
     return [{ label: '参数', value: args || '(无)' }];
   }
-  const labels = TOOL_ARG_LABELS[tool] || {};
+  const labels = TOOL_ARG_LABELS[canonicalTool(tool)] || {};
   const rows: { label: string; value: string }[] = [];
   for (const [k, v] of Object.entries(obj)) {
     let value: string;

@@ -323,6 +323,8 @@ declare global {
             builtin: Record<string, string>;
             mcpServers: Record<string, string>;
             mcpTools: Record<string, Record<string, string>>;
+            /** 命令执行工具的名字 = 本机 shell 名(pwsh/powershell/cmd/sh) */
+            shell: string;
           }>;
           /** 单条消息可附带的图片张数上限(与 view_image 共用 agent.MaxAttachedImages) */
           AttachImageLimit: () => Promise<number>;

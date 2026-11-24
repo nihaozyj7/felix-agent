@@ -15,7 +15,7 @@ import (
  * 所以这里按对话维护一份自己的记录:
  *
  *   paths   —— 本轮 write/edit 精确写过的文件(相对工作区路径)
- *   unknown —— 本轮执行过 run_command(read/wait 之外的动作都可能改任意文件)
+ *   unknown —— 本轮执行过命令工具(动作可能改任意文件)
  *
  * 提交时,「有精确路径且没有未知改动」就直接用这份清单当候选,免去遍历整个
  * 工作区(几万文件时遍历本身也要几百毫秒);否则回退到 mtime 预筛兜底。
@@ -93,6 +93,11 @@ func (a *App) noteToolWorkspaceChange(ctx context.Context, name string, args jso
 	if convId == "" {
 		return
 	}
+	// 命令执行:可能改动任意文件,提交时改用遍历兜底
+	if name == shellToolName() {
+		noteDirtyUnknown(convId)
+		return
+	}
 	switch name {
 	case "write", "edit":
 		var p struct {
@@ -120,7 +125,5 @@ func (a *App) noteToolWorkspaceChange(ctx context.Context, name string, args jso
 			return
 		}
 		noteDirtyPath(convId, rel)
-	case "run_command":
-		noteDirtyUnknown(convId)
 	}
 }

@@ -6,7 +6,7 @@
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
 - 🤖 **对话即 agent**:模型可自主调用工具(17 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **17 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、run_command(命令执行)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、desktop(操作本机桌面 GUI:枚举窗口 / 截窗口图 / 键鼠注入 / 启动与关闭程序,替代模型临时编写的 PowerShell 桌面脚本)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
+- 🧰 **17 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、pwsh(命令执行;工具名即本机 shell)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、desktop(操作本机桌面 GUI:枚举窗口 / 截窗口图 / 键鼠注入 / 启动与关闭程序,替代模型临时编写的 PowerShell 桌面脚本)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -35,13 +35,13 @@
 ├── stream.go           # 流式对话:chat:stream 事件(18 种 kind)、思考模式参数、标题/摘要生成
 ├── context.go          # 上下文管理:工具结果价值分级回填、token 估算、摘要压缩、免费裁剪
 ├── toolcache.go        # 工具结果缓存:大结果落盘 %AppData%\Felix\toolcache\(工作区外)
-├── tools.go            # 内置工具:ls / read / write / grep / run_command
+├── tools.go            # 内置工具:ls / read / write / grep / pwsh(命令执行)
 ├── tools_extra.go      # 增强工具:glob / edit
 ├── file_write.go       # 工具写文件:原子写(临时文件+rename)、权限沿用、非 UTF-8 文本校验
 ├── panic_guard.go      # 常驻 goroutine 的 panic 隔离(safeGo),避免单个 panic 让应用闪退
-├── command.go          # run_command 执行:pwsh/sh 子进程、超时、进程树强杀、输出编码
+├── command.go          # 命令执行(工具名 = 本机 shell)::pwsh/sh 子进程、超时、进程树强杀、输出编码
 ├── command_policy.go   # 命令危险识别:高危命令表/敏感组合/路径越界/shell 包装器递归
-├── background.go       # 后台任务:run_command background:true + background(action=read/wait/kill)
+├── background.go       # 后台任务:pwsh background:true + background(action=read/wait/kill)
 ├── memory.go           # 工作区记忆:AGENTS.md / MEMORY.md + memory 工具(action=add/remove)
 ├── skill.go            # Skill 加载:扫描 SKILL.md(frontmatter)+ use_skill + 目录管理
 ├── promptstore.go      # 可编辑提示词片段:内置默认(embed prompts/*.md)+ 用户覆盖 + text/template 渲染 + 回落
@@ -197,7 +197,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
   - **工具调用条尾部徽标**(工具条在显示时,**包括本轮还没有正文的流式阶段**):**思考中** = `思考中` + 三球波浪,**等待响应** = `等待响应` + 三球波浪(段都闭合、下一段还没到达),两者统一为「**文案在前、三个小球在后**」,**前面加一个与工具名之间的「，」作分隔**(读起来是工具条的一部分,不是另起一块),**文案用主色高亮**(与运行中的工具名同色,一眼区分已成灰的那些)——三球(`WaveDots.vue`)依次上下跳动形成波浪(用 `animation-delay` 错开相位),取代原先文案前的单点呼吸;**转圈只留给正在执行的工具与正文输出**;徽标始终紧跟在工具调用条之后,不额外占一行;正在执行的那条工具名自己既是高亮又带转圈;三球与文字做**光学居中**(实测 8x 渲染像素:球直径 3.75px、中心偏差 0.19px)——转圈轨道改用状态色 30% 混合,原先的 `--border` 在深色主题下与背景几乎同色、只剩顶部一段蓝弧可见,看起来像「浮」在文字上方约 3.75px;
   - **独立状态行**(本块没有工具行可挂徽标、也还没有正文时,起兜底作用——保证流式中气泡内容区任何时刻都有内容):**等待**`正在等待回复` + 三球波浪(文案**不带省略号**——后面的三球本身就是「…」,两者叠加显得重复)、**思考中**(`思考中` + 三球波浪 + 已用时长)、**工具执行中**(工具名序列,正在执行的那个名称加下划线并带转圈,右侧 `5 个工具调用 · 58 秒`)、**输出中**;流式中「上一段已闭合、下一段还没到」的空档按**等待响应**展示(不会误报「已回复/已思考」),正文开始输出后由正文行接管(不再另占一行)。时长单位自适应(毫秒 → 秒 → 分秒 → 时分,统一走 `utils/duration.ts`),流式速率显示最近一分钟平均 tok/s(`utils/speed.ts`,按完成回复的真实 usage 校准「token/字符 比」,回复结束改用真实 usage 定格,该值只属于本条回复,不会串到历史气泡);
 - **工具详情**:展开某块详情后,工具调用**按时间顺序逐条列出**(与上方工具条顺序一致),点开某条即看该次调用的参数 / 结果 / 附件 / 状态与用时;
-- **权限模型**(`permissionDecide` + `command_policy.go`):只读工具默认放行;`ask` 写操作弹出确认条(`ToolAskBar`,可看参数、「拒绝/允许一次」);`auto` 直接执行(写操作限工作区内);`yolo` 全部直接执行;`run_command` **永不询问**(任何模式下都直接执行,工具标记 `NoConfirm`)——命令权限只剩一道**极危黑名单硬拦截**:抹盘/分区/改引导/关机重启、删盘根或系统目录/用户主目录、`DROP DATABASE` 等命中即拒绝执行并把原因回给模型(`blockedCommand`),经 `cmd /c` / `pwsh -Command` / `bash -c` 包装的同等判断(递归 ≤4 层);`rm -rf node_modules`、`git reset --hard`、`taskkill /f` 这类局部/可恢复的操作不拦;
+- **权限模型**(`permissionDecide` + `command_policy.go`):只读工具默认放行;`ask` 写操作弹出确认条(`ToolAskBar`,可看参数、「拒绝/允许一次」);`auto` 直接执行(写操作限工作区内);`yolo` 全部直接执行;命令工具(工具名即本机 shell,如 `pwsh`)**永不询问**(任何模式下都直接执行,工具标记 `NoConfirm`)——命令权限只剩一道**极危黑名单硬拦截**:抹盘/分区/改引导/关机重启、删盘根或系统目录/用户主目录、`DROP DATABASE` 等命中即拒绝执行并把原因回给模型(`blockedCommand`),经 `cmd /c` / `pwsh -Command` / `bash -c` 包装的同等判断(递归 ≤4 层);`rm -rf node_modules`、`git reset --hard`、`taskkill /f` 这类局部/可恢复的操作不拦;
 - **流中断保护**(`agent/loop.go`):① **传输层失败自动重试**——流式请求报错(连接重置、空闲超时等),或**响应流提前断开且这一轮什么都没产出**(既没有 `[DONE]` 也没有 `finish_reason`,没有正文与工具调用,典型是上游/网关把连接直接关掉)时,同一轮最多重试 3 次(指数退避 1s/2s/4s,前端 toast「模型调用失败(…),正在重试(n/3)」);不吐 `[DONE]` 但给了 `finish_reason` 的实现不会被误判;② **有正文的截断走自动续跑**——设置里的「异常中断自动继续」(默认开)判定异常后把本轮正文回填进 messages、注入「请从中断处继续」指令,最多续 3 次;③ 重试用尽仍是空截断时**上报错误**,不再拿前面几轮累积的正文拼一个「正常结束」把中断藏掉;
 - **循环检测**(`agent/loop.go` 的 `loopGuard`):只识别**完全重复**——必须是**连续**轮次的工具调用(工具名 + 参数**完全一致**)且**返回结果也完全一致**,连续 `loopRepeatTimes=4` 轮才弹窗;参数一致但结果在变(反复构建、读被改动的文件等正常重试)不弹;参数完全一致但结果变化时,只有连续 `loopSignatureTimes=8` 轮才兜底提示。中间出现任何不同的调用或无工具调用即计数归零;用户选「继续」后计数重置(真陷入死循环会再次提醒),不再有「同指纹跨轮次累计」和「连续 N 轮同名工具」这两类误报来源;
 - **ask 确认流**:Go 端发 `tool_ask` 事件阻塞等待,前端 `ToolAskBar` 显示 → 前端调 `AnswerToolAsk` 回传;取消或 10 分钟超时视为拒绝。卡片布局为「头部(等待授权 + 工具名) → **代码块(要执行的内容:命令类给完整命令,其它工具给主参数,等宽字体、超长内滚动)→ 底部左说明(用途 / 可能后果 / 其余参数)、右审批按钮(拒绝 / 允许一次)**」。
@@ -212,7 +212,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `read` | 读文件:默认全文(单次最多 **100000 字符**,超出截断);`start_line/end_line` 行号区间读取并翻页大文件;图片文件只提示「这是图片」,看图走 `view_image` | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
 | `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
-| `run_command` | 执行命令(Windows 用 PowerShell 7 `pwsh`,其余用 sh;探测不到 PowerShell 才回退 cmd);必填 `command`/`purpose`/`impact`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;多行脚本可内联(落成临时 .ps1 执行);**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存 | tools.go + command.go + command_policy.go + background.go |
+| `pwsh` | 执行命令,**工具名就是本机 shell**(Windows 探测 `pwsh` → `powershell` → `cmd`,其余平台 `sh`,模型看到工具名即知道写哪种语法);必填 `command`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;多行脚本可内联(落成临时 .ps1 执行);**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存 | tools.go + command.go + command_policy.go + background.go |
 | `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default,allowOther,showIf}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);`allowOther` 在选项末尾追加「其他…」自由输入行;`showIf={id,values}` 让该题只在父题选中指定值时出现(不满足则整题不渲染、不计必填);表单末尾**恒提供一个「补充说明」自由输入框**(可选)。前端回传结构化 JSON(`formanswers.go`:每题带 `id`/`values`,未展示的条件题标 `skipped`),宿主渲染成带 id 的可读文本交给模型;用户**取消/超时都不算工具失败**(回传取消说明 + 已填内容,模型可换问法或继续) | tools_extra.go + formanswers.go |

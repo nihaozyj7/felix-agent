@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// BgTask 后台任务(run_command background:true 启动的进程)的抽象视图。
+// BgTask 后台任务(命令工具 background:true 启动的进程)的抽象视图。
 // 宿主提供具体实现,工具 handler 经此读取输出/状态/退出信息。
 type BgTask interface {
 	Command() string
@@ -63,7 +63,7 @@ type Host interface {
 	// ToolLabel 返回工具的可读显示名(MCP 工具返回 server / tool;否则返回空)。
 	ToolLabel(name string) string
 
-	// RegisterBgTask 注册后台任务(工具 handler 经此登记 run_command background 任务)。
+	// RegisterBgTask 注册后台任务(工具 handler 经此登记命令工具background 任务)。
 	RegisterBgTask(task BgTask)
 	// GetBgTask 按 id 取后台任务(按对话隔离校验由宿主实现)。
 	GetBgTask(ctx context.Context, id string) (BgTask, error)

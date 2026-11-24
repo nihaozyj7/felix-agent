@@ -733,7 +733,7 @@ func desktopKillTree(pid int) error {
 // desktopLaunch 启动可执行文件,返回 pid 与实际文件名。
 //
 // 只接受真实存在的可执行文件,不经 shell 解释(不跑 cmd /c),
-// 避免这个工具被当成任意命令执行的旁路;要跑命令请用 run_command。
+// 避免这个工具被当成任意命令执行的旁路;要跑命令请用 命令工具。
 func desktopLaunch(path string, args []string, workdir string) (int, string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {

@@ -554,7 +554,7 @@ func labSetup(t *testing.T, env labEnv, disabledSkills []string) *App {
 	cfg.DisabledSkills = disabledSkills
 	// 探索任务只保留只读工具:避免模型顺手改文件 / 弹表单 / 递归
 	cfg.DisabledTools = []string{
-		"write", "edit", "run_command", "ask_user", "show_files",
+		"write", "edit", shellToolName(), "ask_user", "show_files",
 		"memory", "background",
 	}
 	if err := a.SaveConfig(cfg); err != nil {
@@ -720,7 +720,7 @@ func TestLabSingleStep(t *testing.T) {
 		host := &labHost{App: a}
 		cfg := a.labAgentConfig()
 		system := agent.BuildAgentSystem(cfg, fx.ws, host)
-		tools := a.ToolSchemas(map[string]bool{"write": true, "edit": true, "run_command": true}, "")
+		tools := a.ToolSchemas(map[string]bool{"write": true, "edit": true, shellToolName(): true}, "")
 
 		var hits int
 		var firstTools []string

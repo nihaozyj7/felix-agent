@@ -67,6 +67,6 @@ func requireUTF8Text(path string, data []byte) error {
 	if utf8.Valid(data) {
 		return nil
 	}
-	return fmt.Errorf("%s 不是 UTF-8 文本(可能是 GBK/UTF-16 编码),edit 写回会损坏文件;请改用 write 整体覆盖,或先用 run_command 转码",
-		filepath.Base(path))
+	return fmt.Errorf("%s 不是 UTF-8 文本(可能是 GBK/UTF-16 编码),edit 写回会损坏文件;请改用 write 整体覆盖,或先用 %s 转码",
+		filepath.Base(path), shellToolName())
 }

@@ -11,7 +11,7 @@
  * 参数不是合法 JSON 对象时返回 null,由调用方回落到原始 JSON 展示。
  */
 
-import { toolArgLabel, toolLabel } from './toolNames';
+import { canonicalTool, toolArgLabel, toolLabel } from './toolNames';
 
 /** 句子片段:code=true 的片段以行内代码样式渲染(路径、命令、正则等) */
 export interface DescPart {
@@ -112,7 +112,9 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
   };
   const get = (k: string): unknown => obj[k];
 
-  switch (tool) {
+  // 命令执行工具的名字随本机 shell 变化(pwsh/powershell/cmd/sh),统一归一化到
+  // run_command 后再匹配下面的分支
+  switch (canonicalTool(tool)) {
     case 'ls':
       add('查看');
       add(clip(get('path') || '.', 80), true);

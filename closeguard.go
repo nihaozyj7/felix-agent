@@ -18,7 +18,7 @@ const closeConfirmTopic = "app:close-confirm"
 type CloseConfirmEvent struct {
 	// Streams 正在生成回复的对话数(流式请求仍在跑)
 	Streams int `json:"streams"`
-	// BgTasks 运行中的后台任务数(run_command background:true 启动的进程)
+	// BgTasks 运行中的后台任务数(命令工具 background:true 启动的进程)
 	BgTasks int `json:"bgTasks"`
 }
 
