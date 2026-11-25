@@ -91,9 +91,6 @@ type Settings struct {
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
 	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
 	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
-	AutoContinue    bool              `json:"autoContinue"`    // 回复疑似被中断时自动续跑(默认开启)
-	// 后续推荐:回复正常结束后用当前对话模型(关思考)生成几条「用户接下来可能会发」的短句(默认开启)
-	FollowupSuggest bool `json:"followupSuggest"`
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
 	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */
@@ -145,8 +142,6 @@ func defaultSettings() Settings {
 		ToolPermissions:   map[string]string{},
 		DisabledTools:     []string{},
 		DisabledSkills:    []string{},
-		AutoContinue:      true, // 回复疑似被中断时自动续跑(默认开启)
-		FollowupSuggest:   true, // 回复结束后推荐几条可一键发送的追问(默认开启)
 		MCPServers:        []MCPServerConfig{},
 		SkillDirs:         []string{},
 	}
@@ -307,7 +302,7 @@ func normalizeModelContexts(cfg *Settings) {
 // 模型列表、密钥会全部表现为「丢了」。两个文件都不可用时才回退默认设置。
 //
 // 主文件与 .bak 都遵循「先拷一份 defaults 再 unmarshal」:旧配置里缺字段时
-// 保留默认值(如 AutoContinue/FollowupSuggest 默认 true、CompressThreshold 默认 70),
+// 保留默认值(如 CompressThreshold 默认 70),
 // 而不是让缺失字段变成零值——并非所有字段都有 normalize 兜底。
 func loadSettingsFromDir(dir string, defaults Settings) Settings {
 	path := filepath.Join(dir, settingsFile)

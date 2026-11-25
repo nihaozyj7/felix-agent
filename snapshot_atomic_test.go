@@ -188,7 +188,7 @@ func TestCommitWorkspaceRejectsNullSnapshotButStillCommits(t *testing.T) {
 }
 
 // TestSparseSettingsKeepDefaults 稀疏 settings.json(旧配置升级)必须保留默认值:
-// 缺失字段的零值会让 AutoContinue/FollowupSuggest 变 false、CompressThreshold 变 0,
+// 缺失字段的零值会让 CompressThreshold 变 0,
 // 而并非所有字段都有 normalize 兜底 → 旧配置升级后静默改变行为。
 // 主文件与 .bak 回读两条路径都必须保持旧 loadSettings「先拷 defaults 再 unmarshal」的语义。
 func TestSparseSettingsKeepDefaults(t *testing.T) {
@@ -205,10 +205,6 @@ func TestSparseSettingsKeepDefaults(t *testing.T) {
 		t.Helper()
 		if cfg.APIServer != "https://sparse.example/v1" || cfg.DefaultModel != "m" {
 			t.Fatalf("%s: 显式字段丢失: apiServer=%q defaultModel=%q", tag, cfg.APIServer, cfg.DefaultModel)
-		}
-		if !cfg.AutoContinue || !cfg.FollowupSuggest {
-			t.Fatalf("%s: 缺失字段应保留默认 true: autoContinue=%v followupSuggest=%v",
-				tag, cfg.AutoContinue, cfg.FollowupSuggest)
 		}
 		if cfg.CompressThreshold != 70 {
 			t.Fatalf("%s: compressThreshold = %v, 期望默认 70", tag, cfg.CompressThreshold)

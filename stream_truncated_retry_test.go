@@ -61,7 +61,7 @@ func TestRunAgentRetryOnTruncatedEmptyRound(t *testing.T) {
 	}
 
 	a.runAgent(StreamRequest{Prompt: "做个网页", ConvId: "test-conv", RequestId: "req-trunc"},
-		Settings{APIServer: srv.URL, APIKey: "k", DefaultModel: "mock-model", Models: []string{"mock-model"}, AutoContinue: true},
+		Settings{APIServer: srv.URL, APIKey: "k", DefaultModel: "mock-model", Models: []string{"mock-model"}},
 		srv.URL, "k", "mock-model")
 
 	mu.Lock()

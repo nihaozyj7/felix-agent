@@ -14,7 +14,7 @@ import (
  *   - 宿主经 Config.PromptFunc 注入渲染结果,可优先读取用户自定义内容
  *   - 模板语法为 text/template(标准库),变量由调用点传入
  *
- * 片段命名用下划线小写(identity / judge / auto_continue),与宿主提示词文件里的
+ * 片段命名用下划线小写(identity / memory_convention),与宿主提示词文件里的
  * 「## 片段名」一一对应。
  */
 
@@ -30,9 +30,7 @@ var PromptDefaultSource func(key string) (string, bool)
 
 // 片段名常量(与宿主提示词文件里的片段名对应)。
 const (
-	PromptIdentity     = "identity"
-	PromptJudge        = "judge"
-	PromptAutoContinue = "auto_continue"
+	PromptIdentity = "identity"
 )
 
 // PromptDefault 返回引擎侧片段的内置默认模板;未注入来源或片段不存在返回空串。

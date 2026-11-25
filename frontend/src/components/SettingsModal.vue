@@ -1109,38 +1109,6 @@ const sendHint = computed(
                   <span class="slider-val">{{ Math.round(draft.notifyVolume) }}%</span>
                 </div>
               </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  异常中断自动继续<small>回复疑似被截断或网络故障中断时,自动判断并续跑任务</small>
-                </div>
-                <div class="setting-ctrl">
-                  <label class="switch" :title="draft.autoContinue ? '点击关闭' : '点击开启'">
-                    <input
-                      type="checkbox"
-                      :checked="draft.autoContinue"
-                      @change="set('autoContinue', ($event.target as HTMLInputElement).checked)"
-                      aria-label="异常中断自动继续"
-                    />
-                    <span></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  后续推荐<small>回复正常结束后,用当前对话模型(关闭思考)推荐几条你接下来可能发送的内容,点击即可直接发送</small>
-                </div>
-                <div class="setting-ctrl">
-                  <label class="switch" :title="draft.followupSuggest ? '点击关闭' : '点击开启'">
-                    <input
-                      type="checkbox"
-                      :checked="draft.followupSuggest"
-                      @change="set('followupSuggest', ($event.target as HTMLInputElement).checked)"
-                      aria-label="后续推荐"
-                    />
-                    <span></span>
-                  </label>
-                </div>
-              </div>
             </div>
 
             <div class="section">

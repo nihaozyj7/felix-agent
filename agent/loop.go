@@ -22,11 +22,6 @@ const (
 	// loopSignatureTimes 参数完全相同(结果可能变化)连续多少轮也判定为循环。
 	// 阈值远高于 loopRepeatTimes:同名同参但结果在变,通常是正常重试(反复构建、读被改动的文件)。
 	loopSignatureTimes = 8
-	// autoContinueMax 回复被判定为异常中断后最多自动续跑的次数。
-	autoContinueMax = 3
-	// autoContinueMinText 触发 AI 异常结束判断所需的最短正文长度(rune 数;
-	// 过短的回复无从判断,直接视为正常结束)。
-	autoContinueMinText = 30
 	// modelRetryMax 模型调用失败(网络错误/超时等)时同一轮的最大重试次数。
 	modelRetryMax = 3
 	// modelRetryBase 模型调用重试的基础退避时长(第 n 次等待 base*2^(n-1))。
@@ -399,8 +394,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 本请求内「工具名 + 参数」指纹出现次数(埋点用,见 ctxLogToolCall)。
 	toolSeen := map[string]int{}
 
-	// 异常中断自动续跑计数(达到上限后不再续跑,避免无限循环/无限消耗)
-	autoContinues := 0
 	// 上下文超限自救是否已用过(整个 Run 只用一次,见 err 处理处的 forced 分支)
 	overflowRecovered := false
 	// 逐轮记录「本轮开始时 messages 的长度」:旧工具结果微压缩靠它划出
@@ -668,8 +661,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				 * 否则会拿前面几轮累积的正文拼一个"正常结束"的 done,用户看到的就是
 				 * 「思考到一半莫名中断,也没报错」(实测踩过:上游 TLS 连接中断,
 				 * 网关写完之后直接关连接,felix 侧 scanner 无错、静默结束)。
-				 * 只在这一轮没有任何正文/工具调用时重试,已有内容的截断仍交给下面的
-				 * 自动续跑逻辑处理(那里会把上文回填、让模型从中断处继续)。
+				 * 只在这一轮没有任何正文/工具调用时重试,已有内容的截断不在这里处理。
 				 * 要求 finish_reason 为空:个别兼容实现不吐 [DONE] 但会正常给
 				 * finish_reason,那种不该被当成失败反复重试。 */
 				if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
@@ -782,7 +774,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		llmMs := time.Since(roundStart).Milliseconds()
 		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), llmMs)
 
-		// 无工具调用 → 可能结束;先做异常中断检测(自动续跑)
+		// 无工具调用 → 可能结束
 		if len(resp.ToolCalls) == 0 {
 			closeTextSeg()
 
@@ -799,50 +791,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				continue
 			}
 
-			// 异常中断检测,分两级:
-			// 1. 硬性截断(没收到 [DONE] / finish_reason=length)——上游明确给出的
-			//    未完成信号,属于可恢复故障,续跑与「自动续跑」开关无关;
-			// 2. 语义判定(正文足够长时用一次轻量 AI 调用判断话有没有说完,
-			//    如"现在读取代码定位根源:"之后戛然而止)——受开关控制。
-			// 判定为中断时回填本轮正文/思考并注入继续指令,进入下一轮续跑(有次数上限)。
-			if ctx.Err() == nil && autoContinues < autoContinueMax {
-				judge := func() (bool, string) {
-					ok, why, jerr := JudgeAbnormalEnd(ctx, e.host.HTTPClient(), baseURL, apiKey, model, resp.Content, cfg.prompt(PromptJudge, nil))
-					if jerr != nil {
-						return false, "" // 判断失败按正常结束处理(fail-open)
-					}
-					return ok, why
-				}
-				reason := abnormalEndReason(resp, cfg.AutoContinue, judge)
-				if reason != "" && hasContinueSeed(resp) {
-					autoContinues++
-					assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
-					if resp.Reasoning != "" {
-						assistantMsg["reasoning_content"] = resp.Reasoning
-					}
-					messages = append(messages, assistantMsg)
-					messages = append(messages, map[string]any{
-						"role":    "user",
-						"content": cfg.prompt(PromptAutoContinue, map[string]any{"Reason": reason}),
-					})
-					hint := "疑似"
-					if hardTruncationReason(resp) != "" {
-						hint = ""
-					}
-					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("检测到回复%s被中断(%s),已自动继续(%d/%d)", hint, reason, autoContinues, autoContinueMax)})
-					continue
-				}
-			}
-			// 续跑次数已用尽却仍在截断:必须让用户看得见,否则半截回复会被当成
-			// 完整结论吞掉(这正是「异常结束只输出到一句话中间」最伤人的地方)。
-			// 这里只用确定性规则,不再花一次语义判定。
-			if autoContinues >= autoContinueMax {
-				if reason := truncationNoticeReason(resp); reason != "" {
-					e.host.Emit(StreamEvent{Kind: "auto_continue", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("回复仍被中断(%s),已自动续跑 %d 次仍未完成;需要的话再发一次「继续」", reason, autoContinues)})
-				}
-			}
 			content := strings.Join(textParts, "\n\n---\n\n")
 			if strings.TrimSpace(content) == "" {
 				content = "(模型未返回内容)"
