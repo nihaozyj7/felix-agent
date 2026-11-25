@@ -1374,26 +1374,7 @@
   .result-head { @apply flex items-center justify-between gap-2 mb-1.5; }
   .result-head .mini-label { @apply mb-0; }
   .result-open { @apply text-[10px] font-semibold text-status hover:underline disabled:opacity-50; }
-  /* 展开后的参数:一句话(主参数以行内代码高亮) + 中文标签明细 + 可折叠的原始 JSON */
-  .param-sentence { @apply text-[12px] leading-[1.75] text-text mb-2 break-words; }
-  .param-code,
-  .param-rows dd code {
-    @apply bg-default border border-border rounded px-1 py-px text-[11.5px] text-text;
-    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
-    word-break: break-all;
-  }
-  .param-rows {
-    @apply grid gap-x-3 gap-y-1 mb-2 items-start;
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  }
-  .param-rows dt { @apply text-[11px] text-text-secondary whitespace-nowrap pt-px; }
-  .param-rows dd { @apply text-[11.5px] text-text break-words; min-width: 0; }
-  .param-raw { @apply mt-1; }
-  .param-raw summary {
-    @apply text-[10px] font-semibold tracking-[0.1em] text-text-secondary cursor-pointer select-none;
-  }
-  .param-raw summary:hover { @apply text-text; }
-  .param-raw pre { @apply mt-1.5; }
+  /* 展开后的参数只展示原始 JSON(标题已把参数讲成一句话,不再重复可读描述) */
   .tool-empty { @apply text-xs text-text-secondary; }
   .tool-files { @apply flex flex-wrap gap-1.5; }
   .tool-file {
