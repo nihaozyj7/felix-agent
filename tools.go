@@ -98,11 +98,17 @@ func init() {
 			if p.Depth < 0 {
 				depthLimit = 1 << 30
 			}
-			// 大目录只回填前 200 项,避免一次回填海量行
-			const maxEntries = 200
-			names := make([]string, 0, maxEntries)
+			// 条目数上限与字符预算双限:够列全绝大多数目录,又不至于一次回填海量行
+			const maxEntries = 1000
+			const charBudget = 32000
+			// maxCount 触顶后仅计数(不再收集)时的计数上限:再大的目录总数报「N+」,
+			// 避免为了一个精确总数把整块盘走一遍
+			const maxCount = 20000
+			names := make([]string, 0, 128)
 			hidden := 0
-			hitLimit := false
+			total := 0
+			listedChars := 0
+			overflow := false
 			err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil // 跳过无法访问的条目
@@ -151,25 +157,30 @@ func init() {
 						return nil
 					}
 				}
-				if len(names) >= maxEntries {
-					// 已达上限:直接结束整次遍历(此前只跳过当前子树,
-					// 大目录仍会把整棵树走完,既慢又让 omitted 严重低估)
-					hitLimit = true
+				/* 计数上限:万级目录不再继续遍历,总数报「N+」 */
+				if total >= maxCount {
+					overflow = true
 					return filepath.SkipAll
 				}
-				info, _ := d.Info()
-				size := int64(-1)
-				if info != nil && !d.IsDir() {
-					size = info.Size()
-				}
-				name := relSlash
-				if d.IsDir() {
-					name += "/"
-				}
-				if size >= 0 {
-					names = append(names, fmt.Sprintf("%s\t(%d bytes)", name, size))
-				} else {
-					names = append(names, name)
+				total++
+				/* 条数或字符预算已满:后面的条目只计数不收集。真实总数比「已截断」有用得多,
+				   模型据此才敢判断「够了」,不必改用 shell 再列一遍。 */
+				if len(names) < maxEntries && listedChars < charBudget {
+					info, _ := d.Info()
+					size := int64(-1)
+					if info != nil && !d.IsDir() {
+						size = info.Size()
+					}
+					name := relSlash
+					if d.IsDir() {
+						name += "/"
+					}
+					entry := name
+					if size >= 0 {
+						entry = fmt.Sprintf("%s\t(%d bytes)", name, size)
+					}
+					names = append(names, entry)
+					listedChars += len(entry) + 1
 				}
 				/* 依赖目录(node_modules/.cache 等)本身仍列出,但不展开子树 */
 				if d.IsDir() && isSkipDir(d.Name()) {
@@ -185,9 +196,14 @@ func init() {
 				return "", err
 			}
 			sort.Strings(names)
+			shown := len(names)
+			totalText := fmt.Sprintf("%d", total)
+			if overflow {
+				totalText += "+"
+			}
 			note := ""
-			if hitLimit {
-				note += fmt.Sprintf("…(已达 %d 项上限,其余未列出,可缩小 path 或降低 depth)", maxEntries)
+			if shown < total || overflow {
+				note += fmt.Sprintf("…(共 %s 项,本次列出 %d 项:可缩小 path 或降低 depth 收窄)", totalText, shown)
 			}
 			if hidden > 0 {
 				if note != "" {
@@ -198,7 +214,7 @@ func init() {
 			if note != "" {
 				note = "\n" + note
 			}
-			return "目录 " + dir + " 共 " + fmt.Sprintf("%d", len(names)) + " 项:" + note + "\n" + strings.Join(names, "\n"), nil
+			return "目录 " + dir + " 共 " + totalText + " 项:" + note + "\n" + strings.Join(names, "\n"), nil
 		},
 	})
 
