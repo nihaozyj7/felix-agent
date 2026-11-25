@@ -59,14 +59,12 @@ const showFiles = computed(() => !!props.seg.attachments && props.seg.attachment
 /** 单行参数摘要(点开展开可见完整参数与结果) */
 const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined);
 
-/** 展开后的参数描述(一句话 + 中文标签明细;解析不了则回落到原始 JSON) */
-const desc = computed(() => describeToolCall(props.seg.tool, props.seg.args));
-
 /**
  * 头部标题:优先「动作 + 对象」的短句(读取 a.go 文件 / 查看 src 目录),
  * 参数解析不出来时才回落到工具中文名。折叠着的工具条仍是纯工具名,不受影响。
+ * 展开区只展示原始参数与结果——标题已经把参数讲清楚了,不再重复一段可读描述。
  */
-const titleParts = computed(() => desc.value?.title ?? []);
+const titleParts = computed(() => describeToolCall(props.seg.tool, props.seg.args)?.title ?? []);
 
 /** 结果是否被气泡截断(完整输出已落盘,可按 resultPath 取回) */
 const resultTruncated = computed(
@@ -117,26 +115,7 @@ async function openFullResult() {
     <template v-if="showArgs">
       <div class="tool-params">
         <div class="mini-label">参数</div>
-        <template v-if="desc">
-          <p class="param-sentence">
-            <template v-for="(p, i) in desc.parts" :key="i">
-              <code v-if="p.code" class="param-code">{{ p.t }}</code>
-              <span v-else>{{ p.t }}</span>
-            </template>
-          </p>
-          <dl v-if="desc.rows.length" class="param-rows">
-            <template v-for="r in desc.rows" :key="r.label">
-              <dt>{{ r.label }}</dt>
-              <dd v-if="r.block"><pre><code>{{ r.value }}</code></pre></dd>
-              <dd v-else>{{ r.value }}</dd>
-            </template>
-          </dl>
-          <details class="param-raw">
-            <summary>原始参数</summary>
-            <pre><code>{{ seg.args }}</code></pre>
-          </details>
-        </template>
-        <pre v-else><code>{{ seg.args }}</code></pre>
+        <pre><code>{{ seg.args }}</code></pre>
       </div>
     </template>
     <template v-if="showResult">
