@@ -123,7 +123,7 @@ func TestBuiltinPromptDefaultsPresent(t *testing.T) {
 			t.Errorf("片段 %s 缺少标题或说明", s.Key)
 		}
 	}
-	for _, key := range []string{agent.PromptIdentity, agent.PromptJudge, agent.PromptAutoContinue} {
+	for _, key := range []string{agent.PromptIdentity} {
 		def := builtinPromptDefault(key)
 		if strings.TrimSpace(def) == "" {
 			t.Errorf("引擎片段 %s 缺少内置默认", key)

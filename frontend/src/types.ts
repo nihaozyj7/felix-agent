@@ -511,10 +511,6 @@ export interface Settings {
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
-  /** 异常中断自动继续:回复疑似被截断或网络故障中断时自动判断并续跑 */
-  autoContinue: boolean;
-  /** 后续推荐:回复正常结束后用当前对话模型生成几条可一键发送的追问 */
-  followupSuggest: boolean;
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
   /* ---- 内置 MCP:DeepSeek 网页搜索(进程内运行,按次计费) ---- */

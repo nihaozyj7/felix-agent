@@ -12,6 +12,17 @@ import (
 	"time"
 )
 
+// writeStreamReply 向 mock 服务器写一段流式回复。
+func writeStreamReply(w http.ResponseWriter, content, finish string, done bool) {
+	fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":%q}}]}`+"\n\n", content)
+	if finish != "" {
+		fmt.Fprintf(w, `data: {"choices":[{"delta":{},"finish_reason":%q}]}`+"\n\n", finish)
+	}
+	if done {
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}
+}
+
 // 集成:前两次模型调用返回 500(模拟网络故障),第三次成功;
 // 引擎应自动重试并最终正常结束,期间发出 model_retry 事件。
 func TestRunAgentModelRetryOnServerError(t *testing.T) {

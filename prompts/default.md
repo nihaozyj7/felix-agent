@@ -9,7 +9,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 片段名一览:
   系统提示词      identity / memory_convention / tool_guide / explore_discipline /
-                  judge / auto_continue / meta / compaction / suggest / attach_note
+                  meta / compaction / attach_note
   内置工具描述    tool.<工具名>,如 tool.ls、tool.edit;
                   命令执行工具随本机 shell 变化,统一写 tool.shell
                   每个内置工具都必须有一段,缺段会导致模型看不到该工具的说明
@@ -18,12 +18,8 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   Workspace      当前对话工作区绝对路径                        identity
   Language       回复语言                                     identity
   shell          本机 shell 名,即命令工具的名字,如 pwsh       tool_guide、tool.shell
-  Reason         回复被判定为中断的原因                       auto_continue
   Text           用户的第一条消息                             meta
   Conversation   被压缩的对话片段                             compaction
-  UserMessages   用户最近几次提问                             suggest
-  LastReply      AI 最后回复的末尾                            suggest
-  Count          最多推荐条数                                 suggest
   Paths          附件本地路径清单                             attach_note
   VisionCapable  当前模型能否直接读图(布尔)                  screenshot、desktop、view_image
   HelperModel    设置里的读图模型名(空=未配置)                screenshot、desktop、view_image
@@ -73,24 +69,6 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 - 需要读多个文件才能回答的问题(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」),先用 grep / glob 定位,再 read 传 start_line/end_line。
 - 列目录、查文件是否存在、找字符串出现在哪,用 `ls`/`glob`/`grep`,不要用 shell 的 `dir`/`Select-String`/`tree`;结果被截断时它已给出真实总数,用 `filter`/`offset`/`include`/`exclude` 收窄或翻页即可。
 - 最终回复只写结;不复述代码原文,不列举读过的文件。
-
-## judge
-
-你是一个对话完整性判断器。判断一段 AI 助手的回复结尾是否为「被异常中断」。
-判为异常(被中断)的典型特征:
-- 以冒号、逗号、破折号等收尾,明显话没说完(如"现在读取代码,定位问题根源:")
-- 宣布即将执行某个动作(读取文件/运行命令/继续分析)但之后没有任何内容
-- 句子在半截处停止,语义不完整
-判为正常收尾的典型特征:
-- 已给出结论、答案或完整的总结
-- 礼貌性结束语(如"如果还有问题请告诉我")
-- 提出后续建议但当前回答本身已完整
-只输出 JSON,不要输出任何其他文字:{"abnormal": true/false, "reason": "简短中文理由"}
-
-## auto_continue
-
-系统提示:检测到你的上一条回复疑似被中断({{.Reason}})。请从中断处继续完成任务,不要重复已输出的内容;若任务确已完成,请给出完整结论。
-
 ## meta
 
 你是标题总结专家，请根据用户的消息,生产简洁的一句话标题和摘要。
@@ -116,24 +94,6 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 """
 {{.Conversation}}
 """
-
-## suggest
-
-你是一个对话输入建议助手。下面是用户最近几次的提问与 AI 最后的回复。
-
-用户最近的几次提问为：
-{{.UserMessages}}
-
-AI 最后的回复为：
-{{.LastReply}}
-
-用户接下来会输入一些内容和 AI 交互,请编写几条最可能符合当前上下文的文本。
-要求：
-1. 每句都是用户本人的口吻,点击后可以直接发送；
-2. 每句都要很短,是一句话(不超过 20 字),不是段落,不带编号与解释；
-3. 最多 {{.Count}} 句,彼此不重复。
-只输出 JSON,不要任何其他文字:{"items":["...","..."]}
-
 ## attach_note
 
 用户上传附件如下:

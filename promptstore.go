@@ -86,18 +86,6 @@ var promptSpecs = []promptSpec{
 		Vars:  nil,
 	},
 	{
-		Key:   agent.PromptJudge,
-		Title: "异常结束判定",
-		Desc:  "判断助手回复结尾是否被中断的独立分类提示词",
-		Vars:  nil,
-	},
-	{
-		Key:   agent.PromptAutoContinue,
-		Title: "中断续跑",
-		Desc:  "检测到回复被截断时追加的续跑指令",
-		Vars:  []string{"Reason 判定原因(如 回复因长度限制被截断)"},
-	},
-	{
 		Key:   "meta",
 		Title: "会话标题与摘要",
 		Desc:  "首条消息生成会话标题/一句话摘要的指令",
@@ -108,12 +96,6 @@ var promptSpecs = []promptSpec{
 		Title: "上下文压缩",
 		Desc:  "上下文逼近上限时把旧回合压成摘要的指令",
 		Vars:  []string{"Conversation 被压缩的对话片段"},
-	},
-	{
-		Key:   "suggest",
-		Title: "后续推荐",
-		Desc:  "回复正常结束后预测用户接下来可能发送的几句话(推荐条)",
-		Vars:  []string{"UserMessages 最近几次用户提问(每条截前/后 30 字)", "LastReply AI 最后回复的末尾 500 字", "Count 最多推荐条数"},
 	},
 	{
 		Key:   "attach_note",

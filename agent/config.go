@@ -14,8 +14,6 @@ type Config struct {
 	ToolPermissions map[string]string
 	// DisabledTools 禁用的工具名列表(内置名或 mcp__server__tool 全名)。
 	DisabledTools []string
-	// AutoContinue 回复疑似被中断时自动续跑(默认开启)。
-	AutoContinue bool
 	// VisionModels 当前支持下述「图片输入」的模型名列表(设置页 VisionModels 的子集)。
 	// 引擎据此判断本轮模型能否直接看图:能则 view_image 把图片附进上下文,
 	// 不能则工具侧改走读图模型(由宿主实现)。

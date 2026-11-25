@@ -61,21 +61,21 @@ func TestRenderPromptTemplate(t *testing.T) {
 // Config.prompt:无宿主注入 PromptFunc 时用注入的默认模板渲染
 func TestConfigPromptWithoutFunc(t *testing.T) {
 	withPromptSource(t, map[string]string{
-		PromptAutoContinue: "继续({{.Reason}})",
+		PromptIdentity: "身份:{{.Language}}",
 	})
 	cfg := Config{}
-	got := cfg.prompt(PromptAutoContinue, map[string]any{"Reason": "长度限制"})
-	if !strings.Contains(got, "长度限制") {
+	got := cfg.prompt(PromptIdentity, map[string]any{"Language": "中文"})
+	if !strings.Contains(got, "中文") {
 		t.Fatalf("默认片段未渲染变量: %q", got)
 	}
 	// 宿主注入优先
 	cfg.PromptFunc = func(key, def string, vars map[string]any) string {
-		if key == PromptAutoContinue {
-			return "自定义续跑"
+		if key == PromptIdentity {
+			return "自定义身份"
 		}
 		return def
 	}
-	if got := cfg.prompt(PromptAutoContinue, nil); got != "自定义续跑" {
+	if got := cfg.prompt(PromptIdentity, nil); got != "自定义身份" {
 		t.Fatalf("宿主注入未生效: %q", got)
 	}
 }

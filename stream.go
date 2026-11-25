@@ -48,8 +48,6 @@ func thinkingParamFor(model, level string) map[string]any {
 // StartStream 发起流式对话:SSE 增量(正文 + 思考内容)通过 "chat:stream" 事件推送。
 // 可被 StopStream 取消;取消时前端已处理消息状态,Go 端不再补发 error。
 func (a *App) StartStream(req StreamRequest) {
-	// 新消息发出即作废上一轮的追问推荐:请求继续跑只会白占上游并发
-	cancelSuggestions()
 	cfg := a.loadSettings()
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" {
@@ -75,8 +73,6 @@ func (a *App) StartStream(req StreamRequest) {
 
 // StopStream 取消指定请求的流式生成(前端停止按钮调用)
 func (a *App) StopStream(requestId string) {
-	// 停止生成:上一轮的追问推荐同样作废(用户已经不想继续这一段了)
-	cancelSuggestions()
 	a.engine.Stop(requestId)
 }
 

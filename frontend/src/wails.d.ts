@@ -82,7 +82,6 @@ export interface WailsStreamEvent {
     | 'usage' // 每轮工具调用结束,模型返回的具体用量(前端实时累加会话统计)
     | 'loop_detected'
     | 'context_compacted'
-    | 'auto_continue' // agent:回复疑似被中断,已自动续跑
     | 'model_switched' // agent:运行中切换的模型已在下一次请求生效
     | 'guidance' // agent:用户投递的引导已被并入模型本次请求
     | 'guidance_lost' // agent:引导没赶上下一次请求(本轮刚结束),前端退回排队
@@ -138,19 +137,6 @@ export interface WailsAttachment {
 export interface WailsMetaResult {
   title: string;
   summary: string;
-  error: string;
-}
-
-/** 后续推荐的输入:当前对话模型 + 最近的用户提问 + AI 最后一条回复(截取在后端做) */
-export interface WailsSuggestInput {
-  model: string;
-  userMessages: string[];
-  lastReply: string;
-}
-
-/** 后续推荐结果:items 为空且 error 非空 = 本次没生成成功 */
-export interface WailsSuggestResult {
-  items: string[];
   error: string;
 }
 
@@ -294,8 +280,6 @@ declare global {
           /** 关闭保护:有进行中的任务时宿主拦下关闭,用户确认「仍然关闭」后调用本方法放行 */
           ConfirmQuit: () => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
-          /** 回复正常结束后生成几条可一键发送的推荐短句(当前模型 + 关闭思考) */
-          GenerateSuggestions: (input: WailsSuggestInput) => Promise<WailsSuggestResult>;
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
