@@ -159,6 +159,25 @@ func TestLsFilterOffsetAndMeta(t *testing.T) {
 	}
 }
 
+// 触顶后仍继续遍历计数:结果里给出真实总数,模型才能判断是否还漏了文件。
+func TestGlobReportsRealTotal(t *testing.T) {
+	ws := t.TempDir()
+	const n = 1005
+	for i := 0; i < n; i++ {
+		writeTestFile(t, filepath.Join(ws, "src", fmt.Sprintf("f%05d.go", i)), []byte("package x"))
+	}
+	out, err := callTool(t, "glob", ws, map[string]any{"pattern": "**/*.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, fmt.Sprintf("共 %d 条匹配,本次列出前 1000 条", n)) {
+		t.Fatalf("应给出真实总数与本次条数: %s", out[:min(200, len(out))])
+	}
+	if !strings.Contains(out, "其余 5 条未列出") {
+		t.Fatalf("应说明剩余条数: %s", out[:min(300, len(out))])
+	}
+}
+
 func TestGrepSkipsBinaryFiles(t *testing.T) {
 	ws := t.TempDir()
 	writeTestFile(t, filepath.Join(ws, "a.txt"), []byte("needle here\n"))
