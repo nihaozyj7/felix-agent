@@ -408,19 +408,14 @@ func init() {
 			default:
 				return "", fmt.Errorf("mode 只能是 content / files / count,收到 %q", p.Mode)
 			}
-			// grepHitLimit 单次输出条数上限(content = 行数,files = 文件数)。
-			// count 模式只累加计数,不受此限制(命中 10 万条也只有一行结果)。
-			const grepHitLimit = 60
+			// grepHitLimit 单次「列出」条数上限(content = 行数,files = 文件数)。
+			// 触顶后仍继续扫描计数,目的是给模型真实总命中数——否则它看到「已截断」
+			// 只能改用 shell 再搜一遍。count 模式只累加计数,不受此限制。
+			const grepHitLimit = 200
 			var out []string
 			var files []string
 			matches := 0
 			seenFile := map[string]bool{}
-			limitReached := func() bool {
-				if mode == "count" {
-					return false
-				}
-				return len(out) >= grepHitLimit || len(files) >= grepHitLimit
-			}
 			scannedBytes := int64(0)
 			hitByteLimit := false
 			err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
@@ -437,9 +432,6 @@ func init() {
 						return filepath.SkipDir
 					}
 					return nil
-				}
-				if limitReached() {
-					return filepath.SkipAll
 				}
 				info, _ := d.Info()
 				if info != nil && info.Size() > 2<<20 {
@@ -479,20 +471,19 @@ func init() {
 					}
 					matches++
 					rel, _ := filepath.Rel(dir, path)
+					firstInFile := !seenFile[rel]
+					seenFile[rel] = true
 					switch mode {
 					case "files":
-						if !seenFile[rel] {
-							seenFile[rel] = true
+						if firstInFile && len(files) < grepHitLimit {
 							files = append(files, rel)
 						}
 					case "count":
 						// 只计数与文件数,不收集行文本
-						seenFile[rel] = true
 					default:
-						out = append(out, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncate(strings.TrimSpace(line), 120)))
-					}
-					if limitReached() {
-						break
+						if len(out) < grepHitLimit {
+							out = append(out, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncate(strings.TrimSpace(line), 120)))
+						}
 					}
 				}
 				if err := sc.Err(); err != nil {
@@ -518,9 +509,13 @@ func init() {
 				if len(files) == 0 {
 					return notFound(), nil
 				}
-				result := fmt.Sprintf("共 %d 个文件命中:\n%s", len(files), strings.Join(files, "\n"))
-				if len(files) >= grepHitLimit {
-					result += fmt.Sprintf("\n…(已达 %d 个文件上限,可加 dir 或收紧 pattern;要看命中行用 mode=content)", grepHitLimit)
+				head := fmt.Sprintf("共 %d 个文件命中", len(seenFile))
+				if len(files) < len(seenFile) {
+					head += fmt.Sprintf(",本次列出前 %d 个", len(files))
+				}
+				result := head + ":\n" + strings.Join(files, "\n")
+				if len(files) < len(seenFile) {
+					result += fmt.Sprintf("\n…(其余 %d 个文件未列出:用 dir/include 收窄范围;要看命中行用 mode=content)", len(seenFile)-len(files))
 				}
 				return result + truncNote, nil
 			case "count":
@@ -532,9 +527,13 @@ func init() {
 			if len(out) == 0 {
 				return notFound(), nil
 			}
-			result := fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n"))
-			if len(out) >= grepHitLimit {
-				result += fmt.Sprintf("\n…(已截断到 %d 条:收窄 dir/pattern,或用 mode=files 只看文件、mode=count 只看数量)", grepHitLimit)
+			head := fmt.Sprintf("共 %d 条匹配", matches)
+			if len(out) < matches {
+				head += fmt.Sprintf(",本次列出前 %d 条(分布在 %d 个文件)", len(out), len(seenFile))
+			}
+			result := head + ":\n" + strings.Join(out, "\n")
+			if len(out) < matches {
+				result += fmt.Sprintf("\n…(其余 %d 条未列出:用 dir/pattern/include 收窄,或改用 mode=files 只看文件、mode=count 只看数量)", matches-len(out))
 			}
 			if hitByteLimit {
 				result += fmt.Sprintf("\n…(已扫描 %d MB 后中止,结果可能不完整)", grepScanBytesLimit>>20)
