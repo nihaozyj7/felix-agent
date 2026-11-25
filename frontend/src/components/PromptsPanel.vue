@@ -89,6 +89,46 @@ const onCompositionEnd = (e: Event): void => {
   text.value = (e.target as HTMLTextAreaElement).value;
 };
 
+/** 变量提示项形如「Workspace 当前工作区路径」,取出变量名(即模板里的 .名字) */
+const varName = (v: string): string => {
+  const i = v.search(/[\s(（]/);
+  return (i < 0 ? v : v.slice(0, i)).trim();
+};
+/** 变量名对应的模板占位符,如 {{.Workspace}} */
+const varToken = (v: string): string => '{{.' + varName(v) + '}}';
+/** 变量说明部分(去掉变量名后剩下的文字) */
+const varDesc = (v: string): string => v.slice(v.indexOf(varName(v)) + varName(v).length).trim();
+
+/**
+ * 点击模板变量:默认插入到编辑框光标处(不打断编辑),按住 Ctrl/Shift 点击只复制。
+ * 插入时直接改 DOM 值再同步 state——与 syncDom 一样属于「程序主动改内容」,
+ * 但不能用 syncDom(它会把光标丢到末尾),这里把光标停在新插入的内容之后。
+ */
+async function useVar(v: string, copyOnly = false): Promise<void> {
+  const token = varToken(v);
+  const ta = taRef.value;
+  if (!ta || copyOnly) {
+    try {
+      await navigator.clipboard.writeText(token);
+      msg.value = { ok: true, text: '已复制 ' + token };
+    } catch {
+      msg.value = { ok: false, text: '复制失败,可手动输入 ' + token };
+    }
+    return;
+  }
+  const val = ta.value;
+  /* 编辑框没有焦点时 selectionStart 不可靠,直接追加到末尾 */
+  const focused = document.activeElement === ta;
+  const start = focused ? (ta.selectionStart ?? val.length) : val.length;
+  const end = focused ? (ta.selectionEnd ?? start) : val.length;
+  ta.value = val.slice(0, start) + token + val.slice(end);
+  text.value = ta.value;
+  const caret = start + token.length;
+  ta.focus();
+  ta.setSelectionRange(caret, caret);
+  msg.value = { ok: true, text: '已插入 ' + token };
+}
+
 async function reload() {
   loading.value = true;
   loadError.value = '';
@@ -220,8 +260,18 @@ onMounted(reload);
         </div>
         <div class="pm-desc">{{ active.desc }}</div>
         <div v-if="active.vars && active.vars.length" class="pm-vars">
-          <span class="pm-vars-label">模板变量</span>
-          <span v-for="v in active.vars" :key="v" class="chip">{{ v }}</span>
+          <span class="pm-vars-label">模板变量(点击插入)</span>
+          <button
+            v-for="v in active.vars"
+            :key="v"
+            type="button"
+            class="chip pm-var"
+            :title="v + '(点击插入到光标处,按住 Ctrl 点击只复制)'"
+            @click="useVar(v, $event.ctrlKey || $event.shiftKey)"
+          >
+            <span class="pm-var-token mono">{{ varToken(v) }}</span>
+            <span class="pm-var-desc">{{ varDesc(v) }}</span>
+          </button>
         </div>
         <div v-else-if="active.kind === 'tool'" class="pm-vars">
           <span class="pm-vars-label">模板</span>
@@ -355,6 +405,25 @@ onMounted(reload);
 .pm-vars-label {
   font-size: 11px;
   color: var(--text-secondary);
+}
+/* 可点击的模板变量:名字等宽显示,说明淡一点;点一下插到光标处 */
+.pm-var {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.pm-var-token {
+  font-size: 11.5px;
+  color: var(--text);
+}
+.pm-var-desc {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pm-text {
   width: 100%;
