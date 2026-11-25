@@ -366,7 +366,9 @@ func init() {
 			"properties": {
 				"pattern": { "type": "string", "description": "搜索的正则表达式" },
 				"dir": { "type": "string", "description": "搜索目录;支持相对路径(相对当前对话工作区,如 \"src\" 或 \"./src\")或绝对路径;留空表示工作区根目录" },
-				"mode": { "type": "string", "enum": ["content", "files", "count"], "description": "可选:content(默认)=返回匹配行;files=只列命中的文件名;count=只给命中条数与文件数" }
+				"mode": { "type": "string", "enum": ["content", "files", "count"], "description": "可选:content(默认)=返回匹配行;files=只列命中的文件名;count=只给命中条数与文件数" },
+				"include": { "type": "string", "description": "可选:只搜文件名匹配该 glob 的文件(如 \"*.go\";含 / 时按相对 dir 的路径匹配,如 \"src/*/*.ts\")" },
+				"exclude": { "type": "string", "description": "可选:跳过文件名匹配该 glob 的文件(如 \"*_test.go\"),规则同 include" }
 			},
 			"required": ["pattern"]
 		}`),
@@ -375,6 +377,8 @@ func init() {
 				Pattern string `json:"pattern"`
 				Dir     string `json:"dir"`
 				Mode    string `json:"mode"`
+				Include string `json:"include"`
+				Exclude string `json:"exclude"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -433,6 +437,19 @@ func init() {
 					}
 					return nil
 				}
+				/* include/exclude 文件过滤:收窄到某类文件不必再改走 shell(Select-String -Path) */
+				if p.Include != "" || p.Exclude != "" {
+					rel, rerr := filepath.Rel(dir, path)
+					if rerr != nil {
+						return nil
+					}
+					if p.Include != "" && !matchFileGlob(p.Include, rel) {
+						return nil
+					}
+					if p.Exclude != "" && matchFileGlob(p.Exclude, rel) {
+						return nil
+					}
+				}
 				info, _ := d.Info()
 				if info != nil && info.Size() > 2<<20 {
 					return nil
@@ -471,6 +488,7 @@ func init() {
 					}
 					matches++
 					rel, _ := filepath.Rel(dir, path)
+					rel = filepath.ToSlash(rel) // 与 ls/glob 一致:输出统一用 /
 					firstInFile := !seenFile[rel]
 					seenFile[rel] = true
 					switch mode {
@@ -778,6 +796,18 @@ func isSkipDir(name string) bool {
 		}
 	}
 	return false
+}
+
+// matchFileGlob 判断文件相对路径是否匹配 glob 模式(供 grep 的 include/exclude 用):
+// 模式不含 / 时只匹配文件名(如 *.go 匹配任意层的 a.go),含 / 时匹配整条相对路径
+// (支持 * ? [] 与 ** 递归通配)。
+func matchFileGlob(pattern, rel string) bool {
+	pat := normalizeGlobPattern(pattern)
+	rel = filepath.ToSlash(rel)
+	if !strings.Contains(pat, "/") {
+		return globMatch(pat, path.Base(rel))
+	}
+	return globMatch(pat, rel)
 }
 
 // matchNameFilter 判断文件名是否匹配 ls 的 filter:含通配符(* ? [)时按 glob
