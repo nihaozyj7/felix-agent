@@ -49,6 +49,23 @@ function appendSeg(model: ReplyStreamModel, seg: Seg): ReplyStreamModel {
   return { ...model, segments: [...model.segments, seg] };
 }
 
+/** 关闭所有仍打开的思考段(段序自愈)。
+ *
+ *  think_end 在正常路径上总会到达(正文首增量 / 流结束时闭合,见 agent/stream.go),
+ *  但事件流异常、网关提前断连、续写时新旧段交替都可能让它缺席。此时思考段永久停在 open:
+ *  气泡最下方那张进行中的思考卡片是 headless 的(刻意不给头部),一旦它不再自动收起,
+ *  用户既看不到停止按钮也点不动它——表现就是「工具都在跑了,思考过程却一直挂着收不起来」。
+ *  模型是串行输出的:正文段或工具段一开始,前面的思考必定已经结束,按此关掉它是无损的。 */
+function closeOpenThinks(model: ReplyStreamModel): ReplyStreamModel {
+  let changed = false;
+  const segments = model.segments.map((s) => {
+    if (s.type !== 'think' || !s.open) return s;
+    changed = true;
+    return { ...s, open: false };
+  });
+  return changed ? { ...model, segments } : model;
+}
+
 /* ---------- 分批播放视图 ---------- */
 
 /**
@@ -124,6 +141,17 @@ function toolSegIdOf(ev: WailsStreamEvent): string {
 
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
   if (model.done) return model; // done 后忽略后续事件(防御)
+  /* 段序自愈:新思考段 / 正文段 / 工具段一开始,此前仍开着的思考段一律视为结束
+   * (理由见 closeOpenThinks)。think_delta 不在此列——它属于正在进行的思考。 */
+  if (
+    ev.kind === 'think_begin' ||
+    ev.kind === 'text_begin' ||
+    ev.kind === 'text_delta' ||
+    ev.kind === 'tool_begin' ||
+    ev.kind === 'tool_result'
+  ) {
+    model = closeOpenThinks(model);
+  }
   switch (ev.kind) {
     case 'think_begin': {
       const segId = segIdOf(ev, 'think');
