@@ -66,9 +66,13 @@ const thinkSegs = computed<ThinkSeg[]>(() => props.segs.filter((s): s is ThinkSe
 /** 正在思考的那一段(思考结束或回复结束即变空) */
 const liveThink = computed<ThinkSeg | undefined>(() => {
   if (!props.streaming) return undefined;
-  const list = thinkSegs.value;
+  /* 判据是「段序里最后一段就是这段思考」,而不是「最后一段思考还开着」:
+   * 模型串行输出,思考一定是最新发生的动作,后面一旦出现正文段或工具段,思考必然已经结束。
+   * 只认 open 标志的话,think_end 一旦缺席(事件流异常/网关提前断连),这张 headless 的
+   * 思考卡片就会永久挂在气泡最下方——没有头部可点,用户也收不起来。 */
+  const list = props.segs;
   const last = list[list.length - 1];
-  if (!last || !last.open) return undefined;
+  if (!last || last.type !== 'think' || !last.open) return undefined;
   /* 思考段在模型吐出第一个 token 之前就已建立(text 为空,见 streamModel 的 think_begin):
    * 此刻不能渲染卡片,否则取消展开的卡片先占一块空白区域,等很久才出现文字。
    * 空档期的执行态由工具条的「思考中」徽标 / 状态行表达,信息不丢。 */
@@ -121,6 +125,7 @@ const DETAIL_CLOSE_MS = 260;
 let detailCloseTimer = 0;
 onBeforeUnmount(() => {
   window.clearTimeout(detailCloseTimer);
+  window.clearTimeout(thinkCloseFallback);
   thinkCloseSeq++;
 });
 
@@ -181,11 +186,16 @@ const thinkWrapRef = ref<HTMLElement | null>(null);
 const THINK_CLOSE_MS = 260;
 /** 收拢代际:新思考开始 / 展开详情 / 卸载时递增,让旧的收尾回调失效 */
 let thinkCloseSeq = 0;
+/** 收拢兜底定时器:高度过渡的回调万一没来(过渡期间元素被替换/中断),
+ *  卡片会永久停在「进行中」形态(无头部可点、收不起来),这里到点强制收尾 */
+let thinkCloseFallback = 0;
 
 /** 立刻结束进行中的收拢(展开详情、卸载时用):作废旧回调并还原内联样式 */
 function endThinkClose() {
   if (!thinkClosing.value) return;
   thinkCloseSeq++;
+  window.clearTimeout(thinkCloseFallback);
+  thinkCloseFallback = 0;
   cancelHeight(thinkWrapRef.value);
   thinkClosing.value = false;
   closingThinkText.value = '';
@@ -203,11 +213,22 @@ watch(liveThink, (now, prev) => {
   const seq = ++thinkCloseSeq;
   closingThinkText.value = text;
   thinkClosing.value = true;
+  /* 兜底:高度过渡的回调若没来(元素在过渡期间被替换、气泡被重挂载等),
+   * 卡片会永久停在「进行中」形态——它没有头部可点,用户手动也收不起来。
+   * 到点无条件收尾,最多比正常路径晚一点点。 */
+  window.clearTimeout(thinkCloseFallback);
+  thinkCloseFallback = window.setTimeout(() => {
+    if (seq !== thinkCloseSeq || !thinkClosing.value) return;
+    cancelHeight(thinkWrapRef.value);
+    thinkClosing.value = false;
+    closingThinkText.value = '';
+  }, THINK_CLOSE_MS + 200);
   void nextTick().then(() => {
     if (seq !== thinkCloseSeq) return;
     const wrap = thinkWrapRef.value;
     /* 收拢期间详情区打开了(closing 分支不渲染),或者本块已切到别的形态:直接收尾 */
     if (!wrap) {
+      window.clearTimeout(thinkCloseFallback);
       thinkClosing.value = false;
       closingThinkText.value = '';
       return;
@@ -219,6 +240,7 @@ watch(liveThink, (now, prev) => {
       wrap,
       () => {
         if (seq !== thinkCloseSeq) return;
+        window.clearTimeout(thinkCloseFallback);
         const from = captureSize(box);
         thinkClosing.value = false;
         closingThinkText.value = '';
