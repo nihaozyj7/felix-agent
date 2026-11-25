@@ -75,17 +75,22 @@ func TestLsListsDependencyDirButSkipsSubtree(t *testing.T) {
 	}
 }
 
+// 触顶后仍继续遍历计数:模型必须拿到真实总数,才敢判断「够了」而不再改用 shell 重列。
 func TestLsStopsAtEntryLimit(t *testing.T) {
 	ws := t.TempDir()
-	for i := 0; i < 260; i++ {
-		writeTestFile(t, filepath.Join(ws, "many", fmt.Sprintf("f%03d.txt", i)), []byte("x"))
+	const n = 1005
+	for i := 0; i < n; i++ {
+		writeTestFile(t, filepath.Join(ws, "many", fmt.Sprintf("f%05d.txt", i)), []byte("x"))
 	}
 	out, err := callTool(t, "ls", ws, map[string]any{"path": "many", "depth": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "已达 200 项上限") {
-		t.Fatalf("应提示已达上限: %s", out[:min(200, len(out))])
+	if !strings.Contains(out, fmt.Sprintf("共 %d 项", n)) {
+		t.Fatalf("头部应给出真实总数 %d: %s", n, out[:min(200, len(out))])
+	}
+	if !strings.Contains(out, "本次列出 1000 项") {
+		t.Fatalf("应说明本次列出多少项: %s", out[:min(200, len(out))])
 	}
 	if strings.Contains(out, "项省略") {
 		t.Fatalf("旧的 omitted 计数文案不应再出现: %s", out)
