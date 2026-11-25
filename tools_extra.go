@@ -262,9 +262,13 @@ func init() {
 				}
 			}
 			pat := normalizeGlobPattern(p.Pattern)
-			const maxHits = 200
+			// 收集上限与计数上限:超过收集上限后仍继续遍历计数(真实总数会让模型
+			// 判断结果是否完整),但总数到 maxCount 就停,避免走完整块盘。
+			const maxHits = 1000
+			const maxCount = 20000
 			var out []string
-			truncated := false
+			total := 0
+			overflow := false
 			err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil
@@ -279,16 +283,20 @@ func init() {
 						return filepath.SkipDir
 					}
 				}
-				if len(out) >= maxHits {
-					truncated = true
-					return filepath.SkipAll
-				}
 				rel, rerr := filepath.Rel(dir, p)
 				if rerr != nil || rel == "." {
 					return nil
 				}
 				rel = filepath.ToSlash(rel)
 				if !globMatch(pat, rel) {
+					return nil
+				}
+				if total >= maxCount {
+					overflow = true
+					return filepath.SkipAll
+				}
+				total++
+				if len(out) >= maxHits {
 					return nil
 				}
 				if d.IsDir() {
@@ -305,9 +313,17 @@ func init() {
 				return "未找到匹配", nil
 			}
 			sort.Strings(out)
-			s := fmt.Sprintf("共 %d 条匹配:\n%s", len(out), strings.Join(out, "\n"))
-			if truncated {
-				s += "\n…(已省略更多匹配)"
+			totalText := fmt.Sprintf("%d", total)
+			if overflow {
+				totalText += "+"
+			}
+			s := fmt.Sprintf("共 %s 条匹配", totalText)
+			if len(out) < total || overflow {
+				s += fmt.Sprintf(",本次列出前 %d 条", len(out))
+			}
+			s += ":\n" + strings.Join(out, "\n")
+			if len(out) < total {
+				s += fmt.Sprintf("\n…(其余 %d 条未列出:用更具体的 pattern 或 dir 收窄)", total-len(out))
 			}
 			return s, nil
 		},
