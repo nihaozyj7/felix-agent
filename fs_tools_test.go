@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 /* ================= 递归遍历工具(ls / grep / glob)的取消与边界 ================= */
@@ -89,11 +90,72 @@ func TestLsStopsAtEntryLimit(t *testing.T) {
 	if !strings.Contains(out, fmt.Sprintf("共 %d 项", n)) {
 		t.Fatalf("头部应给出真实总数 %d: %s", n, out[:min(200, len(out))])
 	}
-	if !strings.Contains(out, "本次列出 1000 项") {
-		t.Fatalf("应说明本次列出多少项: %s", out[:min(200, len(out))])
+	if !strings.Contains(out, "本次列出第 1~1000 项") {
+		t.Fatalf("应说明本次列出的区间: %s", out[:min(200, len(out))])
 	}
 	if strings.Contains(out, "项省略") {
 		t.Fatalf("旧的 omitted 计数文案不应再出现: %s", out)
+	}
+}
+
+// filter 按名称收窄,offset 翻页看被截断的剩余条目;size/time 为可选列。
+func TestLsFilterOffsetAndMeta(t *testing.T) {
+	ws := t.TempDir()
+	for _, n := range []string{"a.go", "b.go", "c.txt"} {
+		writeTestFile(t, filepath.Join(ws, "src", n), []byte("x"))
+	}
+
+	// filter 为 glob:目录不匹配也要下钻,否则 *.go 会把 src/ 剪掉
+	out, err := callTool(t, "ls", ws, map[string]any{"depth": 1, "filter": "*.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "共 2 项") || !strings.Contains(out, "src/a.go") || strings.Contains(out, "c.txt") {
+		t.Fatalf("glob 过滤结果不对: %s", out)
+	}
+
+	// filter 为子串
+	out, err = callTool(t, "ls", ws, map[string]any{"depth": 1, "filter": "B.G"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "src/b.go") || strings.Contains(out, "a.go") {
+		t.Fatalf("子串过滤应大小写不敏感: %s", out)
+	}
+
+	// offset 翻页:跳过第一条后应只剩一条,并给出提示
+	out, err = callTool(t, "ls", ws, map[string]any{"depth": 1, "filter": "*.go", "offset": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "共 2 项") || !strings.Contains(out, "本次列出第 2~2 项") || strings.Contains(out, "src/a.go") {
+		t.Fatalf("offset 翻页结果不对: %s", out)
+	}
+
+	// offset 越界:不报错,给出明确说明
+	out, err = callTool(t, "ls", ws, map[string]any{"depth": 1, "offset": 99})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "offset=99 已越过末条") {
+		t.Fatalf("offset 越界应明确说明: %s", out)
+	}
+
+	// size/time 可选列:默认不带,显式开启才出现
+	today := time.Now().Format("2006-01-02")
+	out, err = callTool(t, "ls", ws, map[string]any{"path": "src"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "bytes") || strings.Contains(out, today) {
+		t.Fatalf("默认不应带大小与时间: %s", out)
+	}
+	out, err = callTool(t, "ls", ws, map[string]any{"path": "src", "size": true, "time": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "(1 bytes)") || !strings.Contains(out, today) {
+		t.Fatalf("开启 size/time 后应带大小与时间: %s", out)
 	}
 }
 

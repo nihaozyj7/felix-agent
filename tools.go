@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -56,17 +57,28 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" },
-				"depth": { "type": "number", "description": "可选:递归层级。0/缺省=仅当前目录;1=含一层子目录内容;N=含 N 层;负数=无限递归" }
+				"depth": { "type": "number", "description": "可选:递归层级。0/缺省=仅当前目录;1=含一层子目录内容;N=含 N 层;负数=无限递归" },
+				"filter": { "type": "string", "description": "可选:只看名称匹配的条目。含通配符(* ? [)时按 glob 匹配文件名(如 \"*.go\"),否则按大小写不敏感子串匹配" },
+				"offset": { "type": "number", "description": "可选:跳过前 N 条(配合 filter 翻页看被截断的剩余条目,通常等于上次结果的「本次列出 M 项」)" },
+				"size": { "type": "boolean", "description": "可选:每项附带字节数(默认不带,以留出更多条目名额)" },
+				"time": { "type": "boolean", "description": "可选:每项附带最后修改时间(判断构建产物/缓存是否比源码新时用)" }
 			},
 			"required": []
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path  string `json:"path"`
-				Depth int    `json:"depth"`
+				Path   string `json:"path"`
+				Depth  int    `json:"depth"`
+				Filter string `json:"filter"`
+				Offset int    `json:"offset"`
+				Size   bool   `json:"size"`
+				Time   bool   `json:"time"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
+			}
+			if p.Offset < 0 {
+				return "", fmt.Errorf("offset 不能为负数")
 			}
 			dir := p.Path
 			if strings.TrimSpace(dir) == "" {
@@ -157,30 +169,34 @@ func init() {
 						return nil
 					}
 				}
-				/* 计数上限:万级目录不再继续遍历,总数报「N+」 */
-				if total >= maxCount {
-					overflow = true
-					return filepath.SkipAll
-				}
-				total++
-				/* 条数或字符预算已满:后面的条目只计数不收集。真实总数比「已截断」有用得多,
-				   模型据此才敢判断「够了」,不必改用 shell 再列一遍。 */
-				if len(names) < maxEntries && listedChars < charBudget {
-					info, _ := d.Info()
-					size := int64(-1)
-					if info != nil && !d.IsDir() {
-						size = info.Size()
+				/* 名称过滤:不匹配的目录仍要下钻(否则 filter 成 *.go 时目录全被剪掉) */
+				if p.Filter == "" || matchNameFilter(p.Filter, d.Name()) {
+					/* 计数上限:万级目录不再继续遍历,总数报「N+」 */
+					if total >= maxCount {
+						overflow = true
+						return filepath.SkipAll
 					}
-					name := relSlash
-					if d.IsDir() {
-						name += "/"
+					total++
+					/* offset 之前、或条数/字符预算已满:只计数不收集。真实总数比「已截断」
+					   有用得多,模型据此才敢判断「够了」,不必改用 shell 再列一遍。 */
+					if total > p.Offset && len(names) < maxEntries && listedChars < charBudget {
+						info, _ := d.Info()
+						name := relSlash
+						if d.IsDir() {
+							name += "/"
+						}
+						entry := name
+						if info != nil && !d.IsDir() {
+							if p.Size {
+								entry += fmt.Sprintf("\t(%d bytes)", info.Size())
+							}
+							if p.Time {
+								entry += "\t" + info.ModTime().Format("2006-01-02 15:04")
+							}
+						}
+						names = append(names, entry)
+						listedChars += len(entry) + 1
 					}
-					entry := name
-					if size >= 0 {
-						entry = fmt.Sprintf("%s\t(%d bytes)", name, size)
-					}
-					names = append(names, entry)
-					listedChars += len(entry) + 1
 				}
 				/* 依赖目录(node_modules/.cache 等)本身仍列出,但不展开子树 */
 				if d.IsDir() && isSkipDir(d.Name()) {
@@ -202,8 +218,11 @@ func init() {
 				totalText += "+"
 			}
 			note := ""
-			if shown < total || overflow {
-				note += fmt.Sprintf("…(共 %s 项,本次列出 %d 项:可缩小 path 或降低 depth 收窄)", totalText, shown)
+			if shown == 0 && total > 0 {
+				note += fmt.Sprintf("…(共 %s 项,offset=%d 已越过末条,没有可列出的条目)", totalText, p.Offset)
+			} else if shown < total || overflow {
+				to := p.Offset + shown
+				note += fmt.Sprintf("…(共 %s 项,本次列出第 %d~%d 项:继续翻页用 offset=%d,或用 filter/path/depth 收窄)", totalText, p.Offset+1, to, to+1)
 			}
 			if hidden > 0 {
 				if note != "" {
@@ -760,6 +779,18 @@ func isSkipDir(name string) bool {
 		}
 	}
 	return false
+}
+
+// matchNameFilter 判断文件名是否匹配 ls 的 filter:含通配符(* ? [)时按 glob
+// 匹配(大小写不敏感),否则按大小写不敏感子串匹配。
+func matchNameFilter(filter, name string) bool {
+	f := strings.ToLower(strings.TrimSpace(filter))
+	n := strings.ToLower(name)
+	if strings.ContainsAny(f, "*?[") {
+		ok, err := path.Match(f, n)
+		return err == nil && ok
+	}
+	return strings.Contains(n, f)
 }
 
 // walkCanceled 判断遍历是否应中止(用户停止 / 请求超时)。
