@@ -61,10 +61,11 @@ func TestGrepModes(t *testing.T) {
 	}
 }
 
-// 触顶时给出收窄建议:content 提示可换 files/count,files 提示已达文件数上限。
+// 触顶时仍继续计数并给出真实总命中数与文件数:模型据此判断结果完整性。
 func TestGrepModeTruncationHints(t *testing.T) {
 	ws := t.TempDir()
-	for i := 0; i < 70; i++ {
+	const n = 250
+	for i := 0; i < n; i++ {
 		if err := os.WriteFile(filepath.Join(ws, fmt.Sprintf("g%d.txt", i)), []byte("needle\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -76,24 +77,26 @@ func TestGrepModeTruncationHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res, "已截断到 60 条") || !strings.Contains(res, "mode=files") {
-		t.Fatalf("content 触顶应给收窄建议:%q", res)
+	if !strings.Contains(res, fmt.Sprintf("共 %d 条匹配", n)) ||
+		!strings.Contains(res, "本次列出前 200 条") ||
+		!strings.Contains(res, "其余 50 条未列出") {
+		t.Fatalf("content 触顶应给真实总数与收窄建议:%q", res)
 	}
 
 	res, err = tool.Handler(ctx, json.RawMessage(`{"pattern":"needle","mode":"files"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res, "已达 60 个文件上限") {
-		t.Fatalf("files 触顶应提示上限:%q", res)
+	if !strings.Contains(res, fmt.Sprintf("共 %d 个文件命中", n)) || !strings.Contains(res, "本次列出前 200 个") {
+		t.Fatalf("files 触顶应给出真实文件总数:%q", res)
 	}
 
-	// count 不受 60 条限制
+	// count 不受列出上限影响
 	res, err = tool.Handler(ctx, json.RawMessage(`{"pattern":"needle","mode":"count"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res, "共 70 条匹配") {
+	if !strings.Contains(res, fmt.Sprintf("共 %d 条匹配", n)) {
 		t.Fatalf("count 模式应给出全量计数:%q", res)
 	}
 }
