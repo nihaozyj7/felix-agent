@@ -208,12 +208,12 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
-| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;达 200 项上限立即停止遍历) | tools.go |
+| `ls` | 列出目录条目(默认不递归;`depth` 递归层级,负数无限;按 `.gitignore` 过滤;隐藏 `.git`/对话快照;依赖目录 `node_modules`/`.cache`/`__pycache__` 只列自身不展开;上限 1000 项/32KB,触顶后继续遍历只为计数,结果里给出**真实总数**并可用 `offset` 翻页;`filter` 按名称收窄(glob 或大小写不敏感子串);`size`/`time` 可选字节数与修改时间列) | tools.go |
 | `read` | 读文件:默认全文(单次最多 **100000 字符**,超出截断);`start_line/end_line` 行号区间读取并翻页大文件;图片文件只提示「这是图片」,看图走 `view_image` | tools.go |
 | `write` | 整体写入文件(覆盖原内容,非局部编辑):传 `{path,content}` 写单个文件;自动建父目录;限工作区内;**原子写**(同目录临时文件 → fsync → rename),沿用目标原有权限位;写多文件可并行发起多个 `write` | tools.go + file_write.go |
-| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;上限 60 条) | tools.go |
+| `grep` | 目录递归正则搜索(自动忽略大小写;跳过 .git/node_modules 等目录与二进制文件;单次最多扫描 32MB;`content` 最多列 200 条,触顶后继续扫描给**真实总命中数**;`include`/`exclude` 按文件 glob 收窄;`mode=files/count` 只列文件/只给数量) | tools.go |
 | `pwsh` | 执行命令,**工具名就是本机 shell**(Windows 探测 `pwsh` → `powershell` → `cmd`,其余平台 `sh`,模型看到工具名即知道写哪种语法);必填 `command`;`timeout` 默认 30s、上限 30min;`background:true` 后台启动;多行脚本可内联(落成临时 .ps1 执行);**捕获输出有上限**(头 256KB + 尾 32KB,溢出部分丢弃并提示),不会因日志刷屏撑爆内存 | tools.go + command.go + command_policy.go + background.go |
-| `glob` | 按 glob 模式递归找文件(支持 `**`;返回 ≤200 条) | tools_extra.go |
+| `glob` | 按 glob 模式递归找文件(支持 `**`;最多列 1000 条,触顶后给真实总数) | tools_extra.go |
 | `edit` | 精确文本替换:传 `{path,old,new,replace_all}` 替换单处;`old` 精确匹配(多处默认替换第一处,`replace_all` 全替换);**换行符/BOM 容错**:`old` 用 `\n` 或 `\r\n` 都能命中 CRLF 文件与 LF 文件,写回保持文件原有行尾风格(不产生混排),文件开头 UTF-8 BOM 不参与匹配且原样保留;多行 `old` 精确匹配失败时还会做一次「忽略行尾空白 + 整行对齐」的兜底匹配;**原子写并保留原权限**;非 UTF-8 文件(GBK/UTF-16)直接拒绝(写回会造成混合编码损坏,提示改用 `write` 整体覆盖);改多处以并行发起多个 `edit` | tools_extra.go + file_write.go |
 | `ask_user` | 向用户提问收集信息(表单):传 `{title, questions:[{id,title,type,options,required,placeholder,default,allowOther,showIf}]}`;type 为 `single` 单选 / `multi` 多选 / `text` 输入框;`default` 预填默认值(文本/单选取该字符串,多选用逗号/顿号分隔多个选项,自动滤掉不在 `options` 里的项);`allowOther` 在选项末尾追加「其他…」自由输入行;`showIf={id,values}` 让该题只在父题选中指定值时出现(不满足则整题不渲染、不计必填);表单末尾**恒提供一个「补充说明」自由输入框**(可选)。前端回传结构化 JSON(`formanswers.go`:每题带 `id`/`values`,未展示的条件题标 `skipped`),宿主渲染成带 id 的可读文本交给模型;用户**取消/超时都不算工具失败**(回传取消说明 + 已填内容,模型可换问法或继续) | tools_extra.go + formanswers.go |
 | `memory` | 维护记忆:`action=add` 追加一条事实、`action=remove` 按关键字删条目;`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt) | memory.go |

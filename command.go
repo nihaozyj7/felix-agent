@@ -376,10 +376,10 @@ func commandFailureText(waitErr error, out, command, dir string) string {
 		case shellCmd:
 			sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或语法不被 cmd.exe 接受")
 			sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 head/tail/ls/grep/rm/cp 等 Unix 命令;用了 Select-Object/Remove-Item 等 PowerShell cmdlet;多行脚本被拆坏(先 write 成文件再执行);要在子目录执行却没填 workdir。")
-			sb.WriteString("\n不要原样重试:先 `where 命令名` 确认它存在,或换成等价写法(dir / type / findstr / powershell -NoProfile -Command)。")
+			sb.WriteString("\n不要原样重试:先 `where 命令名` 确认它存在,或换成等价写法(type / powershell -NoProfile -Command);列目录与搜文本改用 ls / grep 工具。")
 		default:
 			sb.WriteString(",且没有任何输出——通常是命令不存在、拼错或 PowerShell 语法错误")
-			sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 PowerShell 没有的 head/tail/findstr/grep(改用 Select-Object -First/-Last、Select-String);管道/重定向写法不对;要在子目录执行却没填 workdir。")
+			sb.WriteString("\n常见原因:命令名拼错或不在 PATH;用了 PowerShell 没有的 head/tail/findstr/grep(改用 Select-Object -First/-Last;列目录与搜文本改用 ls / grep 工具);管道/重定向写法不对;要在子目录执行却没填 workdir。")
 			sb.WriteString("\n不要原样重试:先 `Get-Command 命令名`(或 `where.exe 命令名`)确认它存在,再考虑换等价写法。")
 		}
 	} else {
