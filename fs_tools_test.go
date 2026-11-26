@@ -56,7 +56,9 @@ func TestWalkCanceled(t *testing.T) {
 	}
 }
 
-func TestLsListsDependencyDirButSkipsSubtree(t *testing.T) {
+// 依赖目录在工作区内按内置忽略清单整体过滤(不再罗列、计入已隐藏);
+// 工作区外列出时内置清单不生效,依赖目录仍只列自身不展开(isSkipDir 兜底)。
+func TestLsDependencyDirsFiltered(t *testing.T) {
 	ws := t.TempDir()
 	writeTestFile(t, filepath.Join(ws, "node_modules", "pkg", "index.js"), []byte("x"))
 	writeTestFile(t, filepath.Join(ws, "src", "main.go"), []byte("package main"))
@@ -65,14 +67,28 @@ func TestLsListsDependencyDirButSkipsSubtree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "node_modules/") {
-		t.Fatalf("依赖目录本身应列出: %s", out)
+	if strings.Contains(out, "node_modules") {
+		t.Fatalf("依赖目录命中内置清单,不应罗列: %s", out)
 	}
-	if strings.Contains(out, "node_modules/pkg") || strings.Contains(out, "index.js") {
-		t.Fatalf("不应展开依赖目录子树: %s", out)
+	if !strings.Contains(out, "已隐藏 1 项") {
+		t.Fatalf("被过滤条目应计入已隐藏: %s", out)
 	}
 	if !strings.Contains(out, "src/main.go") {
 		t.Fatalf("普通目录应正常递归: %s", out)
+	}
+
+	// 工作区外:matcher 不生效,依赖目录只列自身不展开
+	ext := t.TempDir()
+	writeTestFile(t, filepath.Join(ext, "node_modules", "pkg", "index.js"), []byte("x"))
+	out, err = callTool(t, "ls", ws, map[string]any{"path": ext, "depth": 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "node_modules/") {
+		t.Fatalf("工作区外依赖目录本身应列出: %s", out)
+	}
+	if strings.Contains(out, "node_modules/pkg") || strings.Contains(out, "index.js") {
+		t.Fatalf("不应展开依赖目录子树: %s", out)
 	}
 }
 

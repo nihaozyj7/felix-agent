@@ -74,7 +74,7 @@ func TestPathHasGitSegment(t *testing.T) {
 		{`C:\ws\.git\objects`, true},
 		{`/ws/.git/refs/heads`, true},
 		{`/ws/mygit/notes`, false}, // 名字含 git 但不是 .git 段
-		{`/ws/.gitignore`, false},   // 文件非目录段
+		{`/ws/.gitignore`, false},  // 文件非目录段
 	}
 	for _, c := range cases {
 		if got := pathHasGitSegment(c.dir); got != c.want {
@@ -82,6 +82,7 @@ func TestPathHasGitSegment(t *testing.T) {
 		}
 	}
 }
+
 /* ================= ls 递归 depth 与 .gitignore 过滤 ================= */
 
 // ls depth:缺省不递归,1=一层子目录,负数=无限递归
@@ -131,6 +132,41 @@ func TestLsRecursiveDepth(t *testing.T) {
 	}
 	if !strings.Contains(res, "sub/deep/c.txt") {
 		t.Fatalf("depth=-1 应含 deep/c.txt: %q", res)
+	}
+}
+
+// ls 与版本管理同口径:无 .gitignore 时也按内置默认清单过滤(node_modules/dist 不再罗列),
+// 被过滤条目计入「已隐藏」而非静默消失
+func TestLsBuiltinIgnoreFilter(t *testing.T) {
+	isolateUserGitConfig(t)
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	mk := func(p, content string) {
+		full := filepath.Join(ws, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("node_modules/lib/index.js", "x")
+	mk("dist/out.js", "x")
+	mk("src/a.go", "package main")
+	tool := findBuiltinTool("ls")
+
+	res, err := tool.Handler(ctx, json.RawMessage(`{"depth":-1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res, "node_modules") || strings.Contains(res, "dist") {
+		t.Fatalf("node_modules/dist 命中内置清单,不应罗列: %q", res)
+	}
+	if !strings.Contains(res, "src/a.go") {
+		t.Fatalf("应包含 src/a.go: %q", res)
+	}
+	if !strings.Contains(res, "已隐藏 2 项") {
+		t.Fatalf("被过滤目录应计入已隐藏: %q", res)
 	}
 }
 
