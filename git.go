@@ -344,24 +344,33 @@ func isPasteVCSExcluded(name string) bool {
 	return name == pasteDirName || strings.HasPrefix(name, pasteDirName+"/")
 }
 
-// dropTrackedMemoryFiles 把历史遗留的已跟踪记忆文件从索引摘除(索引无该条目 + Excludes 忽略未跟踪,
-// 之后的新提交不再包含它们;这一次摘除本身会在下一次提交里生效)。
-func dropTrackedMemoryFiles(repo *git.Repository) {
+// dropTrackedIgnored 把已跟踪但不该进版本历史的条目从索引摘除(索引无该条目 + Excludes
+// 忽略未跟踪,之后的新提交不再包含它们;这一次摘除本身会在下一次提交里生效,磁盘文件不动)。
+// 记忆文件与粘贴落盘目录无条件摘除;其余按影子仓库忽略规则匹配 —— 主要针对内置清单
+// 生效前就已入库的历史遗留(如 node_modules):gitignore 对已跟踪文件无效,只能主动摘除。
+// shortcut: 匹配不读子目录 .gitignore 的 ! 找回规则(索引遍历无从得知各目录规则),
+// 被工作区 .gitignore 找回的目录会被摘掉,下一轮候选收集按 mtime 重新加入。
+func dropTrackedIgnored(repo *git.Repository) {
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return
 	}
-	changed := false
-	for _, name := range memoryVCSExcluded {
-		if _, err := idx.Entry(name); err == nil {
-			if _, err := idx.Remove(name); err == nil {
-				changed = true
-			}
+	matcher := gitignore.NewMatcher(shadowRepoExcludes())
+	var drop []string
+	for _, e := range idx.Entries {
+		name := e.Name
+		if isMemoryVCSExcluded(name) || isPasteVCSExcluded(name) ||
+			matcher.Match(strings.Split(filepath.ToSlash(name), "/"), false) {
+			drop = append(drop, name)
 		}
 	}
-	if changed {
-		_ = repo.Storer.SetIndex(idx)
+	if len(drop) == 0 {
+		return
 	}
+	for _, name := range drop {
+		_, _ = idx.Remove(name)
+	}
+	_ = repo.Storer.SetIndex(idx)
 }
 
 // snapshotMemoryFiles 暂存工作区里记忆文件的当前内容(不存在的文件不记录,表示「原本就没有」)
@@ -562,7 +571,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	// 其余忽略规则 = 内置默认清单(最低优先级)+ 用户自己的 git 配置(.gitignore + core.excludesFile),
 	// 见 builtinExcludeNames 与 userExcludePatterns
 	wt.Excludes = shadowRepoExcludes()
-	dropTrackedMemoryFiles(repo)
+	dropTrackedIgnored(repo)
 	/* 候选集替代全量 Status:go-git 的 Status 会把工作区每个文件读出来算哈希,
 	 * 几万文件的大工作区里每轮对话结束都要读上 GB 内容(见 git_candidates.go)。
 	 * 这里只对「mtime 变过的文件」与「索引里有、磁盘上已没了的文件」动手。 */
