@@ -108,8 +108,9 @@ func markShadowRepoDisabled(convId, reason string) {
 }
 
 // scanWorkspaceScale 统计「会被纳入版本管理」的文件数与最大单文件字节数。
-// 口径必须与提交侧一致:用户 .gitignore 排除掉的大文件与解包目录不算数 ——
-// 否则用户明明已经治理过工作区,程序还按原始体积误判熔断,把该有的版本历史砍掉。
+// 口径必须与提交侧一致:忽略规则(内置默认清单 + 用户 git 配置)排除掉的依赖目录、
+// 大文件与解包目录不算数 —— 否则用户明明已经治理过工作区,程序还按原始体积误判熔断,
+// 把该有的版本历史砍掉。
 func scanWorkspaceScale(ws string) (files int, maxSize int64) {
 	ignore := newWorkspaceIgnore(ws, shadowRepoExcludes())
 	ignore.walk(ws, nil, func(rel string, info fs.FileInfo) {
@@ -126,7 +127,8 @@ func scanWorkspaceScale(ws string) (files int, maxSize int64) {
 // 建仓前必须探一次(否则会给几万文件的工作区硬建仓库);已有仓库的对话则按
 // shadowRepoScaleRecheck 间隔复核 —— 否则它只在建仓那一刻被判定过,之后再怎么膨胀
 // 都逃过熔断(本机就有个 54526 文件的工作区一直在提交,见报告 §2.7)。
-// 判定口径不变:只看「用户自己的 git 配置过滤后」剩下的文件,不替用户决定忽略规则。
+// 判定口径:按影子仓库同一份忽略规则(内置默认清单 + 用户 git 配置)过滤后剩下的文件,
+// 依赖/构建产物目录不计入规模。
 func checkShadowRepoScale(convId, ws, gitDir string) string {
 	if _, err := os.Stat(gitDir); err == nil && !scaleCheckDue(convId) {
 		return ""

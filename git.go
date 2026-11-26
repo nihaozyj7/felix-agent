@@ -137,17 +137,19 @@ func memoryExcludes() []gitignore.Pattern {
 	return out
 }
 
-/* ---------------- 忽略规则以用户配置为准 ----------------
+/* ---------------- 忽略规则:内置清单兜底,用户配置可覆盖 ----------------
  *
- * 影子仓库只排除「不属于某条回复成果」的程序自有内容:记忆文件、粘贴落盘目录。
- * 「哪些目录不该进版本历史」是用户自己的决定,程序不内置任何依赖/缓存目录清单,
- * 完全沿用用户已有的 git 忽略配置:
- *   1) 工作区里的 .gitignore(含子目录)由 go-git 的 Status 按 git 语义自动读取;
- *   2) 用户级排除文件按 git 的规则定位:core.excludesFile(读 $XDG_CONFIG_HOME/git/config
- *      与 ~/.gitconfig,后者优先),未配置时用 git 的默认位置 $XDG_CONFIG_HOME/git/ignore
- *      (Windows 上即 %USERPROFILE%\.config\git\ignore)。
- * 两者都以仓库根为基准解析(domain 为空),与 git 行为一致;优先级上用户规则在前、
- * 程序自有排除在后,保证记忆文件不会被用户规则里的 ! 反转重新纳入历史。
+ * 影子仓库排除两类内容:「不属于某条回复成果」的程序自有内容(记忆文件、粘贴落盘目录),
+ * 以及内置默认清单里的常见依赖/构建产物目录(node_modules 等)。后者必须内置:
+ * 工作区由程序创建,通常没有 .gitignore,用户级排除文件也常缺位,完全沿用用户配置会让
+ * 依赖目录被当源码遍历、哈希、入库,每轮对话收尾都为它们付出可观的 IO 开销。
+ * 规则按优先级从低到高(gitignore 语义:最后匹配者获胜):
+ *   1) 内置默认清单(builtinExcludeNames):最低优先级,用户可用 ! 规则找回任意一项;
+ *   2) 用户级排除文件:core.excludesFile(读 $XDG_CONFIG_HOME/git/config 与 ~/.gitconfig,
+ *      后者优先),未配置时用 git 的默认位置 $XDG_CONFIG_HOME/git/ignore
+ *      (Windows 上即 %USERPROFILE%\.config\git\ignore);工作区 .gitignore(含子目录)
+ *      优先级更高,由调用方按 git 语义叠加(见 workspaceIgnore);
+ *   3) 程序自有排除(记忆/粘贴):最高优先级,保证不会被用户规则里的 ! 反转重新纳入历史。
  */
 
 // excludesFileKey git 配置里指向用户级排除文件的键名
@@ -166,12 +168,45 @@ var (
 	excludePatternEntry excludePatternCache
 )
 
-// shadowRepoExcludes 影子仓库的忽略规则:用户级排除文件 + 记忆/粘贴材料。
-// Status 与 Add 全量都按同一份规则走,口径必须只有一份。
+/* ---------------- 内置默认忽略清单 ---------------- */
+
+// builtinExcludeNames 常见依赖/构建产物目录与缓存文件(gitignore 语法,大小写敏感)。
+// 有意收录构建产物目录(dist/build/out/target/vendor 等):对话工作区里的构建输出不是
+// 「某条回复的源码成果」,入库只会让索引与对象库膨胀;确需找回某一项时,在工作区
+// .gitignore 里写 ! 规则即可(内置清单是最低优先级)。用户明确拍板:不做设置开关。
+var builtinExcludeNames = []string{
+	// 版本库内部数据:工作区里可能嵌套用户自己的 git 仓库
+	".git/",
+	// JS/Node
+	"node_modules/", "bower_components/",
+	".next/", ".nuxt/", ".output/", ".parcel-cache/", ".turbo/", ".cache/",
+	// Python
+	"__pycache__/", "*.pyc", ".venv/", "venv/", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", ".tox/", "*.egg-info/",
+	// Java/Android/iOS/Flutter/.NET
+	".gradle/", "Pods/", "Carthage/", ".dart_tool/", ".expo/", ".vs/",
+	// 构建产物
+	"dist/", "build/", "out/", "target/", "vendor/",
+	// 测试与工具缓存
+	"coverage/", ".nyc_output/", ".terraform/",
+}
+
+// builtinExcludePatterns 把内置默认清单编译为忽略规则(纯函数,每次现编译,量小无须缓存)
+func builtinExcludePatterns() []gitignore.Pattern {
+	out := make([]gitignore.Pattern, 0, len(builtinExcludeNames))
+	for _, name := range builtinExcludeNames {
+		out = append(out, gitignore.ParsePattern(name, nil))
+	}
+	return out
+}
+
+// shadowRepoExcludes 影子仓库的忽略规则:内置默认清单(最低优先级)+ 用户级排除文件 +
+// 记忆/粘贴材料。Status、候选收集、规模判定都按同一份规则走,口径必须只有一份。
 func shadowRepoExcludes() []gitignore.Pattern {
+	builtin := builtinExcludePatterns()
 	user := userExcludePatterns()
 	mem := memoryExcludes()
-	out := make([]gitignore.Pattern, 0, len(user)+len(mem))
+	out := make([]gitignore.Pattern, 0, len(builtin)+len(user)+len(mem))
+	out = append(out, builtin...)
 	out = append(out, user...)
 	return append(out, mem...)
 }
@@ -524,7 +559,8 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		return CommitResult{Message: err.Error()}
 	}
 	// 记忆文件不进版本历史:忽略规则 + 摘除历史遗留的已跟踪条目(详见 memoryVCSExcluded 注释);
-	// 其余忽略规则完全沿用用户自己的 git 配置(.gitignore + core.excludesFile,详见 userExcludePatterns)
+	// 其余忽略规则 = 内置默认清单(最低优先级)+ 用户自己的 git 配置(.gitignore + core.excludesFile),
+	// 见 builtinExcludeNames 与 userExcludePatterns
 	wt.Excludes = shadowRepoExcludes()
 	dropTrackedMemoryFiles(repo)
 	/* 候选集替代全量 Status:go-git 的 Status 会把工作区每个文件读出来算哈希,
@@ -611,9 +647,9 @@ type FileDiff struct {
 
 // WorkspaceDiff 一轮对话的文件变更汇总
 type WorkspaceDiff struct {
-	Files []FileDiff `json:"files"`
-	Total int        `json:"total"`  // 变更文件总数(含只列名、未生成 diff 的)
-	Skipped int      `json:"skipped"` // 因体积/数量上限未生成 diff 的文件数
+	Files   []FileDiff `json:"files"`
+	Total   int        `json:"total"`   // 变更文件总数(含只列名、未生成 diff 的)
+	Skipped int        `json:"skipped"` // 因体积/数量上限未生成 diff 的文件数
 }
 
 // diffTextLimit 单个文件 diff 文本的最大长度(rune),超过截断,防止对话末尾刷屏

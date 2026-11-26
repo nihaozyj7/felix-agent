@@ -10,13 +10,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
-/* ================= 影子仓库的忽略规则以用户配置为准 =================
+/* ================= 影子仓库的忽略规则 =================
  *
- * 程序只排除自身内容(记忆文件、粘贴落盘目录),不内置任何「依赖/缓存目录」清单:
- * 哪些目录不该进回退历史由用户自己的 git 配置决定 ——
- *   1) 工作区 .gitignore(go-git 的 Status 自动读取);
- *   2) 用户级排除文件 core.excludesFile(缺省 $XDG_CONFIG_HOME/git/ignore)。
- * 见 git.go 的 userExcludePatterns。
+ * 内置默认清单兜底 + 用户配置可覆盖(见 git.go 的 builtinExcludeNames / userExcludePatterns):
+ *   1) 内置默认清单(node_modules 等常见依赖/构建产物目录,最低优先级,可被 ! 规则找回);
+ *   2) 工作区 .gitignore;
+ *   3) 用户级排除文件 core.excludesFile(缺省 $XDG_CONFIG_HOME/git/ignore)。
+ * 本文件的测试用自定义目录名(不与内置清单重名)单独验证 2)、3) 的增量行为,
+ * 内置清单本身见 git_builtin_ignore_test.go。
  */
 
 // headTreePaths 返回指定对话 HEAD 提交里的全部文件路径(递归,含子目录)。
@@ -99,8 +100,8 @@ func isolateUserGitConfig(t *testing.T) string {
 	return home
 }
 
-// 工作区 .gitignore 生效:排除目录不进历史,未被 .gitignore 覆盖的目录照常提交
-// (证明程序不再自行决定哪些目录可以跳过)。
+// 工作区 .gitignore 生效:排除目录不进历史,未被规则覆盖的目录照常提交
+// (夹具用不与内置清单重名的自定义目录,单独验证 .gitignore 的增量行为)。
 func TestCommitWorkspaceRespectsWorkspaceGitignore(t *testing.T) {
 	isolateAppData(t)
 	isolateUserGitConfig(t)
@@ -111,15 +112,14 @@ func TestCommitWorkspaceRespectsWorkspaceGitignore(t *testing.T) {
 		t.Fatal("无工作区")
 	}
 	files := map[string]string{
-		"src/main.go":                  "package main\n",
-		"dist/index.html":              "<html></html>\n",
-		"target/debug/deps/librs.rlib": "binary\n", // 没有被 .gitignore 覆盖 → 照常提交
-		"node_modules/react/index.js":  "module.exports=1\n",
-		"pkg/node_modules/x/index.js":  "module.exports=2\n", // 子目录里的依赖目录同样按 .gitignore 排除
-		"__pycache__/mod.pyc":          "binary\n",
+		"src/main.go":         "package main\n",
+		"assets/data.bin":     "binary\n", // 没有被 .gitignore 覆盖 → 照常提交
+		"local-libs/a.js":     "module.exports=1\n",
+		"pkg/local-libs/b.js": "module.exports=2\n", // 子目录里的排除目录同样按 .gitignore 排除
+		"run.log":             "log\n",
 	}
 	writeWorkspaceFiles(t, ws, files)
-	if err := os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("node_modules/\n__pycache__/\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("local-libs/\n*.log\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,15 +128,18 @@ func TestCommitWorkspaceRespectsWorkspaceGitignore(t *testing.T) {
 	}
 
 	paths := headTreePaths(t, conv)
-	for _, want := range []string{"src/main.go", "dist/index.html", "target/debug/deps/librs.rlib", ".gitignore"} {
+	for _, want := range []string{"src/main.go", "assets/data.bin", ".gitignore"} {
 		if !pathInList(paths, want) {
 			t.Fatalf("%s 应被提交,实际提交内容: %v", want, paths)
 		}
 	}
-	for _, skip := range []string{"node_modules/", "pkg/node_modules/", "__pycache__/"} {
+	for _, skip := range []string{"local-libs/", "pkg/local-libs/"} {
 		if hasPrefixPath(paths, skip) {
 			t.Fatalf("%s 被 .gitignore 排除,不应进历史,实际: %v", skip, paths)
 		}
+	}
+	if pathInList(paths, "run.log") {
+		t.Fatalf("run.log 命中 *.log,不应进历史,实际: %v", paths)
 	}
 	// 被排除目录里的文件必须原样留在工作区(只是不提交,不是删除)
 	for rel := range files {
@@ -154,7 +157,7 @@ func TestCommitWorkspaceRespectsUserExcludeFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ignorePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ignoreBody := "# 用户级排除\nnode_modules/\n\n.venv/\n"
+	ignoreBody := "# 用户级排除\nlocal-lib/\n\n.scratch/\n"
 	if err := os.WriteFile(ignorePath, []byte(ignoreBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -166,10 +169,10 @@ func TestCommitWorkspaceRespectsUserExcludeFile(t *testing.T) {
 		t.Fatal("无工作区")
 	}
 	writeWorkspaceFiles(t, ws, map[string]string{
-		"src/app.py":                "print(1)\n",
-		"node_modules/lib/index.js": "module.exports=1\n",
-		".venv/lib/site.py":         "print(2)\n",
-		"dist/index.html":           "<html></html>\n",
+		"src/app.py":           "print(1)\n",
+		"local-lib/lib/a.js":   "module.exports=1\n",
+		".scratch/lib/site.py": "print(2)\n",
+		"assets/index.html":    "<html></html>\n",
 	})
 
 	r1 := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[]`))
@@ -177,19 +180,19 @@ func TestCommitWorkspaceRespectsUserExcludeFile(t *testing.T) {
 		t.Fatalf("首次提交应成功: %+v", r1)
 	}
 	paths := headTreePaths(t, conv)
-	for _, want := range []string{"src/app.py", "dist/index.html"} {
+	for _, want := range []string{"src/app.py", "assets/index.html"} {
 		if !pathInList(paths, want) {
 			t.Fatalf("%s 应被提交,实际: %v", want, paths)
 		}
 	}
-	for _, skip := range []string{"node_modules/", ".venv/"} {
+	for _, skip := range []string{"local-lib/", ".scratch/"} {
 		if hasPrefixPath(paths, skip) {
 			t.Fatalf("%s 被用户级排除文件排除,不应进历史,实际: %v", skip, paths)
 		}
 	}
 
 	// 只改被排除目录 → 无实质改动,不产生提交
-	writeWorkspaceFiles(t, ws, map[string]string{"node_modules/lib/index.js": "module.exports=2\n"})
+	writeWorkspaceFiles(t, ws, map[string]string{"local-lib/lib/a.js": "module.exports=2\n"})
 	r2 := a.CommitWorkspace(conv, "只动依赖", "", json.RawMessage(`[]`))
 	if r2.Committed {
 		t.Fatalf("只改被排除目录不应产生提交: %+v", r2)
@@ -204,7 +207,7 @@ func TestCommitWorkspaceRespectsCoreExcludesFile(t *testing.T) {
 	isolateAppData(t)
 	home := isolateUserGitConfig(t)
 	custom := filepath.Join(home, "my-ignore")
-	if err := os.WriteFile(custom, []byte("# 自选规则\n*.log\nbuild/\n"), 0o644); err != nil {
+	if err := os.WriteFile(custom, []byte("# 自选规则\n*.log\nartifacts/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitconfig := "[core]\n\texcludesFile = " + filepath.ToSlash(custom) + "\n"
@@ -223,9 +226,9 @@ func TestCommitWorkspaceRespectsCoreExcludesFile(t *testing.T) {
 		t.Fatal("无工作区")
 	}
 	writeWorkspaceFiles(t, ws, map[string]string{
-		"src/main.go":    "package main\n",
-		"debug.log":      "log\n",
-		"build/out.json": "{}\n", // 用户在 core.excludesFile 里排除了 build/,程序照做
+		"src/main.go":        "package main\n",
+		"debug.log":          "log\n",
+		"artifacts/out.json": "{}\n", // 用户在 core.excludesFile 里排除了 artifacts/,程序照做
 	})
 	if r := a.CommitWorkspace(conv, "首次", "", json.RawMessage(`[]`)); !r.Committed {
 		t.Fatalf("首次提交应成功: %+v", r)
@@ -234,7 +237,7 @@ func TestCommitWorkspaceRespectsCoreExcludesFile(t *testing.T) {
 	if !pathInList(paths, "src/main.go") {
 		t.Fatalf("src/main.go 应被提交,实际: %v", paths)
 	}
-	if pathInList(paths, "debug.log") || hasPrefixPath(paths, "build/") {
+	if pathInList(paths, "debug.log") || hasPrefixPath(paths, "artifacts/") {
 		t.Fatalf("core.excludesFile 里的规则应生效,实际: %v", paths)
 	}
 }
