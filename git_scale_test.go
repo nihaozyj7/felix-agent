@@ -62,7 +62,8 @@ func TestShadowRepoScaleCircuitBreakerFiles(t *testing.T) {
 		t.Fatal("熔断标记未写入")
 	}
 
-	// 标记生效:删掉多余文件后仍不建仓、不提交(不重新探测)
+	// 标记生效:删掉多余文件后仍不建仓、不提交(复核间隔内不重新探测;
+	// 复核到期后即可恢复,见 TestShadowRepoScaleRecovers)
 	for i := 1; i < 5; i++ {
 		_ = os.Remove(filepath.Join(ws, fmt.Sprintf("f%d.txt", i)))
 	}
@@ -176,5 +177,55 @@ func TestShadowRepoScaleIgnoresGitignored(t *testing.T) {
 	}
 	if reason := shadowRepoDisabledReason(conv); reason != "" {
 		t.Fatalf("不应熔断: %q", reason)
+	}
+}
+
+// TestShadowRepoScaleRecovers 熔断可恢复:复核到期后工作区回到限内即清除标记、恢复自动快照
+func TestShadowRepoScaleRecovers(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	conv := "conv-scale-recover"
+	ws := a.CreateWorkspace(conv)
+	if ws == "" {
+		t.Fatal("无工作区")
+	}
+
+	oldFiles, oldBytes := shadowRepoMaxFiles, shadowRepoMaxFileBytes
+	shadowRepoMaxFiles, shadowRepoMaxFileBytes = 3, int64(1<<20)
+	defer func() { shadowRepoMaxFiles, shadowRepoMaxFileBytes = oldFiles, oldBytes }()
+	oldRecheck := shadowRepoScaleRecheck
+	shadowRepoScaleRecheck = 0 // 立即到期,让每轮都走复核
+	defer func() { shadowRepoScaleRecheck = oldRecheck }()
+
+	for i := 0; i < 5; i++ {
+		name := filepath.Join(ws, fmt.Sprintf("f%d.txt", i))
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := a.CommitWorkspace(conv, "超限", "", json.RawMessage(`[]`))
+	if !r.Ok || r.Committed || !strings.Contains(r.Message, "超出内置版本管理上限") {
+		t.Fatalf("超限应熔断: %+v", r)
+	}
+
+	// 复核到期但仍超限:维持熔断
+	r2 := a.CommitWorkspace(conv, "仍超限", "", json.RawMessage(`[]`))
+	if r2.Committed || shadowRepoDisabledReason(conv) == "" {
+		t.Fatalf("仍超限应维持熔断: %+v", r2)
+	}
+
+	// 工作区缩回限内:复核通过,清除标记并恢复自动快照
+	for i := 1; i < 5; i++ {
+		_ = os.Remove(filepath.Join(ws, fmt.Sprintf("f%d.txt", i)))
+	}
+	if err := os.WriteFile(filepath.Join(ws, "f0.txt"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r3 := a.CommitWorkspace(conv, "恢复", "", json.RawMessage(`[]`))
+	if !r3.Committed {
+		t.Fatalf("限内应恢复并提交: %+v", r3)
+	}
+	if shadowRepoDisabledReason(conv) != "" {
+		t.Fatal("恢复后熔断标记应已清除")
 	}
 }
