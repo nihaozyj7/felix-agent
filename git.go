@@ -552,8 +552,9 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 		return CommitResult{Message: "git 目录不可用"}
 	}
 	/* 规模熔断:首次建仓前探测一次工作区规模,超限则整体关闭该对话的自动快照;
-	 * 已判定熔断的对话直接读标记,不再重复探测(见 git_scale.go) */
-	if reason := shadowRepoDisabledReason(convId); reason != "" {
+	 * 已判定熔断的对话直接读标记,仅按复核间隔重探 —— 工作区缩小或忽略口径收紧后
+	 * 复核通过即自动恢复(见 git_scale.go) */
+	if reason := shadowRepoDisabledReason(convId); reason != "" && !scaleCheckDue(convId) {
 		return CommitResult{Ok: true, Message: reason}
 	}
 	if reason := checkShadowRepoScale(convId, ws, gitDir); reason != "" {

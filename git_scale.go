@@ -17,9 +17,10 @@ import (
  *
  * 因此对每个对话的工作区探测规模:建仓前必探一次;已有仓库的按间隔复核(见
  * shadowRepoScaleRecheck,避免「先建仓、后膨胀」的工作区永远逃过熔断)。超限就
- * 整体关闭该对话的自动快照,并留下标记文件,之后每轮直接读标记不再探测。熔断只关闭
- * 「自动版本快照」——对话消息照常保存(快照写在工作区外),只是「回退到此回复」
- * 对该对话失效,并在提交结果里给出明确提示。
+ * 整体关闭该对话的自动快照,并留下标记文件,之后每轮直接读标记、仅按复核间隔重探。
+ * 熔断只关闭「自动版本快照」——对话消息照常保存(快照写在工作区外),只是「回退到此
+ * 回复」对该对话失效,并在提交结果里给出明确提示。熔断不是永久的:工作区缩小或
+ * 忽略口径收紧后,复核通过即清除标记、恢复自动快照。
  */
 
 var (
@@ -107,6 +108,15 @@ func markShadowRepoDisabled(convId, reason string) {
 	_ = os.WriteFile(p, []byte(reason), 0o644)
 }
 
+// clearShadowRepoDisabled 清除熔断标记,恢复该对话的自动版本快照(不存在即无事可做)。
+func clearShadowRepoDisabled(convId string) {
+	p, err := shadowRepoMarkerPath(convId)
+	if err != nil {
+		return
+	}
+	_ = os.Remove(p)
+}
+
 // scanWorkspaceScale 统计「会被纳入版本管理」的文件数与最大单文件字节数。
 // 口径必须与提交侧一致:忽略规则(内置默认清单 + 用户 git 配置)排除掉的依赖目录、
 // 大文件与解包目录不算数 —— 否则用户明明已经治理过工作区,程序还按原始体积误判熔断,
@@ -136,6 +146,9 @@ func checkShadowRepoScale(convId, ws, gitDir string) string {
 	files, maxSize := scanWorkspaceScale(ws)
 	markScaleChecked(convId)
 	if files <= shadowRepoMaxFiles && maxSize <= shadowRepoMaxFileBytes {
+		// 不再超限(工作区缩小/忽略口径收紧,如内置清单不再把 node_modules 计入):
+		// 清除熔断标记,恢复该对话的自动版本快照
+		clearShadowRepoDisabled(convId)
 		return ""
 	}
 	reason := fmt.Sprintf("工作区规模超出内置版本管理上限(约 %d 个文件、最大单文件 %s),已关闭该对话的自动版本快照",
