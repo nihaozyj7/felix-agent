@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -8,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
@@ -24,7 +24,7 @@ import (
  *   1) stat 预筛:遍历工作区只看 mtime,挑出上次提交之后动过的文件;
  *   2) index 反查:索引里有、磁盘上已经没有的,作为删除候选。
  * 只有这些候选会被真正读内容算哈希,其余文件一个字节都不读。
- * 忽略规则与影子仓库保持同一份口径(用户 .gitignore / 用户级排除 / 程序自有排除)。
+ * 忽略规则与影子仓库保持同一份口径(内置默认清单 / 用户 .gitignore / 用户级排除 / 程序自有排除)。
  */
 
 // candidateMtimeSlack mtime 比较的宽容量。文件系统时间戳精度、以及「提交发生在
@@ -43,11 +43,33 @@ func newWorkspaceIgnore(root string, base []gitignore.Pattern) *workspaceIgnore 
 	return &workspaceIgnore{root: root, patterns: append([]gitignore.Pattern{}, base...)}
 }
 
+// readDirIgnorePatterns 读取单个目录的 .gitignore(不递归),规则经 domain(该目录
+// 相对工作区根的路径段)限定作用域。刻意不用 gitignore.ReadPatterns:它会独立地把
+// 整棵树再遍历一遍去找 .gitignore,且不知道内置/用户忽略规则,必然整个钻进
+// node_modules —— 依赖目录被走两遍正是提交卡顿的一半来源。
+func readDirIgnorePatterns(dir string, parts []string) []gitignore.Pattern {
+	f, err := os.Open(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []gitignore.Pattern
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, gitignore.ParsePattern(line, parts))
+	}
+	return out
+}
+
 // walk 递归遍历 dir,对每个未被忽略的文件调用 fn(rel, info)。
 // rel 是相对工作区、以 / 分隔的路径。
 func (w *workspaceIgnore) walk(dir string, parts []string, fn func(rel string, info fs.FileInfo)) {
 	mark := len(w.patterns)
-	if pats, err := gitignore.ReadPatterns(osfs.New(dir), parts); err == nil && len(pats) > 0 {
+	if pats := readDirIgnorePatterns(dir, parts); len(pats) > 0 {
 		w.patterns = append(w.patterns, pats...)
 	}
 	defer func() { w.patterns = w.patterns[:mark] }()
