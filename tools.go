@@ -98,7 +98,8 @@ func init() {
 			if pathHasGitSegment(dir) {
 				return "", fmt.Errorf("%s 是 git 内部目录,不允许列出", dir)
 			}
-			/* .gitignore 匹配器:仅当列出根位于工作区内时生效(模式相对工作区根) */
+			/* 忽略规则匹配器(内置默认清单 + 用户级排除 + 工作区根 .gitignore,口径与版本管理一致):
+			   仅当列出根位于工作区内时生效(模式相对工作区根) */
 			var matcher gitignore.Matcher
 			if ws := ctxWorkspace(ctx); ws != "" && pathInWorkspace(ws, dir) {
 				if m, merr := loadGitignoreMatcher(ws); merr == nil && m != nil {
@@ -154,7 +155,7 @@ func init() {
 					hidden++
 					return nil
 				}
-				/* .gitignore 过滤(路径相对工作区根) */
+				/* 忽略规则过滤(路径相对工作区根);被过滤条目计入「已隐藏」,不静默消失 */
 				if matcher != nil {
 					wsRel := relSlash
 					if ws := ctxWorkspace(ctx); ws != "" {
@@ -163,6 +164,7 @@ func init() {
 						}
 					}
 					if matcher.Match(strings.Split(wsRel, "/"), d.IsDir()) {
+						hidden++
 						if d.IsDir() {
 							return filepath.SkipDir
 						}
@@ -228,7 +230,7 @@ func init() {
 				if note != "" {
 					note += "\n"
 				}
-				note += fmt.Sprintf("(已隐藏 %d 项:git 内部与对话数据)", hidden)
+				note += fmt.Sprintf("(已隐藏 %d 项:git 内部、对话数据与忽略规则过滤)", hidden)
 			}
 			if note != "" {
 				note = "\n" + note
@@ -605,23 +607,24 @@ func pathHasGitSegment(dir string) bool {
 	return false
 }
 
-// loadGitignoreMatcher 读目录下的 .gitignore,构建 gitignore 匹配器。
-// 文件不存在或内容为空返回 (nil, nil);忽略空行与 # 注释行。
+// loadGitignoreMatcher 构建忽略规则匹配器,口径与版本管理一致(内置默认清单 + 用户级
+// 排除 + 工作区根 .gitignore);程序私有的记忆/粘贴排除不在此列 —— AGENTS.md/MEMORY.md
+// 对模型保持可见。忽略空行与 # 注释行。
+// shortcut: 子目录 .gitignore 不纳入(ls 的 WalkDir 里逐层压栈成本高、收益低),
+// 与版本管理口径的差异仅此一项。
 func loadGitignoreMatcher(dir string) (gitignore.Matcher, error) {
+	patterns := builtinExcludePatterns()
+	patterns = append(patterns, userExcludePatterns()...)
 	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	if err != nil {
-		return nil, nil
+		return gitignore.NewMatcher(patterns), nil
 	}
-	var patterns []gitignore.Pattern
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		patterns = append(patterns, gitignore.ParsePattern(line, nil))
-	}
-	if len(patterns) == 0 {
-		return nil, nil
 	}
 	return gitignore.NewMatcher(patterns), nil
 }

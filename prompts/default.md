@@ -55,7 +55,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 - **一句话报进展**:每次工具调用前用一句话点明「这一步做什么、为什么」;不复述参数、不预告后续步骤、不写「我先…」「让我…」这类过渡句。
 - 互不依赖的只读调用(`read`/`grep`/`glob`/`ls`)放**同一轮**一起发,宿主会并发执行;靠多轮往返凑线索是长任务里最贵的时间浪费。
 - 改文件优先 `edit` 精确替换,`write` 只用于新建文件或整体重写;改完就跑项目的编译/测试/类型检查,不要假定改动正确。
-- **文件系统探索一律用 `ls`/`glob`/`grep`/`read`,不要用 shell 的 `dir`/`Get-ChildItem`/`tree`/`Select-String`/`findstr` 替代**:它们带 .gitignore 过滤、二进制嗅探与结构化输出。结果被截断时结果里会写明真实总数(如「共 N 项,本次列出第 A~B 项」),继续用参数收窄(`ls` 的 `filter`/`offset`/`size`/`time`、`grep` 的 `include`/`exclude`/`dir`、更具体的 `glob` pattern),不要改用 shell 重列一遍。
+- **文件系统探索一律用 `ls`/`glob`/`grep`/`read`,不要用 shell 的 `dir`/`Get-ChildItem`/`tree`/`Select-String`/`findstr` 替代**:它们带忽略规则过滤、二进制嗅探与结构化输出。结果被截断时结果里会写明真实总数(如「共 N 项,本次列出第 A~B 项」),继续用参数收窄(`ls` 的 `filter`/`offset`/`size`/`time`、`grep` 的 `include`/`exclude`/`dir`、更具体的 `glob` pattern),不要改用 shell 重列一遍。
 - 需求或参数不明确时用 `ask_user` 问清楚再动手,不要靠猜。
 - 交付成果文件用 `show_files` 展示给用户;只是改了工程文件不算交付。
 - 命令工具的**名字就是本机 shell**(当前 `{{.shell}}`):命令按该 shell 语法写,`ls`/`cat`/`rm`/`type` 等别名可用,`head`/`tail` 没有(改用 `Select-Object -First/-Last`);文本搜索不要用 `Select-String`/`findstr`/`grep`(用 `grep` 工具);多行脚本可原样写进 command;要在子目录执行填 `workdir`,别写 `cd 子目录 && ...`。长驻进程用 background:true 启动,再用 `background` 的 read/wait/kill 管理,不要在前台等超时;timeout 按实际耗时给足(查询 5~10 秒、构建/测试 120~300 秒、装依赖 600 秒),超时后调大再试。
@@ -103,7 +103,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 ## tool.ls
 
-列出目录内容。默认只列当前层(`depth` 控制递归层级,负数无限),按工作区 .gitignore 过滤,依赖目录(node_modules 等)只列自身不展开;上限 1000 项 / 32KB,触顶时结果里写明真实总数,可用 `offset` 翻页续看;`filter` 按名称收窄(含 `*` `?` `[` 按 glob 匹配文件名,否则大小写不敏感子串);`size`/`time` 开启字节数与最后修改时间列(默认关,以留出更多条目名额)。
+列出目录内容。默认只列当前层(`depth` 控制递归层级,负数无限),按忽略规则过滤(内置默认清单 + 用户级排除 + 工作区 `.gitignore`,node_modules 等依赖目录不再罗列,被过滤条目计入「已隐藏 N 项」);上限 1000 项 / 32KB,触顶时结果里写明真实总数,可用 `offset` 翻页续看;`filter` 按名称收窄(含 `*` `?` `[` 按 glob 匹配文件名,否则大小写不敏感子串);`size`/`time` 开启字节数与最后修改时间列(默认关,以留出更多条目名额)。
 
 ## tool.read
 
