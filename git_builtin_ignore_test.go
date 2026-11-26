@@ -91,3 +91,43 @@ func TestBuiltinExcludesOverridable(t *testing.T) {
 		t.Fatalf("dist/ 未被找回,仍应忽略,实际: %v", paths)
 	}
 }
+
+// 内置清单生效前就已入库的历史遗留(如 node_modules、嵌套 .git)由摘除逻辑清出索引,
+// 之后的新提交不再包含它们;磁盘文件不动。
+func TestCommitWorkspaceDropsTrackedIgnored(t *testing.T) {
+	isolateAppData(t)
+	isolateUserGitConfig(t)
+	a := newTestApp(t)
+	conv := "conv-drop-ignored"
+	ws := a.CreateWorkspace(conv)
+	if ws == "" {
+		t.Fatal("无工作区")
+	}
+	writeWorkspaceFiles(t, ws, map[string]string{
+		"src/main.go":               "package main\n",
+		"node_modules/lib/index.js": "module.exports=1\n",
+		"pkg/.git/HEAD":             "ref: refs/heads/main\n",
+	})
+	// 旧行为全量 add,把依赖目录与嵌套 .git 一起入库,模拟存量老仓库
+	legacyCommit(t, conv, "历史遗留")
+
+	// 触发一次有实质改动的正常提交
+	writeWorkspaceFiles(t, ws, map[string]string{"src/main.go": "package main // v2\n"})
+	r := a.CommitWorkspace(conv, "二次", "", json.RawMessage(`[]`))
+	if !r.Committed {
+		t.Fatalf("二次提交应成功: %+v", r)
+	}
+	paths := headTreePaths(t, conv)
+	if !pathInList(paths, "src/main.go") {
+		t.Fatalf("src/main.go 应被提交,实际: %v", paths)
+	}
+	for _, skip := range []string{"node_modules/", "pkg/.git/"} {
+		if hasPrefixPath(paths, skip) {
+			t.Fatalf("历史遗留 %s 应被摘除出版本历史,实际: %v", skip, paths)
+		}
+	}
+	// 磁盘文件不动
+	if _, err := os.Stat(filepath.Join(ws, "node_modules", "lib", "index.js")); err != nil {
+		t.Fatalf("工作区文件不应被动过: %v", err)
+	}
+}
