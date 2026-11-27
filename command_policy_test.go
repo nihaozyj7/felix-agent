@@ -179,26 +179,3 @@ func TestRunCommandBlacklistBlocksExecution(t *testing.T) {
 	}
 }
 
-// yolo 下只剩 desktop 动作免确认;run_command 已由 NoConfirm 处理,不参与。
-func TestRunCommandYoloSkipConfirmDesktopOnly(t *testing.T) {
-	ws := t.TempDir()
-	cmdTool := findBuiltinTool(shellToolName())
-	if cmdTool == nil {
-		t.Fatal("命令执行工具缺失")
-	}
-	if !cmdTool.NoConfirm {
-		t.Fatal("命令执行工具应标记 NoConfirm")
-	}
-	args, _ := json.Marshal(map[string]any{"command": "echo hi"})
-	if runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, cmdTool, args, ws) {
-		t.Fatal("命令工具不应再走命令级跳过逻辑")
-	}
-	if desktopTool := findBuiltinTool("desktop"); desktopTool != nil {
-		if !runCommandYoloSkipConfirm(Settings{PermissionMode: "yolo"}, desktopTool, args, ws) {
-			t.Fatal("yolo 模式下 desktop 应免确认")
-		}
-		if runCommandYoloSkipConfirm(Settings{PermissionMode: "ask"}, desktopTool, args, ws) {
-			t.Fatal("非 yolo 模式 desktop 仍应确认")
-		}
-	}
-}

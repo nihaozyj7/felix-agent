@@ -884,17 +884,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				allowed, why = false, "outside"
 			}
 			if !allowed && (why == "ask" || why == "always" || why == "outside") {
-				// yolo 模式下动作级低危工具(desktop)免确认,见 CommandYoloSkip;
-				// 工作区外写入不参与该跳过(始终要一次确认)
-				if why != "outside" && e.host.CommandYoloSkip(cfg, tool, argsRaw, ws) {
-					allowed = true
-				} else {
-					e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-						CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
-					allowed = e.host.AskTool(ctx, StreamEvent{
-						Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
-					}, toolName, tc.Function.Arguments)
-				}
+				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
+				allowed = e.host.AskTool(ctx, StreamEvent{
+					Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
+				}, toolName, tc.Function.Arguments)
 			}
 			if !allowed {
 				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
