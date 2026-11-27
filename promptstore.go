@@ -16,7 +16,7 @@ import (
 
 /* ================= 可编辑提示词(单文件 + 模板替换) =================
  *
- * 全部可编辑提示词集中在一个 markdown 文件里,按「## 片段名」分段:
+ * 全部可编辑提示词集中在一个 markdown 文件里,按「### [片段名]」分段:
  *   - 出厂默认:本包 prompts/default.md,嵌入二进制(//go:embed),随版本更新
  *   - 用户自定义:%AppData%\Felix\prompts\default.md,格式相同;只写要改的片段,
  *     没写的片段自动沿用出厂默认(所以升级新增的片段不会被用户文件挡住)
@@ -46,13 +46,19 @@ const (
 	promptShellKey = "tool.shell"
 )
 
-// promptSectionPattern 段落标题行:「## 片段名」独占一行。
-// 正文里出现的「### 小标题」不算分段(不在匹配范围内)。
-var promptSectionPattern = regexp.MustCompile(`^##[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$`)
+// promptSectionPattern 段落标记行:「### [片段名]」独占一行。
+// 方括号是「程序用的片段 key」与「给模型看的普通标题」的唯一区分:
+// 正文里的「## 记忆约定」「### 小标题」都不带方括号,一律算正文。
+var promptSectionPattern = regexp.MustCompile(`^###[ \t]+\[([A-Za-z][A-Za-z0-9_.]*)\][ \t]*$`)
+
+// promptLegacySectionPattern 已废弃的旧分段语法「## 片段名」。
+// 不再作为分段标记(否则正文里的英文小标题会被误当成片段),只在解析时认出它并
+// 给出明确的迁移提示——静默当正文会让用户的整段自定义内容凭空失效。
+var promptLegacySectionPattern = regexp.MustCompile(`^##[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$`)
 
 // promptSpec 一个可编辑提示词片段的元信息(设置面板列表项与文档用)。
 type promptSpec struct {
-	Key   string   // 片段名:文件里的「## 片段名」
+	Key   string   // 片段名:文件里的「### [片段名]」
 	Title string   // 面板显示名
 	Desc  string   // 用途说明
 	Vars  []string // 模板可用变量(仅文档与面板提示用,不参与校验)
@@ -129,7 +135,7 @@ func isValidPromptKey(key string) bool {
 /* ---------------- 文档解析 ---------------- */
 
 // parsePromptDoc 把一份提示词文档拆成「片段名 → 正文模板」。
-// 规则见 prompts/default.md 文件头:行首「## 片段名」分段,其余内容归入当前段,
+// 规则见 prompts/default.md 文件头:行首「### [片段名]」分段,其余内容归入当前段,
 // 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略。
 func parsePromptDoc(text string) (map[string]string, error) {
 	docs := make(map[string]string)
@@ -164,6 +170,11 @@ func parsePromptDoc(text string) (map[string]string, error) {
 			key, lines = k, nil
 			continue
 		}
+		// 旧格式「## 片段名」:只对已知片段名报错(那是真正的迁移场景),
+		// 正文里恰好写成「## Prerequisites」这类英文小标题不受影响。
+		if m := promptLegacySectionPattern.FindStringSubmatch(raw); m != nil && promptExists(m[1]) {
+			return nil, fmt.Errorf("片段 %s 用了旧格式「## %s」,现在必须写成「### [%s]」", m[1], m[1], m[1])
+		}
 		if key != "" {
 			lines = append(lines, raw)
 		}
@@ -182,9 +193,9 @@ func serializePromptDoc(docs map[string]string) string {
 	sb.WriteString(promptOverrideHeader)
 	sb.WriteString("\n")
 	for _, key := range promptDocOrder(docs) {
-		sb.WriteString("\n## ")
+		sb.WriteString("\n### [")
 		sb.WriteString(key)
-		sb.WriteString("\n\n")
+		sb.WriteString("]\n\n")
 		sb.WriteString(strings.TrimSpace(docs[key]))
 		sb.WriteString("\n")
 	}
@@ -194,7 +205,8 @@ func serializePromptDoc(docs map[string]string) string {
 // promptOverrideHeader 用户自定义文件的文件头说明(程序写回时带上)。
 const promptOverrideHeader = `<!--
 Felix 提示词自定义文件:只写需要修改的片段即可,没写的片段自动沿用内置默认。
-格式:每段以「## 片段名」独占一行开始,正文到下一个 ## 行为止;
+格式:每段以「### [片段名]」独占一行开始,方括号是「这一行是程序用的片段 key」
+     的标记(不是给模型看的标题),正文到下一个「### [片段名]」行为止;
      正文按 Go text/template 渲染(可用变量见内置 default.md 文件头)。
 片段名与内置文件一致,不要改名。删除某段即恢复该段的默认内容。
 -->`

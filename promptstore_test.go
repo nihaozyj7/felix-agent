@@ -38,20 +38,21 @@ func writePromptFileForTest(t *testing.T, content string) {
 
 /* ---------------- 文档解析 ---------------- */
 
-// 单文件格式:「## 片段名」分段,文件头与片段之外的文字被忽略
+// 单文件格式:「### [片段名]」分段,文件头与片段之外的文字被忽略
 func TestParsePromptDoc(t *testing.T) {
 	doc := `<!-- 文件头说明 -->
-## identity
+### [identity]
 
 你是助手。
 {{if .Workspace}}工作区 {{.Workspace}}{{end}}
 
-## tool.ls
+### [tool.ls]
 
+## 记忆约定
 ### 小标题属于正文
 列出目录。
 
-## tail
+### [tail]
 没有。
 `
 	docs, err := parsePromptDoc(doc)
@@ -65,19 +66,58 @@ func TestParsePromptDoc(t *testing.T) {
 		t.Errorf("identity 正文被截断: %q", docs["identity"])
 	}
 	if !strings.Contains(docs["tool.ls"], "### 小标题属于正文") {
-		t.Errorf("三级标题应留在正文里: %q", docs["tool.ls"])
+		t.Errorf("普通 markdown 标题应留在正文里: %q", docs["tool.ls"])
 	}
 	if docs["tail"] != "没有。" {
 		t.Errorf("末段正文异常: %q", docs["tail"])
 	}
 }
 
+// 正文里的普通 markdown 标题(中文标题、英文小标题、漏写方括号的片段名)一律算正文,
+// 只有「### [片段名]」才是分段标记——这是「key 与标题长得一样」问题的修复点
+func TestParsePromptDocHeadingsAreBody(t *testing.T) {
+	doc := `### [identity]
+## 记忆约定
+### Prerequisites
+identity
+### [tool.ls]
+列目录。
+`
+	docs, err := parsePromptDoc(doc)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	body := docs["identity"]
+	for _, want := range []string{"## 记忆约定", "### Prerequisites", "identity"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("identity 正文应包含普通标题 %q: %q", want, body)
+		}
+	}
+	if len(docs) != 2 || docs["tool.ls"] != "列目录。" {
+		t.Fatalf("只能被「### [片段名]」切段,实际 %v", docs)
+	}
+}
+
+// 旧格式「## 片段名」出现在用户文件里时明确报错(而不是静默把内容当正文吞掉);
+// 但正文里恰好写成「## ls」这类非片段名的英文小标题不受影响
+func TestParsePromptDocLegacySection(t *testing.T) {
+	if _, err := parsePromptDoc("## memory_convention\n甲\n"); err == nil ||
+		!strings.Contains(err.Error(), "### [memory_convention]") {
+		t.Fatalf("旧格式应报错并给出新写法,实际 %v", err)
+	}
+	docs, err := parsePromptDoc("### [identity]\n## ls\n正文\n")
+	if err != nil || docs["identity"] != "## ls\n正文" {
+		t.Fatalf("非片段名的旧式标题应算正文,实际 %v / %v", docs, err)
+	}
+}
+
 // 格式错误要报错:重复段名、空正文、非法段名
 func TestParsePromptDocErrors(t *testing.T) {
 	cases := []struct{ name, doc, want string }{
-		{"重复", "## identity\n甲\n## identity\n乙\n", "重复"},
-		{"空正文", "## identity\n\n## tool.ls\n列目录\n", "没有正文"},
-		{"非法段名", "## Tool.LS\n列目录\n", "不合法"},
+		{"重复", "### [identity]\n甲\n### [identity]\n乙\n", "重复"},
+		{"空正文", "### [identity]\n\n### [tool.ls]\n列目录\n", "没有正文"},
+		{"非法段名", "### [Tool.LS]\n列目录\n", "不合法"},
+		{"旧格式", "## identity\n甲\n", "旧格式"},
 	}
 	for _, c := range cases {
 		_, err := parsePromptDoc(c.doc)
@@ -105,7 +145,7 @@ func TestSerializePromptDocRoundTrip(t *testing.T) {
 		}
 	}
 	// 顺序:系统片段在前,未登记的按字母序在后
-	if strings.Index(text, "## identity") > strings.Index(text, "## tool.ls") {
+	if strings.Index(text, "### [identity]") > strings.Index(text, "### [tool.ls]") {
 		t.Error("系统提示词应排在内置工具之前")
 	}
 }
@@ -174,7 +214,7 @@ func TestToolGuideInSystemPrompt(t *testing.T) {
 	isolateAppData(t)
 	for _, ws := range []string{t.TempDir(), ""} {
 		sys := buildAgentSystem(defaultSettings(), ws)
-		if !strings.Contains(sys, "## 工具使用约定") {
+		if !strings.Contains(sys, "### 工具使用约定") {
 			t.Fatalf("system prompt 缺少工具使用约定(ws=%q): %q", ws, sys)
 		}
 	}
@@ -208,7 +248,7 @@ func TestPromptTextFallbackOnBrokenOverride(t *testing.T) {
 		t.Fatalf("坏模板应回落默认,got %q", got)
 	}
 	// 2. 整个文件格式错误(重复段名):读取失败也要回落默认
-	writePromptFileForTest(t, "## identity\n甲\n## identity\n乙\n")
+	writePromptFileForTest(t, "### [identity]\n甲\n### [identity]\n乙\n")
 	if got := promptText("identity", vars); !strings.Contains(got, "你是 Felix") {
 		t.Fatalf("坏文件应回落默认,got %q", got)
 	}
@@ -277,7 +317,7 @@ func TestAgentIdentityTemplate(t *testing.T) {
 
 // 用户文件里多余的空行/CRLF 不该影响解析
 func TestPromptDocCRLFAndBlankLines(t *testing.T) {
-	docs, err := parsePromptDoc("## identity\r\n\r\n你是助手。\r\n\r\n\r\n## tool.ls\r\n列目录。\r\n")
+	docs, err := parsePromptDoc("### [identity]\r\n\r\n你是助手。\r\n\r\n\r\n### [tool.ls]\r\n列目录。\r\n")
 	if err != nil {
 		t.Fatal(err)
 	}
