@@ -377,6 +377,12 @@ onMounted(() => {
   go?.main?.App?.AttachImageLimit?.()
     ?.then((n: number) => setAttachLimit(n))
     .catch(() => undefined);
+  /* 启动提示(当前:旧格式提示词文件被停用并备份);后端只探测一次,这里取一次即可 */
+  go?.main?.App?.ConsumeStartupNotice?.()
+    ?.then((msg: string) => {
+      if (msg) toastMsg(msg);
+    })
+    .catch(() => undefined);
   /* 临时工作区根目录:历史栏分组模式据此区分「临时对话」与「已打开的项目」 */
   go?.main?.App?.WorkspaceRootDir?.()
     ?.then((p: string) => (workspaceRoot.value = p || ''))
