@@ -312,6 +312,8 @@ declare global {
           }>;
           /** 单条消息可附带的图片张数上限(与 view_image 共用 agent.MaxAttachedImages) */
           AttachImageLimit: () => Promise<number>;
+          /** 启动提示(当前:旧格式提示词文件已停用并备份);无提示返回空串 */
+          ConsumeStartupNotice: () => Promise<string>;
           /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹 */
           WorkspaceRootDir: () => Promise<string>;
           DeleteWorkspace: (convId: string) => Promise<void>;

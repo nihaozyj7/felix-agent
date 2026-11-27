@@ -242,6 +242,49 @@ func promptDocOrder(docs map[string]string) []string {
 	return append(order, rest...)
 }
 
+/* ---------------- 旧格式文件迁移 ---------------- */
+
+// promptLegacyBackupSuffix 旧格式用户文件的备份后缀(内容不丢,只是不再被读取)。
+const promptLegacyBackupSuffix = ".legacy-bak"
+
+// migrateLegacyPromptOverride 检查用户自定义文件是否还在用已废弃的「## 片段名」语法。
+// 命中则整份改名备份(内容不丢)并返回给用户看的提示,否则返回空串。
+// 解析层遇到旧格式本来就会报错并回落默认,这里多一步是为了让用户知道
+// 「我改的内容为什么没生效、文件去哪了」——静默失效比报错更难排查。
+func migrateLegacyPromptOverride() string {
+	path, err := promptOverridePath()
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	if !hasLegacyPromptSection(string(data)) {
+		return ""
+	}
+	backup := path + promptLegacyBackupSuffix
+	_ = os.Remove(backup)
+	if err := os.Rename(path, backup); err != nil {
+		log.Printf("备份旧格式提示词文件失败: %v", err)
+		return ""
+	}
+	log.Printf("提示词文件仍在用旧格式「## 片段名」,已停用并备份为 %s", backup)
+	return fmt.Sprintf("提示词文件还在用已废弃的旧语法「## 片段名」,本次启动已停用(全部提示词暂时回落内置默认),原文件备份在 %s。新语法:每段以「### [片段名]」独占一行开始,详见内置 default.md 文件头。", backup)
+}
+
+// hasLegacyPromptSection 原文里是否出现旧格式的片段标记。
+// 只认已知片段名(正文里恰好写成「## Prerequisites」这类英文小标题不算)。
+func hasLegacyPromptSection(text string) bool {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	for _, line := range strings.Split(text, "\n") {
+		if m := promptLegacySectionPattern.FindStringSubmatch(line); m != nil && promptExists(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 /* ---------------- 内置默认 / 用户自定义 ---------------- */
 
 // builtinPromptDocs 解析后的出厂默认片段(惰性,进程内只解析一次)。
@@ -403,4 +446,22 @@ func toolPromptVars(view agent.ToolView) map[string]any {
 // toolDescription 返回内置工具当前生效的描述文本(来自提示词文件,可被用户覆盖)。
 func toolDescription(toolName string, view agent.ToolView) string {
 	return promptText(toolDescKey(toolName), toolPromptVars(view))
+}
+
+/* ---------------- 启动提示 ---------------- */
+
+var (
+	startupNoticeOnce sync.Once
+	startupNotice     string
+)
+
+// ConsumeStartupNotice 返回本次启动需要口头告知用户的提示(无则空串)。
+// 前端在 onMounted 里拉一次并用 toast 展示:后端不在 startup 里推事件,
+// 避免与前端注册监听的时机赛跑。探测逻辑用 sync.Once 保证进程内只跑一次
+// (旧格式文件被备份后自然也不会再命中)。
+func (a *App) ConsumeStartupNotice() string {
+	startupNoticeOnce.Do(func() {
+		startupNotice = migrateLegacyPromptOverride()
+	})
+	return startupNotice
 }

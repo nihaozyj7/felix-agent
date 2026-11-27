@@ -326,6 +326,45 @@ func TestPromptDocCRLFAndBlankLines(t *testing.T) {
 	}
 }
 
+// 旧格式用户文件:启动提示一次 + 整份备份,内容不丢且不再被当作生效配置
+func TestMigrateLegacyPromptOverride(t *testing.T) {
+	isolateAppData(t)
+	writePromptFileForTest(t, "## identity\n你是自定义身份。\n")
+	msg := migrateLegacyPromptOverride()
+	if !strings.Contains(msg, "旧语法") || !strings.Contains(msg, promptLegacyBackupSuffix) {
+		t.Fatalf("应给出迁移提示,实际 %q", msg)
+	}
+	path, err := promptOverridePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("旧文件应已移走,实际 err=%v", err)
+	}
+	if data, err := os.ReadFile(path + promptLegacyBackupSuffix); err != nil || !strings.Contains(string(data), "自定义身份") {
+		t.Fatalf("备份内容丢失: %v %q", err, string(data))
+	}
+	// 已经备份过:再探测不重复提示,且自定义内容回到内置默认
+	if msg := migrateLegacyPromptOverride(); msg != "" {
+		t.Fatalf("备份后不应重复提示,实际 %q", msg)
+	}
+	if got := promptText("identity", map[string]any{"Language": "中文"}); !strings.Contains(got, "你是 Felix") {
+		t.Fatalf("应回落内置默认,got %q", got)
+	}
+}
+
+// 新格式用户文件不触发迁移;正文里的英文小标题也不触发
+func TestMigrateLegacyPromptOverrideNoop(t *testing.T) {
+	isolateAppData(t)
+	writePromptFileForTest(t, "### [identity]\n## Prerequisites\n你是自定义身份。\n")
+	if msg := migrateLegacyPromptOverride(); msg != "" {
+		t.Fatalf("新格式不应提示,实际 %q", msg)
+	}
+	if got := promptText("identity", map[string]any{"Language": "中文"}); !strings.Contains(got, "自定义身份") {
+		t.Fatalf("新格式内容应生效,got %q", got)
+	}
+}
+
 // 提示词文件路径固定在 prompts/default.md
 func TestPromptOverridePath(t *testing.T) {
 	isolateAppData(t)
