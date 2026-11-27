@@ -1094,14 +1094,23 @@
   }
   /* 吸顶让位:这行标题贴 top:0 时,气泡里还有一行也吸在滚动容器顶部——整条回复的
    * 「过程折叠入口」(z-index 4,压在标题行之上),标题行会被它盖掉大半个,想点它
-   * 收起时那一半点不到。于是标题行让出那一行的高度:入口行高约 19px、其 ::before
-   * 再向下外扩 3px,视觉底距内容盒顶 22.3px,取 28px 让标题行顶边正好贴住它(留 2~3px
+   * 收起时那一半点不到。于是标题行让出那一行的高度:入口行高约 27px、其 ::before
+   * 再向下外扩 3px,视觉底距内容盒顶 30.3px,取 36px 让标题行顶边正好贴住它(留 5~6px
    * 缝)。不要多让:让位越大,标题行与入口之间那条缝里就越会露出正滚过去的正文
-   * (按入口高度整行让位成 34px 时,缝里能跑出一整行字,实拍很脏)。
-   * 块内工具条不用让:它在 DOM 上位于思考卡片之后,等它黏上去时思考卡片的黏住区间
-   * 早已结束、标题行随包含块滚出,全页扫描证实二者从不重叠。
+   * (按入口高度整行让位成 42px 时,缝里能跑出一整行字,实拍很脏)。
+   * 正文位的思考卡片不用再让块内工具条:它在 DOM 上位于思考卡片之后,等它黏上去时
+   * 思考卡片的黏住区间早已结束、标题行随包含块滚出,全页扫描证实二者从不重叠。
    * 用类而非 :has:状态类由 MessageItem 直接绑定,不依赖引擎版本。 */
-  .ai-reply-body.fold-open .round-think > .step.open > .step-head { top: 28px; }
+  .ai-reply-body.fold-open .round-think > .step.open > .step-head { top: 36px; }
+  /* 详情时间线里的思考行展开后头部同样吸顶(上面 .round-think > .step 那套通用规则),
+   * 但它上方还压着一条同样吸顶的块内工具行(z-index 3 > 2),不让位就会被工具行整条
+   * 盖住——这就是「工具调用模块内部的思考过程看不见吸顶折叠条」的根因(实测头部
+   * 停在 top 28.9px、工具行占 28~53px,整条被压在背后)。
+   * 让位高度 = 工具行盒高约 25px + 其 ::before 下扩 3px + 2px 缝 ≈ 30px;
+   * 过程折叠入口展开时工具行自己又让位吸顶于 36px,再叠上去取 66px。
+   * 两条都比通用规则特异性更高、且写在它之后,只作用于 .round-detail 之内。 */
+  .round-detail .round-think > .step.open > .step-head { top: 30px; }
+  .ai-reply-body.fold-open .round-detail .round-think > .step.open > .step-head { top: 66px; }
   @media (prefers-reduced-motion: reduce) {
     .round-think > .step { animation: none; }
   }
@@ -1282,8 +1291,11 @@
    * 收起态原先在这里再收 2px(margin-top:-2px),于是点开/收起的那一帧,
    * 入口与下方内容之间的间隙 4px <-> 6px 来回跳,看上去就是「抖一下」;
    * 现在两态都由 gap 决定,切换时只有内容本身在增减。 */
-  /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口的高度(行高约 25px + 2px 间隙) */
-  .ai-reply-body.has-process-fold .round-block .round-tools.open { top: 27px; }
+  /* 块内工具条展开详情时也吸顶,要让开上方这条折叠入口:入口吸顶态行高约 27px +
+   * ::before 下扩 3px + 2px 缝 ≈ 32px,取 36px(与思考卡片标题行同款让位)。
+   * 只在入口真正吸顶(展开态 fold-open)时让位:旧版按 has-process-fold 一律让 27px,
+   * 入口收起(不吸顶、随滚动滚走)后工具行上方会空出一条 27px 的透底缝。 */
+  .ai-reply-body.fold-open .round-block .round-tools.open { top: 36px; }
   /* 折叠区(仅展开态存在):与 .ai-reply-body 同款竖向 flex + gap,
    * 组间距与分隔线的负外边距都照旧复用,组搬进这层包裹后视觉与原来完全一致。 */
   .fold-slot {
