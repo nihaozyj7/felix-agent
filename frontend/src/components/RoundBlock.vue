@@ -526,8 +526,9 @@ function measureCapW(el: HTMLElement): number {
 }
 
 /** 卡片边框 + 卡片体内边距 + 工具行自身内边距合计:把「气泡列宽」换算成「工具行内容宽」。
- *  工具行用等量负外边距抵消了自身内边距(-mx-1.5 抵消 px-1.5),所以外边距要带符号计入:
- *  可用宽度 = 外层内容宽 - 边框 - 卡片内边距 - (内边距 + 负外边距)。 */
+ *  内边距与外边距都按实际计算样式求和(历史上工具行用过「-mx-1.5 抵消 px-1.5」的等量
+ *  负外边距写法,两者相抵为 0;现在直接不带出血,同样为 0):
+ *  可用宽度 = 外层内容宽 - 边框 - 卡片内边距 - (内边距 + 外边距)。 */
 function measureInsets(el: HTMLElement): number {
   return (
     sumSides(el.closest('.ai-reply') as HTMLElement | null, ['borderLeftWidth', 'borderRightWidth']) +
