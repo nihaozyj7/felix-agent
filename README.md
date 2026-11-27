@@ -5,8 +5,8 @@
 ## 功能亮点
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
-- 🤖 **对话即 agent**:模型可自主调用工具(17 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **17 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、pwsh(命令执行;工具名即本机 shell)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、desktop(操作本机桌面 GUI:枚举窗口 / 截窗口图 / 键鼠注入 / 启动与关闭程序,替代模型临时编写的 PowerShell 桌面脚本)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
+- 🤖 **对话即 agent**:模型可自主调用工具(16 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **16 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、pwsh(命令执行;工具名即本机 shell)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -21,7 +21,7 @@
 | 前端 | Vue 3(script setup)+ TypeScript + Vite(运行时仅 vue 一个依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 17 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 16 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -185,7 +185,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 工具调用循环(agent/loop.go,宿主侧胶水在 agent.go / host_adapter.go)
 
-模型可调用 17 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
+模型可调用 16 个内置工具与 MCP 工具,执行结果回填后继续,直到给出最终回复(**轮数不设上限**,疑似死循环由循环检测弹窗兜底)。每轮调用前检查上下文预算,超阈值自动压缩(见「上下文管理」)。
 
 - **回复卡片**(`MessageItem.vue` + `RoundBlock.vue`):一个 AI 回复 = **一张卡片**(`.ai-reply`),卡片内**按正文切块**渲染(一段正文一块,**块与块之间画一条细线** `.round-sep` 断开,避免长回复看起来糊成一团;该细线用 **-3px 负外边距**抵消容器 gap,上下各只留约 3px,让「工具调用条」与下一段正文贴得紧凑)。每块的结构是两张行:
   - **正文行**:该块正文按 markdown **完整渲染**,行尾**不挂任何耗时/速率**(统一由气泡右下角外侧的实时耗时承担);
@@ -204,7 +204,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **自动批准**(输入区「对话导航」左侧复选框,仅当前对话生效,状态随对话持久化):勾选后不再逐项打断——`tool_ask` 直接回「允许一次」、`loop_detected` 直接选「继续」;`ask_user` 提问仍展示表单,但面板显示剩余倒计时,5 分钟未填写则自动跳过(回空,模型按「未获得回答」继续)。提交/取消/流式结束/取消勾选都会终止倒计时,**用户一旦在表单里操作(点击选项/输入文字/按键)也立刻停止该表单的倒计时**(人已经在填写就不该被跳过,toast 提示「已开始填写,自动跳过已取消」),之后按普通表单无限等待。设置「工具」分区的「自动批准模式」开关可让**新建对话**默认勾选这一项(改设置不影响已存在的对话)。
 - **表单面板**(`FormPanel.vue`):标题栏可点击收起/展开(折叠态头部显示必填进度、卡片底部显示进度线),题干带序号 + 必填/题型/条件标签,选项为自定义圆点与勾选框(支持 `allowOther` 的「其他…」自由输入、非必填题的「清除」);`Ctrl+Enter` 提交、`Esc` 取消,必填未填时该题标红抖动并滚动定位;回传结构化 JSON(见 `formanswers.go`),取消也会带上已填内容并标记未确认。
 
-### 内置工具一览(19 个)
+### 内置工具一览(16 个)
 
 | 工具 | 说明 | 代码 |
 |---|---|---|
@@ -223,7 +223,6 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
 | `show_files` | 把**成果文件**作为交付物展示给用户(卡片**常驻「📂 打开所在位置」**,再按文件类型给查看/预览/打开,工作区内文件另有「另存为」),由模型按用户需求主动调用并附一句 `intro` 说明;写工具改过的文件**不再**自动罗列——那不是交付,用户要看改动可查 git 历史 | tools_extra.go |
-| `desktop` | 操作本机 Windows 桌面 GUI,替代模型临时编写 PowerShell 桌面脚本。`action=windows` 列顶层窗口(hwnd/pid/进程/类名/标题/rect,前台与自身有标记)、`shot` 截全屏或指定窗口(`PrintWindow` 优先,被遮挡也能拍;截图落盘附件目录并进入视觉双模通道)、`wait` 等窗口出现/消失;`click`/`drag` 鼠标(坐标**只接受窗口客户区相对值**,拒绝纯屏幕坐标)、`type`/`key` 键盘(`{Ctrl}c`、`{F5}` 语法;`type` 走 Unicode 注入,绕开输入法)、`focus` 置前、`launch` 启动程序并登记 pid、`close` 先 `WM_CLOSE` 超时再 `taskkill /T /F`。读类动作 `ReadOnlyByArgs` 免确认,写类动作走确认(yolo 下放行)。实现只用 `golang.org/x/sys/windows`,不引入 cgo;进程内幂等设置 Per-Monitor-V2 DPI 感知 | desktop.go + desktop_windows.go(非 Windows 见 desktop_other.go) |
 
 > 交付文件的按钮按**文件类型**分流,且第一颗「📂 打开所在位置」**常驻**(任何交付物本来就在用户磁盘上,资源管理器 `/select` 定位,`openpath.go` `RevealInExplorer`):文本类再给「👁 查看」(`.md` 走 markdown 渲染,其余原文带行号,2 万行 / 1MB 截断),HTML 再给「👁 查看源码」+「▶ 预览」(源码走文本预览,预览把相对资源内联后沙箱 iframe 渲染,`htmlpreview.go` `ReadInlineHtml`);「↗ 打开」(系统默认程序,复用气泡路径的 `openPath` 分流)只给**已识别类型**(文本/HTML),未知二进制(pptx/xlsx/pdf/图片等)不替用户启动默认程序,只留定位与另存;「另存为」只看位置:工作区内(含临时工作区)文件有,工作区外的文件本来就在用户磁盘上、后端也拒绝另存(不在影子仓库里),故不显示。**工作区外文件同样可以查看/预览**(用户主动点击自己磁盘上的交付物),HTML 预览此时把相对资源的内联边界从工作区收窄为该文件所在目录,`../` 越界引用仍被拒绝。
 
@@ -270,11 +269,11 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 全部可编辑提示词只有**一个文件**,按 `# [片段名]` 一级标题分段(设置 → 提示词可按段编辑):
 
-- **出厂默认**:`prompts/default.md`(系统提示词 10 段 + 内置工具描述 17 段),`//go:embed` 打进二进制,随版本更新;文件头写明格式规则与全部可注入变量;
+- **出厂默认**:`prompts/default.md`(系统提示词 10 段 + 内置工具描述 16 段),`//go:embed` 打进二进制,随版本更新;文件头写明格式规则与全部可注入变量;
 - **用户自定义**:`%AppData%\Felix\prompts\default.md`,格式与内置文件相同,**只写需要改的片段**,没写的自动沿用默认(升级新增的片段不会被挡住);「重置为默认」删除该段即可;面板上的「导出整份文件」把当前生效的全部片段写成一份完整文件,便于脱离面板整份编辑;
 - **模板语法**:`text/template`,变量由调用点提供(`{{.Language}}` / `{{.Workspace}}` / `{{.Reason}}` / `{{.Text}}` / `{{.Conversation}}` / `{{.Paths}}` 等),完整清单见文件头;未提供的变量渲染为空,不会产生 `<no value>` 噪音;
 - **安全回落**:自定义内容语法错误、渲染失败或整个文件格式错误时一律回落出厂默认并记日志——写坏一个模板不会让对话不可用;保存时前端会先用样例变量预渲染校验;
-- **工具描述**:同样来自这个文件(片段名 `tool.<工具名>`,命令工具固定 `tool.shell`),直接进发给模型的 schema;`view_image` / `view_video` / `screenshot` / `desktop` 的描述按 `VisionCapable` / `HelperModel` / `VideoCapable` 等变量条件渲染,参数 schema 仍由 `Tool.DynamicSchema` 给;
+- **工具描述**:同样来自这个文件(片段名 `tool.<工具名>`,命令工具固定 `tool.shell`),直接进发给模型的 schema;`view_image` / `view_video` / `screenshot` 的描述按 `VisionCapable` / `HelperModel` / `VideoCapable` 等变量条件渲染,参数 schema 仍由 `Tool.DynamicSchema` 给;
 - **缓存**:片段内容参与 system prompt 稳定前缀,改动会让已有对话的提示词缓存失效一次(下一轮生效)。
 
 ### 提示词行为实验室(promptlab)

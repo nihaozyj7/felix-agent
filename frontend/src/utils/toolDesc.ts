@@ -65,20 +65,6 @@ const BG_ACTIONS: Record<string, string> = {
   kill: '终止后台任务',
 };
 
-/** desktop 工具的动作文案(未列出的一律走「操作桌面」) */
-const DESKTOP_ACTIONS: Record<string, string> = {
-  windows: '枚举桌面窗口',
-  shot: '截取桌面画面',
-  wait: '等待窗口出现或消失',
-  click: '点击桌面坐标',
-  drag: '拖拽',
-  type: '输入文本',
-  key: '发送按键',
-  focus: '切换窗口焦点',
-  launch: '启动程序',
-  close: '关闭窗口',
-};
-
 /**
  * 生成工具调用的可读描述:
  *   - title:头部标题用的短句,如「读取 a.go 文件」「查看 src 目录」「修改 a.go 文件」
@@ -339,45 +325,6 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
         T(' ');
         T(clip(id, 40), true);
         use('task_id');
-      }
-      use('action');
-      break;
-    }
-
-    case 'desktop': {
-      const action = text(get('action'));
-      if (action === 'launch') {
-        add('启动程序');
-        add(clip(get('path'), 80), true);
-        use('path');
-      } else if (action === 'type') {
-        add('输入文本');
-        add(clip(get('text'), 60), true);
-        use('text');
-      } else if (action === 'key') {
-        add('发送按键');
-        add(clip(get('keys'), 40), true);
-        use('keys');
-      } else if (action === 'click' || action === 'drag') {
-        add(DESKTOP_ACTIONS[action]);
-        add(`（${get('x') ?? 0}, ${get('y') ?? 0}）`);
-        if (action === 'drag') add(` → （${get('to_x') ?? 0}, ${get('to_y') ?? 0}）`);
-        use('x', 'y', 'to_x', 'to_y');
-      } else {
-        add(DESKTOP_ACTIONS[action] || '操作桌面');
-      }
-      /* 标题只要「动作 + 对象」,坐标与按键序列这类细节留给展开区 */
-      if (action === 'launch') {
-        T('启动程序');
-        T(clip(get('path'), 50), true);
-      } else if (action === 'type') {
-        T('输入文本');
-        T(clip(get('text'), 40), true);
-      } else if (action === 'key') {
-        T('发送按键');
-        T(clip(get('keys'), 30), true);
-      } else {
-        T(DESKTOP_ACTIONS[action] || '操作桌面');
       }
       use('action');
       break;
