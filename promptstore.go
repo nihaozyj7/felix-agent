@@ -16,7 +16,7 @@ import (
 
 /* ================= 可编辑提示词(单文件 + 模板替换) =================
  *
- * 全部可编辑提示词集中在一个 markdown 文件里,按「### [片段名]」分段:
+ * 全部可编辑提示词集中在一个 markdown 文件里,按「# [片段名]」分段:
  *   - 出厂默认:本包 prompts/default.md,嵌入二进制(//go:embed),随版本更新
  *   - 用户自定义:%AppData%\Felix\prompts\default.md,格式相同;只写要改的片段,
  *     没写的片段自动沿用出厂默认(所以升级新增的片段不会被用户文件挡住)
@@ -46,19 +46,22 @@ const (
 	promptShellKey = "tool.shell"
 )
 
-// promptSectionPattern 段落标记行:「### [片段名]」独占一行。
-// 方括号是「程序用的片段 key」与「给模型看的普通标题」的唯一区分:
-// 正文里的「## 记忆约定」「### 小标题」都不带方括号,一律算正文。
-var promptSectionPattern = regexp.MustCompile(`^###[ \t]+\[([A-Za-z][A-Za-z0-9_.]*)\][ \t]*$`)
+// promptSectionPattern 段落标记行:「# [片段名]」独占一行(一级标题 + 方括号)。
+// 级别和方括号一起构成「程序用的片段 key」与「给模型看的普通标题」的区分:
+// 给模型看的标题写「##」二级标题(如「## 记忆约定」),一律算正文。
+var promptSectionPattern = regexp.MustCompile(`^#[ \t]+\[([A-Za-z][A-Za-z0-9_.]*)\][ \t]*$`)
 
-// promptLegacySectionPattern 已废弃的旧分段语法「## 片段名」。
-// 不再作为分段标记(否则正文里的英文小标题会被误当成片段),只在解析时认出它并
-// 给出明确的迁移提示——静默当正文会让用户的整段自定义内容凭空失效。
-var promptLegacySectionPattern = regexp.MustCompile(`^##[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$`)
+// promptMisMarkerPattern 写错级别的旧分段标记「###[片段名]」(2~6 个 # 带方括号)。
+var promptMisMarkerPattern = regexp.MustCompile(`^#{2,6}[ \t]+\[([A-Za-z][A-Za-z0-9_.]*)\][ \t]*$`)
+
+// promptMisTitlePattern 漏写方括号的旧分段标记「## 片段名」(任意级别、不带方括号)。
+// 以上两种都不再作为分段标记(否则正文里的小标题会被误当成片段),只在解析时认出
+// 已知片段名并给出明确的迁移提示——静默当正文会让用户的整段自定义内容凭空失效。
+var promptMisTitlePattern = regexp.MustCompile(`^#{1,6}[ \t]+([A-Za-z][A-Za-z0-9_.]*)[ \t]*$`)
 
 // promptSpec 一个可编辑提示词片段的元信息(设置面板列表项与文档用)。
 type promptSpec struct {
-	Key   string   // 片段名:文件里的「### [片段名]」
+	Key   string   // 片段名:文件里的「# [片段名]」
 	Title string   // 面板显示名
 	Desc  string   // 用途说明
 	Vars  []string // 模板可用变量(仅文档与面板提示用,不参与校验)
@@ -135,7 +138,7 @@ func isValidPromptKey(key string) bool {
 /* ---------------- 文档解析 ---------------- */
 
 // parsePromptDoc 把一份提示词文档拆成「片段名 → 正文模板」。
-// 规则见 prompts/default.md 文件头:行首「### [片段名]」分段,其余内容归入当前段,
+// 规则见 prompts/default.md 文件头:行首「# [片段名]」分段,其余内容归入当前段,
 // 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略。
 func parsePromptDoc(text string) (map[string]string, error) {
 	docs := make(map[string]string)
@@ -170,10 +173,10 @@ func parsePromptDoc(text string) (map[string]string, error) {
 			key, lines = k, nil
 			continue
 		}
-		// 旧格式「## 片段名」:只对已知片段名报错(那是真正的迁移场景),
-		// 正文里恰好写成「## Prerequisites」这类英文小标题不受影响。
-		if m := promptLegacySectionPattern.FindStringSubmatch(raw); m != nil && promptExists(m[1]) {
-			return nil, fmt.Errorf("片段 %s 用了旧格式「## %s」,现在必须写成「### [%s]」", m[1], m[1], m[1])
+		// 写错的分段标记(漏方括号 / 级别不对):只对已知片段名报错(那是真正的
+		// 迁移或笔误场景),正文里恰好写成「## Prerequisites」这类小标题不受影响。
+		if name, ok := miswrittenPromptMarker(raw); ok {
+			return nil, fmt.Errorf("分段标记写法不对:片段 %s 必须独占一行并写成「# [%s]」(一级标题 + 方括号),而不是 %q", name, name, strings.TrimSpace(raw))
 		}
 		if key != "" {
 			lines = append(lines, raw)
@@ -193,7 +196,7 @@ func serializePromptDoc(docs map[string]string) string {
 	sb.WriteString(promptOverrideHeader)
 	sb.WriteString("\n")
 	for _, key := range promptDocOrder(docs) {
-		sb.WriteString("\n### [")
+		sb.WriteString("\n# [")
 		sb.WriteString(key)
 		sb.WriteString("]\n\n")
 		sb.WriteString(strings.TrimSpace(docs[key]))
@@ -205,9 +208,9 @@ func serializePromptDoc(docs map[string]string) string {
 // promptOverrideHeader 用户自定义文件的文件头说明(程序写回时带上)。
 const promptOverrideHeader = `<!--
 Felix 提示词自定义文件:只写需要修改的片段即可,没写的片段自动沿用内置默认。
-格式:每段以「### [片段名]」独占一行开始,方括号是「这一行是程序用的片段 key」
-     的标记(不是给模型看的标题),正文到下一个「### [片段名]」行为止;
-     正文按 Go text/template 渲染(可用变量见内置 default.md 文件头)。
+格式:每段以「# [片段名]」一级标题独占一行开始,方括号是「这一行是程序用的
+     片段 key」的标记(不是给模型看的标题),正文到下一个「# [片段名]」行为止;
+     给模型看的标题写「##」二级标题;正文按 Go text/template 渲染(变量见内置 default.md 文件头)。
 片段名与内置文件一致,不要改名。删除某段即恢复该段的默认内容。
 -->`
 
@@ -247,7 +250,8 @@ func promptDocOrder(docs map[string]string) []string {
 // promptLegacyBackupSuffix 旧格式用户文件的备份后缀(内容不丢,只是不再被读取)。
 const promptLegacyBackupSuffix = ".legacy-bak"
 
-// migrateLegacyPromptOverride 检查用户自定义文件是否还在用已废弃的「## 片段名」语法。
+// migrateLegacyPromptOverride 检查用户自定义文件是否还在用已废弃的分段语法
+// (「## 片段名」漏方括号、「### [片段名]」级别不对)。
 // 命中则整份改名备份(内容不丢)并返回给用户看的提示,否则返回空串。
 // 解析层遇到旧格式本来就会报错并回落默认,这里多一步是为了让用户知道
 // 「我改的内容为什么没生效、文件去哪了」——静默失效比报错更难排查。
@@ -260,7 +264,7 @@ func migrateLegacyPromptOverride() string {
 	if err != nil {
 		return ""
 	}
-	if !hasLegacyPromptSection(string(data)) {
+	if !hasMiswrittenMarker(string(data)) {
 		return ""
 	}
 	backup := path + promptLegacyBackupSuffix
@@ -269,16 +273,28 @@ func migrateLegacyPromptOverride() string {
 		log.Printf("备份旧格式提示词文件失败: %v", err)
 		return ""
 	}
-	log.Printf("提示词文件仍在用旧格式「## 片段名」,已停用并备份为 %s", backup)
-	return fmt.Sprintf("提示词文件还在用已废弃的旧语法「## 片段名」,本次启动已停用(全部提示词暂时回落内置默认),原文件备份在 %s。新语法:每段以「### [片段名]」独占一行开始,详见内置 default.md 文件头。", backup)
+	log.Printf("提示词文件仍在用旧分段语法,已停用并备份为 %s", backup)
+	return fmt.Sprintf("提示词文件还在用已废弃的旧语法(「## 片段名」或「### [片段名]」),本次启动已停用(全部提示词暂时回落内置默认),原文件备份在 %s。新语法:每段以「# [片段名]」一级标题独占一行开始,详见内置 default.md 文件头。", backup)
 }
 
-// hasLegacyPromptSection 原文里是否出现旧格式的片段标记。
-// 只认已知片段名(正文里恰好写成「## Prerequisites」这类英文小标题不算)。
-func hasLegacyPromptSection(text string) bool {
+// miswrittenPromptMarker 认出「写错的分段标记」:已知片段名的旧写法或笔误
+// (「## 片段名」漏方括号、「###[片段名]」级别不对)。只认已知片段名,正文里
+// 恰好写成「## Prerequisites」这类小标题不受影响。
+func miswrittenPromptMarker(line string) (string, bool) {
+	if m := promptMisMarkerPattern.FindStringSubmatch(line); m != nil && promptExists(m[1]) {
+		return m[1], true
+	}
+	if m := promptMisTitlePattern.FindStringSubmatch(line); m != nil && promptExists(m[1]) {
+		return m[1], true
+	}
+	return "", false
+}
+
+// hasMiswrittenMarker 原文里是否出现写错的分段标记(旧格式/笔误)。
+func hasMiswrittenMarker(text string) bool {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	for _, line := range strings.Split(text, "\n") {
-		if m := promptLegacySectionPattern.FindStringSubmatch(line); m != nil && promptExists(m[1]) {
+		if _, ok := miswrittenPromptMarker(line); ok {
 			return true
 		}
 	}

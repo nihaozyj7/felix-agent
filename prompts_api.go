@@ -18,7 +18,7 @@ import (
 
 // PromptInfo 一个可编辑提示词片段(面板列表项 + 编辑内容)。
 type PromptInfo struct {
-	Key        string   `json:"key"`        // 片段名(文件里的「### [片段名]」)
+	Key        string   `json:"key"`        // 片段名(文件里的「# [片段名]」)
 	Title      string   `json:"title"`      // 显示名
 	Desc       string   `json:"desc"`       // 用途说明
 	Vars       []string `json:"vars"`       // 模板可用变量说明
