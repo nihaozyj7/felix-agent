@@ -302,8 +302,8 @@ onMounted(reload);
 
         <div class="pm-foot">
           <span class="hint">
-            全部提示词都在 prompts\default.md 一个文件里(这里只展示单段);每段以「### [片段名]」独占一行开始
-            (方括号是程序用的片段标记,不带方括号的 ## / ### 标题都属于正文);保存后下一轮对话生效,
+            全部提示词都在 prompts\default.md 一个文件里(这里只展示单段);每段以「# [片段名]」一级标题独占一行开始
+            (方括号是程序用的片段标记,给模型看的标题写「##」二级标题,都属于正文);保存后下一轮对话生效,
             内容参与 system prompt 稳定前缀,改动会让已有的提示词缓存失效一次。
           </span>
           <button v-if="promptDir" type="button" class="pm-link" @click="onOpenDir(promptDir)">打开提示词目录</button>
