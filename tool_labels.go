@@ -27,7 +27,6 @@ var builtinToolLabels = map[string]string{
 	"view_video": "看视频",
 	"web_fetch":  "网页抓取",
 	"screenshot": "页面截图",
-	"desktop":    "操作桌面",
 }
 
 // 命令执行工具的显示名:工具名随探测到的 shell 变化(pwsh/powershell/cmd/sh),

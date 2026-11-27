@@ -23,7 +23,6 @@ let TOOL_LABELS: Record<string, string> = {
   view_video: '看视频',
   web_fetch: '网页抓取',
   screenshot: '页面截图',
-  desktop: '操作桌面',
 };
 
 /** MCP 服务名 → 中文名(仅兜底:启动时由 Go 端下发覆盖) */
@@ -135,29 +134,6 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
     fullPage: '整页截图',
     maxHeight: '高度上限',
     prompt: '自检问题',
-  },
-  desktop: {
-    action: '动作',
-    hwnd: '窗口句柄',
-    pid: '进程 id',
-    x: '横坐标',
-    y: '纵坐标',
-    to_x: '终点横坐标',
-    to_y: '终点纵坐标',
-    button: '鼠标键',
-    double: '双击',
-    text: '输入文本',
-    keys: '按键序列',
-    title: '窗口标题',
-    filter: '窗口过滤',
-    gone: '等窗口消失',
-    force: '超时强杀',
-    path: '程序路径',
-    args: '启动参数',
-    workdir: '工作目录',
-    timeout: '超时(秒)',
-    prompt: '看图问题',
-    all: '含隐藏窗口',
   },
   'mcp__deepseek__search': {
     query: '搜索词',

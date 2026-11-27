@@ -24,8 +24,8 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   Text           用户的第一条消息                             meta
   Conversation   被压缩的对话片段                             compaction
   Paths          附件本地路径清单                             attach_note
-  VisionCapable  当前模型能否直接读图(布尔)                  screenshot、desktop、view_image
-  HelperModel    设置里的读图模型名(空=未配置)                screenshot、desktop、view_image
+  VisionCapable  当前模型能否直接读图(布尔)                  screenshot、view_image
+  HelperModel    设置里的读图模型名(空=未配置)                screenshot、view_image
   MaxImages      view_image 单轮最多携带的图片数              view_image
   VideoCapable   当前模型能否直接看视频(布尔)                view_video
   VideoHelper    设置里的视频代看模型名(空=未配置)            view_video
@@ -155,7 +155,3 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 # [tool.screenshot]
 
 把页面渲染后截图(无头浏览器),用于视觉自检:确认布局、样式、响应式断点是否真的符合预期。{{if .VisionCapable}}截图会作为视觉输入附加到本轮上下文,由你直接查看。{{else if .HelperModel}}当前模型不支持图片输入,截图会交给读图模型({{.HelperModel}})代看,返回它的文字结论。{{else}}但当前模型不支持图片输入且尚未配置读图模型,调用会失败。{{end}}一次最多拍摄 {{.MaxViewports}} 个视口。
-
-# [tool.desktop]
-
-操作本机 Windows 桌面:枚举窗口、读界面文字、截窗口图、模拟鼠标键盘滚轮、启动/关闭程序,以及把多步操作合并成一次调用。鼠标坐标一律相对窗口客户区(click/drag 必须给 hwnd),不接受屏幕绝对坐标。参数按 action 取用:windows{filter? 标题/类名/进程名子串, all? 连隐藏窗口一起列};ocr{hwnd? 不传=全屏, match? 只显示含该子串的行, min_score? 默认 0.4} 读界面文字,返回每行「x,y 宽x高 置信度 文本」,窗口取样的坐标可直接放进 click;click{hwnd, x, y, button? left/right/middle, double?} 或 click{hwnd, text:"确定", index?} 按界面文字定位后点它;wait{hwnd?/title?/pid?(至少一个), gone? true=等消失, timeout? 秒} 等窗口,wait{hwnd, text:"完成", gone?} 等某行文字出现或消失;type{hwnd?, text};key{hwnd?, keys 如 {Ctrl}c、{Enter}、{F5}、{Alt}{Tab}};scroll{hwnd, x?, y?(默认客户区中心), amount? 格数正=向下, horizontal?};drag{hwnd, x, y, to_x, to_y};focus{hwnd};launch{path 可执行文件, args?, workdir?, timeout?};close{hwnd?/pid?, force? 超时后强杀};batch{hwnd?, delay?, steps:[{action, ...}, ...]} 一次执行多步,任一步失败即停并回报已完成的部分。{{if .VisionCapable}}shot{hwnd?, prompt?} 的截图会作为视觉输入附加到本轮上下文,由你直接查看(shot 不传 hwnd 时拍全屏)。{{else if .HelperModel}}当前模型不支持图片输入,shot 的截图会交给读图模型({{.HelperModel}})代看,返回文字结论;不传 prompt 时按内置检查清单代看。{{else}}但当前模型不支持图片输入且尚未配置读图模型,shot 只能落盘不能自动查看。{{end}}ocr/click{text}/wait{text} 依赖本机 SnapCpp.exe(在 PATH 里),这些动作不经过视觉通道。
