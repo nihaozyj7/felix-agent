@@ -584,7 +584,15 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	dirty, unknownChange := takeDirty(convId)
 	var changed, removed []string
 	if len(dirty) > 0 && !unknownChange {
-		changed = dirty
+		/* 精确路径同样要过一遍忽略规则:走 Status 的旧路径里被忽略文件会被
+		 * go-git 判为 Unmodified 直接跳过,改成 SkipStatus 后没人再查,
+		 * 不补这一步 MEMORY.md / dist 下的产物就会被推进索引。 */
+		for _, p := range dirty {
+			if shadowIgnoredPath(ws, p) {
+				continue
+			}
+			changed = append(changed, p)
+		}
 	} else {
 		changed, removed = commitCandidates(ws, since, tracked)
 	}
@@ -602,8 +610,16 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 			"files": n, "added": len(changed), "removed": len(removed), "msgBytes": len(messages),
 		})
 	}
+	/* 逐个 Add 必须跳过 go-git 自带的全量 Status:Worktree.Add 内部无条件调用一次
+	 * Status()(只有 AddWithOptions{SkipStatus:true} 能绕开),而 Status 会遍历整个
+	 * 工作区并把每个未忽略文件读出来算哈希。候选有 N 个文件时就是 N 次全量扫描:
+	 * 实测同一工作区单次 Status ≈240ms,本轮有几百个候选就表现为
+	 * 「对话一结束风扇狂转几十秒」(perf 里 msAdd 78~207s、msCommit 却只有 40ms)。
+	 * 候选集本身已经用同一套忽略规则筛过(commitCandidates 的 walk / 上面的 dirty 过滤),
+	 * 没有理由再让 Status 复查一遍 —— 因此 SkipStatus=true,代价是它无视忽略规则,
+	 * 由调用方保证传进来的都是合法候选路径。 */
 	for _, p := range changed {
-		if _, err := wt.Add(p); err != nil {
+		if err := wt.AddWithOptions(&git.AddOptions{Path: p, SkipStatus: true}); err != nil {
 			// 候选文件在遍历与 add 之间被删掉(临时文件)时,不该让整次提交失败
 			if _, serr := os.Stat(filepath.Join(ws, filepath.FromSlash(p))); serr != nil {
 				continue
