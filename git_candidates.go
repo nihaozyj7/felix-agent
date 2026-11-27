@@ -107,6 +107,20 @@ func (w *workspaceIgnore) walk(dir string, parts []string, fn func(rel string, i
 	}
 }
 
+// shadowIgnoredPath 判断工作区内某条相对路径是否被影子仓库的忽略规则排除。
+// commitCandidates 的 walk 只在「全量遍历」时才用得上;走 takeDirty 精确路径的提交
+// 没有遍历过程,必须逐条判断,所以这里把同一份规则(内置清单 + 用户级 + 记忆)作为
+// 根级基线,再逐层叠加沿途各目录的 .gitignore —— 口径与 walk 完全一致,避免两处规则漂移。
+func shadowIgnoredPath(ws, rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	patterns := shadowRepoExcludes()
+	for i := 0; i < len(parts); i++ {
+		dir := filepath.Join(ws, filepath.FromSlash(strings.Join(parts[:i], "/")))
+		patterns = append(patterns, readDirIgnorePatterns(dir, parts[:i])...)
+	}
+	return gitignore.NewMatcher(patterns).Match(parts, false)
+}
+
 // commitCandidates 挑出本轮需要纳入提交的路径:
 //   changed —— 工作区里 mtime 晚于 since(上次提交时间)的文件;
 //   removed —— 索引里存在但工作区已不存在的文件。
