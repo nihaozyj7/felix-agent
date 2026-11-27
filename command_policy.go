@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -350,15 +349,3 @@ func blockedCommandText(command, reason string) string {
 		"若确实需要执行,请让用户自己在终端里手动运行。"
 }
 
-// runCommandYoloSkipConfirm 判断工具在 yolo 模式下是否可直接放行(动作级风险):
-// 仅当全局模式为 yolo,且该动作被判定为低危。
-//
-//命令工具已不再逐次询问(见 tools.go 的 NoConfirm),这里只剩 desktop:
-// 写类动作(click/type/key/launch/close…)只影响用户眼前的桌面,不删文件不改代码;
-// yolo 模式本就是「别问我」的语义,再逐次打断会把一串 GUI 冒烟测试变成不停点确认。
-func runCommandYoloSkipConfirm(cfg Settings, tool *Tool, args json.RawMessage, ws string) bool {
-	if cfg.PermissionMode != "yolo" {
-		return false
-	}
-	return tool.Name == "desktop"
-}
