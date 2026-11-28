@@ -1665,7 +1665,9 @@ const sendHint = computed(
                   </svg>
                 </span>
                 <div class="skill-main">
-                  <span class="skill-name">{{ s.name }}</span>
+                  <span class="skill-name">
+                    {{ s.name }}<span v-if="s.parent" class="skill-parent"> · {{ s.parent }} 的子技能</span>
+                  </span>
                   <span class="skill-desc">{{ s.description || '(无描述)' }}</span>
                 </div>
                 <span class="group-tag" :class="s.source === 'default' ? 'builtin' : ''">

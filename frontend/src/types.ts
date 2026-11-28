@@ -403,6 +403,7 @@ export interface Skill {
   description: string;
   path: string;
   dir: string;
+  parent?: string; // 父技能目录名(仅子技能有)
   source?: string; // "default" | "user" | "workspace"
 }
 

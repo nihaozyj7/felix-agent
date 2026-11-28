@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,10 +39,26 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 			t.Errorf("正文不应写死验证命令 %q,应改为从项目里读", hard)
 		}
 	}
-	// 项目类型决定先做架构决策还是先探索,这两条路都必须写清,否则模型会拿同一套流程套所有项目。
-	for _, key := range []string{"判定项目类型", "A. 新项目", "B. 现有项目"} {
+	// 项目类型相关指引拆到子技能:父技能只做分流,子技能各自承载架构决策 / 探索约定。
+	for _, key := range []string{"判定项目类型", "new-project", "existing-project"} {
 		if !strings.Contains(content, key) {
-			t.Errorf("正文缺少 %q 一节", key)
+			t.Errorf("正文缺少对 %q 的指引", key)
+		}
+	}
+	if strings.Contains(content, "## A. 新项目") {
+		t.Error("新项目指引应移入子技能 new-project,不再留在父技能正文")
+	}
+	for _, sub := range []struct{ dir, front, key string }{
+		{"new-project", "name: new-project", "决策顺序"},
+		{"existing-project", "name: existing-project", "探索顺序"},
+	} {
+		p := filepath.Join(root, "coding", sub.dir, "SKILL.md")
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("子技能 %s 未落地: %v", sub.dir, err)
+		}
+		if !strings.Contains(string(data), sub.front) || !strings.Contains(string(data), sub.key) {
+			t.Errorf("子技能 %s 内容不完整", sub.dir)
 		}
 	}
 	if !strings.Contains(content, "plan.md") {
@@ -99,30 +116,40 @@ func TestLoadSkillBodyExpandsSkillDir(t *testing.T) {
 }
 
 // 验证内置技能升级:用户未编辑的旧版被覆盖为新版,编辑过的保留。
+// 每个历史版本都要能升到当前版——包括拆分前那一版(拆分后还须补齐子技能目录,
+// 否则老用户只拿到新的父技能正文、子技能文件却从没落地)。
 func TestEnsureBuiltinSkillsUpgradesUnedited(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "coding", "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	legacy := builtinSkillLegacy["coding"]
 	if len(legacy) == 0 {
 		t.Fatal("builtinSkillLegacy 应记录 coding 的历史正文,否则老用户无法升级")
 	}
-	// 历史版本(用户从未编辑)→ 升级为当前内置正文
-	if err := os.WriteFile(path, []byte(legacy[0]), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ensureBuiltinSkillsIn(root)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.TrimSpace(string(data)) != strings.TrimSpace(builtinSkills["coding"]) {
-		t.Error("未编辑的旧版内置技能应被升级为新版")
-	}
-	if _, err := os.Stat(filepath.Join(root, "coding", "ANALYSIS.md")); err != nil {
-		t.Errorf("升级时应补齐附属文件: %v", err)
+	for i, old := range legacy {
+		t.Run(fmt.Sprintf("v%d", i+1), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "coding", "SKILL.md")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ensureBuiltinSkillsIn(root)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(string(data)) != strings.TrimSpace(builtinSkills["coding"]) {
+				t.Error("未编辑的旧版内置技能应被升级为新版")
+			}
+			if _, err := os.Stat(filepath.Join(root, "coding", "ANALYSIS.md")); err != nil {
+				t.Errorf("升级时应补齐附属文件: %v", err)
+			}
+			for _, sub := range []string{"new-project", "existing-project"} {
+				if _, err := os.Stat(filepath.Join(root, "coding", sub, "SKILL.md")); err != nil {
+					t.Errorf("升级时应补齐子技能 %s: %v", sub, err)
+				}
+			}
+		})
 	}
 }
 
