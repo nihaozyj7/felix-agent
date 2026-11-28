@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 /* ================= 运行中切换模型 ================= */
 
@@ -37,4 +40,22 @@ func (a *App) CurrentModel(convId string) string {
 	a.convModelMu.Lock()
 	defer a.convModelMu.Unlock()
 	return a.convModel[convId]
+}
+
+// pruneConvModels 清掉对话模型记录里已不在设置模型列表中的项。
+//
+// 为什么需要:记录一旦残留,引擎每轮都会把它当成「用户刚切换的目标模型」。
+// 用户删掉 A 后在同一对话里改用 B 继续时,前端下拉已回退到默认模型 B(见
+// App.vue 的 model 计算属性),请求首轮确实是 B,但循环第二轮读到残留的 A 就会
+// 切回一个已删除的模型 —— 表现为「对话依然使用 A」。保存设置是模型列表变化的
+// 唯一入口,在这里清理即可;set 里补回同名模型属于用户主动行为,那时该对话
+// 会按前端回退逻辑重新用上它,不需要这条记录。
+func (a *App) pruneConvModels(models []string) {
+	a.convModelMu.Lock()
+	defer a.convModelMu.Unlock()
+	for convId, name := range a.convModel {
+		if !slices.Contains(models, name) {
+			delete(a.convModel, convId)
+		}
+	}
 }

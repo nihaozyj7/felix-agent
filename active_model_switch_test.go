@@ -194,3 +194,38 @@ func TestConversationModelIsolatedByConv(t *testing.T) {
 		t.Errorf("清空后应为空串, got %q", got)
 	}
 }
+
+// 保存设置时清掉「已从模型列表里删除」的对话模型记录:用户删掉 A 后在同一对话
+// 改用 B 继续,工具循环不得再切回已删除的 A。
+func TestConvModelPrunedWhenModelRemoved(t *testing.T) {
+	oldAppData := os.Getenv("APPDATA")
+	os.Setenv("APPDATA", t.TempDir())
+	defer os.Setenv("APPDATA", oldAppData)
+
+	a := &App{}
+	base := Settings{APIServer: "http://127.0.0.1:1/v1", APIKey: "test-key",
+		Models: []string{"model-a", "model-b"}, DefaultModel: "model-a"}
+	if err := a.SaveConfig(base); err != nil {
+		t.Fatalf("首次保存设置失败: %v", err)
+	}
+	a.SetConversationModel("conv-a", "model-a")
+	a.SetConversationModel("conv-b", "model-b")
+
+	next := base
+	next.Models = []string{"model-b"}
+	next.DefaultModel = "model-b"
+	if err := a.SaveConfig(next); err != nil {
+		t.Fatalf("二次保存设置失败: %v", err)
+	}
+	if got := a.CurrentModel("conv-a"); got != "" {
+		t.Errorf("已删除的 model-a 记录应被清理, got %q", got)
+	}
+	if got := a.CurrentModel("conv-b"); got != "model-b" {
+		t.Errorf("仍在列表里的 model-b 记录应保留, got %q", got)
+	}
+	// 清理只针对已删除的模型:同一对话重新切换仍然生效
+	a.SetConversationModel("conv-a", "model-b")
+	if got := a.CurrentModel("conv-a"); got != "model-b" {
+		t.Errorf("重新切换后应为 model-b, got %q", got)
+	}
+}

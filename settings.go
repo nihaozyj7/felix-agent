@@ -539,7 +539,13 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if old, rerr := os.ReadFile(path); rerr == nil && len(old) > 0 && json.Valid(old) {
 		_ = atomicWriteFile(filepath.Join(dir, settingsBackupFile), old, 0o644)
 	}
-	return atomicWriteFile(path, data, 0o644)
+	if err := atomicWriteFile(path, data, 0o644); err != nil {
+		return err
+	}
+	// 落盘成功后再清理:本次保存的模型列表已不含的模型,不能再留在「运行中切换」
+	// 记录里(见 pruneConvModels 注释:残留会让工具循环切回已删除的模型)。
+	a.pruneConvModels(cfg.Models)
+	return nil
 }
 
 /* ================= 拉取模型列表(GET /models,OpenAI 兼容) ================= */
