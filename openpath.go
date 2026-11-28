@@ -73,6 +73,12 @@ func (a *App) OpenExternal(path string) string {
 	if path == "" {
 		return "路径为空"
 	}
+	// 必须先校验存在性:explorer.exe 拿到坏路径自己不会报错,而是由 shell32 弹出
+	// 「Windows 找不到 'xxx' 文件」对话框(路径被截断或只剩分隔符时标题就是个 `\`)。
+	// 那个对话框没有任何用处,只有风险。
+	if _, err := os.Stat(path); err != nil {
+		return "文件或目录不存在:" + path
+	}
 	if runtime.GOOS == "windows" {
 		// explorer.exe 是 GUI 程序,不能设 HideWindow:
 		// STARTF_USESHOWWINDOW + SW_HIDE 会被继承,关联程序启动后窗口不可见
@@ -107,7 +113,14 @@ func (a *App) RevealInExplorer(path string) string {
 	}
 	if runtime.GOOS == "windows" {
 		// explorer.exe 是 GUI 程序,不能套 hideWindow(窗口会不可见);
-		// /select,<path> 让资源管理器定位并选中该文件
+		// /select,<path> 让资源管理器定位并选中该文件。
+		// 注意 explorer 内部按逗号切这个参数(第 2 段会被当成文件列表索引),
+		// 文件名含逗号或引号时无法可靠定位,宁可退化成打开所在目录 ——
+		// 定位到错误的位置比不定位糟得多。
+		if strings.ContainsAny(path, `,"`) {
+			openDirWithSystem(filepath.Dir(path))
+			return ""
+		}
 		if err := exec.Command("explorer.exe", "/select,"+path).Start(); err != nil {
 			return err.Error()
 		}

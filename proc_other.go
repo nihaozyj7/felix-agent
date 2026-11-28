@@ -20,6 +20,17 @@ func hideWindow(cmd *exec.Cmd) {}
 // configureShellCommand 非 Windows 平台无需额外进程属性(空实现)
 func configureShellCommand(cmd *exec.Cmd) {}
 
+// cmdScriptCommand 非 Windows 平台不会走到(cmd 兜底只存在于 Windows),
+// 保留同名实现让 command.go 无条件编译。
+func cmdScriptCommand(script string) *exec.Cmd {
+	return exec.Command("sh", script)
+}
+
+// cmdLauncherCommand 非 Windows 平台没有 .cmd 启动器,调用方不会走到这里。
+func cmdLauncherCommand(exe, target string) *exec.Cmd {
+	return exec.Command(exe, target)
+}
+
 // killProcessTree 终止 pid 及其子进程:先 pkill -TERM 杀直接子进程,
 // 再对主进程发 SIGKILL,避免孤儿进程残留。
 func killProcessTree(pid int) {

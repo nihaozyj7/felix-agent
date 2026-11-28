@@ -242,9 +242,11 @@ func startCmd(exe, target string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		switch strings.ToLower(filepath.Ext(exe)) {
 		case ".cmd", ".bat":
-			cmd := exec.Command("cmd.exe", "/c", exe, target)
-			hideWindow(cmd)
-			return cmd
+			// 必须用 /s /c 显式拼命令行:exe 与 target 都含空格时(如
+			// C:\Program Files\Microsoft VS Code\bin\code.cmd + 带空格的工作区),
+			// 把参数交给 exec.Command 会拼出四条引号,cmd 剥掉整串首尾引号后路径被截断
+			// (见 proc_windows.go 的说明)。
+			return cmdLauncherCommand(exe, target)
 		}
 	}
 	return exec.Command(exe, target)
@@ -265,6 +267,11 @@ func openDirCmd(dir string) *exec.Cmd {
 
 // openDirWithSystem 用系统文件管理器打开目录(不等待,避免阻塞 UI)
 func openDirWithSystem(dir string) {
+	// 坏路径不交给 explorer:ShellExecute 失败时 shell32 会弹「Windows 找不到 'xxx' 文件」
+	// 对话框(见 openpath.go OpenExternal 的说明),这里静默跳过。
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return
+	}
 	// 历史坑:这里曾给 explorer 套 hideWindow 以防「借 cmd 中转时闪黑窗」,
 	// 结果 explorer 继承 SW_HIDE 后窗口完全不显示 → 用户看到的是「点了没反应」。
 	// explorer 是 GUI 程序,从 GUI 进程启动本来就不会弹控制台,无需任何隐藏标志。

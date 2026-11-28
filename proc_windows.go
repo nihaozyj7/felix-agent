@@ -39,6 +39,53 @@ func configureShellCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 }
 
+/* ================= 交给 cmd.exe 解释的命令行 =================
+ *
+ * 坑的真相(用 GetCommandLineW 实测过):os/exec 拼命令行时按 **CRT 规则**转义 ——
+ * 参数里的每个双引号都写成 `\"`。这对 msvcrt/CommandLineToArgvW 解析的程序是正解,
+ * 但 cmd.exe **不认识** `\"`:它看到的是一个反斜杠后面跟着一个引号,照样按自己的
+ * 「顺序配对」规则数引号。于是把一整段带引号的命令作为单个参数交给 cmd 时:
+ *   exec.Command("cmd", "/c", `start "" /b cmd /c "cd /d %TEMP% & ping ..."`)
+ * 实际命令行是
+ *   cmd /c "start \"\" /b cmd /c \"cd /d %TEMP% & ping ...\""
+ * 引号数量与位置全和 cmd 的期望错开,& 跑到引号外把命令劈成两段,
+ * start 的可执行目标被解析成空/`\` —— shell32 随即在 cmd.exe 进程里弹出标题为
+ * `\\` 的「Windows 找不到 '\\' 文件」对话框。这正是 go test ./... 每跑一次弹一次的噪音源。
+ *
+ * 同类问题还会影响「路径带空格」的启动器形式:
+ *   cmd.exe /c "C:\Program Files\x\code.cmd" "C:\ws\my conv"
+ * Go 只给含空格的参数各套一对引号,整串就有四条引号,cmd 走「剥掉整串首尾引号」的分支,
+ * 得到 `C:\Program Files\x\code.cmd" "C:\ws\my conv` —— 路径被截断,同样错。
+ *
+ * 正解是官方文档的 /s /c 形式:自己把整段命令再包一对引号,/s 让 cmd 只剥这一对外层
+ * 引号,内部引号原样交给目标程序(Windows 文件名禁用双引号,直接拼进去无需转义):
+ *   cmd /s /c ""C:\a b\x.cmd" "C:\c d""
+ */
+
+// cmdScriptCommand 用 cmd.exe 执行一个批处理脚本文件(探测不到 PowerShell 时的兜底 shell)。
+// 调用方不应再套 configureShellCommand —— 这里已带 CREATE_NO_WINDOW。
+func cmdScriptCommand(script string) *exec.Cmd {
+	cmd := exec.Command("cmd")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine:       `cmd /s /c ""` + script + `""`,
+		CreationFlags: createNoWindow,
+	}
+	return cmd
+}
+
+// cmdLauncherCommand 经 cmd.exe 执行 .cmd/.bat 启动器(PATH 里的 code.cmd 之类),
+// 并把 target 作为唯一参数传给它;启动器是控制台程序,必须隐藏窗口。
+// Args 只是给测试/日志看的形状,真正执行的命令行是 SysProcAttr.CmdLine。
+func cmdLauncherCommand(exe, target string) *exec.Cmd {
+	cmd := exec.Command("cmd.exe", "/s", "/c", exe, target)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine:       `cmd /s /c ""` + exe + `" "` + target + `""`,
+		HideWindow:    true,
+		CreationFlags: createNoWindow,
+	}
+	return cmd
+}
+
 // killProcessTree 强制终止 pid 的整棵进程树:
 // taskkill /T 递归结束子进程,/F 强制结束;taskkill 自身的控制台窗口同样隐藏。
 func killProcessTree(pid int) {

@@ -207,8 +207,10 @@ func newCmdShellCommand(command, ws string) (*exec.Cmd, func(), error) {
 		cleanup()
 		return nil, func() {}, err
 	}
-	cmd := exec.Command("cmd", "/c", script)
-	configureShellCommand(cmd)
+	// 不能写 exec.Command("cmd", "/c", script):Go 会把脚本路径里的引号转义成 `\"`,
+	// cmd 不认这种转义,临时目录含空格(& 之类元字符)时路径就被拆坏
+	// (见 proc_windows.go 的 cmdScriptCommand)。
+	cmd := cmdScriptCommand(script)
 	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	cmd.Dir = ws
 	return cmd, cleanup, nil

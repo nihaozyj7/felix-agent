@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -84,11 +85,50 @@ func TestStartCmdHiddenOnlyForConsoleLauncher(t *testing.T) {
 		return
 	}
 	cmd := startCmd(`C:\fake\code.cmd`, `C:\ws\conv-1`)
-	if len(cmd.Args) < 3 || cmd.Args[0] != "cmd.exe" || cmd.Args[1] != "/c" {
-		t.Fatalf("控制台启动器应经 cmd.exe /c 执行,实际 %v", cmd.Args)
-	}
 	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.HideWindow {
 		t.Fatalf("控制台启动器应设置隐藏窗口,实际 %+v", cmd.SysProcAttr)
+	}
+	if !strings.Contains(cmd.SysProcAttr.CmdLine, `"C:\fake\code.cmd"`) {
+		t.Fatalf("控制台启动器命令行应包含引号包裹的启动器路径,实际 %q", cmd.SysProcAttr.CmdLine)
+	}
+}
+
+// 控制台启动器(.cmd/.bat)的命令行必须走 cmd /s /c + 外层引号包裹:
+// os/exec 按 CRT 规则把内嵌引号转义成 `\"`,而 cmd.exe 不认这种转义,
+// 「启动器路径含空格 + 目标路径含空格」时拼出的四条引号会让 cmd 剥掉整串首尾引号、
+// 路径被截断(见 proc_windows.go 的说明)。这里断言两个带空格的路径各自被引号包裹。
+func TestStartCmdLauncherQuotingWithSpaces(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("仅 Windows 有 cmd.exe 中转")
+	}
+	exe := `C:\Program Files\Microsoft VS Code\bin\code.cmd`
+	target := `C:\Users\me\AppData\Roaming\Felix\workspace\my conv`
+	cmd := startCmd(exe, target)
+	if cmd.SysProcAttr == nil {
+		t.Fatalf("控制台启动器应带 SysProcAttr,实际 nil")
+	}
+	want := `cmd /s /c ""` + exe + `" "` + target + `""`
+	if cmd.SysProcAttr.CmdLine != want {
+		t.Fatalf("命令行不符合 /s /c 形式:\n期望 %q\n实际 %q", want, cmd.SysProcAttr.CmdLine)
+	}
+	if !cmd.SysProcAttr.HideWindow {
+		t.Fatalf("控制台启动器必须隐藏窗口,实际 %+v", cmd.SysProcAttr)
+	}
+}
+
+// 用 cmd.exe 执行临时批处理(兜底 shell)同样必须是 /s /c 形式,
+// 否则 %TEMP% 路径含空格/& 时脚本路径会被拆坏。
+func TestCmdScriptCommandQuoting(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("cmd 兜底 shell 只存在于 Windows")
+	}
+	script := `C:\Users\a b\AppData\Local\Temp\felix-cmd-1.cmd`
+	cmd := cmdScriptCommand(script)
+	if cmd.SysProcAttr == nil {
+		t.Fatalf("cmd 脚本命令应带 SysProcAttr,实际 nil")
+	}
+	if want := `cmd /s /c ""` + script + `""`; cmd.SysProcAttr.CmdLine != want {
+		t.Fatalf("命令行不符合 /s /c 形式:\n期望 %q\n实际 %q", want, cmd.SysProcAttr.CmdLine)
 	}
 }
 

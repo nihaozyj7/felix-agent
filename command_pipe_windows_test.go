@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -27,8 +28,12 @@ import (
 func TestRunCommandTimeoutWhenOrphanHoldsPipe(t *testing.T) {
 	ws := t.TempDir()
 	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
-	// 残留进程的 cwd 挪到 %TEMP%,避免占着测试临时目录导致清理失败
-	command := `cmd /c 'cd /d %TEMP% & start "" /b ping -n 5 127.0.0.1'`
+	// 残留进程的 cwd 挪到 %TEMP%,避免占着测试临时目录导致清理失败。
+	// 命令写成 PowerShell 单引号字符串、内层不带任何双引号:单引号里的 & 是字面量,
+	// PowerShell 把它整体作为一个参数交给 cmd /c(只加一对引号),cmd 剥掉这对外层
+	// 引号后正确地执行「cd + start」两段。旧写法内层用了单引号,而 cmd 不认单引号,
+	// 那段每次都必然报错,只是碰巧 start 还能跑起来。
+	command := `cmd /c 'cd /d %TEMP% & start /b ping -n 5 127.0.0.1'`
 	args, _ := json.Marshal(map[string]any{"command": command, "timeout": 3})
 
 	start := time.Now()
@@ -57,8 +62,16 @@ func TestProcessTreeKillsDetachedGrandchild(t *testing.T) {
 	}
 	defer pr.Close()
 
-	// cmd.exe 立即退出,孙进程 ping 长跑并继承写端(自己建管道,拿到确定的所有权)
-	cmd := exec.Command("cmd", "/c", `start "" /b cmd /c "cd /d %TEMP% & ping -n 300 127.0.0.1"`)
+	// cmd.exe 立即退出,孙进程 ping 长跑并继承写端(自己建管道,拿到确定的所有权)。
+	// 命令行由 SysProcAttr.CmdLine 直接给出,不经过 os/exec 的参数转义:
+	// os/exec 按 CRT 规则把内嵌双引号写成 `\"`,而 cmd.exe 不认这种转义(它按顺序数引号),
+	// 于是 & 跑到引号外、start 的目标解析成 `\`,shell32 就在这个 cmd.exe 进程里弹出
+	// 标题为 `\\` 的「Windows 找不到 '\\' 文件」对话框 —— 本仓 go test ./... 的固定噪音源。
+	// 详见 proc_windows.go 里 cmdScriptCommand 上方的说明。
+	cmd := exec.Command("cmd")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: `cmd /c start /b cmd /c "cd /d %TEMP% & ping -n 300 127.0.0.1"`,
+	}
 	cmd.Dir = ws
 	cmd.Stdout = pw
 	cmd.Stderr = pw
