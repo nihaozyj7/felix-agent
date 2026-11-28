@@ -1773,6 +1773,7 @@
   .skill-main,
   .tool-main { @apply flex-1 min-w-0; }
   .skill-name { @apply font-semibold; }
+  .skill-parent { @apply text-text-secondary font-normal; font-size: 0.82em; }
   .tool-desc { @apply text-text-secondary tracking-[0.01em]; font-size: 0.85em; }
   .skill-desc { @apply text-text-secondary tracking-[0.01em] text-[0.85em]; }
   .group-tag {
