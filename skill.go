@@ -34,7 +34,8 @@ type Skill struct {
 	Name        string `json:"name"`        // frontmatter name(回退为目录名)
 	Description string `json:"description"` // frontmatter description
 	Path        string `json:"path"`        // SKILL.md 绝对路径
-	Dir         string `json:"dir"`         // skill 目录名
+	Dir         string `json:"dir"`         // skill 目录(相对技能根;子技能形如 coding/new-project)
+	Parent      string `json:"parent"`      // 父技能目录名;一级技能为空
 	Source      string `json:"source"`      // "default"(AppData) | "user"(用户目录) | "workspace"(工作区)
 }
 
@@ -71,6 +72,8 @@ var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。
 // 目录结构约定为 assets/skills/<技能名>/<文件名>:SKILL.md 是正文,其余是附属资源。
+// 支持一层子技能:assets/skills/<技能名>/<子技能名>/SKILL.md,落地后子技能是父技能
+// 目录下的子目录(见 scanSkills),表里的 key 统一用相对路径(如 coding/new-project)。
 func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 	skills := map[string]string{}
 	extras := map[string]map[string][]byte{}
@@ -83,15 +86,16 @@ func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 			return nil
 		}
 		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) != 2 {
-			return nil // 只认 <技能名>/<文件> 两层
+		if len(parts) < 2 || len(parts) > 3 {
+			return nil // 只认 <技能名>/<文件> 与 <技能名>/<子技能>/<文件>
 		}
 		data, readErr := builtinSkillAssets.ReadFile(p)
 		if readErr != nil {
 			log.Printf("读取内置技能资源失败 %s: %v", p, readErr)
 			return nil
 		}
-		name, file := parts[0], parts[1]
+		name := strings.Join(parts[:len(parts)-1], "/")
+		file := parts[len(parts)-1]
 		if strings.EqualFold(file, "SKILL.md") {
 			skills[name] = string(data)
 			return nil
@@ -140,7 +144,7 @@ func ensureBuiltinSkillsIn(root string) {
 		return
 	}
 	for name, content := range builtinSkills {
-		dir := filepath.Join(root, name)
+		dir := filepath.Join(root, filepath.FromSlash(name))
 		writeBuiltinFile(filepath.Join(dir, "SKILL.md"), []byte(content), builtinSkillLegacy[name])
 		for file, data := range builtinSkillExtras[name] {
 			writeBuiltinFile(filepath.Join(dir, file), data, builtinSkillExtraLegacy[name][file])
@@ -250,6 +254,9 @@ func skillSourceOf(root, ws string) string {
 }
 
 // scanSkills 扫描全部 skill 目录,返回解析出的 skill 列表。
+// 支持一层子技能:除 <root>/<技能名>/SKILL.md 外,还扫 <root>/<技能名>/<子技能名>/SKILL.md,
+// 子技能登记 Parent(父目录名),索引里缩进挂在父技能下——父技能是通用纪律、
+// 子技能是按情境细分的指引(如 coding → new-project / existing-project)。
 // 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的);
 // cfg.DisabledSkills 中的技能名被过滤(设置界面可停用,不再注入索引/可加载)。
 func scanSkills(cfg Settings, ws string) []Skill {
@@ -268,20 +275,17 @@ func scanSkills(cfg Settings, ws string) []Skill {
 			if !e.IsDir() {
 				continue
 			}
-			path := filepath.Join(root, e.Name(), "SKILL.md")
-			if _, err := os.Stat(path); err != nil {
-				continue
-			}
-			data, err := os.ReadFile(path)
+			scanSkillDir(root, e.Name(), "", src, byName)
+			subs, err := os.ReadDir(filepath.Join(root, e.Name()))
 			if err != nil {
 				continue
 			}
-			name, desc := parseSkillFrontmatter(string(data), e.Name())
-			if name == "" {
-				continue
+			for _, sub := range subs {
+				if !sub.IsDir() {
+					continue
+				}
+				scanSkillDir(root, e.Name(), sub.Name(), src, byName)
 			}
-			// 同名覆盖:后面(高优先级)覆盖前面
-			byName[name] = Skill{Name: name, Description: desc, Path: path, Dir: e.Name(), Source: src}
 		}
 	}
 	out := make([]Skill, 0, len(byName))
@@ -291,8 +295,44 @@ func scanSkills(cfg Settings, ws string) []Skill {
 		}
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	sort.Slice(out, func(i, j int) bool { return skillSortKey(out[i]) < skillSortKey(out[j]) })
 	return out
+}
+
+// scanSkillDir 读取并登记一个技能目录(sub 为空表示一级技能,非空表示父目录下的子技能)。
+func scanSkillDir(root, parent, sub, src string, byName map[string]Skill) {
+	dirName := parent
+	fallback := parent
+	if sub != "" {
+		dirName = parent + "/" + sub
+		fallback = sub
+	}
+	path := filepath.Join(root, filepath.FromSlash(dirName), "SKILL.md")
+	if _, err := os.Stat(path); err != nil {
+		return // 不是技能目录(如只有子技能的容器目录)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	name, desc := parseSkillFrontmatter(string(data), fallback)
+	if name == "" {
+		return
+	}
+	s := Skill{Name: name, Description: desc, Path: path, Dir: dirName, Source: src}
+	if sub != "" {
+		s.Parent = parent
+	}
+	byName[name] = s // 同名覆盖:后扫的(高优先级)覆盖先扫的
+}
+
+// skillSortKey 排序键:父技能与其子技能相邻且父在前,其余按名称。
+func skillSortKey(s Skill) string {
+	first := s.Parent
+	if first == "" {
+		first = s.Name
+	}
+	return first + "\x00" + s.Name
 }
 
 // parseSkillFrontmatter 解析 SKILL.md 开头 --- frontmatter ---(yaml 简化解析:name/description)
@@ -351,6 +391,9 @@ func skillIndexText(cfg Settings, ws string) string {
 	sb.WriteString("## 可用技能(Skill)\n以下技能已就绪,需要时用 use_skill 工具加载正文:\n")
 	for _, s := range skills {
 		line := "- " + s.Name
+		if s.Parent != "" {
+			line = "  - " + s.Name + "(" + s.Parent + " 的子技能)"
+		}
 		if s.Description != "" {
 			line += ": " + s.Description
 		}
@@ -391,7 +434,7 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"skill": { "type": "string", "description": "技能名(与 system prompt 索引中的名称一致)" }
+				"skill": { "type": "string", "description": "技能名(与 system prompt 索引中的名称一致;子技能直接写其名称,如 new-project)" }
 			},
 			"required": ["skill"]
 		}`),
