@@ -27,8 +27,22 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "优先 edit") {
 		t.Errorf("正文缺少工作流关键工具 edit")
 	}
-	if !strings.Contains(content, "go test ./...") {
-		t.Errorf("正文缺少验证示例 go test ./...")
+	// 验证命令必须来自项目本身,不能写死成某个语言/某个项目的命令——
+	// 技能会用在各种项目里,写死的命令会让模型在别的项目里跑错检查,
+	// 甚至把项目里本来就红的存量失败当成本次改动弄红的。
+	if !strings.Contains(content, "验证口径") {
+		t.Errorf("正文缺少「验证口径」节(说明命令从项目里读)")
+	}
+	for _, hard := range []string{"go test ./...", "go vet ./...", "npm run build"} {
+		if strings.Contains(content, hard) {
+			t.Errorf("正文不应写死验证命令 %q,应改为从项目里读", hard)
+		}
+	}
+	// 项目类型决定先做架构决策还是先探索,这两条路都必须写清,否则模型会拿同一套流程套所有项目。
+	for _, key := range []string{"判定项目类型", "A. 新项目", "B. 现有项目"} {
+		if !strings.Contains(content, key) {
+			t.Errorf("正文缺少 %q 一节", key)
+		}
 	}
 	if !strings.Contains(content, "plan.md") {
 		t.Errorf("正文缺少需求清单 plan.md")
