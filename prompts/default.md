@@ -145,7 +145,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 # [tool.use_skill]
 
-加载一个技能的完整正文到当前回合。skill 为技能名(与 system prompt 索引中的名称一致)。
+加载一个技能的完整正文到当前回合。skill 为技能名(与 system prompt 索引中的名称一致;索引里缩进列出的子技能直接写其名称,如 new-project)。
 
 # [tool.web_fetch]
 

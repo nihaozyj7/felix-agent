@@ -204,10 +204,16 @@ func (a *App) GetBgTask(ctx context.Context, id string) (agent.BgTask, error) {
 }
 
 // LoadSkill 加载指定技能的完整指引正文;未找到返回错误。
+// name 可以是技能名(new-project),也可以带父技能前缀(coding/new-project)或目录路径。
 func (a *App) LoadSkill(ctx context.Context, name, ws string) (string, error) {
 	cfg := a.loadSettings()
+	want := strings.TrimSpace(name)
+	short := want
+	if i := strings.LastIndexAny(want, "/\\"); i >= 0 {
+		short = want[i+1:]
+	}
 	for _, s := range scanSkills(cfg, ws) {
-		if s.Name == name {
+		if s.Name == short || s.Dir == strings.ReplaceAll(want, "\\", "/") {
 			body := loadSkillBody(s.Path)
 			if body == "" {
 				return "", fmt.Errorf("技能 %s 正文为空", name)
