@@ -505,9 +505,11 @@ func (a *App) OpenWorkspaceInExplorer(convId string) string {
 	return ws
 }
 
-// OpenDirInExplorer 在系统资源管理器中打开指定目录(设置界面点击技能目录路径等)
+// OpenDirInExplorer 在系统资源管理器中打开指定目录(设置界面点击技能目录路径等)。
+// 目录不存在时返回 false:绝不把不存在的路径交给 explorer(会弹出
+// 「Windows 找不到 'xxx' 文件」对话框,见 openpath.go OpenExternal 的说明)。
 func (a *App) OpenDirInExplorer(path string) bool {
-	if path == "" {
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return false
 	}
 	openDirWithSystem(path)
