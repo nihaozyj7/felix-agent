@@ -1,0 +1,102 @@
+/**
+ * 后台任务面板(命令工具 background:true 启动的长驻进程)。
+ *
+ * 数据由 ChatPane 轮询维护(ListBackgroundTasks)、本组件只做展示与交互:
+ * 运行中的任务排前面并可「结束」,已退出的保留在列表里供确认退出码。
+ * 面板打开期间自行每秒刷新一次「已运行时长」,不牵动父组件重渲染。
+ */
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import type { WailsBgTask } from '../wails.d';
+import { formatDuration } from '../utils/duration';
+
+const props = defineProps<{
+  tasks: WailsBgTask[];
+  /** 正在结束的任务 id(空串 = 无进行中的结束请求) */
+  busyId: string;
+  /** 上一次结束失败的提示(空串 = 无) */
+  error: string;
+  onKill: (taskId: string) => void;
+  onClose: () => void;
+}>();
+
+/* 运行时长每秒走一格:只在面板打开时计时(面板由 v-if 控制,卸载即清) */
+const nowMs = ref(Date.now());
+let ticker: number | undefined;
+onMounted(() => {
+  ticker = window.setInterval(() => (nowMs.value = Date.now()), 1000);
+});
+onBeforeUnmount(() => {
+  if (ticker !== undefined) window.clearInterval(ticker);
+});
+
+/* Esc 关闭 */
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') props.onClose();
+};
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+
+/** 运行中的任务数(标题用) */
+const runningCount = () => props.tasks.filter((t) => t.running).length;
+</script>
+
+<template>
+  <div class="fixed inset-0 z-30" @click="onClose" />
+  <div
+    class="absolute right-0 top-full mt-1 z-40 w-[440px] max-w-[86vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    role="dialog"
+    aria-label="后台任务"
+  >
+    <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
+      <span class="text-xs font-semibold">后台任务</span>
+      <span class="text-[11px] text-text-secondary">
+        {{ runningCount() > 0 ? `运行中 ${runningCount()} 个` : '没有运行中的任务' }}
+      </span>
+      <div class="flex-1"></div>
+      <button
+        class="w-6 h-6 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text"
+        title="关闭"
+        aria-label="关闭后台任务面板"
+        @click="onClose"
+      >
+        ✕
+      </button>
+    </div>
+    <div v-if="error" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)]">{{ error }}</div>
+    <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll max-h-[360px]">
+      <div v-if="tasks.length === 0" class="px-3 py-8 text-center text-[13px] text-text-secondary">
+        当前对话没有后台任务<br />
+        <span class="text-[11px] opacity-70">模型用 background:true 执行的命令会出现在这里</span>
+      </div>
+      <div
+        v-for="t in tasks"
+        :key="t.id"
+        class="flex items-start gap-2 px-2 py-2 rounded hover:bg-hover-overlay"
+      >
+        <span
+          class="flex-none mt-0.5 text-[10px] leading-4 rounded px-1.5"
+          :class="t.running ? 'text-success bg-[rgba(30,142,90,0.15)]' : 'text-text-secondary bg-hover-overlay'"
+        >{{ t.running ? '运行中' : '已退出' }}</span>
+        <div class="flex-1 min-w-0">
+          <div class="text-xs text-text font-mono truncate" :title="t.command">{{ t.command }}</div>
+          <div class="text-[11px] text-text-secondary mt-0.5">
+            pid {{ t.pid }} ·
+            <template v-if="t.running">已运行 {{ formatDuration(nowMs - t.startedMs) }}</template>
+            <template v-else>退出码 {{ t.exitCode }}</template>
+            <span class="opacity-60"> · {{ t.id }}</span>
+          </div>
+        </div>
+        <button
+          v-if="t.running"
+          class="flex-none px-2 h-6 rounded text-[11px] border border-border text-text-secondary hover:bg-hover-overlay hover:text-danger disabled:opacity-45 disabled:cursor-default"
+          :disabled="!!busyId"
+          :title="`结束任务 ${t.id}`"
+          @click="onKill(t.id)"
+        >
+          {{ busyId === t.id ? '结束中…' : '结束' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

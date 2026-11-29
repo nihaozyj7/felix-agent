@@ -234,6 +234,21 @@ export interface WailsConvSnapshot {
   messages: unknown; // 前端 ChatMessage[]
 }
 
+/** 后台任务(命令工具 background:true 启动的长驻进程)的展示快照 */
+export interface WailsBgTask {
+  id: string;
+  command: string;
+  pid: number;
+  /** 是否仍在运行 */
+  running: boolean;
+  /** 退出码(仅 running=false 时有意义) */
+  exitCode: number;
+  /** 启动时刻(unix 毫秒),前端据此算已运行时长 */
+  startedMs: number;
+  /** 状态展示文本(运行中(pid…,已运行…)/已退出(退出码 N)) */
+  status: string;
+}
+
 /** UI 状态存储(localStorage 的后端替代):一次性读取的全部键值 */
 export interface WailsUIStateSnapshot {
   values: Record<string, string>;
@@ -358,6 +373,11 @@ declare global {
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
     /** 记录该对话当前使用的模型(切换模型后,正在跑的工具循环下一轮即改用新模型) */
     SetConversationModel: (convId: string, model: string) => Promise<void>;
+          /* 后台任务(命令工具 background:true 启动的长驻进程) */
+          /** 列出该对话的后台任务(运行中在前;无任务返回空数组) */
+          ListBackgroundTasks: (convId: string) => Promise<WailsBgTask[]>;
+          /** 手动结束一个后台任务(面板「结束」按钮);约 3 秒未退出则 reject */
+          KillBackgroundTask: (convId: string, taskId: string) => Promise<string>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

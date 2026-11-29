@@ -246,6 +246,14 @@
     @apply border border-border text-text;
   }
 
+  /* ---- 后台任务按钮上的运行中数量徽标 ----
+     只有真在跑时才出现,所以用实色主色圆点:一眼看出「有活没干完」 */
+  .bg-task-badge {
+    @apply ml-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[10px] leading-[15px]
+      text-center font-semibold text-white;
+    background: var(--status);
+  }
+
   /* ---- 「打开工作区」拆分按钮 ----
    * 左侧主体:点击立刻用当前选用的方式打开;右侧箭头:展开下拉换打开方式。
    * 两段拼成一个整体(共用外边框,中间一条分隔线),避免两个按钮看起来各自独立。
