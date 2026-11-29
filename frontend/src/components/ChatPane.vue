@@ -170,7 +170,10 @@ const refreshBgTasks = async () => {
     bgTasks.value = await api.ListBackgroundTasks(props.convId);
   } catch {
     /* 轮询失败不打扰用户:下一轮自愈 */
+    return;
   }
+  // 任务清空(全部退出/被结束)后收起面板,避免下次出现任务时残留展开态
+  if (bgTasks.value.length === 0) bgPanelOpen.value = false;
 };
 
 /** 结束一个后台任务,随后刷新列表 */
@@ -248,8 +251,8 @@ defineExpose({ jumpToMsg, focusComposer });
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
       <div class="flex-none flex items-center gap-2">
-        <!-- 后台任务:常驻按钮,点开看本对话还在跑的长驻进程并可手动结束 -->
-        <div class="relative flex items-center">
+        <!-- 后台任务:仅当本对话有后台任务时才出现,点开看长驻进程并可手动结束 -->
+        <div v-if="bgTasks.length > 0" class="relative flex items-center">
           <button
             class="pane-btn"
             :class="bgPanelOpen ? 'is-open' : ''"
