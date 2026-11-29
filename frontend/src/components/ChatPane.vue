@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import { segmentsToText } from '../streamModel';
 import {
@@ -10,10 +10,12 @@ import {
   FolderPlusIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
+  RunIcon,
 } from './icons';
-import type { WailsWorkspaceOpener } from '../wails.d';
+import type { WailsBgTask, WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
+import BgTasksPanel from './BgTasksPanel.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
 import FormPanel from './FormPanel.vue';
@@ -145,6 +147,74 @@ const openWorkspaceNow = () => {
   props.onOpenWorkspaceWith(props.workspaceOpener.id);
 };
 
+/* ---------- 后台任务(命令工具 background:true 启动的长驻进程) ----------
+ * 列表由本组件轮询维护(按钮上的运行中数量、面板内容共用同一份数据),
+ * 避免面板开着/关着各有一处轮询。结束任务走宿主 KillBackgroundTask,
+ * 与模型调用 background(action=kill) 同一套终止口径。 */
+const bgTasks = ref<WailsBgTask[]>([]);
+const bgPanelOpen = ref(false);
+const bgBusyId = ref('');
+const bgError = ref('');
+
+/** 运行中的后台任务数(按钮徽标) */
+const runningBgCount = computed(() => bgTasks.value.filter((t) => t.running).length);
+
+/** 拉一次本对话的后台任务快照(浏览器预览模式无 window.go,静默跳过) */
+const refreshBgTasks = async () => {
+  const api = window.go?.main?.App;
+  if (!api?.ListBackgroundTasks || !props.convId) {
+    bgTasks.value = [];
+    return;
+  }
+  try {
+    bgTasks.value = await api.ListBackgroundTasks(props.convId);
+  } catch {
+    /* 轮询失败不打扰用户:下一轮自愈 */
+  }
+};
+
+/** 结束一个后台任务,随后刷新列表 */
+const killBgTask = async (taskId: string) => {
+  const api = window.go?.main?.App;
+  if (!api?.KillBackgroundTask || bgBusyId.value) return;
+  bgBusyId.value = taskId;
+  bgError.value = '';
+  try {
+    await api.KillBackgroundTask(props.convId, taskId);
+  } catch (e) {
+    bgError.value = String((e as Error)?.message || e);
+  } finally {
+    bgBusyId.value = '';
+    await refreshBgTasks();
+  }
+};
+
+const toggleBgPanel = () => {
+  bgPanelOpen.value = !bgPanelOpen.value;
+  if (bgPanelOpen.value) {
+    bgError.value = '';
+    void refreshBgTasks();
+  }
+};
+
+/* 常驻轮询:3 秒一次(数据量极小),切对话时立刻刷新一次 */
+let bgTimer: number | undefined;
+onMounted(() => {
+  void refreshBgTasks();
+  bgTimer = window.setInterval(() => void refreshBgTasks(), 3000);
+});
+onBeforeUnmount(() => {
+  if (bgTimer !== undefined) window.clearInterval(bgTimer);
+});
+watch(
+  () => props.convId,
+  () => {
+    bgPanelOpen.value = false;
+    bgTasks.value = [];
+    void refreshBgTasks();
+  }
+);
+
 /* 消息列表实例:跳转到指定消息(长列表虚拟滚动下需由列表自行扩窗再定位) */
 const listRef = ref<{ scrollToMessage?: (id: string) => void } | null>(null);
 
@@ -178,6 +248,30 @@ defineExpose({ jumpToMsg, focusComposer });
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
       <div class="flex-none flex items-center gap-2">
+        <!-- 后台任务:常驻按钮,点开看本对话还在跑的长驻进程并可手动结束 -->
+        <div class="relative flex items-center">
+          <button
+            class="pane-btn"
+            :class="bgPanelOpen ? 'is-open' : ''"
+            :title="runningBgCount > 0 ? `后台任务(${runningBgCount} 个运行中)` : '后台任务'"
+            aria-label="后台任务"
+            aria-haspopup="dialog"
+            :aria-expanded="bgPanelOpen"
+            @click="toggleBgPanel"
+          >
+            <RunIcon />
+            <span class="pane-btn-label">后台任务</span>
+            <span v-if="runningBgCount > 0" class="bg-task-badge">{{ runningBgCount }}</span>
+          </button>
+          <BgTasksPanel
+            v-if="bgPanelOpen"
+            :tasks="bgTasks"
+            :busy-id="bgBusyId"
+            :error="bgError"
+            :on-kill="killBgTask"
+            :on-close="() => (bgPanelOpen = false)"
+          />
+        </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">
           <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
