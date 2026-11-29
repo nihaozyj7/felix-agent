@@ -261,6 +261,81 @@ func (a *App) killAllBackground() {
 	}
 }
 
+/* ---------------- 前端「后台任务」面板(宿主侧 API) ---------------- */
+
+// BgTaskInfo 后台任务的展示快照(前端面板用,不含输出正文)。
+type BgTaskInfo struct {
+	Id        string `json:"id"`
+	Command   string `json:"command"`
+	Pid       int    `json:"pid"`
+	Running   bool   `json:"running"`
+	ExitCode  int    `json:"exitCode"`
+	StartedMs int64  `json:"startedMs"` // 启动时刻(unix 毫秒),前端据此显示运行时长
+	Status    string `json:"status"`    // 状态展示文本(运行中/已退出)
+}
+
+// ListBackgroundTasks 列出某对话的后台任务:运行中的排在前面,同组按启动时间倒序。
+// convId 为空视为不筛选(前端总会传当前对话 id);没有任务时返回空切片而非 nil,
+// 让前端拿到的始终是数组。
+func (a *App) ListBackgroundTasks(convId string) []BgTaskInfo {
+	a.bgMu.Lock()
+	list := make([]*bgTask, 0, len(a.bgTasks))
+	for _, t := range a.bgTasks {
+		if convId == "" || t.convId == convId {
+			list = append(list, t)
+		}
+	}
+	a.bgMu.Unlock()
+
+	out := make([]BgTaskInfo, 0, len(list))
+	for _, t := range list {
+		exited, code := t.ExitInfo()
+		out = append(out, BgTaskInfo{
+			Id:        t.id,
+			Command:   t.command,
+			Pid:       t.pid,
+			Running:   !exited,
+			ExitCode:  code,
+			StartedMs: t.started.UnixMilli(),
+			Status:    t.statusText(),
+		})
+	}
+	// 运行中的优先(用户点开面板就是想看谁还在跑),其余按启动时间新→旧
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Running != out[j].Running {
+			return out[i].Running
+		}
+		return out[i].StartedMs > out[j].StartedMs
+	})
+	return out
+}
+
+// KillBackgroundTask 手动结束本对话的一个后台任务(前端面板的「结束任务」按钮)。
+// 口径与 background(action=kill) 一致:最多等 3 秒,仍未退出就报错。
+func (a *App) KillBackgroundTask(convId, taskId string) (string, error) {
+	a.bgMu.Lock()
+	t, ok := a.bgTasks[taskId]
+	a.bgMu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("未找到后台任务 %s(任务 id 错误或已被清理)", taskId)
+	}
+	if convId != "" && t.convId != convId {
+		return "", fmt.Errorf("拒绝:后台任务 %s 不属于当前对话", taskId)
+	}
+	if exited, exitCode := t.ExitInfo(); exited {
+		return fmt.Sprintf("任务 %s 已退出(退出码 %d),无需结束", taskId, exitCode), nil
+	}
+	pid := t.pid
+	t.killTree()
+	select {
+	case <-t.Done():
+		_, exitCode := t.ExitInfo()
+		return fmt.Sprintf("已结束任务 %s(pid=%d,退出码 %d)", taskId, pid, exitCode), nil
+	case <-time.After(3 * time.Second):
+		return "", fmt.Errorf("结束信号已发送,但进程(pid=%d)未在 3 秒内退出", pid)
+	}
+}
+
 /* ---------------- 启动与三个管理工具 ---------------- */
 
 // startBackgroundTask 后台启动命令:立即注册任务并返回任务 id。
