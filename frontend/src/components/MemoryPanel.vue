@@ -1,13 +1,16 @@
 /**
- * 记忆面板(顶栏「记忆」按钮):查看与编辑工作区记忆(MEMORY.md)与全局记忆。
+ * 记忆弹层(顶栏「记忆」按钮):查看与编辑工作区记忆(MEMORY.md)与全局记忆。
  *
- * 记忆每轮全量注入 system prompt,平时由模型侧的 memory 工具维护;本面板给用户
+ * 记忆每轮全量注入 system prompt,平时由模型侧的 memory 工具维护;本层给用户
  * 一个直接改同一份文件的门——保存后下一轮对话即生效(宿主每轮重新读盘组装
  * system prompt),不必重启对话或重新加载工作区。
  * 两个 tab 各自保留未保存的草稿,来回切换不丢。
+ * 经 Portal 挂到 body:消息列表的 content-visibility 会改变 fixed 的参照系。
  */
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import Portal from './Portal.vue';
+import { CloseIcon } from './icons';
 import type { WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 
 const props = defineProps<{
@@ -68,6 +71,7 @@ const switchTab = (scope: Scope) => {
   active.value = scope;
   error.value = '';
   hint.value = '';
+  closeArmed = false;
 };
 
 /** 丢弃草稿,回到该份记忆已保存的内容 */
@@ -76,6 +80,7 @@ const restore = () => {
   drafts[active.value] = current.value.content;
   error.value = '';
   hint.value = '';
+  closeArmed = false;
 };
 
 const save = async () => {
@@ -89,6 +94,7 @@ const save = async () => {
     if (snap.value) snap.value[active.value] = file;
     drafts[active.value] = file.content;
     hint.value = '已保存,下一轮对话即生效';
+    closeArmed = false;
   } catch (e) {
     error.value = String((e as Error)?.message || e);
   } finally {
@@ -96,16 +102,19 @@ const save = async () => {
   }
 };
 
-/* Esc 关闭:草稿有改动时按两次才关(第一次只提示),避免手滑丢改动 */
-let escArmed = false;
-const onKey = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return;
-  if (dirty.value && !escArmed) {
-    escArmed = true;
-    hint.value = '有未保存的改动:再按一次 Esc 放弃改动并关闭,或先点保存/还原';
+/* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
+let closeArmed = false;
+const tryClose = () => {
+  if (dirty.value && !closeArmed) {
+    closeArmed = true;
+    hint.value = '有未保存的改动:再点一次关闭(或按一次 Esc)放弃改动,或先点保存/还原';
     return;
   }
   props.onClose();
+};
+
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') tryClose();
 };
 onMounted(() => {
   void load();
@@ -115,76 +124,97 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <div class="fixed inset-0 z-30" @click="onClose" />
-  <div
-    class="absolute right-0 top-full mt-1 z-40 w-[600px] max-w-[92vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
-    role="dialog"
-    aria-label="记忆"
-  >
-    <div class="flex-none flex items-center gap-1 px-2 py-1.5 border-b border-border">
-      <button
-        v-for="t in tabs"
-        :key="t.scope"
-        class="mem-tab"
-        :class="t.scope === active ? 'is-active' : ''"
-        :aria-pressed="t.scope === active"
-        @click="switchTab(t.scope)"
+  <Portal>
+    <div class="overlay" @click="tryClose">
+      <div
+        class="dialog mem-dialog"
+        style="width: min(820px, 92vw); height: min(78vh, 720px)"
+        role="dialog"
+        aria-label="记忆"
+        @click.stop
       >
-        {{ t.label }}
-        <span
-          v-if="snap && drafts[t.scope] !== snap[t.scope].content"
-          class="ml-1 inline-block w-1.5 h-1.5 rounded-full align-middle"
-          style="background: var(--status)"
-          title="有未保存的改动"
-        ></span>
-      </button>
-      <div class="flex-1"></div>
-      <button
-        class="w-6 h-6 rounded flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text"
-        title="关闭"
-        aria-label="关闭记忆面板"
-        @click="onClose"
-      >
-        ✕
-      </button>
+        <div class="dialog-head">
+          <span class="mem-title"><span class="mono">MEMORY</span>记忆</span>
+          <div class="mem-tabs" role="tablist" aria-label="记忆范围">
+            <button
+              v-for="t in tabs"
+              :key="t.scope"
+              class="mem-tab"
+              :class="t.scope === active ? 'is-active' : ''"
+              role="tab"
+              :aria-selected="t.scope === active"
+              @click="switchTab(t.scope)"
+            >
+              {{ t.label }}
+              <span
+                v-if="snap && drafts[t.scope] !== snap[t.scope].content"
+                class="mem-dot"
+                title="有未保存的改动"
+              ></span>
+            </button>
+          </div>
+          <button class="icon-btn" title="关闭" aria-label="关闭记忆面板" @click="tryClose">
+            <CloseIcon />
+          </button>
+        </div>
+        <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
+        <div v-else class="dialog-body">
+          <div class="mem-path" :title="current?.path || ''">{{ current?.path || '—' }}</div>
+          <div class="mem-edit">
+            <textarea
+              v-model="draft"
+              class="mem-area"
+              spellcheck="false"
+              placeholder="暂无记忆内容:每行一条,模型每一轮对话都会读到它"
+              aria-label="记忆内容"
+            ></textarea>
+          </div>
+          <div v-if="error" class="mem-note is-error">{{ error }}</div>
+          <div v-else-if="hint" class="mem-note is-hint">{{ hint }}</div>
+          <div class="mem-foot">
+            <span class="mem-budget" :class="overBudget ? 'is-over' : ''">
+              已用 {{ used }} / {{ budget }} 字节{{ overBudget ? '(超出上限,请精简后再保存)' : '' }}
+            </span>
+            <div class="flex-1"></div>
+            <button class="mem-action" :disabled="!dirty || saving" title="丢弃改动,回到已保存的内容" @click="restore">
+              还原
+            </button>
+            <button
+              class="mem-action is-primary"
+              :disabled="!dirty || saving || overBudget"
+              title="保存后下一轮对话即生效"
+              @click="save"
+            >
+              {{ saving ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div v-if="loadError" class="px-3 py-8 text-center text-[13px] text-text-secondary">{{ loadError }}</div>
-    <template v-else>
-      <div class="flex-none px-3 pt-2 text-[11px] text-text-secondary">
-        <span class="truncate" :title="current?.path || ''">{{ current?.path || '—' }}</span>
-      </div>
-      <div class="px-3 py-2">
-        <textarea
-          v-model="draft"
-          class="mem-area"
-          spellcheck="false"
-          placeholder="暂无记忆内容:每行一条,模型每一轮对话都会读到它"
-          aria-label="记忆内容"
-        ></textarea>
-      </div>
-      <div v-if="error" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)]">{{ error }}</div>
-      <div v-else-if="hint" class="flex-none px-3 py-1.5 text-[11px] text-success">{{ hint }}</div>
-      <div class="flex-none flex items-center gap-2 px-3 py-2 border-t border-border">
-        <span class="text-[11px]" :class="overBudget ? 'text-danger' : 'text-text-secondary'">
-          已用 {{ used }} / {{ budget }} 字节{{ overBudget ? '(超出上限,请精简后再保存)' : '' }}
-        </span>
-        <div class="flex-1"></div>
-        <button class="mem-action" :disabled="!dirty || saving" title="丢弃改动,回到已保存的内容" @click="restore">还原</button>
-        <button
-          class="mem-action is-primary"
-          :disabled="!dirty || saving || overBudget"
-          title="保存后下一轮对话即生效"
-          @click="save"
-        >
-          {{ saving ? '保存中…' : '保存' }}
-        </button>
-      </div>
-    </template>
-  </div>
+  </Portal>
 </template>
 
 <style scoped>
+/* 标题:与设置弹层同款「英文小标 + 中文名」 */
+.mem-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+}
+.mem-title .mono {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--status);
+}
+
 /* tab:与顶栏按钮同款细边框轮廓,选中态用主色描边区分 */
+.mem-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 14px;
+}
 .mem-tab {
   display: inline-flex;
   align-items: center;
@@ -205,24 +235,87 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   border-color: var(--border);
   color: var(--text);
 }
+.mem-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--status);
+}
 
-/* 编辑区:等宽字体便于按行看条目,竖直可滚,不撑破面板 */
+/* 路径行:单行省略,弹层变宽后仍不换行挤占编辑区 */
+.mem-path {
+  flex: none;
+  padding: 8px 14px 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 编辑区:等宽字体便于按行看条目;高度跟随弹层,不再需要手动 resize 拖拽 */
+.mem-edit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 8px 14px 10px;
+}
 .mem-area {
+  flex: 1;
   width: 100%;
-  height: 260px;
-  resize: vertical;
-  padding: 8px 10px;
+  resize: none;
+  padding: 10px 12px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--weak-card, rgba(127, 127, 127, 0.08));
   color: var(--text);
   font-family: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.7;
   outline: none;
 }
 .mem-area:focus {
   border-color: var(--status);
+}
+
+.mem-note {
+  flex: none;
+  padding: 4px 14px 6px;
+  font-size: 11px;
+}
+.mem-note.is-error {
+  color: var(--danger, #e5484d);
+}
+.mem-note.is-hint {
+  color: var(--success, #30a46c);
+}
+
+.mem-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.mem-budget {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.mem-budget.is-over {
+  color: var(--danger, #e5484d);
+}
+
+.mem-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .mem-action {

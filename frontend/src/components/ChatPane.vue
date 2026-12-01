@@ -129,11 +129,9 @@ const props = defineProps<{
   alignTarget?: { id: string; seq: number } | null;
 }>();
 
-/* 记忆面板开关:打开时才向后端取两份记忆,内容由 MemoryPanel 自行读写 */
+/* 记忆弹层:打开时才向后端取两份记忆,内容由 MemoryPanel 自行读写;
+ * 关闭由弹层自己处理(遮罩/✕/Esc),按钮只负责打开——弹层的遮罩会盖住本按钮 */
 const memPanelOpen = ref(false);
-const toggleMemPanel = () => {
-  memPanelOpen.value = !memPanelOpen.value;
-};
 
 /* 对话导航浮层开关 */
 const navOpen = ref(false);
@@ -293,7 +291,7 @@ defineExpose({ jumpToMsg, focusComposer });
             aria-label="记忆"
             aria-haspopup="dialog"
             :aria-expanded="memPanelOpen"
-            @click="toggleMemPanel"
+            @click="memPanelOpen = true"
           >
             <MemoryIcon />
             <span class="pane-btn-label">记忆</span>
