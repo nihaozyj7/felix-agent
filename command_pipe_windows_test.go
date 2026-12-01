@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -101,5 +102,85 @@ func TestProcessTreeKillsDetachedGrandchild(t *testing.T) {
 	case <-eof:
 	case <-time.After(10 * time.Second):
 		t.Fatalf("超时后管道仍未关闭:孙进程未被 Job Object 杀掉")
+	}
+}
+
+// edgeProbeMarker 探针用的 profile 目录名,同时作为清理时的匹配关键字。
+const edgeProbeMarker = "felix_residue_probe"
+
+// writeEdgeProbe 在工作区里写一个探针脚本:node 拉起 headless Edge 后自己正常退出,
+// 模拟「验证脚本跑完留下浏览器」。返回 profile 目录,收尾交给 cleanupEdgeProbe。
+func writeEdgeProbe(t *testing.T, ws string) string {
+	t.Helper()
+	profile := filepath.Join(os.TempDir(), edgeProbeMarker)
+	logical := strings.ReplaceAll(filepath.ToSlash(profile), `'`, `\'`)
+	probe := `import { spawn } from 'node:child_process';
+const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+spawn(edge, ['--headless=new', '--disable-gpu', '--no-first-run', '--user-data-dir=' + '` + logical + `', 'about:blank'], { stdio: 'ignore' });
+setTimeout(() => process.exit(0), 4000);
+`
+	if err := os.WriteFile(filepath.Join(ws, "probe.mjs"), []byte(probe), 0o644); err != nil {
+		t.Fatalf("写探针脚本: %v", err)
+	}
+	return profile
+}
+
+// cleanupEdgeProbe 清掉探针留下的 Edge(按唯一 profile 目录匹配,不碰用户自己的浏览器)。
+func cleanupEdgeProbe(profile string) {
+	_ = exec.Command("powershell", "-NoProfile", "-Command",
+		`Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*`+edgeProbeMarker+`*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`).Run()
+	_ = os.RemoveAll(profile)
+}
+
+// 命令正常结束后仍在运行的子进程必须出现在结果里。
+// 依据:残留的 headless 浏览器会一直吃 CPU/内存,而模型原本完全看不见它们,
+// 于是每轮验证再开一个新的(2026-11-29 一晚上累积 9 个 swiftshader Edge 把整机拖死)。
+//
+// 注意不能用 ping 之类控制台程序做探针——pwsh 一退出它创建的控制台就关了,
+// 控制台里的子进程会被系统一起终止(残留恰恰只发生在 GUI 程序上)。
+func TestRunCommandReportsResidueProcesses(t *testing.T) {
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	profile := writeEdgeProbe(t, ws)
+	defer cleanupEdgeProbe(profile)
+
+	args, _ := json.Marshal(map[string]any{"command": "node probe.mjs", "timeout": 20})
+	result, err := runCommand(ctx, args)
+	if err != nil {
+		t.Fatalf("期望命令正常结束,实际 err=%v", err)
+	}
+	if !strings.Contains(result, "仍有") || !strings.Contains(strings.ToLower(result), "msedge.exe") {
+		t.Fatalf("期望结果里列出仍在运行的子进程,实际 %q", result)
+	}
+}
+
+// 后台任务同样要把残留清单写进任务输出(面板与 background(action=read) 才看得见)。
+func TestBackgroundTaskReportsResidueProcesses(t *testing.T) {
+	ws := t.TempDir()
+	app := &App{}
+	ctx := bgCtx(ws, "conv-residue", app)
+	profile := writeEdgeProbe(t, ws)
+	defer cleanupEdgeProbe(profile)
+
+	started, err := bgCall(t, shellToolName(), ctx, map[string]any{"command": "node probe.mjs", "background": true})
+	if err != nil {
+		t.Fatalf("后台启动失败: %v", err)
+	}
+	id := extractBgID(t, started)
+	waitBgExited(t, app, id, 30*time.Second)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, err := bgReadCall(t, ctx, map[string]any{"task_id": id})
+		if err != nil {
+			t.Fatalf("读取任务输出失败: %v", err)
+		}
+		if strings.Contains(strings.ToLower(out), "msedge.exe") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("任务输出里应列出残留进程,实际 %q", out)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

@@ -393,6 +393,11 @@ func startBackgroundTask(ctx context.Context, command, dir string) (string, erro
 		w.Flush()
 		cleanup()
 		if t.tree != nil {
+			// 任务进程退出、拉起的东西还活着时(典型的「脚本起完浏览器自己退出」),
+			// 把残留名单写进任务输出:否则它们悄悄累积,任何界面都看不到。
+			if note := t.tree.Residue(5); note != "" {
+				_, _ = t.output.Write([]byte(note + "\n"))
+			}
 			t.tree.Close() // 清掉 KILL_ON_JOB_CLOSE:正常退出的任务不误杀残留成员
 		}
 		t.mu.Lock()

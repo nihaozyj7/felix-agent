@@ -522,11 +522,14 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 	if out == "" {
 		out = "(无输出)"
 	}
+	// 结束后仍有后代存活时把清单带回给模型:headless 浏览器这类残留没人知道
+	// 它还活着,会一直吃 CPU/内存(见 proc_windows.go Residue 的说明)。
+	residue := tree.Residue(5)
 
 	// 命令本身已结束,但拉起的进程(如 GUI 程序)仍继承并占着输出管道:
 	// 不再无限等 EOF,也不杀那个进程(命令的正常产物),带上已捕获输出返回。
 	if errors.Is(waitErr, exec.ErrWaitDelay) && runCtx.Err() == nil {
-		return out + "\n(命令已结束,但仍有子进程持有输出管道,已停止等待其后继输出)", nil
+		return out + "\n(命令已结束,但仍有子进程持有输出管道,已停止等待其后继输出)" + residue, nil
 	}
 
 	if err := runCtx.Err(); err != nil {
@@ -540,5 +543,5 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", errors.New(commandFailureText(waitErr, out, command, dir))
 	}
 	// 只返回执行输出,不包含命令行本身
-	return out, nil
+	return out + residue, nil
 }

@@ -3,10 +3,14 @@
 package main
 
 import (
+	"fmt"
 	"os/exec"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -117,24 +121,45 @@ func hideWindow(cmd *exec.Cmd) {
  */
 
 // processTree 追踪一棵由 exec.Cmd 启动的进程树。
-// mu 保护 job:Wait goroutine 收尾(Close)与超时/用户 kill(Kill)可能并发。
+// mu 保护 job 与 seen:Kill(超时/用户终止)、Close(正常收尾)与快照 goroutine 可能并发。
 type processTree struct {
-	mu  sync.Mutex
-	pid int
-	job windows.Handle
+	mu   sync.Mutex
+	pid  int
+	job  windows.Handle
+	seen map[uint32]uint64 // 运行期间出现过的后代(pid → 创建时间,用来识别 pid 复用)
+	stop chan struct{}
+	once sync.Once
 }
 
-// newProcessTree 把刚 Start 的子进程纳入 Job;任一步失败都退化为 taskkill 兜底。
+// processTreeScanInterval 后代快照的采样间隔。
+// 间隔太长会漏掉「中间层退得比采样快」的孙进程;每次快照是一次 toolhelp 全表
+// 遍历(几百进程量级 1~3ms),600ms 一次的开销可以忽略。
+const processTreeScanInterval = 600 * time.Millisecond
+
+// stillActive 即 STILL_ACTIVE(GetExitCodeProcess 对未退出进程返回的值)
+const stillActive = 259
+
+// newProcessTree 把刚 Start 的子进程纳入 Job,并开始记录它的后代。
+// Job 建不起来、或后代根本不在 Job 里时,一切依赖后代快照(见 watch)。
 func newProcessTree(cmd *exec.Cmd) *processTree {
 	t := &processTree{}
 	if cmd == nil || cmd.Process == nil {
 		return t
 	}
 	t.pid = cmd.Process.Pid
+	t.job = createJobFor(uint32(t.pid))
+	t.seen = make(map[uint32]uint64, 16)
+	t.stop = make(chan struct{})
+	safeGo("进程树后代快照", t.watch)
+	return t
+}
 
+// createJobFor 建一个「句柄关闭即杀掉全部成员」的 Job 并把 pid 纳入;
+// 任一步失败返回 0,调用方退化为 taskkill + 后代快照。
+func createJobFor(pid uint32) windows.Handle {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return t
+		return 0
 	}
 	// 句柄关闭即杀掉全部成员:应用崩溃/退出时也不留孤儿进程
 	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
@@ -142,20 +167,83 @@ func newProcessTree(cmd *exec.Cmd) *processTree {
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		_ = windows.CloseHandle(job)
-		return t
+		return 0
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(t.pid))
+	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {
 		_ = windows.CloseHandle(job)
-		return t
+		return 0
 	}
 	defer windows.CloseHandle(h)
 	if err := windows.AssignProcessToJobObject(job, h); err != nil {
 		_ = windows.CloseHandle(job)
-		return t
+		return 0
 	}
-	t.job = job
-	return t
+	return job
+}
+
+// watch 周期性记录后代 pid。
+//
+// 为什么非要自己记:本机(Store 版 PowerShell 7)实测 pwsh 拉起的 native 子进程
+// **不落在**这个 Job 里 —— Job 内 active 恒为 1(pwsh 自己),cmd.exe / ping.exe
+// 都不在成员表里。于是超时强杀唯一能依赖的只有「pid → 父 pid」的链,而链在中间层
+// 退出后就断了(孙进程的 ppid 指向已退出的父进程,再连不回 shell)。
+// 命令运行期间反复抓后代,就能在链断掉之前把它们的 pid 留下来。
+func (t *processTree) watch() {
+	ticker := time.NewTicker(processTreeScanInterval)
+	defer ticker.Stop()
+	t.recordDescendants()
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-ticker.C:
+			t.recordDescendants()
+		}
+	}
+}
+
+// recordDescendants 把当前的后代 pid 记进 seen(带创建时间,防 pid 复用误杀)。
+func (t *processTree) recordDescendants() {
+	desc := descendantPIDs(uint32(t.pid), processParents())
+	if len(desc) == 0 {
+		return
+	}
+	found := make(map[uint32]uint64, len(desc))
+	for _, pid := range desc {
+		if created, ok := liveProcessCreation(pid); ok {
+			found[pid] = created
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	t.mu.Lock()
+	for pid, created := range found {
+		if t.seen != nil {
+			t.seen[pid] = created
+		}
+	}
+	t.mu.Unlock()
+}
+
+// liveProcessCreation 取仍存活进程的创建时间(FILETIME,只用于比对);
+// 已退出或无权访问时返回 false。
+func liveProcessCreation(pid uint32) (uint64, bool) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, false
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil || code != stillActive {
+		return 0, false
+	}
+	var creation, exit, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
+		return 0, false
+	}
+	return uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime), true
 }
 
 // Kill 强制终止整棵进程树:先 TerminateJobObject(内核级,不受父子链断裂影响),
@@ -170,15 +258,25 @@ func (t *processTree) Kill() {
 	if t == nil {
 		return
 	}
-	descendants := descendantPIDs(uint32(t.pid), processParents())
+	// 先刷新一次后代,再把运行期间记下的后代一起收干净:
+	// 中间层(shell / node)已经退出的话,此刻再遍历父链已经追不到孙进程了。
+	t.recordDescendants()
 	t.mu.Lock()
-	if t.job != 0 {
-		_ = windows.TerminateJobObject(t.job, 1)
+	job := t.job
+	seen := make(map[uint32]uint64, len(t.seen))
+	for pid, created := range t.seen {
+		seen[pid] = created
 	}
 	t.mu.Unlock()
+	if job != 0 {
+		_ = windows.TerminateJobObject(job, 1)
+	}
 	killProcessTree(t.pid)
-	for _, pid := range descendants {
-		terminatePID(pid)
+	for pid, created := range seen {
+		// 创建时间一致才杀:进程早退后 pid 可能已被系统复用给无关进程
+		if now, ok := liveProcessCreation(pid); ok && now == created {
+			terminatePID(pid)
+		}
 	}
 }
 
@@ -205,19 +303,25 @@ func processParents() map[uint32]uint32 {
 }
 
 // descendantPIDs 返回 root 的全部后代 pid(广度优先,基于 processParents 的快照)。
+// 先建「父 → 子」索引再遍历:命令运行期间每 600ms 都要调一次,不能是 O(n²)。
 func descendantPIDs(root uint32, parents map[uint32]uint32) []uint32 {
+	children := make(map[uint32][]uint32, len(parents))
+	for pid, ppid := range parents {
+		children[ppid] = append(children[ppid], pid)
+	}
 	var out []uint32
 	seen := map[uint32]bool{root: true}
 	queue := []uint32{root}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		for pid, ppid := range parents {
-			if ppid == cur && !seen[pid] {
-				seen[pid] = true
-				out = append(out, pid)
-				queue = append(queue, pid)
+		for _, pid := range children[cur] {
+			if seen[pid] {
+				continue
 			}
+			seen[pid] = true
+			out = append(out, pid)
+			queue = append(queue, pid)
 		}
 	}
 	return out
@@ -233,12 +337,128 @@ func terminatePID(pid uint32) {
 	_ = windows.TerminateProcess(h, 1)
 }
 
+/* ================= 命令结束后的残留成员 =================
+ *
+ * Close 在正常结束时刻意放行残留成员(命令里 start 出来的 GUI 程序是正常产物),
+ * 但同一个口子也会放走脚本遗留下来的 headless 浏览器 / 长驻 node:它们继续吃
+ * CPU 与内存,而模型完全不知道它们还活着,于是每轮验证再开一个新的。
+ * 2026-11-29 整机卡死就是这么来的 —— 一晚上累积了 9 个 swiftshader Edge,
+ * 全部活到强制关机。这里把「还剩谁在跑」交回给调用方拼进结果。
+ */
+
+// jobBasicAccounting 对应 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION。
+// x/sys 只导出了 class 常量,没导出结构体,按 wdm.h 的字段顺序自己声明。
+type jobBasicAccounting struct {
+	TotalUserTime             int64
+	TotalKernelTime           int64
+	ThisPeriodTotalUserTime   int64
+	ThisPeriodTotalKernelTime int64
+	TotalPageFaultCount       uint32
+	TotalProcesses            uint32
+	ActiveProcesses           uint32
+	TotalTerminatedProcesses  uint32
+}
+
+// processNames 快照当前全部进程的 pid→映像名,只用于给人看的提示文案。
+func processNames() map[uint32]string {
+	names := make(map[uint32]string, 512)
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return names
+	}
+	defer windows.CloseHandle(snap)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snap, &entry); err != nil {
+		return names
+	}
+	for {
+		names[entry.ProcessID] = windows.UTF16ToString(entry.ExeFile[:])
+		if err := windows.Process32Next(snap, &entry); err != nil {
+			break
+		}
+	}
+	return names
+}
+
+// Residue 描述「命令已结束,但仍有 N 个后代进程在跑」;没有残留时返回空串。
+//
+// 判据有两个,取大的那个:
+//   - Job 的 ActiveProcesses(只统计真正在 Job 内的成员);
+//   - 运行期间记录下来的后代 pid(watch 的功劳)——本机用 pwsh 时前者恒为 0,
+//     残留的浏览器/node 全在这份记录里。
+//
+// 两者都要按创建时间复核存活,免得把已退出或被复用的 pid 报出来。
+func (t *processTree) Residue(limit int) string {
+	if t == nil {
+		return ""
+	}
+	t.recordDescendants()
+	t.mu.Lock()
+	job := t.job
+	candidates := make(map[uint32]uint64, len(t.seen))
+	for pid, created := range t.seen {
+		candidates[pid] = created
+	}
+	t.mu.Unlock()
+	active := 0
+	if job != 0 {
+		var acc jobBasicAccounting
+		if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
+			uintptr(unsafe.Pointer(&acc)), uint32(unsafe.Sizeof(acc)), nil); err == nil {
+			active = int(acc.ActiveProcesses)
+		}
+	}
+	var alive []uint32
+	for pid, created := range candidates {
+		if now, ok := liveProcessCreation(pid); ok && now == created {
+			alive = append(alive, pid)
+		}
+	}
+	sort.Slice(alive, func(i, j int) bool { return alive[i] < alive[j] })
+	total := active
+	if len(alive) > total {
+		total = len(alive)
+	}
+	if total <= 0 {
+		return ""
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+	names := processNames()
+	var labels []string
+	for _, pid := range alive {
+		name := names[pid]
+		if name == "" {
+			name = "未知进程"
+		}
+		labels = append(labels, fmt.Sprintf("%s(%d)", name, pid))
+		if len(labels) >= limit {
+			break
+		}
+	}
+	head := fmt.Sprintf("\n(提示:命令已结束,但仍有 %d 个子进程在运行", total)
+	if len(labels) > 0 {
+		head += ":" + strings.Join(labels, "、")
+		if total > len(labels) {
+			head += " 等"
+		}
+	}
+	return head + "。它们会继续占 CPU/内存,如非有意启动请结束它们(taskkill /F /T /PID <pid>))"
+}
+
 // Close 释放 Job 句柄。命令正常结束时清掉 KILL_ON_JOB_CLOSE,保留旧行为
 // (命令里 start 出来的 GUI 程序照旧存活);只有异常路径才会先 Kill 再 Close。
 func (t *processTree) Close() {
 	if t == nil {
 		return
 	}
+	t.once.Do(func() {
+		if t.stop != nil {
+			close(t.stop)
+		}
+	})
 	t.mu.Lock()
 	job := t.job
 	t.job = 0

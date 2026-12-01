@@ -67,3 +67,6 @@ func (t *processTree) Kill() {
 
 // Close 类 Unix 无句柄需要释放。
 func (t *processTree) Close() {}
+
+// Residue 类 Unix 没有 Job Object 可查询,不做残留提示(空实现)。
+func (t *processTree) Residue(limit int) string { return "" }
