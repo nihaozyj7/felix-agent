@@ -50,15 +50,24 @@ const dirty = computed(() => !!current.value && drafts[active.value] !== current
 
 const api = () => window.go?.main?.App;
 
+/* 当前 tab 是否可编辑:没有对话 id(应用刚启动/未选对话)时后端给不出工作区记忆路径 */
+const editable = computed(() => !!current.value?.path);
+
 const load = async () => {
+  // 三种失败原因分别给话,不再统一报「浏览器预览模式」——
+  // 那句提示曾把「前端没有宿主」「exe 缺接口」「没有对话」混成一句,查不出到底哪一步不对。
+  if (!window.go) {
+    loadError.value = '浏览器预览模式(npm run dev)没有宿主,读不到记忆文件';
+    return;
+  }
   const a = api();
-  if (!a?.GetMemories || !props.convId) {
-    loadError.value = '浏览器预览模式读不到记忆,请在桌面应用里使用';
+  if (!a?.GetMemories) {
+    loadError.value = '桌面端没有记忆接口(前端与 exe 版本不一致),请完全退出应用后重新打开';
     return;
   }
   loadError.value = '';
   try {
-    const s = await a.GetMemories(props.convId);
+    const s = await a.GetMemories(props.convId || '');
     snap.value = s;
     drafts.project = s.project.content;
     drafts.global = s.global.content;
@@ -85,12 +94,12 @@ const restore = () => {
 
 const save = async () => {
   const a = api();
-  if (!a?.SaveMemory || saving.value || !dirty.value || overBudget.value) return;
+  if (!a?.SaveMemory || saving.value || !dirty.value || overBudget.value || !editable.value) return;
   saving.value = true;
   error.value = '';
   hint.value = '';
   try {
-    const file = await a.SaveMemory(props.convId, active.value, drafts[active.value]);
+    const file = await a.SaveMemory(props.convId || '', active.value, drafts[active.value]);
     if (snap.value) snap.value[active.value] = file;
     drafts[active.value] = file.content;
     hint.value = '已保存,下一轮对话即生效';
@@ -165,23 +174,34 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               v-model="draft"
               class="mem-area"
               spellcheck="false"
-              placeholder="暂无记忆内容:每行一条,模型每一轮对话都会读到它"
+              :disabled="!editable"
+              :placeholder="
+                editable
+                  ? '暂无记忆内容:每行一条,模型每一轮对话都会读到它'
+                  : '当前没有打开的对话,工作区记忆不可读写;切到「全局记忆」仍可编辑'
+              "
               aria-label="记忆内容"
             ></textarea>
           </div>
           <div v-if="error" class="mem-note is-error">{{ error }}</div>
           <div v-else-if="hint" class="mem-note is-hint">{{ hint }}</div>
+          <div v-else-if="!editable" class="mem-note">当前没有打开的对话,工作区记忆暂不可编辑。</div>
           <div class="mem-foot">
             <span class="mem-budget" :class="overBudget ? 'is-over' : ''">
               已用 {{ used }} / {{ budget }} 字节{{ overBudget ? '(超出上限,请精简后再保存)' : '' }}
             </span>
             <div class="flex-1"></div>
-            <button class="mem-action" :disabled="!dirty || saving" title="丢弃改动,回到已保存的内容" @click="restore">
+            <button
+              class="mem-action"
+              :disabled="!editable || !dirty || saving"
+              title="丢弃改动,回到已保存的内容"
+              @click="restore"
+            >
               还原
             </button>
             <button
               class="mem-action is-primary"
-              :disabled="!dirty || saving || overBudget"
+              :disabled="!editable || !dirty || saving || overBudget"
               title="保存后下一轮对话即生效"
               @click="save"
             >
@@ -279,6 +299,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 .mem-area:focus {
   border-color: var(--status);
+}
+.mem-area:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .mem-note {

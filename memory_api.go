@@ -52,14 +52,23 @@ func memoryFileView(dir, scope, label, name string) MemoryFileView {
 }
 
 // GetMemories 读取当前对话的工作区记忆与全局记忆(供顶栏「记忆」面板展示)。
+//
+// convId 为空/非法(例如面板在「还没有任何对话」时被打开)不算错误:此时只返回
+// 全局记忆,project 视图的 Path 为空,前端据此把工作区 tab 设为只读并提示。
+// 面板是「读盘展示」,不该因为少一个 id 就整块不可用——全局记忆本来与对话无关。
 func (a *App) GetMemories(convId string) (MemorySnapshot, error) {
 	var snap MemorySnapshot
-	ws, err := workspaceFor(strings.TrimSpace(convId))
-	if err != nil {
-		return snap, err
+	convId = strings.TrimSpace(convId)
+	if isValidConvID(convId) {
+		ws, err := workspaceFor(convId)
+		if err != nil {
+			return snap, err
+		}
+		snap.WorkspacePath = ws
+		snap.Project = memoryFileView(ws, "project", "工作区记忆", memoryFile)
+	} else {
+		snap.Project = memoryFileView("", "project", "工作区记忆", memoryFile)
 	}
-	snap.WorkspacePath = ws
-	snap.Project = memoryFileView(ws, "project", "工作区记忆", memoryFile)
 	dir, err := settingsDir()
 	if err != nil {
 		return snap, err

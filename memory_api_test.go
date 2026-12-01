@@ -91,3 +91,34 @@ func TestMemoryAPI(t *testing.T) {
 		t.Fatal("非法 scope 应报错")
 	}
 }
+
+// 没有对话(应用刚启动、还没选对话时打开记忆面板):读全局记忆仍然可用,工作区记忆只读。
+func TestMemoryAPIWithoutConversation(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	dir, err := settingsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, globalMemoryFile), []byte("- 全局:本机 shell 是 pwsh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, convId := range []string{"", "   ", "../逃逸"} {
+		snap, err := a.GetMemories(convId)
+		if err != nil {
+			t.Fatalf("convId=%q 不该报错: %v", convId, err)
+		}
+		if snap.Project.Path != "" || snap.Project.Content != "" {
+			t.Fatalf("convId=%q 不该解析出工作区记忆: %+v", convId, snap.Project)
+		}
+		if snap.Project.Budget != memoryBudgetProject {
+			t.Fatalf("convId=%q 预算口径应仍然给出: %+v", convId, snap.Project)
+		}
+		if !strings.Contains(snap.Global.Content, "本机 shell 是 pwsh") {
+			t.Fatalf("convId=%q 时全局记忆应可读: %q", convId, snap.Global.Content)
+		}
+		if _, err := a.SaveMemory(convId, "project", "x"); err == nil {
+			t.Fatalf("convId=%q 写工作区记忆应拒绝", convId)
+		}
+	}
+}
