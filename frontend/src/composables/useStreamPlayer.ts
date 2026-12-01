@@ -38,6 +38,21 @@ const MIN_BPS = 1.5;
 const MAX_BPS = 30;
 /** done 之后补完剩余批次的时间预算(ms) */
 const CATCHUP_BUDGET_MS = 1500;
+
+/* ---- 平滑播放(字符级连续推进)----
+ * 按批揭示的节奏是「每 300~500ms 跳出 14~100 个字」,阅读时是一跳一跳的;
+ * 平滑模式改成逐字符推进:播放位置是浮点游标,每帧按时间推进,数据一到就流出来,
+ * 不再等「凑够一批」。
+ *
+ * 关键是播放位置要恒定滞后数据末尾一段时间(SMOOTH_TAU_MS):若播放速率与到达速率
+ * 相等,游标会反复追到数据末尾后干等下一块,顿挫反而更密。这里用指数逼近——
+ * 每帧走「剩余距离」的一部分,稳态滞后 = 到达速率 × 时间常数(与速率无关的恒定
+ * 时间滞后):数据突增时自动加快追赶,数据变慢时自然降速,永不越过已到达的内容。 */
+const SMOOTH_TAU_MS = 400;
+/** done 之后的时间常数(ms):剩余内容在约 3 倍该时间内连续播完,不做瞬间全显 */
+const SMOOTH_DONE_TAU_MS = 150;
+/** 连续多少帧没有可见推进就停掉 rAF(等下一块数据由 feed 重启),避免思考期间每帧空跑 */
+const SMOOTH_IDLE_FRAMES = 30;
 /** token 速率滑动窗口(ms):状态行 tok/s 的统计口径 */
 const TOKEN_RATE_WINDOW_MS = 60000;
 
@@ -64,6 +79,9 @@ export interface StreamPlayerOptions {
   /** 段轮次偏移:已有段占用了 round 0..N,新事件的 round 需整体后移,
    *  否则与旧段混进同一个渲染块(正文/工具条会挤在一起)。 */
   roundOffset?: number;
+  /** 平滑播放(逐字符连续推进,默认开启):关掉则回到「按批揭示」的旧节奏
+   *  (设置里的「平滑流式输出」开关,见 Settings.smoothStream)。 */
+  smooth?: boolean;
 }
 
 export interface StreamPlayer {
@@ -86,6 +104,8 @@ export interface StreamPlayer {
 }
 
 export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
+  /* 平滑播放默认开启(逐字符),只有显式传 false 才回到按批揭示 */
+  const smooth = opts.smooth !== false;
   /* 续写模式(「继续」):从已有段序列继续累积,已完成的段不可变(只在其后追加) */
   let smodel: ReplyStreamModel = { segments: opts.initialSegments ? [...opts.initialSegments] : [], done: false };
   let eventLog: WailsStreamEvent[] = [];
@@ -179,6 +199,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   const playScans = new Map<string, { scanned: number; stops: number[] }>(); // segId -> 分批扫描状态
   let playRaf = 0;
   let lastReveal = 0; // 上一批揭示的时间戳(节奏控制)
+  let lastTickTs = 0; // 上一帧时间戳(平滑模式的 dt 来源)
+  let idleFrames = 0; // 平滑模式连续无可见推进的帧数
   let playCompleted = false; // 播放已结束(收尾或打断)
   /* done 事件的收尾数据(播放完/打断时统一使用) */
   let lastUsage: WailsUsage | undefined;
@@ -186,8 +208,14 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   let lastTotalMs = 0;
 
   /* 构建播放视图(text 段截断到已播字符,播放中段 open=true,播完闭合;
-   * 思考段原样透传、不参与排队) */
-  const buildPlayViewLocal = () => buildPlayView(smodel.segments, playCursor);
+   * 思考段原样透传、不参与排队)。平滑模式的游标是浮点,这里向下取整再交给视图,
+   * 否则 slice 的隐式取整与 chars===0 判断会打架(半字符会让段被当成「已开播」)。 */
+  const buildPlayViewLocal = () => {
+    if (!smooth) return buildPlayView(smodel.segments, playCursor);
+    const floored = new Map<string, number>();
+    for (const [k, v] of playCursor) floored.set(k, Math.floor(v));
+    return buildPlayView(smodel.segments, floored);
+  };
 
   /* 待播内容只算正文段:思考段的播放进度与界面无关 */
   const hasPending = (): boolean =>
@@ -306,10 +334,82 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     opts.onIdle();
   };
 
-  /* 播放一帧:按「批」推进(段内按句子/短句切分),批内整体出现,不再逐字。
-   * 只推正文段——思考段不参与播放。 */
+  /* ---- 平滑推进(字符级) ---- */
+
+  /** 正文段已到达的总字符数 */
+  const totalTextLen = (): number => {
+    let n = 0;
+    for (const s of smodel.segments) if (s.type === 'text') n += s.text.length;
+    return n;
+  };
+
+  /** 已播字符数(浮点合计) */
+  const playedChars = (): number => {
+    let n = 0;
+    for (const s of smodel.segments) {
+      if (s.type === 'text') n += Math.min(playCursor.get(s.id) ?? 0, s.text.length);
+    }
+    return n;
+  };
+
+  /** 按时间推进播放游标(浮点)。返回「视图是否有可见变化」(向下取整后字符数变了)。
+   *  推进量的分配严格按段序:一段播满才轮到下一段,与批模式保持一致。 */
+  const advanceSmooth = (dtMs: number): boolean => {
+    const total = totalTextLen();
+    const played = playedChars();
+    if (total - played <= 0) return false;
+    /* 指数逼近数据末尾:稳态滞后 ≈ 到达速率 × tau,即恒定的时间滞后(默认约 400ms) */
+    const tau = finished ? SMOOTH_DONE_TAU_MS : SMOOTH_TAU_MS;
+    let next = played + (total - played) * (1 - Math.exp(-dtMs / Math.max(tau, 1)));
+    /* 渐近性质会让最后不到 1 个字符永远补不上(数据停止增长时就定格在半截),
+     * 距离不足 1 字符时直接吸附到末尾 */
+    if (total - next < 1) next = total;
+    let delta = next - played;
+    if (delta <= 0) return false;
+    for (const s of smodel.segments) {
+      if (delta <= 0) break;
+      if (s.type !== 'text') continue;
+      const cur = playCursor.get(s.id) ?? 0;
+      const room = s.text.length - cur;
+      if (room <= 0) continue;
+      const add = Math.min(room, delta);
+      playCursor.set(s.id, cur + add);
+      delta -= add;
+    }
+    return Math.floor(next) > Math.floor(played);
+  };
+
+  /* 播放一帧:
+   *  - 平滑模式:按 dt 连续推进浮点游标(逐字符流式出现);
+   *  - 批模式(设置里关掉平滑):按「批」推进,段内按句子/短句切分,批内整体出现。
+   * 两种模式都只推正文段——思考段不参与播放。 */
   const playTick = (ts: number) => {
     playRaf = 0;
+    const dt = lastTickTs > 0 ? Math.min(80, Math.max(0, ts - lastTickTs)) : 16;
+    lastTickTs = ts;
+
+    if (smooth) {
+      if (finished && playedChars() >= totalTextLen()) {
+        onPlayComplete();
+        return;
+      }
+      const shown = advanceSmooth(dt);
+      if (shown) {
+        idleFrames = 0;
+        scheduleRender();
+      } else {
+        idleFrames++;
+      }
+      /* 长时间没有可见推进(模型在思考 / 网络停顿):停掉 rAF,等下一次 feed 由
+       * ensurePlay 重新拉起,避免空转。finished 时必须继续跑到播完才收尾。 */
+      if (!finished && idleFrames >= SMOOTH_IDLE_FRAMES) {
+        playRaf = 0;
+        return;
+      }
+      playRaf = requestAnimationFrame(playTick);
+      return;
+    }
+
     let pending: Extract<Seg, { type: 'text' }> | null = null;
     for (const s of smodel.segments) {
       if (s.type !== 'text') continue;
@@ -344,6 +444,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     if (hasPending()) {
       if (!playRaf) {
         lastReveal = 0;
+        lastTickTs = 0;
+        idleFrames = 0;
         playRaf = requestAnimationFrame(playTick);
       }
     } else if (finished) {
