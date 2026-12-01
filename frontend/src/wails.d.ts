@@ -249,6 +249,32 @@ export interface WailsBgTask {
   status: string;
 }
 
+/** 一份记忆文件的展示快照(顶栏「记忆」面板) */
+export interface WailsMemoryFile {
+  /** project = 工作区记忆(MEMORY.md);global = 全局记忆(global_memory.md) */
+  scope: 'project' | 'global';
+  /** 显示名 */
+  label: string;
+  /** 文件绝对路径(空 = 没有可用目录) */
+  path: string;
+  /** 当前正文 */
+  content: string;
+  /** 字节上限(记忆每轮全量注入 system prompt) */
+  budget: number;
+  /** 当前已用字节数 */
+  used: number;
+  /** 文件是否已存在(首次保存前为 false) */
+  exists: boolean;
+}
+
+/** 记忆面板一次取齐的两份记忆 */
+export interface WailsMemorySnapshot {
+  /** 当前对话工作区路径(空 = 无工作区) */
+  workspacePath: string;
+  project: WailsMemoryFile;
+  global: WailsMemoryFile;
+}
+
 /** UI 状态存储(localStorage 的后端替代):一次性读取的全部键值 */
 export interface WailsUIStateSnapshot {
   values: Record<string, string>;
@@ -373,6 +399,11 @@ declare global {
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
     /** 记录该对话当前使用的模型(切换模型后,正在跑的工具循环下一轮即改用新模型) */
     SetConversationModel: (convId: string, model: string) => Promise<void>;
+          /* 记忆查看/编辑(顶栏「记忆」面板) */
+          /** 读取当前对话的工作区记忆与全局记忆 */
+          GetMemories: (convId: string) => Promise<WailsMemorySnapshot>;
+          /** 整体覆盖一份记忆(空内容 = 清空;超体积上限或非法 scope 会 reject) */
+          SaveMemory: (convId: string, scope: 'project' | 'global', content: string) => Promise<WailsMemoryFile>;
           /* 后台任务(命令工具 background:true 启动的长驻进程) */
           /** 列出该对话的后台任务(运行中在前;无任务返回空数组) */
           ListBackgroundTasks: (convId: string) => Promise<WailsBgTask[]>;

@@ -8,6 +8,7 @@ import {
   CodeIcon,
   FolderIcon,
   FolderPlusIcon,
+  MemoryIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   RunIcon,
@@ -16,6 +17,7 @@ import type { WailsBgTask, WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import BgTasksPanel from './BgTasksPanel.vue';
+import MemoryPanel from './MemoryPanel.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
 import FormPanel from './FormPanel.vue';
@@ -127,6 +129,12 @@ const props = defineProps<{
   alignTarget?: { id: string; seq: number } | null;
 }>();
 
+/* 记忆面板开关:打开时才向后端取两份记忆,内容由 MemoryPanel 自行读写 */
+const memPanelOpen = ref(false);
+const toggleMemPanel = () => {
+  memPanelOpen.value = !memPanelOpen.value;
+};
+
 /* 对话导航浮层开关 */
 const navOpen = ref(false);
 
@@ -215,6 +223,7 @@ watch(
     bgPanelOpen.value = false;
     bgTasks.value = [];
     void refreshBgTasks();
+    memPanelOpen.value = false; // 记忆跟着工作区走,换对话必须重开面板
   }
 );
 
@@ -274,6 +283,22 @@ defineExpose({ jumpToMsg, focusComposer });
             :on-kill="killBgTask"
             :on-close="() => (bgPanelOpen = false)"
           />
+        </div>
+        <!-- 记忆:查看与编辑工作区记忆(MEMORY.md)与全局记忆,保存后下一轮即生效 -->
+        <div class="relative flex items-center">
+          <button
+            class="pane-btn"
+            :class="memPanelOpen ? 'is-open' : ''"
+            title="记忆(工作区与全局)"
+            aria-label="记忆"
+            aria-haspopup="dialog"
+            :aria-expanded="memPanelOpen"
+            @click="toggleMemPanel"
+          >
+            <MemoryIcon />
+            <span class="pane-btn-label">记忆</span>
+          </button>
+          <MemoryPanel v-if="memPanelOpen" :conv-id="convId" :on-close="() => (memPanelOpen = false)" />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">
