@@ -812,6 +812,8 @@ const sendPrompt = (
     msgId: aiMsgId,
     model: reqModel,
     initialRate: playRate,
+    /* 平滑流式输出(设置里可关):关掉回到按批揭示的旧节奏 */
+    smooth: settings.value.smoothStream !== false,
     tokRate,
     patch: (p: Partial<ChatMessage>) => patchMsg(convId, aiMsgId, p),
     onFinished: (s) => finishDone(s),

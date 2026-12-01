@@ -1063,6 +1063,22 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
+                  平滑流式输出<small>正文逐字连续出现;关闭后改为按整句/短时分批跳出</small>
+                </div>
+                <div class="setting-ctrl">
+                  <label class="switch" :title="draft.smoothStream ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.smoothStream"
+                      @change="set('smoothStream', ($event.target as HTMLInputElement).checked)"
+                      aria-label="平滑流式输出"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
                   通知提示音<small>授权请求 / 问卷提问 / 任务完成时播放不同提示音</small>
                 </div>
                 <div class="setting-ctrl">

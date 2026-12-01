@@ -556,4 +556,6 @@ export interface Settings {
   notifyVolume: number;
   /** 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响) */
   autoApproveDefault: boolean;
+  /** 平滑流式输出:AI 正文逐字符连续播放;关闭后回到「按整句/短时分批揭示」的旧节奏 */
+  smoothStream: boolean;
 }
