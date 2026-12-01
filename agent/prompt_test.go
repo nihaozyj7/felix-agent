@@ -20,9 +20,9 @@ func withPromptSource(t *testing.T, m map[string]string) {
 // 默认模板来自注入的来源:去掉首尾空白,未知片段返回空串
 func TestPromptDefaultFromSource(t *testing.T) {
 	withPromptSource(t, map[string]string{
-		PromptIdentity: "  身份 {{.Language}}  ",
+		PromptBase: "  身份 {{.Language}}  ",
 	})
-	if got := PromptDefault(PromptIdentity); got != "身份 {{.Language}}" {
+	if got := PromptDefault(PromptBase); got != "身份 {{.Language}}" {
 		t.Fatalf("PromptDefault 未取到注入内容: %q", got)
 	}
 	if got := PromptDefault("not_exists"); got != "" {
@@ -35,7 +35,7 @@ func TestPromptDefaultWithoutSource(t *testing.T) {
 	old := PromptDefaultSource
 	PromptDefaultSource = nil
 	t.Cleanup(func() { PromptDefaultSource = old })
-	if got := PromptDefault(PromptIdentity); got != "" {
+	if got := PromptDefault(PromptBase); got != "" {
 		t.Fatalf("未注入来源时应返回空串: %q", got)
 	}
 }
@@ -61,21 +61,21 @@ func TestRenderPromptTemplate(t *testing.T) {
 // Config.prompt:无宿主注入 PromptFunc 时用注入的默认模板渲染
 func TestConfigPromptWithoutFunc(t *testing.T) {
 	withPromptSource(t, map[string]string{
-		PromptIdentity: "身份:{{.Language}}",
+		PromptBase: "身份:{{.Language}}",
 	})
 	cfg := Config{}
-	got := cfg.prompt(PromptIdentity, map[string]any{"Language": "中文"})
+	got := cfg.prompt(PromptBase, map[string]any{"Language": "中文"})
 	if !strings.Contains(got, "中文") {
 		t.Fatalf("默认片段未渲染变量: %q", got)
 	}
 	// 宿主注入优先
 	cfg.PromptFunc = func(key, def string, vars map[string]any) string {
-		if key == PromptIdentity {
+		if key == PromptBase {
 			return "自定义身份"
 		}
 		return def
 	}
-	if got := cfg.prompt(PromptIdentity, nil); got != "自定义身份" {
+	if got := cfg.prompt(PromptBase, nil); got != "自定义身份" {
 		t.Fatalf("宿主注入未生效: %q", got)
 	}
 }

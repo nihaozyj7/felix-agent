@@ -91,6 +91,7 @@ func (a *App) FeedResult(convId, toolName string, args json.RawMessage, result s
 }
 
 // SystemContext 返回注入 system prompt 的记忆与 skill 索引文本。
+// 工具使用约定不在其中:它属于常驻 base 片段(引擎渲染),工具描述只说明自己是什么。
 func (a *App) SystemContext(ws string) string {
 	cfg := a.loadSettings()
 	var sb strings.Builder
@@ -101,13 +102,6 @@ func (a *App) SystemContext(ws string) string {
 	}
 	if mem := workspaceMemory(ws); mem != "" {
 		sb.WriteString(mem)
-		sb.WriteString("\n\n")
-	}
-	// 工具使用约定:工具「怎么用」属于 system prompt 的职责,
-	// 工具描述只说明自己是什么(提示词文件的 tool_guide 段,用户可覆盖)。
-	// 命令工具的名字随本机 shell 变化,片段里用 {{.shell}} 引用。
-	if guide := strings.TrimSpace(promptText("tool_guide", map[string]any{"shell": shellToolName()})); guide != "" {
-		sb.WriteString(guide)
 		sb.WriteString("\n\n")
 	}
 	if idx := skillIndexText(cfg, ws); idx != "" {
@@ -151,6 +145,7 @@ func (s Settings) agentConfig() agent.Config {
 		DisabledTools:     s.DisabledTools,
 		VisionModels:      s.VisionModels,
 		VideoModels:       s.VideoModels,
+		ShellName:         shellToolName(),
 		PromptFunc:        agentPromptFunc,
 	}
 }

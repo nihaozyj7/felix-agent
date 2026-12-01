@@ -62,7 +62,7 @@ func init() {
 }
 
 /* 说明文字在提示词文件里按能力分档(三种视图共用「能力描述 + 当前模型怎么看得到」)。
- * 「什么时候该用、别自己写脚本」属于 system prompt 的 tool_guide 片段。 */
+ * 「什么时候该用、别自己写脚本」属于 system prompt 的 base 片段(工具使用约定)。 */
 
 // screenshotSchema 返回参数 schema:需要 prompt 时(读图模型代看)列为必填。
 //

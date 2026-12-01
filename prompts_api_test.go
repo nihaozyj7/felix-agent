@@ -25,8 +25,8 @@ func TestListPrompts(t *testing.T) {
 			t.Errorf("初始状态不应有覆盖: %s", it.Key)
 		}
 	}
-	if _, ok := byKey["identity"]; !ok {
-		t.Error("缺少 identity 片段")
+	if _, ok := byKey["base"]; !ok {
+		t.Error("缺少 base 片段")
 	}
 	if it, ok := byKey["tool.ls"]; !ok || it.Kind != "tool" {
 		t.Errorf("缺少工具描述片段 tool.ls: %+v", it)
@@ -38,10 +38,10 @@ func TestSaveAndResetPrompt(t *testing.T) {
 	isolateAppData(t)
 	a := &App{}
 
-	if err := a.SavePrompt("identity", "自定义身份，语言 {{.Language}}"); err != nil {
+	if err := a.SavePrompt("base", "自定义身份，语言 {{.Language}}"); err != nil {
 		t.Fatalf("保存失败: %v", err)
 	}
-	item := findPromptInfo(t, a, "identity")
+	item := findPromptInfo(t, a, "base")
 	if !item.Customized || item.Current != "自定义身份，语言 {{.Language}}" {
 		t.Fatalf("保存后列表状态不对: %+v", item)
 	}
@@ -60,17 +60,17 @@ func TestSaveAndResetPrompt(t *testing.T) {
 		t.Fatalf("工具片段状态不对: %+v", it)
 	}
 
-	if err := a.ResetPrompt("identity"); err != nil {
+	if err := a.ResetPrompt("base"); err != nil {
 		t.Fatalf("重置失败: %v", err)
 	}
-	if it := findPromptInfo(t, a, "identity"); it.Customized {
+	if it := findPromptInfo(t, a, "base"); it.Customized {
 		t.Fatalf("重置后仍有覆盖: %+v", it)
 	}
-	if sys := buildAgentSystem(defaultSettings(), ""); !strings.Contains(sys, "你是 Felix，一个智能可靠的 AI 助手。") {
+	if sys := buildAgentSystem(defaultSettings(), ""); !strings.Contains(sys, "你是 Felix。") {
 		t.Fatalf("重置后未回落默认:\n%s", sys)
 	}
 	// 重复重置不报错
-	if err := a.ResetPrompt("identity"); err != nil {
+	if err := a.ResetPrompt("base"); err != nil {
 		t.Fatalf("重复重置应成功: %v", err)
 	}
 }
@@ -83,8 +83,8 @@ func TestSavePromptValidation(t *testing.T) {
 		{"../evil", "x", "不合法"},
 		{"not_exists", "x", "未知"},
 		{"tool.not_exists", "x", "未知"},
-		{"identity", "   ", "空"},
-		{"identity", "坏模板:{{.Language", "语法"},
+		{"base", "   ", "空"},
+		{"base", "坏模板:{{.Language", "语法"},
 	}
 	for _, c := range cases {
 		err := a.SavePrompt(c.key, c.text)
@@ -104,14 +104,14 @@ func TestSavePromptValidation(t *testing.T) {
 func TestPreviewPrompt(t *testing.T) {
 	isolateAppData(t)
 	a := &App{}
-	got, err := a.PreviewPrompt("identity", "语言 {{.Language}} / 工作区 {{.Workspace}}")
+	got, err := a.PreviewPrompt("base", "语言 {{.Language}} / 工作区 {{.Workspace}}")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(got, "中文") || !strings.Contains(got, `C:\Users\me\project`) {
 		t.Fatalf("预览未替换样例变量: %q", got)
 	}
-	if _, err := a.PreviewPrompt("identity", "坏{{.Language"); err == nil {
+	if _, err := a.PreviewPrompt("base", "坏{{.Language"); err == nil {
 		t.Error("坏模板预览应报错")
 	}
 	if got, err := a.PreviewPrompt("tool.ls", "  纯文本  "); err != nil || got != "纯文本" {
@@ -126,7 +126,7 @@ func TestPreviewPrompt(t *testing.T) {
 func TestExportPrompts(t *testing.T) {
 	isolateAppData(t)
 	a := &App{}
-	writePromptOverrideForTest(t, "identity", "自定义身份")
+	writePromptOverrideForTest(t, "base", "自定义身份")
 
 	path, err := a.ExportPrompts()
 	if err != nil {
@@ -142,8 +142,8 @@ func TestExportPrompts(t *testing.T) {
 	if len(docs) != len(builtinPromptDocs()) {
 		t.Fatalf("导出应包含全部 %d 段,实际 %d", len(builtinPromptDocs()), len(docs))
 	}
-	if docs["identity"] != "自定义身份" {
-		t.Fatalf("导出应保留自定义内容,实际 %q", docs["identity"])
+	if docs["base"] != "自定义身份" {
+		t.Fatalf("导出应保留自定义内容,实际 %q", docs["base"])
 	}
 	for _, s := range promptSpecs {
 		if strings.TrimSpace(docs[s.Key]) == "" {

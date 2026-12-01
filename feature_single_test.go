@@ -859,14 +859,14 @@ func TestSystemPromptLanguage(t *testing.T) {
 	// 默认设置:注入「中文」
 	def := defaultSettings()
 	sys := buildAgentSystem(def, "")
-	if !strings.Contains(sys, "请始终使用「中文」回复") {
+	if !strings.Contains(sys, "必须使用「中文」进行回复和思考") {
 		t.Fatalf("默认语言未注入中文:\n%s", sys)
 	}
 	// 自定义语言:跟随设置
 	cfg := def
 	cfg.Language = "简体中文"
 	sys = buildAgentSystem(cfg, "")
-	if !strings.Contains(sys, "请始终使用「简体中文」回复") {
+	if !strings.Contains(sys, "必须使用「简体中文」进行回复和思考") {
 		t.Fatalf("自定义语言未注入:\n%s", sys)
 	}
 	if strings.Contains(sys, "「中文」") {
@@ -875,7 +875,7 @@ func TestSystemPromptLanguage(t *testing.T) {
 	// 空值/空白:回退默认中文
 	cfg.Language = "  "
 	sys = buildAgentSystem(cfg, "")
-	if !strings.Contains(sys, "请始终使用「中文」回复") {
+	if !strings.Contains(sys, "必须使用「中文」进行回复和思考") {
 		t.Fatalf("空语言未回退中文:\n%s", sys)
 	}
 }

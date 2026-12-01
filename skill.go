@@ -66,8 +66,8 @@ var builtinSkillAssets embed.FS
 // 注:原 explore(代码库探索纪律)已**退役**——promptlab 实测(见 docs/promptlab/README.md)
 // 显示 use_skill 按需加载要多一次完整往返(约 4k token),而同样纪律常驻 system prompt
 // 只需正文 token × 轮数;常驻后若仍保留技能,实测 prompt tokens +2.5%、首动作合规率
-// 从 100% 掉到 50%(一半会话把首个动作花在 use_skill 上)。故纪律已移入 memory.go 的
-// exploreDisciplineText 常驻段,技能本体移到 retiredBuiltinSkills 做清理。
+// 从 100% 掉到 50%(一半会话把首个动作花在 use_skill 上)。故纪律已并入提示词文件
+// 的 base 片段(常驻 system prompt),技能本体移到 retiredBuiltinSkills 做清理。
 var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。

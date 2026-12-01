@@ -22,6 +22,10 @@ type Config struct {
 	// 引擎据此判断本轮模型能否直接看视频:能则 view_video / 视频附件走 video_url part,
 	// 不能则工具侧改走视频代看模型(由宿主实现)。
 	VideoModels []string
+	// ShellName 本机 shell 名,即命令执行工具的名字(pwsh/powershell/cmd/sh)。
+	// 由宿主探测后注入:系统提示词 base 片段里用 {{.shell}} 引用它,
+	// 换机器时提示词文件不需要改。
+	ShellName string
 	// PromptFunc 渲染可编辑提示词片段(用户覆盖优先);为 nil 时用内置默认模板。
 	// 由宿主注入,引擎不感知覆盖文件的具体位置与格式。
 	PromptFunc PromptFunc

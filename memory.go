@@ -39,26 +39,12 @@ func readWorkspaceFile(ws, name string) string {
 	return string(data)
 }
 
-// memoryConventionText 记忆约定出厂默认:来自提示词文件的 memory_convention 段。
-// 运行时注入的是 promptText("memory_convention", nil)(支持用户覆盖),本变量供长度/
-// 措辞断言使用。
-var memoryConventionText = builtinPromptDefault("memory_convention")
-
-// exploreDisciplineText 探索纪律出厂默认:来自提示词文件的 explore_discipline 段。
+// workspaceMemory 汇总工作区指令与记忆文本(AGENTS.md + MEMORY.md)。
 //
-// 为什么常驻而不是靠 explore 技能按需 use_skill 加载(promptlab 实测结论):
-//   - 技能正文的成本 = 正文长度 × 轮数,且 use_skill 本身要多一次完整往返(约 4k token);
-//   - 把同样的纪律直接放进 system prompt(130 字/轮,且属稳定前缀、首次后基本命中缓存),
-//     实测 prompt tokens −8%、read 字节 −24%、引用数 +75%,召回不变。
-//
-// 措辞与 docs/promptlab 实测有效的版本一致;改动后需重跑 TestLabExploreInline 复核。
-var exploreDisciplineText = builtinPromptDefault("explore_discipline")
-
-// exploreDisciplineInline 是否把探索纪律常驻 system prompt(生产恒为 true)。
-// promptlab 实验会临时置 false,以便在同一个进程内复现「常驻前」基线做对照。
-var exploreDisciplineInline = true
-
-// workspaceMemory 汇总工作区记忆文本(AGENTS.md + MEMORY.md + 记忆约定 + 探索纪律)
+// 记忆约定/探索纪律/工具使用约定**不再**在这里拼:它们是每轮无条件注入的常驻
+// 内容,已合并进提示词文件的 base 片段(见 prompts/default.md),由引擎在
+// BuildAgentSystem 里渲染。这样同理,也修掉了「无工作区时连记忆约定都没有」
+// 的老问题——base 片段与有没有工作区无关。
 func workspaceMemory(ws string) string {
 	if ws == "" {
 		return ""
@@ -73,15 +59,6 @@ func workspaceMemory(ws string) string {
 		sb.WriteString("## 工作区记忆(MEMORY.md)\n")
 		sb.WriteString(m)
 		sb.WriteString("\n\n")
-	}
-	// 恒常追加:即使 AGENTS.md / MEMORY.md 都为空,也引导模型首次使用 memory(action=add)
-	// (内容来自提示词文件的 memory_convention 段,用户可覆盖)
-	sb.WriteString(promptText("memory_convention", nil))
-	sb.WriteString("\n")
-	// 探索纪律同样恒常:措辞固定,构成稳定前缀(改动会让所有对话缓存失效一次)
-	if exploreDisciplineInline {
-		sb.WriteString(promptText("explore_discipline", nil))
-		sb.WriteString("\n")
 	}
 	return sb.String()
 }

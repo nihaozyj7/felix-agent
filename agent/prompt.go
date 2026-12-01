@@ -14,8 +14,8 @@ import (
  *   - 宿主经 Config.PromptFunc 注入渲染结果,可优先读取用户自定义内容
  *   - 模板语法为 text/template(标准库),变量由调用点传入
  *
- * 片段命名用下划线小写(identity / memory_convention),与宿主提示词文件里的
- * 「# [片段名]」一一对应。
+ * 片段命名用小写(目前只有常驻的 base,以及 meta/compaction/attach_note 等
+ * 功能性片段),与宿主提示词文件里的「# [片段名]」一一对应。
  */
 
 // PromptFunc 渲染一个可编辑的提示词片段:宿主实现「用户自定义优先 → 模板替换 →
@@ -30,7 +30,10 @@ var PromptDefaultSource func(key string) (string, bool)
 
 // 片段名常量(与宿主提示词文件里的片段名对应)。
 const (
-	PromptIdentity = "identity"
+	// PromptBase 常驻系统提示词:身份 + 记忆约定 + 工具使用约定 + 探索纪律。
+	// 这几段都不分场景、不按条件注入,合在一段里最省事——想加一条长期纪律或
+	// 删掉不想要的纪律,改这一处即可,不必知道它们原来各自叫什么名字。
+	PromptBase = "base"
 )
 
 // PromptDefault 返回引擎侧片段的内置默认模板;未注入来源或片段不存在返回空串。
