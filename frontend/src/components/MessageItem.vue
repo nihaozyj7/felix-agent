@@ -298,6 +298,17 @@ function bodyOf(textIds: string[]): Extract<Seg, { type: 'text' }>[] {
   );
 }
 
+/** 块的思考段:取播放视图里的同 id 思考段(平滑播放时文本按播放进度截断)。
+ *  交给 RoundBlock 渲染「进行中的思考卡片」,让思考正文也和正文一样逐字流入——
+ *  否则思考会在一个 delta 里整块蹦出来(用户感知就是「一顿一顿」)。
+ *  不在播放中(无播放视图)时返回空数组,由 RoundBlock 回落到数据层。 */
+function thinkViewOf(blockSegs: Seg[]): Seg[] {
+  if (!props.msg.streaming || !props.msg.view) return [];
+  const ids = new Set(blockSegs.filter((s) => s.type === 'think').map((s) => s.id));
+  if (ids.size === 0) return [];
+  return segs.value.filter((s) => s.type === 'think' && ids.has(s.id));
+}
+
 /** 块内是否有可展示的工具调用(show_files 的附件由气泡尾部渲染,不算) */
 const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== 'show_files');
 
@@ -714,6 +725,7 @@ onBeforeUnmount(() => {
                   v-else
                   :body-segs="grp.bodySegs"
                   :segs="grp.segs"
+                  :think-view="thinkViewOf(grp.segs)"
                   :streaming="false"
                   :elapsed="elapsedText || undefined"
                   :tok-rate="tokRate"
@@ -736,6 +748,7 @@ onBeforeUnmount(() => {
               v-else-if="lastGroup"
               :body-segs="lastGroup.bodySegs"
               :segs="lastGroup.segs"
+              :think-view="thinkViewOf(lastGroup.segs)"
               :streaming="!!msg.streaming"
               :elapsed="elapsedText || undefined"
               :tok-rate="tokRate"
