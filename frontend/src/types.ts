@@ -327,6 +327,37 @@ export interface PickedFile {
   isDir: boolean;
 }
 
+/** 输入区候选浮层的一项(`/` 指令与 `@` 文件引用共用) */
+export interface HintItem {
+  /** 唯一键(渲染用) */
+  key: string;
+  /** 主文案(指令标题 / 文件相对路径) */
+  label: string;
+  /** 次要说明(指令才有:命令名与一句话描述) */
+  desc?: string;
+  /** 左侧符号:指令是 /,文件引用是 @ */
+  mark: string;
+  /** 目录条目(符号换成警示色,与附件托盘里文件夹图标的配色一致) */
+  isDir?: boolean;
+}
+
+/** 工作区里的一个条目(`@` 引用补全用;rel 相对工作区根,目录以 / 结尾) */export interface WorkspaceFileEntry {
+  rel: string;
+  isDir: boolean;
+}
+
+/** 当前对话工作区的文件清单(Go ListWorkspaceFiles)。
+ *  拿一次在前端本地过滤(@ 每敲一个字符不必再问后端) */
+export interface WorkspaceFileList {
+  /** 工作区绝对路径(选中的相对路径据此拼成绝对路径) */
+  root: string;
+  entries: WorkspaceFileEntry[];
+  /** 条目数触顶(大工作区只送了前若干条) */
+  truncated: boolean;
+  /** 取不到工作区时的说明(空串表示正常) */
+  error: string;
+}
+
 /** 附件按钮菜单项:files=图片/视频/任意文件(同一个文件对话框),folder=选文件夹 */
 export type AttachMode = 'files' | 'folder';
 

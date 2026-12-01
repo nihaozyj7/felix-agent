@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo } from '../types';
+import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
 import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
+import ComposerHints from './ComposerHints.vue';
 import { middleEllipsis } from '../utils/attachName';
+import { filterSlashCommands } from '../utils/slashCommands';
 import { loadImageThumb } from '../composables/useImageThumbs';
 import type { ContextMenuItem } from '../types';
 
@@ -116,6 +118,9 @@ watch(
   (key, oldKey) => {
     if (oldKey !== undefined) drafts.set(oldKey, text.value);
     text.value = drafts.get(key) ?? '';
+    // 切对话:@ 的工作区清单与候选浮层都属于上一个对话,不能带过来
+    wsFiles.value = null;
+    closeHint();
   }
 );
 const taRef = ref<HTMLTextAreaElement | null>(null);
@@ -656,6 +661,256 @@ const onPaste = async (e: ClipboardEvent) => {
   flashComposer();
 };
 
+/* ============ 输入区候选浮层:`/` 指令 与 `@` 文件引用 ============
+ * 触发规则:光标前那个 token(行首或空白之后到光标之间)以 / 或 @ 开头时弹出,
+ * 继续输入即作为过滤词,出现空白/换行即收起。选中后:
+ *   /指令 → 把该指令的提示词替换掉 token 填进输入框(用户可再补充说明后发送);
+ *   @文件 → 删掉 token,把绝对路径交给既有附件链路(props.onDropPaths)进附件托盘,
+ *           与拖放/粘贴完全同一条路,发送时仍只带原绝对路径。
+ * 指令表见 utils/slashCommands.ts;文件清单来自后端 ListWorkspaceFiles(一次取全,本地过滤)。 */
+type HintKind = 'slash' | 'at';
+interface HintState {
+  kind: HintKind;
+  /** 触发符在正文里的下标(替换/删除文本时从这里开始切) */
+  start: number;
+  /** 已输入的命令名或路径片段(不含触发符) */
+  query: string;
+}
+
+const hint = ref<HintState | null>(null);
+const hintIndex = ref(0);
+
+/* @ 用的工作区清单:按对话 id 缓存,短 TTL —— 工作区会被对话自身的工具改动,
+ * 缓存太久会 @ 不到刚写出来的文件;TTL 内复用,避免每敲一个字符都问后端。 */
+interface WsCacheEntry {
+  list: WorkspaceFileList;
+  at: number;
+}
+const WS_FILE_CACHE_MS = 5000;
+const wsFileCache = new Map<string, WsCacheEntry>();
+const wsFiles = ref<WorkspaceFileList | null>(null);
+let wsLoading = false;
+
+const ensureWorkspaceFiles = async (): Promise<void> => {
+  const convId = props.draftKey;
+  const cached = convId ? wsFileCache.get(convId) : undefined;
+  if (cached && Date.now() - cached.at < WS_FILE_CACHE_MS) {
+    wsFiles.value = cached.list;
+    return;
+  }
+  wsFiles.value = cached ? cached.list : null;
+  if (wsLoading) return;
+  const go = window.go;
+  if (!go?.main?.App?.ListWorkspaceFiles) {
+    wsFiles.value = { root: '', entries: [], truncated: false, error: '浏览器预览模式没有工作区' };
+    return;
+  }
+  wsLoading = true;
+  try {
+    const list = await go.main.App.ListWorkspaceFiles(convId);
+    if (convId) wsFileCache.set(convId, { list, at: Date.now() });
+    if (props.draftKey === convId) wsFiles.value = list;
+  } catch (e) {
+    wsFiles.value = { root: '', entries: [], truncated: false, error: e instanceof Error ? e.message : '读取工作区失败' };
+  } finally {
+    wsLoading = false;
+  }
+};
+
+/** 浮层一次最多列出的候选条数(@ 场景) */
+const AT_LIST_LIMIT = 50;
+
+/** 工作区条目按过滤词打分排序:文件名前缀命中 > 文件名包含 > 路径包含;
+ *  同分时浅层优先、再按字典序,保证 query 为空时先给顶层常用文件。 */
+const filterWorkspaceEntries = (entries: WorkspaceFileList['entries'], query: string): HintItem[] => {
+  const q = query.toLowerCase().replace(/\\/g, '/');
+  const scored: Array<{ item: HintItem; score: number; depth: number }> = [];
+  for (const e of entries) {
+    const rel = e.rel.toLowerCase();
+    const base = rel.replace(/\/$/, '').split('/').pop() || rel;
+    let score: number;
+    if (!q) score = 0;
+    else if (base.startsWith(q)) score = 0;
+    else if (base.includes(q)) score = 1;
+    else if (rel.includes(q)) score = 2;
+    else continue;
+    scored.push({
+      item: { key: e.rel, label: e.rel, mark: '@', isDir: e.isDir },
+      score,
+      depth: rel.replace(/\/$/, '').split('/').length,
+    });
+  }
+  scored.sort((a, b) => a.score - b.score || a.depth - b.depth || a.item.label.localeCompare(b.item.label));
+  return scored.slice(0, AT_LIST_LIMIT).map((s) => s.item);
+};
+
+const hintItems = computed<HintItem[]>(() => {
+  const h = hint.value;
+  if (!h) return [];
+  if (h.kind === 'slash') {
+    return filterSlashCommands(h.query).map((c) => ({
+      key: c.key,
+      label: c.label,
+      desc: `/${c.key} · ${c.desc}`,
+      mark: '/',
+    }));
+  }
+  const list = wsFiles.value;
+  if (!list || list.error) return [];
+  return filterWorkspaceEntries(list.entries, h.query);
+});
+
+const hintEmptyText = computed(() => {
+  const h = hint.value;
+  if (!h) return '';
+  if (h.kind === 'slash') return '没有匹配的指令';
+  const list = wsFiles.value;
+  if (!list) return '正在读取工作区文件…';
+  if (list.error) return list.error;
+  if (list.entries.length === 0) return '当前对话的工作区里还没有文件';
+  return '没有匹配的文件或文件夹';
+});
+
+const hintFoot = computed(() => {
+  const base = '↑↓ 选择 · Enter / Tab 确认 · Esc 关闭';
+  if (hint.value?.kind === 'at' && wsFiles.value?.truncated) {
+    return `工作区文件较多,只列出前 ${wsFiles.value.entries.length} 项;输入文件名可缩小范围 · ${base}`;
+  }
+  return base;
+});
+
+const closeHint = (): void => {
+  hint.value = null;
+  hintIndex.value = 0;
+};
+
+/** 记下当前触发状态(query 变了只重置高亮;从别处切到 @ 时才去取工作区清单) */
+const setHint = (next: HintState): void => {
+  const prev = hint.value;
+  hint.value = next;
+  if (!prev || prev.kind !== next.kind || prev.start !== next.start) hintIndex.value = 0;
+  if (!prev || prev.query !== next.query) hintIndex.value = 0;
+  if (next.kind === 'at' && (!prev || prev.kind !== 'at' || prev.start !== next.start)) {
+    void ensureWorkspaceFiles();
+  }
+};
+
+/** 按光标位置重算触发状态(输入、点击、移动光标后都调用) */
+const syncHint = (): void => {
+  const ta = taRef.value;
+  if (!ta || composing) {
+    closeHint();
+    return;
+  }
+  const caret = ta.selectionStart ?? 0;
+  // 有选区(拖选一段)时不弹:此时的替换语义不明确
+  if ((ta.selectionEnd ?? 0) !== caret) {
+    closeHint();
+    return;
+  }
+  const before = text.value.slice(0, caret);
+  const sep = Math.max(before.lastIndexOf(' '), before.lastIndexOf('\n'), before.lastIndexOf('\t'), before.lastIndexOf('　'));
+  const tokenStart = sep + 1;
+  const token = before.slice(tokenStart);
+  if (token.startsWith('@')) {
+    setHint({ kind: 'at', start: tokenStart, query: token.slice(1) });
+    return;
+  }
+  // 命令名里不含 /,所以 /a/b 这种路径不会被当指令
+  if (token.startsWith('/') && !token.slice(1).includes('/')) {
+    setHint({ kind: 'slash', start: tokenStart, query: token.slice(1) });
+    return;
+  }
+  closeHint();
+};
+
+const setCaret = (pos: number): void => {
+  const ta = taRef.value;
+  if (!ta) return;
+  ta.focus();
+  ta.setSelectionRange(pos, pos);
+  syncHint();
+};
+
+/** @ 选中的条目交给既有附件链路(与拖放同一入口):只带原绝对路径,不复制、不预读 */
+const addReferencedPath = async (rel: string): Promise<void> => {
+  const root = (wsFiles.value?.root || '').replace(/[\\/]+$/, '');
+  if (!root) return;
+  const clean = rel.replace(/\/+$/, '');
+  if (!clean) return;
+  const abs = `${root}\\${clean.replace(/\//g, '\\')}`;
+  try {
+    await props.onDropPaths([abs]);
+  } catch {
+    /* 父组件已提示失败原因 */
+  }
+  flashComposer();
+};
+
+/** 选中当前高亮的候选 */
+const pickHint = (index: number): void => {
+  const h = hint.value;
+  if (!h) return;
+  const ta = taRef.value;
+  const caret = ta?.selectionStart ?? text.value.length;
+  // 触发符在光标之后(浮层开着时光标被挪回前面):语义不明确,直接收起
+  if (caret < h.start) {
+    closeHint();
+    return;
+  }
+  const head = text.value.slice(0, h.start);
+  const tail = text.value.slice(caret);
+  if (h.kind === 'slash') {
+    const cmd = filterSlashCommands(h.query)[index];
+    if (!cmd) {
+      closeHint();
+      return;
+    }
+    // 提示词替换掉「/命令名」:放进输入框而不是直接发送,用户可以再补一句要求
+    text.value = head + cmd.prompt + tail;
+    closeHint();
+    void nextTick(() => setCaret(head.length + cmd.prompt.length));
+    return;
+  }
+  const item = hintItems.value[index];
+  if (!item) {
+    closeHint();
+    return;
+  }
+  text.value = head + tail;
+  closeHint();
+  void nextTick(() => setCaret(head.length));
+  void addReferencedPath(item.label);
+};
+
+/** 浮层打开时消费方向键 / 确认键 / Esc;返回 true 表示这次按键已被浮层吃掉 */
+const hintKeyDown = (e: KeyboardEvent): boolean => {
+  if (!hint.value) return false;
+  const count = hintItems.value.length;
+  if (e.key === 'Escape') {
+    closeHint();
+    return true;
+  }
+  if (count === 0) {
+    // 没有候选(还在读 / 没有匹配):Enter 仍应正常发送消息,只吞上下键
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return true;
+    return false;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    hintIndex.value = (hintIndex.value + step + count) % count;
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    // Shift+Enter 等换行组合不抢(用户明显想换行)
+    if (e.key === 'Tab' || (!e.ctrlKey && !e.shiftKey && !e.altKey)) {
+      pickHint(hintIndex.value);
+      return true;
+    }
+  }
+  return false;
+};
+
 defineExpose({ focusInput });
 
 /** 输入法组合中(拼音候选框弹出):此时派发的 Enter 是「上屏选词」,不是发送。
@@ -669,11 +924,14 @@ const onCompositionEnd = (e: Event) => {
   composing = false;
   /* 组合结束再收口一次:某些输入法在 compositionend 之后才把最终文本写进 value */
   text.value = (e.target as HTMLTextAreaElement).value;
+  // 拼音上屏后才算真正输入,此时再决定要不要弹候选浮层
+  syncHint();
 };
 
 const submit = () => {
   if (composing) return; // 组合期间(或刚结束还没收到最终文本)不发送
   if (!trimmed.value) return;
+  closeHint();
   props.onSend(trimmed.value);
   text.value = '';
 };
@@ -704,10 +962,22 @@ const onKeyDown = (e: KeyboardEvent) => {
   /* 输入法组合期间的 Enter(keyCode 229 / isComposing)是选词键:
    * 既不能 preventDefault(会拦下候选上屏),更不能把未上屏的拼音当消息发出去 */
   if (e.isComposing || e.keyCode === 229) return;
+  /* 候选浮层打开时优先喂给浮层:↑↓ 移动、Enter/Tab 选中、Esc 收起。
+   * 否则 Enter 会直接把「/init」这种半截文本当消息发出去。 */
+  if (hintKeyDown(e)) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Enter' && isSendEnter(e)) {
     e.preventDefault();
     submit();
   }
+};
+
+/** 输入事件:更新正文并重算候选浮层(在以 @ / 触发符开头的 token 里才算) */
+const onInput = (e: Event) => {
+  text.value = (e.target as HTMLTextAreaElement).value;
+  syncHint();
 };
 
 /* ============ 输入区右键菜单(剪切 / 复制 / 粘贴) ============
@@ -992,7 +1262,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="text = ($event.target as HTMLTextAreaElement).value" @keydown="onKeyDown" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
+      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…(输入 / 选指令,@ 引用工作区文件)" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--default)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
@@ -1021,6 +1291,16 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         <SendIcon />
       </button>
     </div>
+    <!-- 候选浮层(输入区上方):`/` 选指令、`@` 引用工作区文件 -->
+    <ComposerHints
+      v-if="hint"
+      :items="hintItems"
+      :active-index="hintIndex"
+      :empty-text="hintEmptyText"
+      :hint="hintFoot"
+      @pick="pickHint"
+      @hover="(i: number) => (hintIndex = i)"
+    />
   </div>
   <!-- 输入区右键菜单:剪切 / 复制 / 粘贴(替换 WebView2 默认菜单) -->
   <ContextMenu :open="ctxOpen" :x="ctxX" :y="ctxY" :items="ctxItems" @close="ctxOpen = false" />

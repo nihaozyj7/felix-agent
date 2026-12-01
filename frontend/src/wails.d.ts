@@ -361,6 +361,8 @@ declare global {
           ConsumeStartupNotice: () => Promise<string>;
           /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹 */
           WorkspaceRootDir: () => Promise<string>;
+          /** 当前对话工作区里的文件与文件夹(输入框 `@` 引用补全用,前端本地过滤) */
+          ListWorkspaceFiles: (convId: string) => Promise<import('./types').WorkspaceFileList>;
           DeleteWorkspace: (convId: string) => Promise<void>;
           /** 删除对话前探测工作区影响(是否内置工作区/共享/文件数),用于提示用户 */
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
