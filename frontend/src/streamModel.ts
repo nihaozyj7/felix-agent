@@ -69,23 +69,42 @@ function closeOpenThinks(model: ReplyStreamModel): ReplyStreamModel {
 
 /* ---------- 分批播放视图 ---------- */
 
+/** 播放视图选项 */
+export interface PlayViewOptions {
+  /** 思考段也按游标截断(平滑播放的逐字揭示)。关掉则思考整段透传(按批的旧节奏):
+   *  按批模式下思考游标根本不推进,截断会让思考正文永远是空的。 */
+  revealThink?: boolean;
+}
+
 /**
  * 从数据段序列构建打字机播放视图:text 段截断到已播字符数(chars=0 的段未轮到,
  * 不显示),播放中段 open=true(展开/光标),播完按数据层闭合状态收尾;
  * 工具段按段序排队——前面还有未播完的 text 时不显示,等正文播完才随段序出现
  * (否则工具行先出现、正文随后插到它上方,工具行被顶下去造成「跳走」重排)。
  *
- * 思考段不参与播放排队,原样整段透传:思考正文在气泡正文区的思考块里单独渲染(状态行走数据层、
- * 思考预览直读数据层、详情面板也读数据层),若让它占用播放队列,一次长思考
- * (动辄几万字)会把排在它后面的正文全部挡住——表现就是工具调用条已经刷了好几条,
- * 上方的正文却迟迟不出来,直到这轮快结束才成段补上。
+ * 思考段:按批模式下原样整段透传;平滑模式下(revealThink)同样按游标截断,让思考正文
+ * 逐字流入(思考不渲染 markdown,截断只是纯文本切片)。思考段**不参与工具段排队**:
+ * 一次长思考(动辄几万字)若挡住后面的正文/工具,表现就是工具调用条已经刷了好几条,
+ * 上方正文却迟迟不出来。段序上模型是串行的(思考完才写正文),所以不排队也不会乱序。
  */
-export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg[] {
+export function buildPlayView(
+  segments: Seg[],
+  cursor: Map<string, number>,
+  opts: PlayViewOptions = {}
+): Seg[] {
+  const showThink = opts.revealThink === true;
   const out: Seg[] = [];
   let pendingText = false; // 前面是否还有未播完/未开播的 text(工具段据此排队)
   for (const s of segments) {
     if (s.type === 'think') {
-      out.push(s);
+      if (!showThink) {
+        out.push(s);
+        continue;
+      }
+      const len = s.text.length;
+      const chars = Math.min(Math.floor(cursor.get(s.id) ?? 0), len);
+      const playing = chars < len;
+      out.push({ ...s, text: s.text.slice(0, chars), open: playing || s.open });
       continue;
     }
     if (s.type === 'text') {

@@ -192,9 +192,10 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
 
   /* ---- 分批播放(严格段序,句/短句为一批) ---- */
   const playCursor = new Map<string, number>(); // segId -> 已显示字符数(总是落在批边界上)
-  /* 续写模式:已有正文段视为「已播完」(游标 = 全文长度),避免重播旧内容 */
+  /* 续写模式:已有正文段/思考段视为「已播完」(游标 = 全文长度),避免重播旧内容。
+   * 思考段必须一起预置:平滑模式下思考段也参与播放,漏了它会把整段旧思考重新打一遍。 */
   for (const s of opts.initialSegments || []) {
-    if (s.type === 'text') playCursor.set(s.id, s.text.length);
+    if (s.type === 'text' || s.type === 'think') playCursor.set(s.id, s.text.length);
   }
   const playScans = new Map<string, { scanned: number; stops: number[] }>(); // segId -> 分批扫描状态
   let playRaf = 0;
@@ -208,18 +209,23 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   let lastTotalMs = 0;
 
   /* 构建播放视图(text 段截断到已播字符,播放中段 open=true,播完闭合;
-   * 思考段原样透传、不参与排队)。平滑模式的游标是浮点,这里向下取整再交给视图,
-   * 否则 slice 的隐式取整与 chars===0 判断会打架(半字符会让段被当成「已开播」)。 */
+   * 平滑模式下思考段同样截断成逐字,按批模式下思考原样透传)。平滑模式的游标是浮点,
+   * 这里向下取整再交给视图,否则 slice 的隐式取整与 chars===0 判断会打架(半字符会让段被当成「已开播」)。 */
   const buildPlayViewLocal = () => {
     if (!smooth) return buildPlayView(smodel.segments, playCursor);
     const floored = new Map<string, number>();
     for (const [k, v] of playCursor) floored.set(k, Math.floor(v));
-    return buildPlayView(smodel.segments, floored);
+    return buildPlayView(smodel.segments, floored, { revealThink: true });
   };
 
-  /* 待播内容只算正文段:思考段的播放进度与界面无关 */
+  /** 参与播放的段:正文段恒参与;平滑模式下思考段也参与(思考正文逐字流入)。
+   *  按批模式下思考段的游标不推进,必须排除在播放队列之外(否则它会永久挡在队首)。 */
+  const participates = (s: Seg): s is Extract<Seg, { type: 'think' | 'text' }> =>
+    s.type === 'text' || (smooth && s.type === 'think');
+
+  /* 待播内容:正文段 + (平滑模式)思考段 */
   const hasPending = (): boolean =>
-    smodel.segments.some((s) => s.type === 'text' && (playCursor.get(s.id) ?? 0) < s.text.length);
+    smodel.segments.some((s) => participates(s) && (playCursor.get(s.id) ?? 0) < s.text.length);
 
   /** 取某段的分批边界;段已闭合(不再增长)时把末尾残余一并作为最后一批 */
   const stopsFor = (seg: Extract<Seg, { type: 'think' | 'text' }>): number[] => {
@@ -336,10 +342,10 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
 
   /* ---- 平滑推进(字符级) ---- */
 
-  /** 正文段已到达的总字符数 */
+  /** 已到达的总字符数(正文段 + 平滑模式下的思考段) */
   const totalTextLen = (): number => {
     let n = 0;
-    for (const s of smodel.segments) if (s.type === 'text') n += s.text.length;
+    for (const s of smodel.segments) if (participates(s)) n += s.text.length;
     return n;
   };
 
@@ -347,7 +353,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   const playedChars = (): number => {
     let n = 0;
     for (const s of smodel.segments) {
-      if (s.type === 'text') n += Math.min(playCursor.get(s.id) ?? 0, s.text.length);
+      if (participates(s)) n += Math.min(playCursor.get(s.id) ?? 0, s.text.length);
     }
     return n;
   };
@@ -368,7 +374,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     if (delta <= 0) return false;
     for (const s of smodel.segments) {
       if (delta <= 0) break;
-      if (s.type !== 'text') continue;
+      if (!participates(s)) continue;
       const cur = playCursor.get(s.id) ?? 0;
       const room = s.text.length - cur;
       if (room <= 0) continue;
