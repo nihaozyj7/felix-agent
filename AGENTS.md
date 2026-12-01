@@ -4,10 +4,10 @@
 
 ## Project
 
-- 桌面壳:Go + WebView2(Wails v2.13,frameless 自定义标题栏),入口 `main.go`
-- 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite,纯 CSS 变量双主题(深/浅);入口 `src/main.ts` + `src/App.vue`
+- 桌面壳:Go + WebView2(Wails v2,frameless 自定义标题栏;版本以 go.mod 为准),入口 `main.go`
+- 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite;样式为 Tailwind CSS v4——`styles/theme.css` 的 CSS 变量经 `tailwind.css` 的 `@theme inline` 生成 `bg-*`/`text-*` 令牌,`[data-theme]` 切换深浅主题;入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
-- 数据持久化:`%AppData%\Felix\`(settings.json + uistate\ + workspace\<对话id>\);首次启动迁移旧的 `%AppData%\bee\`;前端状态存后端 `uistate\`(`UIStateLoad/UIStateSave`),不用 WebView2 的 localStorage(按 exe 名隔离,改名即丢)
+- 数据持久化:`%AppData%\Felix\`(settings.json + uistate\ + workspace\<对话id>\ + attachments\<对话id>\ + logs\ + prompts\ + skills\);首次启动迁移旧的 `%AppData%\bee\`;前端状态存后端 `uistate\`(`UIStateLoad/UIStateSave`),不用 WebView2 的 localStorage(按 exe 名隔离,改名即丢)
 
 ## Commands
 
@@ -22,7 +22,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 ```
 
-> 覆盖率口径:`go test ./agent -cover` 只算 agent 包自己的测试,会严重低估引擎覆盖率(46% vs 实际 91%)——大部分路径由根包的 app 级测试驱动。判断包健康度一律用 `-coverpkg=./...` 聚合。
+> 覆盖率口径:`go test ./agent -cover` 只算 agent 包自己的测试,会严重低估引擎覆盖率(约 45% vs 全项目聚合约 79%)——大部分路径由根包的 app 级测试驱动。判断包健康度一律用 `-coverpkg=./...` 聚合。根包 `felix` 那行的百分比就是全项目语句覆盖率。
 
 ## Development Workflow(新功能开发流程)
 
@@ -35,7 +35,7 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 
 ## Architecture
 
-> 每条只写「职责 + 唯一需要记住的约束」。实现细节在代码与 git log 里,不在本文件复述——本文件每轮进 system prompt,写长了既费 token 又必然腐烂。
+> 每条只写「职责 + 唯一需要记住的约束」。实现细节在代码与 git log 里,不在本文件复述——本文件每轮进 system prompt,写长了既费 token 又必然腐烂。找「某功能在哪个文件」查 `docs/结构索引.md`(平铺包的功能域索引,本文件不复述文件清单)。
 
 - `main.go` / `app.go` — 入口与 App 根对象:LLM 调用(`callLLM`)、startup 连 MCP 并启动保活。**暴露给前端的功能一律实现为 `App` 的方法**(可放任意 .go 文件,前端 `window.go` 自动可见)。
 - `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(轮数不设上限 + 循环检测,每轮经 `Host.CurrentModel` 重读模型)、`stream.go` SSE 解析、`context.go` system prompt 与 token 估算、`microcompact.go` 旧工具结果占位化、`parallel.go` 同轮只读工具并发预取。宿主侧适配在根包 `host_adapter.go`(**不在本包内**)。
@@ -46,22 +46,22 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 - `skill.go` / `skill_builtin_legacy.go` — 扫 `<skill目录>/*/SKILL.md`,`use_skill` 按需加载;支持一层子技能(带 Parent 字段);内置技能「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`。
 - `mcp.go` / `builtinmcp/` — MCP 客户端(stdio/http/sse/builtin)与内置 MCP server(进程内、免安装);后台心跳 + 断线重连。
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。
-- `web_fetch.go` + `webdoc/` — 唯一出网能力;`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
+- `web_fetch.go` + `webdoc/` — 内置工具里唯一的网页取回能力(MCP 是另一条出网路径);`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
 - `screenshot.go` + `webdoc/screenshot.go` — 给 AI 做**视觉自检**的页面截图(多视口、`fullPage`);截完按模型能力附图,否则交读图模型代看并回填结论。
 - `view_video.go` + `video/` + `videoattach.go` / `video_helper.go` — 视频能力(`view_video` 抽帧/合成,或交视频代看模型)。
-- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `pastevideo.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**;唯一落盘的是剪贴板位图。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
+- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `pastevideo.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。三处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、动图 GIF 摘出转走视频链路、超阈值的粘贴文本落成工作区文件(消息里只带路径)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
 - `workspace.go` / `git.go` — 对话工作区、路径安全、go-git 自动提交/历史/回退;影子仓库忽略规则 = 内置清单 + 用户 git 配置,另无条件排除记忆文件与粘贴落盘目录。
 - `stream.go` / `thinking_caps.go` — SSE 流式(`chat:stream` 事件带全局 `seq`)。**思考档位由 `agent/stream.go` 的 `thinkingCapsRules`(前端可选档位)与 `thinkingStrengthRules`(下发参数)共同决定,改一处必须同步另一处**,`agent/thinking_caps_test.go` 校验。
 - `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。
 - `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。
 - `openpath.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。
-- `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 单文件 SFC;弹窗经 `defineAsyncComponent` 懒加载,props 绑定用 camelCase(`:onOpenDir`,`defineAsyncComponent` 下 kebab-case 映射不可靠)。
+- `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 单文件 SFC,状态逻辑在 `composables/`(`use*`),持久化一律经 `utils/uiStore`(权威 `%AppData%\Felix\uistate\`,localStorage 仅纯浏览器预览的回退);重弹窗(设置/编辑消息)经 `defineAsyncComponent` 懒加载,props 绑定用 camelCase(`:onOpenDir`,`defineAsyncComponent` 下 kebab-case 映射不可靠)。
 
 ## Conventions
 
 - Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/`、`webdoc/`、`builtinmcp/`、`video/`);注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
 - 工具权限:只读默认放行;写操作受工作区约束(逃逸拒绝),目标在工作区外时强制弹一次确认条(与权限模式无关,允许一次即放行);命令工具只要求 `command`,标记 `NoConfirm`/`NoTimeout`,不再逐次询问
-- 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` key;样式用 CSS 变量,勿硬编码颜色
+- 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` key;样式走 Tailwind 令牌类(`bg-bg`/`text-text`/`border-border` 等),颜色只在新样式需要时先进 `theme.css` 定义变量,不在组件里硬编码色值
 - 改动后只跑相关验证(编译 + 相关用例),不跑无关全量;验证串行,不开常驻 dev server
 
 ## 文档维护(本文件与 MEMORY.md)
