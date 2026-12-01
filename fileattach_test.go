@@ -45,7 +45,13 @@ func TestAttachPrefixEmptyPrompt(t *testing.T) {
 	}
 	req := &agent.StreamRequest{Files: []agent.FileInput{{Path: file}}}
 	attachAttachmentPrefix(req)
-	if !strings.HasPrefix(req.Prompt, "用户上传附件如下:") {
-		t.Fatalf("空提问时应只留清单,实际 %q", req.Prompt)
+	// 只断言结构(路径 + 代码围栏),不绑定清单标题的具体文案:attach_note 是可编辑片段
+	if !strings.Contains(req.Prompt, file) || !strings.Contains(req.Prompt, "```") {
+		t.Fatalf("空提问时应只留清单(路径 + 代码块),实际 %q", req.Prompt)
+	}
+	for _, bad := range []string{"view_image", "用 read", "已复制"} {
+		if strings.Contains(req.Prompt, bad) {
+			t.Fatalf("清单不应带使用指导 %q:%s", bad, req.Prompt)
+		}
 	}
 }

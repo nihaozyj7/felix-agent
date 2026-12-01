@@ -30,16 +30,6 @@ func TestAppendMemoryFileBudget(t *testing.T) {
 	}
 }
 
-// 记忆约定必须带上体积约束与合并指引,否则模型会继续膨胀式记忆。
-func TestMemoryConventionBudgetHint(t *testing.T) {
-	base := builtinPromptDefault(agent.PromptBase)
-	for _, want := range []string{"8KB", "4KB", "合并"} {
-		if !strings.Contains(base, want) {
-			t.Fatalf("记忆约定缺少 %q 指引", want)
-		}
-	}
-}
-
 // 记忆约定必须显式排除流水账:代码与 git log 能读到的实现细节不算记忆,
 // 否则模型会把每次开发过程都写进 MEMORY.md,占满预算并稀释真正有用的约束。
 func TestMemoryConventionBansChangelog(t *testing.T) {

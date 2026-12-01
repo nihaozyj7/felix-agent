@@ -854,29 +854,24 @@ func TestSettingsCorruptCipherKeyCleared(t *testing.T) {
 
 /* ---------------- 回复语言设置 ---------------- */
 
-// 回复语言注入 system prompt:默认中文;自定义语言跟随;空值回退中文
+// 回复语言注入 system prompt:默认值、自定义值跟随、空值回退默认。
+// 只断言「设置值原样出现在 system prompt 里」,不绑定具体措辞——base 是可编辑文本,
+// 上一版按措辞断言,提示词一精简就假红。
 func TestSystemPromptLanguage(t *testing.T) {
-	// 默认设置:注入「中文」
 	def := defaultSettings()
-	sys := buildAgentSystem(def, "")
-	if !strings.Contains(sys, "必须使用「中文」进行回复和思考") {
-		t.Fatalf("默认语言未注入中文:\n%s", sys)
+	if sys := buildAgentSystem(def, ""); !strings.Contains(sys, def.Language) {
+		t.Fatalf("默认语言未注入:\n%s", sys)
 	}
-	// 自定义语言:跟随设置
+	// 用一个不可能出现在其他文案里的值,确保命中的是设置项本身
 	cfg := def
-	cfg.Language = "简体中文"
-	sys = buildAgentSystem(cfg, "")
-	if !strings.Contains(sys, "必须使用「简体中文」进行回复和思考") {
+	cfg.Language = "Esperanto"
+	if sys := buildAgentSystem(cfg, ""); !strings.Contains(sys, "Esperanto") {
 		t.Fatalf("自定义语言未注入:\n%s", sys)
 	}
-	if strings.Contains(sys, "「中文」") {
-		t.Fatalf("自定义语言被默认值覆盖:\n%s", sys)
-	}
-	// 空值/空白:回退默认中文
+	// 空值/空白:回退默认
 	cfg.Language = "  "
-	sys = buildAgentSystem(cfg, "")
-	if !strings.Contains(sys, "必须使用「中文」进行回复和思考") {
-		t.Fatalf("空语言未回退中文:\n%s", sys)
+	if sys := buildAgentSystem(cfg, ""); !strings.Contains(sys, def.Language) {
+		t.Fatalf("空语言未回退默认:\n%s", sys)
 	}
 }
 

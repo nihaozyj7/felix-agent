@@ -26,9 +26,13 @@ func TestAttachNoteFormat(t *testing.T) {
 	}
 	attachAttachmentPrefix(req)
 
-	want := "这个文件讲了什么\n\n用户上传附件如下:\n```\n" + file + "\n```"
-	if req.Prompt != want {
-		t.Fatalf("附件清单格式不符\nwant:\n%q\ngot:\n%q", want, req.Prompt)
+	// 结构断言:用户原话在最前 → 空行 → 路径清单代码块。
+	// 不绑定清单标题的文案(attach_note 是可编辑片段,上一版按文案断言,提示词一改就假红)。
+	if !strings.HasPrefix(req.Prompt, "这个文件讲了什么\n") {
+		t.Fatalf("用户原话应在最前\n%q", req.Prompt)
+	}
+	if !strings.Contains(req.Prompt, "```\n"+file+"\n```") {
+		t.Fatalf("路径应包在代码块中\n%q", req.Prompt)
 	}
 	// 否定项:不得出现任何工具/技术说明
 	for _, bad := range []string{"已复制", "view_image", "view_video", "用 ls", "用 read", "不要只写"} {

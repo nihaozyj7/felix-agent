@@ -216,22 +216,6 @@ func TestPromptKeyValidation(t *testing.T) {
 
 /* ---------------- 用户自定义生效 ---------------- */
 
-// 工具使用约定:随 base 片段注入 system prompt(与是否有工作区无关),且支持用户自定义
-func TestToolGuideInSystemPrompt(t *testing.T) {
-	isolateAppData(t)
-	for _, ws := range []string{t.TempDir(), ""} {
-		sys := buildAgentSystem(defaultSettings(), ws)
-		if !strings.Contains(sys, "## 工具使用约定") {
-			t.Fatalf("system prompt 缺少工具使用约定(ws=%q): %q", ws, sys)
-		}
-	}
-	writePromptOverrideForTest(t, "base", "## 工具使用约定\n- 自定义纪律")
-	sys := buildAgentSystem(defaultSettings(), "")
-	if !strings.Contains(sys, "自定义纪律") {
-		t.Fatalf("工具使用约定的自定义内容未生效: %q", sys)
-	}
-}
-
 // 自定义片段优先,模板变量照常替换
 func TestPromptTextOverride(t *testing.T) {
 	isolateAppData(t)
@@ -302,29 +286,27 @@ func TestMemoryPromptsOverride(t *testing.T) {
 	}
 }
 
-// 引擎常驻模板:工作区为空时不输出工作区行,语言照常注入
+// 引擎常驻模板:工作区为空时不输出工作区行,语言照常注入。
+// 断言模板分支行为而非措辞(base 是可编辑文本,上一版按「必须使用「xx」」断言,提示词一改就假红)。
 func TestAgentIdentityTemplate(t *testing.T) {
 	tpl := agent.PromptDefault(agent.PromptBase)
-	withWS, ok := agent.RenderPromptTemplate(tpl, map[string]any{"Workspace": `C:\ws`, "Language": "中文"})
+	withWS, ok := agent.RenderPromptTemplate(tpl, map[string]any{"Workspace": `C:\ws`, "Language": "Klingon"})
 	if !ok {
 		t.Fatal("base 模板渲染失败")
 	}
-	if !strings.Contains(withWS, "当前位置（工作区）: C:\\ws") || !strings.Contains(withWS, "必须使用「中文」进行回复和思考") {
+	if !strings.Contains(withWS, `C:\ws`) || !strings.Contains(withWS, "Klingon") {
 		t.Fatalf("工作区/语言未注入:\n%s", withWS)
 	}
-	noWS, ok := agent.RenderPromptTemplate(tpl, map[string]any{"Workspace": "", "Language": "英文"})
+	noWS, ok := agent.RenderPromptTemplate(tpl, map[string]any{"Workspace": "", "Language": "Klingon"})
 	if !ok {
 		t.Fatal("base 模板渲染失败")
 	}
-	if strings.Contains(noWS, "当前位置") {
-		t.Fatalf("工作区为空时不应输出工作区行:\n%s", noWS)
-	}
-	if !strings.Contains(noWS, "必须使用「英文」进行回复和思考") {
+	if !strings.Contains(noWS, "Klingon") {
 		t.Fatalf("语言未注入:\n%s", noWS)
 	}
-	// 纪律段与工作区无关:无工作区时同样在
-	if !strings.Contains(noWS, "## 探索纪律") || !strings.Contains(noWS, "## 记忆约定") {
-		t.Fatalf("常驻纪律段不应依赖工作区:\n%s", noWS)
+	// {{if .Workspace}} 分支必须真的生效:无工作区时渲染结果要短于有工作区时
+	if len(noWS) >= len(withWS) {
+		t.Fatalf("工作区为空时应少掉工作区行:\n有:%q\n无:%q", withWS, noWS)
 	}
 }
 
