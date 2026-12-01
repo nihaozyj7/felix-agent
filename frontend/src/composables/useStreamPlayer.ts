@@ -46,13 +46,17 @@ const CATCHUP_BUDGET_MS = 1500;
  *
  * 关键是播放位置要恒定滞后数据末尾一段时间(SMOOTH_TAU_MS):若播放速率与到达速率
  * 相等,游标会反复追到数据末尾后干等下一块,顿挫反而更密。这里用指数逼近——
- * 每帧走「剩余距离」的一部分,稳态滞后 = 到达速率 × 时间常数(与速率无关的恒定
- * 时间滞后):数据突增时自动加快追赶,数据变慢时自然降速,永不越过已到达的内容。 */
-const SMOOTH_TAU_MS = 400;
+ * 每帧走「剩余距离」的一部分:数据突增时自动加快追赶,数据变慢时自然降速,
+ * 永不越过已到达的内容。
+ *
+ * 该常数就是「屏幕上的文字滞后真实数据多少毫秒」(指数逼近的稳态时间滞后 ≈ tau,
+ * 与到达速率无关):用户要求延迟控制在 150ms 内。端到端延迟 = tau + rAF 相位(≤17)
+ * + 渲染那一帧(≤17) + 浏览器绘制(≤17),取 80ms 后整体约 130ms,留出余量。
+ * 调大更顺滑但延迟感更明显,调小则在大块数据到达时会看出跳变——小于批到达间隔
+ * (~80ms)就会重新出现一顿一顿。思考段与正文段共用这条游标(同一个常数)。 */
+const SMOOTH_TAU_MS = 80;
 /** done 之后的时间常数(ms):剩余内容在约 3 倍该时间内连续播完,不做瞬间全显 */
-const SMOOTH_DONE_TAU_MS = 150;
-/** 连续多少帧没有可见推进就停掉 rAF(等下一块数据由 feed 重启),避免思考期间每帧空跑 */
-const SMOOTH_IDLE_FRAMES = 30;
+const SMOOTH_DONE_TAU_MS = 50;
 /** token 速率滑动窗口(ms):状态行 tok/s 的统计口径 */
 const TOKEN_RATE_WINDOW_MS = 60000;
 
@@ -201,7 +205,6 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   let playRaf = 0;
   let lastReveal = 0; // 上一批揭示的时间戳(节奏控制)
   let lastTickTs = 0; // 上一帧时间戳(平滑模式的 dt 来源)
-  let idleFrames = 0; // 平滑模式连续无可见推进的帧数
   let playCompleted = false; // 播放已结束(收尾或打断)
   /* done 事件的收尾数据(播放完/打断时统一使用) */
   let lastUsage: WailsUsage | undefined;
@@ -364,7 +367,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     const total = totalTextLen();
     const played = playedChars();
     if (total - played <= 0) return false;
-    /* 指数逼近数据末尾:稳态滞后 ≈ 到达速率 × tau,即恒定的时间滞后(默认约 400ms) */
+    /* 指数逼近数据末尾:稳态滞后 ≈ 恒定的 tau 毫秒(见 SMOOTH_TAU_MS 注释的延迟预算) */
     const tau = finished ? SMOOTH_DONE_TAU_MS : SMOOTH_TAU_MS;
     let next = played + (total - played) * (1 - Math.exp(-dtMs / Math.max(tau, 1)));
     /* 渐近性质会让最后不到 1 个字符永远补不上(数据停止增长时就定格在半截),
@@ -395,20 +398,18 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     lastTickTs = ts;
 
     if (smooth) {
-      if (finished && playedChars() >= totalTextLen()) {
+      const total = totalTextLen();
+      const played = playedChars();
+      if (finished && played >= total) {
         onPlayComplete();
         return;
       }
       const shown = advanceSmooth(dt);
-      if (shown) {
-        idleFrames = 0;
-        scheduleRender();
-      } else {
-        idleFrames++;
-      }
-      /* 长时间没有可见推进(模型在思考 / 网络停顿):停掉 rAF,等下一次 feed 由
-       * ensurePlay 重新拉起,避免空转。finished 时必须继续跑到播完才收尾。 */
-      if (!finished && idleFrames >= SMOOTH_IDLE_FRAMES) {
+      if (shown) scheduleRender();
+      /* 待播字符已清零(模型在思考 / 网络停顿)才停掉 rAF,由下一次 feed 重新拉起;
+       * 只要还有字要出就连续跑——停下来等 feed 重启会额外多等一帧,而这正是
+       * 「延迟感」的来源之一。剩余不足 1 字符时 advanceSmooth 会吸附到末尾,不会空转。 */
+      if (!finished && total <= played) {
         playRaf = 0;
         return;
       }
@@ -451,7 +452,6 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
       if (!playRaf) {
         lastReveal = 0;
         lastTickTs = 0;
-        idleFrames = 0;
         playRaf = requestAnimationFrame(playTick);
       }
     } else if (finished) {
