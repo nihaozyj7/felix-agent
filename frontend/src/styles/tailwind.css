@@ -816,6 +816,54 @@
     background: var(--attach-panel);
   }
 
+  /* ---- 输入区候选浮层(`/` 指令与 `@` 文件引用共用) ----
+   * 挂在输入框正上方(bottom:100%),宽度与输入框一致;固定最大高度,超出自身滚动。
+   * 条目两行:左边一个符号(/ 或 @),右边主文案 + 次要说明(指令才有说明)。 */
+  .composer-hints {
+    @apply absolute left-0 right-0 flex flex-col gap-0.5 p-1 rounded-md;
+    bottom: calc(100% + 4px);
+    max-height: 264px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--default);
+    border: 1px solid var(--border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    z-index: 45;
+  }
+  .composer-hints-empty {
+    @apply px-2 py-1.5 text-[11px] tracking-[0.02em] text-text-secondary;
+  }
+  .composer-hint {
+    @apply flex items-start gap-1.5 w-full min-w-0 text-left px-1.5 py-1 rounded border-0 bg-transparent text-text;
+    cursor: pointer;
+  }
+  .composer-hint-active { background: var(--hover-overlay-strong); }
+  .composer-hint-mark {
+    @apply flex-none inline-flex items-center justify-center w-4 h-4 mt-px rounded text-[11px];
+    line-height: 1;
+    color: var(--status);
+  }
+  /* 目录条目:符号换成警示色,与附件托盘里文件夹图标的配色口径一致 */
+  .composer-hint-mark-dir { color: var(--warning); }
+  .composer-hint-text { @apply flex flex-col min-w-0 gap-0.5; }
+  .composer-hint-label {
+    @apply min-w-0 truncate;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .composer-hint-desc {
+    @apply min-w-0 truncate;
+    font-size: 10.5px;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+  }
+  .composer-hints-foot {
+    @apply px-1.5 pt-0.5 pb-0.5;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+  }
+
   /* ---- 块间分隔线(相邻回复块之间一条细线断开) ----
    * 上下间距:抵消 .ai-reply-body 的 6px gap 后各自只留 3px(-3px 负外边距),
    * 让「工具调用条」与「下一段正文」贴得紧凑,而不是被分割线拉开一整行空隙。 */
