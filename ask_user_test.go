@@ -114,6 +114,19 @@ func TestAskUserForm(t *testing.T) {
 	}
 }
 
+// TestAskUserNoEngineTimeout ask_user 必须标记 NoTimeout:
+// 引擎对普通工具套 300s 硬超时,而用户填表可能更久——套上去会「用户没提交,
+// 工具却已被取消」,agent 自己继续跑,前端表单面板变成点不动的僵尸。
+func TestAskUserNoEngineTimeout(t *testing.T) {
+	tool := findBuiltinTool("ask_user")
+	if tool == nil {
+		t.Fatal("ask_user 缺失")
+	}
+	if !tool.NoTimeout {
+		t.Fatal("ask_user 应标记 NoTimeout(等用户填写不受引擎 300s 硬超时限制)")
+	}
+}
+
 // TestAskUserFormMissingCallId 缺 callId 上下文应直接报错
 func TestAskUserFormMissingCallId(t *testing.T) {
 	a := &App{formMap: map[string]*formEntry{}}

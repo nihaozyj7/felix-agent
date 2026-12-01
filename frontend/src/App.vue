@@ -912,8 +912,14 @@ const sendPrompt = (
       case 'text_begin':
       case 'text_delta':
       case 'text_end':
-      case 'tool_begin':
       case 'tool_result':
+        /* ask_user 的结果已回传(提交 / 取消 / 后端超时跳过)→ 立刻撤掉表单面板:
+         * Go 端已经不再等待这个 callId,面板留着就是点不动的僵尸表单(点了提交也没人接)。
+         * 其余工具没有待填表单,removeFormAskByCallId 是空操作。 */
+        if (ev.callId) removeFormAskByCallId(ev.callId);
+        player.feed(ev);
+        break;
+      case 'tool_begin':
         /* 段事件:更新段模型并同步界面(顺序由段序列保证,数据多快界面多快) */
         player.feed(ev);
         break;

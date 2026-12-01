@@ -173,8 +173,8 @@ type Tool struct {
 	// 或风险由宿主在工具内部硬拦。命令执行工具用它——命令权限只保留宿主侧的
 	// 极危黑名单硬拦截,不再逐次弹确认条。
 	NoConfirm bool `json:"noConfirm"`
-	// NoTimeout 工具自带超时(如命令执行工具最长 30 分钟),引擎不再额外套
-	// agentToolTime 的 300s 硬超时。
+	// NoTimeout 工具自己控制超时(如命令执行工具最长 30 分钟、ask_user 等用户填写),
+	// 引擎不再额外套 agentToolTime 的 300s 硬超时。
 	NoTimeout bool `json:"noTimeout"`
 	// ReadOnlyByArgs 按调用参数判定只读的可选钩子(为 nil 时回落到 ReadOnly)。
 	// 用于「一个工具里既有只读操作又有写操作」的场景(如 background:

@@ -438,6 +438,9 @@ func init() {
 	registerTool(&Tool{
 		Name:     "ask_user",
 		ReadOnly: true,
+		// 自带超时(等用户填写,由 userAnswerTimeout 控制):引擎不再套 300s 硬超时,
+		// 否则用户还没提交就会被判「工具取消」,agent 自己继续跑,表单面板变僵尸。
+		NoTimeout: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
