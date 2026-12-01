@@ -345,6 +345,23 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
 
   /* ---- 平滑推进(字符级) ---- */
 
+  /** 数据层已经走过某段思考(它后面还有别的段)时,把它的播放游标直接推到末尾。
+   *
+   *  两件事都由它保证:
+   *  1. 那张卡片在这一刻就会收起(判定见 streamModel.pickLiveThink)——思考在数据层已经结束,
+   *     播放游标再怎么滞后也不该让卡片继续挂着;先把游标推满,收起动画拿到的就是完整正文,
+   *     不会在收起的一瞬间看起来像吞掉了尾巴。
+   *  2. 不推的话,这些「看不见的待播字符」会继续占着播放队列:后面的正文/工具段(乃至下一段
+   *     思考)都要等它播完才轮到,一条静默的尾巴能拖住几百毫秒。队首只有最后一段仍开放的
+   *     思考才需要逐字揭示,其余都是历史。 */
+  const settlePassedThinks = () => {
+    const last = smodel.segments.length - 1;
+    for (let i = 0; i < last; i++) {
+      const s = smodel.segments[i];
+      if (s.type === 'think') playCursor.set(s.id, s.text.length);
+    }
+  };
+
   /** 已到达的总字符数(正文段 + 平滑模式下的思考段) */
   const totalTextLen = (): number => {
     let n = 0;
@@ -364,6 +381,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   /** 按时间推进播放游标(浮点)。返回「视图是否有可见变化」(向下取整后字符数变了)。
    *  推进量的分配严格按段序:一段播满才轮到下一段,与批模式保持一致。 */
   const advanceSmooth = (dtMs: number): boolean => {
+    settlePassedThinks();
     const total = totalTextLen();
     const played = playedChars();
     if (total - played <= 0) return false;
@@ -494,6 +512,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     }
     /* 渲染视图由播放器推进;这里同步 view,若前面的文本段已播完,工具段/新内容
      * 需随数据到达立即显示。合批:只标记「需要刷新」。 */
+    /* 先结算「数据层已走过」的思考段:卡片要在这一帧就收起,收起动画也要拿到完整正文 */
+    settlePassedThinks();
     scheduleRender();
     ensurePlay();
   };
