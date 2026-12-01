@@ -131,6 +131,38 @@ export function buildPlayView(
   return out;
 }
 
+/* ---------- 「正在思考的那一段」判定 ---------- */
+
+/**
+ * 从块内数据段与播放视图里挑出「此刻仍在进行的那段思考」;没有则返回 undefined。
+ *
+ * 判据只有一条:**它是本块数据层里最后到达的那一段**。模型是串行输出的
+ * (思考 → 正文 / 工具调用),所以段序里它后面一旦出现正文段或工具段,这段思考
+ * 必然已经结束——这与 think_end 事件是否到达无关(事件可能缺席),也不依赖播放进度。
+ *
+ * 为什么不能只看播放视图的 open:播放视图里的 open = 「数据层仍开着」**或「还在逐字播」**,
+ * 而播放游标按设计恒滞后数据末尾(SMOOTH_TAU_MS)。只认 open 时,游标还没追上之前,上一段
+ * 思考的卡片就会一直挂在气泡最下方(headless,用户点不掉):此时下一轮请求已经发出、工具条
+ * 已经翻到「等待响应」,那张卡片却还显示「思考中」。逐字揭示本身要保留,所以这里只把
+ * 「是否还是最新的一段」交给数据层判定,卡片正文仍取播放视图里的截断文本。
+ *
+ * @param dataSegs 本块的数据层段序列(实时,不等播放进度)
+ * @param viewSegs 本块的播放视图段(同 id,文本按播放进度截断)
+ */
+export function pickLiveThink(
+  dataSegs: Seg[],
+  viewSegs: Seg[]
+): Extract<Seg, { type: 'think' }> | undefined {
+  const last = dataSegs[dataSegs.length - 1];
+  if (!last || last.type !== 'think') return undefined;
+  const shown = viewSegs.find((s): s is Extract<Seg, { type: 'think' }> => s.type === 'think' && s.id === last.id);
+  if (!(shown ? shown.open : last.open)) return undefined;
+  const seg = shown ?? last;
+  /* 思考段在模型吐出第一个 token 之前就已建立(text 为空):此刻不渲染卡片,
+   * 否则会先占一块空白区域。空档期的执行态由工具条徽标 / 状态行表达。 */
+  return seg.text.trim() ? seg : undefined;
+}
+
 /* ---------- 停止/收尾 ---------- */
 
 /** 闭合所有仍打开的段(用户停止时无 done 事件,前端手动收尾) */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
+import { pickLiveThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
 import {
   animateSizeFrom,
@@ -73,31 +74,13 @@ const thinkViewSegs = computed<ThinkSeg[]>(() =>
  *  - 思考结束(开始吐正文):卡片自动收起,变成本块正文首行左侧的一枚灯泡图标——它浮动在
  *    首行左侧、与正文第一行同排,不额外占一行(点开才在原位展开全文)。
  * 一块通常只有一段正文,块内的多段思考合并成同一枚灯泡,不让气泡被一列灯泡切碎。 */
-/** 正在思考的那一段(思考结束或回复结束即变空) */
-const liveThink = computed<ThinkSeg | undefined>(() => {
-  if (!props.streaming) return undefined;
-  /* 优先取播放视图:平滑播放时思考正文要逐字流入,而数据层早就整段到达。
-   * 播放视图里思考段的 open = 「还在播」或「数据层仍开着」,所以这里既能判「还在思考」,
-   * 也能判「思考结束了但尾巴还没播完」——后者若按数据层判断,卡片会提前收起,尾部文本被吞掉。 */
-  const view = thinkViewSegs.value;
-  if (view.length) {
-    const last = view[view.length - 1];
-    if (!last.open) return undefined;
-    /* 思考段在模型吐出第一个 token 之前就已建立(text 为空):此刻不能渲染卡片 */
-    return last.text.trim() ? last : undefined;
-  }
-  /* 判据是「段序里最后一段就是这段思考」,而不是「最后一段思考还开着」:
-   * 模型串行输出,思考一定是最新发生的动作,后面一旦出现正文段或工具段,思考必然已经结束。
-   * 只认 open 标志的话,think_end 一旦缺席(事件流异常/网关提前断连),这张 headless 的
-   * 思考卡片就会永久挂在气泡最下方——没有头部可点,用户也收不起来。 */
-  const list = props.segs;
-  const last = list[list.length - 1];
-  if (!last || last.type !== 'think' || !last.open) return undefined;
-  /* 思考段在模型吐出第一个 token 之前就已建立(text 为空,见 streamModel 的 think_begin):
-   * 此刻不能渲染卡片,否则取消展开的卡片先占一块空白区域,等很久才出现文字。
-   * 空档期的执行态由工具条的「思考中」徽标 / 状态行表达,信息不丢。 */
-  return last.text.trim() ? last : undefined;
-});
+/** 正在思考的那一段(思考结束或回复结束即变空)。
+ *  判定收口在 streamModel.pickLiveThink:「本块数据层里最后到达的段就是这段思考」,
+ *  正文取播放视图的截断文本(逐字流入)。只按播放视图的 open 判断会让上一段思考的卡片
+ *  在播放游标追上之前一直挂着——那时下一轮请求早已发出、工具条已翻到「等待响应」。 */
+const liveThink = computed<ThinkSeg | undefined>(() =>
+  props.streaming ? pickLiveThink(props.segs, thinkViewSegs.value) : undefined
+);
 /** 已结束的思考:合并成一份文本,交给正文前的那枚灯泡。
  *  按 id(而不是对象引用)排除进行中的那段——它来自播放视图,与数据层不是同一个对象。 */
 const doneThinkText = computed(() =>
