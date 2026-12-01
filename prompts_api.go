@@ -49,14 +49,6 @@ var promptSampleVars = map[string]any{
 	"MaxViewports":  screenshotMaxViewports,
 }
 
-// promptToolVarsHint 工具描述模板可用的变量(面板里展示,与 default.md 文件头一致)。
-var promptToolVarsHint = []string{
-	"shell 本机 shell 名", "VisionCapable 当前模型能否读图", "HelperModel 读图模型名",
-	"MaxImages view_image 单轮图片数", "VideoCapable 当前模型能否看视频",
-	"VideoHelper 视频代看模型名", "MaxVideos view_video 单轮视频数",
-	"MaxViewports screenshot 单轮视口数",
-}
-
 // ListPrompts 列出全部可编辑提示词片段(系统提示词 + 内置工具描述)。
 func (a *App) ListPrompts() []PromptInfo {
 	overrides, err := readPromptOverrideDocs()
@@ -76,7 +68,7 @@ func (a *App) ListPrompts() []PromptInfo {
 			Key:        spec.Key,
 			Title:      spec.Title,
 			Desc:       spec.Desc,
-			Vars:       spec.Vars,
+			Vars:       builtinPromptVars(spec.Key),
 			Kind:       "prompt",
 			Default:    def,
 			Current:    current,
@@ -95,7 +87,7 @@ func (a *App) ListPrompts() []PromptInfo {
 			Key:        key,
 			Title:      "工具:" + t.Name,
 			Desc:       "内置工具 " + t.Name + " 提供给模型的描述(整段替换,影响模型何时调用它;可用 {{if}} 按模型能力分档)",
-			Vars:       promptToolVarsHint,
+			Vars:       builtinPromptVars(key),
 			Kind:       "tool",
 			Default:    def,
 			Current:    current,
@@ -134,15 +126,17 @@ func promptExists(key string) bool {
 	return t != nil && toolDescKey(name) == key
 }
 
-// promptSpecFor 返回片段名对应的元信息(工具描述用临时构造的 spec 承载变量表)。
+// promptSpecFor 返回片段名对应的元信息,并填上它在提示词文件里声明的变量。
 func promptSpecFor(key string) (promptSpec, bool) {
-	if spec, ok := promptSpecByKey(key); ok {
-		return spec, true
+	spec, ok := promptSpecByKey(key)
+	if !ok {
+		if !promptExists(key) {
+			return promptSpec{}, false
+		}
+		spec = promptSpec{Key: key}
 	}
-	if promptExists(key) {
-		return promptSpec{Key: key, Vars: promptToolVarsHint}, true
-	}
-	return promptSpec{}, false
+	spec.Vars = builtinPromptVars(key)
+	return spec, true
 }
 
 // SavePrompt 保存片段的用户自定义内容(写入提示词文件的对应段落)。

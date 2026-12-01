@@ -64,35 +64,33 @@ type promptSpec struct {
 	Key   string   // 片段名:文件里的「# [片段名]」
 	Title string   // 面板显示名
 	Desc  string   // 用途说明
-	Vars  []string // 模板可用变量(仅文档与面板提示用,不参与校验)
+	Vars  []string // 模板可用变量(源自提示词文件的变量注释行,不在这里写死)
 }
 
 // promptSpecs 全部系统提示词片段;顺序即面板显示顺序。
 // 工具描述(tool.<工具名>)是动态片段,不在此表,见 PromptInfo 的 Kind=tool。
+// 变量表不写在这里:每个片段能用哪些变量由提示词文件里该片段上方的
+// 「<!-- 变量: … -->」注释行声明(见 builtinPromptVars),避免文件与代码两份漂移。
 var promptSpecs = []promptSpec{
 	{
 		Key:   agent.PromptBase,
 		Title: "常驻系统提示词",
 		Desc:  "每轮无条件注入的身份 + 记忆约定 + 工具使用约定 + 探索纪律;想加一条长期纪律、或删掉不想要的纪律,直接改这一段",
-		Vars:  []string{"Workspace 当前工作区路径", "Language 回复语言", "shell 本机 shell 名(命令工具的名字)"},
 	},
 	{
 		Key:   "meta",
 		Title: "会话标题与摘要",
 		Desc:  "首条消息生成会话标题/一句话摘要的指令",
-		Vars:  []string{"Text 用户第一条消息"},
 	},
 	{
 		Key:   "compaction",
 		Title: "上下文压缩",
 		Desc:  "上下文逼近上限时把旧回合压成摘要的指令",
-		Vars:  []string{"Conversation 被压缩的对话片段"},
 	},
 	{
 		Key:   "attach_note",
 		Title: "附件清单",
 		Desc:  "随消息附带文件/文件夹/图片/视频时,追加在用户原话之后的本地路径清单(不含任何使用指导)",
-		Vars:  []string{"Paths 附件本地路径列表(每行一条,文件夹以反斜杠结尾)"},
 	},
 }
 
@@ -123,17 +121,55 @@ func isValidPromptKey(key string) bool {
 // 不会进入提示词。片段开头的「变量注释行」就是这种注释。
 var promptCommentPattern = regexp.MustCompile(`(?s)<!--.*?-->`)
 
+// promptVarCommentPattern 变量注释行「<!-- 变量: .A 说明; .B 说明 -->」。
+// 位置固定:片段正文的第一行。它是片段可用变量的**唯一来源**——校验、面板、
+// 报错文案都读它,不再有「代码里一份、文件里一份」的漂移风险。
+var promptVarCommentPattern = regexp.MustCompile(`(?s)^<!--\s*变量\s*:(.*?)-->`)
+
 // stripPromptComments 去掉正文里的 HTML 注释块并整理首尾空白。
 func stripPromptComments(body string) string {
 	return strings.TrimSpace(promptCommentPattern.ReplaceAllString(body, ""))
 }
 
+// parsePromptVarComment 从片段正文开头解析变量注释行,返回形如
+// 「Workspace 当前工作区路径」的声明列表(与 promptSpec.Vars 同格式);
+// 没有注释行返回 nil。
+func parsePromptVarComment(body string) []string {
+	m := promptVarCommentPattern.FindStringSubmatch(strings.TrimLeft(body, " \t\r\n"))
+	if m == nil {
+		return nil
+	}
+	// 中英文分号都当分隔符:手写文件时很容易打成全角
+	raw := strings.NewReplacer("；", ";", "，", ";").Replace(m[1])
+	var out []string
+	for _, part := range strings.Split(raw, ";") {
+		part = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(part), "。"))
+		if part == "" {
+			continue
+		}
+		name, rest, _ := strings.Cut(part, " ")
+		name = strings.TrimPrefix(name, ".")
+		if name == "" {
+			continue
+		}
+		out = append(out, strings.TrimSpace(name+" "+rest))
+	}
+	return out
+}
+
 // parsePromptDoc 把一份提示词文档拆成「片段名 → 正文模板」。
+func parsePromptDoc(text string) (map[string]string, error) {
+	docs, _, err := parsePromptDocWithVars(text)
+	return docs, err
+}
+
+// parsePromptDocWithVars 解析文档,同时取出每个片段声明的变量(见 promptVarCommentPattern)。
 // 规则见 prompts/default.md 文件头:行首「# [片段名]」分段,其余内容归入当前段,
 // 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略;
-// 段内 HTML 注释(如变量注释行)也会被剥掉。
-func parsePromptDoc(text string) (map[string]string, error) {
+// 段内 HTML 注释(含变量注释行)在正文里剥掉,但变量声明会被单独取出。
+func parsePromptDocWithVars(text string) (map[string]string, map[string][]string, error) {
 	docs := make(map[string]string)
+	vars := make(map[string][]string)
 	key := ""
 	var lines []string
 
@@ -141,11 +177,15 @@ func parsePromptDoc(text string) (map[string]string, error) {
 		if key == "" {
 			return nil
 		}
-		body := stripPromptComments(strings.Join(lines, "\n"))
+		raw := strings.Join(lines, "\n")
+		body := stripPromptComments(raw)
 		if body == "" {
 			return fmt.Errorf("片段 %s 没有正文", key)
 		}
 		docs[key] = body
+		if v := parsePromptVarComment(raw); len(v) > 0 {
+			vars[key] = v
+		}
 		return nil
 	}
 
@@ -153,14 +193,14 @@ func parsePromptDoc(text string) (map[string]string, error) {
 	for _, raw := range strings.Split(text, "\n") {
 		if m := promptSectionPattern.FindStringSubmatch(raw); m != nil {
 			if err := flush(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			k := m[1]
 			if !isValidPromptKey(k) {
-				return nil, fmt.Errorf("片段名不合法: %q", k)
+				return nil, nil, fmt.Errorf("片段名不合法: %q", k)
 			}
 			if _, dup := docs[k]; dup {
-				return nil, fmt.Errorf("片段 %s 重复出现", k)
+				return nil, nil, fmt.Errorf("片段 %s 重复出现", k)
 			}
 			key, lines = k, nil
 			continue
@@ -168,16 +208,16 @@ func parsePromptDoc(text string) (map[string]string, error) {
 		// 写错的分段标记(漏方括号 / 级别不对):只对已知片段名报错(那是真正的
 		// 迁移或笔误场景),正文里恰好写成「## Prerequisites」这类小标题不受影响。
 		if name, ok := miswrittenPromptMarker(raw); ok {
-			return nil, fmt.Errorf("分段标记写法不对:片段 %s 必须独占一行并写成「# [%s]」(一级标题 + 方括号),而不是 %q", name, name, strings.TrimSpace(raw))
+			return nil, nil, fmt.Errorf("分段标记写法不对:片段 %s 必须独占一行并写成「# [%s]」(一级标题 + 方括号),而不是 %q", name, name, strings.TrimSpace(raw))
 		}
 		if key != "" {
 			lines = append(lines, raw)
 		}
 	}
 	if err := flush(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return docs, nil
+	return docs, vars, nil
 }
 
 // serializePromptDoc 把片段集合写回文档格式。
@@ -343,6 +383,26 @@ var builtinPromptDocs = sync.OnceValue(func() map[string]string {
 // builtinPromptDefault 返回片段的出厂默认模板;不存在返回空串。
 func builtinPromptDefault(key string) string {
 	return builtinPromptDocs()[key]
+}
+
+// builtinPromptVarDecls 出厂默认文件里各片段声明的变量(惰性解析一次)。
+var builtinPromptVarDecls = sync.OnceValue(func() map[string][]string {
+	data, err := promptAssets.ReadFile(promptDirName + "/" + promptDocName)
+	if err != nil {
+		return map[string][]string{}
+	}
+	_, vars, err := parsePromptDocWithVars(string(data))
+	if err != nil {
+		log.Printf("解析内置提示词变量声明失败: %v", err)
+		return map[string][]string{}
+	}
+	return vars
+})
+
+// builtinPromptVars 返回片段在提示词文件里声明的变量(形如「Workspace 说明」)。
+// 变量声明只认内置文件:用户的自定义片段沿用同一套变量,不必抄注释行。
+func builtinPromptVars(key string) []string {
+	return builtinPromptVarDecls()[key]
 }
 
 // init 把出厂默认接给引擎包:全应用只有 prompts/default.md 一份提示词来源,
