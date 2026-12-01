@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifySoundStyle: 'classic',
   notifyVolume: 100,
   autoApproveDefault: false,
+  smoothStream: true,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -85,6 +86,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 提示音响度:20~150 之间有效(0 = 旧数据缺字段,回退标准音量 100,与 Go 侧同规则) */
   if (typeof base.notifyVolume !== 'number' || base.notifyVolume < 20 || base.notifyVolume > 150) base.notifyVolume = 100;
   if (typeof base.autoApproveDefault !== 'boolean') base.autoApproveDefault = false;
+  /* 平滑流式输出:默认开启(缺字段即旧配置,按开启处理) */
+  if (typeof base.smoothStream !== 'boolean') base.smoothStream = true;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)

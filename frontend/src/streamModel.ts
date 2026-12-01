@@ -16,6 +16,7 @@
  */
 import type { Attachment, Seg } from './types';
 import type { WailsStreamEvent } from './wails.d';
+import { hidePendingMarks } from './utils/pendingInline';
 
 /** 一条回复的流式模型(done 后不可再变) */
 export interface ReplyStreamModel {
@@ -97,8 +98,12 @@ export function buildPlayView(segments: Seg[], cursor: Map<string, number>): Seg
       }
       const playing = chars < len;
       if (playing) pendingText = true;
+      /* 播放中(或段仍在接收)时,末尾未闭合的行内标记符号不显示:
+       * 逐字符推进必然会把 `**加粗**` / `代码` / `[链接](url)` 切开,
+       * 露出的裸标记比停顿更刺眼(见 utils/pendingInline) */
+      const shownText = playing || s.open ? hidePendingMarks(s.text.slice(0, chars)) : s.text.slice(0, chars);
       // 播放中恒 open(光标跟随到播完);播完按数据层状态闭合
-      out.push({ ...s, text: s.text.slice(0, chars), open: playing || s.open });
+      out.push({ ...s, text: shownText, open: playing || s.open });
     } else {
       if (pendingText) continue; // 工具段排队等前面正文播完(严格段序,不插队)
       out.push(s);

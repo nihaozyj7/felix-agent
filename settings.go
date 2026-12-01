@@ -100,6 +100,10 @@ type Settings struct {
 
 	// 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响)
 	AutoApproveDefault bool `json:"autoApproveDefault"`
+
+	// 平滑流式输出:AI 正文逐字符连续播放(默认开启)。关闭后回到「按整句/短时分批
+	// 揭示」的旧节奏——每 300~500ms 跳出一批,长短不一。
+	SmoothStream bool `json:"smoothStream"`
 }
 
 // ModelContext 单模型的上下文上限(0 表示未设置:输入回退内置模型上下文表,
@@ -144,6 +148,7 @@ func defaultSettings() Settings {
 		DisabledSkills:    []string{},
 		MCPServers:        []MCPServerConfig{},
 		SkillDirs:         []string{},
+		SmoothStream:      true, // 正文逐字符连续播放(旧配置缺该字段时也走这里)
 	}
 }
 
