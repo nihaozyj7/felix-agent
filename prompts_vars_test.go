@@ -26,7 +26,7 @@ func TestSavePromptRejectsUnknownVars(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	a := NewApp()
 
-	err := a.SavePrompt("identity", "工作区:{{.Workspace}} 语言:{{.Languge}}")
+	err := a.SavePrompt("base", "工作区:{{.Workspace}} 语言:{{.Languge}}")
 	if err == nil {
 		t.Fatalf("未知变量 Languge 应被拒绝")
 	}
@@ -34,12 +34,12 @@ func TestSavePromptRejectsUnknownVars(t *testing.T) {
 		t.Errorf("错误文案应点名未知变量并列出可用变量,实际 %q", err.Error())
 	}
 	// 只引用声明变量的模板可以保存
-	if err := a.SavePrompt("identity", "工作区:{{.Workspace}} 语言:{{.Language}}"); err != nil {
+	if err := a.SavePrompt("base", "工作区:{{.Workspace}} 语言:{{.Language}}"); err != nil {
 		t.Fatalf("合法模板应可保存:%v", err)
 	}
-	// 不提供变量的片段不接受任何变量引用
-	if err := a.SavePrompt("memory_convention", "{{.Anything}}"); err == nil {
-		t.Fatalf("无变量片段不应接受变量引用")
+	// 片段只接受自己声明过的变量
+	if err := a.SavePrompt("attach_note", "{{.Anything}}"); err == nil {
+		t.Fatalf("片段不应接受未声明的变量引用")
 	}
 	// 工具描述也是模板(可按模型能力分档),同样校验变量名
 	if err := a.SavePrompt("tool.ls", "列出目录 {{.Whatever}}"); err == nil {
@@ -67,10 +67,10 @@ func TestToolDefaultsDeclareAllVars(t *testing.T) {
 func TestPreviewPromptRejectsUnknownVars(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	a := NewApp()
-	if _, err := a.PreviewPrompt("identity", "{{.Nope}}"); err == nil {
+	if _, err := a.PreviewPrompt("base", "{{.Nope}}"); err == nil {
 		t.Fatalf("预览未知变量应报错")
 	}
-	got, err := a.PreviewPrompt("identity", "语言:{{.Language}}")
+	got, err := a.PreviewPrompt("base", "语言:{{.Language}}")
 	if err != nil {
 		t.Fatalf("合法模板预览应成功:%v", err)
 	}

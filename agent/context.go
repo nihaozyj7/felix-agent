@@ -99,15 +99,20 @@ type ToolCall struct {
 }
 
 // BuildAgentSystem 构建 agent 模式 system prompt(稳定前缀,利于缓存)。
-// 身份骨架来自可编辑片段 prompts/default.md 的 identity 段,记忆与 skill 索引经
-// host.SystemContext 注入,引擎不感知其实现。
+// 常驻骨架来自可编辑片段 prompts/default.md 的 base 段(身份 + 记忆约定 +
+// 工具使用约定 + 探索纪律,一段话到底),记忆与 skill 索引经 host.SystemContext
+// 注入,引擎不感知其实现。
 func BuildAgentSystem(cfg Config, ws string, host Host) string {
 	lang := strings.TrimSpace(cfg.Language)
 	if lang == "" {
 		lang = "中文"
 	}
 	var sb strings.Builder
-	sb.WriteString(cfg.prompt(PromptIdentity, map[string]any{"Workspace": ws, "Language": lang}))
+	sb.WriteString(cfg.prompt(PromptBase, map[string]any{
+		"Workspace": ws,
+		"Language":  lang,
+		"shell":     cfg.ShellName,
+	}))
 	sb.WriteString("\n\n")
 	if extra := host.SystemContext(ws); extra != "" {
 		sb.WriteString(extra)

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"felix/agent"
 )
 
 // 验证内置技能首次落地:空目录下创建 coding/SKILL.md,frontmatter 与工作流正文齐全
@@ -211,13 +213,31 @@ func TestExploreSkillRetired(t *testing.T) {
 	if _, ok := retiredBuiltinSkills["explore"]; !ok {
 		t.Fatal("retiredBuiltinSkills 应记录 explore 的历史正文以便清理")
 	}
-	// 探索纪律必须仍在(改为常驻),且同样受「正文极简」约束
-	if n := len([]rune(exploreDisciplineText)); n > 400 {
+	// 探索纪律必须仍在(改为常驻 base 片段的一部分),且同样受「正文极简」约束
+	base := builtinPromptDefault(agent.PromptBase)
+	if !strings.Contains(base, "## 探索纪律") {
+		t.Fatal("base 片段里应有探索纪律")
+	}
+	discipline := sectionAfter(base, "## 探索纪律")
+	if n := len([]rune(discipline)); n > 400 {
 		t.Errorf("常驻探索纪律过长(%d 字 > 400):正文成本按「字数 × 轮数」累积", n)
 	}
-	if strings.Contains(exploreDisciplineText, "```") {
+	if strings.Contains(discipline, "```") {
 		t.Error("探索纪律不应包含 markdown 代码围栏")
 	}
+}
+
+// sectionAfter 取正文里某个二级标题到下一个二级标题之间的内容(找不到返回空串)。
+func sectionAfter(text, title string) string {
+	idx := strings.Index(text, title)
+	if idx < 0 {
+		return ""
+	}
+	rest := text[idx+len(title):]
+	if next := strings.Index(rest, "\n## "); next >= 0 {
+		rest = rest[:next]
+	}
+	return strings.TrimSpace(rest)
 }
 
 // 退役清理:未编辑过的旧技能文件被删除;用户编辑过的保留。

@@ -71,28 +71,10 @@ type promptSpec struct {
 // 工具描述(tool.<工具名>)是动态片段,不在此表,见 PromptInfo 的 Kind=tool。
 var promptSpecs = []promptSpec{
 	{
-		Key:   agent.PromptIdentity,
-		Title: "主系统提示词",
-		Desc:  "每次对话注入的身份与工作区说明(最影响模型行为的片段)",
-		Vars:  []string{"Workspace 当前工作区路径", "Language 回复语言"},
-	},
-	{
-		Key:   "memory_convention",
-		Title: "记忆约定",
-		Desc:  "引导模型用 memory(action=add/remove) 维护 MEMORY.md 的约定",
-		Vars:  nil,
-	},
-	{
-		Key:   "tool_guide",
-		Title: "工具使用约定",
-		Desc:  "工具「怎么用」的策略指引(并行调用、先 grep 再 read、改完就跑检查等);工具描述本身只说明是什么",
-		Vars:  []string{"shell 本机 shell 名(即命令工具的名字:pwsh/powershell/cmd/sh)"},
-	},
-	{
-		Key:   "explore_discipline",
-		Title: "探索纪律",
-		Desc:  "约束模型先 grep/glob 定位、只读命中区间、结论式回复(经 promptlab 实测调优)",
-		Vars:  nil,
+		Key:   agent.PromptBase,
+		Title: "常驻系统提示词",
+		Desc:  "每轮无条件注入的身份 + 记忆约定 + 工具使用约定 + 探索纪律;想加一条长期纪律、或删掉不想要的纪律,直接改这一段",
+		Vars:  []string{"Workspace 当前工作区路径", "Language 回复语言", "shell 本机 shell 名(命令工具的名字)"},
 	},
 	{
 		Key:   "meta",
@@ -137,9 +119,19 @@ func isValidPromptKey(key string) bool {
 
 /* ---------------- 文档解析 ---------------- */
 
+// promptCommentPattern 正文里的 HTML 注释块(可跨行):给人看的说明,解析时整块剥除,
+// 不会进入提示词。片段开头的「变量注释行」就是这种注释。
+var promptCommentPattern = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// stripPromptComments 去掉正文里的 HTML 注释块并整理首尾空白。
+func stripPromptComments(body string) string {
+	return strings.TrimSpace(promptCommentPattern.ReplaceAllString(body, ""))
+}
+
 // parsePromptDoc 把一份提示词文档拆成「片段名 → 正文模板」。
 // 规则见 prompts/default.md 文件头:行首「# [片段名]」分段,其余内容归入当前段,
-// 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略。
+// 不在任何段之前的内容(文件头注释)与段名之前/之后的空行都会被忽略;
+// 段内 HTML 注释(如变量注释行)也会被剥掉。
 func parsePromptDoc(text string) (map[string]string, error) {
 	docs := make(map[string]string)
 	key := ""
@@ -149,7 +141,7 @@ func parsePromptDoc(text string) (map[string]string, error) {
 		if key == "" {
 			return nil
 		}
-		body := strings.TrimSpace(strings.Join(lines, "\n"))
+		body := stripPromptComments(strings.Join(lines, "\n"))
 		if body == "" {
 			return fmt.Errorf("片段 %s 没有正文", key)
 		}
@@ -250,8 +242,32 @@ func promptDocOrder(docs map[string]string) []string {
 // promptLegacyBackupSuffix 旧格式用户文件的备份后缀(内容不丢,只是不再被读取)。
 const promptLegacyBackupSuffix = ".legacy-bak"
 
-// migrateLegacyPromptOverride 检查用户自定义文件是否还在用已废弃的分段语法
-// (「## 片段名」漏方括号、「### [片段名]」级别不对)。
+// promptRetiredKeys 已合并/废弃的片段名 → 它的内容现在在哪个片段里。
+// 用户文件里还写着这些段时,解析依然合法(片段名格式没问题)但不会被任何地方读取,
+// 用户的自定义会凭空失效——所以与旧分段语法同样处理:整份备份并提示。
+var promptRetiredKeys = map[string]string{
+	"identity":           "base",
+	"memory_convention":  "base",
+	"tool_guide":         "base",
+	"explore_discipline": "base",
+}
+
+// retiredPromptKeyIn 找出文档里第一个已废弃的片段名。
+func retiredPromptKeyIn(text string) (string, bool) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	for _, line := range strings.Split(text, "\n") {
+		if m := promptSectionPattern.FindStringSubmatch(line); m != nil {
+			if _, retired := promptRetiredKeys[m[1]]; retired {
+				return m[1], true
+			}
+		}
+	}
+	return "", false
+}
+
+// migrateLegacyPromptOverride 检查用户自定义文件是否已经失效:还在用已废弃的分段
+// 语法(「## 片段名」漏方括号、「### [片段名]」级别不对),或还写着已合并进 base
+// 的旧片段名(identity / tool_guide / …)。
 // 命中则整份改名备份(内容不丢)并返回给用户看的提示,否则返回空串。
 // 解析层遇到旧格式本来就会报错并回落默认,这里多一步是为了让用户知道
 // 「我改的内容为什么没生效、文件去哪了」——静默失效比报错更难排查。
@@ -264,17 +280,23 @@ func migrateLegacyPromptOverride() string {
 	if err != nil {
 		return ""
 	}
-	if !hasMiswrittenMarker(string(data)) {
+	var reason string
+	if hasMiswrittenMarker(string(data)) {
+		reason = "提示词文件还在用已废弃的旧语法(「## 片段名」或「### [片段名]」),本次启动已停用(全部提示词暂时回落内置默认)"
+	} else if key, ok := retiredPromptKeyIn(string(data)); ok {
+		reason = fmt.Sprintf("提示词文件里的「# [%s]」片段已并入「# [%s]」而废弃,本次启动已停用整份自定义(全部提示词暂时回落内置默认)", key, promptRetiredKeys[key])
+	}
+	if reason == "" {
 		return ""
 	}
 	backup := path + promptLegacyBackupSuffix
 	_ = os.Remove(backup)
 	if err := os.Rename(path, backup); err != nil {
-		log.Printf("备份旧格式提示词文件失败: %v", err)
+		log.Printf("备份旧版提示词文件失败: %v", err)
 		return ""
 	}
-	log.Printf("提示词文件仍在用旧分段语法,已停用并备份为 %s", backup)
-	return fmt.Sprintf("提示词文件还在用已废弃的旧语法(「## 片段名」或「### [片段名]」),本次启动已停用(全部提示词暂时回落内置默认),原文件备份在 %s。新语法:每段以「# [片段名]」一级标题独占一行开始,详见内置 default.md 文件头。", backup)
+	log.Printf("%s;已备份为 %s", reason, backup)
+	return fmt.Sprintf("%s,原文件备份在 %s。新语法:每段以「# [片段名]」一级标题独占一行开始,详见内置 default.md 文件头。", reason, backup)
 }
 
 // miswrittenPromptMarker 认出「写错的分段标记」:已知片段名的旧写法或笔误
