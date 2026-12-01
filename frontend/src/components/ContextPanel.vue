@@ -1,10 +1,11 @@
 /**
- * 记忆弹层(顶栏「记忆」按钮):查看与编辑工作区记忆(MEMORY.md)与全局记忆。
+ * 常驻上下文弹层(顶栏「上下文」按钮):编辑 AGENTS.md / MEMORY.md / 全局记忆。
  *
- * 记忆每轮全量注入 system prompt,平时由模型侧的 memory 工具维护;本层给用户
- * 一个直接改同一份文件的门——保存后下一轮对话即生效(宿主每轮重新读盘组装
+ * 三份文件都是每轮无条件注入 system prompt 常驻前缀的资产——AGENTS.md 是项目规范
+ * (常驻指令),另外两份是记忆。平时由模型侧的 memory 工具与写工具维护;本层给用户
+ * 一个直接改同一份文件的门:保存后下一轮对话即生效(宿主每轮重新读盘组装
  * system prompt),不必重启对话或重新加载工作区。
- * 两个 tab 各自保留未保存的草稿,来回切换不丢。
+ * 三个 tab 各自保留未保存的草稿,来回切换不丢。
  * 经 Portal 挂到 body:消息列表的 content-visibility 会改变 fixed 的参照系。
  */
 <script setup lang="ts">
@@ -18,16 +19,17 @@ const props = defineProps<{
   onClose: () => void;
 }>();
 
-type Scope = 'project' | 'global';
+type Scope = 'agents' | 'project' | 'global';
 
-const tabs: { scope: Scope; label: string }[] = [
-  { scope: 'project', label: '工作区记忆' },
-  { scope: 'global', label: '全局记忆' },
+const tabs: { scope: Scope; label: string; hint: string }[] = [
+  { scope: 'agents', label: '项目规范', hint: 'AGENTS.md:本工作区的开发约定与命令,每轮注入' },
+  { scope: 'project', label: '工作区记忆', hint: 'MEMORY.md:本工作区的事实与教训,由 memory 工具维护' },
+  { scope: 'global', label: '全局记忆', hint: 'global_memory.md:所有对话共享' },
 ];
 
 const snap = ref<WailsMemorySnapshot | null>(null);
-const drafts = reactive<Record<Scope, string>>({ project: '', global: '' });
-const active = ref<Scope>('project');
+const drafts = reactive<Record<Scope, string>>({ agents: '', project: '', global: '' });
+const active = ref<Scope>('agents');
 const saving = ref(false);
 const loadError = ref('');
 const error = ref('');
@@ -50,25 +52,33 @@ const dirty = computed(() => !!current.value && drafts[active.value] !== current
 
 const api = () => window.go?.main?.App;
 
-/* 当前 tab 是否可编辑:没有对话 id(应用刚启动/未选对话)时后端给不出工作区记忆路径 */
+/* 当前 tab 是否可编辑:没有对话 id(应用刚启动/未选对话)时后端给不出工作区文件路径 */
 const editable = computed(() => !!current.value?.path);
+
+/** 预算展示:AGENTS.md 不限(预算 0),记忆按字节上限 */
+const budgetText = computed(() =>
+  budget.value > 0
+    ? `已用 ${used.value} / ${budget.value} 字节${overBudget.value ? '(超出上限,请精简后再保存)' : ''}`
+    : `已用 ${used.value} 字节(本项目规范不设上限,但它每轮都注入,别写太长)`,
+);
 
 const load = async () => {
   // 三种失败原因分别给话,不再统一报「浏览器预览模式」——
   // 那句提示曾把「前端没有宿主」「exe 缺接口」「没有对话」混成一句,查不出到底哪一步不对。
   if (!window.go) {
-    loadError.value = '浏览器预览模式(npm run dev)没有宿主,读不到记忆文件';
+    loadError.value = '浏览器预览模式(npm run dev)没有宿主,读不到这些文件';
     return;
   }
   const a = api();
   if (!a?.GetMemories) {
-    loadError.value = '桌面端没有记忆接口(前端与 exe 版本不一致),请完全退出应用后重新打开';
+    loadError.value = '桌面端没有上下文接口(前端与 exe 版本不一致),请完全退出应用后重新打开';
     return;
   }
   loadError.value = '';
   try {
     const s = await a.GetMemories(props.convId || '');
     snap.value = s;
+    drafts.agents = s.agents.content;
     drafts.project = s.project.content;
     drafts.global = s.global.content;
   } catch (e) {
@@ -102,7 +112,10 @@ const save = async () => {
     const file = await a.SaveMemory(props.convId || '', active.value, drafts[active.value]);
     if (snap.value) snap.value[active.value] = file;
     drafts[active.value] = file.content;
-    hint.value = '已保存,下一轮对话即生效';
+    hint.value =
+      active.value === 'agents'
+        ? '已保存,下一轮对话即生效(AGENTS.md 不在影子仓库里自动提交,需要时自行 git commit)'
+        : '已保存,下一轮对话即生效';
     closeArmed = false;
   } catch (e) {
     error.value = String((e as Error)?.message || e);
@@ -137,14 +150,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <div class="overlay" @click="tryClose">
       <div
         class="dialog mem-dialog"
-        style="width: min(820px, 92vw); height: min(78vh, 720px)"
+        style="width: min(860px, 92vw); height: min(80vh, 760px)"
         role="dialog"
-        aria-label="记忆"
+        aria-label="上下文"
         @click.stop
       >
         <div class="dialog-head">
-          <span class="mem-title"><span class="mono">MEMORY</span>记忆</span>
-          <div class="mem-tabs" role="tablist" aria-label="记忆范围">
+          <span class="mem-title"><span class="mono">CONTEXT</span>上下文</span>
+          <div class="mem-tabs" role="tablist" aria-label="文件范围">
             <button
               v-for="t in tabs"
               :key="t.scope"
@@ -152,6 +165,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               :class="t.scope === active ? 'is-active' : ''"
               role="tab"
               :aria-selected="t.scope === active"
+              :title="t.hint"
               @click="switchTab(t.scope)"
             >
               {{ t.label }}
@@ -162,7 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               ></span>
             </button>
           </div>
-          <button class="icon-btn" title="关闭" aria-label="关闭记忆面板" @click="tryClose">
+          <button class="icon-btn" title="关闭" aria-label="关闭上下文面板" @click="tryClose">
             <CloseIcon />
           </button>
         </div>
@@ -177,19 +191,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               :disabled="!editable"
               :placeholder="
                 editable
-                  ? '暂无记忆内容:每行一条,模型每一轮对话都会读到它'
-                  : '当前没有打开的对话,工作区记忆不可读写;切到「全局记忆」仍可编辑'
+                  ? active === 'agents'
+                    ? '暂无项目规范:写本工作区的目录约定、构建与验证命令等,每轮都会读到'
+                    : '暂无记忆内容:每行一条,模型每一轮对话都会读到它'
+                  : '当前没有打开的对话,本项目规范与工作区记忆不可读写;切到「全局记忆」仍可编辑'
               "
-              aria-label="记忆内容"
+              aria-label="文件内容"
             ></textarea>
           </div>
           <div v-if="error" class="mem-note is-error">{{ error }}</div>
           <div v-else-if="hint" class="mem-note is-hint">{{ hint }}</div>
-          <div v-else-if="!editable" class="mem-note">当前没有打开的对话,工作区记忆暂不可编辑。</div>
+          <div v-else-if="!editable" class="mem-note">当前没有打开的对话,本项目规范与工作区记忆暂不可编辑。</div>
           <div class="mem-foot">
-            <span class="mem-budget" :class="overBudget ? 'is-over' : ''">
-              已用 {{ used }} / {{ budget }} 字节{{ overBudget ? '(超出上限,请精简后再保存)' : '' }}
-            </span>
+            <span class="mem-budget" :class="overBudget ? 'is-over' : ''">{{ budgetText }}</span>
             <div class="flex-1"></div>
             <button
               class="mem-action"

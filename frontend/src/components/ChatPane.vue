@@ -8,7 +8,7 @@ import {
   CodeIcon,
   FolderIcon,
   FolderPlusIcon,
-  MemoryIcon,
+  LayersIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   RunIcon,
@@ -17,7 +17,7 @@ import type { WailsBgTask, WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import BgTasksPanel from './BgTasksPanel.vue';
-import MemoryPanel from './MemoryPanel.vue';
+import ContextPanel from './ContextPanel.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
 import FormPanel from './FormPanel.vue';
@@ -129,9 +129,9 @@ const props = defineProps<{
   alignTarget?: { id: string; seq: number } | null;
 }>();
 
-/* 记忆弹层:打开时才向后端取两份记忆,内容由 MemoryPanel 自行读写;
+/* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
  * 关闭由弹层自己处理(遮罩/✕/Esc),按钮只负责打开——弹层的遮罩会盖住本按钮 */
-const memPanelOpen = ref(false);
+const ctxPanelOpen = ref(false);
 
 /* 对话导航浮层开关 */
 const navOpen = ref(false);
@@ -221,7 +221,7 @@ watch(
     bgPanelOpen.value = false;
     bgTasks.value = [];
     void refreshBgTasks();
-    memPanelOpen.value = false; // 记忆跟着工作区走,换对话必须重开面板
+    ctxPanelOpen.value = false; // 上下文里的项目规范/记忆跟着工作区走,换对话必须重开面板
   }
 );
 
@@ -282,21 +282,21 @@ defineExpose({ jumpToMsg, focusComposer });
             :on-close="() => (bgPanelOpen = false)"
           />
         </div>
-        <!-- 记忆:查看与编辑工作区记忆(MEMORY.md)与全局记忆,保存后下一轮即生效 -->
+        <!-- 上下文:项目规范(AGENTS.md)、工作区记忆与全局记忆,保存后下一轮即生效 -->
         <div class="relative flex items-center">
           <button
             class="pane-btn"
-            :class="memPanelOpen ? 'is-open' : ''"
-            title="记忆(工作区与全局)"
-            aria-label="记忆"
+            :class="ctxPanelOpen ? 'is-open' : ''"
+            title="上下文(项目规范与记忆)"
+            aria-label="上下文"
             aria-haspopup="dialog"
-            :aria-expanded="memPanelOpen"
-            @click="memPanelOpen = true"
+            :aria-expanded="ctxPanelOpen"
+            @click="ctxPanelOpen = true"
           >
-            <MemoryIcon />
-            <span class="pane-btn-label">记忆</span>
+            <LayersIcon />
+            <span class="pane-btn-label">上下文</span>
           </button>
-          <MemoryPanel v-if="memPanelOpen" :conv-id="convId" :on-close="() => (memPanelOpen = false)" />
+          <ContextPanel v-if="ctxPanelOpen" :conv-id="convId" :on-close="() => (ctxPanelOpen = false)" />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
         <div class="relative flex items-center">

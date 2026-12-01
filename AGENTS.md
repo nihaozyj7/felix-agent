@@ -42,7 +42,7 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 - `agent.go` / `formanswers.go` — 宿主侧工具执行(`executeTool`:内置 + MCP)、权限询问与自动批准、`tool_ask`/`tool_form` 回传(表单答案渲染成带 id 的可读文本)。
 - `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具与命令权限策略。**命令工具名随本机 shell 变化(`shellToolName()`),判断「是不是命令工具」一律走 `isShellTool`,不在别处硬编码工具名**;危险命令只由 `command_policy.go` 的极危黑名单硬拦。`show_files` 是模型可调用的**交付**工具(写工具改过的文件不再自动罗列)。
 - `promptstore.go` / `prompts_api.go` / `prompts/default.md` / `agent/prompt.go` — **全部提示词只有一个文件** `prompts/default.md`,分段标记与变量表写在文件头;用户自定义写 `%AppData%\Felix\prompts\default.md`(只写要改的段、缺段回落默认)。内置工具描述也是这里的片段(`tool.<工具名>`,命令工具固定 `tool.shell`)。改提示词必须同步测试断言(见「文档维护」)。
-- `memory.go` — 记忆:工作区 `AGENTS.md`(本文件)+ `MEMORY.md`(`memory` 工具 `action=add|replace|remove`)+ 全局 `global_memory.md`,均注入 system prompt 稳定前缀。
+- `memory.go` / `memory_api.go` — 记忆:工作区 `AGENTS.md`(本文件,项目规范)+ `MEMORY.md`(`memory` 工具 `action=add|replace|remove`)+ 全局 `global_memory.md`,均注入 system prompt 稳定前缀。顶栏「上下文」(`ContextPanel.vue`,`GetMemories`/`SaveMemory`)是这三份的用户入口,面板保存后下一轮即生效;`AGENTS.md` 不设体积上限,两份记忆按字节计预算。
 - `skill.go` / `skill_builtin_legacy.go` — 扫 `<skill目录>/*/SKILL.md`,`use_skill` 按需加载;支持一层子技能(带 Parent 字段);内置技能「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`。
 - `mcp.go` / `builtinmcp/` — MCP 客户端(stdio/http/sse/builtin)与内置 MCP server(进程内、免安装);后台心跳 + 断线重连。
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。

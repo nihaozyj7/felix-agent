@@ -305,10 +305,3 @@ export const PinIcon = makeIcon(13, 13, '0 0 24 24', { ...base, strokeWidth: 1.8
   h('path', { d: 'M9 3h6l-1 5 3.5 3.5H5.5L9 8z' }),
   h('path', { d: 'M12 11.5V21' }),
 ]);
-
-/** 记忆(便签 + 文字行):顶栏「记忆」按钮(工作区记忆 / 全局记忆) */
-export const MemoryIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('path', { d: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9l-5 5H6a2 2 0 0 1-2-2z' }),
-  h('path', { d: 'M15 21v-5h5' }),
-  h('path', { d: 'M8 8h8M8 12h4' }),
-]);

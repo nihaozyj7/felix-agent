@@ -7,27 +7,34 @@ import (
 	"testing"
 )
 
-// 记忆面板 API:读两份记忆、整体保存、体积预算与 scope 校验。
+// 记忆面板 API:读三份常驻上下文、整体保存、体积预算与 scope 校验。
 func TestMemoryAPI(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
 
-	// 1. 未写过:两份都空,工作区懒创建,全局路径指向 %AppData%\Felix
+	// 1. 未写过:三份都空,工作区懒创建,全局路径指向 %AppData%\Felix
 	snap, err := a.GetMemories("conv-mem")
 	if err != nil {
 		t.Fatalf("GetMemories 失败: %v", err)
 	}
-	if snap.WorkspacePath == "" || snap.Project.Path == "" || snap.Global.Path == "" {
+	if snap.WorkspacePath == "" || snap.Agents.Path == "" || snap.Project.Path == "" || snap.Global.Path == "" {
 		t.Fatalf("路径缺失: %+v", snap)
 	}
-	if snap.Project.Exists || snap.Global.Exists {
+	if snap.Agents.Exists || snap.Project.Exists || snap.Global.Exists {
 		t.Fatalf("初始应都未创建: %+v", snap)
 	}
 	if snap.Project.Budget != memoryBudgetProject || snap.Global.Budget != memoryBudgetGlobal {
 		t.Fatalf("预算口径不符: %+v", snap)
 	}
-	if filepath.Base(snap.Project.Path) != memoryFile || filepath.Base(snap.Global.Path) != globalMemoryFile {
-		t.Fatalf("文件名不符: %s / %s", snap.Project.Path, snap.Global.Path)
+	if snap.Agents.Budget != 0 {
+		t.Fatalf("项目规范不应设体积上限: %+v", snap.Agents)
+	}
+	if filepath.Base(snap.Agents.Path) != agentsFile || filepath.Base(snap.Project.Path) != memoryFile || filepath.Base(snap.Global.Path) != globalMemoryFile {
+		t.Fatalf("文件名不符: %s / %s / %s", snap.Agents.Path, snap.Project.Path, snap.Global.Path)
+	}
+	// 项目规范与工作区记忆同目录(都是当前工作区内的文件)
+	if filepath.Dir(snap.Agents.Path) != snap.WorkspacePath || filepath.Dir(snap.Project.Path) != snap.WorkspacePath {
+		t.Fatalf("工作区文件应落在工作区目录内: %+v", snap)
 	}
 
 	// 2. 保存工作区记忆(CRLF 归一成 LF,回读一致)
@@ -67,6 +74,32 @@ func TestMemoryAPI(t *testing.T) {
 	}
 	if !strings.Contains(snap.Project.Content, "每轮先跑 go vet") || strings.Contains(snap.Global.Content, "每轮先跑 go vet") {
 		t.Fatalf("两份记忆串了: %+v", snap)
+	}
+
+	// 3b. 保存项目规范:落盘到工作区 AGENTS.md,并进入下一轮 system prompt
+	if _, err := a.SaveMemory("conv-mem", "agents", "# 规范\r\n构建:wails build\r\n"); err != nil {
+		t.Fatalf("保存项目规范失败: %v", err)
+	}
+	snap, err = a.GetMemories("conv-mem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(snap.Agents.Content, "\r") || !strings.Contains(snap.Agents.Content, "wails build") {
+		t.Fatalf("项目规范应落盘为 LF 且内容正确: %q", snap.Agents.Content)
+	}
+	if onDisk := readWorkspaceFile(snap.WorkspacePath, agentsFile); !strings.Contains(onDisk, "wails build") {
+		t.Fatalf("AGENTS.md 未落盘: %q", onDisk)
+	}
+	if !strings.Contains(workspaceMemory(snap.WorkspacePath), "wails build") {
+		t.Fatal("保存项目规范后 system prompt 应包含它")
+	}
+	// 项目规范不设上限,写长内容不该被拒(同时也不该溢到记忆文件里)
+	long := strings.Repeat("- 一段很长的项目规范\n", 200)
+	if _, err := a.SaveMemory("conv-mem", "agents", long); err != nil {
+		t.Fatalf("项目规范不应受记忆预算限制: %v", err)
+	}
+	if s, _ := a.GetMemories("conv-mem"); strings.Contains(s.Project.Content, "一段很长的项目规范") {
+		t.Fatal("项目规范不应写进工作区记忆")
 	}
 
 	// 4. 超预算拒绝(工作区 8KB / 全局 4KB),且原文件不被覆盖
@@ -111,6 +144,9 @@ func TestMemoryAPIWithoutConversation(t *testing.T) {
 		if snap.Project.Path != "" || snap.Project.Content != "" {
 			t.Fatalf("convId=%q 不该解析出工作区记忆: %+v", convId, snap.Project)
 		}
+		if snap.Agents.Path != "" || snap.Agents.Content != "" {
+			t.Fatalf("convId=%q 不该解析出项目规范: %+v", convId, snap.Agents)
+		}
 		if snap.Project.Budget != memoryBudgetProject {
 			t.Fatalf("convId=%q 预算口径应仍然给出: %+v", convId, snap.Project)
 		}
@@ -119,6 +155,9 @@ func TestMemoryAPIWithoutConversation(t *testing.T) {
 		}
 		if _, err := a.SaveMemory(convId, "project", "x"); err == nil {
 			t.Fatalf("convId=%q 写工作区记忆应拒绝", convId)
+		}
+		if _, err := a.SaveMemory(convId, "agents", "x"); err == nil {
+			t.Fatalf("convId=%q 写项目规范应拒绝", convId)
 		}
 	}
 }
