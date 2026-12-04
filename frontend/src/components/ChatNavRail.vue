@@ -10,6 +10,9 @@
  * 总量超出可用高度时才按步长抽样。已读刻度变实、当前阅读位置的刻度加长加亮,点任一刻度跳到该条消息。
  * 整列平时隐身(安静的元信息),**鼠标靠近这一列或消息区正在滚动时**才淡入。
  * 刻度上方一个导航按钮,点开右侧的对话记录抽屉(见 ChatNavDrawer.vue)。
+ *
+ * 布局上它是**绝对定位浮层**(见 tailwind.css 的 .nav-rail):不占消息区的宽度,
+ * 否则消息区的滚动条会被挤到列表内缘;正文右侧的让位由 MessageList 滚动容器的 pr 补。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ChatMessage } from '../types';
@@ -58,10 +61,11 @@ onBeforeUnmount(() => {
   if (scrollTimer) window.clearTimeout(scrollTimer);
 });
 
-/** 刻度间距固定:相邻刻度之间 10px,加上刻度自身高度 2px = 12px 一条(与 tailwind.css 的 gap 同步) */
-const TICK_PITCH = 12;
-/** 按钮 + 上下留白占掉的高度,剩下的才给刻度串 */
-const HEAD_ROOM = 44;
+/** 刻度间距固定:相邻刻度之间 12px,加上刻度自身高度 4px = 16px 一条
+ *  (与 tailwind.css 的 .nav-rail-ticks gap 同步;.nav-tick::after 的热区高度也必须等于它) */
+const TICK_PITCH = 16;
+/** 按钮 + 上下留白占掉的高度(按钮 24px + 上间距 8px + 刻度串上下 margin 6px),剩下的才给刻度串 */
+const HEAD_ROOM = 46;
 
 const maxTicks = computed(() => Math.max(1, Math.floor(((railH.value || 400) - HEAD_ROOM) / TICK_PITCH)));
 

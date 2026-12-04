@@ -23,40 +23,48 @@ function makeIcon(width: number, height: number, viewBox: string, attrs: Record<
   });
 }
 
+/* ============ 顶栏图标组(MoonIcon/SunIcon/SettingsIcon/MinIcon/MaxIcon/CloseIcon/SearchIcon)
+ * 统一口径:声明尺寸一律 17px,路径墨迹在 24 格 viewBox 内尽量铺到大跨度(14~18 单位),
+ * 使各图标可见笔画大小接近。改动其一请连同这组一起看,别单独调大/调小某一个。 */
+
 /** 月亮:深色主题图标 */
-export const MoonIcon = makeIcon(16, 16, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+export const MoonIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }),
 ]);
 
-/** 太阳:浅色主题图标 */
-export const SunIcon = makeIcon(16, 16, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('circle', { cx: 12, cy: 12, r: 4 }),
-  h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41' }),
+/** 太阳:浅色主题图标(光芒跨度 20 单位,比月亮大一圈,故整组缩到 0.9 → 18 单位,描边同步加粗抵消) */
+export const SunIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.9 }, [
+  h('g', { transform: 'translate(12 12) scale(0.9) translate(-12 -12)' }, [
+    h('circle', { cx: 12, cy: 12, r: 4 }),
+    h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41' }),
+  ]),
 ]);
 
-/** 设置齿轮 */
-export const SettingsIcon = makeIcon(16, 16, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('circle', { cx: 12, cy: 12, r: 3 }),
-  h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' }),
+/** 设置齿轮(齿轮几乎铺满 24 格,视觉上比同尺寸图标大一圈,缩到 0.9 → 18 单位,描边同步加粗抵消) */
+export const SettingsIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.9 }, [
+  h('g', { transform: 'translate(12 12) scale(0.9) translate(-12 -12)' }, [
+    h('circle', { cx: 12, cy: 12, r: 3 }),
+    h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' }),
+  ]),
 ]);
 
 /** 最小化 */
-export const MinIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('path', { d: 'M5 12h14' }),
+export const MinIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M4 12h16' }),
 ]);
 
 /** 最大化 */
-export const MaxIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('rect', { x: 5, y: 5, width: 14, height: 14, rx: 1 }),
+export const MaxIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('rect', { x: 4, y: 4, width: 16, height: 16, rx: 1 }),
 ]);
 
 /** 关闭 */
-export const CloseIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('path', { d: 'M6 6l12 12M18 6L6 18' }),
+export const CloseIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('path', { d: 'M5 5l14 14M19 5L5 19' }),
 ]);
 
 /** 搜索 */
-export const SearchIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
+export const SearchIcon = makeIcon(17, 17, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
   h('circle', { cx: 11, cy: 11, r: 7 }),
   h('path', { d: 'M21 21l-4.35-4.35' }),
 ]);

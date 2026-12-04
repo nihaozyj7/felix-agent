@@ -2,8 +2,9 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --titlebar-h: 44px;
-  /* 自定义标题栏高度:全屏遮罩从标题栏下方开始,不遮挡窗口控制按钮 */
+  --titlebar-h: 42px;
+  /* 自定义标题栏高度(含 1px 下边框;内部 32px 控件垂直居中):全屏遮罩从标题栏下方开始,不遮挡窗口控制按钮。
+   * 改这里必须同步 TopBar.vue 的 header 高度(h-[42px]),否则遮罩会盖住或露出标题栏。 */
   --bg: #1E1E1E;
   --sidebar: #252526;
   --border: #3C3C3C;
@@ -41,6 +42,7 @@
    * 一处改动全局节奏一致;时长各自按信息量给(短位移 160~220ms,大块展开 240ms)。 */
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
+
 [data-theme="light"] {
   color-scheme: light;
   --bg: #FFFFFF;
@@ -74,6 +76,7 @@
   --progress-track: rgba(0, 0, 0, 0.15);
   --tick: rgba(0, 0, 0, 0.6);
 }
+
 /* ============ 基础 ============ */
 /* 基础/重置规则统一放入 @layer base:在 Tailwind v4 的 cascade layers 模型下,
  * unlayered(未分层)规则优先级高于所有 layer,若把 button{background:none}、
@@ -82,10 +85,12 @@
  * 全局 margin/padding/box-sizing 重置已由 Tailwind preflight(@layer base)提供,
  * 此处不再重复声明,避免其以 unlayered 身份盖掉所有原子内边距。 */
 @layer base {
+
   html,
   body {
     height: 100%;
   }
+
   body {
     font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
     font-size: 14px;
@@ -95,18 +100,21 @@
     display: flex;
     flex-direction: column;
   }
+
   #root {
     flex: 1;
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
+
   /* 界面元素默认不可选中:拖动窗口、连点按钮、划过侧栏时不会顺手把按钮文字/条目文字
    * 选中变成蓝色高亮。需要复制的文本(聊天气泡、代码块、各类输入框)由下方白名单恢复。 */
   html {
     -webkit-user-select: none;
     user-select: none;
   }
+
   /* 可选中白名单:聊天气泡(含 markdown、内嵌代码块)、工具/思考步骤的内容区、
    * 代码查看弹窗与文本预览(内容在 Portal 里,不在 .bubble 内,需单独列出) */
   .bubble,
@@ -117,6 +125,7 @@
     -webkit-user-select: text;
     user-select: text;
   }
+
   /* 输入类控件必须保持可选中:user-select 会从 html 继承下来,textarea/input 里
    * 若不显式恢复,部分场景下拖选/全选输入内容会失效 */
   input,
@@ -125,6 +134,7 @@
     -webkit-user-select: text;
     user-select: text;
   }
+
   button {
     font-family: inherit;
     cursor: pointer;
@@ -132,20 +142,24 @@
     background: none;
     border: none;
   }
+
   input,
   textarea {
     /* 输入框始终使用系统默认字体,不跟随内容字体设置(避免气泡内编辑框等出现衬线 UI 问题) */
     font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
     color: var(--text);
   }
+
   select {
     font-family: inherit;
   }
+
   /* 原生 select 的弹出选项列表跟随主题:仅靠 color-scheme 在 WebView2 中不生效,需显式上色 */
   select option {
     background-color: var(--bg);
     color: var(--text);
   }
+
   /* 键盘导航聚焦轮廓:放进 base 层,让各组件可用 outline-none 等原子类覆盖;
    * 否则 unlayered 的 :focus-visible 会盖掉输入框的 outline-none,
    * 导致消息输入框聚焦时内部出现多余的焦点框 */
@@ -155,24 +169,30 @@
     border-radius: 3px;
   }
 }
+
 ::-webkit-scrollbar {
   width: 4px;
   height: 4px;
 }
+
 ::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: 2px;
 }
+
 ::-webkit-scrollbar-track {
   background: var(--scrollbar-track);
 }
+
 .scroll:hover::-webkit-scrollbar-thumb,
 .scroll::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb);
 }
+
 .scroll::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
 }
+
 /* 顶栏(.topbar/.brand/.icon-btn 等)、主体布局(.shell)已迁移到各组件模板原子类 + tailwind.css(@layer components) */
 /* ============ 左侧会话栏 ============ */
 /* 左侧会话栏(.sidebar/.qs-search/.btn-new/.convo 系列/.group-head/.list-empty)与分隔条(.divider)已迁移到 Sidebar.vue / App.vue 模板原子类 */
@@ -189,10 +209,12 @@
 body {
   font-size: var(--font-size, 14px);
 }
+
 .bubble {
   font-family: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   font-size: var(--bubble-font-size, var(--font-size, 14px));
 }
+
 /* 遮罩与弹窗骨架已迁移到 tailwind.css(@layer components:.overlay/.dialog/.dialog-head/.dialog-body,动画 keyframes 同步迁移) */
 /* ============ 流式回复动画 ============ */
 /* 消息进入动画已迁移到 tailwind.css(keyframes msg-in),模板用 animate-[msg-in_0.2s_ease] */
@@ -215,6 +237,7 @@ body {
   background: var(--status);
   animation: dot-breathe 1.2s ease-in-out infinite;
 }
+
 /* 呼吸小球(空状态:AI 尚未输出任何内容时的等待圆点,缩放 + 透明度) */
 .wait-dot {
   display: inline-block;
@@ -224,62 +247,85 @@ body {
   background: var(--status);
   animation: dot-breathe 1.2s ease-in-out infinite;
 }
+
 @keyframes dot-breathe {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 1;
     transform: scale(1);
   }
+
   50% {
     opacity: 0.35;
     transform: scale(0.55);
   }
 }
+
 /* 流式中的气泡边框呼吸 */
 .bubble.ai.streaming {
   border-color: rgba(0, 122, 204, 0.35);
 }
+
 /* ============ Markdown 增强(标题/分割线/加粗/斜体/链接/表格) ============ */
-.bubble h1, .bubble h2, .bubble h3, .bubble h4 {
+.bubble h1,
+.bubble h2,
+.bubble h3,
+.bubble h4 {
   margin: 12px 0 6px;
   font-weight: 700;
   line-height: 1.4;
 }
-.bubble h1:first-child, .bubble h2:first-child, .bubble h3:first-child, .bubble h4:first-child {
+
+.bubble h1:first-child,
+.bubble h2:first-child,
+.bubble h3:first-child,
+.bubble h4:first-child {
   margin-top: 0;
 }
+
 .bubble h1 {
   font-size: 20px;
   border-bottom: 1px solid var(--border);
   padding-bottom: 4px;
 }
+
 .bubble h2 {
   font-size: 17px;
 }
+
 .bubble h3 {
   font-size: 15px;
 }
+
 .bubble h4 {
   font-size: 14px;
   color: var(--text);
 }
+
 .bubble hr {
   border: none;
   border-top: 1px solid var(--border);
   margin: 10px 0;
 }
+
 .bubble a {
   color: var(--link);
   text-decoration: none;
 }
+
 .bubble a:hover {
   text-decoration: underline;
 }
+
 .bubble strong {
   font-weight: 700;
 }
+
 .bubble em {
   font-style: italic;
 }
+
 /* ============ AI 气泡 markdown 排版(参考工具调用回复演示设计) ============
    仅作用于 AI 气泡:标题上边框分隔、紧凑段落/列表间距、
    行内代码带边框、引用块用状态色左边框与淡蓝背景 */
@@ -291,30 +337,36 @@ body {
   padding-top: 9px;
   border-top: 1px solid var(--border);
 }
+
 .bubble.ai h2:first-child {
   margin-top: 0;
   padding-top: 0;
   border-top: none;
 }
+
 .bubble.ai h3 {
   font-size: 14px;
   font-weight: 600;
   margin: 11px 0 5px;
 }
+
 .bubble.ai h4 {
   font-size: 13px;
   font-weight: 600;
   margin: 10px 0 4px;
 }
+
 /* 段间距:本规则位于 @layer base 之外(普通样式表),在 cascade layers 模型下
  * 优先级高于 tailwind.css 的 @layer components,是 AI 气泡段落 margin 的唯一生效点。
  * 改段间距只改这里,tailwind.css 里同名规则不生效。基线 8px × 1.5 = 12px */
 .bubble.ai p {
   margin: 12px 0;
 }
+
 .bubble.ai p:last-child {
   margin-bottom: 0;
 }
+
 /* 卡片顶部那一块正文不吃段落上间距——有没有过程折叠入口都一样。
  * 段落自带 12px 上边距(见上面 .bubble.ai p),叠在卡片的 10px 内边距上,
  * 气泡顶部就会空出一大块(≈25px),读作「气泡头是空的」。
@@ -325,30 +377,36 @@ body {
  * 只压「该组第一行正文」那一段(路径收窄到 .round-body-row:first-child > .round-body-main),
  * 组内后续正文块的上间距不变,正文自身的段间距也不受影响。
  * 必须写在本文件:@layer 之外的这条 .bubble.ai p 才是段落 margin 的唯一生效点。 */
-.ai-reply-body.has-process-fold > .process-fold + .round-block > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
-.ai-reply-body.has-process-fold > .fold-slot > .round-block:first-child > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
-.ai-reply-body.has-process-fold > .fold-slot + .round-block > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child,
-.ai-reply-body > .round-block:first-child > .round-body-row:first-child > .round-body-main .bubble.ai p:first-child {
+.ai-reply-body.has-process-fold>.process-fold+.round-block>.round-body-row:first-child>.round-body-main .bubble.ai p:first-child,
+.ai-reply-body.has-process-fold>.fold-slot>.round-block:first-child>.round-body-row:first-child>.round-body-main .bubble.ai p:first-child,
+.ai-reply-body.has-process-fold>.fold-slot+.round-block>.round-body-row:first-child>.round-body-main .bubble.ai p:first-child,
+.ai-reply-body>.round-block:first-child>.round-body-row:first-child>.round-body-main .bubble.ai p:first-child {
   margin-top: 0;
 }
+
 .bubble.ai ul,
 .bubble.ai ol {
   margin: 6px 0;
   padding-left: 20px;
 }
+
 .bubble.ai ul:last-child,
 .bubble.ai ol:last-child {
   margin-bottom: 0;
 }
+
 .bubble.ai li {
   margin: 3px 0;
 }
+
 .bubble.ai li:last-child {
   margin-bottom: 0;
 }
+
 .bubble.ai strong {
   font-weight: 600;
 }
+
 .bubble.ai code.inline {
   font-size: 11.5px;
   background: var(--default);
@@ -357,6 +415,7 @@ body {
   padding: 1px 5px;
   color: inherit;
 }
+
 .bubble.ai blockquote {
   border-left: 2px solid var(--status);
   padding: 2px 12px;
@@ -365,6 +424,7 @@ body {
   background: rgba(0, 122, 204, 0.06);
   border-radius: 0 4px 4px 0;
 }
+
 /* 设置面板:模型列表添加行(布局在 tailwind.css 的 .model-add-row,此处不再重复定义) */
 /* ============ 玻璃拟态增强(弹窗磨砂) ============ */
 /* 弹窗磨砂面板 + 更柔和投影;遮罩调浅(深浅主题通用) */

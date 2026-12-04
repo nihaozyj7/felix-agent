@@ -145,7 +145,7 @@
   /* ---- 弹窗骨架 ---- */
   .overlay {
     @apply fixed z-[90] flex items-center justify-center;
-    top: var(--titlebar-h, 44px);
+    top: var(--titlebar-h, 42px);
     right: 0;
     bottom: 0;
     left: 0;
@@ -294,11 +294,19 @@
    * 形态参照时间轴刻度:短横线按**固定间距**排成一串、整体垂直居中(不是拉满整列高度,
    * 那样消息少时会被拉得很散),总量超出可用高度才抽样;已读变实、当前刻度加长加亮。
    * 整列平时隐身,鼠标靠近这一列或消息区滚动时才淡入——安静的元信息,不抢正文注意力。
-   * 右边缘留 8px,与下方输入面板的右边缘(Composer 外层 px-2)对齐。 */
+   * 右边缘留 8px,与下方输入面板的右边缘(Composer 外层 px-2)对齐。
+   * 尺寸口径:刻度本身是视觉元素,可点性靠 .nav-tick 的透明热区(见下),
+   * 热区高度必须 = TICK_PITCH(刻度高 + gap),否则相邻刻度的热区会互相重叠、点谁全看层序。 */
   .nav-rail {
-    @apply relative flex-none select-none flex flex-col justify-end items-end;
-    /* 宽度要容得下 20px 的导航按钮(它比 15px 的刻度串宽,居中后会向左侧溢出) */
-    width: 28px;
+    /* 绝对定位浮在消息区右缘:它是消息区的浮层元信息,不能占布局宽度——
+     * 一旦作为 flex 子项占位,消息区的滚动条就被挤到列表内缘(看着像长在中间)。
+     * right:4px 让出滚动条自身宽度,滚动条才能在最右缘被 hover 显形、被拖拽拖动。
+     * 消息区被这 32px 盖住的部分由 MessageList 滚动容器的 pr-[54px] 补回,正文右缘位置不变。 */
+    @apply absolute top-0 bottom-0 select-none flex flex-col justify-end items-end;
+    right: 4px;
+    /* 宽度要容得下 24px 的导航按钮(它比 18px 的刻度串宽,居中后会向左侧溢出),
+     * 同时给刻度的热区留出向左的余量(热区比刻度宽,越过本列 LEFT 会挡住正文) */
+    width: 32px;
     padding-right: 8px;
     opacity: 0;
     transition: opacity 0.18s var(--ease-out-soft);
@@ -311,57 +319,70 @@
     margin: auto 0;
   }
   .nav-rail.is-visible .nav-rail-inner { pointer-events: auto; }
-  /* 容器宽度固定为最长刻度(15px):基线位置才不随「当前刻度是否在场」左右跳 */
-  .nav-rail-ticks { @apply relative w-[15px] flex flex-col items-end gap-[10px] my-1.5; }
+  /* 容器宽度固定为最长刻度(18px):基线位置才不随「当前刻度是否在场」左右跳 */
+  .nav-rail-ticks { @apply relative w-[18px] flex flex-col items-end gap-[12px] my-1.5; }
 
   .nav-rail-btn {
-    @apply flex-none w-5 h-5 flex items-center justify-center rounded text-text-secondary;
+    @apply flex-none w-6 h-6 flex items-center justify-center rounded text-text-secondary;
     /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低)。
-     * 水平方向让按钮中心落在刻度串的竖直中轴线上(串宽 15px → 中心距右缘 7.5px,
-     * 按钮宽 20px 故 right = 7.5 - 10 = -2.5px),按钮与刻度才算同一根轴。 */
+     * 水平方向让按钮中心落在刻度串的竖直中轴线上(串宽 18px → 中心距右缘 9px,
+     * 按钮宽 24px 故 right = 9 - 12 = -3px),按钮与刻度才算同一根轴。 */
     position: absolute;
-    right: -2.5px;
-    bottom: calc(100% + 10px);
+    right: -3px;
+    bottom: calc(100% + 8px);
     transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
   }
   .nav-rail-btn:hover {
     background: var(--hover-overlay);
     color: var(--text);
   }
-  .nav-rail-btn .icon { width: 13px; height: 13px; }
+  .nav-rail-btn .icon { width: 14px; height: 14px; }
 
-  /* 刻度尺基線:一条极淡的竖线贯穿整列,刻度才能被读成「时间轴上的刻度」而不是散点 */
+  /* 刻度尺基線:一条极淡的竖线贯穿整列,刻度才能被读成「时间轴上的刻度」而不是散点。
+   * 竖线压在「未读刻度」的左端(= 距右缘 8px),刻度从轴上向右伸出。 */
   .nav-rail-ticks::before {
     content: '';
     position: absolute;
     top: 0;
     bottom: 0;
-    right: 6px;
+    right: 8px;
     width: 1px;
     background: color-mix(in srgb, var(--border) 75%, transparent);
   }
 
   .nav-tick {
     @apply relative flex-none rounded-full;
-    width: 6px;
-    /* 高度一律 2px:刻度用 flex 依次排列,高度不齐会让相邻间距忽 7 忽 8(抽样步长也算不准)。
+    width: 8px;
+    /* 高度一律 4px:刻度用 flex 依次排列,高度不齐会让相邻间距忽 7 忽 8(抽样步长也算不准)。
      * 区分度一律靠宽度与颜色,不靠粗细。 */
-    height: 2px;
+    height: 4px;
     /* 未读刻度:淡但可辨(压在基线上),已读变实、当前加长变主色 */
     background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
     cursor: pointer;
     transition: width 0.12s var(--ease-out-soft), background-color 0.12s var(--ease-out-soft);
   }
+  /* 透明热区:刻度只有 4px 高、8~18px 宽,直接点是点不中的。
+   * 高度取 16px(= 4px 刻度 + 12px gap,与 ChatNavRail.vue 的 TICK_PITCH 同步),
+   * 上下左右各外扩,使相邻刻度热区首尾相接而不重叠;右端留 2px 不越过本列右边缘。 */
+  .nav-tick::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -6px;
+    width: 26px;
+    height: 16px;
+    transform: translateY(-50%);
+  }
   /* 用户消息的刻度比 AI 的略长:一眼能看出问答节奏 */
-  .nav-tick.is-user { width: 8px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
+  .nav-tick.is-user { width: 10px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
   /* 已读(视口已翻过)的刻度变实 */
   .nav-tick.is-passed { background: var(--text-secondary); }
   /* 当前阅读位置:加长 + 主色 */
   .nav-tick.is-active {
-    width: 15px;
+    width: 18px;
     background: var(--status);
   }
-  .nav-tick:hover { width: 13px; background: var(--text); }
+  .nav-tick:hover { width: 16px; background: var(--text); }
   .nav-tick.is-last:not(.is-active) { background: var(--text-secondary); }
 
   /* ---- 对话记录抽屉(ChatNavDrawer.vue):从右侧滑入 ---- */
@@ -2004,10 +2025,12 @@
   }
   .settings-foot .hint { @apply text-success; }
   /* 侧栏拖拽条：整条空心（不填色），只在正中留一条 1px 细线；
-     命中区仍是 5px，抓取手感不变，悬停/拖拽时细线点亮 */
-  .sidebar-resizer { @apply w-[5px] flex-none relative z-[5] cursor-col-resize; }
+     命中区仍是 5px，抓取手感不变，悬停/拖拽时细线点亮。
+     注意：必须叠加式定位（absolute，贴在侧栏右边界上），不能占 flex 布局宽度 ——
+     占位会让 ChatPane 里的输入框/顶栏按钮左侧凭空多出 5px，左右留白不对称。 */
+  .sidebar-resizer { @apply absolute top-0 bottom-0 w-[5px] z-30 cursor-col-resize; }
   .sidebar-resizer-line {
-    @apply absolute top-0 bottom-0 left-1/2 w-px bg-border transition-colors;
+    @apply absolute top-0 bottom-0 left-0 w-px bg-border transition-colors;
     margin-left: -0.5px;
   }
   .sidebar-resizer:hover .sidebar-resizer-line,
