@@ -260,21 +260,20 @@ func splitMessageTurns(messages []map[string]any) [][]map[string]any {
 
 // isSummaryMessage 判断消息是否为压缩摘要占位(user 消息 + 固定前缀)
 func isSummaryMessage(m map[string]any) bool {
-	role, _ := m["role"].(string)
-	if role != "user" {
-		return false
-	}
-	c, _ := m["content"].(string)
-	return strings.HasPrefix(c, agent.SummaryMsgPrefix)
+	return agent.IsSummaryBlock(m)
 }
 
 // countFrontMessages 统计消息块中「前端历史条数」:user + 纯文本 assistant
 // (对应前端的一条 AI 消息)。原生 assistant-with-tool_calls 与 tool 消息
 // 在前端历史中无对应条目,不计入——前端据此记录「已压缩进度」,
 // 下次请求直接复用摘要,避免重复压缩。
+// 摘要块的固定 assistant 确认消息同样不计入:它只发给模型看,界面上没有这条。
 func countFrontMessages(msgs []map[string]any) int {
 	n := 0
 	for _, m := range msgs {
+		if agent.IsSummaryAck(m) {
+			continue
+		}
 		role, _ := m["role"].(string)
 		switch role {
 		case "user":
@@ -323,7 +322,8 @@ func dropToolRoundTrips(turn []map[string]any) (kept, dropped []map[string]any) 
 //	② 仍超预算才调用低成本模型把最旧完整回合压成摘要(付费);
 //	③ 摘要生成失败时降级为直接丢弃被压缩回合,保证对话继续。
 //
-// 摘要块(以 summaryMsgPrefix 开头)永不被压缩;保底保留最近 compactKeepTurns 个回合。
+// 摘要块(以 summaryMsgPrefix 开头,连同其后那条固定 assistant 确认,两者同属首回合)
+// 永不被压缩;保底保留最近 compactKeepTurns 个回合。
 // 被移除的原始消息直接丢弃(归档功能已移除,不落盘),但生成的摘要块会写回
 // messages 首部:同一次 Run 的后续轮次即可看到「旧历史里有什么」,不用等下次请求。
 // 返回:removed 被移除的消息条数(0 = 未触发);
@@ -505,19 +505,18 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		}
 	}
 
-	// 重组:摘要块 + 保留回合(含阶段①裁剪结果)。
+	// 重组:摘要块 + 固定 assistant 确认 + 保留回合(含阶段①裁剪结果)。
 	// R16:新摘要必须写回 messages —— 只删不摘时,同一次 Run 的后续轮次完全不知道
 	// 被删掉的旧历史里有什么(前端要等下一次请求才把摘要带回来)。写入位置与
-	// BuildAgentMessages 一致:序列最前面的 user 摘要块;旧摘要块已被合并进
-	// summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,避免出现两段摘要。
-	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
+	// BuildAgentMessages 一致:序列最前面的摘要块(+ 其后那条固定 assistant 确认);
+	// 旧摘要块已被合并进 summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,
+	// 避免出现两段摘要。
+	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+2)
 	if s := strings.TrimSpace(summary); s != "" {
-		merged = append(merged, map[string]any{"role": "user", "content": agent.SummaryMsgPrefix + "\n" + s})
-	} else {
+		merged = append(merged, agent.SummaryBlock(s), agent.SummaryAckMessage())
+	} else if start > 0 {
 		// 摘要生成失败:保留旧摘要块原样,信息不丢(与拼接式更新的失败保底一致)
-		for _, t := range turns[:start] {
-			merged = append(merged, t...)
-		}
+		merged = append(merged, turns[0]...)
 	}
 	for i, t := range removable {
 		if i < toRemove {
@@ -525,7 +524,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		}
 		merged = append(merged, t...)
 	}
-	*messages = agent.MergeAdjacentUsers(merged)
+	*messages = agent.EnsureSummaryAck(agent.MergeAdjacentUsers(merged))
 	return len(removedMsgs), coveredFront, summary
 }
 

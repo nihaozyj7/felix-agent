@@ -12,9 +12,72 @@ const (
 	DefaultContextTokens = 131072
 	// SummaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩。
 	SummaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
+	// SummaryAckPrompt 摘要块之后那条固定 assistant 确认消息的正文。
+	//
+	// 为什么需要它:摘要块是本轮请求里的一条 user 消息,它后面紧跟的往往就是
+	// 「用户此刻真正说的话」。早期实现靠 MergeAdjacentUsers 把两条相邻 user
+	// 用 \n\n 拼成一条,结果是模型看到一条以「(上下文摘要…)」开头、空两行后
+	// 接着真实指令的消息 —— 历史纪要(含"用户要求 X""下一步计划")与当前指令
+	// 处在同一角色同一条消息里,只能靠两行空白区分,模型被摘要末尾的旧状态带偏
+	// 是常态;更糟的是这条真实用户消息的正文从此以 SummaryMsgPrefix 开头,
+	// 下一次压缩时会被 summaryText 当成摘要正文吸进摘要区(用户原话被改写或丢弃)。
+	// 插一条固定文本的 assistant 确认,摘要块与用户消息各归各位,天然
+	// user/assistant 交替,也不再需要为兼容性而拼接。
+	//
+	// 固定文本(不随摘要内容变化)还顺带保住了 prompt cache:它在稳定前缀里。
+	SummaryAckPrompt = "已了解以上历史摘要(仅作背景参考),接下来按用户最新的消息继续。"
 	// ContinuePrompt 空 prompt 续跑时的兜底提示(历史末尾没有待回应的 user/tool 才用)。
 	ContinuePrompt = "请继续。"
 )
+
+// SummaryBlock 构造摘要块消息(固定前缀 + 摘要正文)。
+// 组装(BuildAgentMessages)与压缩写回(compactMessages)必须都走这里,
+// 两处的摘要块文本才会字节一致 —— 摘要块属于请求的稳定前缀,措辞漂移即
+// 等于整段历史 cache miss。
+func SummaryBlock(summary string) map[string]any {
+	return map[string]any{"role": "user", "content": SummaryMsgPrefix + "\n" + strings.TrimSpace(summary)}
+}
+
+// SummaryAckMessage 构造摘要块之后的固定 assistant 确认消息(见 SummaryAckPrompt)。
+func SummaryAckMessage() map[string]any {
+	return map[string]any{"role": "assistant", "content": SummaryAckPrompt}
+}
+
+// IsSummaryBlock 判断消息是否为压缩摘要块(user 角色 + 固定前缀)。
+func IsSummaryBlock(m map[string]any) bool {
+	role, _ := m["role"].(string)
+	if role != "user" {
+		return false
+	}
+	c, _ := m["content"].(string)
+	return strings.HasPrefix(c, SummaryMsgPrefix)
+}
+
+// IsSummaryAck 判断消息是否为摘要块之后的固定确认消息。
+// 它在前端历史里没有对应条目(模型可见、界面不展示),计数与压缩都要跳过。
+func IsSummaryAck(m map[string]any) bool {
+	role, _ := m["role"].(string)
+	if role != "assistant" {
+		return false
+	}
+	c, _ := m["content"].(string)
+	return c == SummaryAckPrompt
+}
+
+// EnsureSummaryAck 保证序列里摘要块后面紧跟那条固定确认消息:
+// 缺则插入(兼容「历史里已有摘要块、但没有 ack」的旧数据与失败保底分支)。
+func EnsureSummaryAck(msgs []map[string]any) []map[string]any {
+	if len(msgs) == 0 || !IsSummaryBlock(msgs[0]) {
+		return msgs
+	}
+	if len(msgs) > 1 && IsSummaryAck(msgs[1]) {
+		return msgs
+	}
+	out := make([]map[string]any, 0, len(msgs)+1)
+	out = append(out, msgs[0], SummaryAckMessage())
+	out = append(out, msgs[1:]...)
+	return out
+}
 
 /* ---------------- 内置模型上下文窗口表 ---------------- */
 
@@ -121,8 +184,9 @@ func BuildAgentSystem(cfg Config, ws string, host Host) string {
 }
 
 // BuildAgentMessages 组装 agent 请求消息序列:
-// [摘要块(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
+// [摘要块 + 固定 assistant 确认(若有)] + [未覆盖历史(跳过 compactedCount 条)] + [当前 prompt],
 // 末尾整体合并相邻 user 消息,保证发给模型的序列 user/assistant 交替。
+// 摘要块与用户消息始终是两条独立消息(靠 assistant 确认消息隔开),不再拼接。
 func BuildAgentMessages(history []ChatMsg, compactedSummary string, compactedCount int, prompt string) []map[string]any {
 	return buildAgentMessages(history, compactedSummary, compactedCount, prompt, nil, nil)
 }
@@ -152,7 +216,7 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 	}
 	messages := make([]map[string]any, 0, len(history)+4)
 	if strings.TrimSpace(compactedSummary) != "" {
-		messages = append(messages, map[string]any{"role": "user", "content": SummaryMsgPrefix + "\n" + compactedSummary})
+		messages = append(messages, SummaryBlock(compactedSummary), SummaryAckMessage())
 	}
 	for _, m := range history {
 		switch m.Role {
@@ -506,17 +570,19 @@ func estimateValueTokens(v any) int {
 }
 
 // MergeAdjacentUsers 合并相邻的 user 消息(免费裁剪可能把回合裁到只剩 user、
-// 前端 inContext 过滤导致连续 user、摘要块与首条未覆盖 user 相邻等),
-// 保证发给模型的序列 user/assistant 交替,避免部分 API 拒绝连续 user。
+// 前端 inContext 过滤导致连续 user 等),保证发给模型的序列 user/assistant 交替,
+// 避免部分 API 拒绝连续 user。
 // 仅当两条 user 消息的 content 都是纯文本时才合并;vision 数组等非纯文本
 // content 不合并(直接追加),避免数组被字符串拼接破坏。
+// 摘要块永不被合并:它一旦被拼进真实的用户消息,那条消息的正文就以
+// SummaryMsgPrefix 开头,后续压缩会把它当摘要正文吸收(见 SummaryAckPrompt)。
 func MergeAdjacentUsers(msgs []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
 		if len(out) > 0 {
 			last := out[len(out)-1]
-			if lr, _ := last["role"].(string); lr == "user" {
-				if cr, _ := m["role"].(string); cr == "user" {
+			if lr, _ := last["role"].(string); lr == "user" && !IsSummaryBlock(last) {
+				if cr, _ := m["role"].(string); cr == "user" && !IsSummaryBlock(m) {
 					lc, lok := last["content"].(string)
 					cc, cok := m["content"].(string)
 					if lok && cok {
