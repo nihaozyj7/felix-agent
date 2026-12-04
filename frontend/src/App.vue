@@ -115,6 +115,7 @@ const model = computed<string>(() => {
 /* ---------- 瞬态状态 ---------- */
 /* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
 /** 最近一次上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度) */ const ctxBudget = ref<any>(null);
+/** 压缩开始时间戳(ms):摘要压缩是同步模型调用,期间前端收不到任何事件,只能自己计时给用户看进度 */ const compactingSince = ref<number | null>(null);
 /* 输入区附件(状态、顺序表、按对话草稿、三类入口)全部委托给 composables/useAttachments,见下方实例化 */
 /* 瞬态 UI 状态(toast/预览层/两个确认框):业务无关、随时可丢弃,集中在一处 */
 const {
@@ -305,6 +306,7 @@ const pruneThumbsForActiveConv = (): void => {
 watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
   ctxBudget.value = null;
+  compactingSince.value = null;
   /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
    * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
   if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
@@ -941,6 +943,7 @@ const sendPrompt = (
         break;
       case 'done': {
         unsub?.();
+        compactingSince.value = null;
         /* 停止句柄保留到播放结束(fastFinish 才移除):
          * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
          * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
@@ -960,6 +963,7 @@ const sendPrompt = (
       case 'error': {
         unsub?.();
         streamStops.delete(convId);
+        compactingSince.value = null;
         markConvStreaming(convId, false);
         clearConvAsks(convId);
         /* 异常结束不算任务完成,清掉可能残留的完成标识 */
@@ -1092,6 +1096,11 @@ const sendPrompt = (
         /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
          * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
         toastMsg(ev.content || '上下文已自动压缩');
+        /* 后端压缩摘要时是同步模型调用,期间没有任何事件(实测最坏 65s):
+         * 「正在压缩」那条提示带时间戳起算,状态栏据此显示已用时秒数;
+         * 其余 context_compacted(压缩完成/微压缩/媒体降级)一律视为结束 */
+        compactingSince.value =
+          typeof ev.content === 'string' && ev.content.includes('正在压缩') ? Date.now() : null;
         /* 只要拿到覆盖条数就回写进度:摘要生成失败时 summary 为空,若不记录,
          * 下轮请求仍从旧锚点开始 → 同样的旧消息被反复压缩、反复丢弃。
          * 摘要为空表示这段历史已无摘要可复用,沿用旧摘要(可能也是空)。 */
@@ -1115,6 +1124,7 @@ const sendPrompt = (
     if (!player.isFinished()) {
       player.markFinished();
       unsub?.();
+      compactingSince.value = null;
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
@@ -1992,6 +2002,7 @@ const toggleTheme = () =>
     :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
     :ctx-budget="ctxBudget"
+    :compacting-since="compactingSince"
     :bg-tasks="bgTasks"
     :bg-running-count="bgRunningCount"
     :bg-busy-id="bgBusyId"
