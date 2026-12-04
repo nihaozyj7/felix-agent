@@ -42,10 +42,10 @@ func TestCompactWritesSummaryBack(t *testing.T) {
 	if removed == 0 || summary == "" {
 		t.Fatalf("用例应触发整回合压缩并生成摘要: removed=%d summary=%q", removed, summary)
 	}
-	// 摘要块与紧随的 user 消息会被 MergeAdjacentUsers 合并(既有行为,见 R17),
-	// 故这里是 3 条:摘要+第二问 / r2 / 第三问
-	if len(messages) != 3 {
-		t.Fatalf("压缩后消息数 = %d, want 3, msgs=%v", len(messages), messages)
+	// 摘要块之后紧跟固定的 assistant 确认,用户消息保持独立一条(B 方案):
+	// 摘要+ack / 第二问 / r2 / 第三问
+	if len(messages) != 5 {
+		t.Fatalf("压缩后消息数 = %d, want 5, msgs=%v", len(messages), messages)
 	}
 	if !isSummaryMessage(messages[0]) {
 		t.Fatalf("首条应为摘要块, got %v", messages[0])
@@ -54,11 +54,14 @@ func TestCompactWritesSummaryBack(t *testing.T) {
 	if !strings.Contains(content, "旧对话摘要要点") {
 		t.Errorf("摘要块应包含生成的摘要, got %q", content)
 	}
-	if !strings.Contains(content, "第二问") {
-		t.Errorf("摘要块应与紧随的 user 消息合并(既有行为), got %q", content)
+	if strings.Contains(content, "第二问") {
+		t.Errorf("摘要块不应吞掉用户消息(摘要与用户输入必须是两条独立消息), got %q", content)
 	}
-	if msgs := messages[1:]; msgs[0]["content"] != "r2" || msgs[1]["content"] != "第三问" {
-		t.Errorf("最近回合应完整保留, got %v", msgs)
+	if !agent.IsSummaryAck(messages[1]) {
+		t.Errorf("摘要块之后应为固定 assistant 确认, got %v", messages[1])
+	}
+	if msgs := messages[2:]; msgs[0]["content"] != "第二问" || msgs[1]["content"] != "r2" || msgs[2]["content"] != "第三问" {
+		t.Errorf("最近回合应完整保留且用户消息独立, got %v", msgs)
 	}
 	for _, m := range messages {
 		if c, _ := m["content"].(string); strings.HasPrefix(c, strings.Repeat("a", 100)) {
