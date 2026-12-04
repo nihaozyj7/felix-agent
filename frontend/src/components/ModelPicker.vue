@@ -5,7 +5,8 @@
  * 为什么合成一个控件:模型与思考档位本来就是一次决策的两个维度(选哪个模型、它思考多用力),
  * 拆成两个并排下拉时右排按钮拥挤,且「思考档位随模型能力变化」这层从属关系在外观上看不出来。
  * 交互:点按钮 → 面板上方弹出模型列表;鼠标划过某个模型时,在其外侧显示该模型的思考档位。
- *   - 直接点左列的模型 = 切到该模型并取其第一档思考程度(需求约定的默认行为);
+ *   - 直接点左列的模型 = 切到该模型并取其第二档思考程度(需求约定的默认行为:
+ *     「关闭 / 低强度 / 中强度 / 高强度」四档里默认取低强度这一档,而不是关闭);
  *   - 在档位浮层里点选 = 先切模型(若不同)再应用该档位。
  * 非当前模型的档位由父组件按模型向后端取(与当前模型的 ThinkingCaps 同源同缓存),
  * 取不到时回退通用四档(THINKING_LEVELS)。
@@ -247,14 +248,29 @@ const branchLevels = computed<ThinkingOption[]>(() => levelsFor(branch.value || 
 // 切换模型会换掉档位条目(元素复用),这里重测第一档偏移,保证与新档位高度同步
 watch(branchLevels, () => nextTick(measureFirstLevel), { flush: 'post' });
 
-/** 该模型的第一档(直接点模型时用) */
-const firstLevel = (name: string): ThinkingLevel => levelsFor(name)[0]?.value ?? 'off';
+/**
+ * 直接点模型时用的默认档位 = 该模型的**第二档**(索引 1)。
+ * 为什么不是第一档:第一档在多数模型上是「关闭思考」,切模型顺手就把思考关掉并不符合预期;
+ * 第二档才是「轻度思考」这类常理默认(四档模型 → 低强度,开/关两档模型 → 开启思考)。
+ * 只有一档的模型(纯推理模型、无档位)才回退到第一档。
+ */
+const defaultLevel = (name: string): ThinkingLevel => {
+  const opts = levelsFor(name);
+  return opts[1]?.value ?? opts[0]?.value ?? 'off';
+};
 
-/** 点击左列模型:切模型 + 取其第一档思考程度 */
-const pickModel = (name: string): void => {
+/** 点击左列模型:切模型 + 取其默认(第二档)思考程度。
+ *  先确保该模型的档位已取到再决定默认值:只按通用四档算会在「只有开/关两档」的模型
+ *  (小米、豆包等)上得到 low,下发等价于开启、但按钮上会显示「默认」而不是「开」。
+ *  本地 RPC 很快,且展开面板时已预取,通常无需等待。 */
+const pickModel = async (name: string): Promise<void> => {
   open.value = false;
+  if (!capsMap.has(name) && props.onLoadCaps) {
+    const caps = await props.onLoadCaps(name).catch(() => null);
+    if (caps) capsMap.set(name, caps);
+  }
   if (name !== props.model) props.onModelChange(name);
-  props.onThinkingChange(firstLevel(name));
+  props.onThinkingChange(defaultLevel(name));
 };
 
 /** 点击右列档位:先切模型(若不同)再应用档位 */
@@ -278,7 +294,7 @@ const currentShort = computed(() => {
 const buttonTitle = computed(() => {
   const note = props.thinkingCaps?.note;
   const head = `模型与思考程度(当前:${props.model || '未配置'} / ${currentShort.value || '默认'})`;
-  const tail = '点模型可直接切换,默认取该模型第一档思考程度;展开右列可选具体档位。只对当前对话生效';
+  const tail = '点模型可直接切换,默认取该模型第二档思考程度(通常为轻度);展开右列可选具体档位。只对当前对话生效';
   return note ? `${head}\n思考能力:${note}\n${tail}` : `${head}\n${tail}`;
 });
 
@@ -349,7 +365,7 @@ watch(open, (v) => {
           class="flex items-center gap-1 w-full text-left px-2 py-1.5 rounded text-[11px] tracking-[0.02em] text-text hover:bg-hover-overlay"
           :class="(branch || model) === m ? 'bg-hover-overlay' : ''"
           role="menuitem"
-          :title="`切换到 ${m}(思考程度取第一档)`"
+          :title="`切换到 ${m}(思考程度取默认档:第二档)`"
           @mouseenter="hoverModel(m, $event)"
           @focus="branch = m"
           @click="pickModel(m)"

@@ -1190,7 +1190,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       </div>
       <div class="ml-auto flex min-w-0 items-center gap-1">
       <!-- 模型与思考程度:级联合并成一个控件(见 ModelPicker.vue)。
-           左列点模型 = 切模型并取该模型第一档思考程度;右列选具体档位。 -->
+           左列点模型 = 切模型并取该模型默认(第二档)思考程度;右列选具体档位。 -->
       <ModelPicker
         :model="model"
         :model-options="modelOptions"
