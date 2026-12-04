@@ -9,10 +9,13 @@ import (
 	"felix/agent"
 )
 
-/* 两套压缩机制(轮末压缩 + 水位压缩)共用同一份会话摘要,摘要的呈现方式统一
- * 以摘要块 + 固定 assistant 确认为准(见 agent.SummaryBlock / EnsureSummaryAck)。
+/* 阈值压缩(工具调用回合内越过阈值 → 让任务继续)与轮末压缩(一轮结束 →
+ * 保证下一轮上下文质量)是两件独立的事,不能合并成一个概念(分工见
+ * round_compact.go 文件头)。它们只在两处共用一套代码路径:都写同一份会话摘要
+ * (compacted.summary),都用摘要块 + 固定 assistant 确认来呈现
+ * (见 agent.SummaryBlock / EnsureSummaryAck)。
  *
- * 本文件固定住「合」的三条不变式:
+ * 本文件固定住「共用那两处」的三条不变式(不是「两套机制合一」):
  *   1. 轮末压缩产出的摘要,进入下一轮请求时就是那条 user 摘要块 + 一条固定确认,
  *      不打补丁、不换角色、不出现第二段摘要
  *   2. 序列里已有摘要块 + 确认消息时,水位压缩不会造出第二段摘要或第二条确认
@@ -175,5 +178,45 @@ func TestCountHelpersIgnoreAck(t *testing.T) {
 	}
 	if got := countFrontMessages([]map[string]any{agent.SummaryAckMessage()}); got != 0 {
 		t.Errorf("单独的确认消息不应计入历史条数, got %d", got)
+	}
+}
+
+// TestThresholdCompactionIndependentOfRoundCompact 两套压缩机制各自独立:
+// 阈值压缩由引擎在工具调用回合内按上下文占用触发,目的是让当前任务不被超窗打断;
+// 关掉轮末压缩(roundCompact,只影响「一轮结束之后」的上下文质量)不能连带关掉它。
+// 反向同理:打开轮末压缩也不该改变阈值压缩的产出。
+func TestThresholdCompactionIndependentOfRoundCompact(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	srv := fakeSummaryServer(t, "阈值压缩摘要")
+	defer srv.Close()
+
+	build := func() []map[string]any {
+		return []map[string]any{
+			{"role": "user", "content": strings.Repeat("a", 20000)}, // ≈6666 token,会被整块压缩
+			{"role": "assistant", "content": "r1"},
+			{"role": "user", "content": "第二问"},
+			{"role": "assistant", "content": "r2"},
+			{"role": "user", "content": "第三问"},
+		}
+	}
+	run := func(roundCompact bool) (int, string, []map[string]any) {
+		app := &App{}
+		cfg := Settings{TitleModel: "m", RoundCompact: roundCompact}
+		messages := build()
+		removed, _, summary := app.compactMessages(context.Background(), "ct-threshold", srv.URL, "k", cfg, &messages, 1000)
+		return removed, summary, messages
+	}
+
+	offRemoved, offSummary, offMsgs := run(false)
+	if offRemoved == 0 || offSummary == "" {
+		t.Fatalf("轮末压缩关闭时阈值压缩必须照常生效: removed=%d summary=%q", offRemoved, offSummary)
+	}
+	if countSummaryBlocks(offMsgs) != 1 {
+		t.Errorf("阈值压缩后摘要块应只有 1 个, got %d", countSummaryBlocks(offMsgs))
+	}
+	onRemoved, onSummary, onMsgs := run(true)
+	if offRemoved != onRemoved || offSummary != onSummary || len(offMsgs) != len(onMsgs) {
+		t.Errorf("轮末压缩开关不应改变阈值压缩行为: off=(removed=%d,summary=%q,msgs=%d) on=(removed=%d,summary=%q,msgs=%d)",
+			offRemoved, offSummary, len(offMsgs), onRemoved, onSummary, len(onMsgs))
 	}
 }
