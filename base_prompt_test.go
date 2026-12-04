@@ -26,13 +26,40 @@ func TestBasePromptLength(t *testing.T) {
 }
 
 // 工具调用约定:模型 84% 的轮次只发一个工具调用,任务耗时 ≈ 轮数 × 单轮往返,
-// 所以 base 里要明确「互不依赖的调用放进同一批发出」。引擎只对 read/grep/glob/ls
-// 真并发,其余同批仍串行执行但只花一次模型往返,正文只说「同一批」不说「并发」。
+// 所以 base 里要明确「互不依赖的调用合并到一次请求发出」这一不变式。引擎只对
+// read/grep/glob/ls 真并发,其余合并发出仍串行执行但只花一次模型往返,正文讲的
+// 是「合并发出」而非「并发执行」。
+//
+// 只断言不变式(工具调用节的指引存在 + 点名了可合并的只读工具 + 讲清了有无依赖
+// 的判断标准),不锁死具体措辞:正文用「同一条消息」还是「同一批」属文案选择,
+// 锁措辞的断言会在每次润色正文时变成红灯。
 func TestBasePromptToolBatching(t *testing.T) {
 	base := builtinPromptDefault(agent.PromptBase)
-	for _, want := range []string{"工具调用", "同一批", "read", "edit"} {
+	if !strings.Contains(base, "工具调用") {
+		t.Fatal("base 缺少工具调用约定小节")
+	}
+	// 合并发出的意图:正文用「并行/同一批/同一条消息」任一表述都算讲清楚了。
+	if !hasAny(base, "并行", "同一批", "同一条消息") {
+		t.Fatal("base 未说明把互不依赖的调用合并发出")
+	}
+	// 判断标准:有无参数依赖决定合并还是串行。
+	if !hasAny(base, "依赖", "串行") {
+		t.Fatal("base 未说明有无依赖时的合并/串行判断标准")
+	}
+	// 点名可合并的只读工具,否则模型不知道哪些调用值得合并。
+	for _, want := range []string{"read", "grep", "glob"} {
 		if !strings.Contains(base, want) {
-			t.Fatalf("base 缺少同批工具调用说明 %q", want)
+			t.Fatalf("base 未点名可合并的只读工具 %q", want)
 		}
 	}
+}
+
+// hasAny 报告 s 是否包含 candidates 中的任意一个。
+func hasAny(s string, candidates ...string) bool {
+	for _, c := range candidates {
+		if strings.Contains(s, c) {
+			return true
+		}
+	}
+	return false
 }
