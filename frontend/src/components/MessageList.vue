@@ -203,9 +203,11 @@ const activeIndex = computed(() => {
   const n = props.messages.length;
   if (n === 0) return -1;
   const off = offsets.value;
-  /* 虚拟滚动下视口坐标要减去上方占位(padTop):offsets 是相对内容顶部的距离,
-   * 而 scrollTop 含 padTop 那一段,不减去会把「正在读哪条」判到窗口起点之前 */
-  const probe = Math.max(0, viewTop.value - padTop.value + Math.min(viewH.value / 3, 180));
+  /* 探针 = 视口顶部往下 1/3 屏(最多 180px),与 offsets 同一坐标系:offsets 是「相对内容
+   * 顶部」的距离,其中已含未渲染消息撑起的占位高度(padTop 正是由 offsets[start] 反推出来的),
+   * 而 scrollTop 量的也是同一条内容轴——所以**不能再减 padTop**,否则重复扣一次占位,
+   * 长对话里探针被拉回到前几条消息上(实测滚动到底仍停在第 4 条,刻度指示器永远卡在上半段)。 */
+  const probe = Math.max(0, viewTop.value + Math.min(viewH.value / 3, 180));
   /* 二分找「顶部 ≤ probe 的最后一条」:滚动时每条消息都算一次,长对话里别做线性扫描 */
   let lo = 0;
   let hi = n - 1;
