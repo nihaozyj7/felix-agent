@@ -103,7 +103,7 @@ func TestCompactRoundDisabledByDefault(t *testing.T) {
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.CompactRound("ct-off", "", "【本轮用户需求】\n你好", 3); got != "" {
+	if got := a.CompactRound("ct-off", "", "【本轮用户需求】\n你好"); got != "" {
 		t.Errorf("开关关闭时不应生成摘要, got %q", got)
 	}
 	if _, n := calls(); n != 0 {
@@ -111,58 +111,23 @@ func TestCompactRoundDisabledByDefault(t *testing.T) {
 	}
 }
 
-// 纯问答轮次:机械追加,保留旧摘要原文,不调模型。
-func TestCompactRoundManualAppendKeepsOldSummary(t *testing.T) {
-	srv, calls := roundCompactServer(t, "不该被调用", http.StatusOK)
+// 纯问答轮次也走摘要子 agent:不再有「机械追加」这条捷径 —— 两套规则并存时,
+// 机械追加会把摘要重新拖回累加膨胀(见 round_compact.go 头部的历史教训)。
+func TestCompactRoundQAStepAlsoUsesAgent(t *testing.T) {
+	srv, bodies := roundCompactServer(t, "- 需求:只改前端样式\n- 已完成:按钮改蓝", http.StatusOK)
 	a := roundCompactApp(t, srv.URL)
-	prev := "- 需求:只改前端样式"
 	round := "【本轮用户需求】\n顺便把按钮改成蓝色\n\n【本轮工具调用】无(纯问答轮次)\n\n【本轮助手结论】\n已改成蓝色"
 
-	got := a.CompactRound("ct-manual", prev, round, 0)
-	if _, n := calls(); n != 0 {
-		t.Errorf("纯问答轮次不应调用模型, calls = %d", n)
+	got := a.CompactRound("ct-qa", "- 需求:只改前端样式", round)
+	if got != "- 需求:只改前端样式\n- 已完成:按钮改蓝" {
+		t.Fatalf("纯问答轮次也应采用子 agent 的摘要, got %q", got)
 	}
-	if !strings.Contains(got, prev) {
-		t.Errorf("旧摘要条目必须原样保留, got %q", got)
+	body, n := bodies()
+	if n != 1 {
+		t.Fatalf("应调用一次模型, calls = %d", n)
 	}
-	if !strings.Contains(got, manualRoundHeader) {
-		t.Errorf("缺少机械追加的落点标题, got %q", got)
-	}
-	if !strings.Contains(got, "已改成蓝色") {
-		t.Errorf("本轮结论未进入摘要, got %q", got)
-	}
-	// 一行一条:追加的条目不能带换行
-	for _, line := range strings.Split(got, "\n") {
-		if strings.HasPrefix(line, "- ") && strings.Contains(line, "\n") {
-			t.Errorf("追加条目应压成一行: %q", line)
-		}
-	}
-
-	// 第二次追加:同一小标题不重复出现
-	got2 := a.CompactRound("ct-manual", got, round, 0)
-	if n := strings.Count(got2, manualRoundHeader); n != 1 {
-		t.Errorf("机械追加的小标题应只出现一次, got %d", n)
-	}
-}
-
-// 机械追加没有压缩能力:拼接后超出摘要预算时必须升级为模型重写(而不是放弃本轮),
-// 否则摘要会永久停在膨胀状态 —— 这正是「摘要随轮次无意义累加」的由来。
-func TestCompactRoundManualOverflowEscalatesToModel(t *testing.T) {
-	srv, bodies := roundCompactServerSeq(t, "- 精简后的摘要")
-	a := roundCompactApp(t, srv.URL)
-	prev := strings.Repeat("旧", roundCompactSummaryChars)
-
-	got := a.CompactRound("ct-overflow", prev, "【本轮用户需求】\n再加一条", 0)
-	if got != "- 精简后的摘要" {
-		t.Fatalf("超预算时应升级为模型重写并采用其输出, got %q", got)
-	}
-	bs := bodies()
-	if len(bs) != 1 {
-		t.Fatalf("应只调用一次模型, calls = %d", len(bs))
-	}
-	// 重写的输入必须带上整段旧摘要(否则旧内容会被丢掉)
-	if !strings.Contains(bs[0], prev) {
-		t.Error("升级重写时旧摘要未进入模型输入")
+	if !strings.Contains(body, "已改成蓝色") {
+		t.Error("本轮结论未进入摘要输入")
 	}
 }
 
@@ -172,7 +137,7 @@ func TestCompactRoundShrinksOversizeReply(t *testing.T) {
 	srv, bodies := roundCompactServerSeq(t, long, "- 压缩后摘要")
 	a := roundCompactApp(t, srv.URL)
 
-	got := a.CompactRound("ct-shrink", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1)
+	got := a.CompactRound("ct-shrink", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]")
 	if got != "- 压缩后摘要" {
 		t.Fatalf("超预算的摘要应被二次压缩后采用, got %d 字符", len([]rune(got)))
 	}
@@ -190,7 +155,7 @@ func TestCompactRoundKeepsFirstReplyWhenShrinkFails(t *testing.T) {
 	srv, _ := roundCompactServerSeq(t, long, "")
 	a := roundCompactApp(t, srv.URL)
 
-	got := a.CompactRound("ct-shrink-fail", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1)
+	got := a.CompactRound("ct-shrink-fail", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]")
 	if got != long {
 		t.Fatalf("压缩失败时应保留首版摘要, got %d 字符", len([]rune(got)))
 	}
@@ -203,7 +168,7 @@ func TestCompactRoundGivesUpAboveHardMax(t *testing.T) {
 	srv, bodies := roundCompactServerSeq(t, huge)
 	a := roundCompactApp(t, srv.URL)
 
-	if got := a.CompactRound("ct-hardmax", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1); got != "" {
+	if got := a.CompactRound("ct-hardmax", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]"); got != "" {
 		t.Fatalf("超出硬上限时应返回空(不写回), got %d 字符", len([]rune(got)))
 	}
 	if n := len(bodies()); n != 2 {
@@ -211,11 +176,45 @@ func TestCompactRoundGivesUpAboveHardMax(t *testing.T) {
 	}
 }
 
+// 摘要在上游被截断(finish_reason=length)→ 返回空,不写回覆盖进度。
+func TestCompactRoundTruncatedReplyReturnsEmpty(t *testing.T) {
+	srv, _ := summaryAgentServer(t, `{"choices":[{"finish_reason":"length","message":{"content":"半截"}}]}`)
+	a := roundCompactApp(t, srv.URL)
+	if got := a.CompactRound("ct-trunc", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]"); got != "" {
+		t.Errorf("被截断的摘要不应写回, got %q", got)
+	}
+}
+
+// 二次压缩被截断:保留未压缩的那一版(半截的「压缩后摘要」不能采纳)。
+func TestCompactRoundKeepsFirstReplyWhenShrinkTruncated(t *testing.T) {
+	long := strings.Repeat("长", roundCompactSummaryChars+300)
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, long)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"finish_reason":"length","message":{"content":"半截"}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	a := roundCompactApp(t, srv.URL)
+	got := a.CompactRound("ct-shrink-trunc", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]")
+	if got != long {
+		t.Fatalf("压缩被截断时应保留首版摘要, got %d 字符", len([]rune(got)))
+	}
+}
+
 // 有工具调用的轮次走模型;上游失败 → 返回空(前端不写回覆盖进度,历史照旧保留)。
 func TestCompactRoundModelFailureReturnsEmpty(t *testing.T) {
 	srv, _ := roundCompactServer(t, "", http.StatusInternalServerError)
 	a := roundCompactApp(t, srv.URL)
-	if got := a.CompactRound("ct-fail", "- 旧条目", "【本轮工具调用】共 2 次\n- read: x [ok]", 2); got != "" {
+	if got := a.CompactRound("ct-fail", "- 旧条目", "【本轮工具调用】共 2 次\n- read: x [ok]"); got != "" {
 		t.Errorf("模型失败时必须返回空串, got %q", got)
 	}
 }
@@ -224,7 +223,7 @@ func TestCompactRoundModelFailureReturnsEmpty(t *testing.T) {
 func TestCompactRoundModelMergesPreviousAndRound(t *testing.T) {
 	srv, reqBody := roundCompactServer(t, "- 需求:只改前端样式\n- 已完成:按钮改蓝", http.StatusOK)
 	a := roundCompactApp(t, srv.URL)
-	got := a.CompactRound("ct-model", "- 旧条目:只改前端样式", "【本轮工具调用】共 1 次\n- edit: App.vue [ok]", 1)
+	got := a.CompactRound("ct-model", "- 旧条目:只改前端样式", "【本轮工具调用】共 1 次\n- edit: App.vue [ok]")
 	if got != "- 需求:只改前端样式\n- 已完成:按钮改蓝" {
 		t.Fatalf("摘要应原样采用模型输出, got %q", got)
 	}
@@ -248,7 +247,7 @@ func TestCompactRoundModelMergesPreviousAndRound(t *testing.T) {
 func TestCompactRoundEmptyDigest(t *testing.T) {
 	srv, calls := roundCompactServer(t, "不该被调用", http.StatusOK)
 	a := roundCompactApp(t, srv.URL)
-	if got := a.CompactRound("ct-empty", "- 旧条目", "   ", 0); got != "" {
+	if got := a.CompactRound("ct-empty", "- 旧条目", "   "); got != "" {
 		t.Errorf("空记录不应产生摘要, got %q", got)
 	}
 	if _, n := calls(); n != 0 {

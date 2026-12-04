@@ -47,7 +47,8 @@ const seen = { chat: 0, summary: 0 };
 /** 从摘要提示词里取出「已有摘要」与「本轮记录」两段 */
 function splitSummaryPrompt(text) {
   const prev = /【已有摘要】\n([\s\S]*?)\n\n【本轮记录】/.exec(text)?.[1] ?? '';
-  const round = /【本轮记录】\n([\s\S]*?)\n\n合并规则/.exec(text)?.[1] ?? '';
+  /* 本轮记录是摘要子 agent 用户消息的最后一段,后面没有别的结构 */
+  const round = /【本轮记录】\n([\s\S]*)$/.exec(text)?.[1] ?? '';
   return { prev: prev.trim(), round: round.trim() };
 }
 

@@ -43,9 +43,14 @@ var readSeenCache = struct {
 const dedupMinRunes = 400
 
 // dedupRead 决定 read 的返回文本:命中「文件未变」就返回一行提示,否则登记本次读取并原样返回。
+//
+// 轮末摘要子 agent 例外(agent.SummaryAgent(ctx)):它与主 agent 共用同一个对话 id,
+// 但两边的上文完全不相干 —— 命中去重会让子 agent 拿到「未变化」而没有正文(核对能力失效),
+// 登记又会让主 agent 下一轮读到「未变化」而上文里根本没有这段(历史已被摘要替换)。
+// 所以子 agent 一律不查不登,只拿全文。
 func dedupRead(ctx context.Context, full string, start, end int, content string) string {
 	conv := agent.ConvId(ctx)
-	if conv == "" || len([]rune(content)) <= dedupMinRunes {
+	if conv == "" || agent.SummaryAgent(ctx) || len([]rune(content)) <= dedupMinRunes {
 		return content
 	}
 	info, err := os.Stat(full)

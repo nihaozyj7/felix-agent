@@ -38,6 +38,7 @@ var promptSampleVars = map[string]any{
 	"Previous":      "- 需求:修好构建脚本\n- 已完成:定位到 build 命令",
 	"Round":         "【本轮工具调用】共 1 次\n- edit: package.json [ok]",
 	"Max":           roundCompactSummaryChars,
+	"Tools":         "ls / read / grep / glob",
 	"Summary":       "- 需求:修好构建脚本\n- 已完成:定位到 build 命令\n- 已完成:package.json 已改好",
 	"Paths":         "- C:\\Users\\me\\project\\a.png\n- C:\\Users\\me\\project\\src\\",
 	"UserMessages":  "- 帮我看下这个报错是什么原因\n- 直接把构建脚本改好",

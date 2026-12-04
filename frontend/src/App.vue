@@ -35,7 +35,7 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
-import { buildRoundDigest } from './utils/roundDigest';
+import { buildRoundDigest, buildGapDigest } from './utils/roundDigest';
 import { createSerialQueue } from './utils/compactQueue';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
@@ -895,13 +895,16 @@ const sendPrompt = (
     const countNow = toHistory(convNow.messages).length;
     /* 没有任何新的可覆盖内容(例如续跑同一个气泡):不必重复压缩 */
     if (countNow <= (convNow.compacted?.count || 0)) return;
+    /* 本次请求新推进的历史条数:用户消息 + 回复。它们已经进了本轮 digest,
+     * 不需要再作为「未压缩历史」重复喂一遍 */
+    const added = appendUser ? 2 : 1;
     /* 等一拍:done 之后数据层才把最后一段落进消息(与自动版本提交同一时机) */
     window.setTimeout(() => {
       const aiNow = chat.value.conversations
         .find((c) => c.id === convId)
         ?.messages.find((m) => m.id === aiMsgId);
       if (!aiNow) return;
-      const { digest, toolCalls } = buildRoundDigest(prompt, aiNow);
+      const { digest } = buildRoundDigest(prompt, aiNow);
       void compactChains.enqueue(convId, async () => {
         /* 排到队首才读最新状态:前面可能已有一轮把摘要写回了 */
         const cur = chat.value.conversations.find((c) => c.id === convId);
@@ -909,15 +912,33 @@ const sendPrompt = (
           compactChains.drop(convId); // 对话已删除:顺手清掉链,别留着占内存
           return;
         }
-        if (countNow <= (cur.compacted?.count || 0)) return; // 已被更新的进度覆盖
-        const summary = await goApi.CompactRound(convId, cur.compacted?.summary || '', digest, toolCalls);
-        const text = (summary || '').trim();
-        if (!text) return; // 失败/开关关闭:不写回,历史原样保留
-        /* 覆盖条数只增不减:排队期间若有人写入了更新的进度,保留更大的那个,
-         * 绝不把已覆盖的范围退回去(退回会让摘要与历史原文重复进上下文)。 */
-        const after = chat.value.conversations.find((c) => c.id === convId);
-        const nextCount = Math.max(after?.compacted?.count || 0, countNow);
-        patchConv(convId, { compacted: { summary: text, count: nextCount } });
+        const prevCount = cur.compacted?.count || 0;
+        if (countNow <= prevCount) return; // 已被更新的进度覆盖
+        /* 摘要只吸纳「已有摘要 + 本轮」,而覆盖条数却要前移到 countNow:两者之间的
+         * 未压缩历史(上一轮压缩失败、或「继续」续写没新增条数)必须先一并喂进去,
+         * 否则条数一跳过去,那段原文就永久消失(历史原文不再进上下文)。
+         * 拼不下(超 ROUND_GAP_MAX)就不压缩:宁可多花 token,也不能跳着丢内容。 */
+        const hist = toHistory(cur.messages);
+        const gap = buildGapDigest(hist.slice(prevCount, Math.max(prevCount, countNow - added)));
+        if (gap === null) {
+          console.warn('[compact] 未压缩历史过长,本轮跳过轮末压缩');
+          return;
+        }
+        /* 后台链路没有进度条:超过 3 秒还没回来(摘要子 agent 要核对文件)才提示一句,
+         * 免得每轮结束都闪一下 */
+        const hint = window.setTimeout(() => toastMsg('正在整理本轮对话记忆…'), 3000);
+        try {
+          const summary = await goApi.CompactRound(convId, cur.compacted?.summary || '', gap ? `${gap}\n\n${digest}` : digest);
+          const text = (summary || '').trim();
+          if (!text) return; // 失败/开关关闭:不写回,历史原样保留
+          /* 覆盖条数只增不减:排队期间若有人写入了更新的进度,保留更大的那个,
+           * 绝不把已覆盖的范围退回去(退回会让摘要与历史原文重复进上下文)。 */
+          const after = chat.value.conversations.find((c) => c.id === convId);
+          const nextCount = Math.max(after?.compacted?.count || 0, countNow);
+          patchConv(convId, { compacted: { summary: text, count: nextCount } });
+        } finally {
+          window.clearTimeout(hint);
+        }
       });
     }, 200);
   };
@@ -1943,7 +1964,7 @@ const toggleTheme = () =>
     :on-select="jumpToSearchHit"
     :on-close="() => (searchOpen = false)"
   />
-  <div class="flex-1 flex min-h-0">
+  <div class="flex-1 flex min-h-0 relative">
     <template v-if="!sidebarCollapsed">
       <Sidebar
         :conversations="conversations"
@@ -1965,6 +1986,7 @@ const toggleTheme = () =>
       <div
         class="sidebar-resizer"
         :class="{ 'is-dragging': dragging }"
+        :style="{ left: sidebarW + 'px' }"
         @pointerdown="startResize"
         title="拖拽调整宽度"
       >

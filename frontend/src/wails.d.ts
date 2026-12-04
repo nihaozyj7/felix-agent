@@ -327,7 +327,7 @@ declare global {
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
           /** 轮末压缩:把本轮记录并入会话摘要,返回新摘要(空串 = 本轮不压缩,
            *  调用方不得据此更新覆盖进度)。toolCalls = 0 时走不调模型的机械追加。 */
-          CompactRound: (convId: string, prevSummary: string, roundDigest: string, toolCalls: number) => Promise<string>;
+          CompactRound: (convId: string, prevSummary: string, roundDigest: string) => Promise<string>;
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
