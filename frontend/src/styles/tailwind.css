@@ -291,10 +291,34 @@
   .sb-btn:hover .icon { color: var(--text); }
 
   /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
-   * 形态参照时间轴刻度:短横线按消息条数等距排列,已读刻度变实、当前刻度加长加亮。
-   * 顶部导航按钮只在 hover 时显色,平时是安静的元信息,不抢正文注意力。 */
+   * 形态参照时间轴刻度:短横线按**固定间距**排成一串、整体垂直居中(不是拉满整列高度,
+   * 那样消息少时会被拉得很散),总量超出可用高度才抽样;已读变实、当前刻度加长加亮。
+   * 整列平时隐身,鼠标靠近这一列或消息区滚动时才淡入——安静的元信息,不抢正文注意力。
+   * 右边缘留 8px,与下方输入面板的右边缘(Composer 外层 px-2)对齐。 */
+  .nav-rail {
+    @apply relative flex-none select-none flex flex-col justify-end items-end;
+    width: 24px;
+    padding-right: 8px;
+    opacity: 0;
+    transition: opacity 0.18s var(--ease-out-soft);
+  }
+  .nav-rail.is-visible { opacity: 1; }
+  /* 刻度串垂直居中:用 flex 的自动外边距占住上下余量(纯 justify-center 会被按钮高度带偏)。
+   * 按钮以刻度串为锚点绝对定位在其上方,所以要给这里建定位上下文。 */
+  .nav-rail-inner {
+    @apply relative flex flex-col items-end pointer-events-none;
+    margin: auto 0;
+  }
+  .nav-rail.is-visible .nav-rail-inner { pointer-events: auto; }
+  /* 容器宽度固定为最长刻度(15px):基线位置才不随「当前刻度是否在场」左右跳 */
+  .nav-rail-ticks { @apply relative w-[15px] flex flex-col items-end gap-[5px] my-1.5; }
+
   .nav-rail-btn {
     @apply flex-none w-5 h-5 flex items-center justify-center rounded text-text-secondary;
+    /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低) */
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
     transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
   }
   .nav-rail-btn:hover {
@@ -309,30 +333,29 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: 5.5px;
+    right: 6px;
     width: 1px;
     background: color-mix(in srgb, var(--border) 75%, transparent);
   }
 
   .nav-tick {
-    @apply absolute right-0 rounded-full;
+    @apply relative flex-none rounded-full;
     width: 6px;
+    /* 高度一律 2px:刻度用 flex 依次排列,高度不齐会让相邻间距忽 7 忽 8(抽样步长也算不准)。
+     * 区分度一律靠宽度与颜色,不靠粗细。 */
     height: 2px;
-    margin-top: -1px;
     /* 未读刻度:淡但可辨(压在基线上),已读变实、当前加长变主色 */
     background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
     cursor: pointer;
     transition: width 0.12s var(--ease-out-soft), background-color 0.12s var(--ease-out-soft);
   }
-  /* 用户消息的刻度比 AI 的略粗:一眼能看出问答节奏 */
-  .nav-tick.is-user { width: 8px; height: 2.5px; margin-top: -1.25px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
+  /* 用户消息的刻度比 AI 的略长:一眼能看出问答节奏 */
+  .nav-tick.is-user { width: 8px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
   /* 已读(视口已翻过)的刻度变实 */
   .nav-tick.is-passed { background: var(--text-secondary); }
   /* 当前阅读位置:加长 + 主色 */
   .nav-tick.is-active {
     width: 15px;
-    height: 3px;
-    margin-top: -1.5px;
     background: var(--status);
   }
   .nav-tick:hover { width: 13px; background: var(--text); }

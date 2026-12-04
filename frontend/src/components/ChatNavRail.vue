@@ -4,9 +4,12 @@
  *
  * 为什么放在这里而不是输入区:对话导航是「我现在在对话的哪个位置」的元信息,
  * 属于消息区的一部分;放在输入区工具条上离正文太远,且挤占了输入区的操作空间。
- * 形态就是一条时间轴刻度:每条消息一个刻度(数量太多时按间距抽样),已读刻度变实、
- * 当前阅读位置的刻度加长加亮,点任一刻度跳到该条消息。
- * 顶部一个导航按钮,点开右侧的对话记录抽屉(见 ChatNavDrawer.vue)。
+ *
+ * 形态就是一条时间轴刻度:每条消息一个刻度,**按固定间距紧挨着排成一串并垂直居中**,
+ * 不再把整列高度等距撑满——撑满时消息一少刻度就被拉得很散,读不出「一串刻度」的语义。
+ * 总量超出可用高度时才按步长抽样。已读刻度变实、当前阅读位置的刻度加长加亮,点任一刻度跳到该条消息。
+ * 整列平时隐身(安静的元信息),**鼠标靠近这一列或消息区正在滚动时**才淡入。
+ * 刻度上方一个导航按钮,点开右侧的对话记录抽屉(见 ChatNavDrawer.vue)。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ChatMessage } from '../types';
@@ -21,33 +24,55 @@ const props = defineProps<{
   onOpenDrawer: () => void;
 }>();
 
-/* 刻度条高度:用 ResizeObserver 实测(窗口缩放/输入区高度变化都要重新算抽样步长) */
-const ticksRef = ref<HTMLDivElement | null>(null);
+/* 列高实测:窗口缩放、输入区高度变化都要重算抽样步长 */
+const rootRef = ref<HTMLDivElement | null>(null);
 const railH = ref(0);
 let ro: ResizeObserver | null = null;
+
+/* 可见性:平时隐身,鼠标靠近这一列 或 消息区正在滚动时淡入。
+ * 滚动用 document 上的捕获监听(scroll 不冒泡),停手约 0.9s 后重新隐身。 */
+const hovered = ref(false);
+const scrolling = ref(false);
+let scrollTimer: number | undefined;
+const visible = computed(() => hovered.value || scrolling.value);
+
+function onAnyScroll() {
+  scrolling.value = true;
+  if (scrollTimer) window.clearTimeout(scrollTimer);
+  scrollTimer = window.setTimeout(() => {
+    scrolling.value = false;
+    scrollTimer = undefined;
+  }, 900);
+}
+
 onMounted(() => {
-  ro = new ResizeObserver(() => (railH.value = ticksRef.value?.clientHeight ?? 0));
-  if (ticksRef.value) ro.observe(ticksRef.value);
-  railH.value = ticksRef.value?.clientHeight ?? 0;
+  ro = new ResizeObserver(() => (railH.value = rootRef.value?.clientHeight ?? 0));
+  if (rootRef.value) ro.observe(rootRef.value);
+  railH.value = rootRef.value?.clientHeight ?? 0;
+  document.addEventListener('scroll', onAnyScroll, true);
 });
 onBeforeUnmount(() => {
   ro?.disconnect();
   ro = null;
+  document.removeEventListener('scroll', onAnyScroll, true);
+  if (scrollTimer) window.clearTimeout(scrollTimer);
 });
 
-/** 刻度最小间距(px):高度不够就按步长抽样,保证刻度之间不糊成一片 */
-const TICK_GAP = 7;
+/** 刻度间距固定:相邻刻度之间 5px,加上刻度自身高度约 7px 一条 */
+const TICK_PITCH = 7;
+/** 按钮 + 上下留白占掉的高度,剩下的才给刻度串 */
+const HEAD_ROOM = 44;
+
+const maxTicks = computed(() => Math.max(1, Math.floor(((railH.value || 400) - HEAD_ROOM) / TICK_PITCH)));
 
 const step = computed(() => {
   const n = props.messages.length;
   if (n <= 1) return 1;
-  const cap = Math.max(1, Math.floor((railH.value || 260) / TICK_GAP));
-  return Math.max(1, Math.ceil(n / cap));
+  return Math.max(1, Math.ceil(n / maxTicks.value));
 });
 
 interface Tick {
   i: number;
-  pct: number;
 }
 
 const ticks = computed<Tick[]>(() => {
@@ -58,9 +83,7 @@ const ticks = computed<Tick[]>(() => {
   idx.add(n - 1);
   // 当前阅读位置一定画出来(它可能被抽样跳过了)
   if (props.activeIndex >= 0 && props.activeIndex < n) idx.add(props.activeIndex);
-  return [...idx]
-    .sort((a, b) => a - b)
-    .map((i) => ({ i, pct: n === 1 ? 0 : (i / (n - 1)) * 100 }));
+  return [...idx].sort((a, b) => a - b).map((i) => ({ i }));
 });
 
 /** 刻度悬浮说明:谁的、大致内容 */
@@ -78,31 +101,33 @@ const isLast = (i: number): boolean => i === props.messages.length - 1;
 </script>
 
 <template>
-  <div class="relative flex-none w-5 pr-1 flex flex-col items-center pt-2 pb-1.5 select-none" aria-label="对话位置">
-    <button
-      class="nav-rail-btn"
-      title="对话导航"
-      aria-label="对话导航"
-      @click="onOpenDrawer"
-    >
-      <ListIcon />
-    </button>
-    <div ref="ticksRef" class="nav-rail-ticks relative flex-1 w-full my-1.5">
-      <button
-        v-for="t in ticks"
-        :key="t.i"
-        class="nav-tick"
-        :class="{
-          'is-passed': t.i <= activeIndex,
-          'is-active': t.i === activeIndex,
-          'is-user': messages[t.i]?.role === 'user',
-          'is-last': isLast(t.i),
-        }"
-        :style="{ top: `${t.pct}%` }"
-        :title="tickTitle(t.i)"
-        :aria-label="tickTitle(t.i)"
-        @click="onJump(messages[t.i].id)"
-      />
+  <div
+    ref="rootRef"
+    class="nav-rail"
+    :class="{ 'is-visible': visible }"
+    @mouseenter="hovered = true"
+    @mouseleave="hovered = false"
+  >
+    <div class="nav-rail-inner">
+      <button class="nav-rail-btn" title="对话导航" aria-label="对话导航" @click="onOpenDrawer">
+        <ListIcon />
+      </button>
+      <div class="nav-rail-ticks">
+        <button
+          v-for="t in ticks"
+          :key="t.i"
+          class="nav-tick"
+          :class="{
+            'is-passed': t.i <= activeIndex,
+            'is-active': t.i === activeIndex,
+            'is-user': messages[t.i]?.role === 'user',
+            'is-last': isLast(t.i),
+          }"
+          :title="tickTitle(t.i)"
+          :aria-label="tickTitle(t.i)"
+          @click="onJump(messages[t.i].id)"
+        />
+      </div>
     </div>
   </div>
 </template>
