@@ -10,7 +10,7 @@ import (
 
 /* ================= 图片附件:类型判定 =================
  *
- * 用户在输入区附加图片(统一走 FilePicker 选择器 → HandleDroppedPaths → classifyPaths),只记录**原绝对路径**,
+ * 用户在输入区附加图片(统一走 attachpick.go 的 PickAttachments),只记录**原绝对路径**,
  * 不复制文件、不预读内容:发送时把路径以文本插入消息,由模型自行决定是否调用
  * view_image(理由见 attach_images.go 顶部)。
  *
@@ -21,6 +21,9 @@ import (
 // maxImageBytes 单张图片大小上限(约 20MB),超过则降级为普通文件附件,避免模型
 // 拿到一个读不动的大文件后反复调用 view_image 失败。
 const maxImageBytes = 20 << 20
+
+// imageExtensions 文件选择框允许的图片扩展名。
+const imageExtensions = "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp"
 
 // PickedImage 一次图片选择的结果(路径 + 可选预览 data URI)。
 type PickedImage struct {

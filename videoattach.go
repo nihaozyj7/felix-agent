@@ -14,11 +14,14 @@ import (
 /* ================= 视频附件:预览与发送前预处理 =================
  *
  * 与图片附件(imageattach.go)同构:
- *   - 输入区添加视频(统一走 FilePicker 选择器 → HandleDroppedPaths → classifyPaths) → 返回本地路径 + 首帧缩略图;
+ *   - 输入区添加视频(统一走 attachpick.go 的 PickAttachments) → 返回本地路径 + 首帧缩略图;
  *   - 发送时不预先解析:复制到对话临时目录,把绝对路径以文本拼进 prompt,
  *     由模型自行决定是否调用 view_video(以及用什么描述词去看)。
  * 单轮视频条数与 agent.MaxAttachedVideos 同口径(视频比图片重,默认 1 条)。
  */
+
+// videoExtensions 文件选择框允许的视频扩展名。
+const videoExtensions = "*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.avi;*.flv"
 
 // thumbWidth 输入区缩略图宽度(首帧等比缩放后的宽度)。
 const thumbWidth = 320

@@ -327,35 +327,6 @@ export interface PickedFile {
   isDir: boolean;
 }
 
-/** 附件选择器里的一个条目(Go ListDirPicker);盘符条目也是 isDir=true */
-export interface FilePickerEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  /** 文件字节数(文件夹为 0) */
-  size: number;
-  /** 最后修改时间(Unix 秒;0 = 未知) */
-  modUnix: number;
-}
-
-/** 一次列目录的结果(空 path = 盘符列表视图) */
-export interface FilePickerListing {
-  path: string;
-  /** 上级目录(空 = 已在盘符列表或盘符根) */
-  parent: string;
-  /** 本机盘符(每行都带,选择器顶栏切盘用) */
-  roots: FilePickerEntry[];
-  entries: FilePickerEntry[];
-  error: string;
-}
-
-/** 选择器网格视图的一张缩略图(Go ReadPickerThumbs;只回成功的条目) */
-export interface FilePickerThumb {
-  path: string;
-  /** 约 160px 长边的小图 data URI */
-  dataUri: string;
-}
-
 /** 输入区候选浮层的一项(`/` 指令与 `@` 文件引用共用) */
 export interface HintItem {
   /** 唯一键(渲染用) */
@@ -386,6 +357,9 @@ export interface WorkspaceFileList {
   /** 取不到工作区时的说明(空串表示正常) */
   error: string;
 }
+
+/** 附件按钮菜单项:files=图片/视频/任意文件(同一个文件对话框),folder=选文件夹 */
+export type AttachMode = 'files' | 'folder';
 
 /** 剪贴板里的图片(前端读成 data URI,交给 Go SavePastedImage 落盘换真实路径) */
 export interface PastedImage {

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { type ThinkingCaps, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
+import { type AttachMode, type ThinkingCaps, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
 import { AttachIcon, FileIcon, FolderIcon, ImageIcon, SendIcon, StopIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
-import FilePicker from './FilePicker.vue';
 import ModelPicker from './ModelPicker.vue';
 import ComposerHints from './ComposerHints.vue';
 import { middleEllipsis } from '../utils/attachName';
@@ -20,8 +19,6 @@ const props = defineProps<{
   streaming: boolean;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
-  /** 当前对话的工作区路径(附件选择器的起始目录;空 = 从盘符列表开始) */
-  workspace?: string;
   /** 草稿归属的对话 id(空串 = 尚未创建对话):输入框正文按它保存/恢复,
    *  切换对话时半句话留在原对话,切回不丢,也不会被 Enter 发到新对话 */
   draftKey: string;
@@ -42,6 +39,9 @@ const props = defineProps<{
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
+  /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹):
+   *  父组件把结果全部放进附件列表(不再往输入框插路径),返回值为兜底插入的路径 */
+  onAttach: (mode: AttachMode) => Promise<string[]>;
   onRemoveAttachment: (path: string) => void;
   onRemoveVideo: (path: string) => void;
   /** 移除一个文件或文件夹附件 */
@@ -423,9 +423,35 @@ const insertPaths = (paths: string[]) => {
   });
 };
 
-/* 附件选择器:应用内自绘(系统对话框不能同时选文件与文件夹,见 FilePicker.vue)。
- * 确认后走拖放同一条链路(onDropPaths → 宿主 HandleDroppedPaths 统一分流)。 */
-const pickerOpen = ref(false);
+/* 附件按钮下拉菜单:一个按钮统筹「图片 / 视频 / 任意文件」与「文件夹」两条入口 */
+const attachMenu = ref(false);
+const attachWrapRef = ref<HTMLDivElement | null>(null);
+
+const toggleAttachMenu = () => {
+  attachMenu.value = !attachMenu.value;
+};
+
+/** 选中菜单项:关闭菜单 → 交给父组件弹选择框 → 把返回路径追加进输入框 */
+const chooseAttach = async (mode: AttachMode) => {
+  attachMenu.value = false;
+  try {
+    const toInsert = await props.onAttach(mode);
+    insertPaths(toInsert || []);
+  } catch {
+    /* 父组件已经提示过失败原因 */
+  }
+  flashComposer();
+};
+
+/** 点击菜单外部 / 按 Esc 时关闭菜单 */
+const onDocPointerDown = (e: MouseEvent) => {
+  if (!attachMenu.value) return;
+  const wrap = attachWrapRef.value;
+  if (wrap && e.target instanceof Node && !wrap.contains(e.target)) attachMenu.value = false;
+};
+const onDocKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') attachMenu.value = false;
+};
 
 /** 处理一次文件拖放(路径由宿主 wails:file-drop 事件给出,JS 本身拿不到) */
 const handleDropped = async (paths: string[]) => {
@@ -439,9 +465,6 @@ const handleDropped = async (paths: string[]) => {
   flashComposer();
 };
 
-/** 选择器确认:走与拖放完全相同的链路(图片/视频进附件,其余进文件附件) */
-const onPicked = (paths: string[]) => void handleDropped(paths);
-
 /* 监听宿主文件拖放(开启 Options.DragAndDrop.EnableFileDrop 后 wails:file-drop 事件才存在) */
 let unsubDrop: (() => void) | undefined;
 
@@ -451,6 +474,8 @@ let unsubDrop: (() => void) | undefined;
  * 传 false 后整个窗口都是投放目标。 */
 onMounted(() => {
   focusInput();
+  document.addEventListener('mousedown', onDocPointerDown);
+  document.addEventListener('keydown', onDocKeyDown);
   const rt = window.runtime;
   if (!rt?.OnFileDrop) return;
   rt.OnFileDrop((_x, _y, paths) => void handleDropped(paths), false);
@@ -460,6 +485,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unsubDrop?.();
   unsubDrop = undefined;
+  document.removeEventListener('mousedown', onDocPointerDown);
+  document.removeEventListener('keydown', onDocKeyDown);
   window.clearTimeout(flashTimer);
 });
 
@@ -1112,25 +1139,38 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
          对话导航不在本条内:它挪到消息区右侧的位置指示器顶部(见 ChatNavRail.vue)。 -->
     <div class="flex flex-wrap items-center gap-1 text-[11px] tracking-[0.02em] text-text-secondary">
       <div class="flex min-w-0 items-center gap-1">
-      <div class="relative flex-none">
+      <div ref="attachWrapRef" class="relative flex-none">
         <button
           class="flex-none w-6 h-6 rounded-md border flex items-center justify-center transition-colors hover:bg-hover-overlay hover:text-text"
-          :class="pickerOpen ? 'border-text-secondary bg-hover-overlay text-text' : 'border-border text-text'"
-          title="添加附件:可选择文件,也可选择文件夹(可混选)"
+          :class="attachMenu ? 'border-text-secondary bg-hover-overlay text-text' : 'border-border text-text'"
+          title="添加附件:图片 / 视频 / 任意文件,或文件夹"
           aria-label="添加附件"
-          aria-haspopup="dialog"
-          :aria-expanded="pickerOpen"
-          @click="pickerOpen = true"
+          aria-haspopup="menu"
+          :aria-expanded="attachMenu"
+          @click="toggleAttachMenu"
         >
           <AttachIcon />
         </button>
-        <!-- 应用内选择器:文件与文件夹可混选,确认后按拖放同一套规则分流 -->
-        <FilePicker
-          v-if="pickerOpen"
-          :workspace="workspace || ''"
-          :on-confirm="onPicked"
-          :on-close="() => (pickerOpen = false)"
-        />
+        <div
+          v-if="attachMenu"
+          class="absolute left-0 bottom-full mb-1 z-40 w-52 rounded border border-border bg-default shadow-lg p-1"
+          role="menu"
+        >
+          <button
+            class="w-full text-left px-2 py-1.5 rounded text-[11px] tracking-[0.02em] text-text hover:bg-hover-overlay"
+            role="menuitem"
+            @click="chooseAttach('files')"
+          >
+            图片 / 视频 / 文件
+          </button>
+          <button
+            class="w-full text-left px-2 py-1.5 rounded text-[11px] tracking-[0.02em] text-text hover:bg-hover-overlay"
+            role="menuitem"
+            @click="chooseAttach('folder')"
+          >
+            文件夹
+          </button>
+        </div>
       </div>
       <label
         class="inline-flex flex-none items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"

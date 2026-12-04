@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo } from '../types';
+import type { AttachMode, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo } from '../types';
 
 /* 输入区附件管理(从 App.vue 外提)。
  *
@@ -165,6 +165,35 @@ export function useAttachments(opts: UseAttachmentsOptions) {
     }
   };
 
+  /** 附件按钮:files=图片/视频/任意文件走同一个文件对话框,folder=选文件夹。
+   *  图片与视频进附件栏,其它文件与文件夹的路径返回给输入框插入(与拖放完全同规则)。 */
+  const pickAttachments = async (mode: AttachMode): Promise<string[]> => {
+    const go = window.go;
+    if (!go?.main?.App?.PickAttachments) {
+      toast('当前为浏览器预览模式,不支持添加附件');
+      return [];
+    }
+    try {
+      if (mode === 'folder') {
+        const dir = await go.main.App.PickFolder();
+        if (!dir) return [];
+        /* 文件夹也作为附件(不再把路径插进输入框):发送时由模型自行决定要不要 ls */
+        appendPickedFiles([{ path: dir, name: dir.split(/[\\/]/).filter(Boolean).pop() || dir, isDir: true }]);
+        return [];
+      }
+      const res = await go.main.App.PickAttachments(ensureConv());
+      if (!res) return [];
+      appendPickedImages(res.images || []);
+      appendPickedVideos(res.videos || []);
+      appendPickedFiles(res.files || []);
+      if (res.errors?.length) toast(res.errors.join('\n'));
+      return [];
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '添加附件失败');
+      return [];
+    }
+  };
+
   /** 剪贴板图片(Ctrl+V):data URI 交给 Go 落盘换成真实路径,再加入附件 */
   const addPastedImages = async (items: PastedImage[]): Promise<void> => {
     const go = window.go;
@@ -288,6 +317,7 @@ export function useAttachments(opts: UseAttachmentsOptions) {
     removePickedFile,
     removePickedImage,
     removePickedVideo,
+    pickAttachments,
     addPastedImages,
     addPastedVideos,
     handleDroppedPaths,
