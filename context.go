@@ -513,7 +513,9 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// 避免出现两段摘要。
 	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+2)
 	if s := strings.TrimSpace(summary); s != "" {
-		merged = append(merged, agent.SummaryBlock(s), agent.SummaryAckMessage())
+		// 固定 assistant 确认由 EnsureSummaryAck 统一决定(保留回合首条是
+		// assistant 时不能插,否则连续 assistant)。
+		merged = append(merged, agent.SummaryBlock(s))
 	} else if start > 0 {
 		// 摘要生成失败:保留旧摘要块原样,信息不丢(与拼接式更新的失败保底一致)
 		merged = append(merged, turns[0]...)

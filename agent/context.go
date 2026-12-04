@@ -64,14 +64,21 @@ func IsSummaryAck(m map[string]any) bool {
 	return c == SummaryAckPrompt
 }
 
-// EnsureSummaryAck 保证序列里摘要块后面紧跟那条固定确认消息:
-// 缺则插入(兼容「历史里已有摘要块、但没有 ack」的旧数据与失败保底分支)。
+// EnsureSummaryAck 保证序列里摘要块后面紧跟那条固定确认消息(缺则插入,幂等)。
+//
+// 只在摘要块后面紧跟 user 消息时才插:那种情况原本是「两条相邻 user」,靠 ack
+// 改成 user/assistant 交替。若后面本来就是 assistant(截断可能切在回合中间,
+// 历史的第一个 assistant 直接跟在摘要块后),再插 ack 会造出连续 assistant,
+// 属于另一种非法序列;此时已有 assistant 隔开,不需要 ack。
 func EnsureSummaryAck(msgs []map[string]any) []map[string]any {
 	if len(msgs) == 0 || !IsSummaryBlock(msgs[0]) {
 		return msgs
 	}
-	if len(msgs) > 1 && IsSummaryAck(msgs[1]) {
-		return msgs
+	if len(msgs) < 2 {
+		return msgs // 摘要块是最后一条:无需分隔
+	}
+	if next, _ := msgs[1]["role"].(string); next != "user" {
+		return msgs // 已是 assistant(或异常 tool):不插,避免连续 assistant
 	}
 	out := make([]map[string]any, 0, len(msgs)+1)
 	out = append(out, msgs[0], SummaryAckMessage())
@@ -216,7 +223,9 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 	}
 	messages := make([]map[string]any, 0, len(history)+4)
 	if strings.TrimSpace(compactedSummary) != "" {
-		messages = append(messages, SummaryBlock(compactedSummary), SummaryAckMessage())
+		// 只放摘要块;紧随其后的固定 assistant 确认要等历史就位后由
+		// EnsureSummaryAck 决定插不插(历史首条是 assistant 时不能插)。
+		messages = append(messages, SummaryBlock(compactedSummary))
 	}
 	for _, m := range history {
 		switch m.Role {
@@ -266,10 +275,10 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 		if needContinuePrompt(messages) {
 			messages = append(messages, map[string]any{"role": "user", "content": ContinuePrompt})
 		}
-		return MergeAdjacentUsers(messages)
+		return EnsureSummaryAck(MergeAdjacentUsers(messages))
 	}
 	messages = append(messages, userMessageWithMedia(prompt, visionImages, visionVideos))
-	return MergeAdjacentUsers(messages)
+	return EnsureSummaryAck(MergeAdjacentUsers(messages))
 }
 
 // needContinuePrompt 判断空 prompt 的续跑序列是否还缺一条 user 消息:

@@ -5,10 +5,9 @@ import (
 	"testing"
 )
 
-// 摘要块与紧随的真实用户消息必须是两条独立消息。
-// 早期实现让 MergeAdjacentUsers 用 \n\n 把两者拼成一条,后果有两个:
-// 模型分不清「历史纪要」与「此刻的指令」;而且这条用户消息的正文从此以
-// SummaryMsgPrefix 开头,下次压缩会被 summaryText 当成摘要正文吸收。
+// 摘要块后面紧跟一条固定 assistant 确认(见 agent.SummaryAckPrompt):
+// 摘要块与本轮/最近回合的用户消息必须是两条独立消息,不能靠 \n\n 拼接 ——
+// 拼接会让模型把历史纪要与当前指令读成同一个人说的同一段话。
 func TestMergeAdjacentUsersKeepsSummaryBlock(t *testing.T) {
 	msgs := []map[string]any{
 		SummaryBlock("早期摘要"),
@@ -35,8 +34,8 @@ func TestMergeAdjacentUsersKeepsSummaryBlock(t *testing.T) {
 	}
 }
 
-// 摘要块单独出现(旧数据/旧格式)且后面没有 ack 时:EnsureSummaryAck 补一条;
-// 已有 ack 时幂等,不重复插入。
+// 摘要块单独出现(旧数据/旧格式)且后面紧跟 user 时:EnsureSummaryAck 补一条;
+// 已有 ack 时幂等;后面本来就紧跟 assistant 时不插(否则连续 assistant)。
 func TestEnsureSummaryAck(t *testing.T) {
 	plain := []map[string]any{
 		SummaryBlock("早期摘要"),
@@ -48,6 +47,15 @@ func TestEnsureSummaryAck(t *testing.T) {
 	}
 	if again := EnsureSummaryAck(out); len(again) != 3 {
 		t.Fatalf("已有 ack 时应幂等, got %v", again)
+	}
+	// 摘要块后面已是 assistant(历史截断切在回合中间):不插,保持 assistant 交替
+	withAssistant := []map[string]any{
+		SummaryBlock("早期摘要"),
+		{"role": "assistant", "content": "旧回复"},
+	}
+	got := EnsureSummaryAck(withAssistant)
+	if len(got) != 2 || got[1]["content"] != "旧回复" {
+		t.Fatalf("摘要块后已是 assistant 时不应插入 ack, got %v", got)
 	}
 	// 无摘要块:原样返回
 	noSummary := []map[string]any{{"role": "user", "content": "q"}}
