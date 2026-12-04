@@ -330,6 +330,8 @@ declare global {
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 附件选择器:列目录条目(空 path = 盘符列表),文件与文件夹都可浏览与勾选 */
           ListDirPicker: (path: string) => Promise<import('./types').FilePickerListing>;
+          /** 附件选择器宫格视图:批量取图片条目的缩略图(只回成功的条目,非图片/坏文件不出现) */
+          ReadPickerThumbs: (paths: string[]) => Promise<import('./types').FilePickerThumb[]>;
           /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
           ImageThumb: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */

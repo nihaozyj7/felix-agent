@@ -349,6 +349,13 @@ export interface FilePickerListing {
   error: string;
 }
 
+/** 选择器网格视图的一张缩略图(Go ReadPickerThumbs;只回成功的条目) */
+export interface FilePickerThumb {
+  path: string;
+  /** 约 160px 长边的小图 data URI */
+  dataUri: string;
+}
+
 /** 输入区候选浮层的一项(`/` 指令与 `@` 文件引用共用) */
 export interface HintItem {
   /** 唯一键(渲染用) */

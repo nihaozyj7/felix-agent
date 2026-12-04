@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 /* ================= 附件选择器(应用内) =================
@@ -98,6 +99,76 @@ func (a *App) ListDirPicker(path string) FilePickerListing {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
 	out.Entries = entries
+	return out
+}
+
+/* ================= 网格视图缩略图 ================= */
+
+// FilePickerThumb 选择器网格视图里一个图片条目的缩略图。
+type FilePickerThumb struct {
+	// Path 原图绝对路径(前端按此对号入座)
+	Path string `json:"path"`
+	// DataURI 缩略图 data URI(约 160px 长边的 JPEG/PNG)
+	DataURI string `json:"dataUri"`
+}
+
+const (
+	// pickerThumbMaxSide 网格缩略图长边上限:卡片图区约 88px,160 够 2x 屏清晰。
+	pickerThumbMaxSide = 160
+	// pickerThumbQuality 缩略图 JPEG 质量(网格里看图辨内容,不需要高保真)。
+	pickerThumbQuality = 76
+	// pickerThumbMaxCount 一次最多取多少张:整个目录几百张图时全解码会把界面拖住,
+	// 超出的条目退回显示格式图标。
+	pickerThumbMaxCount = 200
+	// pickerThumbWorkers 解码并发数(解码是纯 CPU 活,再高只会抢主线程)。
+	pickerThumbWorkers = 4
+)
+
+// ReadPickerThumbs 批量生成缩略图(选择器网格视图用)。
+// 只处理图片扩展名的条目;读不动/不是真图片的条目不出现在结果里(前端回落显示图标)。
+// 结果按 paths 顺序返回,顺序稳定便于前端缓存。
+func (a *App) ReadPickerThumbs(paths []string) []FilePickerThumb {
+	targets := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" || !isImagePath(p) {
+			continue
+		}
+		targets = append(targets, p)
+		if len(targets) >= pickerThumbMaxCount {
+			break
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	uris := make([]string, len(targets))
+	idx := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < pickerThumbWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range idx {
+				// 失败留空串,最后统一过滤
+				if uri, err := thumbDataURI(targets[i], pickerThumbMaxSide, pickerThumbQuality); err == nil {
+					uris[i] = uri
+				}
+			}
+		}()
+	}
+	for i := range targets {
+		idx <- i
+	}
+	close(idx)
+	wg.Wait()
+
+	out := make([]FilePickerThumb, 0, len(targets))
+	for i, p := range targets {
+		if uris[i] == "" {
+			continue
+		}
+		out = append(out, FilePickerThumb{Path: p, DataURI: uris[i]})
+	}
 	return out
 }
 

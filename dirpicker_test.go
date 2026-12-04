@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,6 +74,56 @@ func TestListDirPickerEntries(t *testing.T) {
 	sub := a.ListDirPicker(filepath.Join(dir, "sub"))
 	if sub.Parent != dir {
 		t.Fatalf("子目录 Parent = %q,期望 %q", sub.Parent, dir)
+	}
+}
+
+// TestReadPickerThumbs 网格缩略图:只处理图片扩展名,结果按入参顺序,非图片与坏文件不出现。
+func TestReadPickerThumbs(t *testing.T) {
+	dir := t.TempDir()
+	big := writeTestPNG(t, dir, "big.png", 800, 400)
+	small := writeTestPNG(t, dir, "small.png", 40, 30)
+	txt := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(txt, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("写文件失败:%v", err)
+	}
+	// 扩展名是图片、内容不是:应当被吞掉(不能在前端塞一张破图)
+	fake := filepath.Join(dir, "fake.png")
+	if err := os.WriteFile(fake, []byte("not an image"), 0o600); err != nil {
+		t.Fatalf("写文件失败:%v", err)
+	}
+
+	a := &App{}
+	got := a.ReadPickerThumbs([]string{txt, fake, big, small})
+	if len(got) != 2 {
+		t.Fatalf("应只返回两张有效图片,实际 %d:%+v", len(got), got)
+	}
+	if got[0].Path != big || got[1].Path != small {
+		t.Fatalf("结果应按入参顺序:%+v", got)
+	}
+	for _, th := range got {
+		if !strings.HasPrefix(th.DataURI, "data:image/") {
+			t.Fatalf("缩略图应为图片 data URI:%q", th.DataURI)
+		}
+	}
+	// 大图必须真的被缩小(原图 800x400,长边不超过 pickerThumbMaxSide)
+	raw, derr0 := base64.StdEncoding.DecodeString(got[0].DataURI[strings.Index(got[0].DataURI, "base64,")+len("base64,"):])
+	if derr0 == nil {
+		if cfg, _, derr := image.DecodeConfig(bytes.NewReader(raw)); derr == nil {
+			if cfg.Width > pickerThumbMaxSide || cfg.Height > pickerThumbMaxSide {
+				t.Fatalf("缩略图未按长边上限缩小:%dx%d", cfg.Width, cfg.Height)
+			}
+		}
+	}
+	if n := len(got[0].DataURI); n > 200<<10 {
+		t.Fatalf("缩略图过大: %d 字节", n)
+	}
+}
+
+// TestReadPickerThumbsEmpty 没有图片时返回 nil(前端据此不渲染任何缩略图)。
+func TestReadPickerThumbsEmpty(t *testing.T) {
+	a := &App{}
+	if got := a.ReadPickerThumbs(nil); got != nil {
+		t.Fatalf("空入参应返回 nil:%+v", got)
 	}
 }
 

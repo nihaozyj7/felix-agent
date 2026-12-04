@@ -14,12 +14,16 @@
  * - 在列表上按住左键拖动 = 框选,与矩形相交的条目全部选中(按住 Ctrl 则在原选择上叠加)
  * - 点列表空白处 = 清空选择
  *
+ * 展示:默认宫格(缩略图为主,便于挑图片),可切回列表(文件名长、要批量勾选时更顺)。
+ * 缩略图由宿主 App.ReadPickerThumbs 批量给出小图 data URI(见 dirpicker.go),
+ * 只对图片扩展名的条目请求,非图片/解码失败的条目回落成格式图标。
+ *
  * 打开时的起始目录 = 当前对话的工作区(props.workspace);工作区为空或读不动时回到盘符列表。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { FileIcon, FolderIcon } from './icons';
+import { FileIcon, FolderIcon, ListIcon } from './icons';
 import Portal from './Portal.vue';
-import type { FilePickerEntry } from '../types';
+import type { FilePickerEntry, FilePickerThumb } from '../types';
 
 const props = defineProps<{
   /** 起始目录(通常是当前对话工作区;空串 = 从盘符列表开始) */
@@ -42,6 +46,13 @@ const picked = ref<string[]>([]);
 const pickedSet = computed(() => new Set(picked.value));
 /** Shift 连选的锚点(当前列表里的行号;切换目录/框选后失效) */
 const anchorIdx = ref<number | null>(null);
+/** 展示形态:grid = 宫格(默认),list = 列表 */
+const viewMode = ref<'grid' | 'list'>('grid');
+/** 当前目录图片条目的缩略图(路径 → data URI) */
+const thumbs = ref<Record<string, string>>({});
+
+/** 只有这些扩展名才值得向后端要缩略图(与 Go 端 isImagePath 的白名单一致) */
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 /** 载入某个目录(空串 = 盘符列表);返回 false 表示完全读不动 */
 const load = async (path: string): Promise<boolean> => {
@@ -61,6 +72,7 @@ const load = async (path: string): Promise<boolean> => {
     errMsg.value = res.error || '';
     pathInput.value = curPath.value;
     anchorIdx.value = null;
+    thumbs.value = {};
     // 一条都读不出来(目录不存在/无权限)= 完全失败,调用方据此回落盘符列表
     return !(res.error && !entries.value.length);
   } catch (e) {
@@ -72,20 +84,48 @@ const load = async (path: string): Promise<boolean> => {
   }
 };
 
+/** 取当前目录里图片条目的缩略图(批量一次 IPC;切了目录就丢弃迟到的结果) */
+const loadThumbs = async () => {
+  const app = window.go?.main?.App;
+  if (!app?.ReadPickerThumbs) return;
+  const dir = curPath.value;
+  const paths = entries.value
+    .filter((e) => !e.isDir && IMAGE_EXT.test(e.name))
+    .map((e) => e.path)
+    .slice(0, 200);
+  if (!paths.length) return;
+  try {
+    const list: FilePickerThumb[] = await app.ReadPickerThumbs(paths);
+    if (dir !== curPath.value) return; // 已经翻到别的目录了
+    const map: Record<string, string> = {};
+    for (const t of list || []) map[t.path] = t.dataUri;
+    thumbs.value = map;
+  } catch {
+    // 缩略图失败不影响浏览:条目回落成格式图标
+  }
+};
+
+/** 打开目录(统一入口:先列目录,再补缩略图) */
+const open = async (path: string) => {
+  const ok = await load(path);
+  if (ok) void loadThumbs();
+  return ok;
+};
+
 /** 进入文件夹(盘符条目同样按文件夹处理) */
 const enter = (e: FilePickerEntry) => {
   if (!e.isDir) return;
   anchorIdx.value = null;
-  void load(e.path);
+  void open(e.path);
 };
 
 /** 上级:盘符根回到盘符列表 */
-const goUp = () => void load(parent.value);
+const goUp = () => void open(parent.value);
 
 /** 路径框回车跳转(支持直接粘贴一个绝对路径) */
 const submitPath = () => {
   const p = pathInput.value.trim();
-  if (p) void load(p);
+  if (p) void open(p);
 };
 
 /** 一个条目被点中(替换 / Ctrl 追加 / Shift 连选),语义同资源管理器 */
@@ -253,8 +293,8 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeydown, true);
   const start = (props.workspace || '').trim();
   // 默认定位到工作区;工作区为空或读不动时从盘符列表开始
-  if (start && (await load(start))) return;
-  await load('');
+  if (start && (await open(start))) return;
+  await open('');
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown, true);
@@ -268,7 +308,7 @@ onBeforeUnmount(() => {
     <!-- 遮罩:点击关闭(不拦截键盘,由上面的 keydown 处理) -->
     <div class="fpk-mask" @mousedown.self="onClose">
       <div class="fpk-panel" role="dialog" aria-label="选择附件" aria-modal="true">
-        <!-- 顶栏:上级 / 路径输入 / 盘符 -->
+        <!-- 顶栏:上级 / 路径输入 / 盘符 / 视图切换 -->
         <div class="fpk-head">
           <button class="fpk-icon-btn" title="上级目录" aria-label="上级目录" @click="goUp">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -293,10 +333,35 @@ onBeforeUnmount(() => {
           >
             {{ r.name }}
           </button>
+          <div class="fpk-seg" role="group" aria-label="展示方式">
+            <button
+              class="fpk-seg-btn"
+              :class="{ on: viewMode === 'grid' }"
+              title="宫格"
+              aria-label="宫格"
+              @click="viewMode = 'grid'"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="4" y="4" width="7" height="7" rx="1.5" />
+                <rect x="13" y="4" width="7" height="7" rx="1.5" />
+                <rect x="4" y="13" width="7" height="7" rx="1.5" />
+                <rect x="13" y="13" width="7" height="7" rx="1.5" />
+              </svg>
+            </button>
+            <button
+              class="fpk-seg-btn"
+              :class="{ on: viewMode === 'list' }"
+              title="列表"
+              aria-label="列表"
+              @click="viewMode = 'list'"
+            >
+              <ListIcon />
+            </button>
+          </div>
         </div>
 
-        <!-- 条目列表:单击选中、Ctrl/Shift 多选、拖动框选、双击文件夹进入 -->
-        <div ref="listEl" class="fpk-list" @mousedown="onListDown" @dragstart.prevent>
+        <!-- 条目:单击选中、Ctrl/Shift 多选、拖动框选、双击文件夹进入 -->
+        <div ref="listEl" class="fpk-list" :class="viewMode" @mousedown="onListDown" @dragstart.prevent>
           <div v-if="errMsg" class="fpk-hint warn">{{ errMsg }}</div>
           <div v-else-if="loading" class="fpk-hint">正在读取…</div>
           <div v-else-if="!entries.length" class="fpk-hint">这个目录是空的</div>
@@ -309,11 +374,19 @@ onBeforeUnmount(() => {
             :data-idx="i"
             :title="e.path"
           >
-            <FolderIcon v-if="e.isDir" class="fpk-ico dir" />
-            <FileIcon v-else class="fpk-ico" />
-            <span class="fpk-text">{{ e.name }}</span>
-            <span class="fpk-meta">{{ e.isDir ? '' : formatSize(e.size) }}</span>
-            <span class="fpk-meta fpk-time">{{ formatTime(e.modUnix) }}</span>
+            <!-- 图区:图片显示缩略图,其余显示格式图标 -->
+            <div class="fpk-thumb">
+              <img v-if="!e.isDir && thumbs[e.path]" :src="thumbs[e.path]" alt="" draggable="false" />
+              <FolderIcon v-else-if="e.isDir" class="fpk-ico dir" />
+              <FileIcon v-else class="fpk-ico" />
+            </div>
+            <div class="fpk-info">
+              <span class="fpk-text">{{ e.name }}</span>
+              <span v-if="!e.isDir" class="fpk-meta">
+                {{ formatSize(e.size) }}<template v-if="formatTime(e.modUnix)"> · {{ formatTime(e.modUnix) }}</template>
+              </span>
+              <span v-else class="fpk-meta">文件夹</span>
+            </div>
           </div>
         </div>
 
@@ -338,6 +411,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 等宽字体:路径、文件名、大小与时间对齐更整齐(系统等宽栈,Windows 首选 Consolas/Cascadia Mono) */
 .fpk-mask {
   position: fixed;
   inset: 0;
@@ -346,14 +420,15 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.45);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
 }
 .fpk-panel {
   display: flex;
   flex-direction: column;
-  width: min(720px, 92vw);
-  height: min(520px, 84vh);
+  width: min(920px, 94vw);
+  height: min(660px, 88vh);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--bg);
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
   overflow: hidden;
@@ -362,19 +437,19 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px;
+  gap: 8px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--border);
 }
 .fpk-icon-btn {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
@@ -383,19 +458,20 @@ onBeforeUnmount(() => {
   background: var(--hover-overlay);
 }
 .fpk-icon-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
 }
 .fpk-path {
   flex: 1;
   min-width: 0;
-  height: 24px;
-  padding: 0 6px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--sidebar);
   color: var(--text);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 12.5px;
   outline: none;
 }
 .fpk-path:focus {
@@ -403,13 +479,14 @@ onBeforeUnmount(() => {
 }
 .fpk-drive {
   flex: none;
-  height: 24px;
-  padding: 0 6px;
+  height: 30px;
+  padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 .fpk-drive:hover {
@@ -420,38 +497,156 @@ onBeforeUnmount(() => {
   border-color: var(--status);
   color: var(--status);
 }
+/* 视图切换:宫格 / 列表 */
+.fpk-seg {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.fpk-seg-btn {
+  width: 26px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.fpk-seg-btn:hover {
+  background: var(--hover-overlay);
+  color: var(--text);
+}
+.fpk-seg-btn.on {
+  background: var(--active-bg);
+  color: var(--status);
+}
+.fpk-seg-btn svg {
+  width: 14px;
+  height: 14px;
+}
 .fpk-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px;
   /* 拖框选时不选中文本 */
   user-select: none;
 }
+/* 宫格(默认):卡片按可用宽度自动铺满 */
+.fpk-list.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
+  padding: 16px;
+  align-content: start;
+}
+/* 列表:一行一个,宽度铺满 */
+.fpk-list.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+}
 .fpk-hint {
-  padding: 10px 8px;
+  padding: 12px 6px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+/* 宫格里提示文字跨满整行,不要被当成一个格子 */
+.grid .fpk-hint {
+  grid-column: 1 / -1;
 }
 .fpk-hint.warn {
   color: var(--status);
 }
 .fpk-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: default;
+  min-width: 0;
 }
 .fpk-row:hover {
   background: var(--hover-overlay);
 }
 .fpk-row.on {
   background: var(--active-bg);
+}
+/* 宫格卡片 */
+.grid .fpk-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.grid .fpk-row.on {
+  border-color: var(--status);
+  box-shadow: 0 0 0 1px var(--status) inset;
+}
+.grid .fpk-thumb {
+  height: 88px;
+}
+.fpk-thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.fpk-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.fpk-ico {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+}
+.fpk-ico.dir {
+  color: var(--status);
+}
+.grid .fpk-ico {
+  width: 30px;
+  height: 30px;
+}
+.fpk-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+/* 列表视图:图区缩到图标大小,信息排一行 */
+.list .fpk-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  box-shadow: inset 2px 0 0 transparent;
+}
+.list .fpk-row.on {
   box-shadow: inset 2px 0 0 var(--status);
 }
-.fpk-name,
+.list .fpk-thumb {
+  width: 26px;
+  height: 26px;
+  background: transparent;
+}
+.list .fpk-info {
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
 .fpk-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -460,27 +655,29 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   color: var(--text);
   font-size: 12.5px;
-  font-weight: inherit;
-  text-align: left;
 }
-.fpk-ico {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  color: var(--text-secondary);
-}
-.fpk-ico.dir {
-  color: var(--status);
+.grid .fpk-text {
+  /* 宫格里文件名最多两行(卡片高度才整齐) */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.35;
 }
 .fpk-meta {
   flex: none;
-  width: 64px;
   color: var(--text-secondary);
   font-size: 11px;
-  text-align: right;
 }
-.fpk-time {
-  width: 88px;
+.grid .fpk-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list .fpk-meta {
+  width: 150px;
+  text-align: right;
 }
 .fpk-box {
   position: fixed;
@@ -493,28 +690,29 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px;
+  gap: 10px;
+  padding: 12px 14px;
   border-top: 1px solid var(--border);
 }
 .fpk-picked {
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fpk-btn {
   flex: none;
-  height: 26px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 16px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
-  font-size: 12px;
+  font-family: inherit;
+  font-size: 12.5px;
   cursor: pointer;
 }
 .fpk-btn:hover {
