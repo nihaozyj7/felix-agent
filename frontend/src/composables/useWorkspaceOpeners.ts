@@ -72,8 +72,8 @@ export function useWorkspaceOpeners(opts: UseWorkspaceOpenersOptions) {
 
   /**
    * 用指定方式(资源管理器 / 本机 IDE)打开当前对话工作区。
-   * 对话尚未登记工作区时由 Go 端懒创建(打开后把路径回填到对话上,状态栏随之可用),
-   * 因此按钮不做禁用;失败一律 toast 出原因,避免「点了没反应」。
+   * 对话没有工作区时按钮不显示(见 ChatPane 的 workspace 判定),这里只处理「点了要打开」的路径;
+   * 失败一律 toast 出原因,避免「点了没反应」。
    */
   const openWorkspaceWith = async (openerId: string) => {
     const go = window.go;

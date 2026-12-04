@@ -20,7 +20,7 @@ import (
  *   - 视频文件 → 探测时长 + 抽首帧缩略图,作为输入区视频附件(发送时只附路径)
  *   - 其它文件 / 文件夹 → 作为文件附件(只带路径,发送时由模型自行决定用 ls/read 查看)
  *
- * 附件按钮(PickAttachments)与剪贴板粘贴(PasteClipboardAttachments)共用同一套分流规则。
+ * 附件按钮(应用内选择器 FilePicker)与剪贴板粘贴(PasteClipboardAttachments)共用同一套分流规则。
  */
 
 // maxDropItems 单次拖放处理的条目上限,防止一次拖入上万个文件把界面卡死。
@@ -66,8 +66,8 @@ func (a *App) HandleDroppedPaths(convId string, paths []string) DroppedPaths {
 }
 
 // classifyPaths 按扩展名把一批本地路径分流成「图片附件 / 视频附件 / 待插入路径」。
-// 拖放(HandleDroppedPaths)与文件对话框选择(PickAttachments)共用同一套规则,
-// 保证两条入口的行为完全一致。
+// 拖放(HandleDroppedPaths)、附件选择器与剪贴板粘贴共用同一套规则,
+// 保证几条入口的行为完全一致。
 //
 // 四类路径一律**不复制**,只把用户给的绝对路径原样带回:消息里记的就是用户自己的文件,
 // 发送时清单里也只是这个地址。旧做法要把图片/视频再复制一份进
@@ -160,7 +160,7 @@ func isImagePath(path string) bool {
 	return false
 }
 
-// isVideoPath 按扩展名判断是否视频(与 attachpick.go 文件对话框的 videoExtensions 保持一致)。
+// isVideoPath 按扩展名判断是否视频(与 classifyPaths / 选择器的分流口径一致)。
 func isVideoPath(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv":

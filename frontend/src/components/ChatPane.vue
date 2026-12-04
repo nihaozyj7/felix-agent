@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
+import type { ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -44,6 +44,8 @@ const props = defineProps<{
   onToggleSidebar: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
+  /** 当前对话的工作区路径(空 = 尚未创建工作区,此时不显示「打开工作区」按钮) */
+  workspace: string;
   /** 「打开工作区」可选方式(null = 尚未检测) */
   workspaceOpeners: WailsWorkspaceOpener[] | null;
   /** 当前选用的打开方式(显示在按钮上,选中后即替换) */
@@ -69,9 +71,6 @@ const props = defineProps<{
   onUpdateQueued: (queueId: string, text: string) => boolean;
   /** 把某条排队消息移出队列 */
   onRemoveQueued: (queueId: string) => void;
-  /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹),
-   *  父组件把结果放进附件列表,返回值为兜底插入输入框的路径 */
-  onAttach: (mode: AttachMode) => Promise<string[]>;
   /** 已附加的图片(透传给输入区) */
   attachments: PickedImage[];
   onRemoveAttachment: (path: string) => void;
@@ -87,7 +86,7 @@ const props = defineProps<{
   onPasteFiles: () => Promise<boolean>;
   /** 粘贴的大段纯文本(透传给输入区;宿主落盘成工作区文件并作为附件附带路径) */
   onPasteText: (text: string) => void | Promise<void>;
-  /** 文件/文件夹拖放到窗口(透传给输入区;返回非空时作为兜底插进输入框) */
+  /** 文件/文件夹拖放到窗口,以及附件选择器选完的路径(同一链路;返回非空时作为兜底插进输入框) */
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
@@ -215,8 +214,9 @@ defineExpose({ jumpToMsg, focusComposer });
           </button>
           <ContextPanel v-if="ctxPanelOpen" :conv-id="convId" :on-close="() => (ctxPanelOpen = false)" />
         </div>
-        <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
-        <div class="relative flex items-center">
+        <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。
+             还没有工作区(临时对话刚建、默认工作区尚未创建)时不显示:此时点了也只会去开一个空目录 -->
+        <div v-if="workspace" class="relative flex items-center">
           <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
             <button
               class="ws-split-main"
@@ -345,7 +345,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-auto-approve-change="onAutoApproveChange"
       :on-send="onSend"
       :on-stop="onStop"
-      :on-attach="onAttach"
       :attachments="attachments"
       :on-remove-attachment="onRemoveAttachment"
       :videos="videos"

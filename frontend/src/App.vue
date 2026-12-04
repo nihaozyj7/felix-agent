@@ -148,7 +148,6 @@ const {
   removePickedFile,
   removePickedImage,
   removePickedVideo,
-  pickAttachments,
   addPastedImages,
   addPastedVideos,
   handleDroppedPaths,
@@ -1943,6 +1942,7 @@ const toggleTheme = () =>
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
       :on-new-in-workspace="newConvInWorkspace"
+      :workspace="active ? active.workspace || '' : ''"
       :workspace-openers="workspaceOpeners"
       :workspace-opener="activeOpener"
       :on-load-workspace-openers="loadWorkspaceOpeners"
@@ -1958,7 +1958,6 @@ const toggleTheme = () =>
       :on-guide-queued="(queueId: string) => { if (activeId) guideQueued(activeId, queueId); }"
       :on-update-queued="(queueId: string, text: string) => (activeId ? updateQueued(activeId, queueId, text) : false)"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
-      :on-attach="pickAttachments"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
       :videos="pickedVideos"

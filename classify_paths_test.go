@@ -6,18 +6,6 @@ import (
 	"testing"
 )
 
-// TestPickAttachmentsNoCtx 浏览器预览模式(无 runtime 上下文)下不 panic,返回空结果。
-func TestPickAttachmentsNoCtx(t *testing.T) {
-	a := &App{}
-	res := a.PickAttachments("conv1")
-	if len(res.Images) != 0 || len(res.Videos) != 0 || len(res.Paths) != 0 || len(res.Errors) != 0 {
-		t.Fatalf("无 ctx 时应返回空结果,实际 %+v", res)
-	}
-	if dir := a.PickFolder(); dir != "" {
-		t.Fatalf("无 ctx 时 PickFolder 应返回空串,实际 %q", dir)
-	}
-}
-
 // TestClassifyPathsShared 附件选择与拖放共用分流规则:图片/视频进附件,其它文件与目录转路径。
 func TestClassifyPathsShared(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
