@@ -337,6 +337,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :thinking-caps="thinkingCaps"
       :streaming="streaming"
       :send-shortcut="sendShortcut"
+      :workspace="workspace"
       :draft-key="convId"
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"

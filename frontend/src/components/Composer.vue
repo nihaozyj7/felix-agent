@@ -20,6 +20,8 @@ const props = defineProps<{
   streaming: boolean;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
+  /** 当前对话的工作区路径(附件选择器的起始目录;空 = 从盘符列表开始) */
+  workspace?: string;
   /** 草稿归属的对话 id(空串 = 尚未创建对话):输入框正文按它保存/恢复,
    *  切换对话时半句话留在原对话,切回不丢,也不会被 Enter 发到新对话 */
   draftKey: string;
@@ -1123,7 +1125,12 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           <AttachIcon />
         </button>
         <!-- 应用内选择器:文件与文件夹可混选,确认后按拖放同一套规则分流 -->
-        <FilePicker v-if="pickerOpen" :on-confirm="onPicked" :on-close="() => (pickerOpen = false)" />
+        <FilePicker
+          v-if="pickerOpen"
+          :workspace="workspace || ''"
+          :on-confirm="onPicked"
+          :on-close="() => (pickerOpen = false)"
+        />
       </div>
       <label
         class="inline-flex flex-none items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
