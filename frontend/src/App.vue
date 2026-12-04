@@ -344,13 +344,6 @@ const convAutoApprove = (convId: string): boolean =>
 
 /* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项):定义见上方「模型(对话级)」 */
 
-/* 输入框 token 预估的「当前上下文」基数:与状态栏 sb-ctx 同源 —— 取最近一次
- * 请求的实际输入 token(lastInputTokens),旧数据缺失时回退到累计输入,
- * 避免字符估算与实际 token 偏差过大。 */
-const contextTokens = computed(
-  () => active.value?.usage?.lastInputTokens ?? active.value?.usage?.inputTokens ?? 0
-);
-
 /* ---------- 启动时加载设置并应用 ---------- */
 onMounted(() => {
   const go = window.go;
@@ -1918,7 +1911,6 @@ const toggleTheme = () =>
       :align-target="alignTarget"
       :stream-rate="streamRate"
       :tok-rate="tokRate"
-      :context-tokens="contextTokens"
       :sidebar-collapsed="sidebarCollapsed"
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"

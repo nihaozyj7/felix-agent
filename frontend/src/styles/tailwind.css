@@ -619,9 +619,9 @@
   .composer-drop-flash { animation: composer-drop-flash 520ms ease-out; }
   /* 拖拽悬停时盖在输入框上方的提示层(不拦截拖放事件) */
   .composer-drop-veil {
-    @apply absolute inset-0 flex items-center justify-center rounded text-[11px] tracking-[0.02em] pointer-events-none;
+    @apply absolute inset-0 flex items-center justify-center rounded-xl text-[11px] tracking-[0.02em] pointer-events-none;
     color: var(--status);
-    background: color-mix(in srgb, var(--default) 92%, transparent);
+    background: color-mix(in srgb, var(--sidebar) 92%, transparent);
     border: 1px dashed color-mix(in srgb, var(--status) 55%, transparent);
   }
   @media (prefers-reduced-motion: reduce) {
@@ -634,7 +634,8 @@
    * 刻意去掉外层盒子的底色/描边/圆角/投影:条目直接坐落在分割线上,不再套一层卡片。
    * 每项只有「图标 + 名字」,hover 高亮并浮出移除按钮;条目多时托盘自身滚动,不无限向上盖住聊天区。 */
   .attach-tray {
-    @apply absolute left-0 right-0 flex items-center gap-1.5 px-1.5;
+    /* 左右内边距与输入面板的外边距(px-2)对齐:条目左缘与面板左缘齐平 */
+    @apply absolute left-0 right-0 flex items-center gap-1.5 px-2;
     bottom: 100%;
     /* 固定单行:溢出不再换行、也不出滚动条,而是折叠成末尾的「+N」(见 Composer 的 measureTray)。
      * overflow:hidden 只用于兜住测量那一帧的瞬时溢出,正常情况不会有条目被裁掉。 */
@@ -653,10 +654,8 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
-    /* 下方两角归零:托盘底边与输入区顶部分割线共线,条目要读作「贴在线上的标签」,
-     * 下方留圆角会在贴线处露出两个缺口。只保上方圆角。 */
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
+    /* 托盘浮在消息区与输入面板之间的空隙上(不再贴着分割线),四角都圆 */
+    border-radius: 4px;
     background: var(--sidebar);
     /* 悬浮底必须是实色:托盘绝对定位浮在消息区之上,半透明的 --hover-overlay 会把下方
      * 聊天气泡的文字透上来,看起来像「字压在附件上」。与预览卡同一套实色底纪律:
@@ -707,7 +706,7 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
-    border-radius: 4px 4px 0 0;
+    border-radius: 4px;
     background: var(--sidebar);
     cursor: pointer;
     /* button 在 flex 容器里 width:auto/fit-content 都会被算成填充宽度(实测吃到 524px),

@@ -38,7 +38,6 @@ const props = defineProps<{
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
-  contextTokens: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
@@ -422,7 +421,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :thinking="thinking"
       :thinking-caps="thinkingCaps"
       :streaming="streaming"
-      :context-tokens="contextTokens"
       :send-shortcut="sendShortcut"
       :draft-key="convId"
       :on-model-change="onModelChange"
