@@ -87,7 +87,7 @@ const isLast = (i: number): boolean => i === props.messages.length - 1;
     >
       <ListIcon />
     </button>
-    <div ref="ticksRef" class="relative flex-1 w-full my-1.5">
+    <div ref="ticksRef" class="nav-rail-ticks relative flex-1 w-full my-1.5">
       <button
         v-for="t in ticks"
         :key="t.i"

@@ -294,26 +294,38 @@
    * 形态参照时间轴刻度:短横线按消息条数等距排列,已读刻度变实、当前刻度加长加亮。
    * 顶部导航按钮只在 hover 时显色,平时是安静的元信息,不抢正文注意力。 */
   .nav-rail-btn {
-    @apply flex-none w-4 h-4 flex items-center justify-center rounded text-text-secondary;
+    @apply flex-none w-5 h-5 flex items-center justify-center rounded text-text-secondary;
     transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
   }
   .nav-rail-btn:hover {
     background: var(--hover-overlay);
     color: var(--text);
   }
-  .nav-rail-btn .icon { width: 12px; height: 12px; }
+  .nav-rail-btn .icon { width: 13px; height: 13px; }
+
+  /* 刻度尺基線:一条极淡的竖线贯穿整列,刻度才能被读成「时间轴上的刻度」而不是散点 */
+  .nav-rail-ticks::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 5.5px;
+    width: 1px;
+    background: color-mix(in srgb, var(--border) 75%, transparent);
+  }
 
   .nav-tick {
     @apply absolute right-0 rounded-full;
     width: 6px;
     height: 2px;
     margin-top: -1px;
-    background: color-mix(in srgb, var(--border) 80%, transparent);
+    /* 未读刻度:淡但可辨(压在基线上),已读变实、当前加长变主色 */
+    background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
     cursor: pointer;
     transition: width 0.12s var(--ease-out-soft), background-color 0.12s var(--ease-out-soft);
   }
   /* 用户消息的刻度比 AI 的略粗:一眼能看出问答节奏 */
-  .nav-tick.is-user { width: 8px; height: 2.5px; margin-top: -1.25px; background: color-mix(in srgb, var(--text-secondary) 42%, transparent); }
+  .nav-tick.is-user { width: 8px; height: 2.5px; margin-top: -1.25px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
   /* 已读(视口已翻过)的刻度变实 */
   .nav-tick.is-passed { background: var(--text-secondary); }
   /* 当前阅读位置:加长 + 主色 */

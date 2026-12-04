@@ -46,7 +46,7 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
 <template>
   <div class="fixed inset-0 z-30" @click="onClose" />
   <div
-    class="absolute right-0 z-40 w-[440px] max-w-[86vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    class="absolute right-0 z-40 w-[440px] max-w-[86vw] max-h-[min(460px,72vh)] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
     :class="direction === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'"
     role="dialog"
     aria-label="后台任务"
