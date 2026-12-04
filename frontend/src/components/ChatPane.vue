@@ -185,7 +185,8 @@ defineExpose({ jumpToMsg, focusComposer });
 
 <template>
   <main class="flex-1 min-w-0 flex flex-col min-h-0 relative">
-    <div class="flex-none relative z-20 flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
+    <!-- 面板顶栏:不画下分割线(与消息区连成一片),左右内边距与行内按钮的上下留白同为 10px -->
+    <div class="flex-none relative z-20 flex items-center gap-2.5 px-2.5 h-12">
       <button
         class="icon-btn pane-btn-icon"
         :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
