@@ -1,7 +1,7 @@
 /**
  * 后台任务面板(命令工具 background:true 启动的长驻进程)。
  *
- * 数据由 ChatPane 轮询维护(ListBackgroundTasks)、本组件只做展示与交互:
+ * 数据由 App 的 useBgTasks 轮询维护(ListBackgroundTasks)、本组件只做展示与交互:
  * 运行中的任务排前面并可「结束」,已退出的保留在列表里供确认退出码。
  * 面板打开期间自行每秒刷新一次「已运行时长」,不牵动父组件重渲染。
  */
@@ -16,6 +16,8 @@ const props = defineProps<{
   busyId: string;
   /** 上一次结束失败的提示(空串 = 无) */
   error: string;
+  /** 弹出方向:up = 面板挂在触发按钮上方(状态栏在窗口底部),down = 下方(顶栏按钮) */
+  direction?: 'up' | 'down';
   onKill: (taskId: string) => void;
   onClose: () => void;
 }>();
@@ -44,7 +46,8 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
 <template>
   <div class="fixed inset-0 z-30" @click="onClose" />
   <div
-    class="absolute right-0 top-full mt-1 z-40 w-[440px] max-w-[86vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    class="absolute right-0 z-40 w-[440px] max-w-[86vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    :class="direction === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'"
     role="dialog"
     aria-label="后台任务"
   >
