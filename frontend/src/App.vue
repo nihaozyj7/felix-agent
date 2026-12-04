@@ -1943,6 +1943,7 @@ const toggleTheme = () =>
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
       :on-new-in-workspace="newConvInWorkspace"
+      :workspace="active ? active.workspace || '' : ''"
       :workspace-openers="workspaceOpeners"
       :workspace-opener="activeOpener"
       :on-load-workspace-openers="loadWorkspaceOpeners"

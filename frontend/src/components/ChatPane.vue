@@ -44,6 +44,8 @@ const props = defineProps<{
   onToggleSidebar: () => void;
   /** 在当前工作区新建对话(复用当前工作区,不复用对话) */
   onNewInWorkspace: () => void;
+  /** 当前对话的工作区路径(空 = 尚未创建工作区,此时不显示「打开工作区」按钮) */
+  workspace: string;
   /** 「打开工作区」可选方式(null = 尚未检测) */
   workspaceOpeners: WailsWorkspaceOpener[] | null;
   /** 当前选用的打开方式(显示在按钮上,选中后即替换) */
@@ -215,8 +217,9 @@ defineExpose({ jumpToMsg, focusComposer });
           </button>
           <ContextPanel v-if="ctxPanelOpen" :conv-id="convId" :on-close="() => (ctxPanelOpen = false)" />
         </div>
-        <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式 -->
-        <div class="relative flex items-center">
+        <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。
+             还没有工作区(临时对话刚建、默认工作区尚未创建)时不显示:此时点了也只会去开一个空目录 -->
+        <div v-if="workspace" class="relative flex items-center">
           <div class="ws-split" :class="openMenuOpen ? 'is-open' : ''">
             <button
               class="ws-split-main"

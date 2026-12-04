@@ -43,12 +43,17 @@ func (a *App) ImageThumb(path string) string {
 	return uri
 }
 
-// imageThumbDataURI 读取图片并生成缩略图 data URI:
-//   - 长边已不超过 thumbMaxSide → 原样转 data URI,不重编码;
+// imageThumbDataURI 用气泡缩略图的默认参数(长边 320px、质量 82)生成 data URI。
+func imageThumbDataURI(path string) (string, error) {
+	return thumbDataURI(path, thumbMaxSide, thumbJPEGQuality)
+}
+
+// thumbDataURI 读取图片并生成缩略图 data URI(长边不超过 maxSide):
+//   - 长边已不超过 maxSide → 原样转 data URI,不重编码;
 //   - 可解码且超尺寸 → 等比缩小:带透明通道用 PNG(图标/截图不该白底),否则 JPEG;
 //   - 无标准库解码器(webp/bmp)→ 体积在 thumbRawLimit 内原样透传(WebView2 能显示);
 //   - 魔数认不出(带 .png 后缀的文本等)→ 返回错误,前端回落成文件名占位。
-func imageThumbDataURI(path string) (string, error) {
+func thumbDataURI(path string, maxSide, quality int) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("无法读取文件:%v", err)
@@ -82,7 +87,7 @@ func imageThumbDataURI(path string) (string, error) {
 	if cfg.Height > longSide {
 		longSide = cfg.Height
 	}
-	if longSide <= thumbMaxSide {
+	if longSide <= maxSide {
 		return encodeImageDataURI(mt, data), nil
 	}
 
@@ -93,7 +98,7 @@ func imageThumbDataURI(path string) (string, error) {
 		}
 		return encodeImageDataURI(mt, data), nil
 	}
-	dw, dh := fitWithin(cfg.Width, cfg.Height, thumbMaxSide)
+	dw, dh := fitWithin(cfg.Width, cfg.Height, maxSide)
 	scaled := resizeImage(img, dw, dh, false)
 
 	var buf bytes.Buffer
@@ -103,7 +108,7 @@ func imageThumbDataURI(path string) (string, error) {
 		}
 	} else {
 		buf.Reset()
-		if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: thumbJPEGQuality}); err == nil && buf.Len() <= thumbRawLimit {
+		if err := jpeg.Encode(&buf, scaled, &jpeg.Options{Quality: quality}); err == nil && buf.Len() <= thumbRawLimit {
 			return encodeImageDataURI("image/jpeg", buf.Bytes()), nil
 		}
 	}
