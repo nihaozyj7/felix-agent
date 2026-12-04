@@ -20,7 +20,11 @@ go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
 go test ./... -coverpkg=./... -coverprofile=cover.out  # 覆盖率,必须带 -coverpkg
 cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
+cd frontend; npm run test:queue  # 轮末压缩串行队列单测(node+esbuild,项目无测试框架)
+node scripts/e2e-round-compact.mjs  # 端到端:两轮轮末压缩(先 wails build -o felix-e2e.exe)
 ```
+
+> 端到端验证怎么做到「不碰用户数据」:脚本把 APPDATA 指到临时目录(应用数据目录由 `os.UserConfigDir()` 决定,于是设置/对话/uistate 全在临时区),模型指向脚本内置的假 OpenAI 服务;界面操作经 `selftest.go` 的 `FELIX_SELFTEST_JS` 注入执行(外部键鼠事件进不了 WebView2),不设该变量时是空操作。
 
 > 覆盖率口径:`go test ./agent -cover` 只算 agent 包自己的测试,会严重低估引擎覆盖率(约 45% vs 全项目聚合约 79%)——大部分路径由根包的 app 级测试驱动。判断包健康度一律用 `-coverpkg=./...` 聚合。根包 `felix` 那行的百分比就是全项目语句覆盖率。
 
@@ -45,6 +49,7 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 - `memory.go` / `memory_api.go` — 记忆:工作区 `AGENTS.md`(本文件,项目规范)+ `MEMORY.md`(`memory` 工具 `action=add|replace|remove`)+ 全局 `global_memory.md`,均注入 system prompt 稳定前缀。顶栏「上下文」(`ContextPanel.vue`,`GetMemories`/`SaveMemory`)是这三份的用户入口,面板保存后下一轮即生效;`AGENTS.md` 不设体积上限,两份记忆按字节计预算。
 - `skill.go` / `skill_builtin_legacy.go` — 扫 `<skill目录>/*/SKILL.md`,`use_skill` 按需加载;支持一层子技能(带 Parent 字段);内置技能「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`。
 - `mcp.go` / `builtinmcp/` — MCP 客户端(stdio/http/sse/builtin)与内置 MCP server(进程内、免安装);后台心跳 + 断线重连。
+- `round_compact.go` / `agent/microcompact.go` — **两种压缩是两件独立的事,别合并成一个概念或一个开关**:阈值压缩在工具调用回合内每轮判定上下文占用触发(为了当前任务不被超窗打断,`Host.Compact`),轮末压缩在回复交付后触发(为了下一轮上下文质量,设置项 `roundCompact`,关掉不影响任何一轮能否跑完)。两者只共用「摘要存 `compacted.summary`」与「用 `SummaryBlock`+`EnsureSummaryAck` 呈现成摘要块+固定确认」。前端轮末压缩按对话串行排队(`utils/compactQueue.ts`),避免两轮并发写回互相覆盖丢内容。
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。
 - `web_fetch.go` + `webdoc/` — 内置工具里唯一的网页取回能力(MCP 是另一条出网路径);`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
 - `screenshot.go` + `webdoc/screenshot.go` — 给 AI 做**视觉自检**的页面截图(多视口、`fullPage`);截完按模型能力附图,否则交读图模型代看并回填结论。

@@ -36,6 +36,7 @@ import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
 import { buildRoundDigest } from './utils/roundDigest';
+import { createSerialQueue } from './utils/compactQueue';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -710,10 +711,10 @@ const interruptDetail = (err: string | undefined, modelName: string, requestId: 
     `时间:${new Date().toLocaleString()}`,
   ].join('\n');
 
-/* 同一对话的轮末压缩串行链(见 sendPrompt 内的 compactRound)。
- * 必须放在组件作用域而不是 sendPrompt 里:后者每轮都重新执行,链放进去等于每轮新建一个,
- * 起不到排队作用。 */
-const compactChains = new Map<string, Promise<void>>();
+/* 同一对话的轮末压缩串行链(见下方 compactRound)。
+ * 必须放在组件作用域而不是 compactRound 里:后者每轮都调用一次,链放进去等于每轮新建一个,
+ * 起不到排队作用。排队语义与「失败不阻断后续」的细节见 utils/compactQueue.ts。 */
+const compactChains = createSerialQueue<string>();
 
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
@@ -901,27 +902,23 @@ const sendPrompt = (
         ?.messages.find((m) => m.id === aiMsgId);
       if (!aiNow) return;
       const { digest, toolCalls } = buildRoundDigest(prompt, aiNow);
-      const prevTask = compactChains.get(convId) ?? Promise.resolve();
-      const task = prevTask
-        .then(async () => {
-          /* 排到队首才读最新状态:前面可能已有一轮把摘要写回了 */
-          const cur = chat.value.conversations.find((c) => c.id === convId);
-          if (!cur) {
-            compactChains.delete(convId); // 对话已删除:顺手清掉链,别留着占内存
-            return;
-          }
-          if (countNow <= (cur.compacted?.count || 0)) return; // 已被更新的进度覆盖
-          const summary = await goApi.CompactRound(convId, cur.compacted?.summary || '', digest, toolCalls);
-          const text = (summary || '').trim();
-          if (!text) return; // 失败/开关关闭:不写回,历史原样保留
-          /* 覆盖条数只增不减:排队期间若有人写入了更新的进度,保留更大的那个,
-           * 绝不把已覆盖的范围退回去(退回会让摘要与历史原文重复进上下文)。 */
-          const after = chat.value.conversations.find((c) => c.id === convId);
-          const nextCount = Math.max(after?.compacted?.count || 0, countNow);
-          patchConv(convId, { compacted: { summary: text, count: nextCount } });
-        })
-        .catch(() => undefined);
-      compactChains.set(convId, task);
+      void compactChains.enqueue(convId, async () => {
+        /* 排到队首才读最新状态:前面可能已有一轮把摘要写回了 */
+        const cur = chat.value.conversations.find((c) => c.id === convId);
+        if (!cur) {
+          compactChains.drop(convId); // 对话已删除:顺手清掉链,别留着占内存
+          return;
+        }
+        if (countNow <= (cur.compacted?.count || 0)) return; // 已被更新的进度覆盖
+        const summary = await goApi.CompactRound(convId, cur.compacted?.summary || '', digest, toolCalls);
+        const text = (summary || '').trim();
+        if (!text) return; // 失败/开关关闭:不写回,历史原样保留
+        /* 覆盖条数只增不减:排队期间若有人写入了更新的进度,保留更大的那个,
+         * 绝不把已覆盖的范围退回去(退回会让摘要与历史原文重复进上下文)。 */
+        const after = chat.value.conversations.find((c) => c.id === convId);
+        const nextCount = Math.max(after?.compacted?.count || 0, countNow);
+        patchConv(convId, { compacted: { summary: text, count: nextCount } });
+      });
     }, 200);
   };
 
