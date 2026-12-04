@@ -1897,7 +1897,7 @@ const toggleTheme = () =>
     :on-select="jumpToSearchHit"
     :on-close="() => (searchOpen = false)"
   />
-  <div class="flex-1 flex min-h-0">
+  <div class="relative flex-1 flex min-h-0">
     <template v-if="!sidebarCollapsed">
       <Sidebar
         :conversations="conversations"
@@ -1919,6 +1919,7 @@ const toggleTheme = () =>
       <div
         class="sidebar-resizer"
         :class="{ 'is-dragging': dragging }"
+        :style="{ left: sidebarW + 'px' }"
         @pointerdown="startResize"
         title="拖拽调整宽度"
       >

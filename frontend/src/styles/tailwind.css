@@ -2027,10 +2027,13 @@
   /* 侧栏拖拽条：整条空心（不填色），只在正中留一条 1px 细线；
      命中区仍是 5px，抓取手感不变，悬停/拖拽时细线点亮。
      注意：必须叠加式定位（absolute，贴在侧栏右边界上），不能占 flex 布局宽度 ——
-     占位会让 ChatPane 里的输入框/顶栏按钮左侧凭空多出 5px，左右留白不对称。 */
-  .sidebar-resizer { @apply absolute top-0 bottom-0 w-[5px] z-30 cursor-col-resize; }
+     占位会让 ChatPane 里的输入框/顶栏按钮左侧凭空多出 5px，左右留白不对称。
+     **水平位置由元素内联的 left 给出（= 侧栏宽度）**：absolute 且不写 left/right 时，
+     水平静态位置退化成 flex 容器内容盒的起点（窗口左缘），细线就贴到屏幕最左边、
+     看上去像「调节线不见了」。热区用负 margin 让它以边界线为中轴（两侧各 2.5px）。 */
+  .sidebar-resizer { @apply absolute top-0 bottom-0 w-[5px] z-30 cursor-col-resize; margin-left: -2.5px; }
   .sidebar-resizer-line {
-    @apply absolute top-0 bottom-0 left-0 w-px bg-border transition-colors;
+    @apply absolute top-0 bottom-0 left-1/2 w-px bg-border transition-colors;
     margin-left: -0.5px;
   }
   .sidebar-resizer:hover .sidebar-resizer-line,
