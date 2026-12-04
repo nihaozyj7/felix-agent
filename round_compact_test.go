@@ -42,6 +42,39 @@ func roundCompactServer(t *testing.T, content string, status int) (*httptest.Ser
 	}
 }
 
+// roundCompactServerSeq mock 摘要服务:按顺序返回多段内容(第 N 次请求用第 N 段;
+// 请求次数超过回复数时重复最后一段),并记录每次收到的请求体。
+func roundCompactServerSeq(t *testing.T, replies ...string) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		n := len(bodies) - 1
+		mu.Unlock()
+		content := ""
+		if len(replies) > 0 {
+			idx := n
+			if idx >= len(replies) {
+				idx = len(replies) - 1
+			}
+			content = replies[idx]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]string, len(bodies))
+		copy(out, bodies)
+		return out
+	}
+}
+
 // roundCompactApp 构造开启了轮末压缩的 App(mock 服务作为模型端点)。
 func roundCompactApp(t *testing.T, baseURL string) *App {
 	t.Helper()
@@ -112,16 +145,69 @@ func TestCompactRoundManualAppendKeepsOldSummary(t *testing.T) {
 	}
 }
 
-// 机械追加没有压缩能力:拼接后超出摘要上限时必须放弃本轮(返回空),而不是让摘要无限膨胀。
-func TestCompactRoundManualOverflowReturnsEmpty(t *testing.T) {
-	srv, lines := roundCompactServer(t, "不该被调用", http.StatusOK)
+// 机械追加没有压缩能力:拼接后超出摘要预算时必须升级为模型重写(而不是放弃本轮),
+// 否则摘要会永久停在膨胀状态 —— 这正是「摘要随轮次无意义累加」的由来。
+func TestCompactRoundManualOverflowEscalatesToModel(t *testing.T) {
+	srv, bodies := roundCompactServerSeq(t, "- 精简后的摘要")
 	a := roundCompactApp(t, srv.URL)
-	prev := strings.Repeat("旧", summaryRollupChars)
-	if got := a.CompactRound("ct-overflow", prev, "【本轮用户需求】\n再加一条", 0); got != "" {
-		t.Errorf("超上限应返回空(交回不压缩), got %d 字符", len([]rune(got)))
+	prev := strings.Repeat("旧", roundCompactSummaryChars)
+
+	got := a.CompactRound("ct-overflow", prev, "【本轮用户需求】\n再加一条", 0)
+	if got != "- 精简后的摘要" {
+		t.Fatalf("超预算时应升级为模型重写并采用其输出, got %q", got)
 	}
-	if _, n := lines(); n != 0 {
-		t.Errorf("超上限时不应调用模型, calls = %d", n)
+	bs := bodies()
+	if len(bs) != 1 {
+		t.Fatalf("应只调用一次模型, calls = %d", len(bs))
+	}
+	// 重写的输入必须带上整段旧摘要(否则旧内容会被丢掉)
+	if !strings.Contains(bs[0], prev) {
+		t.Error("升级重写时旧摘要未进入模型输入")
+	}
+}
+
+// 模型没照预算写(超目标但未超硬上限)→ 再压一次,并采用压缩后的结果。
+func TestCompactRoundShrinksOversizeReply(t *testing.T) {
+	long := strings.Repeat("长", roundCompactSummaryChars+300)
+	srv, bodies := roundCompactServerSeq(t, long, "- 压缩后摘要")
+	a := roundCompactApp(t, srv.URL)
+
+	got := a.CompactRound("ct-shrink", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1)
+	if got != "- 压缩后摘要" {
+		t.Fatalf("超预算的摘要应被二次压缩后采用, got %d 字符", len([]rune(got)))
+	}
+	if n := len(bodies()); n != 2 {
+		t.Fatalf("应为 1 次合并 + 1 次压缩共 2 次调用, calls = %d", n)
+	}
+	if !strings.Contains(bodies()[1], long) {
+		t.Error("二次压缩的输入应是被压缩的那版摘要")
+	}
+}
+
+// 二次压缩也压不下来时:保留未压缩的那版(信息不丢,只是偏长)。
+func TestCompactRoundKeepsFirstReplyWhenShrinkFails(t *testing.T) {
+	long := strings.Repeat("长", roundCompactSummaryChars+300)
+	srv, _ := roundCompactServerSeq(t, long, "")
+	a := roundCompactApp(t, srv.URL)
+
+	got := a.CompactRound("ct-shrink-fail", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1)
+	if got != long {
+		t.Fatalf("压缩失败时应保留首版摘要, got %d 字符", len([]rune(got)))
+	}
+}
+
+// 压到硬上限以下才允许写回:宁可本轮不压缩(历史原文照旧进上下文),
+// 也不能把一份膨胀的摘要写回去当成后续所有轮次的上下文。
+func TestCompactRoundGivesUpAboveHardMax(t *testing.T) {
+	huge := strings.Repeat("长", roundCompactSummaryHardChars+100)
+	srv, bodies := roundCompactServerSeq(t, huge)
+	a := roundCompactApp(t, srv.URL)
+
+	if got := a.CompactRound("ct-hardmax", "- 旧条目", "【本轮工具调用】共 1 次\n- read: a.go [ok]", 1); got != "" {
+		t.Fatalf("超出硬上限时应返回空(不写回), got %d 字符", len([]rune(got)))
+	}
+	if n := len(bodies()); n != 2 {
+		t.Errorf("应先合并再尝试压缩一次, calls = %d", n)
 	}
 }
 

@@ -23,6 +23,14 @@ import (
  * 返回空等于「本轮不压缩」,下一轮照旧带历史原文 —— 宁可多花 token,
  * 也不能因为摘要生成失败把历史抹掉。
  *
+ * 摘要长度:摘要是「当前状态快照」,不是流水账,必须收敛。
+ *   - 目标预算 roundCompactSummaryChars:提示词按它要求模型重写;
+ *   - 模型没照预算写(超预算)→ shrinkRoundSummary 再压一次;
+ *   - 二次压缩后仍超硬上限 roundCompactSummaryHardChars → 返回空,不写回;
+ *   - 机械追加(纯问答轮次)只在预算内追加,超预算就升级为模型重写。
+ * 历史教训:早期提示词要求「旧摘要条目原样保留」且代码没有长度闸门,
+ * 摘要随轮次单调累加(同一对象的多轮改动、过程旁白全留在里面),越来越长。
+ *
  * 与阈值压缩的分工(两者不是同一件事,别合并):
  *   - 阈值压缩(compaction):在工具调用回合内、每轮模型调用前判定上下文占用,
  *     越过用户阈值或可发送预算即触发,目的是「让任务能继续」——不压就超窗报错,
@@ -41,8 +49,17 @@ const (
 	roundCompactManualChars = 1200
 	// roundCompactManualLine 机械追加时单轮记录压成一行的长度上限。
 	roundCompactManualLine = 400
+	// roundCompactSummaryChars 摘要的**目标字数上限**。摘要是「当前状态快照」,
+	// 不是流水账:模型每次重写都以它为目标,超出后必须再压一次(见 shrinkRoundSummary)。
+	// 早期没有这个预算,提示词又要求「旧条目原样保留」,结果摘要随轮次单调增长
+	// (实测单条摘要到过 2162 字),同一对象的多轮改动、过程旁白全堆在里面。
+	roundCompactSummaryChars = 1000
+	// roundCompactSummaryHardChars 摘要的**硬上限**:二次压缩后仍然超过它,
+	// 本轮放弃(返回空 = 不写回,历史原文照旧进下一轮)。宁可多花 token,
+	// 也不能把一份膨胀的摘要写回去当成后续所有轮次的上下文。
+	roundCompactSummaryHardChars = 2000
 	// roundCompactMaxTokens 摘要输出上限(与 compaction 段同一量级)。
-	roundCompactMaxTokens = 2000
+	roundCompactMaxTokens = 1600
 	// roundCompactTimeout 单轮摘要调用的独立超时:上游卡住不能把这条异步链路挂死。
 	roundCompactTimeout = 45 * time.Second
 	// manualRoundHeader 机械追加的落点小标题(固定文本,便于识别与去重)。
@@ -63,15 +80,21 @@ func (a *App) CompactRound(convId, prevSummary, roundDigest string, toolCalls in
 		return ""
 	}
 
-	// 轻量轮次:机械追加(不调模型)。拼接后超出摘要上限时放弃本轮,
-	// 交给带工具调用的轮次或水位压缩去消化 —— 返回空 = 历史原样保留。
+	// 轻量轮次:机械追加(不调模型)。拼接后超出摘要预算时**升级为模型重写**,
+	// 而不是放弃本轮:放弃会让摘要永久停在膨胀状态(这正是「无意义累加」的由来)。
 	if toolCalls <= 0 && len([]rune(round)) <= roundCompactManualChars {
 		next := appendManualRound(prev, round)
+		if next != "" {
+			ctxlog.Emit(convId, "round_compact", map[string]any{
+				"mode": "manual", "ok": true, "toolCalls": toolCalls,
+				"prevChars": len([]rune(prev)), "roundChars": len([]rune(round)), "nextChars": len([]rune(next)),
+			})
+			return next
+		}
 		ctxlog.Emit(convId, "round_compact", map[string]any{
-			"mode": "manual", "ok": next != "", "toolCalls": toolCalls,
-			"prevChars": len([]rune(prev)), "roundChars": len([]rune(round)), "nextChars": len([]rune(next)),
+			"mode": "manual", "ok": false, "reason": "超出摘要预算,改为模型重写", "toolCalls": toolCalls,
+			"prevChars": len([]rune(prev)), "roundChars": len([]rune(round)),
 		})
-		return next
 	}
 
 	model := resolveCompactionModel(cfg, strings.TrimSpace(cfg.DefaultModel))
@@ -89,7 +112,9 @@ func (a *App) CompactRound(convId, prevSummary, roundDigest string, toolCalls in
 
 	// 输入按「头 + 尾」保留:结论与待办通常在末尾,只截头部会把它们丢掉。
 	digest, kept := summaryInputDigest(round)
-	prompt := promptText("round_summary", map[string]any{"Previous": prev, "Round": digest})
+	prompt := promptText("round_summary", map[string]any{
+		"Previous": prev, "Round": digest, "Max": roundCompactSummaryChars,
+	})
 	sctx, cancel := context.WithTimeout(context.Background(), roundCompactTimeout)
 	defer cancel()
 	reply, err := callLLMWithParams(sctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
@@ -105,16 +130,48 @@ func (a *App) CompactRound(convId, prevSummary, roundDigest string, toolCalls in
 		return ""
 	}
 	next := strings.TrimSpace(reply)
+	// 超出目标预算 → 再压一次:模型没照预算写是常态(它只看到「字数上限」这条要求),
+	// 必须在代码侧兜住,否则摘要还是会一轮比一轮长。
+	shrunk := false
+	if len([]rune(next)) > roundCompactSummaryChars {
+		if tight := a.shrinkRoundSummary(baseURL, apiKey, model, next); tight != "" && len([]rune(tight)) < len([]rune(next)) {
+			next, shrunk = tight, true
+		}
+	}
+	if len([]rune(next)) > roundCompactSummaryHardChars {
+		ctxlog.Emit(convId, "round_compact", map[string]any{
+			"mode": "model", "ok": false, "reason": "摘要超出硬上限", "toolCalls": toolCalls,
+			"model": model, "nextChars": len([]rune(next)), "hardMax": roundCompactSummaryHardChars,
+		})
+		return ""
+	}
 	ctxlog.Emit(convId, "round_compact", map[string]any{
 		"mode": "model", "ok": true, "toolCalls": toolCalls, "model": model,
-		"prevChars": len([]rune(prev)), "roundChars": len([]rune(round)), "keptChars": kept, "nextChars": len([]rune(next)),
+		"prevChars": len([]rune(prev)), "roundChars": len([]rune(round)), "keptChars": kept,
+		"nextChars": len([]rune(next)), "shrunk": shrunk,
 	})
 	return next
 }
 
+// shrinkRoundSummary 把超预算的摘要压回预算内(一次模型调用)。失败返回空串,
+// 调用方据此保留未压缩的那版(信息不丢,只是偏长,下一轮还会再试)。
+func (a *App) shrinkRoundSummary(baseURL, apiKey, model, summary string) string {
+	prompt := promptText("summary_shrink", map[string]any{
+		"Summary": summary, "Max": roundCompactSummaryChars,
+	})
+	sctx, cancel := context.WithTimeout(context.Background(), roundCompactTimeout)
+	defer cancel()
+	reply, err := callLLMWithParams(sctx, sharedLLMClient120(), baseURL, apiKey, model, prompt, nil,
+		map[string]any{"max_tokens": roundCompactMaxTokens})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(reply)
+}
+
 // appendManualRound 把一轮轻量记录追加到摘要尾部(不改动旧摘要的任何字节)。
-// 拼接后超过摘要长度上限时返回空串:机械追加没有「重写压缩」的能力,
-// 硬塞进去只会让摘要无限膨胀,交给后续的模型合并处理。
+// 拼接后超过摘要预算时返回空串 = 「机械追加做不到压缩,请升级为模型重写」。
+// 注意这不是失败:调用方会继续走模型路径,把整段摘要重写回预算内。
 func appendManualRound(prev, round string) string {
 	line := oneLine(round, roundCompactManualLine)
 	if line == "" {
@@ -133,7 +190,7 @@ func appendManualRound(prev, round string) string {
 	sb.WriteString("\n- ")
 	sb.WriteString(line)
 	next := strings.TrimSpace(sb.String())
-	if len([]rune(next)) > summaryRollupChars {
+	if len([]rune(next)) > roundCompactSummaryChars {
 		return ""
 	}
 	return next

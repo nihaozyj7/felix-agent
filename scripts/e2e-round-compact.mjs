@@ -85,7 +85,8 @@ const server = http.createServer(async (req, res) => {
   }
   const messages = parsed.messages || [];
   const lastText = messages.length ? String(messages[messages.length - 1]?.content ?? '') : '';
-  const isSummary = parsed.max_tokens === 2000 || lastText.includes('【本轮记录】');
+  /* 摘要请求的识别只看提示词内容(不看 max_tokens 数值:预算调整时不该让脚本失效) */
+  const isSummary = lastText.includes('【本轮记录】') || lastText.includes('【需要压缩的摘要】');
 
   if (isSummary) {
     seen.summary += 1;
