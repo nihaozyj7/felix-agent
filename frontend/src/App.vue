@@ -35,8 +35,6 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
-import { buildRoundDigest, buildGapDigest } from './utils/roundDigest';
-import { createSerialQueue } from './utils/compactQueue';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -711,11 +709,6 @@ const interruptDetail = (err: string | undefined, modelName: string, requestId: 
     `时间:${new Date().toLocaleString()}`,
   ].join('\n');
 
-/* 同一对话的轮末压缩串行链(见下方 compactRound)。
- * 必须放在组件作用域而不是 compactRound 里:后者每轮都调用一次,链放进去等于每轮新建一个,
- * 起不到排队作用。排队语义与「失败不阻断后续」的细节见 utils/compactQueue.ts。 */
-const compactChains = createSerialQueue<string>();
-
 /* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
 const sendPrompt = (
   convId: string,
@@ -875,74 +868,6 @@ const sendPrompt = (
       });
   };
 
-  /* 轮末压缩(设置里 roundCompact 开启时):一轮任务完成后把本轮并进会话摘要,
-   * 下一轮请求就只剩 system + 摘要 + 用户消息,不再带历史原文。
-   *
-   * 覆盖条数在 done 这一刻快照:排队的消息可能几百毫秒内就开下一轮,那时再读
-   * 会把新消息也算进「已覆盖」。摘要生成失败(空串)时不写回任何状态 —— 历史
-   * 照旧带原文,宁可多花 token 也不能因为摘要失败把历史抹掉。
-   *
-   * 同一对话的压缩必须串行:摘要生成是异步的(模型模式最长 45s),两轮接连结束时
-   * 若都基于「对方还没写回的旧摘要」生成,先回来的那次会被后写回的覆盖 —— 摘要少一轮
-   * 而覆盖条数已前移,那轮原文就被永久丢弃。排队后每轮都在上一次写回之后启动,
-   * 读到的摘要一定是包含前几轮的最新版本。 */
-  const compactRound = () => {
-    if (!settings.value.roundCompact) return;
-    const goApi = window.go?.main?.App;
-    if (!goApi?.CompactRound) return;
-    const convNow = chat.value.conversations.find((c) => c.id === convId);
-    if (!convNow) return;
-    const countNow = toHistory(convNow.messages).length;
-    /* 没有任何新的可覆盖内容(例如续跑同一个气泡):不必重复压缩 */
-    if (countNow <= (convNow.compacted?.count || 0)) return;
-    /* 本次请求新推进的历史条数:用户消息 + 回复。它们已经进了本轮 digest,
-     * 不需要再作为「未压缩历史」重复喂一遍 */
-    const added = appendUser ? 2 : 1;
-    /* 等一拍:done 之后数据层才把最后一段落进消息(与自动版本提交同一时机) */
-    window.setTimeout(() => {
-      const aiNow = chat.value.conversations
-        .find((c) => c.id === convId)
-        ?.messages.find((m) => m.id === aiMsgId);
-      if (!aiNow) return;
-      const { digest } = buildRoundDigest(prompt, aiNow);
-      void compactChains.enqueue(convId, async () => {
-        /* 排到队首才读最新状态:前面可能已有一轮把摘要写回了 */
-        const cur = chat.value.conversations.find((c) => c.id === convId);
-        if (!cur) {
-          compactChains.drop(convId); // 对话已删除:顺手清掉链,别留着占内存
-          return;
-        }
-        const prevCount = cur.compacted?.count || 0;
-        if (countNow <= prevCount) return; // 已被更新的进度覆盖
-        /* 摘要只吸纳「已有摘要 + 本轮」,而覆盖条数却要前移到 countNow:两者之间的
-         * 未压缩历史(上一轮压缩失败、或「继续」续写没新增条数)必须先一并喂进去,
-         * 否则条数一跳过去,那段原文就永久消失(历史原文不再进上下文)。
-         * 拼不下(超 ROUND_GAP_MAX)就不压缩:宁可多花 token,也不能跳着丢内容。 */
-        const hist = toHistory(cur.messages);
-        const gap = buildGapDigest(hist.slice(prevCount, Math.max(prevCount, countNow - added)));
-        if (gap === null) {
-          console.warn('[compact] 未压缩历史过长,本轮跳过轮末压缩');
-          return;
-        }
-        /* 后台链路没有进度条:超过 3 秒还没回来(摘要子 agent 要核对文件)才提示一句,
-         * 免得每轮结束都闪一下 */
-        const hint = window.setTimeout(() => toastMsg('正在整理本轮对话记忆…'), 3000);
-        try {
-          const summary = await goApi.CompactRound(convId, cur.compacted?.summary || '', gap ? `${gap}\n\n${digest}` : digest);
-          const text = (summary || '').trim();
-          if (!text) return; // 失败/开关关闭:不写回,历史原样保留
-          /* 覆盖条数只增不减:排队期间若有人写入了更新的进度,保留更大的那个,
-           * 绝不把已覆盖的范围退回去(退回会让摘要与历史原文重复进上下文)。 */
-          const after = chat.value.conversations.find((c) => c.id === convId);
-          const nextCount = Math.max(after?.compacted?.count || 0, countNow);
-          patchConv(convId, { compacted: { summary: text, count: nextCount } });
-        } finally {
-          window.clearTimeout(hint);
-        }
-      });
-    }, 200);
-  };
-
   /* 已提示过「关闭自动版本快照」的对话(见 git_scale.go 的规模熔断):只提示一次 */
   const scaleWarned = new Set<string>();
 
@@ -1028,8 +953,6 @@ const sendPrompt = (
         player.markDone(ev);
         /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
         generateMeta();
-        /* 轮末压缩(开关开启时):把本轮并进摘要,下一轮只剩摘要 + 用户消息 */
-        compactRound();
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
         break;
@@ -1964,7 +1887,7 @@ const toggleTheme = () =>
     :on-select="jumpToSearchHit"
     :on-close="() => (searchOpen = false)"
   />
-  <div class="flex-1 flex min-h-0 relative">
+  <div class="flex-1 flex min-h-0">
     <template v-if="!sidebarCollapsed">
       <Sidebar
         :conversations="conversations"
@@ -1986,7 +1909,6 @@ const toggleTheme = () =>
       <div
         class="sidebar-resizer"
         :class="{ 'is-dragging': dragging }"
-        :style="{ left: sidebarW + 'px' }"
         @pointerdown="startResize"
         title="拖拽调整宽度"
       >

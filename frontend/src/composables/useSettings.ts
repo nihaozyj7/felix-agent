@@ -54,7 +54,6 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyVolume: 100,
   autoApproveDefault: false,
   smoothStream: true,
-  roundCompact: false,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -89,8 +88,6 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.autoApproveDefault !== 'boolean') base.autoApproveDefault = false;
   /* 平滑流式输出:默认开启(缺字段即旧配置,按开启处理) */
   if (typeof base.smoothStream !== 'boolean') base.smoothStream = true;
-  /* 轮末压缩:默认关闭(缺字段即旧配置,保持原有行为) */
-  if (typeof base.roundCompact !== 'boolean') base.roundCompact = false;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
