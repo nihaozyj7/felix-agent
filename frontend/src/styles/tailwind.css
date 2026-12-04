@@ -297,7 +297,8 @@
    * 右边缘留 8px,与下方输入面板的右边缘(Composer 外层 px-2)对齐。 */
   .nav-rail {
     @apply relative flex-none select-none flex flex-col justify-end items-end;
-    width: 24px;
+    /* 宽度要容得下 20px 的导航按钮(它比 15px 的刻度串宽,居中后会向左侧溢出) */
+    width: 28px;
     padding-right: 8px;
     opacity: 0;
     transition: opacity 0.18s var(--ease-out-soft);
@@ -311,13 +312,15 @@
   }
   .nav-rail.is-visible .nav-rail-inner { pointer-events: auto; }
   /* 容器宽度固定为最长刻度(15px):基线位置才不随「当前刻度是否在场」左右跳 */
-  .nav-rail-ticks { @apply relative w-[15px] flex flex-col items-end gap-[5px] my-1.5; }
+  .nav-rail-ticks { @apply relative w-[15px] flex flex-col items-end gap-[10px] my-1.5; }
 
   .nav-rail-btn {
     @apply flex-none w-5 h-5 flex items-center justify-center rounded text-text-secondary;
-    /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低) */
+    /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低)。
+     * 水平方向让按钮中心落在刻度串的竖直中轴线上(串宽 15px → 中心距右缘 7.5px,
+     * 按钮宽 20px 故 right = 7.5 - 10 = -2.5px),按钮与刻度才算同一根轴。 */
     position: absolute;
-    right: 0;
+    right: -2.5px;
     bottom: calc(100% + 10px);
     transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
   }
