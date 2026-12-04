@@ -92,6 +92,16 @@ func (a *App) llmHTTPClient() *http.Client {
 	return a.llmClient
 }
 
+// lifecycleCtx 应用生命周期上下文(Wails startup 注入,应用退出时被取消)。
+// 后台异步链路(如轮末压缩)挂靠它:它们没有用户可感知的等待方,退出时不该把进程留住。
+// 测试里 App 未跑 startup(或经 &App{} 直接构造)时退回 Background。
+func (a *App) lifecycleCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.engine.SetBaseContext(ctx)

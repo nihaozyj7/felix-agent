@@ -553,8 +553,10 @@ watch(
 
 <template>
   <div class="relative flex-1 min-w-0 min-h-0 flex flex-col">
+    <!-- 右侧 pr-[54px] = 22px 正文留白 + 32px 位置指示器列宽:指示器是绝对定位浮层
+         (见 ChatNavRail.vue / .nav-rail),不占布局,正文右侧的让位要在这里补,滚动条才留在最右缘 -->
     <div
-      class="flex-1 overflow-y-auto overflow-x-hidden px-[22px] pt-[18px] pb-2.5 scroll"
+      class="flex-1 overflow-y-auto overflow-x-hidden pl-[20px] pr-[54px] pt-[18px] pb-2.5 scroll"
       ref="containerRef"
       @scroll.passive="handleScroll"
       @wheel.passive="onWheel"

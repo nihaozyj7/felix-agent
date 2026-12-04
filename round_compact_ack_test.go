@@ -28,7 +28,7 @@ func TestRoundCompactSummaryFeedsNextRequest(t *testing.T) {
 	a := roundCompactApp(t, srv.URL)
 
 	summary := a.CompactRound("ct-ack-next", "- 需求:只改前端样式",
-		"【本轮工具调用】共 1 次\n- edit: App.vue [ok]", 1)
+		"【本轮工具调用】共 1 次\n- edit: App.vue [ok]")
 	if strings.TrimSpace(summary) == "" {
 		t.Fatal("轮末压缩应产出摘要")
 	}
@@ -141,11 +141,11 @@ func TestRoundCompactThenContinueSameConversation(t *testing.T) {
 	srv, calls := roundCompactServer(t, "- 需求:改样式\n- 已完成:第一项\n- 已完成:第二项", http.StatusOK)
 	a := roundCompactApp(t, srv.URL)
 
-	first := a.CompactRound("ct-seq", "", "【本轮工具调用】共 1 次\n- edit: App.vue [ok]", 1)
+	first := a.CompactRound("ct-seq", "", "【本轮工具调用】共 1 次\n- edit: App.vue [ok]")
 	if first == "" {
 		t.Fatal("第一轮应产出摘要")
 	}
-	second := a.CompactRound("ct-seq", first, "【本轮工具调用】共 1 次\n- edit: ChatPane.vue [ok]", 1)
+	second := a.CompactRound("ct-seq", first, "【本轮工具调用】共 1 次\n- edit: ChatPane.vue [ok]")
 	if second == "" {
 		t.Fatal("第二轮应产出摘要")
 	}

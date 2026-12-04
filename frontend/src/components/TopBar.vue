@@ -22,7 +22,7 @@ const close = () => window.runtime?.Quit();
 </script>
 
 <template>
-<header class="topbar-drag h-11 flex-none flex items-center gap-2.5 pl-2.5 pr-1.5 bg-sidebar border-b border-border">
+<header class="topbar-drag h-[42px] flex-none flex items-center gap-2.5 pl-[10px] pr-1.5 bg-sidebar border-b border-border">
   <div class="flex items-center gap-2 select-none min-w-0">
     <!-- 品牌 logo:图片铺满 26px 圆角方块(圆角与外框由外层容器裁切) -->
     <div class="w-6.5 h-6.5 rounded overflow-hidden flex-none">
@@ -44,7 +44,7 @@ const close = () => window.runtime?.Quit();
   </div>
   <div class="flex-1"></div>
   <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
-    <SearchIcon class=" w-4.5 h-4.5" />
+    <SearchIcon />
   </button>
   <button class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题" @click="onToggleTheme">
     <MoonIcon v-if="theme === 'dark'" />
@@ -53,14 +53,16 @@ const close = () => window.runtime?.Quit();
   <button class="icon-btn" title="设置" aria-label="设置" @click="onSettings">
     <SettingsIcon />
   </button>
-  <div style="width: 2px; height: 18px; background: var(--border); border-radius: 1px; margin: 0 4px"></div>
-  <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最小化" @click="minimize">
+  <div style="width: 2px; height: 18px; background: var(--border); border-radius: 1px"></div>
+  <!-- 窗口控制:与左侧搜索/主题/设置按钮完全一致(复用 .icon-btn = 32×32 正方形、4px 圆角、
+       同一 hover 底色),不额外指定尺寸;关闭按钮只换成红色 hover -->
+  <button class="icon-btn" aria-label="最小化" @click="minimize">
     <MinIcon />
   </button>
-  <button class="icon-btn w-10 hover:bg-hover-overlay" aria-label="最大化" @click="toggleMaximize">
+  <button class="icon-btn" aria-label="最大化" @click="toggleMaximize">
     <MaxIcon />
   </button>
-  <button class="icon-btn w-10 hover:bg-[rgba(255,0,0,0.8)] hover:text-white" aria-label="关闭" @click="close">
+  <button class="icon-btn hover:bg-[rgba(255,0,0,0.8)] hover:text-white" aria-label="关闭" @click="close">
     <CloseIcon />
   </button>
 </header>

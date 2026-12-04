@@ -106,6 +106,35 @@ func TestForgetReads(t *testing.T) {
 	}
 }
 
+// TestDedupReadSkipsSummaryAgent 轮末摘要子 agent 与主 agent 共用对话 id,但两者上文不相干:
+// 子 agent 必须拿到全文(不能命中主 agent 的「未变化」),也绝不能登记自己的读取。
+func TestDedupReadSkipsSummaryAgent(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "s.go")
+	content := strings.Repeat("// 填充行,模拟一个真实源文件的体量\n", 40)
+	if err := os.WriteFile(f, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	main := convCtx("conv-summary")
+	sub := context.WithValue(convCtx("conv-summary"), agent.SummaryAgentKey, true)
+
+	// 子 agent 先读:原文照给,且不登记
+	if got := dedupRead(sub, f, 0, 0, content); got != content {
+		t.Fatalf("摘要子 agent 首次读取应返回全文, got %q", got)
+	}
+	if got := dedupRead(sub, f, 0, 0, content); got != content {
+		t.Fatalf("摘要子 agent 重复读取仍应返回全文(它没有上文可省), got %q", got)
+	}
+	// 主 agent 随后读:上一轮子 agent 的读取不该让它命中「未变化」
+	if got := dedupRead(main, f, 0, 0, content); got != content {
+		t.Fatalf("子 agent 的读取不该污染主 agent 的去重记录, got %q", got)
+	}
+	// 主 agent 自己的去重仍然生效(证明上面那次确实登记了)
+	if got := dedupRead(main, f, 0, 0, content); !strings.Contains(got, "读取结果未变化") {
+		t.Fatalf("主 agent 同一区间第二次应命中去重, got %q", got)
+	}
+}
+
 // TestDedupReadNoConv 无对话 id 时不去重(工具手工调用/测试场景)。
 func TestDedupReadNoConv(t *testing.T) {
 	dir := t.TempDir()

@@ -112,7 +112,7 @@ const toggleGroup = (g: ProjectGroup) => {
          整块侧栏是一个平面,靠留白而不是线条划分。
          宽度分配:临时对话按钮按内容自适应(短标签,钉死当前大小),
          「打开文件夹」吃掉剩余空间(它是主入口,长文本也不至于挤压邻居) -->
-    <div class="flex-none h-12 px-2.5 flex items-center gap-2">
+    <div class="flex-none h-12 px-2 flex items-center gap-2">
       <button
         class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
@@ -134,7 +134,7 @@ const toggleGroup = (g: ProjectGroup) => {
     <!-- 标题栏:左侧文案随模式变化 —— 分组模式按工作区归类,标题就叫「工作区」;
          列表模式仍按时间平铺,沿用「历史对话」。右侧是「列表/分组」模式切换(单个图标按钮)。
          按钮尺寸/圆角/透明度与下方各分组标头右侧的「新建对话」图标按钮保持同一口径,避免右侧图标呼吸不一致 -->
-    <div class="flex-none px-2.5 pt-2 pb-1 flex items-center justify-between gap-2">
+    <div class="flex-none px-2 pt-2 pb-1 flex items-center justify-between gap-2">
       <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">{{
         mode === 'group' ? '工作区' : '历史对话'
       }}</span>
@@ -148,7 +148,7 @@ const toggleGroup = (g: ProjectGroup) => {
         <LayersIcon v-else />
       </button>
     </div>
-    <nav class="flex-1 overflow-y-auto px-2 pt-1 pb-3 min-h-0 scroll">
+    <nav class="flex-1 overflow-y-auto px-1.5 pt-1 pb-3 min-h-0 scroll">
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
       </div>
@@ -195,8 +195,8 @@ const toggleGroup = (g: ProjectGroup) => {
       <!-- 分组模式:按项目(工作区)归类,临时对话组置顶;组可折叠 -->
       <template v-else>
         <div v-for="p in projectGroups" :key="groupKeyOf(p)" class="mt-3.5 first:mt-1.5">
-          <!-- 左右内边距 px-0.5:nav 自身 px-2(8px) + 2px = 10px,与上方「工作区」标题行的
-               px-2.5 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
+          <!-- 左右内边距 px-0.5:nav 自身 px-1.5(6px) + 2px = 8px,与上方「工作区」标题行的
+               px-2 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
                右侧「新建对话」按钮右沿与模式切换按钮右沿同一条竖线 -->
           <div class="flex items-center gap-1 px-0.5 pb-1">
             <button
