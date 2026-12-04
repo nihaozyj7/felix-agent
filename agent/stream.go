@@ -25,21 +25,26 @@ const (
 )
 
 // thinkingStrengthRules 按模型家族匹配「思考强度 → 请求参数」注入规则。
-// 只登记当前在售的主流模型(各家实现,2026-10 官方文档调研):
+// 只登记当前在售的主流模型(2026-12 逐家核对官方文档):
 //   - OpenAI GPT-6 Astra / 6.1 Sol:reasoning_effort(low/medium/high/xhigh/max,
 //     无 none → 关闭思考只能不注入);GPT-6 Luna / 6.1 Terra:支持 none 关闭
 //   - OpenAI 上一代推理系列 o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考)
 //   - DeepSeek V4.1-Flash / V4-Pro:thinking.type 开关 + reasoning_effort 强度
 //     (官方取值 low/high/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
-//   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)
-//   - Kimi K3.1:始终开启思考,顶层 reasoning_effort(low/high/max),无法关闭
-//   - Kimi K3:顶层 reasoning_effort(low/medium/high;off 无法确认 none 支持,不注入)
-//   - Kimi K2 及更早:thinking 开关(无强度档)
-//   - GLM / 智谱:thinking.type 开关(无强度档)
+//   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)。
+//     注意 qwen3.8 起 reasoning_effort 与 thinking_budget 不能同传(同时给会 400),
+//     故这里只用 budget,不叠加 effort
+//   - 小米 MiMo v2.x:thinking.type 开关(官方 chat/completions 示例即
+//     {"thinking":{"type":"disabled"}});现阶段不分推理强度(none 关、其余开)
+//   - Kimi K3.1 / K3:始终开启思考,顶层 reasoning_effort(low/high/max),
+//     无法关闭;且 K3 系列传 thinking 字段会报错 → off 时不注入参数
+//   - Kimi K2.6 / K2.7 及更早:thinking.type 开关(无强度档)
+//   - GLM-5.3+ / GLM-5.4 / FLASH:强制思考,传 disabled 会报错 → off 时不注入;
+//     GLM-5.2:thinking 开关 + reasoning_effort(该版本才支持强度档)
 //   - 豆包 doubao:thinking.type 开关(enabled/disabled/auto,无强度档)
 //   - Google Gemini 3.x/4:reasoning_effort(low/medium/high);不支持 minimal,
 //     无法真正关闭思考 → off 时只不注入
-//   - xAI Grok 4.x:reasoning_effort(低/中/高),关闭不可靠 → off 时只不注入
+//   - xAI Grok 4.x:reasoning_effort(低/中/高),Grok 4.5+ 无法关闭 → off 时只不注入
 //   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
 // ThinkingOption 思考档位选择器(前端为分段按钮组)里的一项。
@@ -194,7 +199,38 @@ var thinkingStrengthRules = []struct {
 		}
 		return map[string]any{"thinking": true}
 	}},
-	// GLM / 智谱:thinking.type 开关(无强度档)
+	// 小米 MiMo v2.x:thinking.type 开关(无强度档;官方现阶段不分推理强度)
+	{Keys: []string{"mimo"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
+	}},
+	// GLM-5.2:thinking 开关 + reasoning_effort(仅 5.2 支持强度档)
+	{Keys: []string{"glm-5.2"}, Params: func(level string) map[string]any {
+		switch level {
+		case ThinkingOff:
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		case ThinkingLow, ThinkingMedium:
+			return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "high"}
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "max"}
+	}},
+	// GLM-5.3+ / 5.4 / FLASHX:强制思考,传 disabled 会报错 → 关闭档不注入
+	{Keys: []string{"glm-5.3", "glm-5.4", "glm-5-flash"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return nil
+		}
+		effort := "max"
+		switch level {
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingMedium, ThinkingHigh:
+			effort = "high"
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": effort}
+	}},
+	// GLM / 智谱其余版本:thinking.type 开关(无强度档)
 	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
@@ -287,7 +323,25 @@ var thinkingCapsRules = []struct {
 		Options: levelsSwitch(),
 		Note:    "Kimi 旧版只有思考开关,没有强度档",
 	}},
-	// GLM / 智谱:只有开关
+	// 小米 MiMo v2.x:只有思考开关(现阶段官方不分推理强度)
+	{Keys: []string{"mimo"}, Caps: ThinkingCaps{
+		Mode:    CapsModeSwitch,
+		Options: levelsSwitch(),
+		Note:    "小米 MiMo 只有思考开关(thinking.type),现阶段不分推理强度",
+	}},
+	// GLM-5.2:开关 + 强度档
+	{Keys: []string{"glm-5.2"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsWithOff(),
+		Note:    "GLM-5.2:thinking 开关 + reasoning_effort(高/中超档按 high、低按 high 下发)",
+	}},
+	// GLM-5.3+ / 5.4:强制思考,关闭会报错
+	{Keys: []string{"glm-5.3", "glm-5.4", "glm-5-flash"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levelsNoOff(),
+		Note:    "GLM-5.3 及以上版本强制思考(传 disabled 会报错),关闭档不下发参数",
+	}},
+	// GLM / 智谱其余版本:只有开关
 	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Caps: ThinkingCaps{
 		Mode:    CapsModeSwitch,
 		Options: levelsSwitch(),
