@@ -115,6 +115,7 @@ func (a *App) startup(ctx context.Context) {
 		// 启动后台保活:每 60s 心跳探测,断线自动重连(不再依赖手动刷新)
 		a.mcp.startAutoReconnect(a)
 	}()
+	selftestInject(a.ctx) // 端到端自检注入(不设 FELIX_SELFTEST_JS 时为空操作,见 selftest.go)
 }
 
 // startMCPOnStartup 启动时连接 MCP server。

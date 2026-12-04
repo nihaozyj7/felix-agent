@@ -576,9 +576,22 @@ func TestThinkingParamFor(t *testing.T) {
 	if tp := thinkingParamFor("kimi-k2", thinkingOff); tp["thinking"] != false {
 		t.Fatalf("kimi-k2 off = %v", tp)
 	}
-	// GLM / 豆包:thinking.type 开关
-	if tp := thinkingParamFor("glm-5.3", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
-		t.Fatalf("glm off = %v", tp)
+	// GLM:5.3 及以上强制思考(传 disabled 会报错)→ off 不注入;旧版走 thinking.type 开关
+	if tp := thinkingParamFor("glm-5.3", thinkingOff); tp != nil {
+		t.Fatalf("glm-5.3 off should be nil(强制思考), got %v", tp)
+	}
+	if tp := thinkingParamFor("glm-5.3", thinkingHigh); tp["reasoning_effort"] != "high" {
+		t.Fatalf("glm-5.3 high = %v", tp)
+	}
+	if tp := thinkingParamFor("glm-4.6", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
+		t.Fatalf("glm-4.6 off = %v", tp)
+	}
+	// 小米 MiMo:thinking.type 开关,关闭档必须真下发 disabled
+	if tp := thinkingParamFor("mimo-v2.6-pro-ultraspeed", thinkingOff); tp["thinking"].(map[string]any)["type"] != "disabled" {
+		t.Fatalf("mimo off = %v", tp)
+	}
+	if tp := thinkingParamFor("mimo-v2.6-flash", thinkingHigh); tp["thinking"].(map[string]any)["type"] != "enabled" {
+		t.Fatalf("mimo high = %v", tp)
 	}
 	if tp := thinkingParamFor("doubao-seed-2-1-pro-260915", thinkingHigh); tp["thinking"].(map[string]any)["type"] != "enabled" {
 		t.Fatalf("doubao high = %v", tp)

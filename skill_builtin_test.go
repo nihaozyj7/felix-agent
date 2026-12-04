@@ -70,9 +70,22 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if !strings.Contains(content, "未验证项") {
 		t.Errorf("正文缺少 plan.md 头部「未验证项」约定")
 	}
-	// 防回退:拆分必须是无条件动作,不能重新交给模型自判复杂度。
+	// 拆分降级的判据必须是客观可查的,不能交回模型自判复杂度:
+	// 小改动(单文件单点)可免写 plan.md,判据写死在正文里;判不清时的兜底是「要清单」。
+	if !strings.Contains(content, "小改动") || !strings.Contains(content, "单个文件") {
+		t.Errorf("正文缺少「小改动免清单」的客观判据(单个文件内的单点替换)")
+	}
+	if !strings.Contains(content, "要清单") {
+		t.Errorf("正文缺少判不清时的兜底规则(按要清单处理)")
+	}
 	if strings.Contains(content, "复杂任务") {
-		t.Errorf("正文不应再出现「复杂任务」——那会让模型把拆分降级为可选步骤")
+		t.Errorf("正文不应出现「复杂任务」——那是主观判据,会让拆分降级为可选步骤")
+	}
+	// 验证分两档:中间只跑最便宜的一条检查,完整检查与产物构建留到收尾一次。
+	for _, key := range []string{"中间档", "收尾档"} {
+		if !strings.Contains(content, key) {
+			t.Errorf("正文缺少验证分档约定 %q", key)
+		}
 	}
 	// 附属文件:ANALYSIS.md 随技能落地,且正文用 {{SKILL_DIR}} 引用它。
 	analysisPath := filepath.Join(root, "coding", "ANALYSIS.md")

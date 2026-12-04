@@ -40,11 +40,17 @@ func TestThinkingCapabilities(t *testing.T) {
 		{model: "grok-4.7", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		// 始终开启,只能调强度
 		{model: "kimi-k3.1-pro", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingMedium, ThinkingHigh}},
-		{model: "deepseek-reasoner", mode: CapsModeAlways, values: []string{ThinkingMedium}},
-		// 只有开关,强度档折叠
-		{model: "glm-5.3", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
+		{model: "deepseek-reasoner", mode: CapsModeAlways, values: []string{ThinkingMedium}},		// 只有开关,强度档折叠
+		{model: "glm-5.3", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		{model: "doubao-seed-2-1-pro-260915", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		{model: "kimi-k2", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
+		// 小米 MiMo:只有开关,官方示例即 thinking.type=disabled 关闭
+		{model: "mimo-v2.6-pro-ultraspeed", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
+		{model: "mimo-v2.6-flash", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
+		// 智谱旧版:只有开关
+		{model: "glm-4.6", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
+		// GLM-5.2:开关 + 强度档
+		{model: "glm-5.2", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
 		// 未收录:off 档写作「跟随默认」(不承诺关闭),选择不生效但下拉仍可用
 		{model: "claude-opus-5-5", mode: CapsModeNone, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		{model: "custom-model-x", mode: CapsModeNone, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
@@ -121,6 +127,30 @@ func TestThinkingCapsMatchesParams(t *testing.T) {
 		}
 		if !realOff && injected {
 			t.Fatalf("%s: 下拉写「%s」但 off 档仍下发了参数", model, off.Label)
+		}
+	}
+}
+
+// TestMiMoThinkingParam 小米 MiMo 必须能真正关闭思考:官方 chat/completions
+// 示例即 {"thinking":{"type":"disabled"}}。曾经整族漏登记,导致下拉第一项
+// 显示「跟随默认」且任何档位都不下发参数(用户报的就是这个)。
+func TestMiMoThinkingParam(t *testing.T) {
+	for _, model := range []string{"mimo-v2.6-pro-ultraspeed", "mimo-v2.6-flash", "mimo-v2.6-pro"} {
+		off := ThinkingParamFor(model, ThinkingOff)
+		if off == nil {
+			t.Fatalf("%s: 关闭档没有下发任何参数", model)
+		}
+		th, ok := off["thinking"].(map[string]any)
+		if !ok || th["type"] != "disabled" {
+			t.Fatalf("%s: 关闭档参数 = %v,期望 thinking.type=disabled", model, off)
+		}
+		on := ThinkingParamFor(model, ThinkingHigh)
+		if th, ok := on["thinking"].(map[string]any); !ok || th["type"] != "enabled" {
+			t.Fatalf("%s: 开启档参数 = %v,期望 thinking.type=enabled", model, on)
+		}
+		// MiMo 现阶段不分推理强度:不该凭空下发 reasoning_effort
+		if _, has := on["reasoning_effort"]; has {
+			t.Fatalf("%s: MiMo 不分强度档,不应下发 reasoning_effort", model)
 		}
 	}
 }

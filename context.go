@@ -258,8 +258,14 @@ func splitMessageTurns(messages []map[string]any) [][]map[string]any {
 	return turns
 }
 
-// isSummaryMessage 判断消息是否为压缩摘要占位(摘要块 + 固定前缀)。
-// 角色兼容 system(现行注入方式)与 user(旧版本写进历史的摘要块)。
+// isSummaryMessage 判断消息是否为压缩摘要占位。
+// 摘要块统一由 agent.SummaryBlock 构造(user 角色 + 固定前缀),其后紧跟着
+// 一条固定 assistant 确认。
+//
+// 注意「共用形态」不等于「同一机制」:阈值压缩(工具调用回合内越过阈值时触发,
+// 目的是让任务继续跑下去)与轮末压缩(一轮结束后触发,目的是保证下一轮的上下文
+// 质量)是两件独立的事,只在「摘要存在哪、怎么呈现」上共用一套代码路径。
+// 不要把它们合并成一个概念或一个开关。
 func isSummaryMessage(m map[string]any) bool {
 	return agent.IsSummaryBlock(m)
 }
