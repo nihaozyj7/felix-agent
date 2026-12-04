@@ -11,6 +11,9 @@ const (
 	// DefaultContextTokens 兜底上下文上限(宿主解析 auto 后传入,此处仅防未传)。
 	DefaultContextTokens = 131072
 	// SummaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩。
+	// 摘要块以 system 角色注入(它是背景事实,不是用户这一次说的话):若用 user 角色,
+	// 它会被 MergeAdjacentUsers 和本轮请求合并成同一条 user 消息,
+	// 模型就会把摘要当成用户当前的要求来回应。
 	SummaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
 	// ContinuePrompt 空 prompt 续跑时的兜底提示(历史末尾没有待回应的 user/tool 才用)。
 	ContinuePrompt = "请继续。"
@@ -152,7 +155,10 @@ func buildAgentMessages(history []ChatMsg, compactedSummary string, compactedCou
 	}
 	messages := make([]map[string]any, 0, len(history)+4)
 	if strings.TrimSpace(compactedSummary) != "" {
-		messages = append(messages, map[string]any{"role": "user", "content": SummaryMsgPrefix + "\n" + compactedSummary})
+		/* system 角色:摘要块是「已发生的事实」背景,不是用户这次说的话。
+		 * 用 user 角色时它会被 MergeAdjacentUsers 与本轮请求合并成一条消息,
+		 * 模型容易把摘要内容当成当前要执行的要求。 */
+		messages = append(messages, map[string]any{"role": "system", "content": SummaryMsgPrefix + "\n" + compactedSummary})
 	}
 	for _, m := range history {
 		switch m.Role {

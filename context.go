@@ -258,10 +258,11 @@ func splitMessageTurns(messages []map[string]any) [][]map[string]any {
 	return turns
 }
 
-// isSummaryMessage 判断消息是否为压缩摘要占位(user 消息 + 固定前缀)
+// isSummaryMessage 判断消息是否为压缩摘要占位(摘要块 + 固定前缀)。
+// 角色兼容 system(现行注入方式)与 user(旧版本写进历史的摘要块)。
 func isSummaryMessage(m map[string]any) bool {
 	role, _ := m["role"].(string)
-	if role != "user" {
+	if role != "system" && role != "user" {
 		return false
 	}
 	c, _ := m["content"].(string)
@@ -512,7 +513,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,避免出现两段摘要。
 	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+1)
 	if s := strings.TrimSpace(summary); s != "" {
-		merged = append(merged, map[string]any{"role": "user", "content": agent.SummaryMsgPrefix + "\n" + s})
+		merged = append(merged, map[string]any{"role": "system", "content": agent.SummaryMsgPrefix + "\n" + s})
 	} else {
 		// 摘要生成失败:保留旧摘要块原样,信息不丢(与拼接式更新的失败保底一致)
 		for _, t := range turns[:start] {

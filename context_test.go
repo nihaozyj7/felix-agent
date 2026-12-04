@@ -376,45 +376,58 @@ func TestBuildAgentMessages(t *testing.T) {
 		t.Errorf("prompt 应追加在末尾")
 	}
 	assertAlternating(msgs)
-	// 摘要复用:前 2 条被覆盖,摘要块与 q2 合并(前缀保护不失效),再 + a2 + prompt
+	// 摘要复用:前 2 条被覆盖;摘要块是独立的 system 消息(背景事实,不是用户这一次说的话),
+	// 不再与紧随的 user 合并 → 摘要(system) + q2 + a2 + prompt
 	msgs2 := agent.BuildAgentMessages(history, "早期摘要", 2, "q3")
-	if len(msgs2) != 3 {
-		t.Fatalf("摘要复用时消息数 = %d, want 3(摘要+q2 合并块 + a2 + prompt)", len(msgs2))
+	if len(msgs2) != 4 {
+		t.Fatalf("摘要复用时消息数 = %d, want 4(摘要块 + q2 + a2 + prompt)", len(msgs2))
 	}
 	if !isSummaryMessage(msgs2[0]) {
-		t.Errorf("首条应为摘要块(合并后前缀仍在)")
+		t.Errorf("首条应为摘要块")
 	}
-	if !strings.Contains(msgs2[0]["content"].(string), "q2") {
-		t.Errorf("合并块应含 q2")
+	if role, _ := msgs2[0]["role"].(string); role != "system" {
+		t.Errorf("摘要块应以 system 角色注入, got %q", role)
 	}
-	if msgs2[1]["content"] != "a2" {
-		t.Errorf("第 2 条应为 a2")
+	if strings.Contains(msgs2[0]["content"].(string), "q2") {
+		t.Errorf("摘要块不应与后续 user 消息合并, got %q", msgs2[0]["content"])
 	}
-	if msgs2[2]["content"] != "q3" {
+	if msgs2[1]["content"] != "q2" {
+		t.Errorf("第 2 条应为 q2")
+	}
+	if msgs2[2]["content"] != "a2" {
+		t.Errorf("第 3 条应为 a2")
+	}
+	if msgs2[3]["content"] != "q3" {
 		t.Errorf("末尾应为 prompt q3")
 	}
 	assertAlternating(msgs2)
-	// count ≥ 历史长度:摘要块与 prompt 合并为单条(前缀仍在)
+	// count ≥ 历史长度:整段历史被摘要覆盖,序列 = 摘要块(system) + prompt
 	msgs3 := agent.BuildAgentMessages(history, "早期摘要", 10, "q3")
-	if len(msgs3) != 1 {
-		t.Fatalf("count 超长时消息数 = %d, want 1(摘要+prompt 合并)", len(msgs3))
+	if len(msgs3) != 2 {
+		t.Fatalf("count 超长时消息数 = %d, want 2(摘要块 + prompt)", len(msgs3))
 	}
 	if !isSummaryMessage(msgs3[0]) {
-		t.Errorf("合并后首条仍应为摘要块(前缀保护)")
+		t.Errorf("首条应为摘要块")
 	}
-	if !strings.Contains(msgs3[0]["content"].(string), "q3") {
-		t.Errorf("合并块应含 prompt 文本")
+	if strings.Contains(msgs3[0]["content"].(string), "q3") {
+		t.Errorf("摘要块不应与 prompt 合并")
 	}
-	// 空消息跳过 + 连续 user(含摘要块)全部合并为单条
+	if msgs3[1]["content"] != "q3" {
+		t.Errorf("末尾应为 prompt q3")
+	}
+	// 空消息跳过 + 连续 user 合并为单条;摘要块单独一条(system 不与 user 合并)
 	msgs4 := agent.BuildAgentMessages([]ChatMsg{
 		{Role: "assistant", Content: ""}, // 空消息跳过
 		{Role: "user", Content: "q1"},
 		{Role: "user", Content: "q2"},
 	}, "摘要", 0, "q3")
-	if len(msgs4) != 1 {
-		t.Fatalf("空消息/合并场景消息数 = %d, want 1(全部 user 合并)", len(msgs4))
+	if len(msgs4) != 2 {
+		t.Fatalf("空消息/合并场景消息数 = %d, want 2(摘要块 + 合并后的 user)", len(msgs4))
 	}
-	merged := msgs4[0]["content"].(string)
+	if !isSummaryMessage(msgs4[0]) {
+		t.Errorf("首条应为摘要块")
+	}
+	merged := msgs4[1]["content"].(string)
 	if !strings.Contains(merged, "q1") || !strings.Contains(merged, "q2") || !strings.Contains(merged, "q3") {
 		t.Errorf("合并块应包含 q1/q2/q3, got %q", merged)
 	}
