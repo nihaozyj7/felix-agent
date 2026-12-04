@@ -24,3 +24,15 @@ func TestBasePromptLength(t *testing.T) {
 		t.Error("常驻 base 不应包含 markdown 代码围栏")
 	}
 }
+
+// 工具调用约定:模型 84% 的轮次只发一个工具调用,任务耗时 ≈ 轮数 × 单轮往返,
+// 所以 base 里要明确「互不依赖的调用放进同一批发出」。引擎只对 read/grep/glob/ls
+// 真并发,其余同批仍串行执行但只花一次模型往返,正文只说「同一批」不说「并发」。
+func TestBasePromptToolBatching(t *testing.T) {
+	base := builtinPromptDefault(agent.PromptBase)
+	for _, want := range []string{"工具调用", "同一批", "read", "edit"} {
+		if !strings.Contains(base, want) {
+			t.Fatalf("base 缺少同批工具调用说明 %q", want)
+		}
+	}
+}
