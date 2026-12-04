@@ -35,6 +35,7 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
+import { buildRoundDigest } from './utils/roundDigest';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -868,6 +869,39 @@ const sendPrompt = (
       });
   };
 
+  /* 轮末压缩(设置里 roundCompact 开启时):一轮任务完成后把本轮并进会话摘要,
+   * 下一轮请求就只剩 system + 摘要 + 用户消息,不再带历史原文。
+   *
+   * 覆盖条数在 done 这一刻快照:排队的消息可能几百毫秒内就开下一轮,那时再读
+   * 会把新消息也算进「已覆盖」。摘要生成失败(空串)时不写回任何状态 —— 历史
+   * 照旧带原文,宁可多花 token 也不能因为摘要失败把历史抹掉。 */
+  const compactRound = () => {
+    if (!settings.value.roundCompact) return;
+    const goApi = window.go?.main?.App;
+    if (!goApi?.CompactRound) return;
+    const convNow = chat.value.conversations.find((c) => c.id === convId);
+    if (!convNow) return;
+    const countNow = toHistory(convNow.messages).length;
+    const prevSummary = convNow.compacted?.summary || '';
+    /* 没有任何新的可覆盖内容(例如续跑同一个气泡):不必重复压缩 */
+    if (countNow <= (convNow.compacted?.count || 0)) return;
+    /* 等一拍:done 之后数据层才把最后一段落进消息(与自动版本提交同一时机) */
+    window.setTimeout(() => {
+      const aiNow = chat.value.conversations
+        .find((c) => c.id === convId)
+        ?.messages.find((m) => m.id === aiMsgId);
+      if (!aiNow) return;
+      const { digest, toolCalls } = buildRoundDigest(prompt, aiNow);
+      goApi
+        .CompactRound(convId, prevSummary, digest, toolCalls)
+        .then((summary) => {
+          if (!summary || !summary.trim()) return;
+          patchConv(convId, { compacted: { summary, count: countNow } });
+        })
+        .catch(() => undefined);
+    }, 200);
+  };
+
   /* 已提示过「关闭自动版本快照」的对话(见 git_scale.go 的规模熔断):只提示一次 */
   const scaleWarned = new Set<string>();
 
@@ -953,6 +987,8 @@ const sendPrompt = (
         player.markDone(ev);
         /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
         generateMeta();
+        /* 轮末压缩(开关开启时):把本轮并进摘要,下一轮只剩摘要 + 用户消息 */
+        compactRound();
         /* 任务完成提示音(开关开启时) */
         if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
         break;

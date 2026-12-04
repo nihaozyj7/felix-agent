@@ -11,6 +11,9 @@ const (
 	// DefaultContextTokens 兜底上下文上限(宿主解析 auto 后传入,此处仅防未传)。
 	DefaultContextTokens = 131072
 	// SummaryMsgPrefix 摘要消息的 content 前缀:用于识别,摘要块永不被再次压缩。
+	// 摘要块以 user 角色注入,其后紧跟一条固定 assistant 确认(见 SummaryAckPrompt):
+	// 若只靠 MergeAdjacentUsers 把摘要与本轮请求拼成同一条 user 消息,模型会把
+	// 摘要内容当成用户当前的要求来回应。
 	SummaryMsgPrefix = "(上下文摘要,由旧对话压缩而来)"
 	// SummaryAckPrompt 摘要块之后那条固定 assistant 确认消息的正文。
 	//

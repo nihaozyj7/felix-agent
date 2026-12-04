@@ -258,7 +258,8 @@ func splitMessageTurns(messages []map[string]any) [][]map[string]any {
 	return turns
 }
 
-// isSummaryMessage 判断消息是否为压缩摘要占位(user 消息 + 固定前缀)
+// isSummaryMessage 判断消息是否为压缩摘要占位(摘要块 + 固定前缀)。
+// 角色兼容 system(现行注入方式)与 user(旧版本写进历史的摘要块)。
 func isSummaryMessage(m map[string]any) bool {
 	return agent.IsSummaryBlock(m)
 }
