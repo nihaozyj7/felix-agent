@@ -24,6 +24,7 @@ import { useSendQueue } from './composables/useSendQueue';
 import { pruneImageThumbs } from './composables/useImageThumbs';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { useAttachments } from './composables/useAttachments';
+import { useBgTasks } from './composables/useBgTasks';
 import { useUiDialogs } from './composables/useUiDialogs';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
@@ -272,8 +273,16 @@ const activeFormCountdown = computed(() =>
   activeFormAsk.value ? formCountdowns.value[activeFormAsk.value.callId] ?? 0 : 0
 );
 
-/** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答),会话列表据此显示等待状态 */
-const waitingConvIds = computed(() => {
+/* 后台任务(命令工具 background:true 的长驻进程):状态栏的指示器与任务列表共用这一份轮询 */
+const {
+  tasks: bgTasks,
+  runningCount: bgRunningCount,
+  busyId: bgBusyId,
+  error: bgError,
+  kill: killBgTask,
+} = useBgTasks(() => activeId.value || '');
+
+/** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答),会话列表据此显示等待状态 */const waitingConvIds = computed(() => {
   const s = new Set<string>();
   for (const cid of Object.keys(toolAsks.value)) s.add(cid);
   for (const cid of Object.keys(formAsks.value)) s.add(cid);
@@ -315,6 +324,17 @@ const convThinking = computed<ThinkingLevel>(() =>
 const thinkingCaps = ref<ThinkingCaps | null>(null);
 /** 已查过的模型能力缓存(来回切模型不重复请求) */
 const thinkingCapsCache = new Map<string, ThinkingCaps>();
+/** 取任意模型的思考能力(输入区级联下拉要预览每个模型的档位,与当前模型共用同一份缓存) */
+async function fetchThinkingCaps(name: string): Promise<ThinkingCaps | null> {
+  if (!name) return null;
+  const hit = thinkingCapsCache.get(name);
+  if (hit) return hit;
+  const fn = window.go?.main?.App?.ThinkingCaps;
+  if (!fn) return null; // 纯浏览器预览:回退前端通用四档
+  const res = await fn(name).catch(() => null);
+  if (res) thinkingCapsCache.set(name, res);
+  return res ?? null;
+}
 async function loadThinkingCaps(name: string): Promise<void> {
   if (!name) {
     thinkingCaps.value = null;
@@ -325,11 +345,8 @@ async function loadThinkingCaps(name: string): Promise<void> {
     thinkingCaps.value = hit;
     return;
   }
-  const fn = window.go?.main?.App?.ThinkingCaps;
-  if (!fn) return; // 纯浏览器预览:回退前端通用四档
-  const res = await fn(name).catch(() => null);
+  const res = await fetchThinkingCaps(name);
   if (!res) return;
-  thinkingCapsCache.set(name, res);
   /* 等响应期间可能已经切了模型:只有仍是当前模型才落盘显示 */
   if (model.value === name) thinkingCaps.value = res;
 }
@@ -1921,6 +1938,7 @@ const toggleTheme = () =>
       :on-open-workspace-with="openWorkspaceWith"
       :on-model-change="changeModel"
       :on-thinking-change="changeThinking"
+      :on-load-caps="fetchThinkingCaps"
       :auto-approve="activeAutoApprove"
       :on-auto-approve-change="changeAutoApprove"
       :on-send="sendMessage"
@@ -1974,6 +1992,11 @@ const toggleTheme = () =>
     :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
     :ctx-budget="ctxBudget"
+    :bg-tasks="bgTasks"
+    :bg-running-count="bgRunningCount"
+    :bg-busy-id="bgBusyId"
+    :bg-error="bgError"
+    :on-kill-bg-task="killBgTask"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

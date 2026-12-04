@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
-import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, VideoIcon } from './icons';
+import { type AttachMode, type ThinkingCaps, type ThinkingLevel, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
+import { AttachIcon, FileIcon, FolderIcon, ImageIcon, SendIcon, StopIcon, VideoIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
+import ModelPicker from './ModelPicker.vue';
 import ComposerHints from './ComposerHints.vue';
 import { middleEllipsis } from '../utils/attachName';
 import { filterSlashCommands } from '../utils/slashCommands';
@@ -31,8 +32,8 @@ const props = defineProps<{
   attachOrder: string[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
-  /** 对话导航浮层开关 */
-  onToggleNav: () => void;
+  /** 取任意模型的思考能力(级联下拉预览各模型档位用;与当前模型同源缓存) */
+  onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** 自动批准开关(仅当前对话):勾选后自动同意所有审批项,AI 提问 5 分钟后自动跳过 */
   autoApprove: boolean;
   onAutoApproveChange: (on: boolean) => void;
@@ -58,50 +59,6 @@ const props = defineProps<{
   /** 大段纯文本粘贴:交给宿主落盘成工作区文件,消息里只带路径(不长期占上下文、随时可读可改) */
   onPasteText: (text: string) => Promise<void> | void;
 }>();
-
-/* ---------- 思考档位选择(下拉框,按当前模型自适应) ---------- */
-/** 可选档位:后端按模型能力给出(取不到时回退通用四档)。
- *  当前档位不在可选项里时(例如从能关思考的模型切到关不掉的模型)追加一项
- *  「不适用」只用于显示,避免下拉框里没有任何选中项;请求仍按原档位下发,
- *  后端会降级处理(未收录模型的参数一律不注入,即服务端默认)。 */
-const thinkingOptions = computed<ThinkingOption[]>(() => {
-  const caps = props.thinkingCaps;
-  const base: ThinkingOption[] = caps && caps.options.length ? caps.options : THINKING_LEVELS.map((o) => ({ ...o }));
-  if (base.some((o) => o.value === props.thinking)) return base;
-  const level = THINKING_LEVELS.find((o) => o.value === props.thinking);
-  return [
-    ...base,
-    {
-      value: props.thinking,
-      label: level?.label || props.thinking,
-      short: '默认',
-      desc: '该模型不支持此档位,按服务端默认处理',
-    },
-  ];
-});
-
-/** 后端档位名 → 下拉里的短名(「中强度」→「中」、「开启思考」→「开」) */
-const THINK_LEVEL_NAME: Record<string, string> = {
-  低强度: '低',
-  中强度: '中',
-  高强度: '高',
-  开启思考: '开',
-};
-
-/** 下拉框显示文案:取消左侧「思考」标签后,文案要自己说清楚是什么。
- *  off 档保留后端的原始措辞(「关闭思考」/「跟随默认」),其余档统一写成「思考程度: 中」 */
-const thinkDisplay = (o: ThinkingOption): string =>
-  o.value === 'off' ? o.label : `思考程度: ${THINK_LEVEL_NAME[o.label] ?? o.label}`;
-
-/** 当前档位的悬浮说明:label + 该档实际下发什么 */
-const optionTitle = (o: ThinkingOption): string => (o.desc ? `${o.label}:${o.desc}` : o.label);
-
-/** 整组的悬浮说明:优先用后端给的模型专属说明(为什么不可关闭/选了会怎样) */
-const thinkingTitle = computed(() => {
-  const note = props.thinkingCaps?.note;
-  const tail = '只对当前对话生效;是否展示思考内容由回复中是否存在思考过程决定';
-  return note ? `思考强度 · ${note}(${tail})` : `选择该对话请求模型时的思考强度(${tail};部分模型仅支持开关,强度档位会折叠为开/关)`;
-});
 
 const text = ref('');
 /* 正文草稿按对话隔离:切换对话时把当前正文存进旧对话的槽,再恢复目标对话的草稿。
@@ -1160,10 +1117,11 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     </div>
   </div>
   <!-- 输入面板:正文与底部按钮同处一个圆角面板内(参照 ChatGPT / Claude 的 composer)。
-       下排从左到右:添加附件、自动批准 …… 右对齐:对话导航、模型、思考程度、发送。 -->
+       下排从左到右:添加附件、自动批准 …… 右对齐:模型与思考程度(级联)、发送。
+       圆角与聊天气泡一致(.bubble 的 rounded-lg),面板不再比气泡更圆。 -->
   <div
     ref="boxRef"
-    class="relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-xl px-2.5 pt-2 pb-1.5 transition-[border-color] focus-within:border-status"
+    class="relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-lg px-2.5 pt-2 pb-1.5 transition-[border-color] focus-within:border-status"
     :class="{ 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }"
     @dragenter="onDragOver"
     @dragover="onDragOver"
@@ -1177,7 +1135,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
-         左组=附件/自动批准,右组=对话导航/模型/思考程度/发送;空间不足时右组整体换到第二行并右对齐。 -->
+         左组=附件/自动批准,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
+         对话导航不在本条内:它挪到消息区右侧的位置指示器顶部(见 ChatNavRail.vue)。 -->
     <div class="flex flex-wrap items-center gap-1 text-[11px] tracking-[0.02em] text-text-secondary">
       <div class="flex min-w-0 items-center gap-1">
       <div ref="attachWrapRef" class="relative flex-none">
@@ -1230,38 +1189,17 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       </label>
       </div>
       <div class="ml-auto flex min-w-0 items-center gap-1">
-      <button class="inline-flex flex-none items-center gap-1 h-6 px-1.75 rounded border border-border text-[11px] tracking-[0.02em] text-text transition-colors hover:bg-button-hover hover:text-text-button-hover" title="查看对话记录,点击跳转到对应消息" aria-label="对话导航" @click="onToggleNav">
-        <NavIcon />
-        对话导航
-      </button>
-      <!-- 模型:宽度固定(长名字省略),避免切换模型时整排按钮左右乱窜 -->
-      <span class="relative inline-flex flex-none items-center" :title="`切换模型(当前:${model || '未配置'})`">
-        <select class="appearance-none font-[inherit] w-[124px] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status" :value="model" @change="onModelChange(($event.target as HTMLSelectElement).value)" aria-label="选择模型">
-          <option v-if="modelOptions.length === 0" value="" disabled>
-            未配置模型,请到设置添加
-          </option>
-          <option v-for="m in modelOptions" :key="m" :value="m">
-            {{ m }}
-          </option>
-        </select>
-        <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
-      </span>
-      <!-- 思考档位:下拉框(可选档位/措辞由当前模型能力决定,见 thinkingOptions)。
-           样式与左侧「模型」下拉同源,避免两种控件风格混排;改由选项文案自解释(「思考程度: 中」/「关闭思考」,见 thinkDisplay)。
-            宽度按最长文案固定,避免切换档位时控件宽度跳动 -->
-      <span class="relative inline-flex flex-none items-center" :title="thinkingTitle">
-        <select
-          class="appearance-none font-[inherit] w-[104px] text-[11px] tracking-[0.02em] text-text bg-default border border-border rounded h-6 pl-2 pr-5.5 cursor-pointer transition-[border-color] hover:border-text-secondary focus-visible:outline focus-visible:outline-status"
-          :value="thinking"
-          aria-label="思考程度"
-          @change="onThinkingChange(($event.target as HTMLSelectElement).value as ThinkingLevel)"
-        >
-          <option v-for="o in thinkingOptions" :key="o.value" :value="o.value" :title="optionTitle(o)">
-            {{ thinkDisplay(o) }}
-          </option>
-        </select>
-        <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
-      </span>
+      <!-- 模型与思考程度:级联合并成一个控件(见 ModelPicker.vue)。
+           左列点模型 = 切模型并取该模型第一档思考程度;右列选具体档位。 -->
+      <ModelPicker
+        :model="model"
+        :model-options="modelOptions"
+        :thinking="thinking"
+        :thinking-caps="thinkingCaps"
+        :on-model-change="onModelChange"
+        :on-thinking-change="onThinkingChange"
+        :on-load-caps="onLoadCaps"
+      />
       <!-- 同一个位置只有一个按钮,按「输入框是否有内容 + 是否正在接收回复」切换三态:
        *   有内容 + 空闲    → 发送(主色,不呼吸)
        *   有内容 + 接收中  → 排队发送(主色,呼吸)本轮不被打断,消息入队等本轮结束自动发出
