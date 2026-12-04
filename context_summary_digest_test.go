@@ -51,6 +51,54 @@ func TestSummaryInputDigest(t *testing.T) {
 	}
 }
 
+// TestBuildCompactionSummaryKeepsToolTail 摘要输入里较长的工具结果必须保留尾部:
+// 命令失败与编译报错都在尾部,只留头部 800 字会让摘要丢掉「踩过的坑」。
+func TestBuildCompactionSummaryKeepsToolTail(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+
+	var mu sync.Mutex
+	var prompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		mu.Lock()
+		if len(req.Messages) > 0 {
+			prompt = req.Messages[len(req.Messages)-1].Content
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"摘要"}}]}`)
+	}))
+	defer srv.Close()
+
+	app := &App{}
+	head := "命令:go test ./... (工作目录 D:\\proj)"
+	tail := "FAIL: agent/loop_test.go:42: 期望 3 个 goroutine,实际 5 个"
+	toolOut := head + "\n" + strings.Repeat("ok  felix/agent  0.4s\n", 2000) + tail
+	if got := app.buildCompactionSummary(context.Background(), srv.URL, "k", "m", []map[string]any{
+		{"role": "tool", "content": toolOut},
+	}); got != "摘要" {
+		t.Fatalf("摘要结果 = %q", got)
+	}
+	mu.Lock()
+	sent := prompt
+	mu.Unlock()
+	if !strings.Contains(sent, head) {
+		t.Error("prompt 应保留工具输出的开头(命令与参数)")
+	}
+	if !strings.Contains(sent, tail) {
+		t.Error("prompt 应保留工具输出的结尾(失败结论)")
+	}
+	if !strings.Contains(sent, "省略") {
+		t.Error("中段应有省略标记")
+	}
+}
+
 // TestBuildCompactionSummaryKeepsTail 摘要请求实际发送的 prompt 里保留尾部内容,
 // 并写入 compact_summary 埋点(记录 input/kept 字符数)。
 func TestBuildCompactionSummaryKeepsTail(t *testing.T) {

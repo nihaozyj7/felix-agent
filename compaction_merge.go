@@ -25,6 +25,10 @@ import (
 // compactionAppendHeader 追加段的小标题(固定文本,不随次数变化)。
 const compactionAppendHeader = "【更早对话的压缩摘要】"
 
+// summaryAppendReserve 预估「本次追加一段」会新增的字符数(小标题 + 摘要正文留量),
+// 用来提前判断合并后是否必然超过 summaryRollupChars,避免先白跑一次摘要调用。
+const summaryAppendReserve = 600
+
 // summaryText 取出摘要块消息的正文(去掉固定前缀标记)。
 func summaryText(m map[string]any) string {
 	c, _ := m["content"].(string)
@@ -54,10 +58,27 @@ func compactStopAt(_ context.Context, target int) int {
 // 超过 summaryRollupChars 时整体重写(把多段摘要再压成一段)。
 func (a *App) mergeCompactionSummary(ctx context.Context, baseURL, apiKey, model, oldSummary string, blocks []map[string]any) string {
 	oldSummary = strings.TrimSpace(oldSummary)
-	add := strings.TrimSpace(a.buildCompactionSummary(ctx, baseURL, apiKey, model, blocks))
 	if oldSummary == "" {
-		return add
+		return strings.TrimSpace(a.buildCompactionSummary(ctx, baseURL, apiKey, model, blocks))
 	}
+	// 预估「旧摘要 + 本次追加」必然超上限:把旧摘要并进摘要输入,一次调用直接生成
+	// 合并摘要。旧实现是「先摘要新块 → 拼接仍超长 → 再调一次模型重写」两次串行调用,
+	// 实测最坏的一次压缩 65s 里有一半花在这第二次(见 compactionSummaryTimeout 注释)。
+	// 合并后的摘要本就要换掉摘要块开头,缓存前缀无从保留,合并成一次调用没有额外代价。
+	if len([]rune(oldSummary))+summaryAppendReserve > summaryRollupChars {
+		rewriteIn := make([]map[string]any, 0, len(blocks)+1)
+		rewriteIn = append(rewriteIn, map[string]any{
+			"role": "user", "content": "【已有摘要,需与新对话合并后重写】\n" + oldSummary,
+		})
+		rewriteIn = append(rewriteIn, blocks...)
+		if shrunk := strings.TrimSpace(a.buildCompactionSummary(ctx, baseURL, apiKey, model, rewriteIn)); shrunk != "" {
+			return shrunk
+		}
+		// 重写失败:旧摘要原样保留。这里不再补发一次普通摘要调用——失败路径上再等一轮
+		// 模型调用正是要削掉的那段静默。
+		return oldSummary
+	}
+	add := strings.TrimSpace(a.buildCompactionSummary(ctx, baseURL, apiKey, model, blocks))
 	if add == "" {
 		// 本次摘要生成失败:旧摘要原样保留(信息不丢,缓存前缀也不动)
 		return oldSummary
@@ -66,12 +87,7 @@ func (a *App) mergeCompactionSummary(ctx context.Context, baseURL, apiKey, model
 	if len([]rune(merged)) <= summaryRollupChars {
 		return merged
 	}
-	// 超长:把多段摘要整体重写成一段(单次模型调用;失败则保留拼接结果)
-	shrunk := strings.TrimSpace(a.buildCompactionSummary(ctx, baseURL, apiKey, model, []map[string]any{
-		{"role": "user", "content": merged},
-	}))
-	if shrunk == "" {
-		return merged
-	}
-	return shrunk
+	// 追加后确实超长(单段摘要异常长):保留拼接结果(信息优先于长度)。下次压缩时
+	// oldSummary 已超限,会直接走上面的「一次性重写」,不会无限累积分段。
+	return merged
 }

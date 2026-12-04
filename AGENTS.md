@@ -20,8 +20,6 @@ go test ./...      # Go 测试(httptest 模拟 API,无需真实 key)
 go test ./... -coverpkg=./... -coverprofile=cover.out  # 覆盖率,必须带 -coverpkg
 cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
-cd frontend; npm run test:queue  # 轮末压缩串行队列单测(node+esbuild,项目无测试框架)
-node scripts/e2e-round-compact.mjs  # 端到端:两轮轮末压缩(先 wails build -o felix-e2e.exe)
 node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思考程度(先 wails build -o felix-verify.exe)
 ```
 
@@ -50,7 +48,7 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 - `memory.go` / `memory_api.go` — 记忆:工作区 `AGENTS.md`(本文件,项目规范)+ `MEMORY.md`(`memory` 工具 `action=add|replace|remove`)+ 全局 `global_memory.md`,均注入 system prompt 稳定前缀。顶栏「上下文」(`ContextPanel.vue`,`GetMemories`/`SaveMemory`)是这三份的用户入口,面板保存后下一轮即生效;`AGENTS.md` 不设体积上限,两份记忆按字节计预算。
 - `skill.go` / `skill_builtin_legacy.go` — 扫 `<skill目录>/*/SKILL.md`,`use_skill` 按需加载;支持一层子技能(带 Parent 字段);内置技能「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`。
 - `mcp.go` / `builtinmcp/` — MCP 客户端(stdio/http/sse/builtin)与内置 MCP server(进程内、免安装);后台心跳 + 断线重连。
-- `round_compact.go` / `agent/microcompact.go` — **两种压缩是两件独立的事,别合并成一个概念或一个开关**:阈值压缩在工具调用回合内每轮判定上下文占用触发(为了当前任务不被超窗打断,`Host.Compact`),轮末压缩在回复交付后触发(为了下一轮上下文质量,设置项 `roundCompact`,关掉不影响任何一轮能否跑完)。两者只共用「摘要存 `compacted.summary`」与「用 `SummaryBlock`+`EnsureSummaryAck` 呈现成摘要块+固定确认」。前端轮末压缩按对话串行排队(`utils/compactQueue.ts`),避免两轮并发写回互相覆盖丢内容。**轮末摘要由只读子 agent 生成**(`summary_agent.go`:非流式带 tools 的循环,白名单 ls/read/grep/glob,直接调 Handler 不经确认条),不做代码拼摘要——代码只能机械累加,重写才需要判断力。
+- `agent/microcompact.go` / `compaction_merge.go` — 上下文压缩:**只有阈值压缩一种**(工具调用回合内每轮判定上下文占用,越过阈值就把旧历史压成摘要,`Host.Compact`,为的是当前任务不被超窗打断),摘要统一用 `SummaryBlock`+`EnsureSummaryAck` 呈现成摘要块+固定确认;旧工具结果另做占位化微压缩。轮末压缩(回复交付后再压一次、`roundCompact`、`CompactRound`)已按用户判断「价值不高」整体移除,不要再加回来。
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。
 - `web_fetch.go` + `webdoc/` — 内置工具里唯一的网页取回能力(MCP 是另一条出网路径);`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
 - `screenshot.go` + `webdoc/screenshot.go` — 给 AI 做**视觉自检**的页面截图(多视口、`fullPage`);截完按模型能力附图,否则交读图模型代看并回填结论。

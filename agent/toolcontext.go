@@ -26,10 +26,6 @@ const (
 	VideoCapableKey  CtxKey = "videoCapable"  // 本轮模型是否支持视频输入(bool)
 	AttachVideosKey  CtxKey = "attachVideos"  // 工具主动附视频收集器(*[]VisionVideo)
 	AttachFilesKey   CtxKey = "attachFiles"   // 工具主动交付文件收集器(*[]Attachment,show_files 用)
-	// SummaryAgentKey 标记「本次工具调用来自轮末摘要子 agent」(bool)。子 agent 复用
-	// 同一批工具实现,但它的上下文里没有主对话历史:凡是依赖「主对话上文已经有什么」
-	// 的优化(如跨轮读取去重)都必须跳过后台子 agent(见根包 readcache.go 的 dedupRead)。
-	SummaryAgentKey CtxKey = "summaryAgent"
 )
 
 // OutsideWriteApproved 判断本次工具调用是否已获用户授权写工作区外路径。
@@ -45,12 +41,6 @@ func Workspace(ctx context.Context) string {
 		return v
 	}
 	return ""
-}
-
-// SummaryAgent 判断本次工具调用是否来自轮末摘要子 agent(后台只读 agent)。
-func SummaryAgent(ctx context.Context) bool {
-	v, _ := ctx.Value(SummaryAgentKey).(bool)
-	return v
 }
 
 // ConvId 取当前对话 id。

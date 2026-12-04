@@ -1079,22 +1079,6 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  轮末压缩<small>一次任务结束后把本轮并进会话摘要,下一轮只带摘要与你的新消息(不带历史原文),用于保证下一轮的上下文质量;与「压缩阈值」那套不同——阈值压缩由引擎在工具调用回合中触发,为的是让当前任务不被超窗打断。代价是每轮多一次摘要调用</small>
-                </div>
-                <div class="setting-ctrl">
-                  <label class="switch" :title="draft.roundCompact ? '点击关闭' : '点击开启'">
-                    <input
-                      type="checkbox"
-                      :checked="draft.roundCompact"
-                      @change="set('roundCompact', ($event.target as HTMLInputElement).checked)"
-                      aria-label="轮末压缩"
-                    />
-                    <span></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
                   通知提示音<small>授权请求 / 问卷提问 / 任务完成时播放不同提示音</small>
                 </div>
                 <div class="setting-ctrl">
@@ -1498,7 +1482,7 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  压缩阈值<small>上下文占比达到该值后,工具调用回合中会自动压缩旧消息以腾出预算,目的是让当前任务继续跑下去(与「轮末压缩」是两件事)</small>
+                  压缩阈值<small>上下文占比达到该值后,工具调用回合中会自动压缩旧消息以腾出预算,目的是让当前任务继续跑下去</small>
                 </div>
                 <div class="setting-ctrl">
                   <input

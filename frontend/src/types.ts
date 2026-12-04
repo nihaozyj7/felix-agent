@@ -558,7 +558,4 @@ export interface Settings {
   autoApproveDefault: boolean;
   /** 平滑流式输出:AI 正文逐字符连续播放;关闭后回到「按整句/短时分批揭示」的旧节奏 */
   smoothStream: boolean;
-  /** 轮末压缩:每轮任务完成后把本轮并进会话摘要,下一轮请求只带 system + 摘要 +
-   *  本轮用户消息(不带历史原文)。默认关闭;开启后每轮多一次摘要模型调用。 */
-  roundCompact: boolean;
 }

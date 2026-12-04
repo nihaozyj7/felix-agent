@@ -78,15 +78,31 @@ func TestCompactionSummaryFallsBackToCurrentModel(t *testing.T) {
 	}
 }
 
-// TestCompactionSummaryPrefersTitleModel 配置了标题/摘要模型时优先用它。
-func TestCompactionSummaryPrefersTitleModel(t *testing.T) {
+// TestCompactionSummaryPrefersCurrentModel 摘要默认跟随当前对话模型:标题模型常用于
+// 短文本(起标题/小摘要),拿它压长对话会把代码与结论细节压掉。
+func TestCompactionSummaryPrefersCurrentModel(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
-	srv, stats := newSummaryServer(t, "标题模型摘要")
+	srv, stats := newSummaryServer(t, "当前模型生成的摘要")
 	app := &App{}
 
 	ctx := context.WithValue(context.Background(), agent.ModelKey, "current-model")
 	messages := compactionTestMessages()
-	if _, _, summary := app.compactMessages(ctx, "ct-title", srv.URL, "k", Settings{TitleModel: "title-model"}, &messages, 1000); summary != "标题模型摘要" {
+	if _, _, summary := app.compactMessages(ctx, "ct-title", srv.URL, "k", Settings{TitleModel: "title-model"}, &messages, 1000); summary != "当前模型生成的摘要" {
+		t.Fatalf("摘要 = %q, want 当前模型生成的摘要", summary)
+	}
+	if model, _ := stats(); model != "current-model" {
+		t.Errorf("摘要请求 model = %q, want current-model(当前对话模型优先)", model)
+	}
+}
+
+// TestCompactionSummaryFallsBackToTitleModel 拿不到当前模型时用标题模型兜底。
+func TestCompactionSummaryFallsBackToTitleModel(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	srv, stats := newSummaryServer(t, "标题模型摘要")
+	app := &App{}
+
+	messages := compactionTestMessages()
+	if _, _, summary := app.compactMessages(context.Background(), "ct-fallback-title", srv.URL, "k", Settings{TitleModel: "title-model"}, &messages, 1000); summary != "标题模型摘要" {
 		t.Fatalf("摘要 = %q, want 标题模型摘要", summary)
 	}
 	if model, _ := stats(); model != "title-model" {

@@ -382,7 +382,7 @@ func TestBuildAgentMessages(t *testing.T) {
 		t.Fatalf("摘要复用时消息数 = %d, want 5(摘要块 + ack + q2 + a2 + prompt)", len(msgs2))
 	}
 	if !isSummaryMessage(msgs2[0]) {
-		t.Errorf("首条应为摘要块")
+		t.Errorf("首条应为摘要块(合并后前缀仍在)")
 	}
 	if !agent.IsSummaryAck(msgs2[1]) {
 		t.Errorf("摘要块之后应为固定 assistant 确认, got %v", msgs2[1])
@@ -406,7 +406,7 @@ func TestBuildAgentMessages(t *testing.T) {
 		t.Fatalf("count 超长时消息数 = %d, want 3(摘要块 + ack + prompt)", len(msgs3))
 	}
 	if !isSummaryMessage(msgs3[0]) {
-		t.Errorf("首条应为摘要块")
+		t.Errorf("合并后首条仍应为摘要块(前缀保护)")
 	}
 	if !agent.IsSummaryAck(msgs3[1]) {
 		t.Errorf("第 2 条应为固定 assistant 确认, got %v", msgs3[1])
