@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"felix/agent"
@@ -76,6 +77,61 @@ func TestMergeCompactionSummaryRollup(t *testing.T) {
 	got := app.mergeCompactionSummary(context.Background(), srv.URL, "k", "m", long, blocks("对话"))
 	if got != "合并后的短摘要" {
 		t.Fatalf("超长应整体重写, got %q", got)
+	}
+}
+
+// countingSummaryServer 记录被调用次数(ok=false 时一律返回 500)。
+func countingSummaryServer(t *testing.T, summary string, ok bool) (*httptest.Server, func() int) {
+	t.Helper()
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		if !ok {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": summary}}},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+}
+
+// TestMergeCompactionSummaryLongOldSingleCall 旧摘要已接近上限时只调一次模型:
+// 回归「先摘要新块、再重写合并」两次串行调用(实测最坏压缩 65s 的一半花在第二次)。
+func TestMergeCompactionSummaryLongOldSingleCall(t *testing.T) {
+	srv, calls := countingSummaryServer(t, "合并后的短摘要", true)
+	app := &App{}
+	long := strings.Repeat("旧", summaryRollupChars)
+	got := app.mergeCompactionSummary(context.Background(), srv.URL, "k", "m", long, blocks("对话"))
+	if got != "合并后的短摘要" {
+		t.Fatalf("got %q, want 合并后的短摘要", got)
+	}
+	if n := calls(); n != 1 {
+		t.Errorf("模型调用次数 = %d, want 1(超限时应一次生成合并摘要)", n)
+	}
+}
+
+// TestMergeCompactionSummaryRewriteFailsKeepsOld 一次性重写失败时保留旧摘要,
+// 且不在失败路径上补发调用(失败再等一轮只会把静默时间翻倍)。
+func TestMergeCompactionSummaryRewriteFailsKeepsOld(t *testing.T) {
+	srv, calls := countingSummaryServer(t, "", false)
+	app := &App{}
+	long := strings.Repeat("旧", summaryRollupChars)
+	if got := app.mergeCompactionSummary(context.Background(), srv.URL, "k", "m", long, blocks("对话")); got != long {
+		t.Fatalf("重写失败应保留旧摘要, got %d 字", len([]rune(got)))
+	}
+	if n := calls(); n != 1 {
+		t.Errorf("模型调用次数 = %d, want 1(失败不补发)", n)
 	}
 }
 

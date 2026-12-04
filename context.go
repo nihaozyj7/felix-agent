@@ -463,7 +463,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 			// 但不带 CoveredCount —— 该字段会触发前端回写已压缩进度,这里只是提示。
 			if h := agent.HostFrom(ctx); h != nil {
 				h.Emit(StreamEvent{Kind: "context_compacted", ConvId: convId, RequestId: agent.RequestId(ctx),
-					Content: "上下文接近上限,正在压缩旧对话摘要(可能需要十几秒)…"})
+					Content: "正在压缩上下文(旧对话交给模型生成摘要,期间无输出是正常的)…"})
 			}
 			summary = a.mergeCompactionSummary(ctx, baseURL, apiKey, summaryModel, oldSummaryText, compactedBlocks)
 		} else {

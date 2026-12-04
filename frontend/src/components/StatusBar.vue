@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, RunIcon, TokenIcon } from './icons';
 import BgTasksPanel from './BgTasksPanel.vue';
 import type { WailsBgTask } from '../wails.d';
@@ -21,6 +21,7 @@ const props = defineProps<{
   /** 上下文压缩阈值(%):占比达到后警示(超阈值时 Go 端会自动压缩旧消息) */
   compressThreshold: number;
   /** 本轮预算口径(Go 每轮下发;有值时阈值刻度按后端口径绘制) */ ctxBudget?: any;
+  /** 压缩开始时间戳(ms):有值时状态栏把「压缩上下文」标签换成实时秒数 */ compactingSince?: number | null;
   /** 点击工作区 → 在资源管理器中打开 */
   onOpenWorkspace: () => void;
   /** 当前对话的后台任务(命令工具 background:true 的长驻进程):状态指示器 + 点开的任务列表 */
@@ -98,6 +99,35 @@ const showTokens = computed(
     (props.usage.inputTokens > 0 || props.usage.outputTokens > 0)
 );
 const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usage?.outputTokens || 0));
+
+/* 压缩进行中的已用秒数:后端摘要压缩是同步模型调用,期间一条事件都没有,
+ * 秒数只能由前端从收到「正在压缩」那一刻自己数(见 App.vue 的 compactingSince)。 */
+const nowMs = ref(0);
+let compactTimer: number | null = null;
+const stopCompactTimer = () => {
+  if (compactTimer !== null) {
+    window.clearInterval(compactTimer);
+    compactTimer = null;
+  }
+};
+watch(
+  () => props.compactingSince,
+  (since) => {
+    stopCompactTimer();
+    if (!since) {
+      nowMs.value = 0;
+      return;
+    }
+    nowMs.value = Date.now();
+    compactTimer = window.setInterval(() => {
+      nowMs.value = Date.now();
+    }, 500);
+  },
+);
+onUnmounted(stopCompactTimer);
+const compactingSeconds = computed(() =>
+  props.compactingSince ? Math.max(0, Math.round((nowMs.value - props.compactingSince) / 1000)) : 0
+);
 
 /* 后台任务面板:点状态栏指示器向上弹出(面板在 BgTasksPanel 里,方向由 direction 指定) */
 const bgPanelOpen = ref(false);
@@ -240,15 +270,19 @@ watch(
         </span>
       </template>
 
-      <!-- 压缩提示(达到阈值时出现,仅提示不可点击) -->
+      <!-- 压缩提示:压缩进行中显示实时秒数(后端同步阻塞、期间无事件),否则仅提示已达阈值 -->
       <span
-        v-if="ctxState === 'over'"
-        class="h-[17px] px-2.5 rounded-[3px] bg-status text-white text-[11px] font-semibold items-center gap-1 tracking-[0.02em]"
-        :class="ctxState === 'over' ? 'flex' : 'hidden'"
-        title="上下文占用已达阈值,继续对话将自动压缩旧消息"
+        v-if="ctxState === 'over' || compactingSince"
+        class="h-[17px] px-2.5 rounded-[3px] bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
+        :title="
+          compactingSince
+            ? `正在压缩旧对话:摘要由模型生成,可能需要十几秒到一分钟(已 ${compactingSeconds} 秒)`
+            : '上下文占用已达阈值,继续对话将自动压缩旧消息'
+        "
       >
         <CompressIcon />
-        压缩上下文
+        <template v-if="compactingSince">压缩中 {{ compactingSeconds }}s</template>
+        <template v-else>压缩上下文</template>
       </span>
     </div>
   </footer>
