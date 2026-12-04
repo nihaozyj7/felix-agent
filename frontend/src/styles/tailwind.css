@@ -290,6 +290,52 @@
   }
   .sb-btn:hover .icon { color: var(--text); }
 
+  /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
+   * 形态参照时间轴刻度:短横线按消息条数等距排列,已读刻度变实、当前刻度加长加亮。
+   * 顶部导航按钮只在 hover 时显色,平时是安静的元信息,不抢正文注意力。 */
+  .nav-rail-btn {
+    @apply flex-none w-4 h-4 flex items-center justify-center rounded text-text-secondary;
+    transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
+  }
+  .nav-rail-btn:hover {
+    background: var(--hover-overlay);
+    color: var(--text);
+  }
+  .nav-rail-btn .icon { width: 12px; height: 12px; }
+
+  .nav-tick {
+    @apply absolute right-0 rounded-full;
+    width: 6px;
+    height: 2px;
+    margin-top: -1px;
+    background: color-mix(in srgb, var(--border) 80%, transparent);
+    cursor: pointer;
+    transition: width 0.12s var(--ease-out-soft), background-color 0.12s var(--ease-out-soft);
+  }
+  /* 用户消息的刻度比 AI 的略粗:一眼能看出问答节奏 */
+  .nav-tick.is-user { width: 8px; height: 2.5px; margin-top: -1.25px; background: color-mix(in srgb, var(--text-secondary) 42%, transparent); }
+  /* 已读(视口已翻过)的刻度变实 */
+  .nav-tick.is-passed { background: var(--text-secondary); }
+  /* 当前阅读位置:加长 + 主色 */
+  .nav-tick.is-active {
+    width: 15px;
+    height: 3px;
+    margin-top: -1.5px;
+    background: var(--status);
+  }
+  .nav-tick:hover { width: 13px; background: var(--text); }
+  .nav-tick.is-last:not(.is-active) { background: var(--text-secondary); }
+
+  /* ---- 对话记录抽屉(ChatNavDrawer.vue):从右侧滑入 ---- */
+  .nav-drawer {
+    animation: nav-drawer-in 0.16s var(--ease-out-soft);
+  }
+  .nav-drawer-veil { animation: nav-drawer-veil-in 0.16s var(--ease-out-soft); }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-drawer,
+    .nav-drawer-veil { animation: none; }
+  }
+
   /* ---- 聊天气泡(.bubble 字号/字体由 theme.css 设置面板机制控制) ---- */
   .bubble {
     @apply rounded-lg px-3 py-2.5 text-sm leading-normal break-words;
@@ -619,7 +665,7 @@
   .composer-drop-flash { animation: composer-drop-flash 520ms ease-out; }
   /* 拖拽悬停时盖在输入框上方的提示层(不拦截拖放事件) */
   .composer-drop-veil {
-    @apply absolute inset-0 flex items-center justify-center rounded-xl text-[11px] tracking-[0.02em] pointer-events-none;
+    @apply absolute inset-0 flex items-center justify-center rounded-lg text-[11px] tracking-[0.02em] pointer-events-none;
     color: var(--status);
     background: color-mix(in srgb, var(--sidebar) 92%, transparent);
     border: 1px dashed color-mix(in srgb, var(--status) 55%, transparent);
@@ -1936,6 +1982,15 @@
 @keyframes tpulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.25; }
+}
+/* 对话记录抽屉(由 .nav-drawer / .nav-drawer-veil 引用):从右侧滑入 */
+@keyframes nav-drawer-in {
+  from { transform: translateX(100%); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes nav-drawer-veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 /* 小圆环加载(由 .proc-spin 引用;当前仅设置弹窗使用) */
 @keyframes proc-spin {
