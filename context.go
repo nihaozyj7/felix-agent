@@ -64,8 +64,15 @@ const (
 	// 用户已能看到等待原因。
 	compactionSummaryTimeout = 45 * time.Second
 	// compactionSummaryMaxTokens 摘要输出上限:摘要只需要「要点 + 缓存路径」,
-	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。
-	compactionSummaryMaxTokens = 2000
+	// 不限制输出会让模型自由发挥,既慢又挤占后续上下文。取 3000:摘要调用本身的
+	// token 成本相对一次压缩带来的全量 cache miss(实测 5 万级)可忽略,压得太狠
+	// 反而丢掉关键结论。
+	compactionSummaryMaxTokens = 3000
+	// summaryPartHeadChars / summaryPartTailChars 摘要输入里普通消息(tool/assistant)
+	// 的裁剪方式:头 + 尾。旧做法只留头部 800 字,而命令失败、编译报错都在尾部,
+	// 摘要于是丢掉「踩过的坑」——恰好是最该跨压缩保留的信息。
+	summaryPartHeadChars = 300
+	summaryPartTailChars = 800
 	// compactionInputHeadChars / compactionInputTailChars 摘要输入的「头 + 尾」保留字符数。
 	// 被压缩的旧对话里,开头是任务目标与约定,结尾是最近进展/待办/失败结论,
 	// 中段多为过程性输出;只留头部会丢掉「刚才做到哪、下一步要做什么」。
@@ -448,9 +455,9 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	if toRemove == 0 && len(removedMsgs) == 0 {
 		return 0, 0, ""
 	}
-	// 摘要模型:优先设置里的标题/摘要模型;未配置时退回当前对话模型(引擎每轮经
-	// ctx 注入 ModelKey)。压缩是「任务不能中断」的必需动作,不能因为没配标题模型
-	// 就退化成「静默丢弃旧历史」——那是压缩质量最差的一种降级。
+	// 摘要模型:优先当前对话模型(能力与风格和本轮一致,且一定可用);拿不到当前模型
+	// 时才回退设置里的标题模型。压缩是「任务不能中断」的必需动作,不能因为没配标题
+	// 模型就退化成「静默丢弃旧历史」——那是压缩质量最差的一种降级。
 	summaryModel := resolveCompactionModel(cfg, agent.Model(ctx))
 
 	// 摘要块拼接式更新:旧摘要原文保留,本次移除的回合单独摘要后追加到尾部
@@ -565,13 +572,23 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 	return out
 }
 
-// resolveCompactionModel 选择摘要生成用的模型:设置里的标题/摘要模型优先,
-// 未配置时退回当前对话模型(空串 = 连当前模型都未知,无法生成摘要)。
+// resolveCompactionModel 选择摘要生成用的模型:优先当前对话模型(能力与风格和本轮
+// 一致,且一定可用),拿不到当前模型时才退回设置里的标题模型(空串 = 无可用模型)。
 func resolveCompactionModel(cfg Settings, currentModel string) string {
-	if m := strings.TrimSpace(cfg.TitleModel); m != "" {
+	if m := strings.TrimSpace(currentModel); m != "" {
 		return m
 	}
-	return strings.TrimSpace(currentModel)
+	return strings.TrimSpace(cfg.TitleModel)
+}
+
+// clipSummaryContent 摘要输入里普通消息的裁剪:保留头 + 尾。头部是命令与调用意图,
+// 尾部是结论/报错,中段过程性输出用一行标记替代。
+func clipSummaryContent(s string, head, tail int) string {
+	r := []rune(s)
+	if len(r) <= head+tail {
+		return s
+	}
+	return string(r[:head]) + fmt.Sprintf("…(省略 %d 字符)…", len(r)-head-tail) + string(r[len(r)-tail:])
 }
 
 // summaryInputDigest 摘要输入的头尾保留:总长超过「头 + 尾」预算时,保留开头
@@ -599,14 +616,14 @@ func (a *App) buildCompactionSummary(ctx context.Context, baseURL, apiKey, model
 		switch role {
 		case "tool":
 			sb.WriteString("[工具结果] ")
-			sb.WriteString(truncate(content, 800))
+			sb.WriteString(clipSummaryContent(content, summaryPartHeadChars, summaryPartTailChars))
 		case "assistant":
 			if _, has := m["tool_calls"]; has {
 				sb.WriteString("[模型调用工具]\n")
 				continue
 			}
 			sb.WriteString("[助手] ")
-			sb.WriteString(truncate(content, 800))
+			sb.WriteString(clipSummaryContent(content, summaryPartHeadChars, summaryPartTailChars))
 		default:
 			sb.WriteString("[用户] ")
 			sb.WriteString(content)
