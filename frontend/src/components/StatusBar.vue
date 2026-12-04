@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, TokenIcon } from './icons';
+import { computed, ref, watch } from 'vue';
+import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, RunIcon, TokenIcon } from './icons';
+import BgTasksPanel from './BgTasksPanel.vue';
+import type { WailsBgTask } from '../wails.d';
 import type { ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
 import type { ModelContexts } from '../utils/context';
@@ -21,6 +23,14 @@ const props = defineProps<{
   /** 本轮预算口径(Go 每轮下发;有值时阈值刻度按后端口径绘制) */ ctxBudget?: any;
   /** 点击工作区 → 在资源管理器中打开 */
   onOpenWorkspace: () => void;
+  /** 当前对话的后台任务(命令工具 background:true 的长驻进程):状态指示器 + 点开的任务列表 */
+  bgTasks?: WailsBgTask[];
+  /** 运行中的后台任务数(指示器徽标) */
+  bgRunningCount?: number;
+  /** 正在结束的任务 id */
+  bgBusyId?: string;
+  bgError?: string;
+  onKillBgTask?: (taskId: string) => void;
 }>();
 
 /** 截断长路径:保留头尾 */
@@ -88,6 +98,19 @@ const showTokens = computed(
     (props.usage.inputTokens > 0 || props.usage.outputTokens > 0)
 );
 const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usage?.outputTokens || 0));
+
+/* 后台任务面板:点状态栏指示器向上弹出(面板在 BgTasksPanel 里,方向由 direction 指定) */
+const bgPanelOpen = ref(false);
+const toggleBgPanel = () => {
+  bgPanelOpen.value = !bgPanelOpen.value;
+};
+/* 任务清空(全部退出/被结束)后自动收起,避免下次出现任务时残留展开态 */
+watch(
+  () => props.bgTasks?.length ?? 0,
+  (n) => {
+    if (n === 0) bgPanelOpen.value = false;
+  },
+);
 </script>
 
 <template>
@@ -105,8 +128,37 @@ const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usag
       </button>
     </div>
 
-    <!-- 右区:用量信息(纯状态显示,不可点击) -->
+    <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
+      <!-- 后台任务:本对话有任务时才出现(运行中的用主色 + 徽标),点开可结束长驻进程。
+           面板向上弹(状态栏在最底部)。 -->
+      <div v-if="(bgTasks?.length ?? 0) > 0" class="relative flex items-center">
+        <button
+          class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
+          :class="bgPanelOpen ? 'bg-hover-overlay text-text' : ''"
+          :title="(bgRunningCount ?? 0) > 0 ? `后台任务:${bgRunningCount} 个运行中(点击管理)` : '后台任务:已全部退出(点击查看退出码)'"
+          aria-label="后台任务"
+          aria-haspopup="dialog"
+          :aria-expanded="bgPanelOpen"
+          @click="toggleBgPanel"
+        >
+          <RunIcon :class="(bgRunningCount ?? 0) > 0 ? 'text-success' : ''" />
+          <span class="num mono">{{ bgRunningCount ?? 0 }}</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden">后台任务</span>
+        </button>
+        <BgTasksPanel
+          v-if="bgPanelOpen"
+          direction="up"
+          :tasks="bgTasks || []"
+          :busy-id="bgBusyId || ''"
+          :error="bgError || ''"
+          :on-kill="(id: string) => onKillBgTask?.(id)"
+          :on-close="() => (bgPanelOpen = false)"
+        />
+      </div>
+
+      <span v-if="(bgTasks?.length ?? 0) > 0 && hasConversation" class="w-px h-[13px] bg-border flex-none mx-1" />
+
       <!-- 消息数 -->
       <span
         class="sb-btn cursor-default"

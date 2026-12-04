@@ -45,6 +45,11 @@ const props = defineProps<{
 const containerRef = ref<HTMLDivElement | null>(null);
 const innerRef = ref<HTMLDivElement | null>(null);
 
+/* 当前阅读位置(下标)上报给父组件:右侧的对话位置指示器(ChatNavRail)据此画「已读/当前」刻度。
+ * 口径:视口顶部往下 1/3 屏(最多 180px)落在哪条消息里,就算正在读哪一条——
+ * 直接用视口顶部会把「刚翻过一屏、下一条只露出一行」判成已读,读数跳得太早。 */
+const emit = defineEmits<{ (e: 'progress', index: number): void }>();
+
 /* ---------- 滚动跟随 ----------
  * 自动跟随不依赖 watch(messages)(布局变化发生在一帧之后,表现就是「有延迟」),
  * 改用 ResizeObserver 直接监听内容区尺寸:内容一长高就在同一帧滚到底。
@@ -192,6 +197,28 @@ const padTop = computed(() =>
 const padBottom = computed(() =>
   virtual.value ? Math.max(0, totalH.value - (offsets.value[range.value.end] ?? totalH.value)) : 0
 );
+
+/** 当前阅读位置的消息下标(见 emit 处的口径说明) */
+const activeIndex = computed(() => {
+  const n = props.messages.length;
+  if (n === 0) return -1;
+  const off = offsets.value;
+  /* 探针 = 视口顶部往下 1/3 屏(最多 180px),与 offsets 同一坐标系:offsets 是「相对内容
+   * 顶部」的距离,其中已含未渲染消息撑起的占位高度(padTop 正是由 offsets[start] 反推出来的),
+   * 而 scrollTop 量的也是同一条内容轴——所以**不能再减 padTop**,否则重复扣一次占位,
+   * 长对话里探针被拉回到前几条消息上(实测滚动到底仍停在第 4 条,刻度指示器永远卡在上半段)。 */
+  const probe = Math.max(0, viewTop.value + Math.min(viewH.value / 3, 180));
+  /* 二分找「顶部 ≤ probe 的最后一条」:滚动时每条消息都算一次,长对话里别做线性扫描 */
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((off[mid] ?? Number.POSITIVE_INFINITY) <= probe) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+});
+watch(activeIndex, (i) => emit('progress', i), { immediate: true });
 
 /** 同步视口位置/尺寸(scroll 与 resize 时调用) */
 const syncViewport = () => {
@@ -525,16 +552,16 @@ watch(
 </script>
 
 <template>
-  <div class="relative flex-1 min-h-0 flex flex-col">
+  <div class="relative flex-1 min-w-0 min-h-0 flex flex-col">
     <div
-      class="flex-1 overflow-y-auto px-[22px] pt-[18px] pb-2.5 scroll"
+      class="flex-1 overflow-y-auto overflow-x-hidden px-[22px] pt-[18px] pb-2.5 scroll"
       ref="containerRef"
       @scroll.passive="handleScroll"
       @wheel.passive="onWheel"
       @touchmove.passive="onTouchMove"
       @felix-detail-toggle="onDetailToggle"
     >
-      <div ref="innerRef" class="min-h-full flex flex-col gap-4">
+      <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-4">
         <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
           <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
           <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Felix 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>

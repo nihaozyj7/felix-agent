@@ -290,9 +290,97 @@
   }
   .sb-btn:hover .icon { color: var(--text); }
 
+  /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
+   * 形态参照时间轴刻度:短横线按**固定间距**排成一串、整体垂直居中(不是拉满整列高度,
+   * 那样消息少时会被拉得很散),总量超出可用高度才抽样;已读变实、当前刻度加长加亮。
+   * 整列平时隐身,鼠标靠近这一列或消息区滚动时才淡入——安静的元信息,不抢正文注意力。
+   * 右边缘留 8px,与下方输入面板的右边缘(Composer 外层 px-2)对齐。 */
+  .nav-rail {
+    @apply relative flex-none select-none flex flex-col justify-end items-end;
+    /* 宽度要容得下 20px 的导航按钮(它比 15px 的刻度串宽,居中后会向左侧溢出) */
+    width: 28px;
+    padding-right: 8px;
+    opacity: 0;
+    transition: opacity 0.18s var(--ease-out-soft);
+  }
+  .nav-rail.is-visible { opacity: 1; }
+  /* 刻度串垂直居中:用 flex 的自动外边距占住上下余量(纯 justify-center 会被按钮高度带偏)。
+   * 按钮以刻度串为锚点绝对定位在其上方,所以要给这里建定位上下文。 */
+  .nav-rail-inner {
+    @apply relative flex flex-col items-end pointer-events-none;
+    margin: auto 0;
+  }
+  .nav-rail.is-visible .nav-rail-inner { pointer-events: auto; }
+  /* 容器宽度固定为最长刻度(15px):基线位置才不随「当前刻度是否在场」左右跳 */
+  .nav-rail-ticks { @apply relative w-[15px] flex flex-col items-end gap-[10px] my-1.5; }
+
+  .nav-rail-btn {
+    @apply flex-none w-5 h-5 flex items-center justify-center rounded text-text-secondary;
+    /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低)。
+     * 水平方向让按钮中心落在刻度串的竖直中轴线上(串宽 15px → 中心距右缘 7.5px,
+     * 按钮宽 20px 故 right = 7.5 - 10 = -2.5px),按钮与刻度才算同一根轴。 */
+    position: absolute;
+    right: -2.5px;
+    bottom: calc(100% + 10px);
+    transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
+  }
+  .nav-rail-btn:hover {
+    background: var(--hover-overlay);
+    color: var(--text);
+  }
+  .nav-rail-btn .icon { width: 13px; height: 13px; }
+
+  /* 刻度尺基線:一条极淡的竖线贯穿整列,刻度才能被读成「时间轴上的刻度」而不是散点 */
+  .nav-rail-ticks::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 6px;
+    width: 1px;
+    background: color-mix(in srgb, var(--border) 75%, transparent);
+  }
+
+  .nav-tick {
+    @apply relative flex-none rounded-full;
+    width: 6px;
+    /* 高度一律 2px:刻度用 flex 依次排列,高度不齐会让相邻间距忽 7 忽 8(抽样步长也算不准)。
+     * 区分度一律靠宽度与颜色,不靠粗细。 */
+    height: 2px;
+    /* 未读刻度:淡但可辨(压在基线上),已读变实、当前加长变主色 */
+    background: color-mix(in srgb, var(--text-secondary) 45%, transparent);
+    cursor: pointer;
+    transition: width 0.12s var(--ease-out-soft), background-color 0.12s var(--ease-out-soft);
+  }
+  /* 用户消息的刻度比 AI 的略长:一眼能看出问答节奏 */
+  .nav-tick.is-user { width: 8px; background: color-mix(in srgb, var(--text-secondary) 62%, transparent); }
+  /* 已读(视口已翻过)的刻度变实 */
+  .nav-tick.is-passed { background: var(--text-secondary); }
+  /* 当前阅读位置:加长 + 主色 */
+  .nav-tick.is-active {
+    width: 15px;
+    background: var(--status);
+  }
+  .nav-tick:hover { width: 13px; background: var(--text); }
+  .nav-tick.is-last:not(.is-active) { background: var(--text-secondary); }
+
+  /* ---- 对话记录抽屉(ChatNavDrawer.vue):从右侧滑入 ---- */
+  .nav-drawer {
+    animation: nav-drawer-in 0.16s var(--ease-out-soft);
+  }
+  .nav-drawer-veil { animation: nav-drawer-veil-in 0.16s var(--ease-out-soft); }
+  @media (prefers-reduced-motion: reduce) {
+    .nav-drawer,
+    .nav-drawer-veil { animation: none; }
+  }
+
   /* ---- 聊天气泡(.bubble 字号/字体由 theme.css 设置面板机制控制) ---- */
   .bubble {
     @apply rounded-lg px-3 py-2.5 text-sm leading-normal break-words;
+    /* anywhere 与 break-words 的换行效果相同,区别在 min-content:break-word 不改变
+     * 内容的最小宽度(一长串无空格文本仍是「一个词」),而 flex 的 min-width:auto 会把
+     * 这个宽度一路撑上去,把整条消息顶出可视区。anywhere 让 min-content 按单字符计算。 */
+    overflow-wrap: anywhere;
   }
   .bubble.user {
     @apply bg-status text-white;
@@ -367,6 +455,9 @@
   }
   .ai-reply-body {
     @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
+    /* 与 .bubble 同理:AI 卡片不在 .bubble 里,长 URL / base64 这类无空格长串要能换行,
+     * 否则 min-content 会把消息与整个消息区撑爆(见 .bubble 处的说明) */
+    overflow-wrap: anywhere;
   }
   /* ---- 引导(回复进行中投递的纠错消息)----
    * 画在 AI 气泡末尾的一行:左侧「引导」小标 + 正文(默认单行截断)+ 投递时刻;
@@ -619,9 +710,9 @@
   .composer-drop-flash { animation: composer-drop-flash 520ms ease-out; }
   /* 拖拽悬停时盖在输入框上方的提示层(不拦截拖放事件) */
   .composer-drop-veil {
-    @apply absolute inset-0 flex items-center justify-center rounded text-[11px] tracking-[0.02em] pointer-events-none;
+    @apply absolute inset-0 flex items-center justify-center rounded-lg text-[11px] tracking-[0.02em] pointer-events-none;
     color: var(--status);
-    background: color-mix(in srgb, var(--default) 92%, transparent);
+    background: color-mix(in srgb, var(--sidebar) 92%, transparent);
     border: 1px dashed color-mix(in srgb, var(--status) 55%, transparent);
   }
   @media (prefers-reduced-motion: reduce) {
@@ -634,7 +725,8 @@
    * 刻意去掉外层盒子的底色/描边/圆角/投影:条目直接坐落在分割线上,不再套一层卡片。
    * 每项只有「图标 + 名字」,hover 高亮并浮出移除按钮;条目多时托盘自身滚动,不无限向上盖住聊天区。 */
   .attach-tray {
-    @apply absolute left-0 right-0 flex items-center gap-1.5 px-1.5;
+    /* 左右内边距与输入面板的外边距(px-2)对齐:条目左缘与面板左缘齐平 */
+    @apply absolute left-0 right-0 flex items-center gap-1.5 px-2;
     bottom: 100%;
     /* 固定单行:溢出不再换行、也不出滚动条,而是折叠成末尾的「+N」(见 Composer 的 measureTray)。
      * overflow:hidden 只用于兜住测量那一帧的瞬时溢出,正常情况不会有条目被裁掉。 */
@@ -653,10 +745,8 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
-    /* 下方两角归零:托盘底边与输入区顶部分割线共线,条目要读作「贴在线上的标签」,
-     * 下方留圆角会在贴线处露出两个缺口。只保上方圆角。 */
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
+    /* 托盘浮在消息区与输入面板之间的空隙上(不再贴着分割线),四角都圆 */
+    border-radius: 4px;
     background: var(--sidebar);
     /* 悬浮底必须是实色:托盘绝对定位浮在消息区之上,半透明的 --hover-overlay 会把下方
      * 聊天气泡的文字透上来,看起来像「字压在附件上」。与预览卡同一套实色底纪律:
@@ -707,7 +797,7 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
-    border-radius: 4px 4px 0 0;
+    border-radius: 4px;
     background: var(--sidebar);
     cursor: pointer;
     /* button 在 flex 容器里 width:auto/fit-content 都会被算成填充宽度(实测吃到 524px),
@@ -1937,6 +2027,15 @@
 @keyframes tpulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.25; }
+}
+/* 对话记录抽屉(由 .nav-drawer / .nav-drawer-veil 引用):从右侧滑入 */
+@keyframes nav-drawer-in {
+  from { transform: translateX(100%); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes nav-drawer-veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 /* 小圆环加载(由 .proc-spin 引用;当前仅设置弹窗使用) */
 @keyframes proc-spin {

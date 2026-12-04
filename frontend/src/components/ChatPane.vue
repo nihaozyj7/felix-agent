@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
-import { segmentsToText } from '../streamModel';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -11,12 +10,12 @@ import {
   LayersIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
-  RunIcon,
 } from './icons';
-import type { WailsBgTask, WailsWorkspaceOpener } from '../wails.d';
+import type { WailsWorkspaceOpener } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
-import BgTasksPanel from './BgTasksPanel.vue';
+import ChatNavRail from './ChatNavRail.vue';
+import ChatNavDrawer from './ChatNavDrawer.vue';
 import ContextPanel from './ContextPanel.vue';
 import ToolAskBar from './ToolAskBar.vue';
 import type { ToolAsk } from './ToolAskBar.vue';
@@ -38,7 +37,6 @@ const props = defineProps<{
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
-  contextTokens: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
@@ -56,6 +54,8 @@ const props = defineProps<{
   onOpenWorkspaceWith: (openerId: string) => void;
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
+  /** 取任意模型的思考能力(输入区级联下拉预览各模型档位用) */
+  onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** 自动批准开关(仅当前对话,透传给输入区) */
   autoApprove: boolean;
   onAutoApproveChange: (on: boolean) => void;
@@ -133,8 +133,10 @@ const props = defineProps<{
  * 关闭由弹层自己处理(遮罩/✕/Esc),按钮只负责打开——弹层的遮罩会盖住本按钮 */
 const ctxPanelOpen = ref(false);
 
-/* 对话导航浮层开关 */
+/* 对话记录抽屉开关(由右侧位置指示器顶部的导航按钮打开,见 ChatNavRail) */
 const navOpen = ref(false);
+/** 当前阅读位置的消息下标(消息列表按视口位置实时上报,用于刻度高亮与抽屉内高亮) */
+const navActiveIndex = ref(0);
 
 /* 「打开工作区」下拉开关:首次展开时才请求 Go 端检测本机 IDE(结果缓存) */
 const openMenuOpen = ref(false);
@@ -153,75 +155,13 @@ const openWorkspaceNow = () => {
   props.onOpenWorkspaceWith(props.workspaceOpener.id);
 };
 
-/* ---------- 后台任务(命令工具 background:true 启动的长驻进程) ----------
- * 列表由本组件轮询维护(按钮上的运行中数量、面板内容共用同一份数据),
- * 避免面板开着/关着各有一处轮询。结束任务走宿主 KillBackgroundTask,
- * 与模型调用 background(action=kill) 同一套终止口径。 */
-const bgTasks = ref<WailsBgTask[]>([]);
-const bgPanelOpen = ref(false);
-const bgBusyId = ref('');
-const bgError = ref('');
-
-/** 运行中的后台任务数(按钮徽标) */
-const runningBgCount = computed(() => bgTasks.value.filter((t) => t.running).length);
-
-/** 拉一次本对话的后台任务快照(浏览器预览模式无 window.go,静默跳过) */
-const refreshBgTasks = async () => {
-  const api = window.go?.main?.App;
-  if (!api?.ListBackgroundTasks || !props.convId) {
-    bgTasks.value = [];
-    return;
-  }
-  try {
-    bgTasks.value = await api.ListBackgroundTasks(props.convId);
-  } catch {
-    /* 轮询失败不打扰用户:下一轮自愈 */
-    return;
-  }
-  // 任务清空(全部退出/被结束)后收起面板,避免下次出现任务时残留展开态
-  if (bgTasks.value.length === 0) bgPanelOpen.value = false;
-};
-
-/** 结束一个后台任务,随后刷新列表 */
-const killBgTask = async (taskId: string) => {
-  const api = window.go?.main?.App;
-  if (!api?.KillBackgroundTask || bgBusyId.value) return;
-  bgBusyId.value = taskId;
-  bgError.value = '';
-  try {
-    await api.KillBackgroundTask(props.convId, taskId);
-  } catch (e) {
-    bgError.value = String((e as Error)?.message || e);
-  } finally {
-    bgBusyId.value = '';
-    await refreshBgTasks();
-  }
-};
-
-const toggleBgPanel = () => {
-  bgPanelOpen.value = !bgPanelOpen.value;
-  if (bgPanelOpen.value) {
-    bgError.value = '';
-    void refreshBgTasks();
-  }
-};
-
-/* 常驻轮询:3 秒一次(数据量极小),切对话时立刻刷新一次 */
-let bgTimer: number | undefined;
-onMounted(() => {
-  void refreshBgTasks();
-  bgTimer = window.setInterval(() => void refreshBgTasks(), 3000);
-});
-onBeforeUnmount(() => {
-  if (bgTimer !== undefined) window.clearInterval(bgTimer);
-});
+/* 切对话:上下文面板里的项目规范/记忆跟着工作区走,换对话必须重开 */
 watch(
   () => props.convId,
   () => {
-    bgPanelOpen.value = false;
-    bgTasks.value = [];
-    void refreshBgTasks();
-    ctxPanelOpen.value = false; // 上下文里的项目规范/记忆跟着工作区走,换对话必须重开面板
+    ctxPanelOpen.value = false;
+    navOpen.value = false;
+    navActiveIndex.value = 0;
   }
 );
 
@@ -245,7 +185,8 @@ defineExpose({ jumpToMsg, focusComposer });
 
 <template>
   <main class="flex-1 min-w-0 flex flex-col min-h-0 relative">
-    <div class="flex-none relative z-20 flex items-center gap-2.5 px-3.5 h-12 border-b border-border">
+    <!-- 面板顶栏:不画下分割线(与消息区连成一片),左右内边距与行内按钮的上下留白同为 10px -->
+    <div class="flex-none relative z-20 flex items-center gap-2.5 px-2.5 h-12">
       <button
         class="icon-btn pane-btn-icon"
         :title="sidebarCollapsed ? '展开历史记录 (Ctrl+B)' : '折叠历史记录 (Ctrl+B)'"
@@ -258,30 +199,6 @@ defineExpose({ jumpToMsg, focusComposer });
       <span class="text-sm font-semibold tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis min-w-0">{{ title }}</span>
       <div class="flex-1 min-w-2"></div>
       <div class="flex-none flex items-center gap-2">
-        <!-- 后台任务:仅当本对话有后台任务时才出现,点开看长驻进程并可手动结束 -->
-        <div v-if="bgTasks.length > 0" class="relative flex items-center">
-          <button
-            class="pane-btn"
-            :class="bgPanelOpen ? 'is-open' : ''"
-            :title="runningBgCount > 0 ? `后台任务(${runningBgCount} 个运行中)` : '后台任务'"
-            aria-label="后台任务"
-            aria-haspopup="dialog"
-            :aria-expanded="bgPanelOpen"
-            @click="toggleBgPanel"
-          >
-            <RunIcon />
-            <span class="pane-btn-label">后台任务</span>
-            <span v-if="runningBgCount > 0" class="bg-task-badge">{{ runningBgCount }}</span>
-          </button>
-          <BgTasksPanel
-            v-if="bgPanelOpen"
-            :tasks="bgTasks"
-            :busy-id="bgBusyId"
-            :error="bgError"
-            :on-kill="killBgTask"
-            :on-close="() => (bgPanelOpen = false)"
-          />
-        </div>
         <!-- 上下文:项目规范(AGENTS.md)、工作区记忆与全局记忆,保存后下一轮即生效 -->
         <div class="relative flex items-center">
           <button
@@ -355,51 +272,48 @@ defineExpose({ jumpToMsg, focusComposer });
         </button>
       </div>
     </div>
-    <MessageList
-      ref="listRef"
-      :conv-id="convId"
-      :messages="messages"
-      :streaming="streaming"
-      :stream-rate="streamRate"
-      :tok-rate="tokRate"
-      :align-target="alignTarget"
-      :on-save-attachment="onSaveAttachment"
-      :on-reveal-attachment="onRevealAttachment"
-      :on-read-attachment="onReadAttachment"
-      :on-read-inline-html="onReadInlineHtml"
-      :on-save-folder="onSaveFolder"
-      :on-regenerate="onRegenerate"
-      :on-revert-here="onRevertHere"
-      :on-fork="onFork"
-      :on-start-edit="onStartEdit"
-      :on-delete-msg="onDeleteMsg"
-      :on-reanswer="onReanswer"
-      :on-continue="onContinue"
-      :on-open-path="onOpenPath"
-    />
-    <template v-if="navOpen">
-      <div class="fixed left-0 right-0 bottom-0 z-25" style="top: var(--titlebar-h, 44px)" @click="navOpen = false" />
-      <div class="absolute right-3 bottom-[132px] w-[340px] max-h-[320px] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] z-30 overflow-hidden">
-        <div class="flex-none px-3 py-2 text-xs font-semibold text-text-secondary border-b border-border">对话记录({{ messages.length }})</div>
-        <div class="flex-1 min-h-0 overflow-y-auto p-1 scroll">
-          <div v-if="messages.length === 0" class="px-3 py-[18px] text-center text-[13px] text-text-secondary">暂无消息</div>
-          <button
-            v-for="m in messages"
-            :key="m.id"
-            class="flex items-start gap-2 w-full text-left px-2 py-1.5 rounded hover:bg-hover-overlay"
-            @click="jumpToMsg(m.id)"
-          >
-            <span
-              class="flex-none mt-px text-[10px] leading-4 rounded px-1.5"
-              :class="m.role === 'user' ? 'text-status bg-[rgba(0,122,204,0.15)]' : 'text-success bg-[rgba(30,142,90,0.15)]'"
-            >{{ m.role === 'user' ? '我' : 'AI' }}</span>
-            <span class="text-xs leading-normal text-text line-clamp-2 break-words">
-              {{ m.role === 'user' ? m.text || '(空)' : segmentsToText(m.segments) || m.text || '(空回复)' }}
-            </span>
-          </button>
-        </div>
-      </div>
-    </template>
+    <!-- 消息区 + 右侧对话位置指示器:刻度条是消息区的一部分(见 ChatNavRail.vue),
+         抽屉盖住的也只是消息区,不压输入区 -->
+    <div class="relative flex-1 min-h-0 flex">
+      <MessageList
+        ref="listRef"
+        :conv-id="convId"
+        :messages="messages"
+        :streaming="streaming"
+        :stream-rate="streamRate"
+        :tok-rate="tokRate"
+        :align-target="alignTarget"
+        :on-save-attachment="onSaveAttachment"
+        :on-reveal-attachment="onRevealAttachment"
+        :on-read-attachment="onReadAttachment"
+        :on-read-inline-html="onReadInlineHtml"
+        :on-save-folder="onSaveFolder"
+        :on-regenerate="onRegenerate"
+        :on-revert-here="onRevertHere"
+        :on-fork="onFork"
+        :on-start-edit="onStartEdit"
+        :on-delete-msg="onDeleteMsg"
+        :on-reanswer="onReanswer"
+        :on-continue="onContinue"
+        :on-open-path="onOpenPath"
+        @progress="(i: number) => (navActiveIndex = i)"
+      />
+      <!-- 位置指示器只在有消息时出现:空对话没有「位置」可言,留一条空刻度反而抢注意力 -->
+      <ChatNavRail
+        v-if="messages.length > 0"
+        :messages="messages"
+        :active-index="navActiveIndex"
+        :on-jump="jumpToMsg"
+        :on-open-drawer="() => (navOpen = true)"
+      />
+      <ChatNavDrawer
+        v-if="navOpen"
+        :messages="messages"
+        :active-index="navActiveIndex"
+        :on-jump="jumpToMsg"
+        :on-close="() => (navOpen = false)"
+      />
+    </div>
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
     <FormPanel
       :form="formAsk"
@@ -422,14 +336,13 @@ defineExpose({ jumpToMsg, focusComposer });
       :thinking="thinking"
       :thinking-caps="thinkingCaps"
       :streaming="streaming"
-      :context-tokens="contextTokens"
       :send-shortcut="sendShortcut"
       :draft-key="convId"
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
+      :on-load-caps="onLoadCaps"
       :auto-approve="autoApprove"
       :on-auto-approve-change="onAutoApproveChange"
-      :on-toggle-nav="() => (navOpen = !navOpen)"
       :on-send="onSend"
       :on-stop="onStop"
       :on-attach="onAttach"

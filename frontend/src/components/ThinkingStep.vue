@@ -45,8 +45,19 @@ const charText = computed(() => {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k 字` : `${n} 字`;
 });
 
-/** 折叠态预览行文本:思考正文压成单行(空白折叠),截断交给 CSS */
-const previewText = computed(() => props.text.replace(/\s+/g, ' ').trim());
+/** 折叠态预览行文本:思考正文压成单行(空白折叠),截断交给 CSS。
+ *
+ *  **必须在 JS 里截到短长度**,不能只靠 CSS 的 max-width + ellipsis:预览行是 nowrap,
+ *  它的 min-content 等于整段思考的宽度;而 CSS 的 max-width 写的是 min(30em, 100%),
+ *  里面的百分比在「父级宽度未定」(气泡是 w-fit)时无法解析,整条声明在 intrinsics
+ *  计算阶段被丢弃 —— 于是上千字的思考把 min-content 顶到几十万 px,一路经由 flex 的
+ *  min-width:auto 把整条消息、消息区撑爆(实测 44 万 px 宽,横向溢出后整页错位,
+ *  滚动时随渲染窗口变化忽宽忽窄,就是用户看到的「闪烁」)。
+ *  截到 120 字后 min-content 只有几百 px,CSS 的 max-width 仍负责视觉截断。 */
+const PREVIEW_MAX_CHARS = 120;
+const previewText = computed(() =>
+  props.text.replace(/\s+/g, ' ').trim().slice(0, PREVIEW_MAX_CHARS)
+);
 
 /** 完成态 meta:思考段分段信息(如「第 2/3 段」)+ 字数 */
 const doneMeta = computed(() => {
