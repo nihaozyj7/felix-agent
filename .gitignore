@@ -76,3 +76,6 @@ promo-slides/voice4.mp3
 promo-slides/voice5.mp3
 promo-slides/voice6.mp3
 promo-slides/win.ps1
+
+# ---- 对话产生的临时粘贴落盘(超阈值粘贴文本),不入版本库 ----
+.felix/pastes/
