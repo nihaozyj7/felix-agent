@@ -552,16 +552,16 @@ watch(
 </script>
 
 <template>
-  <div class="relative flex-1 min-h-0 flex flex-col">
+  <div class="relative flex-1 min-w-0 min-h-0 flex flex-col">
     <div
-      class="flex-1 overflow-y-auto px-[22px] pt-[18px] pb-2.5 scroll"
+      class="flex-1 overflow-y-auto overflow-x-hidden px-[22px] pt-[18px] pb-2.5 scroll"
       ref="containerRef"
       @scroll.passive="handleScroll"
       @wheel.passive="onWheel"
       @touchmove.passive="onTouchMove"
       @felix-detail-toggle="onDetailToggle"
     >
-      <div ref="innerRef" class="min-h-full flex flex-col gap-4">
+      <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-4">
         <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
           <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
           <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Felix 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>

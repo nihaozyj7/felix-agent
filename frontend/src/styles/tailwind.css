@@ -377,6 +377,10 @@
   /* ---- 聊天气泡(.bubble 字号/字体由 theme.css 设置面板机制控制) ---- */
   .bubble {
     @apply rounded-lg px-3 py-2.5 text-sm leading-normal break-words;
+    /* anywhere 与 break-words 的换行效果相同,区别在 min-content:break-word 不改变
+     * 内容的最小宽度(一长串无空格文本仍是「一个词」),而 flex 的 min-width:auto 会把
+     * 这个宽度一路撑上去,把整条消息顶出可视区。anywhere 让 min-content 按单字符计算。 */
+    overflow-wrap: anywhere;
   }
   .bubble.user {
     @apply bg-status text-white;
@@ -451,6 +455,9 @@
   }
   .ai-reply-body {
     @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
+    /* 与 .bubble 同理:AI 卡片不在 .bubble 里,长 URL / base64 这类无空格长串要能换行,
+     * 否则 min-content 会把消息与整个消息区撑爆(见 .bubble 处的说明) */
+    overflow-wrap: anywhere;
   }
   /* ---- 引导(回复进行中投递的纠错消息)----
    * 画在 AI 气泡末尾的一行:左侧「引导」小标 + 正文(默认单行截断)+ 投递时刻;
