@@ -79,6 +79,7 @@ const injectJS = `(async () => {
   /* 轮询 DOM:入口出现/消失、面板展开后的内容都上报(状态变化才报,避免刷屏) */
   let last = '';
   let clicked = false;
+  let barChecked = false;
   let rectPhase = 0;
   const rectOf = (el) => {
     const r = el.getBoundingClientRect();
@@ -91,6 +92,11 @@ const injectJS = `(async () => {
     const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
     const state = (btn ? 'ON ' + norm(btn.innerText) : 'OFF') + ' | ' + (dlg ? 'OPEN ' + norm(dlg.innerText) : 'CLOSED');
     if (state !== last) { last = state; LOG('state ' + state); }
+    /* 面板里不该再有一条占满宽度的进度横杆(用户要求移除),只保留标题栏的 done/total */
+    if (dlg && !barChecked) {
+      barChecked = true;
+      LOG('bar ' + (dlg.querySelector('.bg-progress-track') ? 'YES' : 'NO'));
+    }
 
     /* 位置实测:先量当前窗口,再把窗口缩小重量一次(缩窗后状态栏项会换布局,面板必须重新钳制) */
     if (dlg && rectPhase === 0) {
@@ -233,6 +239,8 @@ try {
   if (!shown.includes('端到端验证任务面板')) {
     failures.push(`面板没渲染出目标行: ${shown}`);
   }
+  const barLine = await waitFor((l) => l.startsWith('bar '), '面板进度条检测');
+  if (barLine.trim() !== 'bar NO') failures.push(`任务面板里仍有进度横杆: ${barLine}`);
 
   /* 3) 位置校验:当前窗口与缩小后的窗口,面板都必须整块在视口内
    *    (旧实现 absolute right-0 相对状态栏按钮定位,窄窗口下左边缘为负 = 被裁掉) */
