@@ -2174,9 +2174,13 @@
      水平静态位置退化成 flex 容器内容盒的起点（窗口左缘），细线就贴到屏幕最左边、
      看上去像「调节线不见了」。热区用负 margin 让它以边界线为中轴（两侧各 2.5px）。 */
   .sidebar-resizer { @apply absolute top-0 bottom-0 w-[5px] z-30 cursor-col-resize; margin-left: -2.5px; }
-  /* 常态不画线(侧栏与会话面板之间不设竖分隔),只在悬停/拖拽时点亮,作为可拖拽的提示 */
+  /* 常态不画线(侧栏与会话面板之间不设竖分隔),只在悬停/拖拽时点亮,作为可拖拽的提示。
+     细线两端各内缩一个 --card-radius:右侧对话面板的左缘是 12px 圆角,线若从容器最顶/最底
+     一直画到底,就会戳出圆角弧线之外,看着像一条与面板无关的竖条(热区仍是满高,不影响抓取)。 */
   .sidebar-resizer-line {
-    @apply absolute top-0 bottom-0 left-1/2 w-px bg-transparent transition-colors;
+    @apply absolute left-1/2 w-px bg-transparent transition-colors;
+    top: var(--card-radius);
+    bottom: var(--card-radius);
     margin-left: -0.5px;
   }
   .sidebar-resizer:hover .sidebar-resizer-line,
