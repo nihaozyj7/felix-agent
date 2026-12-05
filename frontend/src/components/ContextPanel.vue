@@ -148,27 +148,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 <template>
   <Portal>
     <div class="overlay" @click="tryClose">
-      <div
-        class="dialog mem-dialog"
-        style="width: min(860px, 92vw); height: min(80vh, 760px)"
-        role="dialog"
-        aria-label="上下文"
-        @click.stop
-      >
-        <div class="dialog-head mem-head">
-          <span class="mem-title"><span class="mono">CONTEXT</span>上下文</span>
-          <!-- 分类标签就在标题栏内,紧贴标题左对齐(不再被 justify-between 挤到弹层正中) -->
-          <div class="mem-tabs" role="tablist" aria-label="文件范围">
+      <!-- 骨架与设置弹层同一套(settings-dialog / settings-head / settings-tabs / set-tab):
+           两者都是「顶栏/底栏色块 + pane 底 + 内容卡片」的浮层语言,尺寸也一致,
+           不要再退回 .dialog-head 那套描边骨架 -->
+      <div class="dialog settings-dialog mem-dialog" role="dialog" aria-label="上下文" @click.stop>
+        <div class="settings-head">
+          <span class="settings-title"><span class="mono">CONTEXT</span>上下文</span>
+          <!-- 分类标签就在标题栏内,紧贴标题左对齐 -->
+          <div class="settings-tabs" role="tablist" aria-label="文件范围">
             <button
               v-for="t in tabs"
               :key="t.scope"
-              class="mem-tab"
-              :class="t.scope === active ? 'is-active' : ''"
+              class="set-tab"
+              :class="{ active: t.scope === active }"
               role="tab"
               :aria-selected="t.scope === active"
               :title="t.hint"
               @click="switchTab(t.scope)"
             >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <template v-if="t.scope === 'agents'"><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
+                <template v-else-if="t.scope === 'project'"><path d="M6 3h12v18l-6-4-6 4V3Z" /></template>
+                <template v-else><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18" /></template>
+              </svg>
               {{ t.label }}
               <span
                 v-if="snap && drafts[t.scope] !== snap[t.scope].content"
@@ -182,7 +184,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </button>
         </div>
         <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
-        <div v-else class="dialog-body">
+        <div v-else class="settings-body">
           <div class="mem-path" :title="current?.path || ''">{{ current?.path || '—' }}</div>
           <div class="mem-edit">
             <textarea
@@ -207,7 +209,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             <span class="mem-budget" :class="overBudget ? 'is-over' : ''">{{ budgetText }}</span>
             <div class="flex-1"></div>
             <button
-              class="mem-action"
+              class="btn-outline"
               :disabled="!editable || !dirty || saving"
               title="丢弃改动,回到已保存的内容"
               @click="restore"
@@ -215,7 +217,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               还原
             </button>
             <button
-              class="mem-action is-primary"
+              class="btn-solid"
               :disabled="!editable || !dirty || saving || overBudget"
               title="保存后下一轮对话即生效"
               @click="save"
@@ -230,77 +232,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </template>
 
 <style scoped>
-/* 标题:与设置弹层同款「英文小标 + 中文名」 */
-.mem-title {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 14px;
-}
-.mem-title .mono {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  color: var(--status);
-}
+/* 本层只写设置弹层没覆盖的部分(路径行 / 编辑卡片 / 提示行 / 底栏),
+ * 标题栏、tab、按钮一律复用全局的 settings-* / set-tab / btn-* 类,两边才不会各长各的。 */
 
-/* 标题栏:标题与分类标签同属左侧一组,关闭按钮推到最右。
- * .dialog-head 是 justify-between,三个子元素时中间的标签会被挤到弹层正中,
- * 看着像「悬在标题栏中间」而不是标题栏的一部分 —— 这里改成靠左排队。 */
-.mem-head {
-  justify-content: flex-start;
-}
-.mem-head .icon-btn {
-  margin-left: auto;
-}
-
-/* tab:与顶栏按钮同款细边框轮廓,选中态用主色描边区分 */
-.mem-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 14px;
-  margin-right: auto;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.mem-tabs::-webkit-scrollbar {
-  display: none;
-}
-.mem-tab {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--xs-radius);
-  border: 1px solid transparent;
-  font-size: 12px;
-  color: var(--text-secondary);
-  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
-}
-.mem-tab:hover {
-  background: var(--hover-overlay);
-  color: var(--text);
-}
-.mem-tab.is-active {
-  background: var(--hover-overlay);
-  border-color: var(--border);
-  color: var(--text);
-}
+/* tab 上的「有未保存改动」圆点(设置里同类小标记叫 .nav-count) */
 .mem-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-left: 5px;
+  margin-left: 2px;
   border-radius: 50%;
-  vertical-align: middle;
+  flex: none;
   background: var(--status);
 }
 
-/* 路径行:单行省略,弹层变宽后仍不换行挤占编辑区 */
+/* 路径行:单行省略,弹层变宽后仍不换行挤占编辑区;
+ * 左右内边距 20px = settings-content 的 px-5,与设置正文左边缘对齐 */
 .mem-path {
   flex: none;
-  padding: 8px 14px 0;
+  padding: 16px 20px 8px;
   font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -313,24 +263,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   flex: 1;
   min-height: 0;
   display: flex;
-  padding: 8px 14px 10px;
+  padding: 0 20px 8px;
 }
+/* 编辑器 = 弹层底(--pane)上的一张 --bg 卡片,与设置里 .section 卡片同一层次语言:
+ * 不用描边,靠底色差区分;聚焦时才补一圈主色柔光(设置的输入控件同款) */
 .mem-area {
   flex: 1;
   width: 100%;
   resize: none;
-  padding: 10px 12px;
-  border-radius: var(--ctrl-radius);
-  border: 1px solid var(--border);
-  background: var(--weak-card, rgba(127, 127, 127, 0.08));
+  padding: 14px 16px;
+  border: 0;
+  border-radius: var(--card-radius);
+  background: var(--bg);
   color: var(--text);
   font-family: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
   font-size: 12.5px;
   line-height: 1.7;
   outline: none;
+  transition: box-shadow 0.15s;
 }
 .mem-area:focus {
-  border-color: var(--status);
+  box-shadow: var(--focus-ring);
 }
 .mem-area:disabled {
   opacity: 0.6;
@@ -339,30 +292,33 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 .mem-note {
   flex: none;
-  padding: 4px 14px 6px;
+  padding: 0 20px 8px;
   font-size: 11px;
+  color: var(--text-secondary);
 }
 .mem-note.is-error {
-  color: var(--danger, #e5484d);
+  color: var(--error);
 }
 .mem-note.is-hint {
-  color: var(--success, #30a46c);
+  color: var(--success);
 }
 
+/* 操作行:与设置的内容区同一语言 —— 直接浮在弹层底(--pane)上,不描边、不铺色块:
+ * 底栏若铺 --sidebar,深色主题下它与编辑卡片同为 --bg,中间那道缝隙会把底栏切成
+ * 「又一张卡片」,反而多出一层。上下留白与 settings-content 的 px-5 / pb-6 对齐 */
 .mem-foot {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
+  padding: 6px 20px 16px;
 }
 .mem-budget {
   font-size: 11px;
   color: var(--text-secondary);
 }
 .mem-budget.is-over {
-  color: var(--danger, #e5484d);
+  color: var(--error);
 }
 
 .mem-empty {
@@ -372,27 +328,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   justify-content: center;
   font-size: 13px;
   color: var(--text-secondary);
-}
-
-.mem-action {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--xs-radius);
-  border: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--text);
-  background: transparent;
-  transition: background-color 0.15s, color 0.15s, opacity 0.15s;
-}
-.mem-action:hover:not(:disabled) {
-  background: var(--hover-overlay);
-}
-.mem-action:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.mem-action.is-primary:not(:disabled) {
-  border-color: var(--status);
-  color: var(--status);
 }
 </style>
