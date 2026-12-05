@@ -134,12 +134,14 @@
   }
 
   /* ---- 输入控件 ---- */
+  /* 输入类控件:静息态不描边 —— 底色 --default 已与所在卡片(--bg)拉开一档,
+   * 只在悬停/聚焦时点亮边框。与主界面「不靠边框分界」的取向保持一致。 */
   .qs-input {
-    @apply w-full bg-default border border-border rounded-ctrl min-h-8 px-2.5 text-[13px] text-text;
+    @apply w-full bg-default border border-transparent rounded-ctrl min-h-8 px-2.5 text-[13px] text-text;
     transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
   }
   .qs-input:hover {
-    border-color: color-mix(in srgb, var(--status) 28%, var(--border));
+    border-color: color-mix(in srgb, var(--status) 22%, transparent);
   }
   .qs-input:focus {
     outline: none;
@@ -158,7 +160,7 @@
   }
 
   /* ---- 分段按钮 ---- */
-  .seg { @apply inline-flex flex-none gap-[3px] p-[3px] bg-default border border-border rounded-[10px]; }
+  .seg { @apply inline-flex flex-none gap-[3px] p-[3px] bg-default rounded-[10px]; }
   .seg button {
     @apply border-none bg-transparent text-text-secondary rounded-[7px] px-3.5 py-1 cursor-pointer min-h-[26px] whitespace-nowrap;
     font-size: 0.92em;
@@ -187,6 +189,9 @@
     -webkit-backdrop-filter: blur(6px);
     animation: overlay-in 0.25s ease;
   }
+  /* 深色遮罩压到 0.74:设置弹窗的底(--pane #111215)与主界面外围(#1A1B1F)只差一档,
+   * 遮罩太浅时弹窗会「沉」进背景;压低背景才衬得出弹窗是浮起来的 */
+  [data-theme="dark"] .overlay { background: rgba(6, 7, 9, 0.74); }
   /* 浅色遮罩不能套用深色那档黑:白底压到 62% 会把整屏糊成灰板 */
   [data-theme="light"] .overlay { background: rgba(15, 23, 42, 0.28); }
   .dialog {
@@ -214,10 +219,10 @@
 
   /* ---- 按键 / 提示 ---- */
   .kbd {
-    @apply font-mono text-[0.85em] bg-default border border-border rounded-[5px] px-1.5 py-px text-text-secondary;
+    @apply font-mono text-[0.85em] bg-default rounded-[5px] px-1.5 py-px text-text-secondary;
   }
   .kbd-rec {
-    @apply inline-flex items-center gap-1.5 bg-default border border-border rounded-ctrl px-2.5 py-1 cursor-pointer min-h-8;
+    @apply inline-flex items-center gap-1.5 bg-default border border-transparent rounded-ctrl px-2.5 py-1 cursor-pointer min-h-8;
     font-family: inherit;
     color: inherit;
     transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
@@ -1758,33 +1763,33 @@
   .final-answer { @apply relative; }
 
   /* ---- 设置 v2:弹窗骨架 / 顶部横向锚点导航 / 分区 ---- */
+  /* 设置弹窗 = 一块「面板」,与主界面右侧对话容器同一语言:--pane 底、无描边、只留投影。
+   * 顶栏/底栏用 bg-sidebar(= --bg)形成色块,内容里的每个分区是 --bg 的圆角卡片,
+   * 层次全靠底色差 —— 主界面已经没有边框与分割线,弹窗再描一圈线就格格不入了。 */
   .dialog.settings-dialog {
     @apply w-[940px] h-[660px] text-[0.93em];
     max-width: calc(100vw - 48px);
     max-height: calc(100vh - 64px);
+    background-color: var(--pane);
+    border: 0;
   }
   .settings-head {
-    @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar border-b border-border;
+    @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar;
   }
   .settings-title { @apply font-semibold tracking-[0.02em] flex items-center gap-2; }
   .settings-title .mono {
     @apply font-mono text-[10px] text-status tracking-[0.08em];
   }
   .settings-head .icon-btn { @apply ml-auto; }
-  /* 顶部导航:居中悬浮胶囊条(浮在内容之上、不占布局高度,滚动时内容从下方穿过) */
+  /* 顶部导航:居中兜底的胶囊条。
+   * 它占布局高度(不是 absolute 浮在内容上)—— 早先是悬浮覆盖,滚到中段时
+   * 胶囊会把某一行工具/服务拦腰压住,遮得莫名其妙。现在内容永远从胶囊下方开始。 */
   .settings-body { @apply relative flex-1 flex flex-col min-h-0; }
   .settings-tabs {
-    @apply absolute z-10 flex items-center gap-1 px-1.5 py-1.5 rounded-full
-      border border-border overflow-x-auto;
-    top: 8px;
-    left: 50%;
-    transform: translateX(-50%);
+    @apply z-10 mx-auto flex-none flex items-center gap-1 px-1.5 py-1.5 rounded-full overflow-x-auto mt-2 mb-2;
     max-width: calc(100% - 24px);
-    /* 半透明 + 磨砂:内容从胶囊下方滚过时能透出一点色块,不再是一块实心板 */
-    background: color-mix(in srgb, var(--sidebar) 82%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    background: color-mix(in srgb, var(--default) 92%, transparent);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
     scrollbar-width: none;
   }
   .settings-tabs::-webkit-scrollbar {
@@ -1803,21 +1808,33 @@
   }
   .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
   .set-tab.active svg { @apply text-status; }
-  /* 内容区顶部留出悬浮导航条的高度,首个分区不被遮住 */
-  .settings-content { @apply flex-1 overflow-y-auto px-7 pb-8; padding-top: 56px; }
-  .set-section { @apply mb-1; scroll-margin-top: 12px; }
-  .set-section + .set-section { @apply mt-7 pt-6 border-t border-border; }
-  .section { @apply mb-[22px]; }
+  /* 内容区:导航条已占布局高度,这里只留一点呼吸空间 */
+  .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 10px; }
+  /* 每个分区 = 一张圆角卡片(--bg 底,浮在 --pane 弹窗底上)。
+   * 卡片之间靠间距分隔,不再画 border-t 分割线 */
+  .set-section {
+    @apply rounded-card bg-bg p-4 mb-3;
+    scroll-margin-top: 12px;
+  }
+  .set-section:last-child { @apply mb-0; }
+  /* 卡片内的「01 外观 / 02 对话」组:只有排版层级,无底色也无分隔线。
+   * 组间距要比组内行距明显大,否则少了分割线以后两个组会连成一片 */
+  .section { @apply mb-4; }
+  .section + .section { @apply mt-6; }
+  .section:last-child { @apply mb-0; }
   .section-head {
-    @apply flex items-baseline gap-2 mb-1 pb-1.5 border-b border-border;
+    @apply flex items-baseline gap-2 mb-1.5;
   }
   .section-no { @apply font-mono text-[11px] text-status tracking-[0.08em]; }
   .section-title { @apply font-semibold tracking-[0.02em]; font-size: 1.05em; }
   .section-desc { @apply text-text-secondary mb-1.5; font-size: 0.9em; }
+  /* 设置行:没有行间分割线,整行本身就是 hover 反馈的单位(淡底 + 控件圆角)。
+   * 负外边距让淡底外扩到卡片内边距的一半,文字起点不受影响 */
   .setting-row {
-    @apply flex items-center justify-between gap-4 px-0.5 py-2.5 min-h-11;
+    @apply flex items-center justify-between gap-4 rounded-ctrl px-2 -mx-2 py-2.5 min-h-11;
+    transition: background 0.12s;
   }
-  .setting-row + .setting-row { @apply border-t border-border; }
+  .setting-row:hover { background: var(--hover-overlay); }
   .setting-label { @apply leading-normal; }
   .setting-label small { @apply block text-text-secondary mt-px; font-size: 0.82em; }
   .setting-ctrl { @apply flex-none flex items-center gap-2; }
@@ -1829,12 +1846,12 @@
   .qs-input.w100 { @apply w-full; }
   /* 一次性反馈浮层(设置弹窗内,测试连接等):顶部居中悬浮,数秒后由脚本移除 */
   .set-toast {
-    @apply absolute z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border;
+    @apply absolute z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full;
     top: 54px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
-    background: var(--sidebar);
+    background: var(--default);
     color: var(--success);
     font-size: 0.85em;
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
@@ -1853,15 +1870,20 @@
 
   /* ---- 设置 v2:模型 chips / 候选(依赖 .chip 基类) ---- */
   .chip {
-    @apply text-xs px-3 py-1.5 border border-border rounded-full text-text bg-sidebar;
+    @apply text-xs px-3 py-1.5 rounded-full text-text-secondary bg-default;
     transition: all 0.15s;
   }
-  .chip:hover { border-color: var(--status); color: var(--status); background: rgba(0, 122, 204, 0.08); }
+  .chip:hover { color: var(--status); background: var(--active-bg); }
+  .chip.on {
+    color: var(--status);
+    background: var(--active-bg);
+    font-weight: 600;
+  }
   /* ---- 设置 v2:模型列表表格 ----
    * 列:模型名称 / 输入上下文 / 输出上限 / 图片 / 视频 / 操作。
    * 表头与行共用同一套 grid 列,保证纵向对齐;行底色跟随默认模型高亮。 */
   .model-table {
-    @apply flex flex-col border border-border rounded-md overflow-hidden;
+    @apply flex flex-col rounded-ctrl overflow-hidden bg-weak-card;
   }
   .model-thead,
   .model-tr {
@@ -1869,7 +1891,8 @@
     grid-template-columns: minmax(0, 1fr) 96px 96px 40px 40px 60px;
   }
   .model-thead {
-    @apply bg-sidebar text-text-secondary select-none;
+    @apply text-text-secondary select-none;
+    background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay));
     font-size: 0.78em;
     letter-spacing: 0.02em;
     padding-top: 6px;
@@ -1880,9 +1903,8 @@
     padding-bottom: 5px;
     transition: background 0.12s;
   }
-  .model-tr + .model-tr { border-top: 1px solid var(--border); }
   .model-tr:hover { background: var(--hover-overlay); }
-  .model-tr.on { background: rgba(0, 122, 204, 0.07); }
+  .model-tr.on { background: var(--active-bg); }
   .model-tr .mt-col-name { @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .model-tr .mt-col-num { @apply min-w-0; }
   /* 只读单元格:与表头同为左对齐、等宽字体,未设置时用次要色 */
@@ -1890,7 +1912,7 @@
   .model-tr.on .mt-val { @apply text-text; }
   .mt-default-tag {
     @apply inline-flex items-center ml-1 px-1 rounded text-[10px];
-    background: rgba(0, 122, 204, 0.14);
+    background: var(--active-bg);
     color: var(--status);
   }
   .model-tr .mt-col-vision { @apply flex justify-start pl-[2px]; }
@@ -1946,13 +1968,11 @@
   .mcp-toolbar .hint { @apply flex-1 min-w-0; }
   .mcp-list { @apply flex flex-col gap-1.5; }
   .mcp-row {
-    @apply flex items-center gap-2.5 border border-border rounded-card bg-weak-card px-3 py-2.5;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
+    @apply flex items-center gap-2.5 rounded-card bg-weak-card px-3 py-2.5;
+    transition: background-color 0.16s ease;
   }
-  .mcp-row:hover {
-    border-color: color-mix(in srgb, var(--status) 35%, var(--border));
-    background: color-mix(in srgb, var(--weak-card) 80%, var(--hover-overlay));
-  }
+  /* hover 用叠加而不是另算底色:--weak-card 是半透明的,换色会让行在不同底色上深浅不一 */
+  .mcp-row:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
   .mcp-status { @apply w-2 h-2 rounded-full flex-none; }
   .mcp-status.ok { @apply bg-success; }
   .mcp-status.idle { @apply bg-text-secondary; }
@@ -1960,7 +1980,8 @@
   .mcp-main { @apply min-w-0 flex-1 flex flex-col gap-0.5; }
   .mcp-name { @apply font-semibold flex items-center gap-[7px]; }
   .mcp-tag {
-    @apply text-text-secondary border border-border rounded-full px-[7px] leading-[15px] uppercase;
+    @apply text-text-secondary rounded-full px-[7px] leading-[15px] uppercase;
+    background: var(--hover-overlay);
     font-size: 0.78em;
     letter-spacing: 0.04em;
   }
@@ -1969,7 +1990,7 @@
   /* 配置刚变更、正在按最新设置重连时的行内指示(与开关并列,不改变行高) */
   .mcp-busy { @apply flex-none inline-flex items-center; font-size: 0.9em; }
   .mcp-empty {
-    @apply border border-dashed border-border rounded-card px-4 py-[26px] text-center text-text-secondary;
+    @apply rounded-card bg-weak-card px-4 py-[26px] text-center text-text-secondary;
     font-size: 0.9em;
   }
   .mcp-empty .btn-outline { @apply mt-2.5; }
@@ -1979,15 +2000,15 @@
    * 头部行沿用 .mcp-row 布局但去掉自身的边框/底色,字段与说明按 18px
    * 缩进对齐到 mcp-name(状态点 8px + 间距 10px),宽度撑满卡片内容区。 */
   .mcp-builtin {
-    @apply flex flex-col border border-border rounded-card bg-weak-card px-3 py-2.5 mb-2;
-    transition: border-color 0.16s ease;
+    @apply flex flex-col rounded-card bg-weak-card px-3 py-2.5 mb-2;
+    transition: background-color 0.16s ease;
   }
-  .mcp-builtin:hover { border-color: color-mix(in srgb, var(--status) 35%, var(--border)); }
-  .mcp-builtin .mcp-row { @apply border-0 rounded-none bg-transparent p-0; }
-  .mcp-builtin .mcp-tag { @apply border-status text-status; }
+  .mcp-builtin:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
+  .mcp-builtin .mcp-row { @apply rounded-none bg-transparent p-0; }
+  .mcp-builtin .mcp-tag { @apply text-status; background: var(--active-bg); }
   /* 内置 server 的参数行:与上方「服务配置」的 .setting-row 同构
    * (左标签 + 右控件,label 缩进对齐 mcp-name),宽度与上层保持一致的 340px 上限 */
-  .builtin-search { @apply mt-2.5 pt-2.5 border-t border-border; }
+  .builtin-search { @apply mt-2.5 pt-2.5; }
   .builtin-search-row {
     @apply flex items-center justify-between gap-4 pl-[18px] min-h-11;
   }
@@ -2004,46 +2025,47 @@
   /* ---- 设置 v2:技能 / 工具行卡片 ---- */
   .skill-row,
   .tool-row {
-    @apply flex items-center gap-3 border border-border rounded-card bg-weak-card px-3 py-2.5 mb-1.5;
-    transition: border-color 0.16s ease, background-color 0.16s ease;
+    @apply flex items-center gap-3 rounded-card bg-weak-card px-3 py-2.5 mb-1.5;
+    transition: background-color 0.16s ease;
   }
   .skill-row:hover,
-  .tool-row:hover {
-    border-color: color-mix(in srgb, var(--status) 35%, var(--border));
-    background: color-mix(in srgb, var(--weak-card) 80%, var(--hover-overlay));
-  }
+  .tool-row:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
   .skill-icon,
   .tool-icon {
-    @apply w-[30px] h-[30px] rounded-[9px] bg-default border border-border flex-none flex items-center justify-center text-status;
+    @apply w-[30px] h-[30px] rounded-[9px] bg-default flex-none flex items-center justify-center text-status;
   }
   .skill-icon svg,
   .tool-icon svg { @apply w-3.5 h-3.5; }
   .skill-main,
   .tool-main { @apply flex-1 min-w-0; }
-  .skill-name { @apply font-semibold; }
+  /* 名称与描述各自独占一行:两者都是 <span>,不显式设 block 会挤在同一行,
+   * 长描述直接把「write」和它的说明连成一句 */
+  .skill-name,
+  .tool-name { @apply block font-semibold; }
+  .skill-desc,
+  .tool-desc { @apply block text-text-secondary tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis; font-size: 0.85em; }
   .skill-parent { @apply text-text-secondary font-normal; font-size: 0.82em; }
-  .tool-desc { @apply text-text-secondary tracking-[0.01em]; font-size: 0.85em; }
-  .skill-desc { @apply text-text-secondary tracking-[0.01em] text-[0.85em]; }
+  .skill-desc { @apply text-[0.85em]; }
   .group-tag {
-    @apply text-text-secondary border border-border rounded-full px-[7px] leading-[15px] flex-none whitespace-nowrap;
+    @apply text-text-secondary rounded-full px-[7px] leading-[15px] flex-none whitespace-nowrap;
+    background: var(--hover-overlay);
     font-size: 0.78em;
     letter-spacing: 0.04em;
   }
-  .group-tag.builtin { @apply text-status border-status; }
+  .group-tag.builtin { @apply text-status; background: var(--active-bg); }
   .skill-source-badge {
-    @apply flex-none text-[11px] px-[7px] py-px rounded-[10px] border border-border text-text-secondary whitespace-nowrap;
+    @apply flex-none text-[11px] px-[7px] py-px rounded-[10px] text-text-secondary whitespace-nowrap;
+    background: var(--hover-overlay);
   }
   .skill-source-badge.workspace {
     color: #2ea043;
-    border-color: rgba(46, 160, 67, 0.5);
-    background: rgba(46, 160, 67, 0.08);
+    background: rgba(46, 160, 67, 0.14);
   }
   .skill-source-badge.user {
     color: #58a6ff;
-    border-color: rgba(88, 166, 255, 0.5);
-    background: rgba(88, 166, 255, 0.08);
+    background: rgba(88, 166, 255, 0.14);
   }
-  .skill-source-badge.default { color: #8b949e; }
+  .skill-source-badge.default { color: var(--text-secondary); }
   .skill-dir-row { @apply flex gap-1.5 my-1.5; }
   .skill-dir-row .grow { @apply flex-1 min-w-0; }
   .skill-dir-row .btn-outline { @apply flex-none whitespace-nowrap; }
@@ -2054,39 +2076,52 @@
 
   /* ---- 设置 v2:统一审批 + 分组头 ---- */
   .approval-row {
-    @apply flex items-center gap-3.5 border border-border rounded-md bg-sidebar px-3.5 py-3 mb-3;
+    @apply flex items-center gap-3.5 rounded-card bg-weak-card px-3.5 py-3 mb-3;
   }
   .approval-main { @apply flex-1 min-w-0; }
   .approval-name { @apply font-semibold flex items-center gap-2; }
   .approval-desc { @apply text-text-secondary mt-0.5; font-size: 0.85em; }
+  /* 分组头(如「02 内置工具」):只靠间距与字号分层,不画上线 */
   .group-head {
-    @apply flex items-baseline gap-2 my-3.5 mb-2 pt-3;
-    border-top: 1px solid var(--border);
+    @apply flex items-baseline gap-2 my-4 mb-2;
   }
   .group-head .section-no { @apply text-[10px] text-status font-semibold tracking-[0.08em]; }
   .group-title { @apply font-semibold tracking-[0.01em]; }
   .group-note { @apply text-text-secondary ml-auto tracking-[0.01em]; font-size: 0.82em; }
   .tool-row .perm { @apply w-24 flex-none; }
-  .agent-item { @apply flex items-center gap-2 border border-border rounded-md px-2.5 py-2 text-xs min-h-[42px]; }
+  /* 行卡片(weak-card)上的输入控件:--default 与弱底几乎同色(深色差 2、浅色差 1),
+   * 下拉框在行里会退化成「一段纯文字」。换成 --bg 底,与行卡片自然拉开一档 */
+  .mcp-row .qs-input,
+  .skill-row .qs-input,
+  .tool-row .qs-input { background-color: var(--bg); }
+  .mcp-row .seg,
+  .skill-row .seg,
+  .tool-row .seg { background-color: var(--bg); }
+  .agent-item { @apply flex items-center gap-2 rounded-ctrl bg-weak-card px-2.5 py-2 text-xs min-h-[42px]; }
   .agent-desc { @apply text-[11px] text-text-secondary overflow-hidden text-ellipsis whitespace-nowrap; }
 
   /* ---- 创建 / 编辑 MCP 弹窗 ---- */
+  /* 子弹窗与设置主弹窗同一语言:pane 底、顶/底栏用 bg-sidebar 色块,不画线 */
   .mcp-dialog {
     @apply w-[500px];
     max-width: calc(100vw - 48px);
     max-height: calc(100vh - 64px);
+    background-color: var(--pane);
+    border: 0;
   }
   /* ---- 编辑模型弹窗(表格操作列入口) ---- */
   .model-dialog {
     @apply w-[460px];
     max-width: calc(100vw - 48px);
     max-height: calc(100vh - 64px);
+    background-color: var(--pane);
+    border: 0;
   }
   .model-edit-row { @apply flex items-center gap-2.5 mb-1.5; }
   .model-edit-row .dlg-label { @apply mb-0 flex-none w-[84px] justify-end; }
   .model-edit-row .qs-input { @apply flex-1 min-w-0; }
   .dlg-head {
-    @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar border-b border-border;
+    @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar;
   }
   .dlg-title { @apply font-semibold tracking-[0.02em] flex items-center gap-2; }
   .dlg-title .mono { @apply text-status text-[10px] tracking-[0.08em]; }
@@ -2099,10 +2134,10 @@
   .dlg-label.sub { @apply font-normal text-text-secondary; font-size: 0.9em; }
   .transport-group { @apply flex gap-1.5; }
   .dlg-foot {
-    @apply flex-none h-[50px] border-t border-border flex items-center justify-end gap-2 px-[22px] bg-sidebar;
+    @apply flex-none h-[50px] flex items-center justify-end gap-2 px-[22px] bg-sidebar;
   }
   .settings-foot {
-    @apply flex-none h-[34px] border-t border-border flex items-center justify-end px-4 bg-sidebar;
+    @apply flex-none h-[34px] flex items-center justify-end px-4 bg-sidebar;
   }
   .settings-foot .hint { @apply text-success; }
   /* 侧栏拖拽条：整条空心（不填色），只在正中留一条 1px 细线；
