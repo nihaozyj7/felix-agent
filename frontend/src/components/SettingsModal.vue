@@ -891,12 +891,8 @@ const sendHint = computed(
         <span class="settings-title">
           <span class="mono">SETTINGS</span>设置
         </span>
-        <button class="icon-btn" aria-label="关闭设置" @click="onClose">
-          <CloseIcon />
-        </button>
-      </div>
 
-      <div class="settings-body">
+        <!-- 分区导航:在标题栏内左对齐(不再居中悬浮在内容上方) -->
         <div class="settings-tabs" role="tablist" aria-label="设置导航">
           <button
             v-for="t in SET_TABS"
@@ -920,6 +916,12 @@ const sendHint = computed(
           </button>
         </div>
 
+        <button class="icon-btn" aria-label="关闭设置" @click="onClose">
+          <CloseIcon />
+        </button>
+      </div>
+
+      <div class="settings-body">
         <!-- 一次性反馈浮层(测试连接结果等):浮在内容之上,数秒后自动消失 -->
         <div v-if="setToast" class="set-toast" :class="{ err: setToast.ok === false }" role="status">
           {{ setToast.text }}

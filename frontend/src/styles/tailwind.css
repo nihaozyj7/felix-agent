@@ -213,7 +213,7 @@
   .edit-msg-input:focus-visible { outline: none; }
 
   /* ---- 设置布局 ---- */
-  /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(顶部居中悬浮胶囊条);
+  /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(标题栏内左对齐的分区导航);
    * 旧的 .set-tabs / .set-tab 横排下划线样式已废弃,留着会覆盖新样式,故删除。 */
   .set-hint { @apply text-[11px] text-text-secondary mt-1 leading-normal; }
 
@@ -1774,30 +1774,27 @@
     border: 0;
   }
   .settings-head {
-    @apply flex-none h-11 flex items-center gap-2 px-1.5 pl-4 bg-sidebar;
+    @apply flex-none h-12 flex items-center gap-3 px-3 pl-4 bg-sidebar;
   }
-  .settings-title { @apply font-semibold tracking-[0.02em] flex items-center gap-2; }
+  .settings-title { @apply font-semibold tracking-[0.02em] flex items-center gap-2 flex-none; }
   .settings-title .mono {
     @apply font-mono text-[10px] text-status tracking-[0.08em];
   }
-  .settings-head .icon-btn { @apply ml-auto; }
-  /* 顶部导航:居中兜底的胶囊条。
-   * 它占布局高度(不是 absolute 浮在内容上)—— 早先是悬浮覆盖,滚到中段时
-   * 胶囊会把某一行工具/服务拦腰压住,遮得莫名其妙。现在内容永远从胶囊下方开始。 */
+  .settings-head .icon-btn { @apply ml-auto flex-none; }
+  /* 分区导航:从「居中悬浮胶囊」改为「标题栏内左对齐」——
+   * 标题栏本身已是一条 bg-sidebar 色块,再套一层胶囊底就重复了,这里直接平铺 tab,
+   * 只用选中态的渐变胶囊做高亮。导航不占内容区高度,内容从标题栏下方开始。 */
   .settings-body { @apply relative flex-1 flex flex-col min-h-0; }
   .settings-tabs {
-    @apply z-10 mx-auto flex-none flex items-center gap-1 px-1.5 py-1.5 rounded-full overflow-x-auto mt-2 mb-2;
-    max-width: calc(100% - 24px);
-    background: color-mix(in srgb, var(--default) 92%, transparent);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+    @apply flex items-center gap-0.5 min-w-0 overflow-x-auto;
     scrollbar-width: none;
   }
   .settings-tabs::-webkit-scrollbar {
     display: none;
   }
   .set-tab {
-    @apply relative flex-none inline-flex items-center gap-1.5 border border-transparent bg-transparent rounded-full px-2.5 py-1.5 cursor-pointer text-text whitespace-nowrap;
-    font-size: 0.95em;
+    @apply relative flex-none inline-flex items-center gap-1.5 border border-transparent bg-transparent rounded-full px-2.5 py-1.5 cursor-pointer text-text-secondary whitespace-nowrap;
+    font-size: 0.9em;
     transition: background 0.15s, color 0.15s;
   }
   .set-tab:hover { @apply bg-hover-overlay text-text; }
@@ -1808,8 +1805,8 @@
   }
   .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
   .set-tab.active svg { @apply text-status; }
-  /* 内容区:导航条已占布局高度,这里只留一点呼吸空间 */
-  .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 10px; }
+  /* 内容区:导航已移到标题栏,这里只留呼吸空间 */
+  .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 16px; }
   /* 层级:弹窗底 --pane → 分组卡片 --bg → 卡片内的行(无底色,hover 才点亮)。
    * 一个「01 外观 / 02 对话」这样的分组就是一张卡片 —— 分区(.set-section)只是
    * 锚点容器,透明无底色;卡片内部**不再套卡片**,行靠间距与 hover 淡底区分。 */
@@ -1847,7 +1844,7 @@
   /* 一次性反馈浮层(设置弹窗内,测试连接等):顶部居中悬浮,数秒后由脚本移除 */
   .set-toast {
     @apply absolute z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full;
-    top: 54px;
+    top: 12px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
