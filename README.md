@@ -93,7 +93,7 @@
     │                         # / useSettings(设置状态与持久化)/ useConversations(会话增删改与消息补丁)
     │                         # / useStreamPlayer(流式播放器:段模型、分批播放、速率)/ useSendQueue(排队发送)
     │                         # / useFormAutoSkip(表单倒计时)/ useSearch(消息搜索)/ useWorkspaceOpeners(打开工作区)
-    │                         # / useSettingsScan(设置页自动扫描)/ useSectionNav(设置分区锚点)
+    │                         # / useSettingsScan(设置页自动扫描)
     ├── src/utils/            # markdown 渲染 / 行内样式 / 句子分批切分 / 工具名与参数摘要 / toolTokens
     │                         # / 模型上下文表 / 耗时格式化 / 速度估算 / 字体 / 通知提示音(notification.ts)
     │                         # / uiStore(UI 状态存储:localStorage 的后端替代,启动预热 + 旧数据迁移)
