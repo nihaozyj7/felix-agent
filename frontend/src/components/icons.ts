@@ -300,6 +300,30 @@ export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.
   h('path', { d: 'M8 6l-6 6 6 6' }),
 ]);
 
+/** 工作区(2×2 方块,右上为旋转菱块):历史栏标题行的「分组模式」图标。
+ *  与 ListBoxIcon 成对:两者只用于侧栏标题行的模式指示,不做通用图标;
+ *  实心填充(而非本文件主流的描边风格)是为了还原用户给定图标的块面观感。 */
+export const WorkspaceGridIcon = makeIcon(15, 15, '0 0 24 24', { fill: 'currentColor', stroke: 'none' }, [
+  // 块 8 + 缝 2(照用户给定图标的比例:缝约等于块的 1/4),圆角只给 1——圆角若按块的 1/4 取,
+  // 15px 下四块会糊成四个圆点,认不出是方块
+  h('rect', { x: 3, y: 3, width: 8, height: 8, rx: 1 }),
+  h('rect', { x: 3, y: 13, width: 8, height: 8, rx: 1 }),
+  h('rect', { x: 13, y: 13, width: 8, height: 8, rx: 1 }),
+  // 右上:绕自身中心 (17,7.2) 旋转 45° 的方块(对角半径 4.38 → 角点 12.6~21.4 × 2.8~11.6;
+  // 菱形取 6.2 而非与方块同边长的 8,同边长时它的对角长度(11.3)会顶破网格显得突兀)
+  h('rect', { x: 13.9, y: 4.1, width: 6.2, height: 6.2, rx: 1, transform: 'rotate(45 17 7.2)' }),
+]);
+
+/** 带框列表(外框 + 左侧圆点 + 右侧三行):历史栏标题行的「列表模式」图标。
+ *  外框描边、内部圆点实心:15px 下纯描边会被抗锯齿糊掉,点必须填充才看得见。 */
+export const ListBoxIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
+  h('rect', { x: 3, y: 3.4, width: 18, height: 17.2, rx: 2.4 }),
+  h('circle', { cx: 7.2, cy: 7.2, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+  h('circle', { cx: 7.2, cy: 12, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+  h('circle', { cx: 7.2, cy: 16.8, r: 1.2, fill: 'currentColor', stroke: 'none' }),
+  h('path', { d: 'M10.8 7.2h7.2M10.8 12h7.2M10.8 16.8h7.2' }),
+]);
+
 /** 列表(三横线):历史栏「列表模式」图标(尺寸与组头的新建图标同口径) */
 export const ListIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
   h('path', { d: 'M8 6h13M8 12h13M8 18h13' }),
