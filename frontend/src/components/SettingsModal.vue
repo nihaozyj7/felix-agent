@@ -1515,7 +1515,12 @@ const sendHint = computed(
             <div v-if="mcpError" class="hint" style="color: var(--error); margin: 0 0 8px">{{ mcpError }}</div>
 
             <!-- 内置 server:进程内运行,无需安装(可关闭) -->
-            <div class="mcp-builtin">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">01</span>
+                <span class="section-title">内置网页搜索</span>
+              </div>
+              <div class="mcp-builtin">
               <div class="mcp-row">
                 <span class="mcp-status" :class="builtinStatusClass" :title="builtinStatusText"></span>
                 <div class="mcp-main">
@@ -1576,8 +1581,14 @@ const sendHint = computed(
                 进程内运行,无需安装:模型调用 <span class="mono">mcp__deepseek__search</span> 检索网页,只读工具默认放行。密钥独立于对话密钥;搜索按成功请求计费(约 5 元 / 1000 次)。
               </p>
             </div>
+            </div>
 
-            <div class="mcp-list">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">02</span>
+                <span class="section-title">外部服务器</span>
+              </div>
+              <div class="mcp-list">
               <div v-if="draft.mcpServers.length === 0" class="mcp-empty">
                 尚未配置 MCP server
                 <br />
@@ -1613,6 +1624,8 @@ const sendHint = computed(
                 </div>
               </div>
             </div>
+            </div>
+
             <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;每行的开关就是唯一的启停入口——开启即代表该 MCP 的工具对模型可见。</p>
           </section>
 
@@ -1627,7 +1640,12 @@ const sendHint = computed(
             </div>
 
             <!-- 目录管理 -->
-            <div class="skill-dir-row">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">01</span>
+                <span class="section-title">技能目录</span>
+              </div>
+              <div class="skill-dir-row">
               <input
                 class="qs-input grow"
                 placeholder="技能目录路径"
@@ -1669,10 +1687,17 @@ const sendHint = computed(
               </div>
             </div>
             <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
+            </div>
 
-            <!-- 技能列表(行卡片 + 开关) -->
-            <div v-if="(skills || []).length === 0" class="mcp-empty" style="margin-top: 12px">未扫描到技能</div>
-            <div v-else style="margin-top: 14px">
+            <!-- 技能列表(行 + 开关) -->
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">02</span>
+                <span class="section-title">已扫描技能</span>
+                <span class="group-note">开关决定该技能是否对模型可见</span>
+              </div>
+              <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
+              <div v-else>
               <div v-for="s in skills" :key="s.name" class="skill-row">
                 <span class="skill-icon">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -1695,14 +1720,20 @@ const sendHint = computed(
                 </label>
               </div>
             </div>
+            </div>
           </section>
 
           <!-- ===== 工具 ===== -->
           <section id="set-sec-tools" class="set-section">
-            <div class="section-desc" style="margin-bottom: 8px">控制 Felix 可以调用的工具,以及每次调用时的授权方式。</div>
+            <div class="section-desc" style="margin-bottom: 10px">控制 Felix 可以调用的工具,以及每次调用时的授权方式。</div>
 
             <!-- 01 统一审批 -->
-            <div class="approval-row">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">01</span>
+                <span class="section-title">审批模式</span>
+              </div>
+              <div class="approval-row">
               <div class="approval-main">
                 <span class="approval-name">统一审批 <span class="group-tag builtin">全局默认</span></span>
                 <span class="approval-desc">决定工具调用的默认授权方式;下方单个工具可单独覆盖。</span>
@@ -1730,14 +1761,16 @@ const sendHint = computed(
                 <span></span>
               </label>
             </div>
+            </div>
 
             <!-- 02 内置工具 -->
-            <div class="group-head">
-              <span class="section-no">02</span>
-              <span class="group-title">内置工具</span>
-              <span class="group-note">每个工具可设「自动允许 / 询问」</span>
-            </div>
-            <div v-for="t in BUILTIN_TOOLS" :key="t.name" class="tool-row">
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">02</span>
+                <span class="section-title">内置工具</span>
+                <span class="group-note">每个工具可设「自动允许 / 询问」</span>
+              </div>
+              <div v-for="t in BUILTIN_TOOLS" :key="t.name" class="tool-row">
               <span class="tool-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" />
@@ -1763,15 +1796,17 @@ const sendHint = computed(
                 <span></span>
               </label>
             </div>
+            </div>
           </section>
 
           <!-- ===== 提示词 ===== -->
           <section id="set-sec-prompts" class="set-section">
-            <div class="section-desc" style="margin-bottom: 8px">
+            <div class="section-desc" style="margin-bottom: 10px">
               全部提示词都在 prompts\default.md 一个文件里(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述),
               面板按片段分开展示;保存后写入用户目录的同一个文件,「重置为默认」即删除该段的自定义内容。
             </div>
-            <PromptsPanel
+            <div class="section">
+              <PromptsPanel
               :onList="onListPrompts"
               :onSave="onSavePrompt"
               :onReset="onResetPrompt"
@@ -1780,6 +1815,7 @@ const sendHint = computed(
               :onOpenDir="onOpenDir"
               :promptDir="promptDir"
             />
+            </div>
           </section>
         </div>
       </div>

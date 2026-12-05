@@ -327,14 +327,11 @@ onMounted(reload);
 .pm-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   max-height: 460px;
   overflow-y: auto;
-  /* 不画右分隔线:列表自身是 weak-card 容器,靠底色差与右栏分开 */
-  background: var(--weak-card);
-  border-radius: 10px;
-  padding: 6px;
-  padding-right: 6px;
+  /* 分组卡片里不再套卡片:列表自身无底色,与右栏靠内容结构分开 */
+  padding: 0;
 }
 .pm-group {
   font-size: 11px;
@@ -441,10 +438,10 @@ onMounted(reload);
   gap: 8px;
 }
 .pm-preview {
-  /* 预览区不描边:与列表同一套「弱底卡片」语言 */
-  border-radius: 8px;
+  /* 预览框是「控件」级容器(与 textarea 同档):--default 底,不是卡片 */
+  border-radius: var(--ctrl-radius);
   padding: 8px;
-  background: var(--weak-card);
+  background: var(--default);
 }
 .pm-preview-body {
   margin: 6px 0 0;

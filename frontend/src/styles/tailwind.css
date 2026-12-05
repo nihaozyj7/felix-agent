@@ -1810,17 +1810,15 @@
   .set-tab.active svg { @apply text-status; }
   /* 内容区:导航条已占布局高度,这里只留一点呼吸空间 */
   .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 10px; }
-  /* 每个分区 = 一张圆角卡片(--bg 底,浮在 --pane 弹窗底上)。
-   * 卡片之间靠间距分隔,不再画 border-t 分割线 */
-  .set-section {
-    @apply rounded-card bg-bg p-4 mb-3;
-    scroll-margin-top: 12px;
+  /* 层级:弹窗底 --pane → 分组卡片 --bg → 卡片内的行(无底色,hover 才点亮)。
+   * 一个「01 外观 / 02 对话」这样的分组就是一张卡片 —— 分区(.set-section)只是
+   * 锚点容器,透明无底色;卡片内部**不再套卡片**,行靠间距与 hover 淡底区分。 */
+  .set-section { scroll-margin-top: 12px; }
+  /* 分区之间留出明显大于卡片间距的空档,否则区级说明文字会和下一个区的工具栏粘在一起 */
+  .set-section + .set-section { margin-top: 16px; }
+  .section {
+    @apply rounded-card bg-bg p-4 mb-2.5;
   }
-  .set-section:last-child { @apply mb-0; }
-  /* 卡片内的「01 外观 / 02 对话」组:只有排版层级,无底色也无分隔线。
-   * 组间距要比组内行距明显大,否则少了分割线以后两个组会连成一片 */
-  .section { @apply mb-4; }
-  .section + .section { @apply mt-6; }
   .section:last-child { @apply mb-0; }
   .section-head {
     @apply flex items-baseline gap-2 mb-1.5;
@@ -1828,6 +1826,8 @@
   .section-no { @apply font-mono text-[11px] text-status tracking-[0.08em]; }
   .section-title { @apply font-semibold tracking-[0.02em]; font-size: 1.05em; }
   .section-desc { @apply text-text-secondary mb-1.5; font-size: 0.9em; }
+  /* 分组标题右侧的补充说明(如「每个工具可设自动允许 / 询问」) */
+  .group-note { @apply text-text-secondary ml-auto tracking-[0.01em]; font-size: 0.82em; }
   /* 设置行:没有行间分割线,整行本身就是 hover 反馈的单位(淡底 + 控件圆角)。
    * 负外边距让淡底外扩到卡片内边距的一半,文字起点不受影响 */
   .setting-row {
@@ -1883,7 +1883,7 @@
    * 列:模型名称 / 输入上下文 / 输出上限 / 图片 / 视频 / 操作。
    * 表头与行共用同一套 grid 列,保证纵向对齐;行底色跟随默认模型高亮。 */
   .model-table {
-    @apply flex flex-col rounded-ctrl overflow-hidden bg-weak-card;
+    @apply flex flex-col rounded-ctrl overflow-hidden;
   }
   .model-thead,
   .model-tr {
@@ -1966,13 +1966,14 @@
   /* ---- 设置 v2:MCP 服务器列表 ---- */
   .mcp-toolbar { @apply flex items-center gap-2.5 mb-2.5; }
   .mcp-toolbar .hint { @apply flex-1 min-w-0; }
-  .mcp-list { @apply flex flex-col gap-1.5; }
+  .mcp-list { @apply flex flex-col; }
+  /* 列表行:分组卡片内的「行」,没有自己的底色(卡片内不再套卡片)。
+   * 行的单位感来自 hover 淡底 + 负外边距外扩到卡片内边距 —— 与 .setting-row 同一套 */
   .mcp-row {
-    @apply flex items-center gap-2.5 rounded-card bg-weak-card px-3 py-2.5;
+    @apply flex items-center gap-2.5 rounded-ctrl px-2 -mx-2 py-2.5;
     transition: background-color 0.16s ease;
   }
-  /* hover 用叠加而不是另算底色:--weak-card 是半透明的,换色会让行在不同底色上深浅不一 */
-  .mcp-row:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
+  .mcp-row:hover { background: var(--hover-overlay); }
   .mcp-status { @apply w-2 h-2 rounded-full flex-none; }
   .mcp-status.ok { @apply bg-success; }
   .mcp-status.idle { @apply bg-text-secondary; }
@@ -1990,25 +1991,22 @@
   /* 配置刚变更、正在按最新设置重连时的行内指示(与开关并列,不改变行高) */
   .mcp-busy { @apply flex-none inline-flex items-center; font-size: 0.9em; }
   .mcp-empty {
-    @apply rounded-card bg-weak-card px-4 py-[26px] text-center text-text-secondary;
+    @apply rounded-ctrl px-4 py-6 text-center text-text-secondary;
     font-size: 0.9em;
   }
   .mcp-empty .btn-outline { @apply mt-2.5; }
 
   /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ----
-   * 整块即一张卡片(与下方 .mcp-list 的 .mcp-row 同一视觉语言):
-   * 头部行沿用 .mcp-row 布局但去掉自身的边框/底色,字段与说明按 18px
-   * 缩进对齐到 mcp-name(状态点 8px + 间距 10px),宽度撑满卡片内容区。 */
+   * 不是卡片,而是分组卡片里的若干行:头部行沿用 .mcp-row,参数行与说明按
+   * 18px 缩进对齐到 mcp-name(状态点 8px + 间距 10px)。 */
   .mcp-builtin {
-    @apply flex flex-col rounded-card bg-weak-card px-3 py-2.5 mb-2;
-    transition: background-color 0.16s ease;
+    @apply flex flex-col;
   }
-  .mcp-builtin:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
-  .mcp-builtin .mcp-row { @apply rounded-none bg-transparent p-0; }
+  .mcp-builtin .mcp-row { background: none; }
   .mcp-builtin .mcp-tag { @apply text-status; background: var(--active-bg); }
   /* 内置 server 的参数行:与上方「服务配置」的 .setting-row 同构
    * (左标签 + 右控件,label 缩进对齐 mcp-name),宽度与上层保持一致的 340px 上限 */
-  .builtin-search { @apply mt-2.5 pt-2.5; }
+  .builtin-search { @apply mt-0.5; }
   .builtin-search-row {
     @apply flex items-center justify-between gap-4 pl-[18px] min-h-11;
   }
@@ -2022,14 +2020,14 @@
   }
   .builtin-search-note { @apply mt-2 pl-[18px]; line-height: 1.6; }
 
-  /* ---- 设置 v2:技能 / 工具行卡片 ---- */
+  /* ---- 设置 v2:技能 / 工具行 ----
+   * 分组卡片内的行:无底色、无圆角块,hover 才点亮(卡片内不再套卡片) */
   .skill-row,
   .tool-row {
-    @apply flex items-center gap-3 rounded-card bg-weak-card px-3 py-2.5 mb-1.5;
-    transition: background-color 0.16s ease;
+    @apply flex items-center gap-3 rounded-ctrl px-2 -mx-2 py-2 transition-colors duration-150;
   }
   .skill-row:hover,
-  .tool-row:hover { background-image: linear-gradient(var(--hover-overlay), var(--hover-overlay)); }
+  .tool-row:hover { background: var(--hover-overlay); }
   .skill-icon,
   .tool-icon {
     @apply w-[30px] h-[30px] rounded-[9px] bg-default flex-none flex items-center justify-center text-status;
@@ -2074,30 +2072,19 @@
   .skill-path.open { @apply cursor-pointer; }
   .skill-path.open:hover { @apply text-accent underline; }
 
-  /* ---- 设置 v2:统一审批 + 分组头 ---- */
+  /* ---- 设置 v2:统一审批(分组卡片内的行,与 .setting-row 同构) ---- */
   .approval-row {
-    @apply flex items-center gap-3.5 rounded-card bg-weak-card px-3.5 py-3 mb-3;
+    @apply flex items-center gap-3.5 rounded-ctrl px-2 -mx-2 py-2.5;
+    transition: background-color 0.12s;
   }
+  .approval-row:hover { background: var(--hover-overlay); }
   .approval-main { @apply flex-1 min-w-0; }
   .approval-name { @apply font-semibold flex items-center gap-2; }
   .approval-desc { @apply text-text-secondary mt-0.5; font-size: 0.85em; }
-  /* 分组头(如「02 内置工具」):只靠间距与字号分层,不画上线 */
-  .group-head {
-    @apply flex items-baseline gap-2 my-4 mb-2;
-  }
-  .group-head .section-no { @apply text-[10px] text-status font-semibold tracking-[0.08em]; }
-  .group-title { @apply font-semibold tracking-[0.01em]; }
-  .group-note { @apply text-text-secondary ml-auto tracking-[0.01em]; font-size: 0.82em; }
   .tool-row .perm { @apply w-24 flex-none; }
-  /* 行卡片(weak-card)上的输入控件:--default 与弱底几乎同色(深色差 2、浅色差 1),
-   * 下拉框在行里会退化成「一段纯文字」。换成 --bg 底,与行卡片自然拉开一档 */
-  .mcp-row .qs-input,
-  .skill-row .qs-input,
-  .tool-row .qs-input { background-color: var(--bg); }
-  .mcp-row .seg,
-  .skill-row .seg,
-  .tool-row .seg { background-color: var(--bg); }
-  .agent-item { @apply flex items-center gap-2 rounded-ctrl bg-weak-card px-2.5 py-2 text-xs min-h-[42px]; }
+  /* 行内的输入控件/分段控件:分组卡片底是 --bg,--default 正好比它亮/暗一档,
+   * 不需要再单独换底色(早先行是 weak-card 底时才需要覆盖成 --bg) */
+  .agent-item { @apply flex items-center gap-2 rounded-ctrl px-2 -mx-2 py-2 text-xs min-h-[38px]; }
   .agent-desc { @apply text-[11px] text-text-secondary overflow-hidden text-ellipsis whitespace-nowrap; }
 
   /* ---- 创建 / 编辑 MCP 弹窗 ---- */
