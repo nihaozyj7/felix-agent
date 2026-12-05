@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-import type { MCPServer, MCPStatus, PromptInfo, Settings, ShortcutConfig, Skill } from '../types';
+import type { MCPServer, MCPStatus, PromptInfo, Settings, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
@@ -126,35 +126,6 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
   { v: 500, label: '最近 500 条' },
 ];
 
-const DEFAULT_SC: ShortcutConfig = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
-
-/** 快捷键键名 → 显示名 */
-function codeLabel(code: string): string {
-  const map: Record<string, string> = {
-    Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", Backquote: '`',
-    BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backslash: '\\',
-    Space: '空格', Enter: '回车', Tab: 'Tab', Backspace: '退格', Delete: 'Del', Escape: 'Esc',
-    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
-  };
-  if (map[code]) return map[code];
-  const m = /^Key([A-Z])$/.exec(code);
-  if (m) return m[1];
-  const d = /^Digit([0-9])$/.exec(code);
-  if (d) return d[1];
-  if (/^F\d{1,2}$/.test(code)) return code;
-  return code;
-}
-
-/** 与内置快捷键的冲突检测 */
-function shortcutConflict(s: ShortcutConfig): string | null {
-  const ctrl = !!s.ctrl, alt = !!s.alt, shift = !!s.shift, meta = !!s.meta, code = s.code;
-  if (ctrl && !alt && !shift && !meta && code === 'KeyB') return '折叠侧栏';
-  if (ctrl && !alt && !shift && !meta && code === 'KeyN') return '新建会话';
-  if (ctrl && !alt && !shift && !meta && code === 'Comma') return '打开设置(Ctrl+,)';
-  if (code === 'Enter') return '发送消息';
-  return null;
-}
-
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
@@ -209,10 +180,6 @@ let saveTimer: number | null = null;
 /* 系统已安装字体(后端 ListSystemFonts 获取;为空时仅显示「跟随系统」) */
 const sysFonts = ref<string[]>([]);
 
-/* 自定义快捷键录制 */
-const recording = ref(false);
-const recText = ref<string | null>(null);
-
 /* 打开时同步草稿(仅打开瞬间,不跟随外部 initial 变化,避免保存循环重置输入)。
  * immediate:组件由外层 v-if 控制、仅在打开时创建,创建瞬间即执行重置。 */
 watch(
@@ -238,8 +205,6 @@ watch(
     mcpError.value = null;
     skills.value = [];
     skillError.value = null;
-    recording.value = false;
-    recText.value = null;
     setToast.value = null;
     saveState.value = '● 已保存';
     /* 打开时拉取系统字体列表 */
@@ -282,49 +247,6 @@ onBeforeUnmount(() => {
   if (setToastTimer !== null) window.clearTimeout(setToastTimer);
   stopAutoScan();
 });
-
-/* 录制自定义快捷键:在全局 keydown 捕获阶段处理(设置面板打开且录制中才生效)。
- * 注意:Vue 的 watch 始终注册(不受 open 影响),没有 React hooks 顺序问题。 */
-watch(
-  () => [props.open, recording.value] as const,
-  ([open, rec]) => {
-    if (!open || !rec) return;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.key === 'Escape') {
-        cancelRecord();
-        return;
-      }
-      if (!e.code || /^(Control|Alt|Shift|Meta)$/.test(e.key)) return;
-      const s: ShortcutConfig = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey, code: e.code };
-      /* 必须含修饰键:避免纯字母键在任何输入框打字时误触发 */
-      if (!s.ctrl && !s.alt && !s.meta) {
-        recText.value = '需包含 Ctrl / Alt / Cmd 组合键';
-        window.setTimeout(() => {
-          if (recording.value) recText.value = '按下新快捷键…';
-        }, 1200);
-        return;
-      }
-      const conflict = shortcutConflict(s);
-      if (conflict) {
-        recText.value = `与「${conflict}」冲突`;
-        window.setTimeout(() => {
-          if (recording.value) recText.value = '按下新快捷键…';
-        }, 1200);
-        return;
-      }
-      /* 基于最新草稿写入,避免覆盖录制期间用户修改的其他设置 */
-      const next = { ...draft.value, settingsShortcut: s };
-      draft.value = next;
-      props.onSave(next);
-      markSaving();
-      cancelRecord();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }
-);
 
 /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
 const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
@@ -840,30 +762,6 @@ const connectedCount = computed(
     ).length
 );
 
-/* ================= 自定义快捷键 ================= */
-
-const renderSc = (sc: ShortcutConfig): string => {
-  const parts: string[] = [];
-  if (sc.ctrl) parts.push('Ctrl');
-  if (sc.alt) parts.push('Alt');
-  if (sc.shift) parts.push('Shift');
-  if (sc.meta) parts.push('Cmd');
-  parts.push(codeLabel(sc.code));
-  return parts.join(' + ');
-};
-const scParts = computed(() => renderSc(draft.value.settingsShortcut).split(' + '));
-
-const startRecord = () => {
-  if (recording.value) return;
-  recording.value = true;
-  recText.value = '按下新快捷键…';
-};
-
-const cancelRecord = () => {
-  recording.value = false;
-  recText.value = null;
-};
-
 /* ================= 通知声音 ================= */
 
 /** 当前所选声音风格的说明(显示在设置项副标题) */
@@ -1132,40 +1030,6 @@ const sendHint = computed(
               <div class="section-head">
                 <span class="section-no">03</span>
                 <span class="section-title">快捷键</span>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  自定义快捷键<small>点击右侧按键后按下新组合键 · 触发:打开/关闭设置</small>
-                </div>
-                <div class="setting-ctrl">
-                  <button
-                    type="button"
-                    class="kbd-rec"
-                    :class="{ rec: recording }"
-                    title="点击录制"
-                    aria-label="录制自定义快捷键"
-                    @click="startRecord"
-                  >
-                    <span v-if="recording && recText" class="rec-txt" :style="recText.startsWith('与') ? { color: 'var(--error)' } : undefined">{{ recText }}</span>
-                    <template v-else>
-                      <template v-for="(p, i) in scParts" :key="i">
-                        <span v-if="i" class="hint">+</span>
-                        <span class="kbd">{{ p }}</span>
-                      </template>
-                    </template>
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-btn"
-                    title="恢复默认(Ctrl+Alt+K)"
-                    aria-label="恢复默认快捷键"
-                    @click="() => { set('settingsShortcut', { ...DEFAULT_SC }); cancelRecord(); }"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
-                      <path d="M3 12a9 9 0 1 0 2.7-6.5M3 4v4h4" />
-                    </svg>
-                  </button>
-                </div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">折叠 / 展开侧栏</div>
