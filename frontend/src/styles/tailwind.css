@@ -573,6 +573,11 @@
     @apply flex-1 min-w-0 truncate;
     line-height: 1.55;
   }
+  /* 引导带的附件数(引导只发路径清单,这里让用户看到附件确实跟着走了) */
+  .msg-guide-attach {
+    @apply flex-none text-[10px] tracking-[0.02em] select-none;
+    color: var(--text-secondary);
+  }
   .msg-guide.open .msg-guide-text {
     @apply whitespace-pre-wrap break-words;
   }

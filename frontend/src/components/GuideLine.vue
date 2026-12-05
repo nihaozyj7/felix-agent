@@ -28,6 +28,7 @@ defineProps<{
     >
       <span class="msg-guide-tag">引导</span>
       <span class="msg-guide-text">{{ guide.text }}</span>
+      <span v-if="guide.attachCount" class="msg-guide-attach">[{{ guide.attachCount }} 个附件]</span>
       <span class="msg-guide-time">{{ guide.time }}</span>
     </div>
   </div>

@@ -8,10 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"felix/agent"
 )
 
 // 记录每次请求体的辅助:返回 server 与「取第 n 次请求 messages」的方法
@@ -82,7 +86,7 @@ func TestInjectGuidanceContinuesAfterFinalAnswer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if ok := a.InjectGuidance(conv, "别用 Python,改用 Go 实现"); !ok {
+	if _, ok := a.InjectGuidance(conv, "别用 Python,改用 Go 实现", nil, nil, nil); !ok {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -157,7 +161,7 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if ok := a.InjectGuidance(conv, "只看根目录,别递归"); !ok {
+	if _, ok := a.InjectGuidance(conv, "只看根目录,别递归", nil, nil, nil); !ok {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -190,13 +194,131 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 func TestInjectGuidanceWithoutRunningStream(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
-	if a.InjectGuidance("conv-idle", "随便说说") {
+	if _, ok := a.InjectGuidance("conv-idle", "随便说说", nil, nil, nil); ok {
 		t.Fatal("没有运行中的请求时应返回 false")
 	}
-	if a.InjectGuidance("", "空对话") {
+	if _, ok := a.InjectGuidance("", "空对话", nil, nil, nil); ok {
 		t.Fatal("空对话 id 应返回 false")
 	}
-	if a.InjectGuidance("conv-idle", "   ") {
+	if _, ok := a.InjectGuidance("conv-idle", "   ", nil, nil, nil); ok {
 		t.Fatal("空白引导应返回 false")
 	}
+}
+
+// 场景四:引导带附件 → 附件只把路径清单拼进引导文本(与普通发送同构),
+// 模型在下一轮请求里就能看到这些路径;返回的注入文本要包含它,
+// 前端据此在本轮结束时把附件原样退回排队。
+func TestInjectGuidanceWithAttachments(t *testing.T) {
+	isolateAppData(t)
+	rec := &reqRecorder{}
+	firstStarted := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		n := rec.add(body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			once.Do(func() { close(firstStarted) })
+			<-release
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"先按自己的理解做"}}]}`+"\n\n")
+		} else {
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"已按引导调整"}}]}`+"\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	a := newTestApp(t)
+	conv := "conv-guide-attach"
+	a.CreateWorkspace(conv)
+	writeAppConfig(t, a, srv.URL, nil)
+	col := newEvCollector()
+	a.emitHook = col.hook()
+
+	file := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(file, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	go a.StartStream(StreamRequest{Prompt: "做点事", ConvId: conv, RequestId: "req-guide-attach", Model: "mock-model"})
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一次请求未到达")
+	}
+	injected, ok := a.InjectGuidance(conv, "参考这个文件", nil, nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	if !ok {
+		t.Fatal("带附件的引导应被接受")
+	}
+	if !strings.Contains(injected, file) {
+		t.Fatalf("注入文本应包含附件路径清单,got %q", injected)
+	}
+	close(release)
+	if !col.waitEnded(5 * time.Second) {
+		t.Fatal("流未结束")
+	}
+
+	if rec.count() < 2 {
+		t.Fatalf("请求次数 = %d,引导应触发下一次请求", rec.count())
+	}
+	msgs := rec.messages(1)
+	last, _ := msgs[len(msgs)-1].(map[string]any)
+	if last["role"] != "user" || !strings.Contains(fmt.Sprint(last["content"]), file) {
+		t.Fatalf("下一次请求末尾应是带附件清单的引导: %v", last)
+	}
+	// 事件里的文案必须与实际注入文本一致:前端靠它把 guidance_lost 对回这条引导
+	if ev := col.waitKind("guidance", time.Second); ev == nil || ev.Content != injected {
+		t.Fatalf("guidance 事件内容应与注入文本一致: %v", ev)
+	}
+}
+
+// 只带附件、不写正文的引导也应能投递(清单就是全部内容)。
+func TestInjectGuidanceAttachmentOnly(t *testing.T) {
+	isolateAppData(t)
+	rec := &reqRecorder{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		n := rec.add(body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			once.Do(func() { close(started) })
+			<-release
+		}
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"好"}}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	a := newTestApp(t)
+	conv := "conv-guide-attach-only"
+	a.CreateWorkspace(conv)
+	writeAppConfig(t, a, srv.URL, nil)
+	col := newEvCollector()
+	a.emitHook = col.hook()
+
+	file := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(file, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	go a.StartStream(StreamRequest{Prompt: "做点事", ConvId: conv, RequestId: "req-guide-attach-only", Model: "mock-model"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一次请求未到达")
+	}
+	injected, ok := a.InjectGuidance(conv, "", nil, nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	if !ok {
+		t.Fatal("只带附件的引导应被接受")
+	}
+	if !strings.Contains(injected, file) {
+		t.Fatalf("注入文本应只有附件清单,got %q", injected)
+	}
+	close(release)
+	col.waitEnded(5 * time.Second)
 }

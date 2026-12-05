@@ -198,6 +198,11 @@ export interface ChatMessage {
 export interface GuideNote {
   /** 引导正文(用户原话) */
   text: string;
+  /** 实际注入给模型的完整文本(引导带附件时 = 原话 + 路径清单)。
+   *  guidance_lost 事件带的是它,前端靠它把这条记录对回原消息 */
+  key?: string;
+  /** 这条引导带了多少个附件(图片/视频/文件);0 或缺省表示纯文本引导 */
+  attachCount?: number;
   /** 投递时刻(HH:MM) */
   time: string;
   /** 投递时刻时间戳(ms;旧数据可能缺失) */
