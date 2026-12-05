@@ -55,6 +55,22 @@ func TestToolDescKeysValid(t *testing.T) {
 	}
 }
 
+// 提示词文件里不许留「代码中已不存在的工具」的段落。
+// 工具被移除或改名后,残留的 tool.* 段照样会随文件渲染给模型,变成一份幽灵工具说明
+// (视频链路退役时就留下过这类残段);有用的东西要留就留注释,不留段落。
+func TestToolDescNoOrphanSegment(t *testing.T) {
+	known := map[string]bool{promptShellKey: true}
+	for _, tool := range builtinTools {
+		known[toolDescKey(tool.Name)] = true
+	}
+	for key := range builtinPromptDocs() {
+		if !strings.HasPrefix(key, "tool.") || known[key] {
+			continue
+		}
+		t.Errorf("提示词文件里有段落 %s,但代码中已无对应工具", key)
+	}
+}
+
 // 命令工具的描述段落固定为 tool.shell(工具名随本机 shell 变,片段名不变)
 func TestShellToolDescKey(t *testing.T) {
 	if got := toolDescKey(shellToolName()); got != promptShellKey {
