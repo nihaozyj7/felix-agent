@@ -203,6 +203,18 @@ func allCandidatePaths(changed, removed []string) []string {
 	return append(out, removed...)
 }
 
+// candidateBytes 累计候选文件的字节数(只 stat,不读内容):用于提交耗时埋点里
+// 区分「路径多」与「单文件大」。已不存在的路径计 0。
+func candidateBytes(ws string, paths []string) int64 {
+	var total int64
+	for _, p := range paths {
+		if info, err := os.Stat(filepath.Join(ws, filepath.FromSlash(p))); err == nil {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
 // indexChanged 判断索引在这些候选路径上是否真的发生了变化。
 // mtime 变了内容没变时 Add 不会更新索引,此时不该产生空提交。
 func indexChanged(repo *git.Repository, before map[string]plumbing.Hash, changed, removed []string) bool {

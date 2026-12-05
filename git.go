@@ -19,7 +19,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/format/config"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 
 	"felix/ctxlog"
@@ -514,6 +516,68 @@ func (a *App) LoadConversation(convId string) ConvSnapshot {
 	return snap
 }
 
+/* batchIndexStorer 把连续的多次 SetIndex 合并成最后一次落盘。
+ *
+ * go-git 的 Worktree.Add/Remove 每处理一个路径就在结尾调用一次 Storer.SetIndex(),
+ * 而 SetIndex 会把**整个索引**重新编码写盘。成本因此与「路径数」成正比、与字节数
+ * 无关:实测同一 300 条目索引,每次 Add 都写回 = 521ms,全部 Add 完只写回一次 = 3.8ms;
+ * 对应到 CommitWorkspace,300 个 1B 文件 809ms、1 个 38MB 文件仅 261ms。
+ *
+ * 这里只拦住索引的读写:Index() 首次从真实 storer 读一份并挂起,后续 Add 在这份上改,
+ * SetIndex() 只更新挂起的副本。blob 写入、mode/尺寸判定仍由 go-git 自己完成,
+ * 所以行为与逐次 SetIndex 完全一致,差别只在落盘次数。调用方必须调 flush() 收尾。
+ *
+ * 批量化之后的剩余成本(实测 300 个 1B 文件 msAdd 417ms,即约 1.4ms/路径)不在索引上,
+ * 而是每个 blob 一次 loose object 写入(objects/xx/<hash> 建文件)+ 两次 Lstat;
+ * 1 个 38MB 文件 msAdd 240ms 说明这部分与字节数接近线性。再往下压需要自定义 packfile
+ * 批量写对象,不属于本次改动的范围 —— 若将来仍嫌慢,先看埋点里的 files/candBytes 再动手。
+ */
+type batchIndexStorer struct {
+	storage.Storer
+	pending *index.Index
+}
+
+func (s *batchIndexStorer) Index() (*index.Index, error) {
+	if s.pending != nil {
+		return s.pending, nil
+	}
+	idx, err := s.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	s.pending = idx
+	return s.pending, nil
+}
+
+func (s *batchIndexStorer) SetIndex(idx *index.Index) error {
+	s.pending = idx
+	return nil
+}
+
+// flush 把挂起的索引写回真实 storer(从未读过索引时什么也不做)
+func (s *batchIndexStorer) flush() error {
+	if s.pending == nil {
+		return nil
+	}
+	return s.Storer.SetIndex(s.pending)
+}
+
+// batchWorktree 返回一个「索引改动只在收尾落盘一次」的 worktree 与其 flush 函数。
+// 构造失败时退回原 worktree(逐次落盘),功能不受影响。
+func batchWorktree(repo *git.Repository, wt *git.Worktree) (*git.Worktree, func() error, bool) {
+	st := &batchIndexStorer{Storer: repo.Storer}
+	brepo, err := git.Open(st, wt.Filesystem)
+	if err != nil {
+		return wt, func() error { return nil }, false
+	}
+	bw, err := brepo.Worktree()
+	if err != nil {
+		return wt, func() error { return nil }, false
+	}
+	bw.Excludes = wt.Excludes
+	return bw, st.flush, true
+}
+
 // CommitWorkspace 把对话快照与工作区文件改动一起提交。
 // 前端在每次对话完成(agent 或普通流式)后调用;无改动时不产生空提交。
 func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMessage) CommitResult {
@@ -601,13 +665,17 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	mark("msCand")
 	before := indexHashes(repo, allCandidatePaths(changed, removed))
-	/* 单轮 Add 的路径数明显偏多时单独记一条事件:Add 的成本与「读到的字节数」成正比,
-	 * 某一轮命令工具跑出大量产物(构建目录、解包结果)是长尾提交的常见起因,
-	 * 只有把它单独记下来,事后才能把「卡的那一次」归因到具体某一轮,而不是整体变慢。 */
-	if n := len(changed) + len(removed); n > bulkAddWarnFiles {
-		sp.Field("bulkFiles", n)
+	/* 候选规模无条件进埋点:某次提交慢到底是「路径多」还是「单文件大」,
+	 * 只看 msAdd 分不出来(两者都表现为 Add 段耗时),而这正是长尾归因的分水岭
+	 * ——实测 300 个 1B 文件 809ms,1 个 38MB 文件 261ms。
+	 * 路径数超 bulkAddWarnFiles 时另发一条明细事件,便于事后定位到具体某一轮。 */
+	nCand := len(changed) + len(removed)
+	sp.Field("files", nCand)
+	sp.Field("candBytes", candidateBytes(ws, allCandidatePaths(changed, removed)))
+	if nCand > bulkAddWarnFiles {
+		sp.Field("bulkFiles", nCand)
 		perfmon.EmitConv(convId, "git.commit.bulk", map[string]any{
-			"files": n, "added": len(changed), "removed": len(removed), "msgBytes": len(messages),
+			"files": nCand, "added": len(changed), "removed": len(removed), "msgBytes": len(messages),
 		})
 	}
 	/* 逐个 Add 必须跳过 go-git 自带的全量 Status:Worktree.Add 内部无条件调用一次
@@ -618,8 +686,9 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	 * 候选集本身已经用同一套忽略规则筛过(commitCandidates 的 walk / 上面的 dirty 过滤),
 	 * 没有理由再让 Status 复查一遍 —— 因此 SkipStatus=true,代价是它无视忽略规则,
 	 * 由调用方保证传进来的都是合法候选路径。 */
+	addWT, flushIndex, batched := batchWorktree(repo, wt)
 	for _, p := range changed {
-		if err := wt.AddWithOptions(&git.AddOptions{Path: p, SkipStatus: true}); err != nil {
+		if err := addWT.AddWithOptions(&git.AddOptions{Path: p, SkipStatus: true}); err != nil {
 			// 候选文件在遍历与 add 之间被删掉(临时文件)时,不该让整次提交失败
 			if _, serr := os.Stat(filepath.Join(ws, filepath.FromSlash(p))); serr != nil {
 				continue
@@ -629,9 +698,14 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	for _, p := range removed {
 		// 索引里已无该条目(如已被摘除的记忆文件)时 Remove 会报错,忽略即可
-		_, _ = wt.Remove(p)
+		_, _ = addWT.Remove(p)
+	}
+	// 索引在所有 Add/Remove 之后统一落盘一次(见 batchIndexStorer:逐路径写回是长尾主因)
+	if err := flushIndex(); err != nil {
+		return CommitResult{Message: "git 索引写入失败:" + err.Error()}
 	}
 	mark("msAdd")
+	sp.Field("indexBatched", batched)
 	if !indexChanged(repo, before, changed, removed) {
 		// mtime 变了但内容没变(touch、重写同样内容):不产生空提交
 		return noChangeResult(repo)
@@ -832,10 +906,10 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	savedPastes := snapshotPasteFiles(ws)
 	if err := wt.Reset(&git.ResetOptions{Commit: *target, Mode: git.HardReset}); err != nil {
 		restoreMemoryFiles(ws, saved)
-		restorePasteFiles(ws, savedPastes)
+		restorePasteFiles(convId, ws, savedPastes)
 		return RevertResult{Error: "回退失败:" + err.Error()}
 	}
 	restoreMemoryFiles(ws, saved)
-	restorePasteFiles(ws, savedPastes)
+	restorePasteFiles(convId, ws, savedPastes)
 	return RevertResult{Hash: target.String(), Ok: true}
 }
