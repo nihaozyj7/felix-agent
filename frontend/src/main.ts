@@ -16,6 +16,9 @@ async function bootstrap(): Promise<void> {
   } catch {
     /* initUIStore 已内部兜底,这里只是双保险 */
   }
+  /* 挂载前移除首屏骨架(index.html 里的静态外壳):Vue 的 mount 只往里追加节点,
+   * 不清理容器原有内容,骨架不清掉会和真实界面叠在一起 */
+  document.getElementById('boot-skeleton')?.remove();
   createApp(App).mount('#root');
 }
 
