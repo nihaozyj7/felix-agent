@@ -38,6 +38,23 @@
   --color-tick: var(--tick);
   /* 气泡/会话列表字体:跟随设置面板所选字体(--font-family) */
   --font-bubble: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
+  /* 圆角两档:rounded-card(卡片 12px)/ rounded-ctrl(控件 8px)。
+   * 值来自 theme.css 的 --card-radius / --ctrl-radius,
+   * 不能在这里写 var(--radius-card)(@theme 自己就输出同名变量,会自引用成环形) */
+  --radius-card: var(--card-radius);
+  --radius-ctrl: var(--ctrl-radius);
+}
+
+/* 圆角尺度整体上调一档:存量组件里的 rounded / rounded-md / rounded-lg
+ * 一天之内全站变大一圈,不必逐个改类名。裸 rounded(4px)不在尺度表里,
+ * 由文件末尾 @layer utilities 的 .rounded 覆盖成 rounded-ctrl 的 8px。 */
+@theme {
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+  --radius-3xl: 22px;
 }
 
 /* ============ 可复用组件类(从 theme.css 提取,用 @apply 原子化) ============
@@ -49,12 +66,15 @@
    * 若保持行内流,按钮被同行内容挤压时文字会折行到第二行、图标独自留在首行(错位);
    * whitespace-nowrap 让按钮整块不折行,flex-none 防止在 flex 行里被压窄 */
   .btn-solid {
-    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-status text-white rounded px-3.5 py-1.5 text-xs;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-white rounded-ctrl px-3.5 py-1.5 text-xs;
     border: none;
-    transition: opacity 0.15s;
+    background-color: var(--status);
+    background-image: var(--accent-grad);
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--status) 30%, transparent);
+    transition: filter 0.15s, box-shadow 0.15s;
   }
-  .btn-solid:hover { @apply opacity-90; }
-  .btn-solid:disabled { @apply opacity-50 cursor-not-allowed; }
+  .btn-solid:hover { filter: brightness(1.06); box-shadow: 0 5px 16px color-mix(in srgb, var(--status) 40%, transparent); }
+  .btn-solid:disabled { @apply opacity-50 cursor-not-allowed; filter: none; box-shadow: none; }
   .btn-ghost {
     @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-hover-overlay text-text rounded px-3.5 py-1.5 text-xs;
     border: none;
@@ -68,10 +88,13 @@
   .btn-outline:hover { @apply bg-hover-overlay; }
   .btn-outline:disabled { @apply opacity-50 cursor-not-allowed; }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-accent text-white rounded-md px-3.5 py-1.5 text-[12.5px] cursor-pointer;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-white rounded-ctrl px-3.5 py-1.5 text-[12.5px] cursor-pointer;
     border: 1px solid transparent;
+    background-color: var(--accent);
+    background-image: var(--accent-grad);
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--status) 30%, transparent);
   }
-  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-primary:hover { filter: brightness(1.06); }
   .btn-danger {
     @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-transparent text-error rounded-md px-3 py-1.5 text-xs cursor-pointer;
     border: 1px solid var(--error);
@@ -90,19 +113,20 @@
   .switch { @apply relative inline-flex items-center cursor-pointer; }
   .switch input { @apply absolute opacity-0 w-0 h-0; }
   .switch span {
-    @apply relative w-[30px] h-4 rounded-full border border-border flex-none;
-    background: var(--bg-soft, rgba(128, 128, 128, 0.3));
-    transition: background 0.15s;
+    @apply relative w-8 h-[18px] rounded-full border border-transparent flex-none;
+    background: color-mix(in srgb, var(--text-secondary) 35%, transparent);
+    transition: background-color 0.18s ease;
   }
   .switch span::after {
     content: "";
-    @apply absolute top-px left-px w-3 h-3 rounded-full;
+    @apply absolute top-[1.5px] left-[1.5px] w-[14px] h-[14px] rounded-full;
     background: var(--text-secondary);
-    transition: transform 0.15s, background 0.15s;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    transition: transform 0.18s var(--ease-out-soft, ease), background-color 0.18s ease;
   }
   .switch input:checked + span {
-    @apply border-accent;
-    background: var(--accent);
+    background-color: var(--status);
+    background-image: var(--accent-grad);
   }
   .switch input:checked + span::after {
     transform: translateX(14px);
@@ -111,12 +135,16 @@
 
   /* ---- 输入控件 ---- */
   .qs-input {
-    @apply w-full bg-default border border-border rounded min-h-8 px-2.5 text-[13px] text-text;
-    transition: border-color 0.15s;
+    @apply w-full bg-default border border-border rounded-ctrl min-h-8 px-2.5 text-[13px] text-text;
+    transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+  }
+  .qs-input:hover {
+    border-color: color-mix(in srgb, var(--status) 28%, var(--border));
   }
   .qs-input:focus {
     outline: none;
     border-color: var(--status);
+    box-shadow: var(--focus-ring);
   }
   .qs-input::placeholder { color: var(--text-secondary); }
   textarea.qs-input {
@@ -130,17 +158,22 @@
   }
 
   /* ---- 分段按钮 ---- */
-  .seg { @apply inline-flex flex-none gap-0.5 p-0.5 bg-default border border-border rounded; }
+  .seg { @apply inline-flex flex-none gap-[3px] p-[3px] bg-default border border-border rounded-[10px]; }
   .seg button {
-    @apply border-none bg-transparent text-text-secondary rounded-[3px] px-3.5 py-1 cursor-pointer min-h-[26px] whitespace-nowrap;
+    @apply border-none bg-transparent text-text-secondary rounded-[7px] px-3.5 py-1 cursor-pointer min-h-[26px] whitespace-nowrap;
     font-size: 0.92em;
     letter-spacing: 0.02em;
     line-height: 1.4;
-    transition: background 0.15s, color 0.15s;
+    transition: background 0.15s, color 0.15s, box-shadow 0.15s;
   }
   .seg button:hover { @apply text-text bg-hover-overlay; }
-  .seg button.on { @apply bg-status text-white font-semibold; }
-  .seg button.on:hover { @apply bg-status text-white; }
+  .seg button.on {
+    @apply text-white font-semibold;
+    background-color: var(--status);
+    background-image: var(--accent-grad);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--status) 32%, transparent);
+  }
+  .seg button.on:hover { @apply text-white; filter: brightness(1.06); }
 
   /* ---- 弹窗骨架 ---- */
   .overlay {
@@ -149,12 +182,16 @@
     right: 0;
     bottom: 0;
     left: 0;
-    background: rgba(0, 0, 0, 0.7);
+    background: rgba(8, 9, 11, 0.62);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     animation: overlay-in 0.25s ease;
   }
+  /* 浅色遮罩不能套用深色那档黑:白底压到 62% 会把整屏糊成灰板 */
+  [data-theme="light"] .overlay { background: rgba(15, 23, 42, 0.28); }
   .dialog {
-    @apply w-[500px] max-w-[92vw] max-h-[80vh] bg-bg border border-border rounded-lg flex flex-col;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    @apply w-[500px] max-w-[92vw] max-h-[80vh] bg-bg border border-border rounded-[16px] flex flex-col;
+    box-shadow: var(--shadow-pop);
     animation: dialog-in 0.25s ease;
   }
   .dialog-head {
@@ -177,16 +214,16 @@
 
   /* ---- 按键 / 提示 ---- */
   .kbd {
-    @apply font-mono text-[0.85em] bg-default border border-border rounded px-1.5 py-px text-text-secondary;
+    @apply font-mono text-[0.85em] bg-default border border-border rounded-[5px] px-1.5 py-px text-text-secondary;
   }
   .kbd-rec {
-    @apply inline-flex items-center gap-1.5 bg-default border border-border rounded px-2.5 py-1 cursor-pointer min-h-8;
+    @apply inline-flex items-center gap-1.5 bg-default border border-border rounded-ctrl px-2.5 py-1 cursor-pointer min-h-8;
     font-family: inherit;
     color: inherit;
-    transition: border-color 0.15s, background 0.15s;
+    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
   }
   .kbd-rec:hover { border-color: var(--status); }
-  .kbd-rec.rec { border-color: var(--status); border-style: dashed; }
+  .kbd-rec.rec { border-color: var(--status); border-style: dashed; box-shadow: var(--focus-ring); }
   .kbd-rec .rec-txt { @apply text-[0.9em] text-status; }
   .kbd-rec .hint { @apply text-[0.8em] text-text-secondary; }
   .hint { @apply text-[0.85em] text-text-secondary tracking-[0.01em]; }
@@ -196,19 +233,23 @@
 
   /* ---- 图标按钮(顶栏/弹窗头部通用) ---- */
   .icon-btn {
-    @apply w-8 h-8 rounded flex items-center justify-center text-text;
-    transition: background-color 0.15s;
+    @apply w-8 h-8 rounded-ctrl flex items-center justify-center text-text;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
   }
   .icon-btn:hover { @apply bg-hover-overlay; }
+  .icon-btn:active { transform: scale(0.94); }
 
   /* ---- 主面板顶栏按钮(图标 + 文字,表达操作含义) ----
      常驻细边框轮廓:一排按钮各自成块,不至于散落成一堆图标看不清归属 */
   .pane-btn {
-    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[4px] border border-border
+    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[7px] border border-border
       text-[12px] leading-none text-text whitespace-nowrap;
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
   }
-  .pane-btn:hover { @apply bg-hover-overlay text-text; }
+  .pane-btn:hover {
+    @apply bg-hover-overlay text-text;
+    border-color: color-mix(in srgb, var(--status) 40%, var(--border));
+  }
   .pane-btn:active { @apply bg-hover-overlay-strong; }
   .pane-btn.is-open { @apply bg-hover-overlay text-text; }
   .pane-btn:disabled { @apply opacity-45 cursor-default; }
@@ -1715,8 +1756,11 @@
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 24px);
-    background: var(--sidebar);
-    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3);
+    /* 半透明 + 磨砂:内容从胶囊下方滚过时能透出一点色块,不再是一块实心板 */
+    background: color-mix(in srgb, var(--sidebar) 82%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
     scrollbar-width: none;
   }
   .settings-tabs::-webkit-scrollbar {
@@ -1728,7 +1772,11 @@
     transition: background 0.15s, color 0.15s;
   }
   .set-tab:hover { @apply bg-hover-overlay text-text; }
-  .set-tab.active { @apply bg-active-bg font-semibold text-text; }
+  .set-tab.active {
+    @apply font-semibold text-text;
+    background-image: linear-gradient(135deg, var(--active-bg), color-mix(in srgb, var(--active-bg) 60%, transparent));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status) 25%, transparent);
+  }
   .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
   .set-tab.active svg { @apply text-status; }
   /* 内容区顶部留出悬浮导航条的高度,首个分区不被遮住 */
@@ -1874,10 +1922,13 @@
   .mcp-toolbar .hint { @apply flex-1 min-w-0; }
   .mcp-list { @apply flex flex-col gap-1.5; }
   .mcp-row {
-    @apply flex items-center gap-2.5 border border-border rounded-md bg-sidebar px-3 py-2.5;
-    transition: border-color 0.15s;
+    @apply flex items-center gap-2.5 border border-border rounded-card bg-weak-card px-3 py-2.5;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
   }
-  .mcp-row:hover { border-color: var(--status); }
+  .mcp-row:hover {
+    border-color: color-mix(in srgb, var(--status) 35%, var(--border));
+    background: color-mix(in srgb, var(--weak-card) 80%, var(--hover-overlay));
+  }
   .mcp-status { @apply w-2 h-2 rounded-full flex-none; }
   .mcp-status.ok { @apply bg-success; }
   .mcp-status.idle { @apply bg-text-secondary; }
@@ -1894,7 +1945,7 @@
   /* 配置刚变更、正在按最新设置重连时的行内指示(与开关并列,不改变行高) */
   .mcp-busy { @apply flex-none inline-flex items-center; font-size: 0.9em; }
   .mcp-empty {
-    @apply border border-dashed border-border rounded-md px-4 py-[26px] text-center text-text-secondary;
+    @apply border border-dashed border-border rounded-card px-4 py-[26px] text-center text-text-secondary;
     font-size: 0.9em;
   }
   .mcp-empty .btn-outline { @apply mt-2.5; }
@@ -1904,10 +1955,10 @@
    * 头部行沿用 .mcp-row 布局但去掉自身的边框/底色,字段与说明按 18px
    * 缩进对齐到 mcp-name(状态点 8px + 间距 10px),宽度撑满卡片内容区。 */
   .mcp-builtin {
-    @apply flex flex-col border border-border rounded-md bg-sidebar px-3 py-2.5 mb-2;
-    transition: border-color 0.15s;
+    @apply flex flex-col border border-border rounded-card bg-weak-card px-3 py-2.5 mb-2;
+    transition: border-color 0.16s ease;
   }
-  .mcp-builtin:hover { border-color: var(--status); }
+  .mcp-builtin:hover { border-color: color-mix(in srgb, var(--status) 35%, var(--border)); }
   .mcp-builtin .mcp-row { @apply border-0 rounded-none bg-transparent p-0; }
   .mcp-builtin .mcp-tag { @apply border-status text-status; }
   /* 内置 server 的参数行:与上方「服务配置」的 .setting-row 同构
@@ -1929,11 +1980,17 @@
   /* ---- 设置 v2:技能 / 工具行卡片 ---- */
   .skill-row,
   .tool-row {
-    @apply flex items-center gap-3 border border-border rounded-md bg-sidebar px-3 py-2.5 mb-1.5;
+    @apply flex items-center gap-3 border border-border rounded-card bg-weak-card px-3 py-2.5 mb-1.5;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .skill-row:hover,
+  .tool-row:hover {
+    border-color: color-mix(in srgb, var(--status) 35%, var(--border));
+    background: color-mix(in srgb, var(--weak-card) 80%, var(--hover-overlay));
   }
   .skill-icon,
   .tool-icon {
-    @apply w-[30px] h-[30px] rounded bg-default border border-border flex-none flex items-center justify-center text-text-secondary;
+    @apply w-[30px] h-[30px] rounded-[9px] bg-default border border-border flex-none flex items-center justify-center text-status;
   }
   .skill-icon svg,
   .tool-icon svg { @apply w-3.5 h-3.5; }
@@ -2138,7 +2195,7 @@ input[type="range"] {
   width: 160px;
   height: 4px;
   border-radius: 2px;
-  background: var(--default);
+  background: var(--progress-track);
   outline: none;
   cursor: pointer;
 }
@@ -2147,10 +2204,65 @@ input[type="range"]::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--status);
+  background-color: var(--status);
+  background-image: var(--accent-grad);
   border: none;
   cursor: pointer;
-  box-shadow: inset 0 0 0 2px var(--bg);
+  box-shadow: inset 0 0 0 2px var(--bg), 0 2px 6px color-mix(in srgb, var(--status) 35%, transparent);
+}
+
+/* ============ 视觉收尾(2026 版配色/圆角) ============ */
+
+/* 裸 rounded 统一抬到控件圆角(8px):存量组件里四十多处 `rounded` 原本是 4px,
+ * Tailwind 的裸 rounded 硬编码 0.25rem、不读主题变量,只能在这一层覆盖。
+ * 放在文件末尾(晚于 @import 展开的 utilities),与 utilities 同层且更靠后,稳定生效。 */
+@layer utilities {
+  .rounded { border-radius: var(--ctrl-radius); }
+}
+
+/* 发送按钮:主色渐变 + 主色投影,与 .btn-solid / .switch 同一套强调语言 */
+.send-btn {
+  background-color: var(--status);
+  background-image: var(--accent-grad);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--status) 38%, transparent);
+}
+.send-btn:hover:not(:disabled) {
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--status) 48%, transparent);
+}
+/* 无内容可发时退回中性底:一个发亮的发送键在空输入框旁边会误导「可以点了」。
+ * 图标也要跟着退成次级色 —— 白图标压在浅灰底(浅色主题的 --default)上等于消失 */
+.send-btn:disabled {
+  background-image: none;
+  background-color: var(--default);
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+/* 侧栏会话项选中态:主色由左向右淡出,与左侧 2px 主色竖条一起把该行「提」起来 */
+.conv-active {
+  background-image: linear-gradient(90deg, var(--active-bg), color-mix(in srgb, var(--active-bg) 40%, transparent));
+}
+.conv-active:hover {
+  background-image: none;
+  background-color: var(--active-bg-hover);
+}
+
+/* 输入面板聚焦:主色描边 + 3px 淡晕 + 抬升投影。三件一起给,
+ * 光晕是"面板活了"的主要来源,只改边框色在深色底上几乎看不出来。 */
+.composer-focus:focus-within {
+  border-color: color-mix(in srgb, var(--status) 55%, var(--border));
+  box-shadow: var(--focus-ring), 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+/* 顶栏品牌 logo:主色辉光,让左上角这块 26px 方块有存在感 */
+.logo-box {
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--status) 35%, transparent);
+}
+
+/* 状态栏上下文进度条:正常态填充走主色渐变;告警/超限态保持纯色 —— 颜色本身就在报信,
+ * 再叠渐变只会削弱警示 */
+.ctx-bar-ok {
+  background-image: var(--accent-grad);
 }
 
 
