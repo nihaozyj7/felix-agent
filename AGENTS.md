@@ -7,7 +7,7 @@
 - 桌面壳:Go + WebView2(Wails v2,frameless 自定义标题栏;版本以 go.mod 为准),入口 `main.go`
 - 前端:`frontend/` Vue 3(script setup)+ TypeScript + Vite;样式为 Tailwind CSS v4——`styles/theme.css` 的 CSS 变量经 `tailwind.css` 的 `@theme inline` 生成 `bg-*`/`text-*` 令牌,`[data-theme]` 切换深浅主题;入口 `src/main.ts` + `src/App.vue`
 - LLM:OpenAI 兼容接口(默认 `https://api.deepseek.com/v1`);未配置 key 时对话报错提示,不提供模拟回复
-- 数据持久化:`%AppData%\Felix\`(settings.json + uistate\ + workspace\<对话id>\ + attachments\<对话id>\ + logs\ + prompts\ + skills\);首次启动迁移旧的 `%AppData%\bee\`;前端状态存后端 `uistate\`(`UIStateLoad/UIStateSave`),不用 WebView2 的 localStorage(按 exe 名隔离,改名即丢)
+- 数据持久化:`%AppData%\Felix\`(settings.json + uistate\ + workspace\<对话id>\ + attachments\<对话id>\ + toolcache\<对话id>\ + logs\ + prompts\ + skills\);首次启动迁移旧的 `%AppData%\bee\`;前端状态存后端 `uistate\`(`UIStateLoad/UIStateSave`),不用 WebView2 的 localStorage(按 exe 名隔离,改名即丢)
 
 ## Commands
 
@@ -25,7 +25,7 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 
 > 端到端验证怎么做到「不碰用户数据」:脚本把 APPDATA 指到临时目录(应用数据目录由 `os.UserConfigDir()` 决定,于是设置/对话/uistate 全在临时区),模型指向脚本内置的假 OpenAI 服务;界面操作经 `selftest.go` 的 `FELIX_SELFTEST_JS` 注入执行(外部键鼠事件进不了 WebView2),不设该变量时是空操作。
 
-> 覆盖率口径:`go test ./agent -cover` 只算 agent 包自己的测试,会严重低估引擎覆盖率(约 45% vs 全项目聚合约 79%)——大部分路径由根包的 app 级测试驱动。判断包健康度一律用 `-coverpkg=./...` 聚合。根包 `felix` 那行的百分比就是全项目语句覆盖率。
+> 覆盖率口径:`go test ./agent -cover` 只算 agent 包自己的测试,会严重低估引擎覆盖率(约 46% vs 全项目聚合约 79%)——大部分路径由根包的 app 级测试驱动。判断包健康度一律用 `-coverpkg=./...` 聚合。根包 `felix` 那行的百分比就是全项目语句覆盖率。
 
 ## Development Workflow(新功能开发流程)
 
@@ -43,21 +43,22 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 - `main.go` / `app.go` — 入口与 App 根对象:LLM 调用(`callLLM`)、startup 连 MCP 并启动保活。**暴露给前端的功能一律实现为 `App` 的方法**(可放任意 .go 文件,前端 `window.go` 自动可见)。
 - `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(轮数不设上限 + 循环检测,每轮经 `Host.CurrentModel` 重读模型)、`stream.go` SSE 解析、`context.go` system prompt 与 token 估算、`microcompact.go` 旧工具结果占位化、`parallel.go` 同轮只读工具并发预取。宿主侧适配在根包 `host_adapter.go`(**不在本包内**)。
 - `agent.go` / `formanswers.go` — 宿主侧工具执行(`executeTool`:内置 + MCP)、权限询问与自动批准、`tool_ask`/`tool_form` 回传(表单答案渲染成带 id 的可读文本)。
-- `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具与命令权限策略。**命令工具名随本机 shell 变化(`shellToolName()`),判断「是不是命令工具」一律走 `isShellTool`,不在别处硬编码工具名**;危险命令只由 `command_policy.go` 的极危黑名单硬拦。`show_files` 是模型可调用的**交付**工具(写工具改过的文件不再自动罗列)。
-- `promptstore.go` / `prompts_api.go` / `prompts/default.md` / `agent/prompt.go` — **全部提示词只有一个文件** `prompts/default.md`,分段标记与变量表写在文件头;用户自定义写 `%AppData%\Felix\prompts\default.md`(只写要改的段、缺段回落默认)。内置工具描述也是这里的片段(`tool.<工具名>`,命令工具固定 `tool.shell`)。改提示词必须同步测试断言(见「文档维护」)。
+- `guidance.go` — 对「正在生成」的回复追加用户引导:不打断本轮(已生成的输出与工具结果全部保留),引导作为 user 消息在下一次模型请求前插入;`InjectGuidance` 返回 false 表示该对话没有运行中的回复(前端据此退回普通发送)。
+- `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具与命令权限策略。**命令工具名随本机 shell 变化(`shellToolName()`),判断「是不是命令工具」一律走 `isShellTool`,不在别处硬编码工具名**;危险命令只由 `command_policy.go` 的极危黑名单硬拦。`show_files` 是模型可调用的**交付**工具(写工具改过的文件不再自动罗列)。大工具结果不回填全文:超阈值落 `%AppData%\Felix\toolcache\<对话id>\`,`FeedResult` 只回填预览 + 缓存文件路径,模型自己用 `read` 翻页(`toolcache.go`/`context.go`)。
+- `promptstore.go` / `prompts_api.go` / `prompts/default.md` / `agent/prompt.go` — **全部提示词只有一个文件** `prompts/default.md`,分段标记与变量表写在文件头;用户自定义写 `%AppData%\Felix\prompts\default.md`(只写要改的段、缺段回落默认;仍用旧语法「## 片段名」或含已退役片段 key 时整份自定义会被停用并备份为 `.legacy-bak`,不是静默生效)。内置工具描述也是这里的片段(`tool.<工具名>`,命令工具固定 `tool.shell`)。改提示词必须同步测试断言(见「文档维护」)。
 - `memory.go` / `memory_api.go` — 记忆:工作区 `AGENTS.md`(本文件,项目规范)+ `MEMORY.md`(`memory` 工具 `action=add|replace|remove`)+ 全局 `global_memory.md`,均注入 system prompt 稳定前缀。顶栏「上下文」(`ContextPanel.vue`,`GetMemories`/`SaveMemory`)是这三份的用户入口,面板保存后下一轮即生效;`AGENTS.md` 不设体积上限,两份记忆按字节计预算。
-- `skill.go` / `skill_builtin_legacy.go` — 扫 `<skill目录>/*/SKILL.md`,`use_skill` 按需加载;支持一层子技能(带 Parent 字段);内置技能「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`。
+- `skill.go` / `skill_builtin_legacy.go` — 扫 `<root>/*/SKILL.md`(一层子技能 `<root>/<父>/<子>/SKILL.md` 带 Parent 字段),`use_skill` 按需加载。扫描根有三处,同名覆盖优先级 **工作区 `<ws>\skills` > 设置里的额外目录 > `%AppData%\Felix\skills`**;内置技能从 `assets/skills/` 嵌入、启动时落地到默认目录,「未编辑才升级」,改内置正文须把旧版追加进 `skill_builtin_legacy.go`(退役技能进 `retiredBuiltinSkills`,仅当用户未编辑时才被清理)。
 - `mcp.go` / `builtinmcp/` — MCP 客户端(stdio/http/sse/builtin)与内置 MCP server(进程内、免安装);后台心跳 + 断线重连。
-- `agent/microcompact.go` / `compaction_merge.go` — 上下文压缩:**只有阈值压缩一种**(工具调用回合内每轮判定上下文占用,越过阈值就把旧历史压成摘要,`Host.Compact`,为的是当前任务不被超窗打断),摘要统一用 `SummaryBlock`+`EnsureSummaryAck` 呈现成摘要块+固定确认;旧工具结果另做占位化微压缩。轮末压缩(回复交付后再压一次、`roundCompact`、`CompactRound`)已按用户判断「价值不高」整体移除,不要再加回来。
+- `agent/microcompact.go` + 根包 `compaction_merge.go` — 上下文压缩:**只有阈值压缩一种**(工具调用回合内每轮判定上下文占用,越过阈值就把旧历史压成摘要,`Host.Compact`,为的是当前任务不被超窗打断),摘要统一用 `SummaryBlock`+`EnsureSummaryAck` 呈现成摘要块+固定确认;旧工具结果另做占位化微压缩。上游报「输入超窗」时(`agent/overflow.go` 的措辞识别)强制压缩后重试同一轮,别把它误认成超时。轮末压缩(回复交付后再压一次、`roundCompact`、`CompactRound`)已按用户判断「价值不高」整体移除,不要再加回来。
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。
 - `web_fetch.go` + `webdoc/` — 内置工具里唯一的网页取回能力(MCP 是另一条出网路径);`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
 - `screenshot.go` + `webdoc/screenshot.go` — 给 AI 做**视觉自检**的页面截图(多视口、`fullPage`);截完按模型能力附图,否则交读图模型代看并回填结论。
 - `view_video.go` + `video/` + `videoattach.go` / `video_helper.go` — 视频能力(`view_video` 抽帧/合成,或交视频代看模型)。
-- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `pastevideo.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。三处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、动图 GIF 摘出转走视频链路、超阈值的粘贴文本落成工作区文件(消息里只带路径)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
+- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `pastevideo.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。三处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、动图 GIF 摘出转走视频链路、超阈值的粘贴文本落成工作区文件(消息里只带路径)。用户附的图片同样**不填 `VisionImages`、不读像素**——图片进上下文的唯一入口是模型自己调 `view_image`(缩放/体积闸在 `vision_budget.go`,动图另见 `gifanim.go`)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
 - `workspace.go` / `git.go` — 对话工作区、路径安全、go-git 自动提交/历史/回退;影子仓库忽略规则 = 内置清单 + 用户 git 配置,另无条件排除记忆文件与粘贴落盘目录。
 - `stream.go` / `thinking_caps.go` — SSE 流式(`chat:stream` 事件带全局 `seq`)。**思考档位由 `agent/stream.go` 的 `thinkingCapsRules`(前端可选档位)与 `thinkingStrengthRules`(下发参数)共同决定,改一处必须同步另一处**,`agent/thinking_caps_test.go` 校验。
 - `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。
-- `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。
+- `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。上下文类问题(占用超预期、估算偏差、压缩收益)用 `go run ./cmd/ctxreport` 分析同目录的 `ctx-*.jsonl`。
 - `openpath.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。
 - `workspace_files.go` / `frontend/src/utils/slashCommands.ts` / `components/ComposerHints.vue` — 输入框 `/` 指令(初始化 / 更新 AGENTS.md)与 `@` 引用当前对话工作区文件:`@` 的候选清单由后端 `ListWorkspaceFiles` 一次取全、前端本地过滤,选中后走既有附件链路(`onDropPaths`→`classifyPaths`);`/` 选中后把提示词填进输入框(不自动发送),提示词是**用户消息模板**,不进 `prompts/default.md`(那是 system prompt)。
 - `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 单文件 SFC,状态逻辑在 `composables/`(`use*`),持久化一律经 `utils/uiStore`(权威 `%AppData%\Felix\uistate\`,localStorage 仅纯浏览器预览的回退);重弹窗(设置/编辑消息)经 `defineAsyncComponent` 懒加载,props 绑定用 camelCase(`:onOpenDir`,`defineAsyncComponent` 下 kebab-case 映射不可靠)。
@@ -65,7 +66,7 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 ## Conventions
 
 - Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/`、`webdoc/`、`builtinmcp/`、`video/`);注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
-- 工具权限:只读默认放行;写操作受工作区约束(逃逸拒绝),目标在工作区外时强制弹一次确认条(与权限模式无关,允许一次即放行);命令工具只要求 `command`,标记 `NoConfirm`/`NoTimeout`,不再逐次询问
+- 工具权限:只读默认放行;写工具受工作区所有权约束(词法 + symlink/junction 真实路径双重校验),目标**实际逃逸工作区时不直接拒绝**,而由引擎强行弹一次确认条(任何权限模式下都问,允许一次即放行,`agent.OutsideWriteApproved`);`screenshot` 的 `path` 同样算越界写入目标(它能渲染任意本地文件)。三档 `permissionMode`:`auto`(工作区内写操作直接执行)/`ask`/`yolo`,`toolPermissions` 单工具覆盖优先于全局模式,`AlwaysAsk` 工具在任何模式下都要确认一次。命令工具只要求 `command`,标记 `NoConfirm`/`NoTimeout`,不再逐次询问。
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` key;样式走 Tailwind 令牌类(`bg-bg`/`text-text`/`border-border` 等),颜色只在新样式需要时先进 `theme.css` 定义变量,不在组件里硬编码色值
 - 改动后只跑相关验证(编译 + 相关用例),不跑无关全量;验证串行,不开常驻 dev server
 
