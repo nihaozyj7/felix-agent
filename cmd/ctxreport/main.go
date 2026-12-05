@@ -224,15 +224,25 @@ func main() {
 			ratios = append(ratios, v)
 		}
 	}
+	/* 这一段只做观测,不给行动建议:ratio 的分母是**裸估算**(发送前的 EstimateMessagesTokens),
+	 * 而真实偏差早已被 TokenEstimateBias(EMA)吸收——它把 msgBudget 与阈值线按比例折算,
+	 * 有上一轮实测时还会直接以真实 prompt_tokens 为基准(loop.go 的 RealInputTokens)。
+	 * 所以 ratio 高只说明「估算器本身偏粗」,不代表压缩触发得晚;据此调低阈值会在
+	 * 已经缩小 1.35 倍的预算上再压一次,把压缩提前约 35%。 */
 	if p50, p90, mx := percentiles(append([]float64{}, ratios...)); len(ratios) > 0 {
-		fmt.Printf("  ratio: p50 %.2f · p90 %.2f · max %.2f(>1 表示估算偏低)\n", p50, p90, mx)
-		if p50 > 1.25 {
-			fmt.Println("  ⚠ 估算系统性偏低:压缩触发时机可能偏晚,建议调低压缩阈值或加固估算器")
-		} else if p50 < 0.75 {
-			fmt.Println("  ⚠ 估算系统性偏高:压缩可能过于频繁,浪费上下文空间")
-		} else {
-			fmt.Println("  ✓ 估算偏差在可接受范围(0.75~1.25)")
+		fmt.Printf("  ratio: p50 %.2f · p90 %.2f · max %.2f(>1 表示裸估算偏低)\n", p50, p90, mx)
+		bias := 0.0
+		for _, r := range requests {
+			if v := num(r, "bias"); v > 0 {
+				bias = v
+			}
 		}
+		later := ""
+		if bias > 0 {
+			later = fmt.Sprintf(",已按 bias %.2f 缩小预算与阈值线;折算后剩余偏差 p50 %.2f", bias, p50/bias)
+		}
+		fmt.Printf("  bias(EMA 校准系数)>1 = 估算偏低%s\n", later)
+		fmt.Println("  判读:这一项衡量估算器精度,不衡量压缩时机 —— 压缩判定已用折算后的口径。")
 	}
 
 	/* ---------- 3. 缓存命中 ---------- */
