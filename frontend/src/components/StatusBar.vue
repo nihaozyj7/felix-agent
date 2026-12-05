@@ -144,7 +144,8 @@ watch(
 </script>
 
 <template>
-  <footer class="h-[33px] p-[5px] flex-none flex items-center gap-1 bg-sidebar border-t border-border text-[11px] text-text-secondary select-none relative z-30">
+  <!-- 不画上边框:状态栏底色(--sidebar)与上方对话区(--pane)本身有色差,分界靠底色差 + 对话区圆角自然形成 -->
+  <footer class="h-[33px] p-[5px] flex-none flex items-center gap-1 bg-sidebar text-[11px] text-text-secondary select-none relative z-30">
     <!-- 左区:工作区路径 -->
     <div class="flex items-center gap-1 min-w-0">
       <button
