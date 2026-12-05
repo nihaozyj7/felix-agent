@@ -199,6 +199,7 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       use('path');
       break;
 
+    // 历史对话兼容:view_video 已随视频能力移除,这段摘要只为旧气泡仍能读懂参数
     case 'view_video': {
       const p = get('path');
       const imgs = get('images');

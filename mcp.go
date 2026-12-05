@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"reflect"
@@ -514,8 +515,15 @@ func buildMCPToolSchemas(serverName string, tools []mcp.Tool) []map[string]any {
 	for _, t := range tools {
 		var params map[string]any
 		if len(t.InputSchema.Properties) > 0 || t.InputSchema.Type != "" {
-			b, _ := json.Marshal(t.InputSchema)
-			_ = json.Unmarshal(b, &params)
+			b, merr := json.Marshal(t.InputSchema)
+			if merr == nil {
+				merr = json.Unmarshal(b, &params)
+			}
+			if merr != nil {
+				/* 转换失败不能静默:退回 {"type":"object"} 后模型只看到「无参数」,
+				 * 调用永远带不上参数,而现场没有任何线索指向这里。 */
+				log.Printf("MCP 工具 %s/%s 的 inputSchema 转换失败,已退回空 schema: %v", serverName, t.Name, merr)
+			}
 		}
 		if params == nil {
 			params = map[string]any{"type": "object"}

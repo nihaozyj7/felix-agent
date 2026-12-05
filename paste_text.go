@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"felix/ctxlog"
 )
 
 /* ---------------- 粘贴的大段文本落盘 ----------------
@@ -105,8 +107,10 @@ func snapshotPasteFiles(ws string) map[string][]byte {
 	return saved
 }
 
-// restorePasteFiles 回退后把暂存的粘贴文件原样写回(内容未变的不重写,免得改 mtime)
-func restorePasteFiles(ws string, saved map[string][]byte) {
+// restorePasteFiles 回退后把暂存的粘贴文件原样写回(内容未变的不重写,免得改 mtime)。
+// 写不回去必须留痕:这些路径已经被消息正文引用,静默失败在界面上只表现为「文件打不开」,
+// 没有任何线索指向「回退时恢复失败」(多半是权限或磁盘满)。
+func restorePasteFiles(convId, ws string, saved map[string][]byte) {
 	if len(saved) == 0 {
 		return
 	}
@@ -117,8 +121,11 @@ func restorePasteFiles(ws string, saved map[string][]byte) {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			ctxlog.Emit(convId, "paste_restore_fail", map[string]any{"path": rel, "stage": "mkdir", "err": err.Error()})
 			continue
 		}
-		_ = os.WriteFile(target, data, 0o644)
+		if err := os.WriteFile(target, data, 0o644); err != nil {
+			ctxlog.Emit(convId, "paste_restore_fail", map[string]any{"path": rel, "stage": "write", "err": err.Error()})
+		}
 	}
 }

@@ -8,6 +8,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WailsBgTask } from '../wails.d';
+import { pollEvery } from '../utils/poller';
 
 export function useBgTasks(convId: () => string) {
   const tasks = ref<WailsBgTask[]>([]);
@@ -51,15 +52,14 @@ export function useBgTasks(convId: () => string) {
     }
   };
 
-  /* 常驻轮询:3 秒一次(数据量极小),切对话时立刻刷新一次 */
-  let timer: number | undefined;
+  /* 常驻轮询:3 秒一次(数据量极小),切对话时立刻刷新一次。
+   * 定时器走共享 ticker:与任务面板同间隔合并成一条,窗口隐藏时停表。 */
+  let unsubscribe: (() => void) | undefined;
   onMounted(() => {
     void refresh();
-    timer = window.setInterval(() => void refresh(), 3000);
+    unsubscribe = pollEvery(3000, () => void refresh());
   });
-  onBeforeUnmount(() => {
-    if (timer !== undefined) window.clearInterval(timer);
-  });
+  onBeforeUnmount(() => unsubscribe?.());
   watch(convId, () => {
     tasks.value = [];
     void refresh();
