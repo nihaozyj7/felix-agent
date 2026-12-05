@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="conv-item edge-bar group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-card font-bubble transition-colors cursor-pointer"
+    class="conv-item edge-bar group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-ctrl font-bubble transition-colors cursor-pointer"
     :class="[
       active ? 'conv-active' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
@@ -319,6 +319,8 @@ onBeforeUnmount(() => {
 .conv-item {
   --edge-w: 2px;
   --edge-color: transparent;
+  /* 会话项圆角是控件档(8px),色条两端的内缩必须 ≥ 半径,否则端点落在弧线里 */
+  --edge-inset: 8px;
 }
 .conv-item.conv-active {
   --edge-color: var(--active-border);
@@ -336,10 +338,12 @@ onBeforeUnmount(() => {
 .conv-run-bar {
   position: absolute;
   left: 0;
-  /* 上下各让出卡片圆角(r10)弯曲区:竖条两端正好落在卡片左侧的直边上。
+  /* 上下各让出卡片圆角(r8)的弯曲区:竖条两端正好落在卡片左侧的直边上。
+   * 圆角半径为 8px 时,左边缘的直边从 y=8px 才开始,内缩不到 8px 的两端会落在弧线里,
+   * 视觉上像竖条探到卡片圆角外面去了。
    * 原来 top/bottom 为 0 会跨进圆角弧线,视觉上像被圆角削掉一截、不直 */
-  top: 6px;
-  bottom: 6px;
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   border-radius: 999px;
   overflow: hidden;
@@ -401,9 +405,9 @@ onBeforeUnmount(() => {
 .conv-wait-bar {
   position: absolute;
   left: 0;
-  /* 与运行中光条同一几何:上下各让出卡片圆角,两端贴在卡片左侧直边上 */
-  top: 6px;
-  bottom: 6px;
+  /* 与运行中光条同一几何:上下各让出 r8 圆角(run-bar 注释) */
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   border-radius: 999px;
   background: var(--warning);
@@ -434,8 +438,9 @@ onBeforeUnmount(() => {
 .conv-done-bar {
   position: absolute;
   left: 0;
-  top: 6px;
-  bottom: 6px;
+  /* 与运行中光条同一几何:上下各让出 r8 圆角(run-bar 注释) */
+  top: 8px;
+  bottom: 8px;
   width: 2px;
   border-radius: 999px;
   background: var(--success);
