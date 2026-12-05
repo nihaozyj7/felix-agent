@@ -300,18 +300,23 @@ export const CodeIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.
   h('path', { d: 'M8 6l-6 6 6 6' }),
 ]);
 
-/** 工作区(2×2 方块,右上为旋转菱块):历史栏标题行的「分组模式」图标。
- *  与 ListBoxIcon 成对:两者只用于侧栏标题行的模式指示,不做通用图标;
- *  实心填充(而非本文件主流的描边风格)是为了还原用户给定图标的块面观感。 */
-export const WorkspaceGridIcon = makeIcon(15, 15, '0 0 24 24', { fill: 'currentColor', stroke: 'none' }, [
-  // 块 8 + 缝 2(照用户给定图标的比例:缝约等于块的 1/4),圆角只给 1——圆角若按块的 1/4 取,
-  // 15px 下四块会糊成四个圆点,认不出是方块
-  h('rect', { x: 3, y: 3, width: 8, height: 8, rx: 1 }),
-  h('rect', { x: 3, y: 13, width: 8, height: 8, rx: 1 }),
-  h('rect', { x: 13, y: 13, width: 8, height: 8, rx: 1 }),
-  // 右上:绕自身中心 (17,7.2) 旋转 45° 的方块(对角半径 4.38 → 角点 12.6~21.4 × 2.8~11.6;
-  // 菱形取 6.2 而非与方块同边长的 8,同边长时它的对角长度(11.3)会顶破网格显得突兀)
-  h('rect', { x: 13.9, y: 4.1, width: 6.2, height: 6.2, rx: 1, transform: 'rotate(45 17 7.2)' }),
+/** 工作区(圆角卡片框 + 框内两行内容 + 框下一条通栏底线):历史栏标题行的「分组模式」图标。
+ *  与 ListBoxIcon 成对:两者只用于侧栏标题行的模式指示,不做通用图标。
+ *  形状照用户给定 SVG(viewBox 1108×1024)等比换算进 24 格:换算后墨迹是 24×22.2(原图就是扁的),
+ *  直接铺满会显得比旁边的 ListBoxIcon 大一圈,故整组缩到 0.82(与 SunIcon/SettingsIcon 同一手法),
+ *  描边同步加粗 1.82/0.82≈2.2 抵消缩放;纵向再补 0.91 让墨迹几何居中(原图 y 从 0 起,不补会贴顶)。 */
+export const WorkspaceBoardIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 2.07 }, [
+  h('g', { transform: 'translate(12 12) scale(0.82) translate(-12 -12)' }, [
+    // 外框:原图是「外圆角矩形 + 内圆角矩形」双路径挖出的粗描边,这里等价换成 stroke
+    //(描边宽 1.7/0.82≈2.07,缩放后视觉 1.7,与紧邻的 ListBoxIcon 完全同粗细)
+    h('rect', { x: 0.91, y: 1.82, width: 22.17, height: 16.06, rx: 1.82 }),
+    // 框内两行内容:实心胶囊(原图就是实心),上长下短、左端对齐
+    //(原图两行左端差 42/1024,15px 下是 0.5px 的错位,看图只会觉得「没对齐」,故统一到较长那行的左沿)
+    h('rect', { x: 5.95, y: 6.15, width: 12.12, height: 1.82, rx: 0.91, fill: 'currentColor', stroke: 'none' }),
+    h('rect', { x: 5.95, y: 11.07, width: 7.61, height: 1.82, rx: 0.91, fill: 'currentColor', stroke: 'none' }),
+    // 框下通栏底线(两端与框等距)
+    h('rect', { x: 3.16, y: 21.26, width: 17.69, height: 1.82, rx: 0.91, fill: 'currentColor', stroke: 'none' }),
+  ]),
 ]);
 
 /** 带框列表(外框 + 左侧圆点 + 右侧三行):历史栏标题行的「列表模式」图标。

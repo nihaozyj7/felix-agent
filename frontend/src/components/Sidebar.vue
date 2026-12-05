@@ -4,7 +4,7 @@ import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
 import { useLocalStorage } from '../composables/useLocalStorage';
-import { ChatBubbleIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, ListBoxIcon, PinIcon, SparkIcon, WorkspaceGridIcon } from './icons';
+import { ChatBubbleIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, ListBoxIcon, PinIcon, SparkIcon, WorkspaceBoardIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -133,8 +133,8 @@ const toggleGroup = (g: ProjectGroup) => {
     </div>
     <!-- 标题栏:左侧文案随模式变化 —— 分组模式按工作区归类,标题就叫「工作区」;
          列表模式仍按时间平铺,沿用「历史对话」。右侧是「列表/分组」模式切换(单个图标按钮)。
-         图标画的是**当前**模式:列表模式 → 带框列表(ListBoxIcon),分组模式 → 四方块工作区
-         (WorkspaceGridIcon,实心块面);点击切到另一个模式。
+         图标画的是**当前**模式:列表模式 → 带框列表(ListBoxIcon),分组模式 → 工作区卡片
+         (WorkspaceBoardIcon,卡片框+内容行+底线);点击切到另一个模式。
          按钮尺寸/圆角/透明度与下方各分组标头右侧的「新建对话」图标按钮保持同一口径,避免右侧图标呼吸不一致 -->
     <div class="flex-none px-2 pt-2 pb-1 flex items-center justify-between gap-2">
       <span class="text-[12px] font-medium tracking-[0.02em] text-text-secondary select-none">{{
@@ -147,7 +147,7 @@ const toggleGroup = (g: ProjectGroup) => {
         @click="onMode(mode === 'list' ? 'group' : 'list')"
       >
         <ListBoxIcon v-if="mode === 'list'" />
-        <WorkspaceGridIcon v-else />
+        <WorkspaceBoardIcon v-else />
       </button>
     </div>
     <nav class="flex-1 overflow-y-auto px-1.5 pt-1 pb-3 min-h-0 scroll">
