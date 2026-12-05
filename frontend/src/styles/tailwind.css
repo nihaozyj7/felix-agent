@@ -231,6 +231,28 @@
   /* ---- 通用 ---- */
   .grow { @apply flex-1 min-w-0; }
 
+  /* ---- 左侧强调竖线(.edge-bar) ----
+   * 表达「这一块有某种状态」的左边缘色条一律用这个,不要写 border-left:
+   * 元素有圆角时边框会跟着圆角一起弯过去,一条本该笔直的竖线在上下两端变成半圆弧,
+   * 看着不伦不类(圆角越大越明显)。
+   * 做法:元素内部贴一条短竖线,两端各让出 --edge-inset 以避开圆角弯曲区。
+   * 形状与配色逐处用变量覆盖(全部带默认值,不覆盖就用 3px / 6px / 描边色):
+   *   --edge-color  竖线颜色(未选中/无常驻状态的元素传 transparent 占位)
+   *   --edge-w      宽度
+   *   --edge-inset  上下端距(至少大于圆角半径的一半,否则两端会蹭到弧线) */
+  .edge-bar { position: relative; }
+  .edge-bar::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: var(--edge-inset, 6px);
+    bottom: var(--edge-inset, 6px);
+    width: var(--edge-w, 3px);
+    border-radius: calc(var(--edge-w, 3px) / 2);
+    background: var(--edge-color, var(--border));
+    pointer-events: none;
+  }
+
   /* ---- 图标按钮(顶栏/弹窗头部通用) ---- */
   .icon-btn {
     @apply w-8 h-8 rounded-ctrl flex items-center justify-center text-text;
@@ -572,10 +594,11 @@
     @apply flex flex-col gap-1 px-2.5 py-1.5 rounded-md text-[12px] min-w-0;
     background: var(--weak-card);
     border: 1px solid var(--border);
-    border-left: 3px solid var(--error);
+    /* 左侧色条走 .edge-bar 伪元素(圆角卡片上 border-left 会跟着圆角弯) */
+    --edge-color: var(--error);
   }
   .msg-interrupt.stopped {
-    border-left-color: var(--warning);
+    --edge-color: var(--warning);
   }
   .msg-interrupt-head {
     @apply flex items-center gap-1.5 min-w-0;
