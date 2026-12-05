@@ -41,7 +41,7 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 > 每条只写「职责 + 唯一需要记住的约束」。实现细节在代码与 git log 里,不在本文件复述——本文件每轮进 system prompt,写长了既费 token 又必然腐烂。找「某功能在哪个文件」查 `docs/结构索引.md`(平铺包的功能域索引,本文件不复述文件清单)。
 
 - `main.go` / `app.go` — 入口与 App 根对象:LLM 调用(`callLLM`)、startup 连 MCP 并启动保活。**暴露给前端的功能一律实现为 `App` 的方法**(可放任意 .go 文件,前端 `window.go` 自动可见)。
-- `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(轮数不设上限 + 循环检测,每轮经 `Host.CurrentModel` 重读模型)、`stream.go` SSE 解析、`context.go` system prompt 与 token 估算、`microcompact.go` 旧工具结果占位化、`parallel.go` 同轮只读工具并发预取。宿主侧适配在根包 `host_adapter.go`(**不在本包内**)。
+- `agent/` — Agent 引擎包:`engine.go` 引擎与停止表、`loop.go` 工具循环(轮数不设上限 + 循环检测,每轮经 `Host.CurrentModel` 重读模型;上游 `finish_reason=length`(输出预算耗尽)按失败处理——发 `error` 让用户调高该模型输出上限后点「继续」原地重试,不再静默发 done)、`stream.go` SSE 解析、`context.go` system prompt 与 token 估算、`microcompact.go` 旧工具结果占位化、`parallel.go` 同轮只读工具并发预取。宿主侧适配在根包 `host_adapter.go`(**不在本包内**)。
 - `agent.go` / `formanswers.go` — 宿主侧工具执行(`executeTool`:内置 + MCP)、权限询问与自动批准、`tool_ask`/`tool_form` 回传(表单答案渲染成带 id 的可读文本)。
 - `guidance.go` — 对「正在生成」的回复追加用户引导:不打断本轮(已生成的输出与工具结果全部保留),引导作为 user 消息在下一次模型请求前插入。**引导可带附件,且与普通发送同构——只把路径清单(`attachAttachmentPrefix`)拼进引导文本,不复制、不预读**;`InjectGuidance` 返回 `(实际注入文本, ok)`,ok=false 表示该对话没有运行中的回复(前端据此退回普通发送),注入文本用于把 `guidance_lost` 事件对回原消息(退回排队时须带回原附件,不能拿注入文本重发)。
 - `tools.go` / `tools_extra.go` / `command.go` / `command_policy.go` — 内置工具与命令权限策略。**命令工具名随本机 shell 变化(`shellToolName()`),判断「是不是命令工具」一律走 `isShellTool`,不在别处硬编码工具名**;危险命令只由 `command_policy.go` 的极危黑名单硬拦。`show_files` 是模型可调用的**交付**工具(写工具改过的文件不再自动罗列)。大工具结果不回填全文:超阈值落 `%AppData%\Felix\toolcache\<对话id>\`,`FeedResult` 只回填预览 + 缓存文件路径,模型自己用 `read` 翻页(`toolcache.go`/`context.go`)。
