@@ -29,11 +29,6 @@ const { style: panelStyle } = useViewportPanel({
   direction: 'up',
 });
 
-/** 完成进度(0~100;没有任务条目不画进度) */
-const pct = computed(() => {
-  const total = props.plan.tasks.length;
-  return total > 0 ? Math.round((props.plan.done / total) * 100) : 0;
-});
 const allDone = computed(() => props.plan.tasks.length > 0 && props.plan.done === props.plan.tasks.length);
 
 /* Esc 关闭 */
@@ -68,17 +63,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       >
         ✕
       </button>
-    </div>
-
-    <!-- 进度条:一次性把「还剩几条」摆出来,不用逐行数 -->
-    <div v-if="plan.tasks.length > 0" class="flex-none px-3 pt-2">
-      <div class="h-1.5 rounded-full bg-progress-track overflow-hidden">
-        <div
-          class="h-full rounded-full transition-[width] duration-300"
-          :class="allDone ? 'bg-success' : 'bg-status'"
-          :style="{ width: `${pct}%` }"
-        />
-      </div>
     </div>
 
     <div v-if="plan.error" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)]">{{ plan.error }}</div>
