@@ -396,8 +396,6 @@ func normalizeVisionHelper(helper string, vision []string) string {
 	return helper
 }
 
-/* ---------------- 视频能力设置已移除 ---------------- */
-
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
 	return a.loadSettings()

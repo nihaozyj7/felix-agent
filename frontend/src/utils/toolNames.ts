@@ -20,6 +20,8 @@ let TOOL_LABELS: Record<string, string> = {
   run_command: '执行命令',
   background: '后台任务',
   view_image: '读图',
+  // view_video 已随视频能力移除,保留映射只为让历史对话里的旧气泡仍显示中文名
+  // (与后端 tool_labels.go 同一口径,不要在清理时删掉)
   view_video: '看视频',
   web_fetch: '网页抓取',
   screenshot: '页面截图',
@@ -123,6 +125,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   show_files: { files: '要交付的文件', group: '分组标题', intro: '交付说明' },
   background: { action: '操作(read/wait/kill)', task_id: '任务id', offset: '偏移', filter: '过滤正则', timeout: '超时(秒)' },
   view_image: { path: '图片路径', prompt: '看图提示词' },
+  // 历史对话兼容:view_video 已移除,参数标签只为旧气泡的摘要还能读
   view_video: { path: '视频路径', images: '帧图片', interval: '帧间隔(秒)', fps: '抽帧帧率', prompt: '看视频提示词' },
   web_fetch: { url: '网址', maxChars: '字数上限', mode: '抓取方式' },
   screenshot: {
