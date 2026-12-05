@@ -122,6 +122,30 @@ func (idx *workspaceIndex) set(convId, path string) error {
 	return latest.save()
 }
 
+// setIfAbsent 登记映射,但**已有登记时保留原值**(与 set 的「无条件覆盖」不同)。
+// 返回实际生效的路径。专供「懒创建默认工作区」使用:并发场景下,显式登记
+// (ReuseWorkspace / OpenWorkspaceFolder)与懒创建可能同时发生,懒创建是兜底行为,
+// 绝不能把已经登记的真实工作区改成 %AppData%\Felix\workspace\<id> 临时目录。
+func (idx *workspaceIndex) setIfAbsent(convId, path string) (string, error) {
+	workspaceIdxMu.Lock()
+	defer workspaceIdxMu.Unlock()
+	latest, err := loadWorkspaceIndex()
+	if err != nil {
+		return "", err
+	}
+	latest.mu.Lock()
+	if p, ok := latest.Workspaces[convId]; ok && p != "" {
+		latest.mu.Unlock()
+		return p, nil // 已登记:以已登记的为准
+	}
+	latest.Workspaces[convId] = path
+	latest.mu.Unlock()
+	if err := latest.save(); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 func (idx *workspaceIndex) remove(convId string) error {
 	workspaceIdxMu.Lock()
 	defer workspaceIdxMu.Unlock()
@@ -351,8 +375,10 @@ func countWorkspaceEntries(root string) (files, dirs int, truncated bool) {
 // SaveAttachment 把展示附件保存到用户选择的位置(弹出保存对话框,复制文件)。
 // 仅允许保存当前对话工作区内的文件(工作区所有权)。
 func (a *App) SaveAttachment(convId, srcPath string) string {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	/* 只读/导出路径:工作区未登记就当作不可用,绝不在这里懒创建(否则会把
+	 * 新对话的工作区登记成临时目录,见 workspaceIfRegistered) */
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return ""
 	}
 	src, err := filepath.Abs(srcPath)
@@ -393,8 +419,8 @@ type SaveAttachmentResult struct {
 // 弹出目录选择框,在所选目录下创建 group 子目录(有分组名时)并复制全部文件;
 // 仅允许保存当前对话工作区内的文件。
 func (a *App) SaveBatchFolder(convId, group string, paths []string) SaveAttachmentResult {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return SaveAttachmentResult{Error: "工作区不可用"}
 	}
 	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
@@ -469,8 +495,8 @@ type ReadAttachmentResult struct {
 // ReadAttachment 读取对话工作区内附件的内容(用于 HTML 附件预览)。
 // 与 SaveAttachment 同样受工作区所有权约束;超过 2MB 拒绝。
 func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return ReadAttachmentResult{Error: "工作区不可用"}
 	}
 	src, err := filepath.Abs(srcPath)
@@ -496,8 +522,8 @@ func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
 
 // OpenWorkspaceInExplorer 在系统资源管理器中打开对话工作区(状态栏点击触发)
 func (a *App) OpenWorkspaceInExplorer(convId string) string {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return ""
 	}
 	// 启动不等待,避免阻塞 UI;跨平台分支与隐藏标志统一由 openDirWithSystem 处理
@@ -563,13 +589,11 @@ func (a *App) OpenWorkspaceFolder() WorkspaceOpenResult {
 	return WorkspaceOpenResult{ConvId: convId, Path: abs}
 }
 
-// workspaceFor 供 agent 工具层使用:取对话工作区;未登记(老对话)时懒创建默认工作区
+// workspaceFor 供 agent 工具层使用:取对话工作区;未登记(老对话)时懒创建默认工作区。
+//
+// 只读接口不要用它 —— 懒创建会写 index.json,见 workspaceIfRegistered 的说明。
 func workspaceFor(convId string) (string, error) {
-	idx, err := loadWorkspaceIndex()
-	if err != nil {
-		return "", err
-	}
-	if p, ok := idx.get(convId); ok && p != "" {
+	if p, ok := workspaceIfRegistered(convId); ok {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			return "", err
 		}
@@ -586,8 +610,44 @@ func workspaceFor(convId string) (string, error) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return "", err
 	}
-	_ = idx.set(convId, path)
-	return path, nil
+	/* 登记用「已有登记优先」:并发时另一路可能刚登记了真实工作区
+	 * (ReuseWorkspace 复用项目文件夹),这里是兜底默认值,不能覆盖它 */
+	effective, err := (&workspaceIndex{}).setIfAbsent(convId, path)
+	if err != nil {
+		return "", err
+	}
+	return effective, nil
+}
+
+// workspaceIfRegistered 只取**已存在**的工作区,不创建文件夹、不写 index.json。
+//
+// 为什么需要它:读路径(任务面板、@ 文件清单、记忆面板、附件预览/另存、打开工作区)
+// 若走 workspaceFor,会为「刚建好、还没登记」的新对话懒创建并登记
+// %AppData%\Felix\workspace\<id>,与同一时刻前端发起的 ReuseWorkspace 竞争;
+// 一旦懒创建后写盘,新对话的工作区就被记成临时目录(实测:新建对话总是变临时工作区)。
+//
+// 兼容老对话:未登记但磁盘上已有默认工作区目录时照样返回(老版本留下的目录),
+// 仍然不创建、不登记。
+func workspaceIfRegistered(convId string) (string, bool) {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return "", false
+	}
+	if p, ok := idx.get(convId); ok && p != "" {
+		return p, true
+	}
+	if !isValidConvID(convId) {
+		return "", false
+	}
+	root, err := workspaceRoot()
+	if err != nil {
+		return "", false
+	}
+	p := filepath.Join(root, convId)
+	if st, serr := os.Stat(p); serr == nil && st.IsDir() {
+		return p, true
+	}
+	return "", false
 }
 
 // ctxWorkspace 从 agent 上下文取工作区路径(供工具执行)

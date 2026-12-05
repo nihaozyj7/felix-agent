@@ -62,6 +62,9 @@ func (a *App) GetMemories(convId string) (MemorySnapshot, error) {
 	var snap MemorySnapshot
 	convId = strings.TrimSpace(convId)
 	if isValidConvID(convId) {
+		/* 记忆面板要给出可编辑的文件路径,未登记时仍走懒创建(workspaceFor);
+		 * 懒创建用「已有登记优先」写盘(setIfAbsent),不会覆盖 ReuseWorkspace 的显式登记,
+		 * 所以这里保留创建语义是安全的 */
 		ws, err := workspaceFor(convId)
 		if err != nil {
 			return snap, err
