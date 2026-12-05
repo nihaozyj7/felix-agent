@@ -155,7 +155,7 @@ watch(
         @click="onOpenWorkspace"
       >
         <FolderIcon />
-        <span class="num mono">{{ workspace ? shortPath(workspace) : '无工作区' }}</span>
+        <span class="num mono sb-t">{{ workspace ? shortPath(workspace) : '无工作区' }}</span>
       </button>
     </div>
 
@@ -174,8 +174,8 @@ watch(
           @click="toggleBgPanel"
         >
           <RunIcon :class="(bgRunningCount ?? 0) > 0 ? 'text-success' : ''" />
-          <span class="num mono">{{ bgRunningCount ?? 0 }}</span>
-          <span class="tracking-[0.02em] max-[760px]:hidden">后台任务</span>
+          <span class="num mono sb-t">{{ bgRunningCount ?? 0 }}</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">后台任务</span>
         </button>
         <BgTasksPanel
           v-if="bgPanelOpen"
@@ -196,8 +196,8 @@ watch(
         :title="hasConversation ? `当前对话共 ${messageCount} 条消息 · ${group}` : '尚未创建对话'"
       >
         <ChatBubbleIcon />
-        <span class="num mono">{{ messageCount }}</span>
-        <span class="tracking-[0.02em] max-[760px]:hidden">消息</span>
+        <span class="num mono sb-t">{{ messageCount }}</span>
+        <span class="tracking-[0.02em] max-[760px]:hidden sb-t">消息</span>
       </span>
 
       <template v-if="pct !== null">
@@ -217,7 +217,7 @@ watch(
           "
         >
           <ContextGaugeIcon />
-          <span class="num mono" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
+          <span class="num mono sb-t" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
           <span class="relative w-16 h-1.5 rounded-full bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
             <span
               class="absolute left-0 top-0 bottom-0 rounded-full transition-[width,background-color] duration-300"
@@ -226,7 +226,7 @@ watch(
             />
             <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-full" :style="{ left: `${triggerPct}%` }" />
           </span>
-          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2">{{ Math.round(compressThreshold) }}%</span>
+          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2 sb-t">{{ Math.round(compressThreshold) }}%</span>
           <span
             class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite]"
             :class="ctxState === 'over' ? 'block' : 'hidden'"
@@ -247,8 +247,8 @@ watch(
           "
         >
           <ContextIcon />
-          <span class="num mono">{{ Math.round(cachePct) }}%</span>
-          <span class="tracking-[0.02em] max-[760px]:hidden">缓存命中</span>
+          <span class="num mono sb-t">{{ Math.round(cachePct) }}%</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">缓存命中</span>
         </span>
 
         <span class="w-px h-[13px] bg-border flex-none mx-1 max-[560px]:hidden" />
@@ -266,8 +266,8 @@ watch(
           "
         >
           <TokenIcon />
-          <span class="num mono">{{ fmtTokens(totalTokens) }}</span>
-          <span class="tracking-[0.02em] max-[760px]:hidden">tokens</span>
+          <span class="num mono sb-t">{{ fmtTokens(totalTokens) }}</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">tokens</span>
         </span>
       </template>
 

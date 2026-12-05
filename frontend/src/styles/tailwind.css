@@ -350,6 +350,11 @@
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-xs text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
+  /* 文字墨迹中线校准:11px 行内文字的墨迹中心比行盒几何中心高约 1px(字体 ascent 大于
+   * descent 导致,与 Cascadia/雅黑的具体 metrics 有关),而 svg 图标与进度条按几何居中。
+   * 不补偿时同一行里「图标看着比文字低一截」,且不同图标 ink 重心不同会让有的条目更明显。
+   * 统一把文字下移 1px(亚像素量级,DPR 非整数时也能落到半像素上)。 */
+  .sb-btn > .sb-t { position: relative; top: 1px; }
 
   /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
    * 形态参照时间轴刻度:短横线按**固定间距**排成一串、整体垂直居中(不是拉满整列高度,

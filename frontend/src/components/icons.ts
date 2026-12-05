@@ -278,10 +278,14 @@ export const ContextGaugeIcon = makeIcon(12, 12, '0 0 16 16', { ...base, strokeW
   h('circle', { cx: 8, cy: 10.2, r: 0.6 }),
 ]);
 
-/** token 消耗(数据库柱状,状态栏) */
+/** token 消耗(数据库柱状,状态栏)
+ *  ink 在 16 格视图里是 1.5~12.9(中心 7.2),比视图中心 8 高 0.8 单位 → 12px 下偏上 0.6px,
+ *  与同排其它图标(几何居中)不一致,故整体下移 0.8 单位补正。 */
 export const TokenIcon = makeIcon(12, 12, '0 0 16 16', { ...base, strokeWidth: 1.3 }, [
-  h('path', { d: 'M8 1.5l4.5 2.2v5L8 12.9l-4.5-4.2v-5L8 1.5z' }),
-  h('path', { d: 'M3.5 3.7L8 5.9l4.5-2.2M8 5.9v7' }),
+  h('g', { transform: 'translate(0 0.8)' }, [
+    h('path', { d: 'M8 1.5l4.5 2.2v5L8 12.9l-4.5-4.2v-5L8 1.5z' }),
+    h('path', { d: 'M3.5 3.7L8 5.9l4.5-2.2M8 5.9v7' }),
+  ]),
 ]);
 
 /** 压缩上下文(双向箭头 + 减号,状态栏) */
