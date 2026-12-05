@@ -9,9 +9,12 @@
   --bg: #131417;
   --sidebar: #1A1B1F;
   --border: rgba(255, 255, 255, 0.09);
-  --text: #E8EAEE;
+  /* 主文字刻意压到 #D3D7DE 而不是近白:暗底上 #E8EAEE 级别的亮度会让整屏发刺
+   * (长段落阅读 10 分钟以上明显)。对比度仍有 ~12:1,远超 WCAG AA 的 4.5:1,
+   * 可读性靠字号与字重,不靠把字刷白。 */
+  --text: #D3D7DE;
   --text-secondary: #9AA1AD;
-  --text-button-hover: #ffffff;
+  --text-button-hover: #F2F4F7;
   --status: #41A3F0;
   --button-hover: #24262B;
   --default: #24262B;
