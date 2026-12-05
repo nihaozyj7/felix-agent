@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
@@ -103,33 +103,6 @@ const toggleGroup = (g: ProjectGroup) => {
   const k = groupKeyOf(g);
   setCollapsedGroups((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
 };
-
-/* ---------- 项目分区的对话条数上限 ----------
- * 一个项目攒了几十个对话时,分组模式会被它整条占满,别的项目全被挤到滚动区外。
- * 规则:展开态默认只列最近的 5 个,其余折成一行「展开其余 N 个」,点开看全部、可再收起。
- * 两种例外都算「展开」,不需要用户额外点:
- *   - 手动点过展开(展开状态不持久化,重启后回到默认的 5 条);
- *   - 当前选中的对话就在这组的折叠区里 —— 否则用户切进去后会看不到自己在看哪个对话。 */
-const GROUP_PREVIEW_LIMIT = 5;
-
-/** 手动展开过的组 key(存 groupKeyOf 的结果) */
-const expandedGroups = ref<string[]>([]);
-
-/** 该组内是否藏着当前选中的对话(只看折叠区:落在前 5 条里的不需要额外展开) */
-const holdsActive = (g: ProjectGroup) =>
-  g.items.length > GROUP_PREVIEW_LIMIT && g.items.slice(GROUP_PREVIEW_LIMIT).some((c) => c.id === props.activeId);
-/** 是否显示全部对话 */
-const isExpanded = (g: ProjectGroup) => expandedGroups.value.includes(groupKeyOf(g)) || holdsActive(g);
-/** 实际渲染的对话项 */
-const visibleItems = (g: ProjectGroup) => (isExpanded(g) ? g.items : g.items.slice(0, GROUP_PREVIEW_LIMIT));
-/** 被折叠起来的条数(0 = 无需展开按钮) */
-const foldedCount = (g: ProjectGroup) => Math.max(0, g.items.length - GROUP_PREVIEW_LIMIT);
-const toggleExpand = (g: ProjectGroup) => {
-  const k = groupKeyOf(g);
-  expandedGroups.value = expandedGroups.value.includes(k)
-    ? expandedGroups.value.filter((x) => x !== k)
-    : [...expandedGroups.value, k];
-};
 </script>
 
 <template>
@@ -219,87 +192,59 @@ const toggleExpand = (g: ProjectGroup) => {
           />
         </div>
       </template>
-      <!-- 分组模式:按项目(工作区)归类,临时对话组置顶;组可折叠。
-           外层 TransitionGroup 负责 FLIP:新建对话会让某个项目整体跳到最前,
-           其余组平滑位移让开 —— 直接重排会让人以为对话凭空消失了。 -->
+      <!-- 分组模式:按项目(工作区)归类,临时对话组置顶;组可折叠 -->
       <template v-else>
-        <TransitionGroup tag="div" name="proj" class="proj-list">
-          <div v-for="p in projectGroups" :key="groupKeyOf(p)" class="mt-3.5 first:mt-1.5">
-            <!-- 左右内边距 px-0.5:nav 自身 px-1.5(6px) + 2px = 8px,与上方「工作区」标题行的
-                 px-2 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
-                 右侧「新建对话」按钮右沿与模式切换按钮右沿同一条竖线 -->
-            <div class="flex items-center gap-1 px-0.5 pb-1">
-              <button
-                class="hdr-btn flex-1 min-w-0 flex items-center gap-1.5 py-0.5 rounded text-[12.5px] tracking-[0.02em] text-text-secondary transition-colors hover:text-text"
-                :class="{ 'is-collapsed': isCollapsed(p) }"
-                :title="p.path || '应用自建的临时工作区'"
-                :aria-expanded="!isCollapsed(p)"
-                @click.stop="toggleGroup(p)"
-              >
-                <!-- 折叠箭头与文件夹图标叠在同一格:默认只显示文件夹(与列表模式组头同宽的 15px 图标),
-                     鼠标悬浮/键盘聚焦/已折叠时才换成箭头(折叠时箭头常显,提示「点这里能展开」),
-                     这样组头不因为多一个箭头而整体右移 -->
-                <span class="relative shrink-0 w-[15px] h-[15px] grid place-items-center">
-                  <ChevronDownIcon class="hdr-toggle w-3 h-3" :class="isCollapsed(p) ? '-rotate-90' : ''" />
-                  <FolderIcon v-if="!p.temp" class="hdr-folder absolute inset-0 m-auto" />
-                  <SparkIcon v-else class="hdr-folder absolute inset-0 m-auto" />
-                </span>
-                <span class="truncate">{{ p.title }}</span>
-              </button>
-              <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
-                   项目组则在组内某对话的工作区里新建 -->
-              <button
-                class="flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
-                :title="p.temp ? '新建临时对话(应用自建的临时工作区)' : `在「${p.title}」新建对话`"
-                :aria-label="p.temp ? '新建临时对话' : `在「${p.title}」新建对话`"
-                @click.stop="p.temp ? onNew() : onNewInProject(p.items[0].id)"
-              >
-                <ChatBubbleIcon v-if="p.temp" />
-                <FolderPlusIcon v-else />
-              </button>
-            </div>
-            <!-- 折叠后只藏内容,标头仍在(再次点击即可展开) -->
-            <div v-show="!isCollapsed(p)">
-              <!-- 组内也走 TransitionGroup:新对话插到组头时,下面的对话下移让位、新项淡入 -->
-              <TransitionGroup tag="div" name="conv" class="conv-list">
-                <SidebarConvItem
-                  v-for="c in visibleItems(p)"
-                  :key="c.id"
-                  :conv="c"
-                  :active="c.id === activeId"
-                  :waiting="waitingIds?.has(c.id)"
-                  :done="doneIds?.has(c.id)"
-                  indent
-                  :on-select="onSelect"
-                  :on-delete="onDelete"
-                  :on-rename="onRename"
-                  :on-pin="onPin"
-                />
-              </TransitionGroup>
-              <!-- 超出 5 条的折叠成这一行:左沿与组内对话标题对齐(卡片 pl-[20px]) -->
-              <button
-                v-if="!isExpanded(p) && foldedCount(p) > 0"
-                class="mt-0.5 ml-[20px] h-6 flex items-center gap-1 pr-2 rounded text-[12px] leading-none text-text-secondary transition-colors hover:text-text"
-                :aria-label="`展开「${p.title}」其余 ${foldedCount(p)} 个对话`"
-                @click.stop="toggleExpand(p)"
-              >
-                <ChevronDownIcon class="w-3 h-3" />
-                <span>展开其余 {{ foldedCount(p) }} 个</span>
-              </button>
-              <!-- 收起只在「手点过展开」时出现:选中对话落在折叠区导致的自动展开不给收起,
-                   否则点了没反应(那一瞬间该组仍被选中项强制展开) -->
-              <button
-                v-else-if="expandedGroups.includes(groupKeyOf(p))"
-                class="mt-0.5 ml-[20px] h-6 flex items-center gap-1 pr-2 rounded text-[12px] leading-none text-text-secondary transition-colors hover:text-text"
-                :aria-label="`收起「${p.title}」的对话列表`"
-                @click.stop="toggleExpand(p)"
-              >
-                <ChevronDownIcon class="w-3 h-3 rotate-180" />
-                <span>收起</span>
-              </button>
-            </div>
+        <div v-for="p in projectGroups" :key="groupKeyOf(p)" class="mt-3.5 first:mt-1.5">
+          <!-- 左右内边距 px-0.5:nav 自身 px-1.5(6px) + 2px = 8px,与上方「工作区」标题行的
+               px-2 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
+               右侧「新建对话」按钮右沿与模式切换按钮右沿同一条竖线 -->
+          <div class="flex items-center gap-1 px-0.5 pb-1">
+            <button
+              class="hdr-btn flex-1 min-w-0 flex items-center gap-1.5 py-0.5 rounded text-[12.5px] tracking-[0.02em] text-text-secondary transition-colors hover:text-text"
+              :class="{ 'is-collapsed': isCollapsed(p) }"
+              :title="p.path || '应用自建的临时工作区'"
+              :aria-expanded="!isCollapsed(p)"
+              @click.stop="toggleGroup(p)"
+            >
+              <!-- 折叠箭头与文件夹图标叠在同一格:默认只显示文件夹(与列表模式组头同宽的 15px 图标),
+                   鼠标悬浮/键盘聚焦/已折叠时才换成箭头(折叠时箭头常显,提示「点这里能展开」),
+                   这样组头不因为多一个箭头而整体右移 -->
+              <span class="relative shrink-0 w-[15px] h-[15px] grid place-items-center">
+                <ChevronDownIcon class="hdr-toggle w-3 h-3" :class="isCollapsed(p) ? '-rotate-90' : ''" />
+                <FolderIcon v-if="!p.temp" class="hdr-folder absolute inset-0 m-auto" />
+                <SparkIcon v-else class="hdr-folder absolute inset-0 m-auto" />
+              </span>
+              <span class="truncate">{{ p.title }}</span>
+            </button>
+            <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
+                 项目组则在组内某对话的工作区里新建 -->
+            <button
+              class="flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
+              :title="p.temp ? '新建临时对话(应用自建的临时工作区)' : `在「${p.title}」新建对话`"
+              :aria-label="p.temp ? '新建临时对话' : `在「${p.title}」新建对话`"
+              @click.stop="p.temp ? onNew() : onNewInProject(p.items[0].id)"
+            >
+              <ChatBubbleIcon v-if="p.temp" />
+              <FolderPlusIcon v-else />
+            </button>
           </div>
-        </TransitionGroup>
+          <!-- 折叠后只藏内容,标头仍在(再次点击即可展开) -->
+          <div v-show="!isCollapsed(p)">
+            <SidebarConvItem
+              v-for="c in p.items"
+              :key="c.id"
+              :conv="c"
+              :active="c.id === activeId"
+              :waiting="waitingIds?.has(c.id)"
+              :done="doneIds?.has(c.id)"
+              indent
+              :on-select="onSelect"
+              :on-delete="onDelete"
+              :on-rename="onRename"
+              :on-pin="onPin"
+            />
+          </div>
+        </div>
       </template>
     </nav>
   </aside>
@@ -329,33 +274,5 @@ const toggleExpand = (g: ProjectGroup) => {
 .hdr-btn:focus-visible .hdr-toggle,
 .hdr-btn.is-collapsed .hdr-toggle {
   opacity: 0.75;
-}
-
-/* ---------- 重排动画(FLIP) ----------
- * 项目分区是按「组内最新对话」排的,所以新建一个对话会让它所属项目整体跳到最前。
- * 没有过渡时这是瞬移,用户会以为那堆对话凭空消失、不知道跑哪去了。
- * TransitionGroup 在列表更新后先记位置、再反向补偿位移,于是读起来是「让位/归位」:
- * - .proj-move / .conv-move 负责已有元素的位置变化;
- * - .conv-enter-* 只给新插入的对话项做淡入 + 轻微下滑,新项不会突兀地「砸」进列表;
- * - 删除/折叠收起不做离场动画(元素立即移除),否则旧位置会留白把下面的项挤住一瞬。
- * 缓动取「起步快、收尾慢」,300ms 与组件里其它 hover 过渡不在一个量级,能被察觉到但不拖沓。 */
-.proj-move,
-.conv-move {
-  transition: transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
-}
-.conv-enter-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-.conv-enter-from {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-/* 用户要求减少动效时直接跳变(位移保留 0s 过渡,让 FLIP 的即时归位仍然成立) */
-@media (prefers-reduced-motion: reduce) {
-  .proj-move,
-  .conv-move,
-  .conv-enter-active {
-    transition-duration: 0.001s;
-  }
 }
 </style>
