@@ -2174,10 +2174,12 @@
   /* 右侧对话主区容器:只有「圆角 + 底色 + 裁剪」三件事。
    * 分界线完全来自 --pane(#111215) 与外围 --bg(#1A1B1F) 的色差 ——
    * 不画描边、不加投影、不留缝隙,加任何一样都会变成两块拼贴而不是一块面板。
-   * overflow-hidden 必须保留:消息列表滚动时内容会顶到矩形四角,把圆角吃掉。 */
+   * overflow-hidden 必须保留:消息列表滚动时内容会顶到矩形四角,把圆角吃掉。
+   * 只有左侧两角是圆角:容器右缘就是窗口边缘,右上的弧与右下外露的 --bg 角落
+   * 会在窗口右边框上切出两个缺口(没有「外面」可露,弧线纯属多余)。 */
   .pane-card {
     background-color: var(--pane);
-    border-radius: var(--card-radius);
+    border-radius: var(--card-radius) 0 0 var(--card-radius);
     overflow: hidden;
   }
 }
