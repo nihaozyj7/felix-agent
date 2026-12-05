@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Conversation } from '../types';
+import { formatClock, formatDuration, replyElapsedMs } from '../utils/duration';
 import { EditIcon, PinIcon, TrashIcon, XSmallIcon } from './icons';
 
 /**
@@ -31,13 +32,54 @@ const props = defineProps<{
 }>();
 
 /** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
-const running = computed(() => !!props.conv.messages?.some((m) => m.streaming));
+const streamingMsg = computed(() => props.conv.messages?.find((m) => m.streaming) || null);
+const running = computed(() => !!streamingMsg.value);
 /** 等待态优先于运行态 */
 const waiting = computed(() => !!props.waiting);
 /** 完成标识:仅在既没在跑、也没等你操作时显示 */
 const doneMark = computed(() => !!props.done && !waiting.value && !running.value);
 /** 时间前圆点的状态类(空串 = 不显示圆点) */
 const dotClass = computed(() => (waiting.value ? 'wait' : running.value ? 'run' : doneMark.value ? 'done' : ''));
+
+/* ---------- 右侧时间:执行中显示本轮已消耗时长,结束后回到对话时间 ----------
+ * 用户在列表里就能看到「这一轮跑了多久」,不必点进去。
+ * 口径与气泡右下角完全一致(replyElapsedMs):已定格的 elapsedMs + 本次 startedAt 至今,
+ * 且数据源是消息自带的 startedAt —— 列表重渲染/组件重挂不会让计时归零。
+ * 计时器只在有流式消息时存在,结束(或被中断)即停,不给整列表留常驻 rAF/interval。 */
+const elapsedMs = ref(0);
+let elapsedTimer: number | undefined;
+
+const tickElapsed = () => {
+  elapsedMs.value = streamingMsg.value ? replyElapsedMs(streamingMsg.value) : 0;
+};
+
+const stopElapsed = () => {
+  if (elapsedTimer !== undefined) {
+    window.clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
+};
+
+watch(
+  streamingMsg,
+  (m) => {
+    if (!m) {
+      stopElapsed();
+      tickElapsed();
+      return;
+    }
+    tickElapsed();
+    if (elapsedTimer === undefined) elapsedTimer = window.setInterval(tickElapsed, 1000);
+  },
+  { immediate: true }
+);
+
+onBeforeUnmount(stopElapsed);
+
+/** 右侧时间文本:执行中「mm:ss」实时走,否则显示对话时间 */
+const timeText = computed(() => (running.value ? formatClock(elapsedMs.value) : props.conv.time));
+/** 悬停提示:执行中说清这串数字是耗时,避免被当成时刻 */
+const timeHint = computed(() => (running.value ? `本次已执行 ${formatDuration(elapsedMs.value, true)}` : ''));
 
 /* ---------- 标题溢出:悬停时横向滚动 ----------
  * 标题不再用省略号截断,而是整段滚完:悬停到标题上时测一次溢出距离,
@@ -214,10 +256,11 @@ onBeforeUnmount(() => {
         <span class="conv-title-inner" :class="{ scrolling: titleScrolling }" :style="titleScrollStyle">{{ conv.title }}</span>
       </span>
       <span
-        class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap transition-opacity group-hover:opacity-0"
+        class="flex-none flex items-center gap-1.5 text-[10px] tracking-[0.01em] text-text-secondary whitespace-nowrap tabular-nums transition-opacity group-hover:opacity-0"
+        :title="timeHint"
       >
         <span class="conv-status-dot" :class="dotClass" aria-hidden="true" />
-        {{ conv.time }}
+        {{ timeText }}
       </span>
     </div>
     <!-- 悬停操作区:hover 时盖在时间位置上(时间已淡出),重命名中不显示 -->

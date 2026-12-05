@@ -35,6 +35,24 @@ function trimZero(n: number, digits: number): string {
 }
 
 /**
+ * 紧凑计时文本(等宽排版用,单位恒定不跳动):「00:12」/「01:05:30」。
+ *
+ * 与 formatDuration 的分工:`formatDuration` 是给人读的自然语言长文案(「1 分 20 秒」),
+ * 适合气泡内宽松位置;历史栏这种只有几十像素的窄位必须定宽,秒数每秒都在追加以外
+ * 的长度不变,否则标题会被反复挤动。
+ *
+ * @param ms 毫秒(<=0 / 非法值返回「00:00」)
+ */
+export function formatClock(ms: number): string {
+  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+/**
  * 一条回复气泡的累计执行耗时(ms)。
  *
  * 口径:已定格的 elapsedMs + 本次请求已运行时间(仅流式中)。中断/继续多次的气泡
