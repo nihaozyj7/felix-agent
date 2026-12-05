@@ -2120,6 +2120,16 @@
   }
   .sidebar-resizer:hover .sidebar-resizer-line,
   .sidebar-resizer.is-dragging .sidebar-resizer-line { @apply bg-status; }
+
+  /* 右侧对话主区的面板卡片:圆角 + 卡片底 + 抬升投影 + 裁剪。
+   * 四周 8px 缝隙由组件上的 m-2 给出(--bg 与 body 柔光从缝里透出来,就是卡片边界);
+   * overflow-hidden 是必须的 —— 消息列表滚动时内容会顶到矩形四角,把圆角吃掉。 */
+  .pane-card {
+    background-color: var(--pane);
+    border-radius: var(--card-radius);
+    box-shadow: var(--pane-shadow);
+    overflow: hidden;
+  }
 }
 
 /* ---- 弹窗/遮罩动画关键帧(由 .overlay / .dialog 引用) ---- */

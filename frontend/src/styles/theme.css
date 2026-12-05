@@ -47,6 +47,10 @@
   --card-radius: 12px;
   --ctrl-radius: 8px;
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
+  /* 右侧对话主区的「面板卡片」底色:.pane-card 用它铺底,靠四边 8px 的 --bg 缝隙
+   * 与 body 柔光露出卡片边界(不靠描边分层)。默认与侧栏同色系。 */
+  --pane: #1A1B1F;
+  --pane-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.26);
   /* 强调色渐变:主按钮/开关/进度条统一用「状态色 → 状态色混紫」的 135° 渐变。
    * 单色填充会让整屏偏灰,这层渐变是当前视觉与旧版的观感差异关键点。 */
   --accent-grad: linear-gradient(135deg, var(--status), color-mix(in srgb, var(--status) 70%, #7C5CFF));
@@ -101,6 +105,8 @@
   --bg-soft: rgba(128, 128, 128, 0.06);
   /* 浅色下投影要轻:深色大投影在白底上会显得脏 */
   --shadow-pop: 0 12px 40px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --pane: #FFFFFF;
+  --pane-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.07);
   /* 浅色只留一缕主色光晕,紫色光晕在白底上会显出灰斑 */
   --glow:
     radial-gradient(1200px 600px at 80% -10%, rgba(37, 99, 235, 0.06), transparent 60%);
