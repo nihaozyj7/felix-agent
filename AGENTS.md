@@ -22,7 +22,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思考程度(先 wails build -o felix-verify.exe)
 node scripts/e2e-sidebar-elapsed.mjs # 端到端:执行中的对话项右侧显示实时耗时 mm:ss、结束后回到对话时间
-node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层的分类标签在标题栏内贴左、关闭按钮贴右
+node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层标签在标题栏内贴左、关闭按钮贴右,且与设置弹层同骨架(尺寸/标题栏/胶囊标签/按钮逐项比对计算样式)
 node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/消失,以及窄窗口下弹出面板完整留在视口内
 ```
 
@@ -73,7 +73,7 @@ node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/�
 - 工具权限:只读默认放行;写工具受工作区所有权约束(词法 + symlink/junction 真实路径双重校验),目标**实际逃逸工作区时不直接拒绝**,而由引擎强行弹一次确认条(任何权限模式下都问,允许一次即放行,`agent.OutsideWriteApproved`);`screenshot` 的 `path` 同样算越界写入目标(它能渲染任意本地文件)。三档 `permissionMode`:`auto`(工作区内写操作直接执行)/`ask`/`yolo`,`toolPermissions` 单工具覆盖优先于全局模式,`AlwaysAsk` 工具在任何模式下都要确认一次。命令工具只要求 `command`,标记 `NoConfirm`/`NoTimeout`,不再逐次询问。
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` key;样式走 Tailwind 令牌类(`bg-bg`/`text-text`/`border-border` 等),颜色只在新样式需要时先进 `theme.css` 定义变量,不在组件里硬编码色值
 - 圆角只有四档令牌(`theme.css` 的 `--xs-radius`/`--ctrl-radius`/`--card-radius`/`--modal-radius` → `rounded-xs/ctrl/card/modal`),按体量定档:小件 4px / 控件 8px / 卡片 12px / 弹窗 16px;圆形用 `50%`,≤2px 细线端头用 `999px`。**禁止再写 `rounded-[7px]`、`border-radius: 6px` 这种一次性数值**(Tailwind 尺度表 `rounded-sm/md/lg` 已映射到前两档,裸 `rounded` 由 `@layer utilities` 覆盖成控件档)。另外**实心色块子元素会以方角盖掉父级圆角**:圆角容器里若有不透明标题栏/工具栏子元素,必须给父级加 `overflow: hidden`(设置弹窗就是这样丢掉圆角的)
-- 弹窗:.dialog-body 自身**不带内边距**(它是给编辑器/预览这类满幅内容的骨架),小尺寸确认框一律「`.confirm-body`(带内边距、可滚动)+ `.confirm-foot`(通栏 border-t 操作行)」两段式,别把正文和按钮直接塞进 .dialog-body——那样文字贴描边、按钮压在右下圆角上。.dialog-head 的 pl 与 .confirm-body 的 px 都取 16px(标题与正文左边缘必须同一条线)。`.dialog-head` 是 `justify-between`:塞三个子元素时中间那个(标题后的分类标签)会被撑到弹层正中,标题与标签要算作左侧一组(`justify-content:flex-start` + 关闭按钮 `margin-left:auto`),参照 ContextPanel 的 `.mem-head`
+- 弹窗:.dialog-body 自身**不带内边距**(它是给编辑器/预览这类满幅内容的骨架),小尺寸确认框一律「`.confirm-body`(带内边距、可滚动)+ `.confirm-foot`(通栏 border-t 操作行)」两段式,别把正文和按钮直接塞进 .dialog-body——那样文字贴描边、按钮压在右下圆角上。.dialog-head 的 pl 与 .confirm-body 的 px 都取 16px(标题与正文左边缘必须同一条线)。`.dialog-head` 是 `justify-between`:塞三个子元素时中间那个(标题后的分类标签)会被撑到弹层正中,要左侧分组就换用设置弹层那套骨架。**同体量的大浮层一律复用设置弹层骨架**:上下文弹层与设置弹层共用 `settings-dialog`/`settings-head`/`settings-tabs`/`set-tab`/`btn-outline`/`btn-solid`(标题栏与内容同为色块分层、胶囊标签、无描边),两边外观分歧由 `scripts/e2e-context-tabs-head.mjs` 逐项比对计算样式兜住——不要给某一侧另写一套 tab/按钮/弹层尺寸
 - 改动后只跑相关验证(编译 + 相关用例),不跑无关全量;验证串行,不开常驻 dev server
 
 ## 文档维护(本文件与 MEMORY.md)
