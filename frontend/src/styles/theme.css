@@ -69,41 +69,53 @@
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-  /* 浅色:主区浅灰 + 侧栏/卡片纯白(靠明度差分层,不再靠描边),
-   * 描边压到 #E6E8ED 这种极淡灰,避免满屏细线 */
-  --bg: #F5F6F8;
-  --sidebar: #FFFFFF;
-  --border: #E6E8ED;
+[data-theme="light"] {  color-scheme: light;
+  /* 浅色是深色的**明度镜像**:两者的相对关系一一对应,只是明暗方向反过来。
+   *   外围(标题栏/侧栏/状态栏)  深色 #1A1B1F ←→ 浅色 #F0F2F5
+   *   右侧对话容器               深色 #111215(比外围暗一档) ←→ 浅色 #FFFFFF(比外围亮一档)
+   *   控件/代码等「下沉」面       深色 #24262B(比外围亮)     ←→ 浅色 #E4E8EF(比外围暗)
+   * 也就是:对话容器与外围永远是「两个不同层次」,状态栏因为是 bg-sidebar,
+   * 会跟着外围那一侧、自动与容器拉开一档(深色亮于容器,浅色暗于容器)。
+   * 早先浅色的 --sidebar 与 --pane 都是 #FFFFFF,状态栏与容器同色糊在一起、
+   * 顶栏也看不出与对话区的分界——那才是「浅色不对劲」的根因。
+   * 外围/容器这组色差由深色的 ΔL≈5.5 反推(浅色差 3 以内圆角就看不出轮廓了),
+   * 所以外围压到 #F0F2F5 而不是更亮的 #F5F6F8。
+   * 描边只作补充层次(不再承担分界),压到 #DCE1EA:太淡(#E6E8ED)在浅灰底上看不见。 */
+  --bg: #F0F2F5;
+  --sidebar: #F0F2F5;
+  --border: #DCE1EA;
   --text: #1B1D21;
   --text-secondary: #68707C;
   --text-button-hover: #1B1D21;
   --status: #2563EB;
-  --button-hover: #E6E8ED;
-  --default: #EFF1F5;
+  --button-hover: #E9ECF1;
+  /* 控件/代码/输入框底:必须比 --bg 与 --pane 都暗一档,否则设置在 bg-bg 弹窗里的输入框
+   * 会与弹窗底糊成一片(浅色最容易犯的错);深色同一位置是 #24262B(比外围亮)。 */
+  --default: #E4E8EF;
   --accent: rgba(37, 99, 235, 0.92);
   --active-border: #2563EB;
-  --active-bg: rgba(37, 99, 235, 0.09);
-  --active-bg-hover: rgba(37, 99, 235, 0.15);
+  --active-bg: rgba(37, 99, 235, 0.10);
+  --active-bg-hover: rgba(37, 99, 235, 0.16);
   --link: #2563EB;
   --error: #D13438;
   --success: #1E8E5A;
   --warning: #B25E09;
   --warning-soft: rgba(178, 94, 9, 0.14);
-  --hover-overlay: rgba(0, 0, 0, 0.05);
-  --hover-overlay-strong: rgba(0, 0, 0, 0.09);
+  --hover-overlay: rgba(15, 23, 42, 0.06);
+  --hover-overlay-strong: rgba(15, 23, 42, 0.10);
   --scrollbar-thumb: #C2C7D0;
   --scrollbar-thumb-hover: #A8AEBA;
   --scrollbar-track: transparent;
-  --weak-card: rgba(127, 127, 127, 0.07);
+  /* 弱卡片底(气泡/设置里的行卡片):偏蓝的实色叠色而不是纯灰,
+   * 灰叠灰在 #F5F6F8 上会发浊,与 --border 撞成同一种「脏灰」。 */
+  --weak-card: rgba(100, 116, 139, 0.07);
   --msg-time: rgba(0, 0, 0, 0.55);
   --stat-in: #2563EB;
   --stat-out: #1E8E5A;
   /* 状态栏上下文迷你进度条:轨道 + 阈值刻度 */
-  --progress-track: rgba(0, 0, 0, 0.14);
-  --tick: rgba(0, 0, 0, 0.55);
-  --bg-soft: rgba(128, 128, 128, 0.06);
+  --progress-track: rgba(15, 23, 42, 0.14);
+  --tick: rgba(15, 23, 42, 0.55);
+  --bg-soft: rgba(100, 116, 139, 0.07);
   /* 浅色下投影要轻:深色大投影在白底上会显得脏 */
   --shadow-pop: 0 12px 40px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08);
   --pane: #FFFFFF;
