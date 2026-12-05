@@ -2087,20 +2087,22 @@ const toggleTheme = () =>
         </button>
       </div>
       <div class="dialog-body">
-        <p class="set-hint">
-          <template v-if="pendingRevert.later > 0">
-            这条回复之后的 <strong class="text-text">{{ pendingRevert.later }} 条消息</strong>会被删除,
-          </template>
-          <template v-else>当前已是最后一条回复,</template>
-          <template v-if="pendingRevert.hasCode">
-            工作区文件同时回退到这条回复完成时的状态,之后的文件改动
-            <strong class="text-text">无法恢复</strong>。
-          </template>
-          <template v-else>
-            该回复没有对应的代码版本,<strong class="text-text">只回退对话</strong>(工作区文件不动)。
-          </template>
-        </p>
-        <div class="flex justify-end gap-2">
+        <div class="confirm-body">
+          <p class="confirm-text">
+            <template v-if="pendingRevert.later > 0">
+              这条回复之后的 <strong>{{ pendingRevert.later }} 条消息</strong>会被删除,
+            </template>
+            <template v-else>当前已是最后一条回复,</template>
+            <template v-if="pendingRevert.hasCode">
+              工作区文件同时回退到这条回复完成时的状态,之后的文件改动
+              <strong>无法恢复</strong>。
+            </template>
+            <template v-else>
+              该回复没有对应的代码版本,<strong>只回退对话</strong>(工作区文件不动)。
+            </template>
+          </p>
+        </div>
+        <div class="confirm-foot">
           <button class="btn-outline" @click="pendingRevert = null">取消</button>
           <button class="btn-danger" @click="() => void doRevertToMsg()">仍要回退</button>
         </div>
@@ -2118,14 +2120,18 @@ const toggleTheme = () =>
         </button>
       </div>
       <div class="dialog-body">
-        <p class="set-hint">
-          「{{ pendingDelete.title }}」的内置工作区里还有
-          <strong class="text-text"
-            >{{ pendingDelete.impact.files }}{{ pendingDelete.impact.truncated ? '+' : '' }} 个文件</strong
-          >,删除对话会一并删除这些工作内容,<strong class="text-text">无法恢复</strong>。
-        </p>
-        <code class="block my-2.5 px-2.5 py-2 font-mono text-[12.5px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-md">{{ pendingDelete.impact.path }}</code>
-        <div class="flex justify-end gap-2">
+        <div class="confirm-body">
+          <p class="confirm-text">
+            「{{ pendingDelete.title }}」的内置工作区里还有
+            <strong>{{ pendingDelete.impact.files }}{{ pendingDelete.impact.truncated ? '+' : '' }} 个文件</strong
+            >,删除对话会一并删除这些工作内容,<strong>无法恢复</strong>。
+          </p>
+          <code
+            class="block px-2.5 py-2 font-mono text-[12px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-ctrl"
+            >{{ pendingDelete.impact.path }}</code
+          >
+        </div>
+        <div class="confirm-foot">
           <button class="btn-outline" @click="pendingDelete = null">取消</button>
           <button class="btn-danger" @click="confirmDeleteConv">仍要删除</button>
         </div>
@@ -2143,9 +2149,14 @@ const toggleTheme = () =>
         </button>
       </div>
       <div class="dialog-body">
-        <p class="set-hint">点击的路径是可执行程序,运行前请确认其来源可信:</p>
-        <code class="block my-2.5 px-2.5 py-2 font-mono text-[12.5px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-md">{{ exeConfirmPath }}</code>
-        <div class="flex justify-end gap-2">
+        <div class="confirm-body">
+          <p class="confirm-text">点击的路径是可执行程序,运行前请确认其来源可信:</p>
+          <code
+            class="block px-2.5 py-2 font-mono text-[12px] break-all bg-[var(--bg-soft,rgba(128,128,128,0.06))] border border-border rounded-ctrl"
+            >{{ exeConfirmPath }}</code
+          >
+        </div>
+        <div class="confirm-foot">
           <button class="btn-outline" @click="closeExeConfirm()">取消</button>
           <button class="btn-solid" @click="() => void confirmRunExe()">确认运行</button>
         </div>
@@ -2163,13 +2174,19 @@ const toggleTheme = () =>
         </button>
       </div>
       <div class="dialog-body">
-        <p class="set-hint">关闭程序会立即中断下面这些任务,<strong class="text-text">已生成的内容会保留,但不会再继续</strong>:</p>
-        <ul class="my-2.5 space-y-1 text-[13px] text-text">
-          <li v-if="closeConfirm.streams > 0">· {{ closeConfirm.streams }} 个对话正在生成回复</li>
-          <li v-if="closeConfirm.bgTasks > 0">· {{ closeConfirm.bgTasks }} 个后台任务正在运行(关闭时会一并终止)</li>
-        </ul>
-        <p class="set-hint">确定要现在关闭吗?</p>
-        <div class="flex justify-end gap-2">
+        <div class="confirm-body">
+          <p class="confirm-text">
+            关闭程序会立即中断下面这些任务,<strong>已生成的内容会保留</strong>,但不会再继续:
+          </p>
+          <ul class="confirm-list">
+            <li v-if="closeConfirm.streams > 0">{{ closeConfirm.streams }} 个对话正在生成回复</li>
+            <li v-if="closeConfirm.bgTasks > 0">
+              {{ closeConfirm.bgTasks }} 个后台任务正在运行(关闭时会一并终止)
+            </li>
+          </ul>
+          <p class="confirm-text">确定要现在关闭吗?</p>
+        </div>
+        <div class="confirm-foot">
           <button class="btn-outline" @click="closeCloseConfirm()">取消</button>
           <button class="btn-danger" @click="confirmCloseAnyway">仍然关闭</button>
         </div>

@@ -99,7 +99,9 @@
   }
   .btn-primary:hover { filter: brightness(1.06); }
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-transparent text-error rounded-md px-3 py-1.5 text-xs cursor-pointer;
+    /* 与 .btn-outline 同尺寸(px-3.5 / py-1.5 / 8px 圆角):并排放时两枚按钮的
+     * 文字基线与左右描边才会齐平,一宽一窄看着像两个不同层级的控件。 */
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-transparent text-error rounded-ctrl px-3.5 py-1.5 text-xs cursor-pointer;
     border: 1px solid var(--error);
   }
   .btn-danger:hover { background: color-mix(in srgb, var(--error) 12%, transparent); }
@@ -202,8 +204,10 @@
     box-shadow: var(--shadow-pop);
     animation: dialog-in 0.25s ease;
   }
+  /* 标题左内边距与正文(.confirm-body / .dlg-body 用 16px)对齐:标题与正文左边缘
+   * 差 2px 在深色弹窗里看得出来,像「标题缩进了一点」 */
   .dialog-head {
-    @apply flex-none h-11 flex items-center justify-between px-2 pl-3.5 border-b border-border font-semibold tracking-[0.01em];
+    @apply flex-none h-11 flex items-center justify-between px-2 pl-4 border-b border-border font-semibold tracking-[0.01em];
     font-size: 14px;
   }
   .dialog-body { @apply flex-1 min-h-0 overflow-hidden flex flex-col; }
@@ -214,6 +218,28 @@
     @apply flex-1 min-h-0 w-full resize-none bg-transparent px-4 py-3 text-[13px] leading-relaxed text-text outline-none border-0;
   }
   .edit-msg-input:focus-visible { outline: none; }
+
+  /* ---- 小尺寸确认弹窗(危险操作二次确认) ----
+   * .dialog-body 自身不带内边距 —— 它是给编辑器/预览这类「满幅内容」用的骨架。
+   * 确认框若把正文与按钮直接塞进去,文字会贴住弹窗描边、按钮正好压在右下圆角上,
+   * 看着像内容溢出了弹窗。这里统一补上:正文带内边距自成一块(可滚动),
+   * 操作行独立成条(border-t,通栏),与 EditMessageModal 的底栏同一语言。 */
+  .confirm-body {
+    @apply flex-1 min-h-0 overflow-y-auto px-4 py-4 flex flex-col gap-3 text-[12.5px] leading-relaxed;
+  }
+  .confirm-text { @apply text-text-secondary; }
+  .confirm-text strong { @apply text-text font-semibold; }
+  .confirm-list { @apply flex flex-col gap-1.5; }
+  .confirm-list li { @apply flex items-start gap-2 text-text; }
+  /* 圆点代替手写的「·」:条目折行时第二行仍与首行文字左对齐,不会缩到圆点下面 */
+  .confirm-list li::before {
+    content: "";
+    @apply flex-none w-1 h-1 mt-[7px] rounded-full;
+    background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  }
+  .confirm-foot {
+    @apply flex-none flex items-center justify-end gap-2 px-4 py-2.5 border-t border-border;
+  }
 
   /* ---- 设置布局 ---- */
   /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(标题栏内左对齐的分区导航);
