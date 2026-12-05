@@ -249,6 +249,35 @@ export interface WailsBgTask {
   status: string;
 }
 
+/** 任务面板里的一条任务(工作区 plan.md 的 `- [ ] R1: …` 行) */
+export interface WailsPlanTask {
+  /** 任务编号(如 R1);模型没写编号时是序号 */
+  id: string;
+  /** 行为变化(一句话) */
+  text: string;
+  /** 验证方式(空 = 未写) */
+  verify: string;
+  /** 依赖(空 = 未写;`-` 表示无依赖) */
+  dep: string;
+  /** 是否已勾选完成 */
+  done: boolean;
+}
+
+/** 任务面板快照(工作区 plan.md;文件不存在时 exists=false,此时不显示面板) */
+export interface WailsPlanSnapshot {
+  exists: boolean;
+  /** plan.md 的绝对路径 */
+  path: string;
+  goal: string;
+  assume: string;
+  unverified: string;
+  tasks: WailsPlanTask[];
+  /** 已完成条数(展示 done/tasks.length) */
+  done: number;
+  /** 读取失败的原因(空 = 正常) */
+  error: string;
+}
+
 /** 一份常驻上下文文件的展示快照(顶栏「上下文」面板) */
 export interface WailsMemoryFile {
   /** agents = 项目规范(AGENTS.md);project = 工作区记忆(MEMORY.md);global = 全局记忆(global_memory.md) */
@@ -427,6 +456,9 @@ declare global {
           ListBackgroundTasks: (convId: string) => Promise<WailsBgTask[]>;
           /** 手动结束一个后台任务(面板「结束」按钮);约 3 秒未退出则 reject */
           KillBackgroundTask: (convId: string, taskId: string) => Promise<string>;
+          /* 任务面板(工作区 plan.md) */
+          /** 读该对话工作区的 plan.md 并解析成任务快照(文件不存在时 exists=false) */
+          ReadPlanTasks: (convId: string) => Promise<WailsPlanSnapshot>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

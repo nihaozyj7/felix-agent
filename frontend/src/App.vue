@@ -25,6 +25,7 @@ import { pruneImageThumbs } from './composables/useImageThumbs';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
 import { useAttachments } from './composables/useAttachments';
 import { useBgTasks } from './composables/useBgTasks';
+import { usePlanTasks } from './composables/usePlanTasks';
 import { useUiDialogs } from './composables/useUiDialogs';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
@@ -283,6 +284,9 @@ const {
   error: bgError,
   kill: killBgTask,
 } = useBgTasks(() => activeId.value || '');
+
+/* 任务面板(工作区 plan.md):状态栏的入口与弹出的清单共用这一份轮询 */
+const { plan } = usePlanTasks(() => activeId.value || '');
 
 /** 等待用户操作的对话集合(工具授权确认 / ask_user 表单待回答),会话列表据此显示等待状态 */const waitingConvIds = computed(() => {
   const s = new Set<string>();
@@ -2040,6 +2044,7 @@ const toggleTheme = () =>
     :bg-busy-id="bgBusyId"
     :bg-error="bgError"
     :on-kill-bg-task="killBgTask"
+    :plan="plan"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

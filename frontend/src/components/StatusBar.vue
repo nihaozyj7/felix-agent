@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, RunIcon, TokenIcon } from './icons';
+import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, ListIcon, RunIcon, TokenIcon } from './icons';
 import BgTasksPanel from './BgTasksPanel.vue';
-import type { WailsBgTask } from '../wails.d';
+import PlanPanel from './PlanPanel.vue';
+import type { WailsBgTask, WailsPlanSnapshot } from '../wails.d';
 import type { ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
 import type { ModelContexts } from '../utils/context';
@@ -32,6 +33,8 @@ const props = defineProps<{
   bgBusyId?: string;
   bgError?: string;
   onKillBgTask?: (taskId: string) => void;
+  /** 当前对话工作区的任务清单(plan.md;null = 没有 plan.md,不显示任务面板入口) */
+  plan?: WailsPlanSnapshot | null;
 }>();
 
 /** 截断长路径:保留头尾 */
@@ -129,6 +132,23 @@ const compactingSeconds = computed(() =>
   props.compactingSince ? Math.max(0, Math.round((nowMs.value - props.compactingSince) / 1000)) : 0
 );
 
+/* 任务面板:工作区 plan.md 存在时出现入口,点开向上弹出(与后台任务同一套交互)。
+ * 文件被删除(收尾)后 plan 变 null:入口消失,展开中的面板同时收起。 */
+const planPanelOpen = ref(false);
+const togglePlanPanel = () => {
+  planPanelOpen.value = !planPanelOpen.value;
+};
+const planAllDone = computed(() => {
+  const p = props.plan;
+  return !!p && p.tasks.length > 0 && p.done === p.tasks.length;
+});
+watch(
+  () => props.plan,
+  (p) => {
+    if (!p) planPanelOpen.value = false;
+  },
+);
+
 /* 后台任务面板:点状态栏指示器向上弹出(面板在 BgTasksPanel 里,方向由 direction 指定) */
 const bgPanelOpen = ref(false);
 const toggleBgPanel = () => {
@@ -161,6 +181,29 @@ watch(
 
     <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
+      <!-- 任务面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
+           点开向上弹出清单。全部完成时图标转成功色。 -->
+      <div v-if="plan" class="relative flex items-center">
+        <button
+          class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
+          :class="planPanelOpen ? 'bg-hover-overlay text-text' : ''"
+          :title="
+            `任务进度 ${plan.done}/${plan.tasks.length}` + (plan.goal ? `\n目标:${plan.goal}` : '') + '\n点击查看清单'
+          "
+          aria-label="任务面板"
+          aria-haspopup="dialog"
+          :aria-expanded="planPanelOpen"
+          @click="togglePlanPanel"
+        >
+          <ListIcon :class="planAllDone ? 'text-success' : ''" />
+          <span class="num mono sb-t">{{ plan.done }}/{{ plan.tasks.length }}</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">任务</span>
+        </button>
+        <PlanPanel v-if="planPanelOpen" :plan="plan" :on-close="() => (planPanelOpen = false)" />
+      </div>
+
+      <span v-if="plan && hasConversation" class="w-px h-[13px] bg-border flex-none mx-1" />
+
       <!-- 后台任务:本对话有任务时才出现(运行中的用主色 + 徽标),点开可结束长驻进程。
            面板向上弹(状态栏在最底部)。 -->
       <div v-if="(bgTasks?.length ?? 0) > 0" class="relative flex items-center">

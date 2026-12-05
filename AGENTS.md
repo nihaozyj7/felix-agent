@@ -62,6 +62,7 @@ node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层的分�
 - `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。
 - `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。上下文类问题(占用超预期、估算偏差、压缩收益)用 `go run ./cmd/ctxreport` 分析同目录的 `ctx-*.jsonl`。
 - `openpath.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。
+- `plan.go` / `components/PlanPanel.vue` / `composables/usePlanTasks.ts` — 任务面板:工作区根 `plan.md`(coding 技能的待办清单)存在时,状态栏出现「任务 done/total」入口,点开是只读清单;文件被删除(技能收尾)后入口与面板自动消失(前端 3 秒轮询 `ReadPlanTasks`)。**只读**:面板不回写文件、`plan.md` 也不进 system prompt(它描述本轮进度,不是长期事实)。
 - `workspace_files.go` / `frontend/src/utils/slashCommands.ts` / `components/ComposerHints.vue` — 输入框 `/` 指令(初始化 / 更新 AGENTS.md)与 `@` 引用当前对话工作区文件:`@` 的候选清单由后端 `ListWorkspaceFiles` 一次取全、前端本地过滤,选中后走既有附件链路(`onDropPaths`→`classifyPaths`);`/` 选中后把提示词填进输入框(不自动发送),提示词是**用户消息模板**,不进 `prompts/default.md`(那是 system prompt)。
 - `frontend/src/App.vue` — 前端主状态与 sendPrompt 流式核心;`components/` 单文件 SFC,状态逻辑在 `composables/`(`use*`),持久化一律经 `utils/uiStore`(权威 `%AppData%\Felix\uistate\`,localStorage 仅纯浏览器预览的回退);重弹窗(设置/编辑消息)经 `defineAsyncComponent` 懒加载,props 绑定用 camelCase(`:onOpenDir`,`defineAsyncComponent` 下 kebab-case 映射不可靠)。
 
