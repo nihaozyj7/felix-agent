@@ -49,6 +49,29 @@ func resolveOutputReserve(maxOutputTokens int) int {
 	return maxOutputTokens
 }
 
+// outputLengthMessage 组装「本轮输出达到 max_tokens 上限被截断」的中断文案。
+// 前端只把第一行非空文本当提示条标题,其余进「查看详情」,故第一行必须是完整的一句结论。
+// 提示语要给出可操作的三条出路(调高输出上限 / 换模型 / 点「继续」原地重试),
+// 因为已完成的工具轮次会保留,用户不必从头再来。
+func outputLengthMessage(resp *Resp, maxOutput int) string {
+	limit := "未设置(由上游默认预算决定)"
+	if maxOutput > 0 {
+		limit = fmt.Sprintf("%d tokens", maxOutput)
+	}
+	head := "本轮回复达到输出上限被截断,任务未完成。"
+	if strings.TrimSpace(resp.Content) == "" {
+		head = "本轮输出预算被耗尽,没有产出任何正文(思考可能已占满全部输出预算)。"
+	}
+	return strings.Join([]string{
+		head,
+		"",
+		fmt.Sprintf("输出上限:%s;本轮输出 %d tokens(其中思考 %d tokens),输入 %d tokens",
+			limit, resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, resp.Usage.PromptTokens),
+		"可调高该模型的输出上限(设置 → 模型列表 → 编辑 → 输出上限),或换用思考更短的模型,",
+		"然后点这条消息下方的「继续」重试——已完成的工具步骤都会保留,不必从头再来。",
+	}, "\n")
+}
+
 // contextOverrides 宿主每轮重读的上下文设置覆盖(见 Host.ContextOverrides)。
 type contextOverrides struct {
 	inputLimit   int
@@ -789,6 +812,23 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					messages = append(messages, assistantMsg)
 				}
 				continue
+			}
+
+			/* 输出预算耗尽(finish_reason=length):上游是「max_tokens 用完才停」,
+			 * 不是模型说完了。以前这里照常发 done,用户看到的是「干等几分钟后任务
+			 * 静默结束、一个字都没输出」(实测:思考吃光 32000 预算,正文 0 字),
+			 * 既不知道原因,也没法接着跑。改成 error:已生成内容全部保留(前端 abort
+			 * 走 fastFinish,段模型原样落盘),气泡下方挂常驻中断提示 +「继续」按钮,
+			 * 用户调高输出上限或换模型后可原地重试同一轮。
+			 * 不自动重试:思考预算由上游/网关决定,原样重发大概率再等一遍再撞同一堵墙。 */
+			if resp.FinishReason == "length" {
+				msg := outputLengthMessage(resp, req.MaxOutputTokens)
+				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				logFail = reqFailure{Kind: "output_length",
+					Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
+						resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, req.MaxOutputTokens),
+					Round: round, Attempt: attemptsMade}
+				return
 			}
 
 			content := strings.Join(textParts, "\n\n---\n\n")
