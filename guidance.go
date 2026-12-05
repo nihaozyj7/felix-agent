@@ -19,11 +19,11 @@ import (
 // 返回实际注入给模型的完整文本(原话 + 附件清单)与是否投递成功;第一个返回值供前端
 // 把 guidance / guidance_lost 事件对上号(退回排队时要用它取回原始附件)。
 // ok 为 false 表示该对话当前没有正在运行的回复(前端据此退回普通发送)。
-func (a *App) InjectGuidance(convId, text string, images []agent.ImageInput, videos []agent.VideoInput, files []agent.FileInput) (string, bool) {
+func (a *App) InjectGuidance(convId, text string, images []agent.ImageInput, files []agent.FileInput) (string, bool) {
 	if a == nil || a.engine == nil {
 		return "", false
 	}
-	req := agent.StreamRequest{Prompt: text, Images: images, Videos: videos, Files: files}
+	req := agent.StreamRequest{Prompt: text, Images: images, Files: files}
 	a.prepareFiles(&req)
 	attachAttachmentPrefix(&req)
 	/* 与引擎侧保持同一份文本(引擎注入前会 TrimSpace),否则事件里拿到的 content 与它不等 */

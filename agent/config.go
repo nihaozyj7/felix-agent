@@ -18,10 +18,6 @@ type Config struct {
 	// 引擎据此判断本轮模型能否直接看图:能则 view_image 把图片附进上下文,
 	// 不能则工具侧改走读图模型(由宿主实现)。
 	VisionModels []string
-	// VideoModels 支持「视频输入」的模型名列表(设置页 VideoModels 的子集)。
-	// 引擎据此判断本轮模型能否直接看视频:能则 view_video / 视频附件走 video_url part,
-	// 不能则工具侧改走视频代看模型(由宿主实现)。
-	VideoModels []string
 	// ShellName 本机 shell 名,即命令执行工具的名字(pwsh/powershell/cmd/sh)。
 	// 由宿主探测后注入:系统提示词 base 片段里用 {{.shell}} 引用它,
 	// 换机器时提示词文件不需要改。

@@ -86,7 +86,7 @@ func TestInjectGuidanceContinuesAfterFinalAnswer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if _, ok := a.InjectGuidance(conv, "别用 Python,改用 Go 实现", nil, nil, nil); !ok {
+	if _, ok := a.InjectGuidance(conv, "别用 Python,改用 Go 实现", nil, nil); !ok {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -161,7 +161,7 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if _, ok := a.InjectGuidance(conv, "只看根目录,别递归", nil, nil, nil); !ok {
+	if _, ok := a.InjectGuidance(conv, "只看根目录,别递归", nil, nil); !ok {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -194,13 +194,13 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 func TestInjectGuidanceWithoutRunningStream(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
-	if _, ok := a.InjectGuidance("conv-idle", "随便说说", nil, nil, nil); ok {
+	if _, ok := a.InjectGuidance("conv-idle", "随便说说", nil, nil); ok {
 		t.Fatal("没有运行中的请求时应返回 false")
 	}
-	if _, ok := a.InjectGuidance("", "空对话", nil, nil, nil); ok {
+	if _, ok := a.InjectGuidance("", "空对话", nil, nil); ok {
 		t.Fatal("空对话 id 应返回 false")
 	}
-	if _, ok := a.InjectGuidance("conv-idle", "   ", nil, nil, nil); ok {
+	if _, ok := a.InjectGuidance("conv-idle", "   ", nil, nil); ok {
 		t.Fatal("空白引导应返回 false")
 	}
 }
@@ -248,7 +248,7 @@ func TestInjectGuidanceWithAttachments(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	injected, ok := a.InjectGuidance(conv, "参考这个文件", nil, nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	injected, ok := a.InjectGuidance(conv, "参考这个文件", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
 	if !ok {
 		t.Fatal("带附件的引导应被接受")
 	}
@@ -312,7 +312,7 @@ func TestInjectGuidanceAttachmentOnly(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	injected, ok := a.InjectGuidance(conv, "", nil, nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	injected, ok := a.InjectGuidance(conv, "", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
 	if !ok {
 		t.Fatal("只带附件的引导应被接受")
 	}

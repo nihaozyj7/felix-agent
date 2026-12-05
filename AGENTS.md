@@ -55,8 +55,7 @@ node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层的分�
 - `background.go` — 命令工具 `background:true` 起的长驻进程 + `background` 工具(read/wait/kill);按对话隔离,退出时 `killAllBackground`。
 - `web_fetch.go` + `webdoc/` — 内置工具里唯一的网页取回能力(MCP 是另一条出网路径);`webdoc` 手写最小 CDP(不引入 chromedp/rod),含 HTML→Markdown。
 - `screenshot.go` + `webdoc/screenshot.go` — 给 AI 做**视觉自检**的页面截图(多视口、`fullPage`);截完按模型能力附图,否则交读图模型代看并回填结论。
-- `view_video.go` + `video/` + `videoattach.go` / `video_helper.go` — 视频能力(`view_video` 抽帧/合成,或交视频代看模型)。
-- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `pastevideo.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。三处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、动图 GIF 摘出转走视频链路、超阈值的粘贴文本落成工作区文件(消息里只带路径)。用户附的图片同样**不填 `VisionImages`、不读像素**——图片进上下文的唯一入口是模型自己调 `view_image`(缩放/体积闸在 `vision_budget.go`,动图另见 `gifanim.go`)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
+- `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。两处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、超阈值的粘贴文本落成工作区文件(消息里只带路径)。用户附的图片同样**不填 `VisionImages`、不读像素**——图片进上下文的唯一入口是模型自己调 `view_image`(缩放/体积闸在 `vision_budget.go`,动图见 `gifanim.go`:多帧 GIF 只能看到首帧,结论里点明帧数)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
 - `workspace.go` / `git.go` — 对话工作区、路径安全、go-git 自动提交/历史/回退;影子仓库忽略规则 = 内置清单 + 用户 git 配置,另无条件排除记忆文件与粘贴落盘目录。
 - `stream.go` / `thinking_caps.go` — SSE 流式(`chat:stream` 事件带全局 `seq`)。**思考档位由 `agent/stream.go` 的 `thinkingCapsRules`(前端可选档位)与 `thinkingStrengthRules`(下发参数)共同决定,改一处必须同步另一处**,`agent/thinking_caps_test.go` 校验。
 - `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。

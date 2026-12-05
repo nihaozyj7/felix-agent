@@ -11,7 +11,7 @@ import (
  *
  * 用户在输入框附带的四类对象(文件、文件夹、图片、视频)在发送时都只发**本地路径**:
  * 不复制文件、不预读内容、不直发 vision。怎么用这些路径完全交给模型判断
- * (文件夹→ls、文本→read、图片→view_image、视频→view_video,也可以完全不用)。
+ * (文件夹→ls、文本→read、图片→view_image,也可以完全不用)。
  *
  * 提示词只给一份路径清单,不写任何「怎么用」的指导语:工具怎么用属于工具自己的
  * 文档(提示词文件 base 片段的「工具使用约定」与工具描述),塞进附件说明里只会干扰对用户问题的回答。
@@ -68,9 +68,6 @@ func attachPaths(req *agent.StreamRequest) []string {
 	}
 	for _, img := range req.Images {
 		add(img.Path)
-	}
-	for _, v := range req.Videos {
-		add(v.Path)
 	}
 	return paths
 }

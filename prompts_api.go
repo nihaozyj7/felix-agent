@@ -43,9 +43,6 @@ var promptSampleVars = map[string]any{
 	"VisionCapable": true,
 	"HelperModel":   "vision-helper",
 	"MaxImages":     agent.MaxAttachedImages,
-	"VideoCapable":  true,
-	"VideoHelper":   "video-helper",
-	"MaxVideos":     agent.MaxAttachedVideos,
 	"MaxViewports":  screenshotMaxViewports,
 }
 
@@ -105,8 +102,6 @@ func (a *App) promptToolView() agent.ToolView {
 		Model:         cfg.DefaultModel,
 		VisionCapable: slices.Contains(cfg.VisionModels, cfg.DefaultModel),
 		HelperModel:   normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels),
-		VideoCapable:  slices.Contains(cfg.VideoModels, cfg.DefaultModel),
-		VideoHelper:   cfg.VideoHelperModel,
 	}
 }
 

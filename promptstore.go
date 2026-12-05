@@ -534,9 +534,6 @@ func toolPromptVars(view agent.ToolView) map[string]any {
 		"VisionCapable": view.VisionCapable,
 		"HelperModel":   view.HelperModel,
 		"MaxImages":     agent.MaxAttachedImages,
-		"VideoCapable":  view.VideoCapable,
-		"VideoHelper":   view.VideoHelper,
-		"MaxVideos":     agent.MaxAttachedVideos,
 		"MaxViewports":  screenshotMaxViewports,
 	}
 }

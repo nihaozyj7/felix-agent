@@ -193,7 +193,7 @@ func prepareViewImage(path string) (preparedImage, error) {
 	}
 	// GIF 一律转 PNG:上游视觉通道只接受 PNG/JPEG/WebP,GIF 原样透传只会换来
 	// "http 400 unsupported image"(历史 8 次)。GIF 有标准库解码器,而我们本来也只取
-	// 第一帧(多帧动图已在 view_image 入口按 isAnimatedGIF 拦截并引导 view_video),
+	// 第一帧(多帧动图已在 view_image 入口按 isAnimatedGIF 拦截,并在结论里点明只能看到首帧),
 	// 所以转 PNG 不丢信息(无损、保留透明),与「不无差别转码」的原则不冲突。
 	if mt == "image/gif" {
 		dw, dh := sw, sh

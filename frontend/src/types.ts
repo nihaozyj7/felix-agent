@@ -157,8 +157,6 @@ export interface ChatMessage {
   /** 用户消息附带的图片(只存路径与文件名;缩略图渲染时经 App.ImageThumb 懒加载,
    *  不把 base64 写进对话数据,否则 uistate 会膨胀到几十 MB) */
   images?: MessageImage[];
-  /** 用户消息附带的视频(只存路径与文件名;气泡里渲染成视频卡片) */
-  videos?: MessageVideo[];
   /** 用户消息附带的文件与文件夹(只存路径/名称/是否目录;气泡里渲染成文件卡片) */
   files?: MessageFile[];
   /** 正在流式回复中 */
@@ -282,21 +280,6 @@ export interface MessageImage {
   name: string;
 }
 
-/** 输入区视频附件(Go PickAttachments 返回;thumb 为首帧缩略图 data URI,发送时只带路径) */
-export interface PickedVideo {
-  path: string;
-  name: string;
-  thumb: string;
-  durationSec: number;
-  error: string;
-}
-
-/** 已发送消息里留存的视频引用(气泡展示用) */
-export interface MessageVideo {
-  path: string;
-  name: string;
-}
-
 /** 已发送消息里留存的文件/文件夹引用(气泡展示用) */
 export interface MessageFile {
   path: string;
@@ -305,10 +288,9 @@ export interface MessageFile {
 }
 
 /** 一次拖放 / 一次附件选择 / 一次剪贴板粘贴的分流结果(Go classifyPaths):
- *  图片/视频进媒体附件,其它文件与文件夹进结构化 files */
+ *  图片进媒体附件,其它文件与文件夹进结构化 files */
 export interface DroppedPaths {
   images: PickedImage[];
-  videos: PickedVideo[];
   /** 文件与文件夹附件(只带路径与名称,发送时由宿主前置进用户请求) */
   files: PickedFile[];
   /** 与 files 同源的裸路径(兼容旧调用方) */
@@ -363,17 +345,11 @@ export interface WorkspaceFileList {
   error: string;
 }
 
-/** 附件按钮菜单项:files=图片/视频/任意文件(同一个文件对话框),folder=选文件夹 */
+/** 附件按钮菜单项:files=图片/任意文件(同一个文件对话框),folder=选文件夹 */
 export type AttachMode = 'files' | 'folder';
 
 /** 剪贴板里的图片(前端读成 data URI,交给 Go SavePastedImage 落盘换真实路径) */
 export interface PastedImage {
-  dataUri: string;
-  name: string;
-}
-
-/** 剪贴板里的视频(前端读成 data URI,交给 Go SavePastedVideo 落盘换真实路径) */
-export interface PastedVideo {
   dataUri: string;
   name: string;
 }
@@ -389,8 +365,6 @@ export interface QueuedSend {
   text: string;
   /** 入队时输入区的附件快照(出队发送时一并带上) */
   images: PickedImage[];
-  /** 入队时输入区的视频附件快照 */
-  videos: PickedVideo[];
   /** 入队时输入区的文件/文件夹附件快照 */
   files: PickedFile[];
 }
@@ -513,14 +487,6 @@ export interface Settings {
   visionModels: string[];
   /** 读图专用模型:当前模型不支持图片输入时,由它代看图片(取值必须在 visionModels 内;空 = 未配置) */
   visionHelperModel: string;
-  /** 支持视频输入的模型列表(models 的子集) */
-  videoModels: string[];
-  /** 视频代看模型:当前模型不支持视频输入时由它代看(取值必须在 videoModels 内;空 = 未配置) */
-  videoHelperModel: string;
-  /** ffmpeg 可执行文件路径(抽帧/合成/转码);空 = 自动探测 PATH */
-  ffmpegPath: string;
-  /** 视频默认抽帧帧率(0.1~10,默认 2) */
-  videoFps: number;
   theme: 'dark' | 'light';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */

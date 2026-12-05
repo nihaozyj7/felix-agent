@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { AttachMode, ChatMessage, PastedImage, PastedVideo, PickedFile, PickedImage, PickedVideo, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
+import type { AttachMode, ChatMessage, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -78,8 +78,6 @@ const props = defineProps<{
   attachments: PickedImage[];
   onRemoveAttachment: (path: string) => void;
   /** 已附加的视频(透传给输入区) */
-  videos: PickedVideo[];
-  onRemoveVideo: (path: string) => void;
   /** 已附加的文件与文件夹(透传给输入区) */
   files: PickedFile[];
   onRemoveFile: (path: string) => void;
@@ -94,7 +92,6 @@ const props = defineProps<{
   /** 剪贴板图片粘贴(透传给输入区,data URI 交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
   /** 剪贴板视频粘贴(透传给输入区,data URI 交给宿主落盘成视频附件) */
-  onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
   /** 打开文件所在位置(工作区外的交付文件:本来就在用户磁盘上) */
@@ -351,8 +348,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-attach="onAttach"
       :attachments="attachments"
       :on-remove-attachment="onRemoveAttachment"
-      :videos="videos"
-      :on-remove-video="onRemoveVideo"
       :files="files"
       :attach-order="attachOrder"
       :on-remove-file="onRemoveFile"
@@ -360,7 +355,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-paste-text="onPasteText"
       :on-drop-paths="onDropPaths"
       :on-paste-images="onPasteImages"
-      :on-paste-videos="onPasteVideos"
     />
   </main>
 </template>

@@ -70,12 +70,6 @@ type Host interface {
 	// VisionDescribe 用设置中的「读图模型」描述一张图片:当前模型不支持图片输入时,
 	// view_image 经此代看,再把文字结论回填给当前模型。
 	VisionDescribe(ctx context.Context, dataURI, prompt string) (string, error)
-	// VideoDescribe 用设置中的「视频代看模型」描述一段视频:当前模型不支持视频输入时,
-	// view_video 经此代看,再把文字结论回填给当前模型。
-	VideoDescribe(ctx context.Context, dataURI string, fps float64, prompt string) (string, error)
-	// VideoPrefs 返回视频处理相关设置:ffmpeg 路径(空 = 自动探测)与默认抽帧帧率。
-	VideoPrefs() (ffmpegPath string, fps float64)
-
 	// ContextOverrides 返回用户当前设置的上下文相关覆盖值(引擎每轮重读,运行中
 	// 调整「输入上下文 / 输出上限 / 压缩阈值」立即生效,不再沿用请求开始时的快照):
 	// inputLimit / outputLimit 为该模型在「模型列表」里的输入上下文与输出上限,

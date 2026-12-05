@@ -5,8 +5,8 @@
 ## 功能亮点
 
 - 🖥️ **桌面原生**:Wails v2(frameless 自定义标题栏 + WebView2),单 exe 发布,无需外置服务器;关闭时记忆窗口位置/尺寸/最大化状态,下次启动恢复(多显示器校验,位置失效自动居中主屏)
-- 🤖 **对话即 agent**:模型可自主调用工具(16 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
-- 🧰 **16 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、pwsh(命令执行;工具名即本机 shell)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image / view_video(图片与视频输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
+- 🤖 **对话即 agent**:模型可自主调用工具(15 个内置 + MCP),循环执行直到给出最终答复,工具调用全程以可视化工具条/时间线呈现在回复流中
+- 🧰 **15 个内置工具**:ls / read / write(文件读写)、grep / glob(搜索)、edit(精确替换,支持 replace_all)、pwsh(命令执行;工具名即本机 shell)、background(后台任务 read/wait/kill)、web_fetch(网页抓取,JS 渲染回退)、screenshot(页面截图:按多视口渲染截图后给模型看图,用于视觉自检)、memory(记忆 add/remove)、use_skill(技能加载)、ask_user(用户提问)、show_files(把成果文件作为交付物展示给用户)、view_image(图片输入)。工具描述只讲「是什么 + 参数」,「怎么用」的纪律集中在 system prompt 的可编辑片段 `tool_guide`
 - 🔌 **MCP 客户端**:stdio / HTTP(Streamable)/ SSE 三种传输,外加**进程内内置 server**(DeepSeek 网页搜索,免安装),外部能力即插即用
 - 🧠 **上下文自动管理**:上下文占用实时监控(状态栏进度条)、工具结果价值分级回填(大结果落盘 + 预览)、超阈值自动摘要压缩(手动「发送起点」已移除——收益太小)
 - 💾 **工作区记忆**:`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,作为 system prompt 稳定前缀注入(利于供应商 prompt-cache 命中)
@@ -21,7 +21,7 @@
 | 前端 | Vue 3(script setup)+ TypeScript + Vite(运行时仅 vue 一个依赖) |
 | 样式 | 纯 CSS 变量双主题(`frontend/src/styles/theme.css`,深色默认) |
 | 对话 | Go 后端调用 OpenAI 兼容大模型(SSE 流式;未配置 API Key 时对话报错提示) |
-| Agent | 工具调用循环 + 16 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
+| Agent | 工具调用循环 + 15 个内置工具 + MCP 客户端(mcp-go,含内置 server)+ Skill 加载 + go-git |
 | 其他 | Windows DPAPI 密钥加密、GBK 输出解码(x/text) |
 
 ## 目录结构
@@ -62,17 +62,12 @@
 ├── proc_other.go       # 非 Windows 平台实现:configureShellCommand 空实现、killProcessTree 用 pkill/SIGKILL
 ├── htmlpreview.go      # HTML 附件预览:相对资源(script/css/img/url)内联为独立文档
 ├── imageattach.go      # 输入区图片附件:data URI 读取、发送前按模型能力预处理(选择入口见 attachpick.go)
-├── videoattach.go      # 输入区视频附件:首帧缩略图、发送时附路径(由模型按需调 view_video)
-├── attachpick.go       # 附件统一入口:PickAttachments(任意文件/图片/视频同一对话框,「所有文件」为首选过滤器)、PickFolder(选文件夹)
+├── attachpick.go       # 附件统一入口:PickAttachments(任意文件/图片同一对话框,「所有文件」为首选过滤器)、PickFolder(选文件夹)
 ├── clipboard.go        # 剪贴板「任意对象」粘贴:PasteClipboardAttachments 读 CF_HDROP 路径后走同一套分流,无文件时读位图对象落盘
 ├── clipboard_windows.go # Win32 剪贴板读取:CF_HDROP 文件路径(DragQueryFileW)、注册格式 PNG/JFIF、CF_DIBV5/CF_DIB 位图
 ├── clipboard_bitmap.go # 剪贴板 DIB 位图解码:dibToPNG(BI_RGB/BI_BITFIELDS 的 8/16/24/32 位,alpha 全 0 视为不透明)
-├── pastevideo.go       # 剪贴板视频粘贴:SavePastedVideo 把 data URI 落盘成临时文件换取真实路径
-├── view_video.go       # 内置工具 view_video:视频文件 / 连续帧+间隔 两路输入,480P 抽帧合成后送入视觉通道
-├── video_helper.go     # 视频代看模型:当前模型不支持视频时转调设置中的模型并回填文字结论
-├── video/              # 视频处理子包:ffmpeg/ffprobe 定位与静默执行、抽帧、图片序列合成、480P 转码、base64 输出
-├── filedrop.go         # 文件/文件夹拖放与附件分流:classifyPaths 统一规则(图片/视频进媒体附件,其它文件与文件夹进 files)
-├── attach_prefix.go    # 附件路径清单统一前置:四类附件(文件/文件夹/图片/视频)的路径清单拼在用户原话前面
+├── filedrop.go         # 文件/文件夹拖放与附件分流:classifyPaths 统一规则(图片进媒体附件,其它文件与文件夹进 files)
+├── attach_prefix.go    # 附件路径清单统一前置:三类附件(文件/文件夹/图片)的路径清单拼在用户原话前面
 ├── pasteimage.go       # 剪贴板图片粘贴:SavePastedImage 把 data URI 落盘成临时文件换取真实路径
 ├── window_state.go     # 窗口状态持久化(Win32,多显示器可见性校验)
 ├── wails.json / go.mod
@@ -151,7 +146,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | 聊天头部 | 折叠侧栏、对话标题、**图标+文字操作按钮**(体现含义,常驻细边框轮廓使整行成组,窄窗只留图标):**新对话**(在当前工作区新建对话,置于按钮组最右)、**打开工作区拆分按钮**(左段直接打开、右段展开下拉换打开方式;左段直接显示当前选用的打开方式——资源管理器 / 某个 IDE 的图标+名称,下拉列表带勾选标记,选中后按钮随之替换并记住,见 `wrc-workspace-opener`;按钮不设禁用,对话尚未登记工作区时由 Go 端懒创建并把路径回填给对话)、**临时对话**(全新的独立工作区对话) | `ChatPane.vue` | `OpenWorkspaceFolder`、`ListWorkspaceOpeners`/`OpenWorkspaceWith`(openers.go) |
 | 消息列表 | 用户气泡(复制/删除/重新回答)、AI **回复卡片**(**按正文切块**:每块 = **正文前一枚思考灯泡**(该块已结束的思考合并成一枚小灯泡图标,点开才在原位展开全文)+ 正文行(完整 markdown)+ 一行**工具调用条**(该正文之后到下一段正文之前的全部工具调用,时间序排列,最早在左最新在右,一行装得下多少条就显示多少条、真放不下时更早的才平滑收起(宽度收 0 + 淡出,不露半截名字)、新插入的从右侧滑入,运行中的名称高亮加粗并带转圈,工具条尾部跟**实时执行态**(思考中 / 等待响应,文案后跟三球波浪加载);如「读取文件，搜索文本，编辑文件 ⣾ 思考中 ●●● 5 个工具调用」;**本块没有工具调用时这一行不显示**;;**模型正在思考时**展开的思考卡片落在气泡最下方(此刻它是最新发生的动作,见「思考过程」条目));点工具条才在该块下方**内联展开**工具调用详情(逐条),**未展开的内容完全不渲染**(展开后工具行**吸顶**,详情再长也能就地收起);另含附件 + 操作按钮(复制 / 重新生成 / **回退到此回复** / 分叉 / 编辑 / 删除)+ 用量指标 + **卡片右下角外侧的实时耗时**)、代码块、**编辑弹层**(操作行的「编辑」不再在气泡里塞小表单,改为打开独占弹层:大尺寸输入区 + 字数与快捷键提示,Ctrl+Enter 保存、Esc 关闭;表单状态放在 `App.vue`,虚拟滚动卸载消息也不会丢草稿)、自动跟随 + 滚动到底按钮、**长对话虚拟滚动**(阈值 12,打开对话只挂载最近几条,其余按估算高度占位) | `MessageList.vue`、`MessageItem.vue`、`RoundBlock.vue`、`CodeBlock.vue` | 流式事件渲染(见下) |
 | 对话记录 | 消息索引浮层,点击滚动到对应消息(虚拟滚动下由列表先扩窗再定位) | `ChatPane.vue`(浮层) | — |
-| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、思考模式开关、**附件添加四途径**(**三类入口语义完全一致:接受任意对象(文件/文件夹/图片/视频),接收后分类为图片、视频、文件、文件夹四组展示在输入框上方,发送时只把路径清单前置进用户请求,由模型自行决定 ls/read/view_image/view_video**;①**附件按钮下拉菜单**:「文件」走同一个文件对话框(「所有文件」为首选过滤器)、「文件夹」选目录,全部进附件列表;②**拖拽**任意文件/文件夹到窗口→全部进附件列表(图片/视频进媒体附件,其它进文件附件,不再往输入框插路径)(JS 拿不到 `File.path`,路径由宿主 `wails:file-drop` 事件提供,见 `filedrop.go`;`OnFileDrop` 必须传 `useDropTarget=false`,否则默认只认 `.drop-target` 元素、整窗拖拽静默失效);③**Ctrl+V 粘贴任意对象**→宿主先读剪贴板 CF_HDROP 拿真实路径(资源管理器复制的文件/文件夹,`clipboard_windows.go`),没有文件格式才退回老逻辑:截图走 data URI 落盘、纯文本保持默认粘贴;右键「粘贴」同样先试这一步;④…拖入时输入框高亮并提示「松开即可添加」,落下/粘贴成功闪一下)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go)、`PickAttachments` / `PickFolder`(attachpick.go)、`HandleDroppedPaths` / `PasteClipboardAttachments` / `PickFolder`(clipboard.go、attachpick.go) |
+| 输入区 | 模型下拉、字数+预计 token、**自动批准开关**、对话导航、思考模式开关、**附件添加四途径**(**三类入口语义完全一致:接受任意对象(文件/文件夹/图片),接收后分类为图片、文件、文件夹三组展示在输入框上方,发送时只把路径清单前置进用户请求,由模型自行决定 ls/read/view_image**;①**附件按钮下拉菜单**:「文件」走同一个文件对话框(「所有文件」为首选过滤器)、「文件夹」选目录,全部进附件列表;②**拖拽**任意文件/文件夹到窗口→全部进附件列表(图片进媒体附件,其它进文件附件,不再往输入框插路径)(JS 拿不到 `File.path`,路径由宿主 `wails:file-drop` 事件提供,见 `filedrop.go`;`OnFileDrop` 必须传 `useDropTarget=false`,否则默认只认 `.drop-target` 元素、整窗拖拽静默失效);③**Ctrl+V 粘贴任意对象**→宿主先读剪贴板 CF_HDROP 拿真实路径(资源管理器复制的文件/文件夹,`clipboard_windows.go`),没有文件格式才退回老逻辑:截图走 data URI 落盘、纯文本保持默认粘贴;右键「粘贴」同样先试这一步;④…拖入时输入框高亮并提示「松开即可添加」,落下/粘贴成功闪一下)、自动增高 textarea(Enter/Ctrl+Enter/Shift+Enter 发送,发送清空后高度立即回落到两行;**新建对话后自动聚焦**——`Composer` 暴露 `focusInput`,`ChatPane` 转发为 `focusComposer`,`App.newConv/newConvInWorkspace` 在切到新对话后 `nextTick` 调用,建完即可直接打字)、**一个按钮三态**(同一位置按「输入框是否有内容 + 是否正在接收回复」切换:有内容+空闲=**发送**;有内容+接收中=**排队发送**(本轮不打断,消息入队);无内容+接收中=**停止**;接收中显示的按钮带 1.7s **呼吸光晕**:停止=错误红晕、排队发送=主色晕,只动 box-shadow/opacity 不碰 transform,`prefers-reduced-motion` 下静态) | `Composer.vue` | `StartStream` / `StopStream`(stream.go)、`PickAttachments` / `PickFolder`(attachpick.go)、`HandleDroppedPaths` / `PasteClipboardAttachments` / `PickFolder`(clipboard.go、attachpick.go) |
 | 排队发送 | AI 正在回复(接收中或气泡还在渲染播放)时再次发送**不再打断本轮**,而是入队;输入区上方列出「排队中 N 条」,本轮**全部结束**后自动发出队首(异常收尾也会继续发,不卡队列)。每条排队项可**立即发送**(打断当前轮并马上发出这条)或**移出排队**;附件随消息一起入队。队列按对话隔离、仅存内存(应用重启不保留),删除对话时一并丢弃 | `SendQueue.vue`、`App.vue`(msgQueues/enqueueSend/flushQueue/sendQueuedNow) | — |
 | 状态栏 | 工作区路径(点击用资源管理器打开;悬浮/按下用半透明浮层着色,深/浅色主题下文字均可读)、消息数、上下文占用%+迷你进度条(ok/warn/over 三态,**上限按模型解析**:设置里该模型的输入上下文 → 内置上下文表 → 128K 兜底,模型名为空或未收录时也恒显示进度与统计,tooltip 标注「估算」并提示可在设置 → 模型列表里为该模型填写)、缓存命中率、token 总消耗、达到压缩阈值提示 | `StatusBar.vue` | `OpenWorkspaceInExplorer`(workspace.go)、`usage` 事件累加 |
 
@@ -219,7 +214,6 @@ npm run dev        # 浏览器打开 http://localhost:5173
 | `memory` | 维护记忆:`action=add` 追加一条事实、`action=remove` 按关键字删条目;`scope=project` 写工作区 `MEMORY.md`,`scope=global` 写全局 `global_memory.md`(所有对话共享,注入 system prompt) | memory.go |
 | `use_skill` | 按名加载技能正文到当前回合 | skill.go |
 | `background` | 管理后台任务:`action=read` 读输出(offset 续读 + filter 行过滤,任务结束后仍可读)、`action=wait` 阻塞等待结束(默认 60s,上限 600s)、`action=kill` 终止进程树(返回退出码)。**read / wait 视为只读免确认,kill 走写操作确认**(`Tool.ReadOnlyByArgs` 按参数判定) | background.go |
-| `view_video` | 查看视频内容。两路输入:`path`(视频文件)或 `images`+`interval`(按时间顺序的一组连续帧与帧间隔);工具内部按 `fps`(0.1~10,默认 2)抽帧、压到 **480P**、必要时合成 mp4,再转 base64 送入视觉通道。当前模型支持视频输入(`VideoModels`)时直接附加进本轮上下文(单轮上限 1 条,用完降级为一行占位);不支持时必须传 `prompt`,由设置中的「视频代看模型」代看并回填文字结论。依赖本机 ffmpeg(设置里可指定路径) | view_video.go + video/ + video_helper.go |
 | `web_fetch` | 抓取网页并转成 Markdown 正文(去导航/广告/脚本,相对链接与图片补绝对地址,表格/列表/代码块保留结构);`mode=auto` 先 HTTP 直取,正文疑似 JS 渲染(空挂载点 / HTML 大而正文少 / 加载中提示)或请求失败时自动改用**无头浏览器执行 JS 后重取**;`maxChars` 控制正文上限(默认 8000,最大 30000) | web_fetch.go + webdoc/ |
 
 | `show_files` | 把**成果文件**作为交付物展示给用户(卡片**常驻「📂 打开所在位置」**,再按文件类型给查看/预览/打开,工作区内文件另有「另存为」),由模型按用户需求主动调用并附一句 `intro` 说明;写工具改过的文件**不再**自动罗列——那不是交付,用户要看改动可查 git 历史 | tools_extra.go |
@@ -275,7 +269,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - **模板语法**:`text/template`,变量由调用点提供(`{{.Language}}` / `{{.Workspace}}` / `{{.Reason}}` / `{{.Text}}` / `{{.Conversation}}` / `{{.Paths}}` 等),完整清单见文件头;纯占位替换的片段直接写 `{{.变量名}}` 即可,只有按模型能力分档的片段(`view_image` 等)才需要 `{{if .X}}...{{end}}`;未提供的变量渲染为空,不会产生 `<no value>` 噪音;
 - **变量声明在片段上**:每个用到变量的片段在分段标记下面写一行 `<!-- 变量: .X 说明; .Y 说明 -->`,解析时整行剥掉、不进提示词;保存/预览时按这行声明校验变量名,写错(`{{.Languge}}`)会直接报错而不是静默渲染成空;
 - **安全回落**:自定义内容语法错误、渲染失败或整个文件格式错误时一律回落出厂默认并记日志——写坏一个模板不会让对话不可用;保存时前端会先用样例变量预渲染校验;
-- **工具描述**:同样来自这个文件(片段名 `tool.<工具名>`,命令工具固定 `tool.shell`),直接进发给模型的 schema;`view_image` / `view_video` / `screenshot` 的描述按 `VisionCapable` / `HelperModel` / `VideoCapable` 等变量条件渲染,参数 schema 仍由 `Tool.DynamicSchema` 给;
+- **工具描述**:同样来自这个文件(片段名 `tool.<工具名>`,命令工具固定 `tool.shell`),直接进发给模型的 schema;`view_image` / `screenshot` 的描述按 `VisionCapable` / `HelperModel` / `VideoCapable` 等变量条件渲染,参数 schema 仍由 `Tool.DynamicSchema` 给;
 - **缓存**:片段内容参与 system prompt 稳定前缀,改动会让已有对话的提示词缓存失效一次(下一轮生效)。
 
 ### 提示词行为实验室(promptlab)

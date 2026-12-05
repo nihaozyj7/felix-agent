@@ -100,7 +100,6 @@ const BUILTIN_TOOLS = computed<{ name: string; desc: string; readOnly?: boolean;
   { name: 'ls', desc: '列出目录内容(depth 递归层级,按 .gitignore 过滤)', readOnly: true },
   { name: 'read', desc: '读取文件内容(start_line/end_line 行号区间,可翻页大文件)', readOnly: true },
   { name: 'view_image', desc: '查看图片真实内容(模型支持读图时直接附到上下文,否则交给设置中的读图模型代看)', readOnly: true },
-  { name: 'view_video', desc: '查看视频内容(传视频文件,或一组连续图片帧+帧间隔由工具合成 480P 视频;模型支持视频时直接附到上下文,否则交给视频代看模型)', readOnly: true },
   { name: 'screenshot', desc: '页面截图(无头浏览器渲染 url / 本地文件 / 内联 html,按多个视口拍图供视觉自检;工作区外路径需确认)', readOnly: true },
   { name: 'write', desc: '写入文件(整体覆盖,传 {path,content},限工作区内)' },
   { name: 'edit', desc: '精确文本替换(传 {path,old,new,replace_all},old 匹配处替换,自动兼容 CRLF/LF 与 BOM,限工作区内)' },
@@ -266,13 +265,6 @@ const openPerfLogDir = async () => {
   if (dir) await app.OpenExternal(dir).catch(() => undefined);
 };
 
-/** 视频抽帧帧率:输入框是字符串,这里解析并夹到 0.1~10(非法/空 = 回退默认 2) */
-const setVideoFps = (raw: string) => {
-  const n = Number(raw);
-  const v = Number.isFinite(n) && n >= 0.1 && n <= 10 ? Math.round(n * 10) / 10 : 2;
-  set('videoFps', v);
-};
-
 /** 底部保存状态:保存中… → ● 已保存 */
 const markSaving = () => {
   saveState.value = '保存中…';
@@ -299,7 +291,6 @@ const modelEditDraft = ref({
   input: '',
   output: '',
   vision: false,
-  video: false,
 });
 const modelEditErr = ref<string | null>(null);
 
@@ -312,7 +303,6 @@ const openEditModel = (m: string) => {
     input: c.input > 0 ? String(c.input) : '',
     output: c.output > 0 ? String(c.output) : '',
     vision: draft.value.visionModels.includes(m),
-    video: draft.value.videoModels.includes(m),
   };
   modelEditErr.value = null;
   modelEditOpen.value = true;
@@ -361,12 +351,10 @@ const saveModelEdit = () => {
   const models = draft.value.models.map((x) => (x === origin ? name : x));
   const visionModels = draft.value.visionModels.filter((x) => x !== origin);
   if (modelEditDraft.value.vision) visionModels.push(name);
-  const videoModels = draft.value.videoModels.filter((x) => x !== origin);
-  if (modelEditDraft.value.video) videoModels.push(name);
   const map: ModelContexts = { ...(draft.value.modelContexts || {}) };
   delete map[origin];
   if (input || output) map[name] = { input, output };
-  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts: map };
+  let next: Settings = { ...draft.value, models, visionModels, modelContexts: map };
   if (draft.value.defaultModel === origin) next = { ...next, defaultModel: name };
   if (draft.value.titleModel === origin) next = { ...next, titleModel: name };
   /* 读图模型跟随改名;取消图片标记则清空(它必须真能看图) */
@@ -374,11 +362,6 @@ const saveModelEdit = () => {
   if (helper === origin) helper = modelEditDraft.value.vision ? name : '';
   if (helper && !visionModels.includes(helper)) helper = '';
   next = { ...next, visionHelperModel: helper };
-  /* 视频代看模型同规则:跟随改名,取消视频标记则清空 */
-  let videoHelper = draft.value.videoHelperModel;
-  if (videoHelper === origin) videoHelper = modelEditDraft.value.video ? name : '';
-  if (videoHelper && !videoModels.includes(videoHelper)) videoHelper = '';
-  next = { ...next, videoHelperModel: videoHelper };
   draft.value = next;
   props.onSave(next);
   markSaving();
@@ -429,12 +412,10 @@ const addModel = (m: string) => {
 const removeModel = (m: string) => {
   const models = draft.value.models.filter((x) => x !== m);
   const visionModels = draft.value.visionModels.filter((x) => x !== m);
-  const videoModels = draft.value.videoModels.filter((x) => x !== m);
   const modelContexts: ModelContexts = { ...(draft.value.modelContexts || {}) };
   delete modelContexts[m];
-  let next: Settings = { ...draft.value, models, visionModels, videoModels, modelContexts };
+  let next: Settings = { ...draft.value, models, visionModels, modelContexts };
   if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
-  if (draft.value.videoHelperModel === m) next = { ...next, videoHelperModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
@@ -1190,7 +1171,6 @@ const sendHint = computed(
                   <span class="mt-col-num">输入上下文</span>
                   <span class="mt-col-num">输出上限</span>
                   <span class="mt-col-vision">图片</span>
-                  <span class="mt-col-video">视频</span>
                   <span class="mt-col-ops">操作</span>
                 </div>
                 <div
@@ -1209,10 +1189,6 @@ const sendHint = computed(
                     class="mt-col-vision mt-val"
                     :title="draft.visionModels.includes(m) ? '已标记:该模型支持图片输入' : '未标记:该模型不支持图片输入'"
                   >{{ draft.visionModels.includes(m) ? '✓' : '—' }}</span>
-                  <span
-                    class="mt-col-video mt-val"
-                    :title="draft.videoModels.includes(m) ? '已标记:该模型支持视频输入' : '未标记:该模型不支持视频输入'"
-                  >{{ draft.videoModels.includes(m) ? '✓' : '—' }}</span>
                   <span class="mt-col-ops">
                     <button
                       class="icon-btn mt-btn"
@@ -1234,7 +1210,7 @@ const sendHint = computed(
                 </div>
               </div>
               <div class="hint" style="margin-top: 6px">
-                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限与图片/视频支持
+                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限与图片支持
               </div>
             </div>
 
@@ -1274,52 +1250,6 @@ const sendHint = computed(
                     <option value="">(未配置:不支持看图的模型无法读图)</option>
                     <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
                   </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  视频代看模型<small>当前模型不支持视频输入时,由它代看视频;候选限「支持视频输入」的模型</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.videoHelperModel" @change="set('videoHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="视频代看模型">
-                    <option value="">(未配置:不支持看视频的模型无法读视频)</option>
-                    <option v-for="m in draft.videoModels" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  视频抽帧帧率<small>抽帧/合成视频时每秒取多少帧(0.1~10);越高时序越细,token 越多</small>
-                </div>
-                <div class="setting-ctrl">
-                  <input
-                    class="qs-input mono"
-                    style="width: 90px"
-                    type="number"
-                    min="0.1"
-                    max="10"
-                    step="0.1"
-                    :value="draft.videoFps"
-                    @change="setVideoFps(($event.target as HTMLInputElement).value)"
-                    aria-label="视频抽帧帧率"
-                  />
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  ffmpeg 路径<small>抽帧与合成视频依赖 ffmpeg;留空 = 自动在 PATH 中查找</small>
-                </div>
-                <div class="setting-ctrl">
-                  <input
-                    class="qs-input mono"
-                    style="width: 320px"
-                    type="text"
-                    placeholder="留空 = 自动探测 PATH 中的 ffmpeg"
-                    :value="draft.ffmpegPath"
-                    @change="set('ffmpegPath', ($event.target as HTMLInputElement).value)"
-                    spellcheck="false"
-                    aria-label="ffmpeg 路径"
-                  />
                 </div>
               </div>
             </div>
@@ -1831,19 +1761,6 @@ const sendHint = computed(
               </div>
               <label class="switch" title="点击切换">
                 <input type="checkbox" v-model="modelEditDraft.vision" aria-label="支持图片输入" />
-                <span></span>
-              </label>
-            </div>
-          </div>
-          <div class="dlg-section">
-            <div class="dlg-label"><span class="section-no">04</span>视频输入</div>
-            <div class="approval-row" style="margin-bottom: 0">
-              <div class="approval-main">
-                <span class="approval-name">支持视频输入</span>
-                <span class="approval-desc">开启后,发送视频附件时直接以视频消息投递给该模型(需服务端支持 video_url)</span>
-              </div>
-              <label class="switch" title="点击切换">
-                <input type="checkbox" v-model="modelEditDraft.video" aria-label="支持视频输入" />
                 <span></span>
               </label>
             </div>

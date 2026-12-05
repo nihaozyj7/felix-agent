@@ -28,7 +28,7 @@ func TestPayloadBytesCountsBase64(t *testing.T) {
 // 末尾 keep 条保留(最近一轮刚附的那条还要送给模型看)。
 func TestDegradeOldestVisionMessage(t *testing.T) {
 	imgs := func(name string) map[string]any {
-		return mediaAttachMessage([]VisionImage{{DataURI: "data:image/png;base64,AAA", Name: name}}, nil)
+		return mediaAttachMessage([]VisionImage{{DataURI: "data:image/png;base64,AAA", Name: name}})
 	}
 	msgs := []map[string]any{
 		{"role": "user", "content": "开始"},
@@ -79,7 +79,7 @@ func TestDegradeOldestVisionSkipsTextParts(t *testing.T) {
 		{"role": "user", "content": []map[string]any{{"type": "text", "text": "纯文本 part"}}},
 	}
 	if degradeOldestVisionMessage(msgs, 0) {
-		t.Fatal("不含 image_url/video_url 的消息不应被降级")
+		t.Fatal("不含 image_url 的消息不应被降级")
 	}
 	if parts, ok := msgs[0]["content"].([]map[string]any); !ok || parts[0]["type"] != "text" {
 		t.Fatalf("消息被误改:%v", msgs[0]["content"])

@@ -11,7 +11,7 @@ import (
  * 分流规则与拖放、剪贴板粘贴完全一致(共用 classifyPaths),避免各入口行为分叉。
  */
 
-// PickAttachments 打开文件选择框(图片与视频 / 图片 / 视频 / 所有文件),结果按拖放同一套规则分流。
+// PickAttachments 打开文件选择框(所有文件 / 图片),结果按拖放同一套规则分流。
 // convId 决定媒体附件落到哪个对话的附件目录。
 // 用户取消或处于浏览器预览模式(无 runtime 上下文)时返回空结果。
 func (a *App) PickAttachments(convId string) DroppedPaths {
@@ -24,9 +24,7 @@ func (a *App) PickAttachments(convId string) DroppedPaths {
 			// 「所有文件」放第一个:这个入口的本意是接受任意对象,
 			// 默认过滤器不该把非媒体文件挡在外面
 			{DisplayName: "所有文件", Pattern: "*.*"},
-			{DisplayName: "图片与视频", Pattern: imageExtensions + ";" + videoExtensions},
 			{DisplayName: "图片", Pattern: imageExtensions},
-			{DisplayName: "视频", Pattern: videoExtensions},
 		},
 	})
 	if err != nil || len(paths) == 0 {

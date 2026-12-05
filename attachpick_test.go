@@ -10,7 +10,7 @@ import (
 func TestPickAttachmentsNoCtx(t *testing.T) {
 	a := &App{}
 	res := a.PickAttachments("conv1")
-	if len(res.Images) != 0 || len(res.Videos) != 0 || len(res.Paths) != 0 || len(res.Errors) != 0 {
+	if len(res.Images) != 0 || len(res.Paths) != 0 || len(res.Errors) != 0 {
 		t.Fatalf("无 ctx 时应返回空结果,实际 %+v", res)
 	}
 	if dir := a.PickFolder(); dir != "" {

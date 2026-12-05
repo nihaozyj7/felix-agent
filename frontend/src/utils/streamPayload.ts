@@ -1,4 +1,4 @@
-import type { ChatMessage, PickedFile, PickedImage, PickedVideo, ThinkingLevel } from '../types';
+import type { ChatMessage, PickedFile, PickedImage, ThinkingLevel } from '../types';
 import type { WailsChatMessage } from '../wails.d';
 
 /* 一轮请求的纯数据构造(从 App.vue 的 sendPrompt 中抽出)。
@@ -23,14 +23,12 @@ export interface BuildUserMessageArgs {
   time: string;
   prompt: string;
   images?: PickedImage[];
-  videos?: PickedVideo[];
   files?: PickedFile[];
 }
 
 /** 用户消息气泡(附件只留路径与文件名,避免 base64 进对话数据) */
 export function buildUserMessage(a: BuildUserMessageArgs): ChatMessage {
   const imgs = (a.images || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
-  const vids = (a.videos || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
   const fls = filesOf(a.files);
   return {
     id: a.id,
@@ -38,7 +36,6 @@ export function buildUserMessage(a: BuildUserMessageArgs): ChatMessage {
     time: a.time,
     text: a.prompt,
     ...(imgs.length ? { images: imgs } : {}),
-    ...(vids.length ? { videos: vids } : {}),
     ...(fls.length ? { files: fls } : {}),
   };
 }
@@ -60,7 +57,6 @@ export interface BuildStreamPayloadArgs {
   compactedSummary: string;
   compactedCount: number;
   images?: PickedImage[];
-  videos?: PickedVideo[];
   files?: PickedFile[];
 }
 
@@ -78,7 +74,6 @@ export function buildStreamPayload(a: BuildStreamPayloadArgs) {
     compactedSummary: a.compactedSummary,
     compactedCount: a.compactedCount,
     images: (a.images || []).map((p) => ({ path: p.path, name: p.name })),
-    videos: (a.videos || []).map((p) => ({ path: p.path, name: p.name })),
     files: filesOf(a.files),
   };
 }

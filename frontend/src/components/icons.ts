@@ -85,12 +85,6 @@ export const AttachIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 
   h('path', { d: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48' }),
 ]);
 
-/** 视频(摄像机):输入区「附加视频」按钮 */
-export const VideoIcon = makeIcon(15, 15, '0 0 24 24', { ...base, strokeWidth: 1.7 }, [
-  h('rect', { x: 2, y: 6, width: 13, height: 12, rx: 2 }),
-  h('path', { d: 'M15 10l7-4v12l-7-4' }),
-]);
-
 /** 发送(纸飞机) */export const SendIcon = makeIcon(14, 14, '0 0 24 24', { ...base, strokeWidth: 1.8 }, [
   h('path', { d: 'M22 2L11 13' }),
   h('path', { d: 'M22 2l-7 20-4-9-9-4 20-7z' }),

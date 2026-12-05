@@ -33,9 +33,6 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   VisionCapable  当前模型能否直接读图(布尔)                  screenshot、view_image
   HelperModel    设置里的读图模型名(空=未配置)                screenshot、view_image
   MaxImages      view_image 单轮最多携带的图片数              view_image
-  VideoCapable   当前模型能否直接看视频(布尔)                view_video
-  VideoHelper    设置里的视频代看模型名(空=未配置)            view_video
-  MaxVideos      view_video 单轮最多携带的视频数              view_video
   MaxViewports   screenshot 一次最多拍摄的视口数              screenshot
 
 用户自定义:同名文件位于 %AppData%\Felix\prompts\default.md,格式完全相同,
@@ -159,12 +156,6 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 <!-- 变量: .VisionCapable 当前模型能否读图(布尔); .HelperModel 读图模型名(空=未配置); .MaxImages 单轮最多图片数 -->
 
 {{if .VisionCapable}}查看图片内容。图片会作为视觉输入直接附加到本轮上下文,返回一句确认;图片仅本轮可见、不持久保存。单轮最多携带 {{.MaxImages}} 张图片。{{else if .HelperModel}}查看图片内容。当前模型不支持图片输入,本工具会把图片交给读图模型({{.HelperModel}})代看,返回它的文字描述。{{else}}查看图片内容。当前模型不支持图片输入且尚未配置读图模型,调用会失败。{{end}}
-
-# [tool.view_video]
-
-<!-- 变量: .VideoCapable 当前模型能否看视频(布尔); .VideoHelper 视频代看模型名(空=未配置); .MaxVideos 单轮最多视频数 -->
-
-{{if .VideoCapable}}查看视频内容。path 传入视频文件(工具内部按 fps 抽帧并压到 480P 重编码),或 images 传入一组按时间顺序排列的连续图片帧 + interval(相邻帧间隔秒数)由工具合成视频;视频会作为视觉输入直接附加到本轮上下文。单轮最多携带 {{.MaxVideos}} 个视频。{{else if .VideoHelper}}查看视频内容。当前模型不支持视频输入,本工具会抽帧/合成出 480P 视频后交给视频代看模型({{.VideoHelper}})代看,返回它的文字描述。{{else}}查看视频内容。当前模型不支持视频输入且尚未配置视频代看模型,调用会失败。{{end}}
 
 # [tool.screenshot]
 
