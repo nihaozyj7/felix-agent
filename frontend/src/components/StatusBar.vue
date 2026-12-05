@@ -133,8 +133,10 @@ const compactingSeconds = computed(() =>
 );
 
 /* 任务面板:工作区 plan.md 存在时出现入口,点开向上弹出(与后台任务同一套交互)。
- * 文件被删除(收尾)后 plan 变 null:入口消失,展开中的面板同时收起。 */
+ * 文件被删除(收尾)后 plan 变 null:入口消失,展开中的面板同时收起。
+ * 面板自己按按钮矩形 + 视口尺寸定位(useViewportPanel),这里只管把按钮元素交给它。 */
 const planPanelOpen = ref(false);
+const planBtnEl = ref<HTMLButtonElement | null>(null);
 const togglePlanPanel = () => {
   planPanelOpen.value = !planPanelOpen.value;
 };
@@ -151,6 +153,7 @@ watch(
 
 /* 后台任务面板:点状态栏指示器向上弹出(面板在 BgTasksPanel 里,方向由 direction 指定) */
 const bgPanelOpen = ref(false);
+const bgBtnEl = ref<HTMLButtonElement | null>(null);
 const toggleBgPanel = () => {
   bgPanelOpen.value = !bgPanelOpen.value;
 };
@@ -185,6 +188,7 @@ watch(
            点开向上弹出清单。全部完成时图标转成功色。 -->
       <div v-if="plan" class="relative flex items-center">
         <button
+          ref="planBtnEl"
           class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
           :class="planPanelOpen ? 'bg-hover-overlay text-text' : ''"
           :title="
@@ -199,7 +203,7 @@ watch(
           <span class="num mono sb-t">{{ plan.done }}/{{ plan.tasks.length }}</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">任务</span>
         </button>
-        <PlanPanel v-if="planPanelOpen" :plan="plan" :on-close="() => (planPanelOpen = false)" />
+        <PlanPanel v-if="planPanelOpen" :plan="plan" :anchor="planBtnEl" :on-close="() => (planPanelOpen = false)" />
       </div>
 
       <span v-if="plan && hasConversation" class="w-px h-[13px] bg-border flex-none mx-1" />
@@ -208,6 +212,7 @@ watch(
            面板向上弹(状态栏在最底部)。 -->
       <div v-if="(bgTasks?.length ?? 0) > 0" class="relative flex items-center">
         <button
+          ref="bgBtnEl"
           class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
           :class="bgPanelOpen ? 'bg-hover-overlay text-text' : ''"
           :title="(bgRunningCount ?? 0) > 0 ? `后台任务:${bgRunningCount} 个运行中(点击管理)` : '后台任务:已全部退出(点击查看退出码)'"
@@ -223,6 +228,7 @@ watch(
         <BgTasksPanel
           v-if="bgPanelOpen"
           direction="up"
+          :anchor="bgBtnEl"
           :tasks="bgTasks || []"
           :busy-id="bgBusyId || ''"
           :error="bgError || ''"
