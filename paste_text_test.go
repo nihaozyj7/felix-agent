@@ -65,7 +65,7 @@ func TestPasteFilesRoundTrip(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	restorePasteFiles(ws, saved)
+	restorePasteFiles("conv-test", ws, saved)
 	data, err := os.ReadFile(filepath.Join(dir, "a.md"))
 	if err != nil {
 		t.Fatalf("写回失败:%v", err)
