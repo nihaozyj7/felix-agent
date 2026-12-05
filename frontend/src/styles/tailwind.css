@@ -2134,6 +2134,9 @@
     max-height: calc(100vh - 64px);
     background-color: var(--pane);
     border: 0;
+    /* 与 settings-dialog 同理:顶栏(.dlg-head)/底栏(.dlg-foot)是 bg-sidebar 的实心色块,
+     * 父级不裁剪就会以方角盖住弹窗四角的圆角,看着整个弹层都是直角 */
+    overflow: hidden;
   }
   /* ---- 编辑模型弹窗(表格操作列入口) ---- */
   .model-dialog {
@@ -2142,6 +2145,7 @@
     max-height: calc(100vh - 64px);
     background-color: var(--pane);
     border: 0;
+    overflow: hidden;
   }
   .model-edit-row { @apply flex items-center gap-2.5 mb-1.5; }
   .model-edit-row .dlg-label { @apply mb-0 flex-none w-[84px] justify-end; }
