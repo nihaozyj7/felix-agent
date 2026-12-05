@@ -1,10 +1,14 @@
 /**
  * 端到端验证:任务面板(工作区 plan.md)。
  *
- * 验的是三条一整链的行为,单测覆盖不到「真实界面 + 真实文件系统」这段:
+ * 验的是四条一整链的行为,单测覆盖不到「真实界面 + 真实文件系统」这段:
  *   1) 工作区写入 plan.md → 状态栏出现「任务 done/total」入口;
  *   2) 点开入口能看到清单条目的内容(编号、行为描述、验证方式真的渲染出来);
- *   3) 删除 plan.md → 入口与面板自动消失(轮询收敛到「没有计划」)。
+ *   3) 面板位置被钳制在视口内:量三次矩形——当前窗口、缩到最小窗口(920×640,main.go 的
+ *      MinWidth/MinHeight)、以及把状态栏数值项撑宽后(等价于用量位数更多时的布局)。
+ *      三次都要求整块在视口内。旧实现是 `absolute right-0` 相对触发按钮定位,而按钮并不在
+ *      窗口右端,实测最小窗口下 left=-1、状态栏项变宽后 left=-201(左半截被窗口裁掉)。
+ *   4) 删除 plan.md → 入口与面板自动消失(轮询收敛到「没有计划」)。
  *
  * 隔离手段同 e2e-sidebar-elapsed.mjs:APPDATA 指到临时目录,模型指向脚本内置的假
  * OpenAI 服务,界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),
@@ -75,13 +79,48 @@ const injectJS = `(async () => {
   /* 轮询 DOM:入口出现/消失、面板展开后的内容都上报(状态变化才报,避免刷屏) */
   let last = '';
   let clicked = false;
-  setInterval(() => {
+  let rectPhase = 0;
+  const rectOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
+  };
+  setInterval(async () => {
     const btn = document.querySelector('button[aria-label="任务面板"]');
     if (btn && !clicked) { clicked = true; btn.click(); }
     const dlg = document.querySelector('[role="dialog"][aria-label="任务面板"]');
     const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
     const state = (btn ? 'ON ' + norm(btn.innerText) : 'OFF') + ' | ' + (dlg ? 'OPEN ' + norm(dlg.innerText) : 'CLOSED');
     if (state !== last) { last = state; LOG('state ' + state); }
+
+    /* 位置实测:先量当前窗口,再把窗口缩小重量一次(缩窗后状态栏项会换布局,面板必须重新钳制) */
+    if (dlg && rectPhase === 0) {
+      rectPhase = 1;
+      LOG('rect normal ' + JSON.stringify(rectOf(dlg)) + ' vw ' + window.innerWidth + ' vh ' + window.innerHeight);
+      try {
+        window.runtime.WindowSetSize(520, 480);
+      } catch (e) {
+        LOG('rect-resize-fail ' + (e && e.message ? e.message : e));
+      }
+      await sleep(1600);
+      const d2 = document.querySelector('[role="dialog"][aria-label="任务面板"]');
+      LOG(
+        'rect small ' + (d2 ? JSON.stringify(rectOf(d2)) : 'MISSING') +
+        ' vw ' + window.innerWidth + ' vh ' + window.innerHeight
+      );
+      /* 再把状态栏右侧的数值项撑宽(等价于用量/token 位数更多时的布局):
+       * 那些项变宽 → 「任务」按钮左移 → 面板越界量成比例变大,这才是用户看到的明显截断 */
+      document.querySelectorAll('footer .sb-btn .num').forEach((el) => {
+        el.textContent = '9,999,999,999';
+      });
+      // 等面板的位置轮询(1s)把它重新钳制一次;旧实现靠 CSS 自动跟随,这里也会跟着越界
+      await sleep(1500);
+      const d3 = document.querySelector('[role="dialog"][aria-label="任务面板"]');
+      LOG(
+        'rect wide-items ' + (d3 ? JSON.stringify(rectOf(d3)) : 'MISSING') +
+        ' vw ' + window.innerWidth + ' vh ' + window.innerHeight
+      );
+      rectPhase = 2;
+    }
   }, 300);
   LOG('ready');
 })();`;
@@ -195,7 +234,43 @@ try {
     failures.push(`面板没渲染出目标行: ${shown}`);
   }
 
-  /* 3) 删除 plan.md,入口与面板应自动消失 */
+  /* 3) 位置校验:当前窗口与缩小后的窗口,面板都必须整块在视口内
+   *    (旧实现 absolute right-0 相对状态栏按钮定位,窄窗口下左边缘为负 = 被裁掉) */
+  const parseRect = (label, line) => {
+    const m = line.match(/^rect [\w-]+ (\{.*\}) vw (\d+) vh (\d+)$/);
+    if (!m) {
+      failures.push(`${label}: 日志格式不对 ${line}`);
+      return null;
+    }
+    const r = JSON.parse(m[1]);
+    const vw = Number(m[2]);
+    const vh = Number(m[3]);
+    log(`  ${label}: 面板 x ${r.left}..${r.right}(宽 ${r.right - r.left}) y ${r.top}..${r.bottom} / 窗口 ${vw}×${vh}`);
+    if (r.left < 0) failures.push(`${label}: 面板左边缘跑出窗口(left=${r.left}, 窗口宽 ${vw})`);
+    if (r.right > vw) failures.push(`${label}: 面板右边缘跑出窗口(right=${r.right}, 窗口宽 ${vw})`);
+    if (r.top < 0) failures.push(`${label}: 面板上边缘跑出窗口(top=${r.top})`);
+    if (r.bottom > vh) failures.push(`${label}: 面板下边缘跑出窗口(bottom=${r.bottom}, 窗口高 ${vh})`);
+    if (r.right - r.left < 220) failures.push(`${label}: 面板被压得过窄(${r.right - r.left}px)`);
+    if (r.bottom - r.top < 96) failures.push(`${label}: 面板被压得过矮(${r.bottom - r.top}px)`);
+    return { r, vw, vh };
+  };
+  const rectNormal = await waitFor((l) => l.startsWith('rect normal '), '面板矩形(当前窗口)');
+  const rectSmall = await waitFor((l) => l.startsWith('rect small '), '面板矩形(缩小窗口)');
+  const rectWide = await waitFor((l) => l.startsWith('rect wide-items '), '面板矩形(状态栏项变宽)');
+  const normal = parseRect('当前窗口', rectNormal);
+  const small = parseRect('缩小窗口', rectSmall);
+  const wide = parseRect('状态栏项变宽', rectWide);
+  // 窗口最小尺寸是 920×640(main.go 的 MinWidth/MinHeight),所以「窄窗口」就是缩到最小;
+  // 只要求确实变小了,否则这条用例根本没验到窄窗口下的钳制
+  if (small && normal && small.vw >= normal.vw) {
+    failures.push(`窗口没能缩小(${normal.vw} → ${small.vw}),这条用例没验到窄窗口`);
+  }
+  // 撑宽后按钮明显左移,面板必须跟着重新钳制(left 必须仍 >= 8,不能停在原地越界)
+  if (wide && small && wide.r.left < 8) {
+    failures.push(`状态栏项变宽后面板没重新钳制(left=${wide.r.left}, 应为 8)`);
+  }
+
+  /* 4) 删除 plan.md,入口与面板应自动消失 */
   await rm(planPath, { force: true });
   await waitFor((l) => l.startsWith('state OFF') && l.includes('CLOSED'), '入口与面板消失');
 

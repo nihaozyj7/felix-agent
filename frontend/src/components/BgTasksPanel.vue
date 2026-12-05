@@ -4,11 +4,13 @@
  * 数据由 App 的 useBgTasks 轮询维护(ListBackgroundTasks)、本组件只做展示与交互:
  * 运行中的任务排前面并可「结束」,已退出的保留在列表里供确认退出码。
  * 面板打开期间自行每秒刷新一次「已运行时长」,不牵动父组件重渲染。
+ * 位置由 useViewportPanel 按「触发按钮矩形 + 视口尺寸」算(见 PlanPanel 的同名说明)。
  */
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { WailsBgTask } from '../wails.d';
 import { formatDuration } from '../utils/duration';
+import { useViewportPanel } from '../composables/useViewportPanel';
 
 const props = defineProps<{
   tasks: WailsBgTask[];
@@ -18,9 +20,19 @@ const props = defineProps<{
   error: string;
   /** 弹出方向:up = 面板挂在触发按钮上方(状态栏在窗口底部),down = 下方(顶栏按钮) */
   direction?: 'up' | 'down';
+  /** 定位基准:触发按钮 */
+  anchor?: HTMLElement | null;
   onKill: (taskId: string) => void;
   onClose: () => void;
 }>();
+
+/** 面板位置:方向由 direction 决定,期望宽 440 */
+const { style: panelStyle } = useViewportPanel({
+  anchor: computed(() => props.anchor),
+  width: 440,
+  maxHeight: 460,
+  direction: props.direction === 'down' ? 'down' : 'up',
+});
 
 /* 运行时长每秒走一格:只在面板打开时计时(面板由 v-if 控制,卸载即清) */
 const nowMs = ref(Date.now());
@@ -46,8 +58,8 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
 <template>
   <div class="fixed inset-0 z-30" @click="onClose" />
   <div
-    class="absolute right-0 z-40 w-[440px] max-w-[86vw] max-h-[min(460px,72vh)] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
-    :class="direction === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'"
+    class="fixed z-40 flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    :style="panelStyle"
     role="dialog"
     aria-label="后台任务"
   >

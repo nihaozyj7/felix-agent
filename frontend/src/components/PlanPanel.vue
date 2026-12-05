@@ -4,16 +4,30 @@
  * 数据由 App 的 usePlanTasks 轮询维护(ReadPlanTasks)、本组件只做展示:
  * 顶部是目标/假设/未验证项三行摘要,下面逐条列出任务的勾选态与验证方式。
  * **只读**:勾选状态由模型(或用户的编辑器)改 plan.md 决定,面板不写回文件。
+ *
+ * 位置由 useViewportPanel 按「状态栏按钮矩形 + 视口尺寸」算(fixed),窗口变窄时收窄并
+ * 夹在视口内——不能写死 absolute right-0:那个按钮不在窗口右端,窄窗口下面板左半截会被裁掉。
  */
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import type { WailsPlanSnapshot } from '../wails.d';
+import { useViewportPanel } from '../composables/useViewportPanel';
 import { CheckIcon } from './icons';
 
 const props = defineProps<{
   plan: WailsPlanSnapshot;
+  /** 定位基准:状态栏上的「任务」按钮(面板挂在它上方) */
+  anchor?: HTMLElement | null;
   onClose: () => void;
 }>();
+
+/** 面板位置:向上弹、期望宽 460 */
+const { style: panelStyle } = useViewportPanel({
+  anchor: computed(() => props.anchor),
+  width: 460,
+  maxHeight: 520,
+  direction: 'up',
+});
 
 /** 完成进度(0~100;没有任务条目不画进度) */
 const pct = computed(() => {
@@ -33,7 +47,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 <template>
   <div class="fixed inset-0 z-30" @click="onClose" />
   <div
-    class="absolute right-0 bottom-full mb-1 z-40 w-[460px] max-w-[88vw] max-h-[min(520px,74vh)] flex flex-col bg-bg border border-border rounded-card shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    class="fixed z-40 flex flex-col bg-bg border border-border rounded-card shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
+    :style="panelStyle"
     role="dialog"
     aria-label="任务面板"
   >
