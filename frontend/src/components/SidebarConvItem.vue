@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="conv-item edge-bar group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-[10px] font-bubble transition-colors cursor-pointer"
+    class="conv-item edge-bar group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-card font-bubble transition-colors cursor-pointer"
     :class="[
       active ? 'conv-active' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
   top: 6px;
   bottom: 6px;
   width: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
   overflow: hidden;
   background: color-mix(in srgb, var(--status) 32%, transparent);
   pointer-events: none;
@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
   top: 6px;
   bottom: 6px;
   width: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
   background: var(--warning);
   box-shadow: 0 0 6px 0 color-mix(in srgb, var(--warning) 55%, transparent);
   animation: wait-breathe 1.6s ease-in-out infinite;
@@ -394,7 +394,7 @@ onBeforeUnmount(() => {
   top: 6px;
   bottom: 6px;
   width: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
   background: var(--success);
   pointer-events: none;
 }
@@ -414,7 +414,7 @@ onBeforeUnmount(() => {
 .conv-act {
   width: 20px;
   height: 20px;
-  border-radius: 3px;
+  border-radius: var(--xs-radius);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
   min-width: 148px;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--card-radius);
   background: var(--bg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
@@ -456,7 +456,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 6px 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--ctrl-radius);
   background: transparent;
   color: var(--text);
   font-size: 12.5px;

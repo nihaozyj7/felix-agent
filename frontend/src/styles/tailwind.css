@@ -38,23 +38,26 @@
   --color-tick: var(--tick);
   /* 气泡/会话列表字体:跟随设置面板所选字体(--font-family) */
   --font-bubble: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
-  /* 圆角两档:rounded-card(卡片 12px)/ rounded-ctrl(控件 8px)。
-   * 值来自 theme.css 的 --card-radius / --ctrl-radius,
+  /* 圆角四档:rounded-xs(小件 4px)/ rounded-ctrl(控件 8px)/ rounded-card(卡片 12px)/
+   * rounded-modal(弹窗 16px)。值来自 theme.css 的四条令牌,
    * 不能在这里写 var(--radius-card)(@theme 自己就输出同名变量,会自引用成环形) */
-  --radius-card: var(--card-radius);
+  --radius-xs: var(--xs-radius);
   --radius-ctrl: var(--ctrl-radius);
+  --radius-card: var(--card-radius);
+  --radius-modal: var(--modal-radius);
 }
 
-/* 圆角尺度整体上调一档:存量组件里的 rounded / rounded-md / rounded-lg
- * 一天之内全站变大一圈,不必逐个改类名。裸 rounded(4px)不在尺度表里,
- * 由文件末尾 @layer utilities 的 .rounded 覆盖成 rounded-ctrl 的 8px。 */
+/* Tailwind 尺度表(rounded-sm/md/lg/xl/2xl/3xl)也压到上面四档上:
+ * 存量组件里 sm/md/lg 用得不少(1/19/15 处),映射后它们与语义类等价,
+ * 不必逐个改类名;xl/2xl/3xl 当前零引用,留着只为不产生「未定义」的裸值。
+ * 裸 rounded(60 处,4px)不在尺度表里,由文件末尾 @layer utilities 的 .rounded 覆盖成控件档。 */
 @theme {
-  --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 14px;
-  --radius-2xl: 18px;
-  --radius-3xl: 22px;
+  --radius-sm: var(--xs-radius);
+  --radius-md: var(--ctrl-radius);
+  --radius-lg: var(--card-radius);
+  --radius-xl: var(--card-radius);
+  --radius-2xl: var(--modal-radius);
+  --radius-3xl: var(--modal-radius);
 }
 
 /* ============ 可复用组件类(从 theme.css 提取,用 @apply 原子化) ============
@@ -160,9 +163,9 @@
   }
 
   /* ---- 分段按钮 ---- */
-  .seg { @apply inline-flex flex-none gap-[3px] p-[3px] bg-default rounded-[10px]; }
+  .seg { @apply inline-flex flex-none gap-[3px] p-[3px] bg-default rounded-card; }
   .seg button {
-    @apply border-none bg-transparent text-text-secondary rounded-[7px] px-3.5 py-1 cursor-pointer min-h-[26px] whitespace-nowrap;
+    @apply border-none bg-transparent text-text-secondary rounded-ctrl px-3.5 py-1 cursor-pointer min-h-[26px] whitespace-nowrap;
     font-size: 0.92em;
     letter-spacing: 0.02em;
     line-height: 1.4;
@@ -195,7 +198,7 @@
   /* 浅色遮罩不能套用深色那档黑:白底压到 62% 会把整屏糊成灰板 */
   [data-theme="light"] .overlay { background: rgba(15, 23, 42, 0.28); }
   .dialog {
-    @apply w-[500px] max-w-[92vw] max-h-[80vh] bg-bg border border-border rounded-[16px] flex flex-col;
+    @apply w-[500px] max-w-[92vw] max-h-[80vh] bg-bg border border-border rounded-modal flex flex-col;
     box-shadow: var(--shadow-pop);
     animation: dialog-in 0.25s ease;
   }
@@ -219,7 +222,7 @@
 
   /* ---- 按键 / 提示 ---- */
   .kbd {
-    @apply font-mono text-[0.85em] bg-default rounded-[5px] px-1.5 py-px text-text-secondary;
+    @apply font-mono text-[0.85em] bg-default rounded-xs px-1.5 py-px text-text-secondary;
   }
   .hint { @apply text-[0.85em] text-text-secondary tracking-[0.01em]; }
 
@@ -259,7 +262,7 @@
   /* ---- 主面板顶栏按钮(图标 + 文字,表达操作含义) ----
      常驻细边框轮廓:一排按钮各自成块,不至于散落成一堆图标看不清归属 */
   .pane-btn {
-    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-[7px] border border-border
+    @apply inline-flex flex-none items-center gap-1.5 h-7 px-2 rounded-ctrl border border-border
       text-[12px] leading-none text-text whitespace-nowrap;
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
   }
@@ -317,7 +320,7 @@
    * 两段拼成一个整体(共用外边框,中间一条分隔线),避免两个按钮看起来各自独立。
    */
   .ws-split {
-    @apply inline-flex flex-none items-stretch h-7 rounded-[4px] border border-border overflow-hidden;
+    @apply inline-flex flex-none items-stretch h-7 rounded-ctrl border border-border overflow-hidden;
     transition: border-color 0.15s;
   }
   .ws-split-main,
@@ -344,7 +347,7 @@
 
   /* ---- 状态栏条目(左区可点/右区纯展示;图标 hover 变亮) ---- */
   .sb-btn {
-    @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-[3px] text-text-secondary text-[11px] whitespace-nowrap relative;
+    @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-xs text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
 
@@ -479,7 +482,7 @@
     transform: scale(1.03);
   }
   .msg-thumb img {
-    @apply w-full h-full object-cover rounded-[5px];
+    @apply w-full h-full object-cover rounded-xs;
   }
   .bubble.ai {
     @apply bg-weak-card border border-transparent;
@@ -500,10 +503,10 @@
   .bubble blockquote {
     @apply my-2 px-2.5 py-1.5 text-text bg-weak-card;
     border-left: 2px solid var(--border);
-    border-radius: 0 4px 4px 0;
+    border-radius: 0 var(--xs-radius) var(--xs-radius) 0;
   }
   .bubble code.inline {
-    @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
+    @apply font-mono text-xs px-1 py-px rounded-xs bg-default text-status;
   }
   .bubble pre {
     @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
@@ -827,7 +830,7 @@
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
     /* 托盘浮在消息区与输入面板之间的空隙上(不再贴着分割线),四角都圆 */
-    border-radius: 4px;
+    border-radius: 999px;
     background: var(--sidebar);
     /* 悬浮底必须是实色:托盘绝对定位浮在消息区之上,半透明的 --hover-overlay 会把下方
      * 聊天气泡的文字透上来,看起来像「字压在附件上」。与预览卡同一套实色底纪律:
@@ -878,7 +881,7 @@
     font-size: 11.5px;
     letter-spacing: 0.01em;
     border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: 999px;
     background: var(--sidebar);
     cursor: pointer;
     /* button 在 flex 容器里 width:auto/fit-content 都会被算成填充宽度(实测吃到 524px),
@@ -919,7 +922,7 @@
   .attach-chip-block {
     max-width: none;
     width: 100%;
-    border-radius: 4px;
+    border-radius: 999px;
   }
   @media (prefers-reduced-motion: reduce) {
     .attach-chip, .attach-chip-x { transition: none; }
@@ -1683,7 +1686,7 @@
   /* ---- 展示附件(Attachments:文件夹卡片/单文件) ---- */
   .msg-attachments { @apply flex flex-col gap-2 my-3 mb-1; }
   .attach-group-card {
-    @apply border border-border rounded-[10px] overflow-hidden;
+    @apply border border-border rounded-card overflow-hidden;
     background: var(--bg-soft, rgba(128, 128, 128, 0.06));
   }
   .attach-group-head { @apply flex flex-col gap-[3px] px-3 pt-2.5 pb-2 border-b border-border; }
@@ -1740,7 +1743,7 @@
   .md-body a { color: var(--link); text-decoration: none; }
   .md-body a:hover { text-decoration: underline; }
   .md-body code.inline {
-    @apply font-mono text-xs px-1 py-px rounded-[3px] bg-default text-status;
+    @apply font-mono text-xs px-1 py-px rounded-xs bg-default text-status;
   }
   .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto; }
   .md-body .md-table-wrap:last-child { @apply mb-0; }
@@ -1762,6 +1765,10 @@
     max-height: calc(100vh - 64px);
     background-color: var(--pane);
     border: 0;
+    /* 圆角只在父级裁剪到子元素时才看得出来:标题栏是 bg-sidebar 的实心色块,
+     * 不裁剪会以方角盖住弹窗顶部两个圆角(浅色下尤其明显,看着就是直角)。
+     * 内容区自己有 overflow-y-auto,这里不会再吞掉滚动。 */
+    overflow: hidden;
   }
   .settings-head {
     @apply flex-none h-12 flex items-center gap-3 px-3 pl-4 bg-sidebar;
@@ -2017,7 +2024,7 @@
   .tool-row:hover { background: var(--hover-overlay); }
   .skill-icon,
   .tool-icon {
-    @apply w-[30px] h-[30px] rounded-[9px] bg-default flex-none flex items-center justify-center text-status;
+    @apply w-[30px] h-[30px] rounded-ctrl bg-default flex-none flex items-center justify-center text-status;
   }
   .skill-icon svg,
   .tool-icon svg { @apply w-3.5 h-3.5; }
@@ -2039,7 +2046,7 @@
   }
   .group-tag.builtin { @apply text-status; background: var(--active-bg); }
   .skill-source-badge {
-    @apply flex-none text-[11px] px-[7px] py-px rounded-[10px] text-text-secondary whitespace-nowrap;
+    @apply flex-none text-[11px] px-[7px] py-px rounded-full text-text-secondary whitespace-nowrap;
     background: var(--hover-overlay);
   }
   .skill-source-badge.workspace {
@@ -2238,7 +2245,7 @@ input[type="range"] {
   appearance: none;
   width: 160px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--progress-track);
   outline: none;
   cursor: pointer;

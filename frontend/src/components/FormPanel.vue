@@ -573,7 +573,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   border: 1px solid color-mix(in srgb, var(--status) 40%, var(--border));
-  border-radius: 10px;
+  border-radius: var(--card-radius);
   background: var(--bg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   overflow: hidden;
@@ -606,7 +606,7 @@ onUnmounted(() => {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--ctrl-radius);
   color: var(--status);
   background: color-mix(in srgb, var(--status) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--status) 34%, transparent);
@@ -654,7 +654,7 @@ onUnmounted(() => {
   letter-spacing: 0.02em;
   color: var(--text-secondary);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 999px;
   padding: 2px 7px;
   background: var(--weak-card);
   white-space: nowrap;
@@ -671,7 +671,7 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--ctrl-radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -770,7 +770,7 @@ onUnmounted(() => {
   text-transform: uppercase;
   color: var(--text-secondary);
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--xs-radius);
   padding: 0 5px;
   line-height: 1.6;
 }
@@ -787,7 +787,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   cursor: pointer;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--xs-radius);
   transition: background 0.14s ease, color 0.14s ease;
 }
 .q-clear:hover {
@@ -798,7 +798,7 @@ onUnmounted(() => {
 /* ============ 选项 ============ */
 .opts {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--ctrl-radius);
   overflow: hidden;
   background: var(--bg);
 }
@@ -853,7 +853,7 @@ onUnmounted(() => {
 }
 /* 自定义多选方块 */
 .mark-box {
-  border-radius: 3px;
+  border-radius: var(--xs-radius);
 }
 .mark-box::after {
   display: none;
@@ -913,7 +913,7 @@ onUnmounted(() => {
   width: 100%;
   padding: 6px 9px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--ctrl-radius);
   background: var(--bg);
   font-size: 12px;
   color: var(--text);
@@ -938,7 +938,7 @@ onUnmounted(() => {
   gap: 8px;
   padding: 0 9px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--ctrl-radius);
   background: var(--bg);
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
@@ -1000,7 +1000,7 @@ onUnmounted(() => {
 .segs i {
   width: 14px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--border) 80%, transparent);
   transition: background 0.2s ease;
 }
@@ -1044,14 +1044,14 @@ onUnmounted(() => {
   font-size: 9.5px;
   padding: 0 4px;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--xs-radius);
   background: var(--weak-card);
 }
 .ask-btn {
   flex: none;
   height: 26px;
   padding: 0 11px;
-  border-radius: 6px;
+  border-radius: var(--ctrl-radius);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);

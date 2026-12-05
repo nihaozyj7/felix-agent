@@ -1121,7 +1121,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
        圆角与聊天气泡一致(.bubble 的 rounded-lg),面板不再比气泡更圆。 -->
   <div
     ref="boxRef"
-    class="composer-focus relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-[14px] px-2.5 pt-2 pb-1.5 transition-[border-color,box-shadow]"
+    class="composer-focus relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-card px-2.5 pt-2 pb-1.5 transition-[border-color,box-shadow]"
     :class="{ 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }"
     @dragenter="onDragOver"
     @dragover="onDragOver"

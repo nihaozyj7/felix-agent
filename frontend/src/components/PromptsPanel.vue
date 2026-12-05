@@ -349,7 +349,7 @@ onMounted(reload);
   justify-content: space-between;
   gap: 6px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--ctrl-radius);
   font-size: 12.5px;
   color: var(--text-secondary);
   text-align: left;
