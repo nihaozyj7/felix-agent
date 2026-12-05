@@ -220,7 +220,7 @@ watch(
           <span class="relative w-16 h-1.5 rounded-[3px] bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
             <span
               class="absolute left-0 top-0 bottom-0 rounded-[3px] transition-[width,background-color] duration-300"
-              :class="ctxState === 'over' ? 'bg-error' : ctxState === 'warn' ? 'bg-warning' : 'bg-status'"
+              :class="ctxState === 'over' ? 'bg-error' : ctxState === 'warn' ? 'bg-warning' : 'bg-status ctx-bar-ok'"
               :style="{ width: `${Math.round(pct)}%` }"
             />
             <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-[1px]" :style="{ left: `${triggerPct}%` }" />
