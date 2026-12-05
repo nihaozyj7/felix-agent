@@ -22,7 +22,8 @@ const close = () => window.runtime?.Quit();
 </script>
 
 <template>
-<header class="topbar-drag h-[42px] flex-none flex items-center gap-2.5 pl-[10px] pr-1.5 bg-sidebar border-b border-border">
+<!-- 标题栏不画下分割线:与左侧栏、会话面板连成一片,层次交给背景色差 -->
+<header class="topbar-drag h-[42px] flex-none flex items-center gap-2.5 pl-[10px] pr-1.5 bg-sidebar">
   <div class="flex items-center gap-2 select-none min-w-0">
     <!-- 品牌 logo:图片铺满 26px 圆角方块(圆角与外框由外层容器裁切) -->
     <div class="w-6.5 h-6.5 rounded-ctrl logo-box overflow-hidden flex-none">
