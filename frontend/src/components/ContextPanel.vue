@@ -155,8 +155,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         aria-label="上下文"
         @click.stop
       >
-        <div class="dialog-head">
+        <div class="dialog-head mem-head">
           <span class="mem-title"><span class="mono">CONTEXT</span>上下文</span>
+          <!-- 分类标签就在标题栏内,紧贴标题左对齐(不再被 justify-between 挤到弹层正中) -->
           <div class="mem-tabs" role="tablist" aria-label="文件范围">
             <button
               v-for="t in tabs"
@@ -242,12 +243,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   color: var(--status);
 }
 
+/* 标题栏:标题与分类标签同属左侧一组,关闭按钮推到最右。
+ * .dialog-head 是 justify-between,三个子元素时中间的标签会被挤到弹层正中,
+ * 看着像「悬在标题栏中间」而不是标题栏的一部分 —— 这里改成靠左排队。 */
+.mem-head {
+  justify-content: flex-start;
+}
+.mem-head .icon-btn {
+  margin-left: auto;
+}
+
 /* tab:与顶栏按钮同款细边框轮廓,选中态用主色描边区分 */
 .mem-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-left: 14px;
+  margin-right: auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mem-tabs::-webkit-scrollbar {
+  display: none;
 }
 .mem-tab {
   display: inline-flex;
