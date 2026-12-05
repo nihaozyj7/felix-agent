@@ -46,8 +46,8 @@ func (a *App) ListWorkspaceFiles(convId string) WorkspaceFileList {
 		out.Error = "新对话还没有工作区,发送第一条消息后再 @ 引用文件"
 		return out
 	}
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		out.Error = "当前对话还没有工作区"
 		return out
 	}

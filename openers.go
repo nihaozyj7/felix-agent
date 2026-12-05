@@ -202,8 +202,8 @@ func (a *App) ListWorkspaceOpeners() []WorkspaceOpener {
 // OpenWorkspaceWith 以指定方式打开对话工作区(openerId 见 ListWorkspaceOpeners)。
 // 返回 Path = 实际打开的工作区路径;Error 非空表示未能打开。
 func (a *App) OpenWorkspaceWith(convId, openerID string) WorkspaceOpenResult {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return WorkspaceOpenResult{Error: "当前对话没有可用工作区"}
 	}
 	if openerID == "" || openerID == "explorer" {

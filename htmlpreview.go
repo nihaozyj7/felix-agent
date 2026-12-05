@@ -263,8 +263,8 @@ func inlineHtmlAssets(html, ws, dir string) string {
 // 成果物,如桌面上的报告页)也允许只读预览,此时内联边界收窄为该文件所在目录,
 // 相对资源不得越出该目录。超大或读取失败返回 error。
 func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
-	ws, err := workspaceFor(convId)
-	if err != nil || ws == "" {
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
 		return HtmlReadResult{Error: "工作区不可用"}
 	}
 	src, err := filepath.Abs(path)
