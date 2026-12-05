@@ -139,7 +139,7 @@ const toggleGroup = (g: ProjectGroup) => {
         mode === 'group' ? '工作区' : '历史对话'
       }}</span>
       <button
-        class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
+        class="flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
         :title="mode === 'list' ? '当前:列表模式(按时间分组平铺),点击切换为分组模式' : '当前:分组模式(按项目归类),点击切换为列表模式'"
         :aria-label="mode === 'list' ? '切换为分组模式' : '切换为列表模式'"
         @click="onMode(mode === 'list' ? 'group' : 'list')"
@@ -219,7 +219,7 @@ const toggleGroup = (g: ProjectGroup) => {
             <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
                  项目组则在组内某对话的工作区里新建 -->
             <button
-              class="flex-none w-5 h-5 rounded-[3px] flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
+              class="flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
               :title="p.temp ? '新建临时对话(应用自建的临时工作区)' : `在「${p.title}」新建对话`"
               :aria-label="p.temp ? '新建临时对话' : `在「${p.title}」新建对话`"
               @click.stop="p.temp ? onNew() : onNewInProject(p.items[0].id)"

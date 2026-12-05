@@ -218,13 +218,13 @@ watch(
         >
           <ContextGaugeIcon />
           <span class="num mono" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
-          <span class="relative w-16 h-1.5 rounded-[3px] bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
+          <span class="relative w-16 h-1.5 rounded-full bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
             <span
-              class="absolute left-0 top-0 bottom-0 rounded-[3px] transition-[width,background-color] duration-300"
+              class="absolute left-0 top-0 bottom-0 rounded-full transition-[width,background-color] duration-300"
               :class="ctxState === 'over' ? 'bg-error' : ctxState === 'warn' ? 'bg-warning' : 'bg-status ctx-bar-ok'"
               :style="{ width: `${Math.round(pct)}%` }"
             />
-            <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-[1px]" :style="{ left: `${triggerPct}%` }" />
+            <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-full" :style="{ left: `${triggerPct}%` }" />
           </span>
           <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2">{{ Math.round(compressThreshold) }}%</span>
           <span
@@ -274,7 +274,7 @@ watch(
       <!-- 压缩提示:压缩进行中显示实时秒数(后端同步阻塞、期间无事件),否则仅提示已达阈值 -->
       <span
         v-if="ctxState === 'over' || compactingSince"
-        class="h-[17px] px-2.5 rounded-[3px] bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
+        class="h-[17px] px-2.5 rounded-full bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
         :title="
           compactingSince
             ? `正在压缩旧对话:摘要由模型生成,可能需要十几秒到一分钟(已 ${compactingSeconds} 秒)`

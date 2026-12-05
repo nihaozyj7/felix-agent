@@ -54,7 +54,7 @@ const close = () => window.runtime?.Quit();
   <button class="icon-btn" title="设置" aria-label="设置" @click="onSettings">
     <SettingsIcon />
   </button>
-  <div style="width: 2px; height: 18px; background: var(--border); border-radius: 1px"></div>
+  <div style="width: 2px; height: 18px; background: var(--border); border-radius: 999px"></div>
   <!-- 窗口控制:与左侧搜索/主题/设置按钮完全一致(复用 .icon-btn = 32×32 正方形、4px 圆角、
        同一 hover 底色),不额外指定尺寸;关闭按钮只换成红色 hover -->
   <button class="icon-btn" aria-label="最小化" @click="minimize">

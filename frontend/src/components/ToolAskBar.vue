@@ -131,7 +131,7 @@ const descRows = computed(() => {
   margin: 0 14px 6px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  border-radius: 10px;
+  border-radius: var(--card-radius);
   /* 左侧强调竖线由 .edge-bar 的伪元素画(不用 border-left:圆角卡片上边框会跟着圆角弯) */
   --edge-color: var(--accent);
   background: linear-gradient(
@@ -150,7 +150,7 @@ const descRows = computed(() => {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--ctrl-radius);
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
@@ -178,7 +178,7 @@ const descRows = computed(() => {
 .ask-code-box {
   min-width: 0;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--ctrl-radius);
   background: var(--weak-card);
   overflow: hidden;
 }
