@@ -81,7 +81,7 @@ const descRows = computed(() => {
 <template>
   <div
     v-if="ask"
-    class="ask-card"
+    class="ask-card edge-bar"
     role="alertdialog"
     aria-label="工具授权请求"
   >
@@ -131,8 +131,9 @@ const descRows = computed(() => {
   margin: 0 14px 6px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  border-left: 3px solid var(--accent);
   border-radius: 10px;
+  /* 左侧强调竖线由 .edge-bar 的伪元素画(不用 border-left:圆角卡片上边框会跟着圆角弯) */
+  --edge-color: var(--accent);
   background: linear-gradient(
     to right,
     color-mix(in srgb, var(--accent) 8%, var(--bg)),

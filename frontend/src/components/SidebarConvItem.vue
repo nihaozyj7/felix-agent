@@ -160,13 +160,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-[10px] border-l-2 border-transparent font-bubble transition-colors cursor-pointer"
+    class="conv-item edge-bar group relative flex flex-col gap-1 w-full text-left pr-2.5 py-2 mb-1 rounded-[10px] font-bubble transition-colors cursor-pointer"
     :class="[
-      active ? 'conv-active border-l-active-border' : 'hover:bg-hover-overlay',
+      active ? 'conv-active' : 'hover:bg-hover-overlay',
       waiting ? 'conv-waiting' : running ? 'conv-running' : doneMark ? 'conv-done' : '',
-      /* 左内边距:与上方分组标头的左沿(px-2 = 8px,减去自身 2px 左边框)对齐;
+      /* 左内边距:与上方分组标头的左沿(px-2 = 8px)对齐。左侧色条是 .edge-bar 的伪元素,
+         不占布局,所以内边距就是「文字到卡片左沿」的距离(色条压在其中的 2px 里)。
          分组模式隶属项目时留一段缩进,但比标头图标往后只一点 */
-      indent ? 'pl-[18px]' : 'pl-1.5',
+      indent ? 'pl-[20px]' : 'pl-2',
     ]"
     role="button"
     tabindex="0"
@@ -268,6 +269,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 左侧色条(.edge-bar 的伪元素,不用 border-left:圆角卡片上边框会跟着圆角弯成半圆):
+ * 未选中时透明 —— 不占布局,所以选中前后文字不位移;
+ * 宽度固定 2px,与下面三种状态竖条(运行中/等待/已完成)同一位置、同一宽度,叠放时不会错位。
+ * 状态竖条(真实子元素)绘制在伪元素之上,于是「选中 + 运行中」时看到的是状态色。 */
+.conv-item {
+  --edge-w: 2px;
+  --edge-color: transparent;
+}
+.conv-item.conv-active {
+  --edge-color: var(--active-border);
+}
+
 /* 运行中对话项:左侧「流动光条」+ 时间前呼吸圆点。
  * 光条:2px 竖条压在对话项预留的左边缘(border-l-2 的位置),底色是低饱和状态色,
  *       一段更亮的光带自上而下匀速流过 —— 读作"正在进行中",余光也能注意到;
@@ -279,11 +292,11 @@ onBeforeUnmount(() => {
 }
 .conv-run-bar {
   position: absolute;
-  left: -2px;
-  /* 上下各让出卡片圆角半径(rounded = 4px):竖条两端正好落在卡片左侧的直边上。
-   * 原来 top/bottom 为 0 会跨进卡片上下圆角的弯曲区,视觉上像被圆角削掉一截、不直 */
-  top: 4px;
-  bottom: 4px;
+  left: 0;
+  /* 上下各让出卡片圆角(r10)弯曲区:竖条两端正好落在卡片左侧的直边上。
+   * 原来 top/bottom 为 0 会跨进圆角弧线,视觉上像被圆角削掉一截、不直 */
+  top: 6px;
+  bottom: 6px;
   width: 2px;
   border-radius: 1px;
   overflow: hidden;
@@ -344,10 +357,10 @@ onBeforeUnmount(() => {
 }
 .conv-wait-bar {
   position: absolute;
-  left: -2px;
-  /* 与运行中光条同一几何:上下各让出卡片圆角半径,两端贴在卡片左侧直边上 */
-  top: 4px;
-  bottom: 4px;
+  left: 0;
+  /* 与运行中光条同一几何:上下各让出卡片圆角,两端贴在卡片左侧直边上 */
+  top: 6px;
+  bottom: 6px;
   width: 2px;
   border-radius: 1px;
   background: var(--warning);
@@ -377,9 +390,9 @@ onBeforeUnmount(() => {
 }
 .conv-done-bar {
   position: absolute;
-  left: -2px;
-  top: 4px;
-  bottom: 4px;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
   width: 2px;
   border-radius: 1px;
   background: var(--success);

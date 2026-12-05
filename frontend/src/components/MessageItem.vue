@@ -766,7 +766,7 @@ onBeforeUnmount(() => {
          * 按钮只挂在最新一条消息上(canResume):更早的中断视为已过期,只留提示痕迹 -->
         <div
           v-if="msg.interrupt"
-          class="msg-interrupt"
+          class="msg-interrupt edge-bar"
           :class="{ stopped: msg.interrupt.kind === 'stopped' }"
         >
           <div class="msg-interrupt-head">
