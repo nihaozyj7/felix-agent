@@ -1121,7 +1121,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
        圆角与聊天气泡一致(.bubble 的 rounded-lg),面板不再比气泡更圆。 -->
   <div
     ref="boxRef"
-    class="relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-lg px-2.5 pt-2 pb-1.5 transition-[border-color] focus-within:border-status"
+    class="composer-focus relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-[14px] px-2.5 pt-2 pb-1.5 transition-[border-color,box-shadow]"
     :class="{ 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }"
     @dragenter="onDragOver"
     @dragover="onDragOver"
@@ -1216,7 +1216,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         </button>
         <button
           v-else
-          class="flex-none w-7 h-7 rounded-md bg-status text-white flex items-center justify-center transition-[opacity,scale] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="send-btn flex-none w-7 h-7 rounded-md text-white flex items-center justify-center transition-[opacity,scale,box-shadow] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           :class="{ 'composer-busy composer-busy-send': streaming }"
           :aria-label="streaming ? '排队发送' : '发送消息'"
           :title="streaming ? '排队发送:本轮回复全部结束后自动发送这条消息' : '发送'"
