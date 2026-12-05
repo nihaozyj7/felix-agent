@@ -1830,6 +1830,18 @@
     transition: background 0.15s, color 0.15s;
   }
   .set-tab:hover { @apply bg-hover-overlay text-text; }
+  /* 标签文字:选中态加粗会改变文字宽度,整条导航就跟着左右抖一下(点哪哪跳)。
+   * 用一层不可见的粗体副本把宽度提前撑到粗体宽度,选中前后按钮宽度严格不变;
+   * 副本高度为 0,不占竖直空间,tab 高度也不受影响。 */
+  .set-tab-label { @apply inline-block; }
+  .set-tab-label::before {
+    content: attr(data-label);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
+  }
   .set-tab.active {
     @apply font-semibold text-text;
     background-image: linear-gradient(135deg, var(--active-bg), color-mix(in srgb, var(--active-bg) 60%, transparent));
@@ -1855,7 +1867,6 @@
   }
   .section-no { @apply font-mono text-[11px] text-status tracking-[0.08em]; }
   .section-title { @apply font-semibold tracking-[0.02em]; font-size: 1.05em; }
-  .section-desc { @apply text-text-secondary mb-1.5; font-size: 0.9em; }
   /* 分组标题右侧的补充说明(如「每个工具可设自动允许 / 询问」) */
   .group-note { @apply text-text-secondary ml-auto tracking-[0.01em]; font-size: 0.82em; }
   /* 设置行:没有行间分割线,整行本身就是 hover 反馈的单位(淡底 + 控件圆角)。
@@ -1894,7 +1905,6 @@
     from { opacity: 0; transform: translate(-50%, -4px); }
     to { opacity: 1; transform: translate(-50%, 0); }
   }
-  .auto-scan-note { @apply text-[10px] text-text-secondary opacity-70; }
 
   /* ---- 设置 v2:模型列表表格(见下) ---- */
 
@@ -2152,10 +2162,6 @@
   .dlg-foot {
     @apply flex-none h-[50px] flex items-center justify-end gap-2 px-[22px] bg-sidebar;
   }
-  .settings-foot {
-    @apply flex-none h-[34px] flex items-center justify-end px-4 bg-sidebar;
-  }
-  .settings-foot .hint { @apply text-success; }
   /* 侧栏拖拽条：整条空心（不填色），只在正中留一条 1px 细线；
      命中区仍是 5px，抓取手感不变，悬停/拖拽时细线点亮。
      注意：必须叠加式定位（absolute，贴在侧栏右边界上），不能占 flex 布局宽度 ——

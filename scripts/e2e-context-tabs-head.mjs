@@ -77,6 +77,30 @@ const injectJS = `(async () => {
     };
   };
 
+  /* 点遍所有 tab,记下每次点击后每个按钮的 left/宽度。
+   * 选中态加粗会改变文字宽度,整排按钮就跟着左右挪(点哪哪跳)——只有量出来才知道,
+   * 这里要求任意两个状态的落点差异都为 0。 */
+  const tabShift = async (root) => {
+    const items = [...root.querySelectorAll('.set-tab')];
+    const snap = () => items.map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.width]; });
+    const base = snap();
+    let maxDelta = 0;
+    const rows = [];
+    for (const it of items) {
+      it.click();
+      await sleep(320);
+      const cur = snap();
+      cur.forEach((c, i) => {
+        const d = Math.max(Math.abs(c[0] - base[i][0]), Math.abs(c[1] - base[i][1]));
+        if (d > maxDelta) maxDelta = d;
+      });
+      rows.push({ clicked: (it.innerText || '').trim(), lefts: cur.map((c) => +c[0].toFixed(1)), widths: cur.map((c) => +c[1].toFixed(1)) });
+    }
+    items[0].click();
+    await sleep(260);
+    return { maxDelta: +maxDelta.toFixed(2), rows };
+  };
+
   await sleep(2600);
   const ctxBtn = q('button[aria-label="上下文"]');
   if (!ctxBtn) { LOG('no ctx button'); return; }
@@ -90,6 +114,7 @@ const injectJS = `(async () => {
   ctx.foot = { ...rect(foot), ...css(foot, ['backgroundColor', 'borderTopWidth']) };
   ctx.area = css(q('.mem-dialog .mem-area'), ['backgroundColor', 'borderRadius', 'borderWidth']);
   LOG('ctx=' + JSON.stringify(ctx));
+  LOG('ctxShift=' + JSON.stringify(await tabShift(ctxRoot)));
 
   /* 关掉上下文(草稿有改动时要按两次),再开设置量同一批指标 */
   const closeCtx = () => {
@@ -106,6 +131,17 @@ const injectJS = `(async () => {
   await sleep(1200);
   const set = probe(q('.settings-dialog:not(.mem-dialog)'), 'button[aria-label="关闭设置"]');
   LOG('set=' + JSON.stringify(set));
+  /* 点遍所有标签页,顺便把「已移除的东西」也查一遍(懒挂载的页要等点开才存在) */
+  LOG('setShift=' + JSON.stringify(await tabShift(q('.settings-dialog:not(.mem-dialog)'))));
+  const dlg = q('.settings-dialog:not(.mem-dialog)');
+  const btns = [...dlg.querySelectorAll('button')].map((b) => (b.innerText || '').replace(/\\s+/g, ''));
+  LOG('setGone=' + JSON.stringify({
+    foot: !!dlg.querySelector('.settings-foot'),
+    saveState: !!dlg.querySelector('#settings-save-state'),
+    toolbarCreate: btns.some((b) => b.includes('创建MCP服务器')),
+    emptyCreate: btns.some((b) => b.includes('创建第一个')),
+    sectionDesc: dlg.querySelectorAll('.section-desc').length,
+  }));
   await sleep(1200);
   LOG('done');
 })();`;
@@ -199,6 +235,32 @@ try {
     /* 标题→标签的间距由 gap-3 决定,两边必须一致(这条同时兜住「有人只改了单侧内边距」) */
     cmp('标题→标签间距', +(g.tabs.left - g.title.right).toFixed(1), +(s.tabs.left - s.title.right).toFixed(1));
     if (diff.length) failures.push(...diff.map((d) => `与设置弹层不一致 — ${d}`));
+  }
+
+  /* 选中态不得改变按钮落点:加粗会让整排标签左右抖,两个弹层都要为 0 */
+  for (const [label, key] of [['上下文', 'ctxShift='], ['设置', 'setShift=']]) {
+    const line = pageLog.find((l) => l.startsWith(key));
+    if (!line) {
+      failures.push(`没拿到${label}弹层的标签页位移数据`);
+      continue;
+    }
+    const r = JSON.parse(line.slice(key.length));
+    console.log(`${label} 标签页切换位移 maxΔ=${r.maxDelta}px`);
+    if (r.maxDelta > 0.6) {
+      failures.push(`${label}弹层的标签页在切换选中时左右跳动 ${r.maxDelta}px(选中态不应改变按钮宽度)`);
+      for (const row of r.rows) console.log(`    点「${row.clicked}」→ left ${row.lefts.join(',')} / width ${row.widths.join(',')}`);
+    }
+  }
+
+  /* 本轮的三处「减法」:底部状态栏、MCP 页顶部重复入口、标签页开头的描述文字 */
+  const goneLine = pageLog.find((l) => l.startsWith('setGone='));
+  if (!goneLine) failures.push('没拿到设置弹层的结构检查数据');
+  else {
+    const g = JSON.parse(goneLine.slice('setGone='.length));
+    if (g.foot || g.saveState) failures.push('设置面板底部状态栏应已移除,仍在 DOM 里');
+    if (g.toolbarCreate) failures.push('MCP 页顶部的「创建 MCP 服务器」按钮应已移除');
+    if (!g.emptyCreate) failures.push('MCP 列表里的「创建第一个」入口不该消失(它是唯一的添加入口)');
+    if (g.sectionDesc) failures.push(`标签页开头的描述性文字应已移除,仍有 ${g.sectionDesc} 处 .section-desc`);
   }
   sink.close();
 } finally {

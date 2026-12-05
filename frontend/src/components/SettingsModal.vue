@@ -185,10 +185,6 @@ const mcpModalOpen = ref(false);
 /* 技能:待添加的目录输入框 */
 const newSkillDir = ref('');
 
-/* 底部保存状态 */
-const saveState = ref('● 已保存');
-let saveTimer: number | null = null;
-
 /* 系统已安装字体(后端 ListSystemFonts 获取;为空时仅显示「跟随系统」) */
 const sysFonts = ref<string[]>([]);
 
@@ -219,7 +215,6 @@ watch(
     skills.value = [];
     skillError.value = null;
     setToast.value = null;
-    saveState.value = '● 已保存';
     /* 打开时拉取系统字体列表 */
     sysFonts.value = [];
     window.go?.main?.App?.ListSystemFonts?.()
@@ -254,9 +249,8 @@ watch(
   { immediate: true }
 );
 
-/* 卸载时清理保存状态定时器与自动扫描 */
+/* 卸载时清理浮层定时器与自动扫描 */
 onBeforeUnmount(() => {
-  if (saveTimer !== null) window.clearTimeout(saveTimer);
   if (setToastTimer !== null) window.clearTimeout(setToastTimer);
   stopAutoScan();
 });
@@ -266,7 +260,6 @@ const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
   const next = { ...draft.value, [k]: v };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 
@@ -277,15 +270,6 @@ const openPerfLogDir = async () => {
   if (!app?.PerfLogDir) return;
   const dir = await app.PerfLogDir().catch(() => '');
   if (dir) await app.OpenExternal(dir).catch(() => undefined);
-};
-
-/** 底部保存状态:保存中… → ● 已保存 */
-const markSaving = () => {
-  saveState.value = '保存中…';
-  if (saveTimer !== null) window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    saveState.value = '● 已保存';
-  }, 500);
 };
 
 /* ================= 模型 tab ================= */
@@ -378,7 +362,6 @@ const saveModelEdit = () => {
   next = { ...next, visionHelperModel: helper };
   draft.value = next;
   props.onSave(next);
-  markSaving();
   closeEditModel();
 };
 
@@ -420,7 +403,6 @@ const addModel = (m: string) => {
   }
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 const removeModel = (m: string) => {
@@ -433,7 +415,6 @@ const removeModel = (m: string) => {
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 const setDefault = (m: string) => {
@@ -560,7 +541,6 @@ const saveMCPServer = async () => {
   const next = { ...draft.value, mcpServers: servers };
   draft.value = next;
   await props.onSave(next);
-  markSaving();
   mcpDraft.value = emptyServerDraft();
   editingServer.value = null;
   mcpError.value = null;
@@ -573,7 +553,6 @@ const removeMCPServer = async (name: string) => {
   const next = { ...draft.value, mcpServers: draft.value.mcpServers.filter((s) => s.name !== name) };
   draft.value = next;
   await props.onSave(next);
-  markSaving();
   /* 删除后重连:后端会摘掉该 server 的旧连接与工具 */
   await reconnectMCP();
 };
@@ -600,7 +579,6 @@ const toggleMCPServer = async (name: string, enabled: boolean) => {
   draft.value = next;
   /* 先等落盘再重连:后端 RefreshMCP 读的是磁盘上的设置 */
   await props.onSave(next);
-  markSaving();
   await reconnectMCP();
 };
 
@@ -640,7 +618,6 @@ const toggleBuiltinSearch = async (on: boolean) => {
   const next = { ...draft.value, disableBuiltinSearch: !on };
   draft.value = next;
   await props.onSave(next);
-  markSaving();
   await reconnectMCP();
 };
 
@@ -651,7 +628,6 @@ const updateBuiltinSearchField = (value: string) => {
   const next = { ...draft.value, searchAPIKey: v };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 const editMCPServer = (s: MCPServer) => {
@@ -695,7 +671,6 @@ const addSkillDir = async (dir: string) => {
   const next = { ...draft.value, skillDirs: [...draft.value.skillDirs, d] };
   draft.value = next;
   props.onSave(next);
-  markSaving();
   newSkillDir.value = '';
   await loadSkills();
 };
@@ -704,7 +679,6 @@ const removeSkillDir = async (d: string) => {
   const next = { ...draft.value, skillDirs: draft.value.skillDirs.filter((x) => x !== d) };
   draft.value = next;
   props.onSave(next);
-  markSaving();
   await loadSkills();
 };
 
@@ -723,7 +697,6 @@ const toggleSkill = (name: string, on: boolean) => {
   const next = { ...draft.value, disabledSkills: disabled };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 /* ================= 工具 tab ================= */
@@ -737,7 +710,6 @@ const toggleTool = (name: string, on: boolean) => {
   const next = { ...draft.value, disabledTools: disabled };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 /** 单工具权限覆盖(auto/ask;清除时回退全局) */
@@ -746,7 +718,6 @@ const setToolPerm = (name: string, v: 'auto' | 'ask') => {
   const next = { ...draft.value, toolPermissions: perms };
   draft.value = next;
   props.onSave(next);
-  markSaving();
 };
 
 /* MCP 连接统计(服务器启停/连接的唯一入口是「MCP」分区) */
@@ -803,7 +774,7 @@ const sendHint = computed(
               <template v-else-if="t.key === 'tools'"><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
               <template v-else><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
             </svg>
-            {{ t.label }}
+            <span class="set-tab-label" :data-label="t.label">{{ t.label }}</span>
             <span v-if="t.key === 'mcpskills' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
           </button>
         </div>
@@ -1118,7 +1089,6 @@ const sendHint = computed(
                   添加模型
                 </button>
               </div>
-              <div class="section-desc">新会话默认使用下方「默认对话模型」,可在输入区随时切换;上下文上限按模型单独设置。</div>
 
               <!-- 添加模型:模型名是可输入下拉(点击时从 API 拉取 /models 候选) -->
               <div v-if="addingModel" class="model-add-row">
@@ -1313,13 +1283,8 @@ const sendHint = computed(
           <section class="set-section">
             <div class="mcp-toolbar">
               <span class="hint">
-                已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器 · 配置存于 <span class="mono">settings.json</span>
-                <span class="auto-scan-note">· 状态自动刷新</span>
+                已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器
               </span>
-              <button class="btn-solid" @click="openNewMCP">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="13" height="13"><path d="M12 5v14M5 12h14" /></svg>
-                创建 MCP 服务器
-              </button>
             </div>
 
             <div v-if="mcpError" class="hint" style="color: var(--error); margin: 0 0 8px">{{ mcpError }}</div>
@@ -1537,8 +1502,6 @@ const sendHint = computed(
           <!-- ===== 工具列表 ===== -->
           <div v-if="loadedTabs.tools" v-show="activeTab === 'tools'">
           <section class="set-section">
-            <div class="section-desc" style="margin-bottom: 10px">控制 Felix 可以调用的工具,以及每次调用时的授权方式。</div>
-
             <!-- 01 统一审批 -->
             <div class="section">
               <div class="section-head">
@@ -1615,10 +1578,6 @@ const sendHint = computed(
           <!-- ===== 提示词 ===== -->
           <div v-if="loadedTabs.prompts" v-show="activeTab === 'prompts'">
           <section class="set-section">
-            <div class="section-desc" style="margin-bottom: 10px">
-              全部提示词都在 prompts\default.md 一个文件里(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述),
-              面板按片段分开展示;保存后写入用户目录的同一个文件,「重置为默认」即删除该段的自定义内容。
-            </div>
             <div class="section">
               <PromptsPanel
               :onList="onListPrompts"
@@ -1633,10 +1592,6 @@ const sendHint = computed(
           </section>
           </div>
         </div>
-      </div>
-
-      <div class="settings-foot">
-        <span class="hint" id="settings-save-state">{{ saveState }}</span>
       </div>
     </div>
 
