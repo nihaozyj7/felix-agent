@@ -532,9 +532,10 @@
    * 思考过程与工具详情收进块内展开区,未展开时不渲染。 */
   .ai-reply {
     @apply rounded-lg;
-    /* 圆角与边框由卡片承担(isolation 让相邻气泡的背景不互相穿透) */
+    /* 圆角由卡片承担(isolation 让相邻气泡的背景不互相穿透);
+     * 卡片不画描边:气泡边界只靠 weak-card 底色与主区底色区分,避免深色下两道深边显脏
+     * (RoundBlock 的宽度换算按 borderLeftWidth/RightWidth 实测,这里去掉后自动算作 0) */
     isolation: isolate;
-    border: 1px solid var(--border);
     background: var(--weak-card);
   }
   .ai-reply-body {
@@ -2112,8 +2113,9 @@
      水平静态位置退化成 flex 容器内容盒的起点（窗口左缘），细线就贴到屏幕最左边、
      看上去像「调节线不见了」。热区用负 margin 让它以边界线为中轴（两侧各 2.5px）。 */
   .sidebar-resizer { @apply absolute top-0 bottom-0 w-[5px] z-30 cursor-col-resize; margin-left: -2.5px; }
+  /* 常态不画线(侧栏与会话面板之间不设竖分隔),只在悬停/拖拽时点亮,作为可拖拽的提示 */
   .sidebar-resizer-line {
-    @apply absolute top-0 bottom-0 left-1/2 w-px bg-border transition-colors;
+    @apply absolute top-0 bottom-0 left-1/2 w-px bg-transparent transition-colors;
     margin-left: -0.5px;
   }
   .sidebar-resizer:hover .sidebar-resizer-line,
