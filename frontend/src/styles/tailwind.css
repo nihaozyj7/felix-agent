@@ -242,7 +242,7 @@
   }
 
   /* ---- 设置布局 ---- */
-  /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(标题栏内左对齐的分区导航);
+  /* 导航项样式见下方「设置」段的 .settings-tabs / .set-tab(标题栏内左对齐的标签页导航);
    * 旧的 .set-tabs / .set-tab 横排下划线样式已废弃,留着会覆盖新样式,故删除。 */
   .set-hint { @apply text-[11px] text-text-secondary mt-1 leading-normal; }
 
@@ -1813,7 +1813,7 @@
     @apply font-mono text-[10px] text-status tracking-[0.08em];
   }
   .settings-head .icon-btn { @apply ml-auto flex-none; }
-  /* 分区导航:从「居中悬浮胶囊」改为「标题栏内左对齐」——
+  /* 分区导航:标签页(在标题栏内左对齐)——
    * 标题栏本身已是一条 bg-sidebar 色块,再套一层胶囊底就重复了,这里直接平铺 tab,
    * 只用选中态的渐变胶囊做高亮。导航不占内容区高度,内容从标题栏下方开始。 */
   .settings-body { @apply relative flex-1 flex flex-col min-h-0; }
@@ -1837,14 +1837,15 @@
   }
   .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
   .set-tab.active svg { @apply text-status; }
-  /* 内容区:导航已移到标题栏,这里只留呼吸空间 */
+  /* 内容区:导航在标题栏内,这里只留呼吸空间;各标签页共用这一个滚动容器,
+   * 由脚本在切页时把 scrollTop 归零 */
   .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 16px; }
   /* 层级:弹窗底 --pane → 分组卡片 --bg → 卡片内的行(无底色,hover 才点亮)。
-   * 一个「01 外观 / 02 对话」这样的分组就是一张卡片 —— 分区(.set-section)只是
-   * 锚点容器,透明无底色;卡片内部**不再套卡片**,行靠间距与 hover 淡底区分。 */
-  .set-section { scroll-margin-top: 12px; }
-  /* 分区之间留出明显大于卡片间距的空档,否则区级说明文字会和下一个区的工具栏粘在一起 */
-  .set-section + .set-section { margin-top: 16px; }
+   * 一个「01 外观 / 02 对话」这样的分组就是一张卡片 —— .set-section 只是同一标签页内的
+   * 子区容器(如 MCP/SKILLS 页的 MCP 区与技能区),透明无底色;卡片内部**不再套卡片** */
+  /* 子区之间留出明显大于卡片间距的空档:同一页里两区相邻时,上一区的说明文字
+   * 会紧贴下一区的说明行(MCP/SKILLS 页就是这样),空档不够会连成一片 */
+  .set-section + .set-section { margin-top: 24px; }
   .section {
     @apply rounded-card bg-bg p-4 mb-2.5;
   }

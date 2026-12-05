@@ -7,7 +7,6 @@ import PromptsPanel from './PromptsPanel.vue';
 import FontPicker from './FontPicker.vue';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
-import { useSectionNav } from '../composables/useSectionNav';
 import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
 import { shellToolName } from '../utils/toolNames';
 import type { ModelContexts } from '../utils/context';
@@ -44,13 +43,12 @@ const props = defineProps<{
   promptDir: string;
 }>();
 
-/** 设置分区(顶部横向导航;点击为锚点滚动,不再切换页面) */
+/** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
-  { key: 'appearance', label: '基本' },
+  { key: 'basic', label: '基本' },
   { key: 'models', label: '模型' },
-  { key: 'mcp', label: 'MCP' },
-  { key: 'skills', label: '技能' },
-  { key: 'tools', label: '工具' },
+  { key: 'mcpskills', label: 'MCP/SKILLS' },
+  { key: 'tools', label: '工具列表' },
   { key: 'prompts', label: '提示词' },
 ] as const;
 type SetTabKey = (typeof SET_TABS)[number]['key'];
@@ -128,8 +126,23 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
-/* 顶部导航(锚点滚动 + 高亮)由 composables/useSectionNav 持有 */
-const { activeTab, contentEl, scrollToSection, onContentScroll, resetNav } = useSectionNav(SET_TABS);
+/** 当前标签页:标签页之间互斥显示(不再是一页内锚点滚动) */
+const activeTab = ref<SetTabKey>('basic');
+/** 已挂载的标签页:首次激活才渲染正文,之后保留 DOM —— 打开设置时不必一次性渲染
+ * 全部表单,同时保住各页的局部状态(模型添加行、技能目录输入、提示词编辑中的草稿) */
+const loadedTabs = ref<Record<string, boolean>>({ basic: true });
+/** 内容区滚动容器(各页共用,切页时归零) */
+const contentEl = ref<HTMLElement | null>(null);
+
+/** 切换标签页:首次进入才挂载该页,并把共用的滚动容器回到顶部 */
+const selectTab = (key: SetTabKey) => {
+  if (activeTab.value === key) return;
+  activeTab.value = key;
+  loadedTabs.value[key] = true;
+  void nextTick(() => {
+    if (contentEl.value) contentEl.value.scrollTop = 0;
+  });
+};
 
 const showKey = ref(false);
 const showSearchKey = ref(false);
@@ -190,8 +203,9 @@ watch(
     }
     /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
     draft.value = { ...props.initial };
-    /* 打开时复位导航并回到顶部(上一次浏览位置不保留) */
-    void nextTick(() => resetNav());
+    /* 打开时回到第一页(上次停留的标签页与滚动位置不保留):只挂载「基本」,其余首次点开才渲染 */
+    activeTab.value = 'basic';
+    loadedTabs.value = { basic: true };
     showKey.value = false;
     candidates.value = null;
     fetchError.value = null;
@@ -771,8 +785,8 @@ const sendHint = computed(
           <span class="mono">SETTINGS</span>设置
         </span>
 
-        <!-- 分区导航:在标题栏内左对齐(不再居中悬浮在内容上方) -->
-        <div class="settings-tabs" role="tablist" aria-label="设置导航">
+        <!-- 分区导航:标签页(在标题栏内左对齐),点击切换正文,不再做锚点滚动 -->
+        <div class="settings-tabs" role="tablist" aria-label="设置分区">
           <button
             v-for="t in SET_TABS"
             :key="t.key"
@@ -780,18 +794,17 @@ const sendHint = computed(
             :aria-selected="activeTab === t.key"
             class="set-tab"
             :class="{ active: activeTab === t.key }"
-            @click="scrollToSection(t.key)"
+            @click="selectTab(t.key)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <template v-if="t.key === 'appearance'"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></template>
+              <template v-if="t.key === 'basic'"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></template>
               <template v-else-if="t.key === 'models'"><rect x="4" y="7" width="16" height="10" rx="2" /><path d="M8 21h8M12 17v4" /></template>
-              <template v-else-if="t.key === 'mcp'"><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></template>
-              <template v-else-if="t.key === 'skills'"><path d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" /></template>
-              <template v-else-if="t.key === 'prompts'"><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
-              <template v-else><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
+              <template v-else-if="t.key === 'mcpskills'"><path d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" /></template>
+              <template v-else-if="t.key === 'tools'"><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
+              <template v-else><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
             </svg>
             {{ t.label }}
-            <span v-if="t.key === 'mcp' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
+            <span v-if="t.key === 'mcpskills' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
           </button>
         </div>
 
@@ -806,9 +819,9 @@ const sendHint = computed(
           {{ setToast.text }}
         </div>
 
-        <div ref="contentEl" class="settings-content" @scroll.passive="onContentScroll">
-          <!-- ===== 基本 ===== -->
-          <section id="set-sec-appearance" class="set-section">
+        <div ref="contentEl" class="settings-content">
+          <!-- ===== 基本:外观 / 对话 / 快捷键 ===== -->
+          <div v-if="loadedTabs.basic" v-show="activeTab === 'basic'">
             <div class="section">
               <div class="section-head">
                 <span class="section-no">01</span>
@@ -1031,10 +1044,10 @@ const sendHint = computed(
                 </div>
               </div>
             </div>
-          </section>
+          </div>
 
-          <!-- ===== 模型 ===== -->
-          <section id="set-sec-models" class="set-section">
+          <!-- ===== 模型:服务配置 / 模型列表 / 默认模型 / 生成参数 ===== -->
+          <div v-if="loadedTabs.models" v-show="activeTab === 'models'">
             <div class="section">
               <div class="section-head">
                 <span class="section-no">01</span>
@@ -1256,7 +1269,7 @@ const sendHint = computed(
 
             <div class="section">
               <div class="section-head">
-                <span class="section-no">05</span>
+                <span class="section-no">04</span>
                 <span class="section-title">生成参数</span>
               </div>
               <div class="setting-row">
@@ -1293,10 +1306,11 @@ const sendHint = computed(
               <div class="setting-row"><div class="setting-label">性能埋点<small>卡顿诊断:记录慢操作/掉帧/长任务/进程资源(不含对话正文);卡顿时按 Ctrl+Alt+P 抓现场</small></div><div class="setting-ctrl"><button class="btn-ghost" @click="openPerfLogDir">打开日志目录</button><label class="switch" :title="draft.disablePerfLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disablePerfLog" @change="set('disablePerfLog', !($event.target as HTMLInputElement).checked)" aria-label="性能埋点" /><span></span></label></div></div>
               <div class="setting-row"><div class="setting-label">上下文埋点<small>记录每轮上下文占用/压缩/工具回填的量化日志(不含对话正文),写入数据目录 logs,用于诊断压缩效果</small></div><div class="setting-ctrl"><label class="switch" :title="draft.disableCtxLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" /><span></span></label></div></div>
             </div>
-          </section>
+          </div>
 
-          <!-- ===== MCP ===== -->
-          <section id="set-sec-mcp" class="set-section">
+          <!-- ===== MCP / SKILLS:MCP 服务器与技能(两者都是「能力来源」,合并为一页) ===== -->
+          <div v-if="loadedTabs.mcpskills" v-show="activeTab === 'mcpskills'">
+          <section class="set-section">
             <div class="mcp-toolbar">
               <span class="hint">
                 已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器 · 配置存于 <span class="mono">settings.json</span>
@@ -1425,8 +1439,8 @@ const sendHint = computed(
             <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;每行的开关就是唯一的启停入口——开启即代表该 MCP 的工具对模型可见。</p>
           </section>
 
-          <!-- ===== 技能 ===== -->
-          <section id="set-sec-skills" class="set-section">
+          <!-- 技能 -->
+          <section class="set-section">
             <div class="mcp-toolbar">
               <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描,新增/删除后自动更新。</span>
               <button class="btn-outline" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
@@ -1438,7 +1452,7 @@ const sendHint = computed(
             <!-- 目录管理 -->
             <div class="section">
               <div class="section-head">
-                <span class="section-no">01</span>
+                <span class="section-no">03</span>
                 <span class="section-title">技能目录</span>
               </div>
               <div class="skill-dir-row">
@@ -1488,7 +1502,7 @@ const sendHint = computed(
             <!-- 技能列表(行 + 开关) -->
             <div class="section">
               <div class="section-head">
-                <span class="section-no">02</span>
+                <span class="section-no">04</span>
                 <span class="section-title">已扫描技能</span>
                 <span class="group-note">开关决定该技能是否对模型可见</span>
               </div>
@@ -1518,9 +1532,11 @@ const sendHint = computed(
             </div>
             </div>
           </section>
+          </div>
 
-          <!-- ===== 工具 ===== -->
-          <section id="set-sec-tools" class="set-section">
+          <!-- ===== 工具列表 ===== -->
+          <div v-if="loadedTabs.tools" v-show="activeTab === 'tools'">
+          <section class="set-section">
             <div class="section-desc" style="margin-bottom: 10px">控制 Felix 可以调用的工具,以及每次调用时的授权方式。</div>
 
             <!-- 01 统一审批 -->
@@ -1594,9 +1610,11 @@ const sendHint = computed(
             </div>
             </div>
           </section>
+          </div>
 
           <!-- ===== 提示词 ===== -->
-          <section id="set-sec-prompts" class="set-section">
+          <div v-if="loadedTabs.prompts" v-show="activeTab === 'prompts'">
+          <section class="set-section">
             <div class="section-desc" style="margin-bottom: 10px">
               全部提示词都在 prompts\default.md 一个文件里(身份、记忆约定、探索纪律、判定与摘要指令、内置工具描述),
               面板按片段分开展示;保存后写入用户目录的同一个文件,「重置为默认」即删除该段的自定义内容。
@@ -1613,6 +1631,7 @@ const sendHint = computed(
             />
             </div>
           </section>
+          </div>
         </div>
       </div>
 
