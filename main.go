@@ -30,7 +30,9 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		BackgroundColour: &options.RGBA{R: 30, G: 30, B: 30, A: 255},
+		// 窗口底色跟随上次使用的主题:WebView2 画出第一帧之前,窗口里显示的就是这块颜色。
+		// 固定用深色底会让浅色主题的用户每次启动先闪一下黑窗口。
+		BackgroundColour: windowBackground(app.loadSettings().Theme),
 		// 文件拖放:开启后宿主接管拖放,拖入结束通过 wails:file-drop 事件把真实路径交给前端
 		// (WebView 里的 JS 拿不到 File.path,所以路径必须由 Go 侧提供)
 		DragAndDrop: &options.DragAndDrop{
@@ -66,4 +68,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// windowBackground 返回窗口底色:取值与 theme.css 的 --bg 一致(深色 #1A1B1F、
+// 浅色 #F0F2F5)。它只在 WebView2 画出第一帧之前可见,所以必须跟当前主题同色,
+// 否则浅色主题启动时会先看到一块深色窗口。
+func windowBackground(theme string) *options.RGBA {
+	if theme == "light" {
+		return &options.RGBA{R: 0xF0, G: 0xF2, B: 0xF5, A: 255}
+	}
+	return &options.RGBA{R: 0x1A, G: 0x1B, B: 0x1F, A: 255}
 }
