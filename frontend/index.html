@@ -16,10 +16,55 @@
       } catch (e) { }
     })();
   </script>
+  <style>
+    /* 首屏骨架(见下方 #boot-skeleton):Vue 挂载前先把窗口画成「已经打开的样子」,
+     * 避免 WebView2 首帧只显示一块纯色底(实测内核在页面首帧前会空 100~240ms)。
+     * 这里只能是内联样式:外部 CSS 由打包产物引入,等它到位就已经错过首帧了。
+     * 配色照抄 theme.css 的两套主题变量(--bg/--sidebar/--pane/--default)。 */
+    html, body { margin: 0; padding: 0; height: 100%; }
+    body, #root { background: #1A1B1F; }
+    [data-theme="light"] body, [data-theme="light"] #root { background: #F0F2F5; }
+    #boot-skeleton {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      background: #1A1B1F; font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    }
+    [data-theme="light"] #boot-skeleton { background: #F0F2F5; }
+    .sk-top { height: 42px; flex: none; background: #1A1B1F; }
+    .sk-main { flex: 1; display: flex; min-height: 0; gap: 8px; padding: 0 8px 8px; }
+    .sk-side { width: 280px; flex: none; background: #1A1B1F; border-radius: 12px; padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; }
+    .sk-pane { flex: 1; min-width: 0; background: #111215; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+    .sk-bar { height: 10px; border-radius: 4px; background: #24262B; }
+    .sk-input { height: 58px; border-radius: 12px; background: #24262B; margin-top: auto; }
+    .sk-w70 { width: 70%; } .sk-w88 { width: 88%; } .sk-w54 { width: 54%; } .sk-w36 { width: 36%; }
+    /* 浅色主题照抄 theme.css 的明度镜像:外围/侧栏 #F0F2F5、对话容器 #FFFFFF、控件底 #E4E8EF */
+    [data-theme="light"] .sk-top, [data-theme="light"] .sk-side { background: #F0F2F5; }
+    [data-theme="light"] .sk-pane { background: #FFFFFF; }
+    [data-theme="light"] .sk-bar, [data-theme="light"] .sk-input { background: #E4E8EF; }
+  </style>
 </head>
 
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <!-- 首屏骨架:Vue 挂载前先画出外壳(挂载时由 main.ts 移除),窗口一出现就是「已打开」的样子 -->
+    <div id="boot-skeleton" aria-hidden="true">
+      <div class="sk-top"></div>
+      <div class="sk-main">
+        <div class="sk-side">
+          <div class="sk-bar sk-w54"></div>
+          <div class="sk-bar sk-w88"></div>
+          <div class="sk-bar sk-w70"></div>
+          <div class="sk-bar sk-w88"></div>
+          <div class="sk-bar sk-w54"></div>
+        </div>
+        <div class="sk-pane">
+          <div class="sk-bar sk-w36"></div>
+          <div class="sk-bar sk-w70"></div>
+          <div class="sk-bar sk-w88"></div>
+          <div class="sk-input"></div>
+        </div>
+      </div>
+    </div>
+  </div>
   <script type="module" src="/src/main.ts"></script>
   <!-- Dom节点选择工具 -->
   <!-- <script src="https://cdn.jsdelivr.net/gh/nihaozyj7/selectdom@main/dom-picker.min.js"></script> -->
