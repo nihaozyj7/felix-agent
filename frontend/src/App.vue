@@ -989,7 +989,10 @@ const sendPrompt = (
         });
         /* 中断状态立刻落盘:用户看到报错后很可能马上关窗,不能等 400ms debounce */
         flushNow();
-        toastMsg(ev.error || '模型调用失败');
+        /* toast 只显示首句结论:错误详情可能是多行诊断(如「输出预算耗尽」
+         * 会带上用量与操作指引),整段塞进这条无宽度限制的提示条会铺满屏幕;
+         * 全文仍留在气泡下方的中断提示条里(可展开) */
+        toastMsg(interruptHeadline(ev.error));
         /* 异常也算本轮结束:排队消息继续发(避免用户排队的消息永远卡住) */
         flushQueue(convId);
         break;
