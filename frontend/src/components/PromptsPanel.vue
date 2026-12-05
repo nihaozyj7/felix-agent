@@ -330,8 +330,11 @@ onMounted(reload);
   gap: 2px;
   max-height: 460px;
   overflow-y: auto;
-  border-right: 1px solid var(--border);
-  padding-right: 8px;
+  /* 不画右分隔线:列表自身是 weak-card 容器,靠底色差与右栏分开 */
+  background: var(--weak-card);
+  border-radius: 10px;
+  padding: 6px;
+  padding-right: 6px;
 }
 .pm-group {
   font-size: 11px;
@@ -438,10 +441,10 @@ onMounted(reload);
   gap: 8px;
 }
 .pm-preview {
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  /* 预览区不描边:与列表同一套「弱底卡片」语言 */
+  border-radius: 8px;
   padding: 8px;
-  background: var(--bg-secondary, transparent);
+  background: var(--weak-card);
 }
 .pm-preview-body {
   margin: 6px 0 0;

@@ -7,8 +7,9 @@ import { ref } from 'vue';
  * 滚动时按各分区当前位置反推高亮项。
  */
 
-/** 悬浮导航条纵向占据的高度:锚点定位与高亮判定都要让出这一段,分区标题才不会被胶囊盖住 */
-const NAV_OFFSET = 52;
+/** 内容区顶部要预留的空白:导航条已不覆盖内容(它在滚动区之外),
+ * 这里只需留一点余量,让「点导航 → 分区顶端」不会紧贴滚动区上沿 */
+const NAV_OFFSET = 12;
 
 export function useSectionNav(tabs: readonly { key: string }[]) {
   /** 当前高亮的分区 key */
