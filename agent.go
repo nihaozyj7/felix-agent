@@ -63,6 +63,10 @@ func (a *App) toolAskConfirmed(callId string) bool {
 // requestToolAsk 发起一次用户确认(仅 ask 模式):发事件并阻塞等待前端
 // AnswerToolAsk。取消或超时视为拒绝。
 func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName string, args string) bool {
+	// ACP 无窗口模式:改问协议客户端(见 acp_bridge.go)
+	if a.acpHooks != nil {
+		return a.acpHooks.askTool(ctx, ev, toolName, args)
+	}
 	ch := make(chan bool, 1)
 	a.toolAskMu.Lock()
 	a.toolAskMap[ev.CallId] = &toolAskEntry{ch: ch}
@@ -110,6 +114,10 @@ type formEntry struct {
 // 用户「取消」与「超时」都不算工具失败(模型应据此换问法或继续),
 // 只有整轮被停止(ctx 取消)才返回错误。
 func (a *App) requestForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error) {
+	// ACP 无窗口模式:没有表单 UI,直接告知模型换种问法(见 acp_bridge.go)
+	if a.acpHooks != nil {
+		return a.acpHooks.askForm(ctx, convId, requestId, callId, formJSON)
+	}
 	ch := make(chan string, 1)
 	a.formMu.Lock()
 	a.formMap[callId] = &formEntry{ch: ch}
@@ -190,6 +198,10 @@ func (a *App) executeTool(ctx context.Context, name string, args json.RawMessage
 
 // requestLoopAsk 检测到疑似循环时弹窗询问用户是否继续;返回 true=继续, false=结束
 func (a *App) requestLoopAsk(ctx context.Context, req StreamRequest, detail string) bool {
+	// ACP 无窗口模式:没人能点「继续」,结束本轮(见 acp_bridge.go)
+	if a.acpHooks != nil {
+		return a.acpHooks.askLoop(ctx, req, detail)
+	}
 	ch := make(chan bool, 1)
 	a.loopAskMu.Lock()
 	a.loopAskMap[req.RequestId] = ch
