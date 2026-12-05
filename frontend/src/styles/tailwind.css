@@ -221,16 +221,6 @@
   .kbd {
     @apply font-mono text-[0.85em] bg-default rounded-[5px] px-1.5 py-px text-text-secondary;
   }
-  .kbd-rec {
-    @apply inline-flex items-center gap-1.5 bg-default border border-transparent rounded-ctrl px-2.5 py-1 cursor-pointer min-h-8;
-    font-family: inherit;
-    color: inherit;
-    transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-  }
-  .kbd-rec:hover { border-color: var(--status); }
-  .kbd-rec.rec { border-color: var(--status); border-style: dashed; box-shadow: var(--focus-ring); }
-  .kbd-rec .rec-txt { @apply text-[0.9em] text-status; }
-  .kbd-rec .hint { @apply text-[0.8em] text-text-secondary; }
   .hint { @apply text-[0.85em] text-text-secondary tracking-[0.01em]; }
 
   /* ---- 通用 ---- */
