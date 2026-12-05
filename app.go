@@ -52,6 +52,8 @@ type App struct {
 	convModel   map[string]string
 	// 用户已确认「仍然关闭」(关闭保护放行标记,见 closeguard.go)
 	quitConfirmed atomic.Bool
+	// ACP 无窗口模式的人机交互接管点(见 acp_bridge.go);nil = 正常 GUI 行为
+	acpHooks acpInteractions
 }
 
 func NewApp() *App {

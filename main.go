@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"log"
+	"os"
 
 	"felix/ctxlog"
 	"github.com/wailsapp/wails/v2"
@@ -17,6 +18,12 @@ import (
 var assets embed.FS
 
 func main() {
+	// felix --acp:以 ACP(Agent Client Protocol)agent 形态跑,供编辑器/其它客户端
+	// 经 stdio 调用;不创建窗口。GUI 路径完全不受影响。
+	if acpModeRequested(os.Args[1:]) {
+		os.Exit(runACPAgent())
+	}
+
 	app := NewApp()
 
 	err := wails.Run(&options.App{

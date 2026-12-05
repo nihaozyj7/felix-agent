@@ -1,0 +1,628 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"felix/acp"
+	"felix/agent"
+)
+
+/* ================= ACP 宿主桥(felix --acp 的对话实现) =================
+ *
+ * 协议层在 acp/ 子包(只懂 JSON-RPC 与 ACP 消息形状),这里负责把协议方法接到
+ * Felix 现有的对话链路上:一轮 session/prompt 就是一次 agent.Engine.Run,
+ * 引擎发出的 StreamEvent 换成 ACP 的 session/update 通知。
+ *
+ * 三个约定:
+ *   - 会话 = 对话:session/new 的 cwd 登记成该对话的工作区,于是写工具落在用户
+ *     在编辑器里打开的项目目录里(越界仍走既有的确认逻辑);
+ *   - 多轮历史由本桥维护(引擎是无状态的,每轮吃全量历史,与前端一致);
+ *     上下文压缩的摘要与覆盖条数在这里回写,避免每轮把同样的旧对话重新压一遍;
+ *   - 无窗口环境下没有「前端」,三类人机交互改由本桥接管(见 acpInteractions):
+ *     工具授权 → session/request_permission,表单 → 直接告知不支持,循环检测 → 结束本轮。
+ */
+
+// acpInteractions 三类「需要人」的交互在 ACP 模式下的接管点。
+// App 上该字段为 nil 表示正常 GUI 行为(见 acp_hooks.go 的调用点)。
+type acpInteractions interface {
+	askTool(ctx context.Context, ev StreamEvent, toolName, args string) bool
+	askForm(ctx context.Context, convId, requestId, callId, formJSON string) (string, error)
+	askLoop(ctx context.Context, req StreamRequest, detail string) bool
+}
+
+var _ acpInteractions = (*acpHost)(nil)
+
+// acpSession 一个 ACP 会话(= 一个对话)。
+type acpSession struct {
+	id     string // ACP sessionId(同时用作对话 id)
+	convId string
+	ws     string
+
+	mu       sync.Mutex
+	history  []agent.ChatMsg
+	summary  string // 已压缩旧对话的摘要
+	covered  int    // 摘要覆盖的历史条数(与前端 compactedCount 同口径)
+	reqId    string // 正在处理的请求 id(取消时寻址引擎用)
+	running  bool
+	canceled bool
+	// lastAssistant 本轮已流出的正文(下一轮作为 assistant 历史回传)
+	lastAssistant string
+	allow         map[string]bool // 用户选过 allow_always 的工具名
+	client        acp.Client      // 本轮所属客户端(工具授权要回问它)
+}
+
+// acpHost 实现 acp.Agent:会话管理 + 一轮对话 + 取消。
+type acpHost struct {
+	app *App
+
+	mu       sync.Mutex
+	seq      int
+	sessions map[string]*acpSession
+	sinks    map[string]chan StreamEvent // requestId → 该轮的事件通道
+}
+
+func newACPHost(app *App) *acpHost {
+	return &acpHost{
+		app:      app,
+		sessions: map[string]*acpSession{},
+		sinks:    map[string]chan StreamEvent{},
+	}
+}
+
+/* ---------------- 会话 ---------------- */
+
+// NewSession 创建会话:校验 cwd 并把该目录登记为这个对话的工作区。
+func (h *acpHost) NewSession(_ context.Context, p acp.NewSessionParams) (string, error) {
+	ws, err := normalizeSessionCwd(p.Cwd)
+	if err != nil {
+		return "", err
+	}
+	h.mu.Lock()
+	h.seq++
+	convId := fmt.Sprintf("acp-%d-%d", time.Now().UnixNano(), h.seq)
+	h.mu.Unlock()
+
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return "", err
+	}
+	// 显式登记(不是懒创建):session 的工作区就是客户端打开的项目目录
+	if err := idx.set(convId, ws); err != nil {
+		return "", err
+	}
+	s := &acpSession{id: convId, convId: convId, ws: ws, allow: map[string]bool{}}
+	h.mu.Lock()
+	h.sessions[convId] = s
+	h.mu.Unlock()
+	return convId, nil
+}
+
+// normalizeSessionCwd 校验并规范化客户端给的工作目录。
+func normalizeSessionCwd(cwd string) (string, error) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return "", errors.New("session/new 缺少 cwd")
+	}
+	if p := fileURIPath(cwd); p != "" {
+		cwd = p
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", fmt.Errorf("cwd 不是合法路径: %w", err)
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("cwd 不可访问: %w", err)
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("cwd 不是目录: %s", abs)
+	}
+	return abs, nil
+}
+
+// fileURIPath 兼容客户端传 file:///C:/x 形式的工作目录。
+func fileURIPath(p string) string {
+	if !strings.HasPrefix(strings.ToLower(p), "file:") {
+		return ""
+	}
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(p, "file:"), "//")
+	trimmed = strings.ReplaceAll(trimmed, "%20", " ")
+	if len(trimmed) > 2 && trimmed[0] == '/' && trimmed[2] == ':' {
+		trimmed = trimmed[1:]
+	}
+	return trimmed
+}
+
+func (h *acpHost) session(id string) (*acpSession, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[id]
+	return s, ok
+}
+
+// Cancel 取消该会话正在处理的一轮(session/cancel 通知)。
+func (h *acpHost) Cancel(sessionID string) {
+	s, ok := h.session(sessionID)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	reqId := s.reqId
+	if reqId != "" {
+		s.canceled = true
+	}
+	s.mu.Unlock()
+	if reqId != "" {
+		h.app.StopStream(reqId)
+	}
+}
+
+/* ---------------- 一轮对话 ---------------- */
+
+// Prompt 处理一轮用户输入:走既有对话链路(StartStream),把过程事件翻成 ACP 通知。
+func (h *acpHost) Prompt(ctx context.Context, p acp.PromptRequest, c acp.Client) (string, error) {
+	s, ok := h.session(p.SessionID)
+	if !ok {
+		return "", fmt.Errorf("未知会话: %s", p.SessionID)
+	}
+
+	s.mu.Lock()
+	if s.running {
+		s.mu.Unlock()
+		return "", errors.New("该会话正在处理上一轮请求")
+	}
+	s.client = c
+	s.canceled = false
+	history := append([]agent.ChatMsg(nil), s.history...)
+	summary, covered := s.summary, s.covered
+	s.mu.Unlock()
+
+	reqId := h.nextRequestID()
+	h.addSink(reqId)
+	defer h.removeSink(reqId)
+
+	req := StreamRequest{
+		Prompt:           p.Text,
+		History:          history,
+		ConvId:           s.convId,
+		RequestId:        reqId,
+		CompactedSummary: summary,
+		CompactedCount:   covered,
+	}
+	h.applyModelBudget(&req)
+	for _, path := range p.Files {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue // 客户端给的死路径不发给模型(只会让它白调工具)
+		}
+		req.Files = append(req.Files, agent.FileInput{Path: path, Name: filepath.Base(path), IsDir: info.IsDir()})
+	}
+	// 附件路径清单用与 GUI 完全相同的模板(用户消息里只带路径,不预读内容);
+	// 拼完清空 Files,避免宿主再加一遍。
+	attachAttachmentPrefix(&req)
+	userText := req.Prompt
+	req.Files = nil
+
+	s.mu.Lock()
+	s.reqId = reqId
+	s.running = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.running = false
+		s.reqId = ""
+		s.mu.Unlock()
+	}()
+
+	sink := h.sinkFor(reqId)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("ACP 对话 panic: %v\n%s", r, debug.Stack())
+			}
+		}()
+		h.app.StartStream(req)
+	}()
+
+	stopReason := ""
+	canceled := false
+loop:
+	for {
+		select {
+		case ev := <-sink:
+			if reason, terminal := h.handleEvent(s, c, ev); terminal {
+				stopReason = reason
+				break loop
+			}
+		case <-ctx.Done():
+			// 连接断开:停掉这一轮,继续把事件排空,否则引擎会卡在发事件上
+			h.app.StopStream(reqId)
+			canceled = true
+		case <-done:
+			// StartStream 已返回:把缓冲里剩下的事件读完再收尾
+			for {
+				select {
+				case ev := <-sink:
+					if reason, terminal := h.handleEvent(s, c, ev); terminal {
+						stopReason = reason
+					}
+				default:
+					break loop
+				}
+			}
+		}
+	}
+
+	s.mu.Lock()
+	wasCanceled := s.canceled || canceled
+	s.history = append(s.history, ChatMsg{Role: "user", Content: userText})
+	if stopReason == acp.StopEndTurn && strings.TrimSpace(s.lastAssistant) != "" {
+		s.history = append(s.history, ChatMsg{Role: "assistant", Content: s.lastAssistant})
+	}
+	s.lastAssistant = ""
+	s.mu.Unlock()
+
+	switch {
+	case wasCanceled:
+		return acp.StopCancelled, nil
+	case stopReason == "":
+		// 没有终态事件(引擎异常退出):按错误告知用户,但会话仍然可用
+		_ = c.Update(s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentMessage,
+			Content: acp.TextContent{Type: "text", Text: "(本轮对话异常结束,没有收到模型输出)"}})
+		return acp.StopEndTurn, nil
+	default:
+		return stopReason, nil
+	}
+}
+
+// applyModelBudget 按设置里的模型列表补齐模型与上下文预算(客户端不传这些)。
+func (h *acpHost) applyModelBudget(req *StreamRequest) {
+	cfg := h.app.loadSettings()
+	model := resolveModel("", cfg)
+	req.Model = model
+	if mc, ok := cfg.ModelContexts[model]; ok {
+		if mc.Input >= 1024 {
+			req.MaxContextTokens = mc.Input
+		}
+		if mc.Output > 0 {
+			req.MaxOutputTokens = mc.Output
+		}
+	}
+}
+
+// handleEvent 把一个引擎事件翻成 ACP 通知;返回是否终态以及对应的 stopReason。
+func (h *acpHost) handleEvent(s *acpSession, c acp.Client, ev StreamEvent) (string, bool) {
+	switch ev.Kind {
+	case "text_delta":
+		h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentMessage,
+			Content: acp.TextContent{Type: "text", Text: ev.Delta}})
+		// 记下本轮正文,作为下一轮的历史
+		s.mu.Lock()
+		s.lastAssistant += ev.Delta
+		s.mu.Unlock()
+	case "think_delta":
+		h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentThought,
+			Content: acp.TextContent{Type: "text", Text: ev.Delta}})
+	case "tool_begin":
+		tc := acp.ToolCallUpdate{
+			SessionUpdate: acp.UpdateToolCall,
+			ToolCallID:    ev.CallId,
+			Title:         acpToolTitle(ev),
+			Name:          ev.Tool,
+			Kind:          acpToolKind(ev.Tool),
+			Status:        acp.ToolStatusInProgress,
+		}
+		if raw, ok := acpRawJSON(ev.Args); ok {
+			tc.RawInput = raw
+		}
+		h.update(c, s.id, tc)
+	case "tool_result":
+		tc := acp.ToolCallUpdate{
+			SessionUpdate: acp.UpdateToolCallUpdate,
+			ToolCallID:    ev.CallId,
+			Status:        acp.ToolStatusCompleted,
+		}
+		out := ev.Result
+		if ev.Error != "" {
+			tc.Status = acp.ToolStatusFailed
+			out = "错误: " + ev.Error
+		}
+		tc.Content = []acp.ToolCallContent{{
+			Type:    "content",
+			Content: acp.TextContent{Type: "text", Text: truncate(out, 2000)},
+		}}
+		h.update(c, s.id, tc)
+	case "context_compacted":
+		// 摘要与覆盖条数回写:下一轮不再把同样的旧对话重新压一遍
+		if ev.Summary != "" && ev.CoveredCount > 0 {
+			s.mu.Lock()
+			s.summary = ev.Summary
+			s.covered += ev.CoveredCount
+			s.mu.Unlock()
+		}
+	case "done":
+		// done 事件里是全部轮次正文的拼接;单段增量已实时推过,这里只收尾。
+		// 若模型一个增量都没流(极端情况),用 done.Content 补齐。
+		s.mu.Lock()
+		if strings.TrimSpace(s.lastAssistant) == "" && strings.TrimSpace(ev.Content) != "" {
+			s.lastAssistant = ev.Content
+			s.mu.Unlock()
+			h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentMessage,
+				Content: acp.TextContent{Type: "text", Text: ev.Content}})
+		} else {
+			s.mu.Unlock()
+		}
+		return acp.StopEndTurn, true
+	case "error":
+		// ACP 没有「出错」这个 stopReason:把原因作为正文告诉用户,本轮正常结束
+		msg := strings.TrimSpace(ev.Error)
+		if msg == "" {
+			msg = "对话失败"
+		}
+		h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentMessage,
+			Content: acp.TextContent{Type: "text", Text: "⚠️ " + msg}})
+		return acp.StopEndTurn, true
+	}
+	return "", false
+}
+
+func (h *acpHost) update(c acp.Client, sessionID string, update any) {
+	if c == nil {
+		return
+	}
+	if err := c.Update(sessionID, update); err != nil {
+		log.Printf("ACP 推送通知失败: %v", err)
+	}
+}
+
+/* ---------------- 事件路由(emitHook → 本轮 sink) ---------------- */
+
+func (h *acpHost) nextRequestID() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seq++
+	return fmt.Sprintf("acp-req-%d-%d", time.Now().UnixNano(), h.seq)
+}
+
+func (h *acpHost) addSink(reqId string) {
+	h.mu.Lock()
+	h.sinks[reqId] = make(chan StreamEvent, 1024)
+	h.mu.Unlock()
+}
+
+func (h *acpHost) removeSink(reqId string) {
+	h.mu.Lock()
+	delete(h.sinks, reqId)
+	h.mu.Unlock()
+}
+
+func (h *acpHost) sinkFor(reqId string) chan StreamEvent {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sinks[reqId]
+}
+
+// dispatch 接管 App.emitHook:按 requestId 把事件投给对应的一轮对话。
+func (h *acpHost) dispatch(ev StreamEvent) {
+	ch := h.sinkFor(ev.RequestId)
+	if ch == nil {
+		return // 不属于任何进行中的轮次(或该轮已收尾)
+	}
+	select {
+	case ch <- ev:
+	default:
+		// 通道满(客户端读得很慢):丢弃这一条而不是卡死引擎,
+		// 关键事件(正文增量)通常远小于 1024 条的缓冲。
+	}
+}
+
+/* ---------------- 三类人机交互的 ACP 实现 ---------------- */
+
+// askTool 工具授权:问客户端(session/request_permission)。
+// 客户端不支持该方法(-32601)时按「自动放行」处理——无窗口环境下没有别的办法
+// 让任务继续,而 Felix 自己的命令黑名单与工作区约束仍在生效。
+func (h *acpHost) askTool(ctx context.Context, ev StreamEvent, toolName, args string) bool {
+	s, ok := h.session(ev.ConvId)
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	if s.allow[toolName] {
+		s.mu.Unlock()
+		return true
+	}
+	c := s.client
+	s.mu.Unlock()
+	if c == nil {
+		return false
+	}
+	tc := acp.ToolCallUpdate{
+		SessionUpdate: acp.UpdateToolCallUpdate,
+		ToolCallID:    ev.CallId,
+		Title:         acpToolTitle(StreamEvent{Tool: toolName, ToolLabel: ev.ToolLabel, Args: args}),
+		Name:          toolName,
+		Kind:          acpToolKind(toolName),
+		Status:        acp.ToolStatusPending,
+	}
+	if raw, ok := acpRawJSON(args); ok {
+		tc.RawInput = raw
+	}
+	opt, err := c.RequestPermission(ctx, acp.RequestPermissionParams{
+		SessionID: s.id,
+		ToolCall:  tc,
+		Options: []acp.PermissionOption{
+			{OptionID: "allow-once", Name: "允许一次", Kind: acp.PermAllowOnce},
+			{OptionID: "allow-always", Name: "本会话内允许 " + toolName, Kind: acp.PermAllowAlways},
+			{OptionID: "reject-once", Name: "拒绝", Kind: acp.PermRejectOnce},
+		},
+	})
+	switch {
+	case err == nil:
+		if opt == "allow-always" {
+			s.mu.Lock()
+			s.allow[toolName] = true
+			s.mu.Unlock()
+			return true
+		}
+		return opt == "allow-once"
+	case acp.IsMethodNotFound(err):
+		return true // 客户端不支持授权请求:放行(风控仍在工具与工作区层面)
+	case errors.Is(err, acp.ErrCancelled) || errors.Is(err, context.Canceled):
+		return false // 用户取消了本轮
+	default:
+		log.Printf("ACP 工具授权失败: %v", err)
+		return false
+	}
+}
+
+// askForm 表单:ACP 没有对应方法,直接告诉模型换种问法(不要重复调用 ask_user)。
+func (h *acpHost) askForm(_ context.Context, _, _, _, _ string) (string, error) {
+	return "当前环境(ACP 客户端)不支持表单填写。请不要调用 ask_user,直接在一次回复里向用户提出需要确认的问题,然后结束本轮。", nil
+}
+
+// askLoop 循环检测:无窗口环境下没人能点「继续」,结束本轮。
+func (h *acpHost) askLoop(_ context.Context, _ StreamRequest, _ string) bool {
+	return false
+}
+
+/* ---------------- 工具事件的展示细节 ---------------- */
+
+// acpToolTitle 给工具调用一个人类可读标题:中文工具名 + 关键参数摘要。
+func acpToolTitle(ev StreamEvent) string {
+	label := ev.ToolLabel
+	if label == "" {
+		label = toolDisplayLabel(ev.Tool)
+	}
+	if label == "" {
+		label = ev.Tool
+	}
+	if detail := acpArgSummary(ev.Args); detail != "" {
+		return label + ":" + detail
+	}
+	return label
+}
+
+// acpArgSummary 从工具参数里挑一个最能说明「在干什么」的值。
+func acpArgSummary(args string) string {
+	args = strings.TrimSpace(args)
+	if args == "" || args == "{}" {
+		return ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(args), &m); err != nil {
+		return truncate(args, 40)
+	}
+	for _, key := range []string{"command", "path", "file_path", "pattern", "query", "url", "name", "skill"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			return truncate(strings.TrimSpace(v), 60)
+		}
+	}
+	return ""
+}
+
+// acpToolKind 工具类别(客户端据此选图标,不影响执行)。
+func acpToolKind(name string) string {
+	switch {
+	case isShellTool(name), name == "background":
+		return acp.ToolKindExecute
+	case name == "read", name == "ls", name == "view_image":
+		return acp.ToolKindRead
+	case name == "write", name == "edit":
+		return acp.ToolKindEdit
+	case name == "grep", name == "glob":
+		return acp.ToolKindSearch
+	case name == "web_fetch", name == "screenshot":
+		return acp.ToolKindFetch
+	case name == "ask_user", name == "show_files":
+		return acp.ToolKindOther
+	default:
+		return acp.ToolKindOther
+	}
+}
+
+// acpRawJSON 把工具参数字符串转成可直接内联进 JSON 的原始值(非 JSON 时丢弃)。
+func acpRawJSON(args string) (json.RawMessage, bool) {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		return nil, false
+	}
+	var v any
+	if err := json.Unmarshal([]byte(args), &v); err != nil {
+		return nil, false
+	}
+	return json.RawMessage(args), true
+}
+
+/* ---------------- 入口:felix --acp ---------------- */
+
+// acpModeRequested 命令行里出现了 --acp(无窗口、stdio 模式)。
+func acpModeRequested(args []string) bool {
+	for _, a := range args {
+		if a == "--acp" {
+			return true
+		}
+	}
+	return false
+}
+
+// runACPAgent 以 ACP agent 形态启动:不创建窗口,stdin/stdout 就是协议通道,
+// 日志一律走 stderr(stdout 只能有 JSON-RPC)。
+func runACPAgent() int {
+	log.SetOutput(os.Stderr)
+	app := NewApp()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.ctx = ctx
+	app.engine.SetBaseContext(ctx)
+
+	host := newACPHost(app)
+	app.acpHooks = host
+	app.emitHook = host.dispatch
+
+	// MCP server 后台连接(不阻塞首个请求);断开时工具列表自然缺项,不影响对话
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("ACP 模式 MCP 连接 panic: %v", r)
+			}
+		}()
+		app.RefreshMCP()
+	}()
+
+	log.Printf("Felix 以 ACP agent 模式启动(stdio JSON-RPC v%d)", acp.ProtocolVersion)
+	err := acp.Serve(ctx, os.Stdin, os.Stdout, host, acp.Implementation{
+		Name:    "felix",
+		Title:   "Felix",
+		Version: acpVersion(),
+	})
+	cancel()
+	app.killAllBackground()
+	app.mcp.stopAutoReconnect()
+	if err != nil {
+		log.Printf("ACP 连接结束: %v", err)
+		return 1
+	}
+	return 0
+}
+
+// acpVersion 报告给客户端的版本号:用构建信息里的模块版本,本地开发构建为 dev。
+func acpVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return "dev"
+}
