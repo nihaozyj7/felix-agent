@@ -14,9 +14,8 @@ func TestResetIndexesAfterCompact(t *testing.T) {
 	lastPromptTokens, lastPromptMsgCount := 1234, 7
 	pendingVisionIdx := 2
 	imgs := []VisionImage{{DataURI: "data:image/png;base64,xx"}}
-	vids := []VisionVideo{{DataURI: "data:video/mp4;base64,yy"}}
 
-	resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &imgs, &vids)
+	resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &imgs)
 
 	if len(roundMsgStart) != 1 || roundMsgStart[0] != len(messages) {
 		t.Errorf("roundMsgStart = %v, want [%d](从当前长度重新起算)", roundMsgStart, len(messages))
@@ -27,10 +26,10 @@ func TestResetIndexesAfterCompact(t *testing.T) {
 	if pendingVisionIdx != -1 {
 		t.Errorf("pendingVisionIdx = %d, want -1", pendingVisionIdx)
 	}
-	if imgs != nil || vids != nil {
-		t.Errorf("待降级附图/视频应作废, got %v / %v", imgs, vids)
+	if imgs != nil {
+		t.Errorf("待降级附图应作废, got %v", imgs)
 	}
 
 	// 传 nil 指针不得 panic(便于调用方只重置关心的字段)
-	resetIndexesAfterCompact(messages, nil, nil, nil, nil, nil, nil)
+	resetIndexesAfterCompact(messages, nil, nil, nil, nil, nil)
 }

@@ -35,7 +35,7 @@ func TestAttachNoteFormat(t *testing.T) {
 		t.Fatalf("路径应包在代码块中\n%q", req.Prompt)
 	}
 	// 否定项:不得出现任何工具/技术说明
-	for _, bad := range []string{"已复制", "view_image", "view_video", "用 ls", "用 read", "不要只写"} {
+	for _, bad := range []string{"已复制", "view_image", "用 ls", "用 read", "不要只写"} {
 		if strings.Contains(req.Prompt, bad) {
 			t.Fatalf("提示词不应包含 %q:%s", bad, req.Prompt)
 		}
@@ -61,29 +61,21 @@ func TestAttachNoteDirSuffixAndMissing(t *testing.T) {
 	}
 }
 
-// TestAttachNoteNoLimitOnImages 校验图片/视频不再按条数截断:它们只是路径,没有预算压力。
+// TestAttachNoteNoLimitOnImages 校验图片不再按条数截断:它们只是路径,没有预算压力。
 func TestAttachNoteNoLimitOnImages(t *testing.T) {
 	dir := t.TempDir()
 	var imgs []agent.ImageInput
-	var vids []agent.VideoInput
 	for i := 0; i < 10; i++ {
 		p := filepath.Join(dir, "img"+string(rune('a'+i))+".png")
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		imgs = append(imgs, agent.ImageInput{Path: p})
-		vp := filepath.Join(dir, "v"+string(rune('a'+i))+".mp4")
-		if err := os.WriteFile(vp, []byte("x"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		vids = append(vids, agent.VideoInput{Path: vp})
 	}
-	req := &agent.StreamRequest{Prompt: "看看这些", Images: imgs, Videos: vids}
-	(&App{}).prepareImages(req)
-	(&App{}).prepareVideos(req)
+	req := &agent.StreamRequest{Prompt: "看看这些", Images: imgs}
 	attachAttachmentPrefix(req)
 
-	for _, p := range append([]string{}, append(pathsOfImages(req.Images), pathsOfVideos(req.Videos)...)...) {
+	for _, p := range pathsOfImages(req.Images) {
 		if !strings.Contains(req.Prompt, p) {
 			t.Fatalf("路径 %s 未出现在清单中:%s", p, req.Prompt)
 		}
@@ -97,14 +89,6 @@ func pathsOfImages(in []agent.ImageInput) []string {
 	out := make([]string, 0, len(in))
 	for _, i := range in {
 		out = append(out, i.Path)
-	}
-	return out
-}
-
-func pathsOfVideos(in []agent.VideoInput) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		out = append(out, v.Path)
 	}
 	return out
 }

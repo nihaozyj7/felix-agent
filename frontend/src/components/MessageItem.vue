@@ -20,7 +20,6 @@ import {
   StopIcon,
   TrashIcon,
   UserIcon,
-  VideoIcon,
 } from './icons';
 import RoundBlock from './RoundBlock.vue';
 import GuideLine from './GuideLine.vue';
@@ -611,18 +610,6 @@ onBeforeUnmount(() => {
         >
           <img v-if="thumbs[img.path]" :src="thumbs[img.path]" :alt="img.name" draggable="false" />
           <span v-else>{{ img.name }}</span>
-        </button>
-      </div>
-      <div v-if="msg.videos && msg.videos.length" class="flex flex-wrap gap-2">
-        <button
-          v-for="v in msg.videos"
-          :key="v.path"
-          class="inline-flex items-center gap-1.5 max-w-56 h-7 px-2 rounded border border-border bg-sidebar text-text text-[11px] hover:border-status"
-          :title="`${v.name}(点击用默认程序打开)`"
-          @click="onOpenPath(v.path)"
-        >
-          <VideoIcon class="flex-none" />
-          <span class="truncate">{{ v.name }}</span>
         </button>
       </div>
       <div v-if="msg.files && msg.files.length" class="flex flex-wrap gap-2 justify-end">

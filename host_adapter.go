@@ -45,8 +45,6 @@ func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]a
 		Model:         model,
 		VisionCapable: slices.Contains(cfg.VisionModels, model),
 		HelperModel:   cfg.VisionHelperModel,
-		VideoCapable:  slices.Contains(cfg.VideoModels, model),
-		VideoHelper:   cfg.VideoHelperModel,
 	}
 	tools := make([]map[string]any, 0)
 	for _, t := range builtinToolSchemasFor(view) {
@@ -144,7 +142,6 @@ func (s Settings) agentConfig() agent.Config {
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
 		VisionModels:      s.VisionModels,
-		VideoModels:       s.VideoModels,
 		ShellName:         shellToolName(),
 		PromptFunc:        agentPromptFunc,
 	}
@@ -174,10 +171,6 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 		a.engine = agent.NewEngine(a)
 		a.engine.SetBaseContext(a.ctx)
 	}
-	// 图片预处理:一律只把本地路径拼进消息,由模型自行决定是否调 view_image
-	a.prepareImages(&req)
-	// 视频预处理:与图片同构,只发路径,由模型自行决定是否调 view_video
-	a.prepareVideos(&req)
 	// 文件/文件夹预处理:只去重与判空,不读内容
 	a.prepareFiles(&req)
 	// 四类附件的路径清单统一前置到 prompt 最前面(图片/视频的说明也从「后置」改为「前置」)

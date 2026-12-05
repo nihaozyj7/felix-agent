@@ -62,8 +62,6 @@ func TestPrepareImagesLinksOnly(t *testing.T) {
 			{Path: small, Name: "small.png"},
 		},
 	}
-	a := &App{}
-	a.prepareImages(req)
 	attachAttachmentPrefix(req)
 
 	if len(req.VisionImages) != 0 {
@@ -87,8 +85,6 @@ func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 		Prompt: "看看这个",
 		Images: []agent.ImageInput{{Path: path, Name: "shot.png"}},
 	}
-	a := &App{}
-	a.prepareImages(req)
 	attachAttachmentPrefix(req)
 
 	if len(req.VisionImages) != 0 {
@@ -106,8 +102,6 @@ func TestPrepareImagesKeepsOriginalPrompt(t *testing.T) {
 func TestPrepareImagesMissingFileDropped(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone.png")
 	req := &agent.StreamRequest{Prompt: "看看", Images: []agent.ImageInput{{Path: gone, Name: "gone.png"}}}
-	a := &App{}
-	a.prepareImages(req)
 	attachAttachmentPrefix(req)
 
 	if strings.Contains(req.Prompt, "gone.png") {

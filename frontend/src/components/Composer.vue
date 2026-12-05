@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PastedVideo, type PickedFile, type PickedImage, type PickedVideo, type HintItem, type WorkspaceFileList } from '../types';
-import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon, VideoIcon } from './icons';
+import { THINKING_LEVELS, type AttachMode, type ThinkingCaps, type ThinkingLevel, type ThinkingOption, type PastedImage, type PickedFile, type PickedImage, type HintItem, type WorkspaceFileList } from '../types';
+import { AttachIcon, ChevronDownIcon, FileIcon, FolderIcon, ImageIcon, NavIcon, SendIcon, StopIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
 import ComposerHints from './ComposerHints.vue';
 import { middleEllipsis } from '../utils/attachName';
@@ -28,11 +28,9 @@ const props = defineProps<{
   draftKey: string;
   /** 已附加的图片(缩略图 + 可移除) */
   attachments: PickedImage[];
-  /** 已附加的视频(首帧缩略图 + 时长 + 可移除) */
-  videos: PickedVideo[];
   /** 已附加的文件与文件夹(只带路径与名称,可移除) */
   files: PickedFile[];
-  /** 附件插入顺序(图片/视频/文件三类共用的 path 序列,托盘按它横排) */
+  /** 附件插入顺序(图片/文件两类共用的 path 序列,托盘按它横排) */
   attachOrder: string[];
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
@@ -43,11 +41,10 @@ const props = defineProps<{
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
-  /** 附件按钮菜单(files=任意文件/图片/视频,folder=选文件夹):
+  /** 附件按钮菜单(files=任意文件/图片,folder=选文件夹):
    *  父组件把结果全部放进附件列表(不再往输入框插路径),返回值为兜底插入的路径 */
   onAttach: (mode: AttachMode) => Promise<string[]>;
   onRemoveAttachment: (path: string) => void;
-  onRemoveVideo: (path: string) => void;
   /** 移除一个文件或文件夹附件 */
   onRemoveFile: (path: string) => void;
   /** 文件/文件夹拖放到窗口:把真实路径交给宿主分流并进附件列表;
@@ -55,8 +52,6 @@ const props = defineProps<{
   onDropPaths: (paths: string[]) => Promise<string[]>;
   /** 剪贴板里的图片(读取为 data URI 后交给宿主落盘成附件) */
   onPasteImages: (images: PastedImage[]) => void | Promise<void>;
-  /** 剪贴板里的视频(读取为 data URI 后交给宿主落盘成视频附件) */
-  onPasteVideos: (videos: PastedVideo[]) => void | Promise<void>;
   /** 先尝试用宿主读剪贴板里的文件/文件夹路径(资源管理器复制后粘贴)。
    *  返回 true 表示已作为附件处理,调用方应跳过原来的文本/位图粘贴逻辑 */
   onPasteFiles: () => Promise<boolean>;
@@ -184,9 +179,9 @@ const syncHeight = () => {
  * 于是字已清空、输入框却停在高位不回落。 */
 watch(text, syncHeight, { flush: 'post' });
 
-/** 统一附件条目:三类附件在托盘里按插入顺序横排,所以先合成一条列表。
+/** 统一附件条目:两类附件在托盘里按插入顺序横排,所以先合成一条列表。
  *  kind 只用于选图标与预览方式,发送链路仍按三类各自的数组走(不改)。 */
-type AttachKind = 'image' | 'video' | 'file' | 'dir';
+type AttachKind = 'image' | 'file' | 'dir';
 interface AttachItem {
   kind: AttachKind;
   path: string;
@@ -194,9 +189,8 @@ interface AttachItem {
   /** 托盘里显示的短名:名字过长时中间省略、保留扩展名(见 utils/attachName.ts)。
    *  浮层(宽)里仍用完整 name,title 也始终是完整路径。 */
   shortName: string;
-  /** 图片/视频的缩略图 data URI(图片按路径向宿主取小图,视频取首帧) */
+  /** 图片的缩略图 data URI(按路径向宿主取小图) */
   thumb?: string;
-  durationSec?: number;
 }
 
 /** 托盘条目的名字上限:max-width 220px 下名字可用约 171px,11.5px 字号下一个半角字符约 6.2px
@@ -228,9 +222,6 @@ const attachItems = computed<AttachItem[]>(() => {  const byPath = new Map<strin
   for (const img of props.attachments) {
     byPath.set(img.path, { kind: 'image', path: img.path, name: img.name, thumb: imageThumbs.value[img.path] });
   }
-  for (const v of props.videos) {
-    byPath.set(v.path, { kind: 'video', path: v.path, name: v.name, thumb: v.thumb, durationSec: v.durationSec });
-  }
   for (const f of props.files) {
     byPath.set(f.path, { kind: f.isDir ? 'dir' : 'file', path: f.path, name: f.name });
   }
@@ -255,7 +246,6 @@ const removeItem = (it: AttachItem): void => {
   // 所以这里主动收起预览并作废在途的读取结果。
   hidePreview();
   if (it.kind === 'image') props.onRemoveAttachment(it.path);
-  else if (it.kind === 'video') props.onRemoveVideo(it.path);
   else props.onRemoveFile(it.path);
 };
 
@@ -392,8 +382,8 @@ const showPreview = async (it: AttachItem, e: MouseEvent, anchor: 'top' | 'side'
     anchor,
   };
   preview.value = base;
-  // 图片/视频的画面已在条目数据里,不用读盘
-  if (it.kind === 'image' || it.kind === 'video') return;
+  // 图片的画面已在条目数据里,不用读盘
+  if (it.kind === 'image') return;
 
   const cached = previewCache.get(it.path);
   if (cached) {
@@ -575,18 +565,6 @@ const clipboardImages = (files: File[]): File[] => {
   return files.filter((f) => (f.type || '').startsWith('image/'));
 };
 
-/** 视频扩展名兜底(某些来源粘贴视频时 File.type 为空) */
-const VIDEO_EXTS = ['.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.flv'];
-const isVideoFileName = (name: string): boolean => {
-  const lower = (name || '').toLowerCase();
-  return VIDEO_EXTS.some((ext) => lower.endsWith(ext));
-};
-
-/** 从剪贴板快照里挑出视频(从资源管理器复制文件后粘贴走这条路) */
-const clipboardVideos = (files: File[]): File[] => {
-  return files.filter((f) => (f.type || '').startsWith('video/') || isVideoFileName(f.name));
-};
-
 /** 粘贴的纯文本超过任一阈值就落盘成文件:字符数够多或行数够多都算「大段」 */
 const PASTE_TEXT_MAX_CHARS = 2000;
 const PASTE_TEXT_MAX_LINES = 40;
@@ -633,8 +611,7 @@ const onPaste = async (e: ClipboardEvent) => {
     return;
   }
   const images = clipboardImages(files);
-  const videos = clipboardVideos(files);
-  if (images.length === 0 && videos.length === 0) return;
+  if (images.length === 0) return;
   e.preventDefault();
   if (images.length > 0) {
     const items: PastedImage[] = [];
@@ -646,17 +623,6 @@ const onPaste = async (e: ClipboardEvent) => {
       }
     }
     if (items.length > 0) await props.onPasteImages(items);
-  }
-  if (videos.length > 0) {
-    const items: PastedVideo[] = [];
-    for (const f of videos) {
-      try {
-        items.push({ dataUri: await readAsDataURL(f), name: f.name || '' });
-      } catch {
-        /* 单个读取失败不影响其它 */
-      }
-    }
-    if (items.length > 0) await props.onPasteVideos(items);
   }
   flashComposer();
 };
@@ -1080,7 +1046,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       @mouseleave="hidePreview"
     >
       <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
-      <VideoIcon v-else-if="it.kind === 'video'" class="attach-chip-icon" />
       <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
       <FileIcon v-else class="attach-chip-icon" />
       <span class="attach-chip-name">{{ it.shortName }}</span>
@@ -1118,7 +1083,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       @mouseleave="hidePreview"
     >
       <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
-      <VideoIcon v-else-if="it.kind === 'video'" class="attach-chip-icon" />
       <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
       <FileIcon v-else class="attach-chip-icon" />
       <span class="attach-chip-name">{{ it.name }}</span>
@@ -1145,12 +1109,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       :alt="preview.item.name"
       class="attach-preview-media"
     />
-    <img
-      v-else-if="preview.item.kind === 'video' && preview.item.thumb"
-      :src="preview.item.thumb"
-      :alt="preview.item.name"
-      class="attach-preview-media"
-    />
     <pre v-else-if="preview.text" class="attach-preview-text">{{ preview.text }}</pre>
     <div v-else class="attach-preview-info">
       {{ preview.loading ? '读取中…' : preview.info || '无预览' }}
@@ -1158,9 +1116,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <div class="attach-preview-foot">
       <span class="attach-preview-name">{{ preview.item.name }}</span>
       <span v-if="preview.item.kind === 'image'" class="attach-preview-tag">图片</span>
-      <span v-else-if="preview.item.kind === 'video'" class="attach-preview-tag">
-        {{ (preview.item.durationSec ?? 0) > 0 ? `${(preview.item.durationSec ?? 0).toFixed(1)}s` : '视频' }}
-      </span>
       <span v-else-if="preview.item.kind === 'dir'" class="attach-preview-tag">文件夹</span>
       <span v-else-if="preview.truncated" class="attach-preview-tag">已截断</span>
     </div>
@@ -1170,7 +1125,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <button
         class="flex-none w-6 h-6 rounded border flex items-center justify-center hover:bg-hover-overlay hover:text-text"
         :class="attachMenu ? 'border-text-secondary bg-hover-overlay text-text' : 'border-border text-text'"
-        title="添加附件:图片 / 视频 / 任意文件,或文件夹"
+        title="添加附件:图片 / 任意文件,或文件夹"
         aria-label="添加附件"
         aria-haspopup="menu"
         :aria-expanded="attachMenu"

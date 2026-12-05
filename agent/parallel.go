@@ -13,7 +13,7 @@ import (
 // 只收「无副作用、不需要用户确认、不写共享收集器」的工具:
 // 它们的结果只取决于入参,并发执不会互相干扰,也不会改变消息语义。
 // 写操作(edit/write)、交互类(ask_user/tool_form)、会挂附图的
-// (view_image/view_video/show_files)以及 MCP 工具一律留在串行路径。
+// (view_image/show_files)以及 MCP 工具一律留在串行路径。
 var parallelSafeTools = map[string]bool{
 	"read": true,
 	"grep": true,

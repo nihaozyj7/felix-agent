@@ -1,5 +1,5 @@
 import type { Ref } from 'vue';
-import type { Conversation, PickedFile, PickedImage, PickedVideo, QueuedSend } from '../types';
+import type { Conversation, PickedFile, PickedImage, QueuedSend } from '../types';
 import { useLocalStorage } from './useLocalStorage';
 
 /**
@@ -22,13 +22,6 @@ function normalizeQueued(q: QueuedSend): QueuedSend {
     id: q.id,
     text: q.text,
     images: (q.images || []).map((i) => ({ path: i.path, name: i.name, dataUri: '', error: '' })),
-    videos: (q.videos || []).map((v) => ({
-      path: v.path,
-      name: v.name,
-      thumb: '',
-      durationSec: v.durationSec || 0,
-      error: '',
-    })),
     files: (q.files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir })),
   };
 }
@@ -41,7 +34,7 @@ export interface UseSendQueueOptions {
   /** 轻提示 */
   onNotify: (msg: string) => void;
   /** 真正发出请求(由 App 提供,内部走 dispatchSend) */
-  onDispatch: (convId: string, text: string, images: PickedImage[], videos: PickedVideo[], files: PickedFile[]) => void;
+  onDispatch: (convId: string, text: string, images: PickedImage[], files: PickedFile[]) => void;
   /** 打断某对话的流(引导无处可投、退回直接发送时用) */
   onStop: (convId: string) => void;
   /** 把引导投递给该对话正在进行的请求;false = 当前没有运行中的回复 */
@@ -82,8 +75,8 @@ export function useSendQueue(opts: UseSendQueueOptions) {
   };
 
   /** 入队(返回排在第几位,从 1 开始供提示语使用) */
-  const enqueueSend = (convId: string, text: string, images: PickedImage[], videos: PickedVideo[] = [], files: PickedFile[] = []): number => {
-    const list = [...queuedFor(convId), normalizeQueued({ id: queueId(), text, images, videos, files })];
+  const enqueueSend = (convId: string, text: string, images: PickedImage[], files: PickedFile[] = []): number => {
+    const list = [...queuedFor(convId), normalizeQueued({ id: queueId(), text, images, files })];
     setQueue(convId, list);
     return list.length;
   };
@@ -121,7 +114,7 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     if (!head) return;
     takeQueued(convId, head.id);
     const rest = queuedFor(convId).length;
-    opts.onDispatch(convId, head.text, head.images, head.videos, head.files || []);
+    opts.onDispatch(convId, head.text, head.images, head.files || []);
     if (rest > 0) opts.onNotify(`已发送排队消息,还有 ${rest} 条待发送`);
   };
 
@@ -137,7 +130,7 @@ export function useSendQueue(opts: UseSendQueueOptions) {
   const guideQueued = async (convId: string, queueId: string): Promise<'guided' | 'sent' | 'kept'> => {
     const item = queuedFor(convId).find((q) => q.id === queueId);
     if (!item) return 'kept';
-    const hasAttach = item.images.length > 0 || (item.videos?.length ?? 0) > 0 || (item.files?.length ?? 0) > 0;
+    const hasAttach = item.images.length > 0 || (item.files?.length ?? 0) > 0;
     if (hasAttach) {
       opts.onNotify('这条消息带附件,无法作为引导;等本轮结束后会正常发出');
       return 'kept';
@@ -147,7 +140,7 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     if (delivered) return 'guided';
     /* 没有运行中的请求:引导无处可投,按「立即发送」发出这条消息 */
     if (convBusy(convId)) opts.onStop(convId);
-    opts.onDispatch(convId, item.text, item.images, item.videos, item.files || []);
+    opts.onDispatch(convId, item.text, item.images, item.files || []);
     return 'sent';
   };
 

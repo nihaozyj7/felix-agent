@@ -266,7 +266,7 @@ func (g *loopGuard) reset() {
 //   - lastPromptTokens/lastPromptMsgCount 是「上一轮真实输入」的校准基准,被删掉的
 //     部分已不在序列里,继续沿用会把真实水位算得虚高,归零重新校准;
 //   - pendingVisionIdx 指向待降级的附图消息,压缩后可能指向无关消息,必须作废。
-func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, lastPromptTokens, lastPromptMsgCount, pendingVisionIdx *int, pendingImages *[]VisionImage, pendingVideos *[]VisionVideo) {
+func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, lastPromptTokens, lastPromptMsgCount, pendingVisionIdx *int, pendingImages *[]VisionImage) {
 	if roundMsgStart != nil {
 		*roundMsgStart = []int{len(messages)}
 	}
@@ -281,9 +281,6 @@ func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, l
 	}
 	if pendingImages != nil {
 		*pendingImages = nil
-	}
-	if pendingVideos != nil {
-		*pendingVideos = nil
 	}
 }
 
@@ -333,11 +330,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
 	// 本轮模型能否直接看图:决定 view_image 走「附图进上下文」还是「转调读图模型」
 	actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
-	// 本轮模型能否直接看视频:决定 view_video / 视频附件走「视频进上下文」还是「代看模型」
-	actx = context.WithValue(actx, VideoCapableKey, slices.Contains(cfg.VideoModels, model))
 
 	// 消息序列:早期对话已被压缩为摘要时直接复用(前端 compacted 回传)。
-	messages := BuildAgentMessagesWithMedia(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages, req.VisionVideos)
+	messages := BuildAgentMessagesWithImages(req.History, req.CompactedSummary, req.CompactedCount, req.Prompt, req.VisionImages)
 
 	// 上下文预算:前端解析模型上下文窗口后传入;0 = 按内置窗口表兜底
 	// (与前端 MODEL_CONTEXT_TABLE 同源,见 ResolveContextLimit)
@@ -415,7 +410,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	var (
 		pendingVisionIdx = -1
 		pendingImages    []VisionImage
-		pendingVideos    []VisionVideo
 	)
 
 	for round := 0; ; round++ {
@@ -432,7 +426,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			fixedTokens = estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
 			actx = context.WithValue(actx, ModelKey, model)
 			actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
-			actx = context.WithValue(actx, VideoCapableKey, slices.Contains(cfg.VideoModels, model))
 			// 窗口是模型自身的属性:新模型在设置里配了窗口/输出上限就用它,否则按
 			// 内置窗口表取新模型自己的窗口(与前端同一张表),绝不沿用旧模型的值
 			// (旧窗口更大时会直接超出新模型上限,反之会过早压缩)。
@@ -488,7 +481,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息,
 		// 下标记进 pendingVisionIdx(跨轮状态,见循环外的声明),下次调用成功后降级。
 		var roundImages []VisionImage
-		var roundVideos []VisionVideo
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
@@ -531,7 +523,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
 				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
-				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
+				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃;可检查「标题生成模型」或当前模型是否可用)"
@@ -707,7 +699,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				ctxOverflow := WithCompactReason(actx, "overflow")
 				ctxLogOverflow(req, round, true)
 				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
-					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
+					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
@@ -720,7 +712,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				// 这不是「压缩」而是「抢救」:request 只会有这一次。
 				if pruned, saved := pruneOldToolResults(messages, len(messages), 1); pruned > 0 {
 					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
-					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages, &pendingVideos)
+					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved)})
 					continue
@@ -752,9 +744,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 模型需要再看时照原参数重调 view_image)。
 		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
 		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-			messages[pendingVisionIdx] = mediaPlaceholder(pendingImages, pendingVideos)
+			messages[pendingVisionIdx] = visionImagePlaceholder()
 			pendingVisionIdx = -1
-			pendingImages, pendingVideos = nil, nil
+			pendingImages = nil
 		}
 		totalUsage.PromptTokens += resp.Usage.PromptTokens
 		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
@@ -917,7 +909,6 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			toolCtx = context.WithValue(toolCtx, RequestIdKey, req.RequestId)
 			// view_image 等工具把图片登记到本轮收集器(工具调用结束后统一附图)
 			toolCtx = context.WithValue(toolCtx, AttachImagesKey, &roundImages)
-			toolCtx = context.WithValue(toolCtx, AttachVideosKey, &roundVideos)
 			// show_files 等交付类工具把要展示的文件登记到「本次调用」的收集器
 			// (附件挂在本次 tool_result 事件上,前端渲染成一张文件卡片)
 			var callFiles []Attachment
@@ -971,17 +962,17 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 本轮工具附带的图片/视频:合并成一条 user vision 消息,紧跟在 tool 消息之后
 		// (Chat Completions 的 tool 消息不能带图,只能降级到随后的 user 消息;
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
-		if len(roundImages) > 0 || len(roundVideos) > 0 {
+		if len(roundImages) > 0 {
 			// 上一条附图若还没降级(它那轮调用一直失败重试中),先降掉再追加:
 			// 否则新消息会顶掉待降级下标,旧图就永久留在上下文里了。
 			if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-				messages[pendingVisionIdx] = mediaPlaceholder(pendingImages, pendingVideos)
+				messages[pendingVisionIdx] = visionImagePlaceholder()
 				pendingVisionIdx = -1
-				pendingImages, pendingVideos = nil, nil
+				pendingImages = nil
 			}
-			messages = append(messages, mediaAttachMessage(roundImages, roundVideos))
+			messages = append(messages, mediaAttachMessage(roundImages))
 			pendingVisionIdx = len(messages) - 1
-			pendingImages, pendingVideos = roundImages, roundVideos
+			pendingImages = roundImages
 		}
 
 		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定

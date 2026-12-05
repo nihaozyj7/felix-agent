@@ -24,6 +24,7 @@ var builtinToolLabels = map[string]string{
 	"show_files": "展示文件",
 	"background": "后台任务",
 	"view_image": "读图",
+	// view_video 已随视频能力移除;标签留着只为让历史对话里的旧气泡仍显示中文名
 	"view_video": "看视频",
 	"web_fetch":  "网页抓取",
 	"screenshot": "页面截图",

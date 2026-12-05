@@ -92,7 +92,6 @@ const cancelEdit = () => {
             <span class="flex-1 min-w-0 truncate text-text" :title="q.text">
               {{ q.text }}
               <span v-if="q.images.length" class="text-text-secondary">[{{ q.images.length }} 张图]</span>
-              <span v-if="q.videos && q.videos.length" class="text-text-secondary">[{{ q.videos.length }} 个视频]</span>
               <span v-if="q.files && q.files.length" class="text-text-secondary">[{{ q.files.length }} 个附件]</span>
             </span>
             <button

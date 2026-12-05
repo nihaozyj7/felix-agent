@@ -29,7 +29,7 @@ func TestVisionImageHelpers(t *testing.T) {
 	}
 
 	// 降级消息:纯文本,只留一句占位(不含 base64、不重复图片地址)
-	ph := visionImagePlaceholder(imgs)
+	ph := visionImagePlaceholder()
 	text, ok := ph["content"].(string)
 	if !ok {
 		t.Fatalf("降级消息 content 应为字符串,实际 %T", ph["content"])

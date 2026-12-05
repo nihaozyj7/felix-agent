@@ -83,9 +83,9 @@ func TestSummaryBlockShape(t *testing.T) {
 }
 
 // 摘要 + 图片:ack 插在摘要块与 vision 数组消息之间,数组不被字符串拼接破坏。
-func TestBuildAgentMessagesWithMediaSummaryAck(t *testing.T) {
+func TestBuildAgentMessagesWithImagesSummaryAck(t *testing.T) {
 	imgs := []VisionImage{{Name: "a.png", DataURI: "data:image/png;base64,AA"}}
-	msgs := BuildAgentMessagesWithMedia(nil, "早期摘要", 0, "看看这张图", imgs, nil)
+	msgs := BuildAgentMessagesWithImages(nil, "早期摘要", 0, "看看这张图", imgs)
 	if len(msgs) != 3 {
 		t.Fatalf("消息数 = %d, want 3(摘要块 + ack + vision 数组消息), got %v", len(msgs), msgs)
 	}

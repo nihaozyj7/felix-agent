@@ -48,16 +48,6 @@ type Settings struct {
 	// 读图专用模型:当前对话模型不支持图片输入时,view_image 交给它代看再回填文字结论。
 	// 候选集限定为 VisionModels(必须真能看图);空 = 未配置,view_image 直接报错提示。
 	VisionHelperModel string `json:"visionHelperModel"`
-	// 支持视频输入的模型列表(models 子集):视频以 video_url part 直接进上下文
-	VideoModels []string `json:"videoModels"`
-	// 视频代看模型:当前模型不支持视频输入时,view_video / 视频附件交给它代看,
-	// 再把文字结论回填给当前模型。候选集限定为 VideoModels(必须真能看视频);
-	// 空 = 未配置,此时工具直接报错提示。
-	VideoHelperModel string `json:"videoHelperModel"`
-	// ffmpeg 可执行文件路径(抽帧/合成/转码都靠它);空 = 自动探测 PATH
-	FFmpegPath string `json:"ffmpegPath"`
-	// 视频默认抽帧帧率(与 MiMo video_url.fps 同口径,范围 0.1~10,默认 2)
-	VideoFps float64 `json:"videoFps"`
 	Theme    string  `json:"theme"`         // "dark" | "light"
 	FontFamily        string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed     bool   `json:"codeCollapsed"` // 代码块默认折叠
@@ -139,8 +129,6 @@ func defaultSettings() Settings {
 		NotifyVolume:      100,
 		Models:            []string{},
 		VisionModels:      []string{},
-		VideoModels:       []string{},
-		VideoFps:          defaultVideoFps,
 		CodeCollapsed:     true,
 		PermissionMode:    "auto", // 默认工具自动执行(仅限工作区内写入)
 		ToolPermissions:   map[string]string{},
@@ -350,10 +338,6 @@ func (a *App) loadSettings() Settings {
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
-	cfg.VideoModels = normalizeVideoModels(cfg.VideoModels, cfg.Models)
-	cfg.VideoHelperModel = normalizeVideoHelper(cfg.VideoHelperModel, cfg.VideoModels)
-	cfg.VideoFps = normalizeVideoFps(cfg.VideoFps)
-	cfg.FFmpegPath = strings.TrimSpace(cfg.FFmpegPath)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
@@ -412,45 +396,7 @@ func normalizeVisionHelper(helper string, vision []string) string {
 	return helper
 }
 
-/* ---------------- 视频能力设置 ---------------- */
-
-// defaultVideoFps 视频默认抽帧帧率(与 MiMo video_url.fps 默认值一致)。
-const defaultVideoFps = 2.0
-
-// videoFpsRange 允许的抽帧帧率范围(与 MiMo 文档 fps ∈ [0.1, 10] 一致)。
-const (
-	minVideoFps = 0.1
-	maxVideoFps = 10.0
-)
-
-// normalizeVideoModels 清理视频输入模型列表:去重去空,并只保留 models 中实际存在的项
-// (与 normalizeVisionModels 同规则:用户删掉模型后,其「视频输入」标记不该残留)。
-func normalizeVideoModels(video, models []string) []string {
-	return normalizeVisionModels(video, models)
-}
-
-// normalizeVideoHelper 视频代看模型必须落在 VideoModels 内(必须真能看视频)。
-func normalizeVideoHelper(helper string, video []string) string {
-	helper = strings.TrimSpace(helper)
-	if helper == "" || !slices.Contains(video, helper) {
-		return ""
-	}
-	return helper
-}
-
-// normalizeVideoFps 抽帧帧率兜底:0 = 未设置取默认;越界(0.1~10)夹到边界。
-func normalizeVideoFps(fps float64) float64 {
-	if fps <= 0 {
-		return defaultVideoFps
-	}
-	if fps < minVideoFps {
-		return minVideoFps
-	}
-	if fps > maxVideoFps {
-		return maxVideoFps
-	}
-	return fps
-}
+/* ---------------- 视频能力设置已移除 ---------------- */
 
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
@@ -511,10 +457,6 @@ func (a *App) SaveConfig(cfg Settings) error {
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
-	cfg.VideoModels = normalizeVideoModels(cfg.VideoModels, cfg.Models)
-	cfg.VideoHelperModel = normalizeVideoHelper(cfg.VideoHelperModel, cfg.VideoModels)
-	cfg.VideoFps = normalizeVideoFps(cfg.VideoFps)
-	cfg.FFmpegPath = strings.TrimSpace(cfg.FFmpegPath)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}

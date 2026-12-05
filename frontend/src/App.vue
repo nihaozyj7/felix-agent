@@ -45,7 +45,6 @@ import type {
   PathInspect,
   PickedFile,
   PickedImage,
-  PickedVideo,
   PromptInfo,
   ReplyStats,
   Settings,
@@ -135,7 +134,6 @@ const {
  * 存进旧对话的槽,切回时恢复,避免 A 的附件被发到 B、A 的草稿丢失。实现见 useAttachments。 */
 const {
   pickedImages,
-  pickedVideos,
   pickedFiles,
   attachOrder,
   setLimit: setAttachLimit,
@@ -145,10 +143,8 @@ const {
   clearAttachments,
   removePickedFile,
   removePickedImage,
-  removePickedVideo,
   pickAttachments,
   addPastedImages,
-  addPastedVideos,
   handleDroppedPaths,
   pasteClipboardFiles,
   attachPastedText,
@@ -711,8 +707,6 @@ const sendPrompt = (
     compacted?: { summary: string; count: number };
     /** 随本次请求一起发送的图片(排队发送时来自入队时的快照) */
     images?: PickedImage[];
-    /** 随本次请求一起发送的视频(同上) */
-    videos?: PickedVideo[];
     /** 随本次请求一起发送的文件与文件夹(同上) */
     files?: PickedFile[];
     /** 续写已有气泡(「继续」):复用这条被中断的回复,已完成的段原样保留,
@@ -720,7 +714,7 @@ const sendPrompt = (
     resumeMsgId?: string;
   }
 ) => {
-  const { appendUser, history, isFirst, compacted, images, videos, files, resumeMsgId } = opts;
+  const { appendUser, history, isFirst, compacted, images, files, resumeMsgId } = opts;
   /* 归因打点:一轮回复从这里起步,卡顿发生时能对上「是发送导致的」 */
   perfMark('send');
   /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
@@ -740,7 +734,7 @@ const sendPrompt = (
 
   if (appendUser) {
     /* 附件只留路径与文件名(缩略图渲染时再按 path 取),构造见 utils/streamPayload */
-    const userMsg = buildUserMessage({ id: uid(), time: nowTime(), prompt, images, videos, files });
+    const userMsg = buildUserMessage({ id: uid(), time: nowTime(), prompt, images, files });
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
@@ -1060,7 +1054,7 @@ const sendPrompt = (
             return { ...c, messages: msgs };
           }),
         }));
-        enqueueSend(gConv, gText, [], [], []);
+        enqueueSend(gConv, gText, [], []);
         toastMsg('本轮回复刚好结束,引导已改为排队发送');
         break;
       }
@@ -1150,7 +1144,6 @@ const sendPrompt = (
       compactedSummary: compacted?.summary || '',
       compactedCount,
       images,
-      videos,
       files,
     })
   );
@@ -1163,7 +1156,7 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
   /* 用箭头延迟求值:dispatchSend / stopConvStream / setChat 都在下方定义 */
-  onDispatch: (convId, text, images, videos, files) => dispatchSend(convId, text, images, videos, files),
+  onDispatch: (convId, text, images, files) => dispatchSend(convId, text, images, files),
   onStop: (convId) => stopConvStream(convId),
   /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加),
    * 成功后在气泡列表里留一条带「引导」标记的用户消息 */
@@ -1208,7 +1201,7 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
 
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
 /** 真正发起一轮请求(不做排队判定;队列出队也走这里) */
-const dispatchSend = (convId: string, text: string, images: PickedImage[], videos: PickedVideo[] = [], files: PickedFile[] = []) => {
+const dispatchSend = (convId: string, text: string, images: PickedImage[], files: PickedFile[] = []) => {
   /* 同对话若还有残留流式(例如「立即发送」已先打断),确保其收尾;
    * 跨对话互不影响——其它对话的流式继续在后台执行。 */
   stopConvStream(convId);
@@ -1222,7 +1215,7 @@ const dispatchSend = (convId: string, text: string, images: PickedImage[], video
     prev?.compacted && prev.compacted.count > 0
       ? { summary: prev.compacted.summary || '', count: Math.min(prev.compacted.count, history.length) }
       : undefined;
-  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images, videos, files });
+  sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images, files });
 };
 
 /** 用户发送入口:对话正忙则排队,否则立即发送 */
@@ -1241,16 +1234,15 @@ const sendMessage = (raw: string) => {
 
   /* 附件随消息一起入队/发送,输入区立即清空 */
   const images = pickedImages.value;
-  const videos = pickedVideos.value;
   const files = pickedFiles.value;
   clearAttachments();
 
   if (convBusy(convId)) {
-    const pos = enqueueSend(convId, text, images, videos, files);
+    const pos = enqueueSend(convId, text, images, files);
     toastMsg(`已加入排队(第 ${pos} 条),本轮回复结束后自动发送`);
     return;
   }
-  dispatchSend(convId, text, images, videos, files);
+  dispatchSend(convId, text, images, files);
 };
 
 /* ---------- 消息操作 ---------- */
@@ -1259,10 +1251,6 @@ const sendMessage = (raw: string) => {
  *  模型却看不到会造成割裂)。只需路径与文件名,dataUri 由后端按路径重读。 */
 const imagesOf = (m: ChatMessage): PickedImage[] =>
   (m.images || []).map((i) => ({ path: i.path, name: i.name, dataUri: '', error: '' }));
-
-/** 已发送消息里的视频附件(重新回答/继续时随请求重发,规则同图片)。 */
-const videosOf = (m: ChatMessage): PickedVideo[] =>
-  (m.videos || []).map((v) => ({ path: v.path, name: v.name, thumb: '', durationSec: 0, error: '' }));
 
 /** 已发送消息里的文件/文件夹附件(重新回答/重新生成/继续时随请求重发,规则同图片)。 */
 const filesOf = (m: ChatMessage): PickedFile[] =>
@@ -1297,7 +1285,6 @@ const regenerate = (convId: string, aiMsgId: string) => {
     history,
     isFirst: false,
     images: userMsg ? imagesOf(userMsg) : [],
-    videos: userMsg ? videosOf(userMsg) : [],
     files: userMsg ? filesOf(userMsg) : [],
   });
 };
@@ -1324,7 +1311,6 @@ const reanswer = (convId: string, userMsgId: string) => {
     history,
     isFirst: false,
     images: imagesOf(conv.messages[idx]),
-    videos: videosOf(conv.messages[idx]),
     files: filesOf(conv.messages[idx]),
   });
 };
@@ -1366,7 +1352,6 @@ const continueReply = (convId: string, aiMsgId: string) => {
     history,
     isFirst: false,
     images: imagesOf(userMsg),
-    videos: videosOf(userMsg),
     files: filesOf(userMsg),
     resumeMsgId: aiMsgId,
   });
@@ -1940,8 +1925,6 @@ const toggleTheme = () =>
       :on-attach="pickAttachments"
       :attachments="pickedImages"
       :on-remove-attachment="removePickedImage"
-      :videos="pickedVideos"
-      :on-remove-video="removePickedVideo"
       :files="pickedFiles"
       :attach-order="attachOrder"
       :on-remove-file="removePickedFile"
@@ -1949,7 +1932,6 @@ const toggleTheme = () =>
       :on-paste-text="attachPastedText"
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
-      :on-paste-videos="addPastedVideos"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
       :on-reveal-attachment="(path: string) => void revealAttachment(path)"
       :on-read-attachment="readAttachment"

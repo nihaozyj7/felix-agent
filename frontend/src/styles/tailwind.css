@@ -681,7 +681,6 @@
   }
   /* 图标只按类别换色(与气泡里工具条「只染圆点」同一纪律) */
   .attach-chip-image .attach-chip-icon { color: var(--status); }
-  .attach-chip-video .attach-chip-icon { color: var(--success); }
   .attach-chip-dir .attach-chip-icon { color: var(--warning); }
   .attach-chip-name {
     @apply min-w-0 truncate;
@@ -1711,7 +1710,6 @@
     color: var(--status);
   }
   .model-tr .mt-col-vision { @apply flex justify-start pl-[2px]; }
-  .model-tr .mt-col-video { @apply flex justify-start pl-[2px]; }
   .model-tr .mt-col-ops { @apply flex items-center justify-start gap-0.5; }
   .mt-btn { @apply w-6 h-6; }
   .mt-btn:disabled { @apply cursor-default opacity-100; }

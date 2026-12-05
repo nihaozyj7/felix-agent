@@ -9,7 +9,6 @@ import type {
   MCPServer,
   PathInspect,
   PickedImage,
-  PickedVideo,
   PromptInfo,
   Settings,
   Skill,
@@ -49,7 +48,6 @@ export interface WailsStreamRequest {
   /** 本次请求附加的图片(本地路径;Go 端按模型是否支持图片决定直发/落临时目录) */
   images?: { path: string; name: string }[];
   /** 本次请求附加的视频(本地路径;Go 端按模型是否支持视频决定抽帧直发/落临时目录) */
-  videos?: { path: string; name: string }[];
   /** 本次请求附加的文件与文件夹(本地路径;Go 端只把路径清单前置进 prompt) */
   files?: { path: string; name: string; isDir: boolean }[];
 }
@@ -341,8 +339,6 @@ declare global {
           PasteClipboardAttachments: (convId: string) => Promise<ClipboardAttachments>;
           /** 把剪贴板图片(data URI)落盘为对话附件,返回附件信息 */
           SavePastedImage: (convId: string, dataUri: string, name: string) => Promise<PickedImage>;
-          /** 把剪贴板视频(data URI)落盘为对话附件,返回附件信息(含首帧缩略图与时长) */
-          SavePastedVideo: (convId: string, dataUri: string, name: string) => Promise<PickedVideo>;
           /** 把粘贴的大段纯文本落盘为对话工作区文件,返回附件信息(消息里只带路径,见 paste_text.go) */
           SavePastedText: (convId: string, text: string) => Promise<PickedFile>;
           /* 工作区 */

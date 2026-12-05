@@ -71,13 +71,12 @@ func TestHandleDroppedPathsLimit(t *testing.T) {
 	}
 }
 
-// TestHandleDroppedPathsVideo 拖放视频:进视频附件(路径/名字正确),探测失败不影响附件本身,
-// 其它文件仍按路径返回。
-func TestHandleDroppedPathsVideo(t *testing.T) {
+// TestHandleDroppedPathsVideoAsFile 视频文件不再单独分流:与其它文件一样按路径返回
+// (视频输入能力已移除,模型只能把 .mp4 当普通文件处理)。
+func TestHandleDroppedPathsVideoAsFile(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir()) // 附件目录落在临时区
 	a := newTestApp(t)
 	dir := t.TempDir()
-	// 内容不是真视频:探测时长/缩略图会失败,但附件仍应被接收
 	clip := filepath.Join(dir, "clip.mp4")
 	if err := os.WriteFile(clip, []byte("fake-video"), 0o644); err != nil {
 		t.Fatal(err)
@@ -88,30 +87,14 @@ func TestHandleDroppedPathsVideo(t *testing.T) {
 	}
 
 	res := a.HandleDroppedPaths("conv1", []string{clip, clip, txt})
-	if len(res.Videos) != 1 || res.Videos[0].Path != clip {
-		t.Fatalf("视频应作为视频附件原样返回原路径(不复制)且只出现一次,实际 %+v", res.Videos)
-	}
-	if res.Videos[0].Name != "clip.mp4" {
-		t.Fatalf("视频名不对:%+v", res.Videos[0])
-	}
 	if len(res.Images) != 0 {
 		t.Fatalf("视频不应进图片附件,实际 %+v", res.Images)
 	}
-	if len(res.Paths) != 1 || res.Paths[0] != txt {
-		t.Fatalf("其它文件仍应作为路径返回,实际 %v", res.Paths)
+	if len(res.Paths) != 2 {
+		t.Fatalf("视频与文本都应作为路径返回(同一路径只出现一次),实际 %v", res.Paths)
 	}
-}
-
-// TestIsVideoPath 视频扩展名判定(大小写不敏感,与文件对话框的过滤一致)。
-func TestIsVideoPath(t *testing.T) {
-	cases := map[string]bool{
-		"a.mp4": true, "b.MOV": true, "c.mkv": true, "d.webm": true, "e.avi": true,
-		"f.flv": true, "g.m4v": true, "h.txt": false, "i.png": false, "j": false,
-	}
-	for name, want := range cases {
-		if got := isVideoPath(name); got != want {
-			t.Errorf("isVideoPath(%q) = %v, want %v", name, got, want)
-		}
+	if res.Paths[0] != clip || res.Paths[1] != txt {
+		t.Fatalf("路径顺序不对:%v", res.Paths)
 	}
 }
 

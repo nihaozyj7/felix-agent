@@ -1,13 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"felix/video"
 )
 
 /* ================= 拖放文件/文件夹 =================
@@ -17,8 +14,7 @@ import (
  * 拖放结束通过 wails:file-drop 事件把真实路径交给前端;前端把路径列表
  * 回传本文件的 HandleDroppedPaths 做分流:
  *   - 图片文件 → 读成 data URI,作为输入区图片附件(发送时只发路径)
- *   - 视频文件 → 探测时长 + 抽首帧缩略图,作为输入区视频附件(发送时只附路径)
- *   - 其它文件 / 文件夹 → 作为文件附件(只带路径,发送时由模型自行决定用 ls/read 查看)
+ *   - 其它文件 / 文件夹(含视频)→ 作为文件附件(只带路径,发送时由模型自行决定用 ls/read 查看)
  *
  * 附件按钮(PickAttachments)与剪贴板粘贴(PasteClipboardAttachments)共用同一套分流规则。
  */
@@ -30,8 +26,6 @@ const maxDropItems = 200
 type DroppedPaths struct {
 	// Images 图片文件(已读取预览 data URI),前端追加到输入区附件
 	Images []PickedImage `json:"images"`
-	// Videos 视频文件(含首帧缩略图与时长),前端追加到输入区视频附件
-	Videos []PickedVideo `json:"videos"`
 	// Files 文件与文件夹附件(只带路径与名称,不预读内容)
 	Files []PickedFile `json:"files"`
 	// Paths 其它文件与文件夹的绝对路径(与 Files 同源,供旧调用方使用)
@@ -65,7 +59,7 @@ func (a *App) HandleDroppedPaths(convId string, paths []string) DroppedPaths {
 	return a.classifyPaths(convId, paths)
 }
 
-// classifyPaths 按扩展名把一批本地路径分流成「图片附件 / 视频附件 / 待插入路径」。
+// classifyPaths 按扩展名把一批本地路径分流成「图片附件 / 待插入路径」。
 // 拖放(HandleDroppedPaths)与文件对话框选择(PickAttachments)共用同一套规则,
 // 保证两条入口的行为完全一致。
 //
@@ -77,10 +71,6 @@ func (a *App) HandleDroppedPaths(convId string, paths []string) DroppedPaths {
 func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 	out := DroppedPaths{}
 	seen := make(map[string]bool, len(paths))
-	// 视频探测(时长/缩略图)只在真的拖入视频时才建工具,避免无谓的 ffmpeg 查找
-	var videoTool video.Tool
-	var videoToolErr error
-	videoToolReady := false
 	for i, raw := range paths {
 		if i >= maxDropItems {
 			out.Errors = append(out.Errors, "条目超过 "+strconv.Itoa(maxDropItems)+" 个,其余已忽略")
@@ -110,30 +100,6 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 			out.addFile(abs, true)
 			continue
 		}
-		if isVideoPath(abs) {
-			if info.Size() > video.MaxSourceBytes {
-				out.Errors = append(out.Errors, filepath.Base(abs)+":"+fmt.Sprintf("视频超过 %d MB 上限", video.MaxSourceBytes>>20))
-				continue
-			}
-			// 不复制:直接用原绝对路径(用户要求「只附带地址」)。
-			// 代价是用户移动/删除文件后路径失效,但省掉一份与源文件同体积的副本。
-			if !videoToolReady {
-				videoTool, videoToolErr = video.NewTool(a.loadSettings().FFmpegPath)
-				videoToolReady = true
-			}
-			pv := PickedVideo{Path: abs, Name: filepath.Base(abs)}
-			if videoToolErr == nil {
-				// 探测带超时:ffmpeg 卡住时不能让附件流程挂死(缩略图为空即可)
-				probeCtx, cancel := videoProbeContext()
-				if probed, perr := videoTool.Probe(probeCtx, abs); perr == nil {
-					pv.DurationSec = probed.Duration.Seconds()
-				}
-				cancel()
-				pv.Thumb = videoThumbnail(videoTool, abs)
-			}
-			out.Videos = append(out.Videos, pv)
-			continue
-		}
 		if !isImagePath(abs) {
 			out.addFile(abs, false)
 			continue
@@ -155,15 +121,6 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 func isImagePath(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
-		return true
-	}
-	return false
-}
-
-// isVideoPath 按扩展名判断是否视频(与 attachpick.go 文件对话框的 videoExtensions 保持一致)。
-func isVideoPath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv":
 		return true
 	}
 	return false
