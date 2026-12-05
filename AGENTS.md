@@ -23,6 +23,7 @@ cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思考程度(先 wails build -o felix-verify.exe)
 node scripts/e2e-sidebar-elapsed.mjs # 端到端:执行中的对话项右侧显示实时耗时 mm:ss、结束后回到对话时间
 node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层的分类标签在标题栏内贴左、关闭按钮贴右
+node scripts/e2e-sidebar-project-groups.mjs # 端到端:项目分区排序用 FLIP 动画、展开态最多列 5 个对话其余折叠可展开
 ```
 
 > 端到端验证怎么做到「不碰用户数据」:脚本把 APPDATA 指到临时目录(应用数据目录由 `os.UserConfigDir()` 决定,于是设置/对话/uistate 全在临时区),模型指向脚本内置的假 OpenAI 服务;界面操作经 `selftest.go` 的 `FELIX_SELFTEST_JS` 注入执行(外部键鼠事件进不了 WebView2),不设该变量时是空操作。
