@@ -425,7 +425,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	lastPromptTokens := 0
 	lastPromptMsgCount := 0
 	// 待降级的工具附图消息:模型调用成功后把这条消息原地降级为一行占位,
-	// 图片/视频的 base64 只活一轮。这三个状态必须跨轮存活 —— 降级发生在
+	// 图片的 base64 只活一轮。这三个状态必须跨轮存活 —— 降级发生在
 	// 「下一轮调用成功之后」,若在每轮开头重置,pendingVisionIdx 永远是 -1,
 	// 降级代码从不执行,附图就一直堆在 messages 里:token 估算按固定值计看不见
 	// 这层体积,请求体却随轮数线性膨胀(实测长循环累积几十张 2MB 截图,把网关的
@@ -547,6 +547,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
 				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
 				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
+				// 消息列表已被改写,上面的估算作废,按压缩后的规模重算
+				estMsgs = EstimateMessagesTokens(messages)
 				note := ",旧对话已摘要化"
 				if summary == "" {
 					note = "(摘要生成失败,旧消息已直接丢弃;可检查「标题生成模型」或当前模型是否可用)"
@@ -560,14 +562,16 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					CoveredCount: covered})
 			}
 		}
-		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器
-		estForCall := EstimateMessagesTokens(messages) + fixedTokens
+		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器。
+		// 复用上面的 estMsgs:没有压缩时它就是同一份输入的估算结果,
+		// 重算一遍只是白烧 CPU(20 万字符量级时单次数百微秒~毫秒)。
+		estForCall := estMsgs + fixedTokens
 		// 记录上下文压力(0~1):宿主据此缩放工具结果回填的预览长度,
 		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
 		if msgBudget > 0 {
 			SetContextPressure(float64(estForCall-fixedTokens) / float64(msgBudget))
 		}
-		// 请求体体积护栏:附图/视频以 base64 data URI 内联在消息里,token 估算按固定值
+		// 请求体体积护栏:附图以 base64 data URI 内联在消息里,token 估算按固定值
 		// 计完全看不见这层体积(一张 1.5MB 截图 ≈ 2MB 请求体),只有真实序列化才知道。
 		// 即便「媒体只活一轮」已生效,单轮内并行调用多个截图/读图工具也可能一次塞进
 		// 十几张图。越过上限就把最老的媒体消息降级为占位(保留最近一条),否则会被
@@ -583,7 +587,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				if trimmed > 0 {
 					ctxLogMediaTrim(req, round, trimmed, before)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图/视频(需要时重新调用工具查看)", trimmed)})
+						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed)})
 				}
 			}
 		}
@@ -999,7 +1003,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			roundResults = append(roundResults, ev.Result)
 		}
 
-		// 本轮工具附带的图片/视频:合并成一条 user vision 消息,紧跟在 tool 消息之后
+		// 本轮工具附带的图片:合并成一条 user vision 消息,紧跟在 tool 消息之后
 		// (Chat Completions 的 tool 消息不能带图,只能降级到随后的 user 消息;
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
 		if len(roundImages) > 0 {
