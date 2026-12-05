@@ -42,6 +42,7 @@ import { perfMark, startPerfProbe } from './utils/perfProbe';
 import type {
   ChatMessage,
   Conversation,
+  GuideNote,
   HistoryMode,
   PathInspect,
   PickedFile,
@@ -1053,7 +1054,9 @@ const sendPrompt = (
         }
         break;
       case 'guidance':
-        /* agent:引导已被模型下一次请求消费(投递时已给过提示,这里不再打扰) */
+        /* agent:引导已被模型下一次请求消费(投递时已给过提示,这里不再打扰);
+         * 顺手丢掉它的附件备份,免得备份表只增不减 */
+        dropGuided(ev.convId || convId, ev.content || '');
         break;
       case 'guidance_lost': {
         /* agent:引导投递后本轮恰好结束,没能进入模型上下文 → 撤掉刚插的气泡,
@@ -1067,14 +1070,21 @@ const sendPrompt = (
             if (c.id !== gConv) return c;
             const msgs = c.messages.map((m) => {
               if (!m.guides || !m.guides.length) return m;
-              const gi = m.guides.map((g) => g.text === gText).lastIndexOf(true);
+              /* note.key 是实际注入给模型的完整文本(含附件清单),用它对照事件内容;
+               * 旧数据没有 key,回退比对正文 */
+              const gi = m.guides.map((g) => (g.key || g.text) === gText).lastIndexOf(true);
               if (gi < 0) return m;
               return { ...m, guides: m.guides.filter((_, i) => i !== gi) };
             });
             return { ...c, messages: msgs };
           }),
         }));
-        enqueueSend(gConv, gText, [], [], []);
+        /* 取回投递时的原始快照:退回排队的必须是「正文 + 原附件」,
+         * 而不是拼了路径清单的注入文本(否则重新发送会重复一份清单) */
+        {
+          const backed = takeGuided(gConv, gText);
+          enqueueSend(gConv, backed?.text ?? gText, backed?.images ?? [], backed?.videos ?? [], backed?.files ?? []);
+        }
         toastMsg('本轮回复刚好结束,引导已改为排队发送');
         break;
       }
@@ -1178,7 +1188,7 @@ const sendPrompt = (
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
@@ -1186,17 +1196,27 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
   onDispatch: (convId, text, images, videos, files) => dispatchSend(convId, text, images, videos, files),
   onStop: (convId) => stopConvStream(convId),
   /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加),
-   * 成功后在气泡列表里留一条带「引导」标记的用户消息 */
-  onGuide: async (convId, text) => {
+   * 成功后在气泡列表里留一条带「引导」标记的用户消息。
+   * 附件与普通发送同构:只把本地路径清单拼进引导文本,由模型自行 read / view_image。
+   * 返回实际注入的完整文本(前端用它与 guidance_lost 事件对上号);null = 没有运行中的回复 */
+  onGuide: async (convId, text, images, videos, files) => {
     const goApi = window.go?.main?.App;
-    if (!goApi?.InjectGuidance) return false;
+    if (!goApi?.InjectGuidance) return null;
+    let injected = '';
     let ok = false;
     try {
-      ok = await goApi.InjectGuidance(convId, text);
+      [injected, ok] = await goApi.InjectGuidance(
+        convId,
+        text,
+        (images || []).map((p) => ({ path: p.path, name: p.name })),
+        (videos || []).map((p) => ({ path: p.path, name: p.name })),
+        (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }))
+      );
     } catch {
-      return false;
+      return null;
     }
-    if (!ok) return false;
+    if (!ok || !injected) return null;
+    const attachCount = (images?.length || 0) + (videos?.length || 0) + (files?.length || 0);
     /* 引导属于「这一轮」而不是一轮新的用户输入:挂到该对话正在进行的那条 AI 回复上,
      * 在它的气泡内渲染成一行提示(见 MessageItem 的 msg-guides),不留独立用户气泡。 */
     setChat((s) => ({
@@ -1216,13 +1236,20 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
         }
         if (target < 0) target = fallback;
         if (target < 0) return c;
-        const note = { text, time: nowTime(), ts: Date.now() };
+        const note: GuideNote = {
+          text,
+          time: nowTime(),
+          ts: Date.now(),
+          /* key = 实际注入文本:guidance_lost 事件带的是它,靠它把这条记录找回 */
+          key: injected,
+          ...(attachCount ? { attachCount } : {}),
+        };
         msgs[target] = { ...msgs[target], guides: [...(msgs[target].guides || []), note] };
         return { ...c, messages: msgs };
       }),
     }));
-    toastMsg('引导已投递,模型下一次请求时生效');
-    return true;
+    toastMsg(attachCount ? `引导已投递(含 ${attachCount} 个附件),模型下一次请求时生效` : '引导已投递,模型下一次请求时生效');
+    return injected;
   },
 });
 

@@ -44,8 +44,9 @@ export interface UseSendQueueOptions {
   onDispatch: (convId: string, text: string, images: PickedImage[], videos: PickedVideo[], files: PickedFile[]) => void;
   /** 打断某对话的流(引导无处可投、退回直接发送时用) */
   onStop: (convId: string) => void;
-  /** 把引导投递给该对话正在进行的请求;false = 当前没有运行中的回复 */
-  onGuide: (convId: string, text: string) => Promise<boolean>;
+  /** 把引导投递给该对话正在进行的请求(附件随行:附件只把路径清单拼进引导文本);
+   *  返回实际注入的文本,null = 当前没有运行中的回复 */
+  onGuide: (convId: string, text: string, images: PickedImage[], videos: PickedVideo[], files: PickedFile[]) => Promise<string | null>;
 }
 
 let seq = 0;
@@ -54,6 +55,12 @@ const queueId = () => `queue-${Date.now()}-${seq++}`;
 export function useSendQueue(opts: UseSendQueueOptions) {
   /* 持久化:写节流 800ms,流式期间队列变化不频繁,停顿后落盘一次即可 */
   const [msgQueues, setMsgQueues] = useLocalStorage<Record<string, QueuedSend[]>>('wrc-send-queue', {}, 800);
+
+  /* 已投递出去的引导(键:对话 id + 实际注入文本)→ 原始消息快照(含附件)。
+   * 本轮若恰好结束(guidance_lost),退回排队时用它把附件一并带回,
+   * 否则用户带着附件的那条引导会变成一条只有正文的排队消息。只在内存里,不持久化。 */
+  const guidedItems = new Map<string, QueuedSend>();
+  const guideKey = (convId: string, injected: string) => `${convId}\u0000${injected}`;
 
   /* 读到旧数据时先洗一遍:早期版本会把 dataUri/thumb 一起写进来 */
   const cleaned: Record<string, QueuedSend[]> = {};
@@ -128,31 +135,48 @@ export function useSendQueue(opts: UseSendQueueOptions) {
   /**
    * 把某条排队消息改为「引导」投递:不打断本轮(上下文与已生成内容都保留),
    * 引擎在模型下一次请求前把它作为 user 消息追加进消息序列。
+   * 带附件也能作为引导:附件与普通发送同构,只把本地路径清单拼进引导文本
+   * (不复制、不预读,由模型自行决定 read / view_image)。
    *
    * 返回:
    *   guided — 已投递,模型下一轮就会读到;
    *   sent   — 本轮其实已经结束(没有可投递的请求),退回原来的「立即发送」语义;
-   *   kept   — 带附件(附件必须靠新一轮请求才发得出去),消息留在队列里。
+   *   kept   — 取不到这条排队消息(已被移出),什么都没做。
    */
   const guideQueued = async (convId: string, queueId: string): Promise<'guided' | 'sent' | 'kept'> => {
     const item = queuedFor(convId).find((q) => q.id === queueId);
     if (!item) return 'kept';
-    const hasAttach = item.images.length > 0 || (item.videos?.length ?? 0) > 0 || (item.files?.length ?? 0) > 0;
-    if (hasAttach) {
-      opts.onNotify('这条消息带附件,无法作为引导;等本轮结束后会正常发出');
-      return 'kept';
-    }
+    const images = item.images || [];
+    const videos = item.videos || [];
+    const files = item.files || [];
     takeQueued(convId, queueId);
-    const delivered = await opts.onGuide(convId, item.text);
-    if (delivered) return 'guided';
+    const injected = await opts.onGuide(convId, item.text, images, videos, files);
+    if (injected) {
+      /* 留一份原始快照:本轮若恰好结束(guidance_lost),退回排队时附件还能一起发出 */
+      guidedItems.set(guideKey(convId, injected), { ...item, images, videos, files });
+      return 'guided';
+    }
     /* 没有运行中的请求:引导无处可投,按「立即发送」发出这条消息 */
     if (convBusy(convId)) opts.onStop(convId);
-    opts.onDispatch(convId, item.text, item.images, item.videos, item.files || []);
+    opts.onDispatch(convId, item.text, images, videos, files);
     return 'sent';
+  };
+
+  /** 引导被模型消费:丢掉它的备份 */
+  const dropGuided = (convId: string, injected: string) => {
+    guidedItems.delete(guideKey(convId, injected));
+  };
+
+  /** 取出并删除某条引导的备份(guidance_lost 退回排队时取回原始附件) */
+  const takeGuided = (convId: string, injected: string): QueuedSend | null => {
+    const k = guideKey(convId, injected);
+    const item = guidedItems.get(k) ?? null;
+    guidedItems.delete(k);
+    return item;
   };
 
   /** 删除对话时一并丢弃它的排队消息 */
   const clearQueue = (convId: string) => setQueue(convId, []);
 
-  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, clearQueue };
+  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue };
 }

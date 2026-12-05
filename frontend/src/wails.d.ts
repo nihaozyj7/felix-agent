@@ -320,8 +320,16 @@ declare global {
           StartStream: (req: WailsStreamRequest) => void;
           StopStream: (requestId: string) => void;
           /** 引导注入:把一条纠错消息投递给该对话正在进行的回复(不打断本轮,
-           *  引擎在模型下一次请求前作为 user 消息追加);false = 当前没有运行中的回复 */
-          InjectGuidance: (convId: string, text: string) => Promise<boolean>;
+           *  引擎在模型下一次请求前作为 user 消息追加);附件与普通发送同构,只把
+           *  本地路径清单拼进引导文本。返回 [实际注入文本, 是否投递成功],
+           *  ok=false 表示当前没有运行中的回复(调用方退回普通发送) */
+          InjectGuidance: (
+            convId: string,
+            text: string,
+            images: { path: string; name: string }[],
+            videos: { path: string; name: string }[],
+            files: { path: string; name: string; isDir?: boolean }[]
+          ) => Promise<[string, boolean]>;
           /** 关闭保护:有进行中的任务时宿主拦下关闭,用户确认「仍然关闭」后调用本方法放行 */
           ConfirmQuit: () => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
