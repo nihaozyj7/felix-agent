@@ -32,13 +32,13 @@ const compactOneShotHeadroom = 0.8
 // runCompactOneShot 一次调用把待压缩原文压成自由 markdown 纪要。
 // 成功返回 (摘要, segs, nil);原文过大返回 compactTooLarge;无内容返回
 // compactNothingToDo;模型/解析失败返回错误(调用方据此降级到子 agent)。
-func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (string, []compactSegment, error) {
+func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (string, []compactSegment, string, error) {
 	if opt.Messages == nil || len(*opt.Messages) == 0 {
-		return "", nil, compactNothingToDo
+		return "", nil, "", compactNothingToDo
 	}
 	segs, _ := buildCompactSegments(*opt.Messages)
 	if len(segs) == 0 {
-		return "", nil, fmt.Errorf("%w(当前模型消息 %d 条,最近 %d 个回合会被保底保留)",
+		return "", nil, "", fmt.Errorf("%w(当前模型消息 %d 条,最近 %d 个回合会被保底保留)",
 			compactNothingToDo, len(*opt.Messages), compactKeepTurns)
 	}
 	cfg := a.loadSettings()
@@ -47,7 +47,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 		model = strings.TrimSpace(cfg.DefaultModel)
 	}
 	if model == "" {
-		return "", nil, errors.New("没有可用的压缩模型")
+		return "", nil, "", errors.New("没有可用的压缩模型")
 	}
 
 	// 确定性瘦身:工具结果压成一行指针、工具调用一行、长正文保首尾。
@@ -61,7 +61,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	// 上即使瘦身后很小,也可能仍然超窗。
 	window := modelCtxLimit(cfg, model)
 	if window > 0 && float64(inTokens) > float64(window)*compactOneShotHeadroom {
-		return "", nil, fmt.Errorf("%w:瘦身后约 %d token,模型窗口 %d",
+		return "", nil, "", fmt.Errorf("%w:瘦身后约 %d token,模型窗口 %d",
 			compactTooLarge, inTokens, window)
 	}
 	if inTokens > 0 && inTokens <= compactDigestDirectMaxTokens {
@@ -75,7 +75,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 			opt.OnProgress(compactProgress{Log: fmt.Sprintf("▸ 确定性瘦身 · %d 段 · ≈ %d → %d tokens · 0 模型调用",
 				len(segs), rawTokens, inTokens)})
 		}
-		return digest, segs, nil
+		return digest, segs, compactModeDigest, nil
 	}
 
 	system := promptText("compact_oneshot", map[string]any{
@@ -98,7 +98,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 		if opt.OnProgress != nil {
 			opt.OnProgress(compactProgress{Log: "✗ 单次摘要失败:" + err.Error()})
 		}
-		return "", nil, err
+		return "", nil, "", err
 	}
 	summary := strings.TrimSpace(contentOf(resp.Message))
 	if opt.OnProgress != nil {
@@ -112,9 +112,9 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 		opt.OnProgress(compactProgress{Log: "· 未输出 <state_snapshot> 标签,按纯文本纪要处理"})
 	}
 	if snapshot == "" {
-		return "", nil, errors.New("单次摘要返回空内容")
+		return "", nil, "", errors.New("单次摘要返回空内容")
 	}
-	return snapshot, segs, nil
+	return snapshot, segs, compactModeOneShot, nil
 }
 
 /* ---------------- 结构化快照 ---------------- */

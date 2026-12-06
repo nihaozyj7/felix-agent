@@ -33,8 +33,8 @@ func toolRoundTrip(id, result string) []map[string]any {
 // 写回必须精确删掉被压段(旧摘要块 + 最早的回合),而不是错位删到别的消息。
 func TestApplyCompactSummaryWithPriorSummary(t *testing.T) {
 	msgs := []map[string]any{
-		agent.SummaryBlock("旧摘要正文"), agent.SummaryAckMessage(),
-		userMsg("回合一"), assistantMsg("回复一"),
+		agent.SummaryBlock(strings.Repeat("旧摘要正文。", 200)), agent.SummaryAckMessage(),
+		userMsg("回合一:" + strings.Repeat("需求。", 100)), assistantMsg("回复一"),
 		userMsg("回合二"), assistantMsg("回复二"),
 		userMsg("回合三"), assistantMsg("回复三"),
 	}
@@ -45,7 +45,7 @@ func TestApplyCompactSummaryWithPriorSummary(t *testing.T) {
 	if keepFrom != 4 {
 		t.Errorf("keepFrom = %d, want 4(最近两个回合保留)", keepFrom)
 	}
-	removed, covered := applyCompactSummary(context.Background(), &msgs, segs, "新摘要正文")
+	removed, covered, _ := applyCompactSummary(context.Background(), &msgs, segs, "新摘要正文")
 	if removed != 4 {
 		t.Errorf("删除条数 = %d, want 4(旧摘要块 + 确认 + 最早回合两条)", removed)
 	}
@@ -243,7 +243,34 @@ func TestPruneCompactNotes(t *testing.T) {
 	}
 }
 
-// TestPreserveUserVerbatim 被压缩区间的用户原话必须逐字保留:
+// TestCompactRollbackWhenInflated 压缩后占用没下降时回滚、历史保持原样:
+// 摘要写得比原文还长(或原文本就短)时,拿更大的上下文继续跑是最差结局。
+func TestCompactRollbackWhenInflated(t *testing.T) {
+	msgs := []map[string]any{
+		userMsg("需求A"), assistantMsg("好"),
+		userMsg("需求B"), assistantMsg("好"),
+		userMsg("需求C"), assistantMsg("好"),
+	}
+	segs, _ := buildCompactSegments(msgs)
+	if len(segs) != 1 {
+		t.Fatalf("测试前置:段数 = %d, want 1", len(segs))
+	}
+	orig := len(msgs)
+	removed, covered, applied := applyCompactSummary(context.Background(), &msgs, segs,
+		strings.Repeat("很长的摘要正文。", 2000))
+	if !applied.Inflated || removed != 0 || covered != 0 {
+		t.Fatalf("inflated=%v removed=%d covered=%d, want true/0/0", applied.Inflated, removed, covered)
+	}
+	if applied.AfterTokens != applied.BeforeTokens {
+		t.Errorf("回滚后 AfterTokens(%d) 应等于 BeforeTokens(%d)", applied.AfterTokens, applied.BeforeTokens)
+	}
+	if len(msgs) != orig {
+		t.Errorf("回滚后消息条数 = %d, want %d", len(msgs), orig)
+	}
+	if c, _ := msgs[0]["content"].(string); c != "需求A" {
+		t.Errorf("回滚后首条消息被改动:%q", c)
+	}
+}
 // 摘要是对过程的改写,用户自己说的话(硬约束、偏好、否定项)不能被改写或省略,
 // 否则接手方会按错的前提做事。摘要块虽然也是 user 角色,但不是用户原话。
 func TestPreserveUserVerbatim(t *testing.T) {
@@ -253,7 +280,13 @@ func TestPreserveUserVerbatim(t *testing.T) {
 		agent.SummaryBlock("(旧摘要,不该被当成用户原话)"),
 		userMsg("第二轮:用中文回答"),
 	}
-	got := preserveUserVerbatim("", removed, compactUserKeepMaxTokens)
+	got, n := preserveUserVerbatim("", removed, compactUserKeepMaxTokens)
+	if n != 2 {
+		t.Errorf("保留条数 = %d, want 2", n)
+	}
+	if n != 2 {
+		t.Errorf("保留条数 = %d, want 2", n)
+	}
 	if !strings.Contains(got, "不要动 prompts/base 段") || !strings.Contains(got, "用中文回答") {
 		t.Fatalf("用户原话未逐字保留:\n%s", got)
 	}
@@ -264,15 +297,15 @@ func TestPreserveUserVerbatim(t *testing.T) {
 		t.Errorf("保留的原话应按时间顺序: %d, %d", i, j)
 	}
 	// 预算紧时只留最新的原话(越近的原话越可能仍约束当前任务)
-	tight := preserveUserVerbatim("", removed, 12)
+	tight, _ := preserveUserVerbatim("", removed, 12)
 	if strings.Contains(tight, "不要动 prompts/base 段") && !strings.Contains(tight, "用中文回答") {
 		t.Errorf("预算不足时应优先保留最新的用户原话:\n%s", tight)
 	}
-	if preserveUserVerbatim("", removed, 0) != "" {
+	if s, _ := preserveUserVerbatim("", removed, 0); s != "" {
 		t.Error("预算为 0 时不应保留任何原话")
 	}
 	// 已有正文逐字包含的原话不再重复追加(确定性瘦身产物里本就含用户原文)
-	if got := preserveUserVerbatim("第二轮:用中文回答", removed, compactUserKeepMaxTokens); got == "" {
+	if got, _ := preserveUserVerbatim("第二轮:用中文回答", removed, compactUserKeepMaxTokens); got == "" {
 		t.Error("未包含的那条原话仍应保留")
 	} else if strings.Contains(got, "用中文回答") {
 		t.Errorf("已包含的原话不应重复追加:\n%s", got)

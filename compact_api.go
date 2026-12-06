@@ -96,7 +96,7 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 	baseURL, apiKey := cfg.APIServer, cfg.APIKey
 	opt.BaseURL, opt.APIKey = baseURL, apiKey
 
-	summary, segs, err := a.runCompactAgent(ctx, opt)
+	summary, segs, mode, err := a.runCompactAgent(ctx, opt)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			a.progressCompactSession(convId, compactProgress{Log: "✗ 已取消压缩"})
@@ -108,16 +108,28 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 		return ContextCompressResult{}, err
 	}
 	// 只统计覆盖量,不落盘改对话(前端持有权威历史)
-	removed, covered := applyCompactSummary(ctx, &msgs, segs, summary)
+	removed, covered, applied := applyCompactSummary(ctx, &msgs, segs, summary)
+	model := firstNonEmpty(resolveCompactionModel(cfg, opt.CurrentModel), cfg.DefaultModel)
+	appendCompactRecord(convId, CompactRecord{
+		Mode: mode, BeforeTokens: applied.BeforeTokens, AfterTokens: applied.AfterTokens,
+		DurationMs: time.Since(started).Milliseconds(), KeptUserMsgs: applied.KeptUserMsgs,
+		Segments: applied.Segments, SummaryRunes: applied.SummaryRunes,
+		Model: model, Inflated: applied.Inflated,
+	})
 	if removed == 0 {
-		err := errors.New("没有可压缩的旧回合(历史太短,都已落在保留范围内)")
+		msg := "没有可压缩的旧回合(历史太短,都已落在保留范围内)"
+		if applied.Inflated {
+			// 压缩后占用没降反升:回滚且明确告知,别让用户以为压缩坏了
+			msg = "压缩后占用没有下降(摘要过长或原文本身较短),已保留原历史"
+		}
+		err := errors.New(msg)
 		a.progressCompactSession(convId, compactProgress{Log: "✗ " + err.Error()})
 		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})
 		return ContextCompressResult{}, err
 	}
-	model := firstNonEmpty(resolveCompactionModel(cfg, opt.CurrentModel), cfg.DefaultModel)
 	a.progressCompactSession(convId, compactProgress{
-		Log: fmt.Sprintf("✓ 完成:清理 %d 条旧消息,覆盖 %d 条历史,摘要 %d 字", removed, covered, len([]rune(summary))),
+		Log: fmt.Sprintf("✓ 完成:清理 %d 条旧消息,覆盖 %d 条历史,摘要 %d 字(占用 ≈ %d → %d token)",
+			removed, covered, len([]rune(summary)), applied.BeforeTokens, applied.AfterTokens),
 	})
 	res := ContextCompressResult{
 		Summary:      summary,

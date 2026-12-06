@@ -49,7 +49,7 @@ func TestRunCompactOneShot(t *testing.T) {
 			map[string]any{"role": "assistant", "content": strings.Repeat("回复内容 ", 300)})
 	}
 	var logs []string
-	summary, segs, err := app.runCompactOneShot(context.Background(), compactRunOptions{
+	summary, segs, _, err := app.runCompactOneShot(context.Background(), compactRunOptions{
 		ConvId: "oneshot-1", Messages: &msgs, BaseURL: srv.URL, APIKey: "k",
 		CurrentModel: "deepseek-flash",
 		OnProgress: func(p compactProgress) { logs = append(logs, p.Text+p.Log) },
@@ -124,7 +124,7 @@ func TestCompactArchiveIndex(t *testing.T) {
 			map[string]any{"role": "user", "content": "需求" + string(rune('A'+i)) + ":不要动 prompts/base 段"},
 			map[string]any{"role": "assistant", "content": "回复" + string(rune('A'+i))})
 	}
-	summary, segs, err := app.runCompactAgent(context.Background(), compactRunOptions{
+	summary, segs, _, err := app.runCompactAgent(context.Background(), compactRunOptions{
 		ConvId: "arch-1", Messages: &msgs, BaseURL: srv.URL, APIKey: "k",
 		CurrentModel: "deepseek-flash",
 	})
@@ -219,7 +219,7 @@ func TestRunCompactOneShotShortCircuits(t *testing.T) {
 			map[string]any{"role": "tool", "tool_call_id": "c1", "content": strings.Repeat("大段文件内容 ", 500)})
 	}
 	var logs []string
-	summary, segs, err := app.runCompactOneShot(context.Background(), compactRunOptions{
+	summary, segs, _, err := app.runCompactOneShot(context.Background(), compactRunOptions{
 		ConvId: "short-1", Messages: &msgs, BaseURL: srv.URL, APIKey: "k",
 		CurrentModel: "deepseek-flash",
 		OnProgress:   func(p compactProgress) { logs = append(logs, p.Text+p.Log) },
@@ -265,7 +265,7 @@ func TestRunCompactOneShotTooLarge(t *testing.T) {
 			map[string]any{"role": "user", "content": strings.Repeat("很长的原文内容 ", 120)},
 			map[string]any{"role": "assistant", "content": strings.Repeat("很长的回复 ", 120)})
 	}
-	_, _, err := app.runCompactOneShot(context.Background(), compactRunOptions{
+	_, _, _, err := app.runCompactOneShot(context.Background(), compactRunOptions{
 		ConvId: "oneshot-big", Messages: &msgs, BaseURL: "http://127.0.0.1:1",
 		APIKey: "k", CurrentModel: "tiny",
 	})

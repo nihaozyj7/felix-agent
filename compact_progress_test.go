@@ -49,8 +49,8 @@ func TestCompressContextProgressEvents(t *testing.T) {
 	var history []agent.ChatMsg
 	for i := 0; i < 4; i++ {
 		history = append(history,
-			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i))},
-			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i))})
+			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i)) + ":" + strings.Repeat("细节要求。", 200)},
+			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i)) + ":" + strings.Repeat("说明内容。", 200)})
 	}
 	if _, err := app.CompressContext(ContextCompressRequest{
 		ConvId: "ct-progress", History: history, Model: "main-model",
@@ -129,8 +129,8 @@ func TestCompressContextCancel(t *testing.T) {
 	var history []agent.ChatMsg
 	for i := 0; i < 4; i++ {
 		history = append(history,
-			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i))},
-			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i))})
+			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i)) + ":" + strings.Repeat("细节要求。", 200)},
+			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i)) + ":" + strings.Repeat("说明内容。", 200)})
 	}
 
 	errCh := make(chan error, 1)
@@ -184,8 +184,8 @@ func TestCompactCardEvents(t *testing.T) {
 	var history []agent.ChatMsg
 	for i := 0; i < 4; i++ {
 		history = append(history,
-			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i))},
-			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i))})
+			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i)) + ":" + strings.Repeat("细节要求。", 200)},
+			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i)) + ":" + strings.Repeat("说明内容。", 200)})
 	}
 	msgs := agent.BuildAgentMessages(history, "", 0, "")
 	ctx := context.WithValue(context.Background(), agent.HostKey, agent.Host(app))
