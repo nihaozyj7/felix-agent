@@ -343,6 +343,23 @@ export interface WailsContextInspectDetail {
   truncated: boolean;
 }
 
+/** 一次压缩的记录(上下文面板「最近压缩」:压前压后、方式、耗时) */
+export interface WailsCompactRecord {
+  /** 完成时刻(RFC3339) */
+  at: string;
+  /** digest=确定性瘦身(0 模型调用);oneshot=单次摘要;subagent=压缩子 agent */
+  mode: 'digest' | 'oneshot' | 'subagent' | string;
+  beforeTokens: number;
+  afterTokens: number;
+  durationMs: number;
+  keptUserMsgs: number;
+  segments: number;
+  summaryRunes: number;
+  model: string;
+  /** 压缩后占用没下降,已回滚(历史保持不变) */
+  inflated: boolean;
+}
+
 /** 当前上下文占用概况 + 构成清单(上下文面板「上下文」tab) */
 export interface WailsContextInspect {
   model: string;
@@ -555,6 +572,8 @@ declare global {
           CancelCompact: (convId: string) => Promise<boolean>;
           /** 该对话当前的手动压缩状态(面板打开时同步一次);无运行中的压缩返回零值 */
           CompactStatus: (convId: string) => Promise<WailsCompactProgress>;
+          /** 该对话最近的压缩记录(新的在前):压前压后、方式、耗时 */
+          CompactHistory: (convId: string) => Promise<WailsCompactRecord[]>;
           /** 查看当前上下文:固定开销 + 逐条消息的估算占用与预览(只读) */
           InspectContext: (req: {
             convId: string;

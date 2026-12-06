@@ -14,7 +14,7 @@ import Portal from './Portal.vue';
 import CompactLog from './CompactLog.vue';
 import { CloseIcon } from './icons';
 import type { CompactRunState } from '../types';
-import type { WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
+import type { WailsCompactRecord, WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 
 const props = defineProps<{
   convId: string;
@@ -28,6 +28,8 @@ const props = defineProps<{
   onInspect?: () => Promise<WailsContextInspect>;
   /** 取构成清单某一项的全文(点开详情) */
   onInspectDetail?: (index: number) => Promise<WailsContextInspectDetail>;
+  /** 最近的压缩记录(新的在前):压前压后、方式、耗时 */
+  onHistory?: () => Promise<WailsCompactRecord[]>;
   /** 当前对话的压缩运行态(App 层维护):运行中时本面板换成压缩过程视图,
    *  关闭面板也要据此确认 */
   compactRun?: CompactRunState | null;
@@ -177,6 +179,39 @@ const loadInspect = async () => {
 /** token 展示:过千折成 k,清单里一列对齐才不会忽长忽短 */
 const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+/* 最近压缩记录:回答「上一次压了多少、省了多少、花了多久」。
+ * 拉取失败不报错(只是少一块信息),不打断面板其它部分。 */
+const history = ref<WailsCompactRecord[]>([]);
+const loadHistory = async () => {
+  if (!props.onHistory) return;
+  try {
+    history.value = await props.onHistory();
+  } catch {
+    history.value = [];
+  }
+};
+
+/** 耗时展示:不足 1 秒按毫秒(0 调用路径常在几十毫秒,显示 0.0s 会像没测到) */
+const fmtDur = (ms: number): string => (ms <= 0 ? '' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+
+/** 压缩方式的中文名(徽标文案) */
+const modeLabel = (m: string): string =>
+  ({ digest: '确定性瘦身', oneshot: '单次摘要', subagent: '子 agent' })[m] || m;
+
+/** 记录时刻只显示时分(同一天的多条记录看先后即可) */
+const fmtAt = (iso: string): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** 省下的比例(回滚记录显示 0%) */
+const savedPct = (r: WailsCompactRecord): string => {
+  if (!r.beforeTokens || r.afterTokens >= r.beforeTokens) return '0%';
+  return `${Math.round((1 - r.afterTokens / r.beforeTokens) * 100)}%`;
+};
+
 /** 占用百分比(相对上下文窗口) */
 const usedPct = computed(() => {
   const v = inspect.value;
@@ -305,6 +340,7 @@ const runCompress = async (quality: 'quality' | 'max') => {
     const r = await props.onCompress(quality);
     compressDone.value = `已压缩:整理 ${r.coveredCount} 条历史,摘要 ${r.summary.length} 字(下一次发送起生效)`;
     void loadInspect();
+    void loadHistory();
   } catch (e) {
     compressError.value = String((e as Error)?.message || e);
   } finally {
@@ -318,7 +354,10 @@ const switchTab = (scope: TabKey) => {
   hint.value = '';
   compressError.value = '';
   closeArmed = false;
-  if (scope === 'compact') void loadInspect();
+  if (scope === 'compact') {
+    void loadInspect();
+    void loadHistory();
+  }
 };
 
 /* 标签页是动态的(某份文件还不存在 / 没有工作区时对应标签不显示):
@@ -575,6 +614,26 @@ onBeforeUnmount(() => {
                 <span>消息 {{ fmtTok(inspect.messageTokens) }} · {{ inspect.messageCount }} 条</span>
                 <span>可压缩 {{ inspect.compactable }} 条 / 保留 {{ inspect.retained }} 条</span>
                 <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTok(inspect.triggerTokens) }}</span>
+              </div>
+              <!-- 最近几次压缩:压前 → 压后、方式、耗时。用户要能回答「上次压了多少、省了多少」 -->
+              <div v-if="history.length" class="ctx-meta ctx-history">
+                <span class="ctx-history-title">最近压缩</span>
+                <span
+                  v-for="(r, i) in history.slice(0, 3)"
+                  :key="r.at + i"
+                  class="ctx-history-item"
+                  :title="
+                    r.inflated
+                      ? '压缩后占用没有下降,已回滚(历史保持不变)'
+                      : `摘要 ${r.summaryRunes} 字 · 保留用户原话 ${r.keptUserMsgs} 条 · 覆盖 ${r.segments} 段`
+                  "
+                >
+                  {{ fmtAt(r.at) }} · {{ modeLabel(r.mode) }} · {{ fmtTok(r.beforeTokens) }} →
+                  {{ fmtTok(r.afterTokens) }}
+                  <b class="ctx-history-saved">省 {{ savedPct(r) }}</b
+                  ><template v-if="r.durationMs > 0"> · {{ fmtDur(r.durationMs) }}</template
+                  ><template v-if="r.inflated"> · 已回滚</template>
+                </span>
               </div>
             </div>
             <!-- 状态行与说明同占一行位置:有状态时顶掉默认说明,布局不跳。
@@ -974,6 +1033,23 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+/* 最近压缩记录:与上面那行构成明细同一档字号,单独一条虚线隔开 */
+.ctx-history {
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.ctx-history-title {
+  color: var(--text-secondary);
+}
+.ctx-history-item {
+  white-space: nowrap;
+}
+.ctx-history-saved {
+  color: var(--status);
+  font-weight: 600;
 }
 
 /* 构成清单:一行一项,预览单行省略(全文看 toolcache / 工作区) */

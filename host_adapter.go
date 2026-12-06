@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"felix/agent"
 )
@@ -92,6 +93,7 @@ func (a *App) ExecuteTool(ctx context.Context, name string, args json.RawMessage
 // 终态由 defer 收口(任何返回路径都必须闭合它,否则卡片会永远转圈)。
 func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (removed, covered int, summary string) {
 	card := a.startCompactCard(ctx, convId)
+	started := time.Now()
 	note := ""     // 终态文案(没压缩成功但也没失败时,告诉用户为什么)
 	canceled := "" // 非空 = 用户取消,卡片显示「已取消」
 	defer func() {
@@ -121,13 +123,25 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 			Quality:      compactQualityHigh,
 			OnProgress:   card.progress,
 		}
-		s, segs, err := a.runCompactAgent(ctx, opt)
+		s, segs, mode, err := a.runCompactAgent(ctx, opt)
 		if err == nil {
-			if r, cov := applyCompactSummary(messages, segs, s); r > 0 {
+			r, cov, applied := applyCompactSummary(ctx, messages, segs, s)
+			appendCompactRecord(convId, CompactRecord{
+				Mode: mode, BeforeTokens: applied.BeforeTokens, AfterTokens: applied.AfterTokens,
+				DurationMs: time.Since(started).Milliseconds(), KeptUserMsgs: applied.KeptUserMsgs,
+				Segments: applied.Segments, SummaryRunes: applied.SummaryRunes,
+				Model: firstNonEmpty(resolveCompactionModel(cfg, agent.Model(ctx)), cfg.DefaultModel),
+				Inflated: applied.Inflated,
+			})
+			if r > 0 {
 				return r, cov, s
+			} else if applied.Inflated {
+				// 压缩后没有变小,已回滚:按「无可压缩」继续走降级路径,并说明原因
+				note = "压缩后占用没有下降(摘要过长或原文较短),历史保持不变"
+			} else {
+				// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径
+				note = "压缩完成,但没有可移除的旧回合(历史保持不变)"
 			}
-			// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径
-			note = "压缩完成,但没有可移除的旧回合(历史保持不变)"
 		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			// 用户停止:不降级(那时再去调模型反而更慢)
 			canceled = "已取消压缩"

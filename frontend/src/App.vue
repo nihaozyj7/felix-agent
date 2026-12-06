@@ -1425,6 +1425,14 @@ const inspectContextDetail = async (index: number) => {
   return api.InspectContextDetail(contextPayload(convId, conv), index);
 };
 
+/** 最近的压缩记录(面板「上下文」tab 顶部显示压前→压后、方式、耗时) */
+const compactHistory = async () => {
+  const convId = activeId.value;
+  const api = window.go?.main?.App;
+  if (!convId || !api?.CompactHistory) return [];
+  return api.CompactHistory(convId);
+};
+
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
 const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue } = useSendQueue({
@@ -2251,6 +2259,7 @@ const toggleTheme = () =>
       :on-cancel-compact="cancelCompact"
       :on-inspect-context="inspectContext"
       :on-inspect-context-detail="inspectContextDetail"
+      :on-compact-history="compactHistory"
     />
   </div>
   <StatusBar

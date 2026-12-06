@@ -11,7 +11,7 @@ import {
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
 } from './icons';
-import type { WailsWorkspaceOpener, WailsContextInspect, WailsContextInspectDetail } from '../wails.d';
+import type { WailsWorkspaceOpener, WailsCompactRecord, WailsContextInspect, WailsContextInspectDetail } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import ChatNavRail from './ChatNavRail.vue';
@@ -136,6 +136,8 @@ const props = defineProps<{
   onInspectContext: () => Promise<WailsContextInspect>;
   /** 取上下文清单某一项的全文(点开详情) */
   onInspectContextDetail: (index: number) => Promise<WailsContextInspectDetail>;
+  /** 最近的压缩记录(新的在前) */
+  onCompactHistory: () => Promise<WailsCompactRecord[]>;
 }>();
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
@@ -232,6 +234,7 @@ defineExpose({ jumpToMsg, focusComposer });
             :on-cancel-compact="onCancelCompact"
             :on-inspect="onInspectContext"
             :on-inspect-detail="onInspectContextDetail"
+            :on-history="onCompactHistory"
           />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。
