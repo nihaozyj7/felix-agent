@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+/* ================= 工具读过的文件:气泡里的「查看」入口 =================
+ *
+ * read / view_image 的参数路径是**相对对话工作区**的(见 resolveInWorkspace),
+ * 前端拿到那句原始参数后没法自己打开文件:它不知道工作区在哪,也不该去猜。
+ * 所以由宿主解析路径 + 判定类型,一次回传前端能直接渲染的形态:
+ *   - kind=text  → 内容(读到 1MB 为止,超出标记 Truncated)
+ *   - kind=image → data URI(长边 ≤ imagePreviewMaxSide,够看清细节又不至于把几十 MB 塞进 webview)
+ *   - kind=other → 只回解析后的绝对路径,前端改用系统默认程序打开
+ *
+ * 图片判定一律以文件头魔数为准(扩展名不可信,见 sniffImageMime)。
+ */
+
+// ToolFilePreview 工具文件预览结果(kind: text / image / other;失败时 Error 非空)
+type ToolFilePreview struct {
+	Kind      string `json:"kind"`
+	Path      string `json:"path"`    // 解析出来的绝对路径(前端据此「打开所在位置」/默认程序打开)
+	Title     string `json:"title"`   // 文件名
+	Content   string `json:"content"` // kind=text:正文
+	Truncated bool   `json:"truncated"`
+	DataURI   string `json:"dataURI"` // kind=image:data URI
+	Error     string `json:"error"`
+}
+
+const (
+	// imagePreviewMaxSide 查看大图时的长边上限(气泡缩略图另见 message_image.go 的 320)。
+	// 1200 在 2x 屏上仍看得清细节,base64 一般压在数百 KB 量级。
+	imagePreviewMaxSide = 1200
+	// imagePreviewQuality 查看大图时 JPEG 编码质量(有透明通道时仍走 PNG)。
+	imagePreviewQuality = 88
+	// filePreviewTextMax 进文本预览的文件体积上限(内容另按 textPreviewMax 截断):
+	// 比 1MB 放宽到 8MB,让 read 过的日志/大文件也能先看个开头。
+	filePreviewTextMax = 8 << 20
+)
+
+// PreviewConversationFile 把工具参数里的路径解析成绝对路径并读成前端可预览的形态。
+// 只读:不登记、不创建工作区(未登记时相对路径直接报错)。
+func (a *App) PreviewConversationFile(convId, path string) ToolFilePreview {
+	full, err := previewFilePath(convId, path)
+	if err != nil {
+		return ToolFilePreview{Error: err.Error()}
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return ToolFilePreview{Path: full, Error: "文件不存在:" + full}
+	}
+	if info.IsDir() {
+		return ToolFilePreview{Path: full, Error: "这是目录,不是文件"}
+	}
+	r := ToolFilePreview{Path: full, Title: filepath.Base(full)}
+
+	// 图片:魔数认得出就走图片预览(体积超限等失败时降级成 other,由前端用默认程序打开)
+	if sniffFileImageMime(full) != "" {
+		if uri, ierr := thumbDataURI(full, imagePreviewMaxSide, imagePreviewQuality); ierr == nil {
+			r.Kind = "image"
+			r.DataURI = uri
+			return r
+		}
+		r.Kind = "other"
+		return r
+	}
+	// 文本:与气泡路径预览同一口径(文件头 512 字节无 NUL),只读到 1MB 为止
+	if isTextFileOnDisk(full, info.Size()) {
+		f, oerr := os.Open(full)
+		if oerr != nil {
+			return ToolFilePreview{Path: full, Error: oerr.Error()}
+		}
+		defer f.Close()
+		buf := make([]byte, textPreviewMax)
+		n, _ := io.ReadFull(f, buf)
+		r.Kind = "text"
+		r.Content = decodeOutput(buf[:n]) // 复用命令输出的 GBK→UTF-8 容错
+		r.Truncated = info.Size() > int64(n)
+		return r
+	}
+	// 其余(二进制、超大文本):不在程序内预览,交给系统默认程序
+	r.Kind = "other"
+	return r
+}
+
+// ImagePreview 读一张大图供查看层展示(长边 ≤ imagePreviewMaxSide 的 data URI)。
+// 读不到/不是图片/体积超限时返回空串,前端据此提示改用系统默认程序打开。
+func (a *App) ImagePreview(path string) string {
+	uri, err := thumbDataURI(strings.Trim(strings.TrimSpace(path), `"`), imagePreviewMaxSide, imagePreviewQuality)
+	if err != nil {
+		return ""
+	}
+	return uri
+}
+
+// previewFilePath 把工具参数里的路径解析成绝对路径:绝对路径原样 clean,
+// 相对路径按对话工作区解析(工作区未登记时报错,不做懒创建)。
+func previewFilePath(convId, raw string) (string, error) {
+	p := strings.Trim(strings.TrimSpace(raw), `"`)
+	if p == "" {
+		return "", errors.New("路径为空")
+	}
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
+		return "", errors.New("找不到该对话的工作区,无法定位相对路径:" + p)
+	}
+	return filepath.Join(ws, filepath.FromSlash(p)), nil
+}
+
+// sniffFileImageMime 读文件头判定图片格式(认不出返回空串,见 sniffImageMime)。
+func sniffFileImageMime(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	head := make([]byte, 16)
+	n, _ := io.ReadFull(f, head)
+	return sniffImageMime(head[:n])
+}
+
+// isTextFileOnDisk 判断文件是否可按文本预览:不超过 filePreviewTextMax 且文件头
+// 512 字节不含 NUL(UTF-16/二进制含 NUL),与 InspectPath 的文本口径一致。
+func isTextFileOnDisk(path string, size int64) bool {
+	if size > filePreviewTextMax {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	return bytes.IndexByte(head[:n], 0) < 0
+}

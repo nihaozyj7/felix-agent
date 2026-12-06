@@ -52,6 +52,8 @@ const props = defineProps<{
   elapsed?: string;
   /** 实时输出速率(token/秒;0 = 不显示) */
   tokRate: number;
+  /** 对话 id:工具详情里「查看读过的文件」要按工作区解析相对路径(见 ToolStep) */
+  convId?: string;
   onOpenPath: (path: string) => void;
 }>();
 
@@ -373,7 +375,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
     if (s.type === 'text') continue;
     if (s.tool === 'show_files') continue;
     /* 工具逐条展示(与上方工具条一一对应,顺序一致):点开某条看它的参数与结果 */
-    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true } });
+    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true, convId: props.convId } });
   }
   return out;
 });
