@@ -1,0 +1,202 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"felix/agent"
+)
+
+// userMsg / assistantMsg / toolMsg 构造测试消息。
+func userMsg(s string) map[string]any  { return map[string]any{"role": "user", "content": s} }
+func assistantMsg(s string) map[string]any {
+	return map[string]any{"role": "assistant", "content": s}
+}
+func toolRoundTrip(id, result string) []map[string]any {
+	return []map[string]any{
+		{"role": "assistant", "content": "", "tool_calls": []agent.ToolCall{{
+			ID: id, Type: "function",
+			Function: struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			}{Name: "read", Arguments: `{"path":"a.go"}`},
+		}}},
+		{"role": "tool", "tool_call_id": id, "content": result},
+	}
+}
+
+// TestBuildCompactSegmentsKeepsRecentTurns 最近 compactKeepTurns 个回合原样保留,
+// 更早的回合各自成段。
+func TestBuildCompactSegmentsKeepsRecentTurns(t *testing.T) {
+	var msgs []map[string]any
+	for i := 0; i < 5; i++ {
+		msgs = append(msgs, userMsg("回合内容"))
+		msgs = append(msgs, assistantMsg("回复"))
+	}
+	segs, keepFrom := buildCompactSegments(msgs)
+	if len(segs) != 5-compactKeepTurns {
+		t.Fatalf("段数 = %d, want %d", len(segs), 5-compactKeepTurns)
+	}
+	if keepFrom != (5-compactKeepTurns)*2 {
+		t.Errorf("keepFrom = %d, want %d", keepFrom, (5-compactKeepTurns)*2)
+	}
+	for _, s := range segs {
+		if s.Kind != "turn" {
+			t.Errorf("Kind = %q, want turn", s.Kind)
+		}
+		if s.ID == "" || len(s.ID) != 8 {
+			t.Errorf("段 ID = %q, want 8 位哈希", s.ID)
+		}
+	}
+}
+
+// TestBuildCompactSegmentsSingleTurn 单回合长循环:把当前回合前半段切出来,
+// 尾部 compactIntraTurnKeepMsgs 条保留原文。
+func TestBuildCompactSegmentsSingleTurn(t *testing.T) {
+	msgs := []map[string]any{userMsg("长任务")}
+	for i := 0; i < 40; i++ {
+		msgs = append(msgs, toolRoundTrip("c"+string(rune('a'+i%26)), strings.Repeat("x", 100))...)
+	}
+	segs, keepFrom := buildCompactSegments(msgs)
+	if len(segs) != 1 {
+		t.Fatalf("段数 = %d, want 1", len(segs))
+	}
+	wantKeep := len(msgs) - compactIntraTurnKeepMsgs
+	if keepFrom != wantKeep {
+		t.Errorf("keepFrom = %d, want %d(尾部 %d 条必须保留)", keepFrom, wantKeep, compactIntraTurnKeepMsgs)
+	}
+	if segs[0].To != keepFrom-1 {
+		t.Errorf("段结束下标 = %d, want %d", segs[0].To, keepFrom-1)
+	}
+}
+
+// TestBuildCompactSegmentsPriorSummary 旧摘要块单独成段,并与正文分开。
+func TestBuildCompactSegmentsPriorSummary(t *testing.T) {
+	msgs := []map[string]any{
+		agent.SummaryBlock("旧摘要正文"),
+		agent.SummaryAckMessage(),
+		userMsg("新回合"),
+		assistantMsg("回复"),
+	}
+	segs, keepFrom := buildCompactSegments(msgs)
+	if len(segs) == 0 {
+		t.Fatal("应至少有一个段")
+	}
+	if segs[0].Kind != "prior-summary" {
+		t.Errorf("首段 Kind = %q, want prior-summary", segs[0].Kind)
+	}
+	if !strings.Contains(segs[0].body, "旧摘要正文") {
+		t.Errorf("prior-summary 段应含旧摘要原文, got %q", segs[0].body)
+	}
+	// 摘要块 + 确认 + 2 条正文 = 4 条;最近 2 回合即 2 条正文 → 全部保留
+	if keepFrom != 2 {
+		t.Errorf("keepFrom = %d, want 2", keepFrom)
+	}
+}
+
+// TestCompactSegmentHashStable 同一内容两次切分得到同一 ID(笔记复用依赖它)。
+func TestCompactSegmentHashStable(t *testing.T) {
+	mk := func() []map[string]any {
+		return []map[string]any{
+			userMsg("最早的回合"), assistantMsg("回复一"),
+			userMsg("第二个回合"), assistantMsg("回复二"),
+			userMsg("最新的回合"), assistantMsg("回复三"),
+		}
+	}
+	a, _ := buildCompactSegments(mk())
+	b, _ := buildCompactSegments(mk())
+	if len(a) != 1 || len(b) != 1 {
+		t.Fatalf("段数 = %d/%d, want 1/1", len(a), len(b))
+	}
+	if a[0].ID != b[0].ID {
+		t.Errorf("同内容哈希不一致: %q vs %q", a[0].ID, b[0].ID)
+	}
+	// 内容变了,ID 必须变
+	c, _ := buildCompactSegments([]map[string]any{
+		userMsg("最早的回合改了"), assistantMsg("回复一"),
+		userMsg("第二个回合"), assistantMsg("回复二"),
+		userMsg("最新的回合"), assistantMsg("回复三"),
+	})
+	if len(c) == 1 && c[0].ID == a[0].ID {
+		t.Error("内容不同时哈希不应相同")
+	}
+}
+
+// TestRenderCompactSegmentNoTruncation 落盘素材不截断:长工具结果完整保留。
+func TestRenderCompactSegmentNoTruncation(t *testing.T) {
+	long := strings.Repeat("完整内容", 5000) // 2 万字符,远超旧的 300/800 裁剪
+	msgs := []map[string]any{userMsg("任务")}
+	msgs = append(msgs, toolRoundTrip("c1", long)...)
+	body := renderCompactSegment(msgs, 0, len(msgs)-1)
+	if !strings.Contains(body, long) {
+		t.Errorf("段渲染应完整保留工具结果(长度 %d),实际长度 %d", len([]rune(long)), len([]rune(body)))
+	}
+	if !strings.Contains(body, "read") {
+		t.Error("段渲染应保留工具调用的名字与参数")
+	}
+}
+
+// TestWriteCompactArchive 段落盘成哈希命名文件,并写 manifest。
+func TestWriteCompactArchive(t *testing.T) {
+	root := t.TempDir()
+	msgs := []map[string]any{
+		userMsg("内容甲"), assistantMsg("回复甲"),
+		userMsg("内容乙"), assistantMsg("回复乙"),
+		userMsg("内容丙"), assistantMsg("回复丙"),
+	}
+	segs, _ := buildCompactSegments(msgs)
+	if len(segs) == 0 {
+		t.Fatal("应至少切出一个段")
+	}
+	dir, err := writeCompactArchive(root, segs)
+	if err != nil {
+		t.Fatalf("writeCompactArchive: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, segs[0].ID+".md"))
+	if err != nil {
+		t.Fatalf("段文件未落盘: %v", err)
+	}
+	if !strings.Contains(string(body), "内容甲") {
+		t.Errorf("段文件内容 = %q", string(body))
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "segments.json"))
+	if err != nil {
+		t.Fatalf("manifest 未落盘: %v", err)
+	}
+	var m struct {
+		Segments []compactSegmentInfo `json:"segments"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("manifest 解析失败: %v", err)
+	}
+	if len(m.Segments) != 1 || m.Segments[0].ID != segs[0].ID {
+		t.Errorf("manifest 段 = %+v", m.Segments)
+	}
+	if m.Segments[0].Lines <= 0 || m.Segments[0].Tokens <= 0 {
+		t.Errorf("manifest 段缺少行数/token: %+v", m.Segments[0])
+	}
+}
+
+// TestPruneCompactNotes 只保留当前段引用的笔记。
+func TestPruneCompactNotes(t *testing.T) {
+	root := t.TempDir()
+	notes := filepath.Join(root, "notes")
+	if err := os.MkdirAll(notes, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	for _, n := range []string{"keep.md", "stale.md"} {
+		if err := os.WriteFile(filepath.Join(notes, n), []byte("x"), 0o644); err != nil {
+			t.Fatalf("写入失败: %v", err)
+		}
+	}
+	pruneCompactNotes(root, []compactSegment{{ID: "keep"}})
+	if _, err := os.Stat(filepath.Join(notes, "keep.md")); err != nil {
+		t.Error("在用笔记不应被删除")
+	}
+	if _, err := os.Stat(filepath.Join(notes, "stale.md")); err == nil {
+		t.Error("不再被引用的笔记应被删除")
+	}
+}
