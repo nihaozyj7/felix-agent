@@ -90,7 +90,7 @@ type Config struct {
 	ThresholdPct float64
 	// ReadFiles 需要被读到结尾的 input 段(相对路径);用于停滞判定与覆盖校验。
 	ReadFiles []string
-	// Validate 产物校验(宿主实现:覆盖、引用抽查、大小门);返回 error 时会作为
+	// Validate 产物校验(宿主实现:段覆盖、verbatim 引用抽查);返回 error 时会作为
 	// 工具结果回填给子 agent 让它接着改。
 	Validate func(chapterJSON string) error
 	// OnEvent 进度回调(可选)。

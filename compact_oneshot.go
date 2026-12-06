@@ -23,10 +23,10 @@ import (
 // compactTooLarge 待压缩原文超出模型窗口,oneshot 不成立,应降级到子 agent。
 var compactTooLarge = errors.New("待压缩原文超出单次摘要窗口")
 
-// compactOneShotHeadroom 原文 + 输出预算相对模型窗口的占用上限。
-// 取 0.8:留出 thinking/协议开销与输出空间,同时不会过早降级(窗口利用率低时
-// 本来就该走 oneshot)。压缩阈值 % 是「主上下文触发压缩的线」,与这里的窗口
-// 容量判定不是一回事,不要混用。
+// compactOneShotHeadroom 原文相对模型窗口的占用上限。
+// 取 0.8:留出输出空间与协议开销,同时不会过早降级(窗口利用率低时本来就该走 oneshot)。
+// 只判定原文能否塞进窗口——摘要长度不设上限,压缩的详略完全由提示词决定。
+// 压缩阈值 % 是「主上下文触发压缩的线」,与这里的窗口容量判定不是一回事,不要混用。
 const compactOneShotHeadroom = 0.8
 
 // runCompactOneShot 一次调用把待压缩原文压成自由 markdown 纪要。
@@ -56,19 +56,14 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	}
 	bodyText := body.String()
 	inTokens := agent.EstimateMessagesTokens([]map[string]any{{"role": "user", "content": bodyText}})
-	outBudget := int(float64(len([]rune(bodyText))) * chapterSizeGate)
-	if outBudget < 500 {
-		outBudget = 500
-	}
 	window := modelCtxLimit(cfg, model)
-	if window > 0 && float64(inTokens+outBudget) > float64(window)*compactOneShotHeadroom {
-		return "", nil, fmt.Errorf("%w:原文约 %d token + 摘要预算 %d token,模型窗口 %d",
-			compactTooLarge, inTokens, outBudget, window)
+	if window > 0 && float64(inTokens) > float64(window)*compactOneShotHeadroom {
+		return "", nil, fmt.Errorf("%w:原文约 %d token,模型窗口 %d",
+			compactTooLarge, inTokens, window)
 	}
 
 	system := promptText("compact_oneshot", map[string]any{
 		"Conversation": bodyText,
-		"MaxChars":     outBudget,
 	})
 	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
 	if opt.OnProgress != nil {
@@ -82,7 +77,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resp, err := llm.Chat(callCtx, system, nil, nil, outBudget)
+	resp, err := llm.Chat(callCtx, system, nil, nil, 0)
 	if err != nil {
 		if opt.OnProgress != nil {
 			opt.OnProgress(compactProgress{Log: "✗ 单次摘要失败:" + err.Error()})
@@ -96,9 +91,6 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	}
 	if summary == "" {
 		return "", nil, errors.New("单次摘要返回空内容")
-	}
-	if n := len([]rune(summary)); n > outBudget {
-		return "", nil, fmt.Errorf("单次摘要过长(%d 字符,上限 %d)", n, outBudget)
 	}
 	return summary, segs, nil
 }

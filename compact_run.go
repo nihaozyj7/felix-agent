@@ -104,14 +104,6 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	// 子 agent 的窗口:用它实际调用的模型窗口(已保证 ≥ 主模型,见 resolveCompactionModel)
 	subCtxLimit := modelCtxLimit(cfg, model)
 
-	totalTokens := 0
-	for _, s := range segs {
-		totalTokens += s.Tokens
-	}
-	maxChars := int(float64(totalTokens) * chapterSizeGate)
-	if maxChars < 500 {
-		maxChars = 500
-	}
 	quality := opt.Quality
 	if quality != compactQualityMax {
 		quality = compactQualityHigh
@@ -119,7 +111,6 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	vars := map[string]any{
 		"Segments":   renderSegmentList(segs),
 		"Quality":    qualityDesc(quality),
-		"MaxChars":   maxChars,
 		"SegmentNum": len(segs),
 	}
 	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
@@ -145,7 +136,7 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		ThresholdPct: opt.ThresholdPct,
 		ReadFiles:    segmentRels(segs),
 		Validate: func(raw string) error {
-			return validateCompactChapter(raw, segs, archiveDir, maxChars)
+			return validateCompactChapter(raw, segs, archiveDir)
 		},
 		// 停滞判定已按用户要求关闭(阈值无穷大):先让真实压缩过程完整跑给人看,
 		// 再决定要不要保留这个检测器。刹车只剩「停止压缩」(ctx 取消)。
