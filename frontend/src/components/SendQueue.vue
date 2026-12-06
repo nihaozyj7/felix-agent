@@ -44,7 +44,8 @@ const cancelEdit = () => {
 </script>
 
 <template>
-  <div v-if="visible" ref="rootRef" class="flex-none px-0.5 pb-1.5">
+  <!-- 左右内边距与输入面板同一档(Composer 外层 px-2):两者左边缘齐平,不再贴到面板边 -->
+  <div v-if="visible" ref="rootRef" class="flex-none px-2 pb-1.5">
     <div class="rounded border border-border bg-sidebar px-2 py-1.5">
       <div class="flex items-center gap-1.5 pb-1 text-[11px] tracking-[0.02em] text-text-secondary">
         <span class="wait-dot"></span>
