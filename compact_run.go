@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"felix/agent"
+	"felix/compact"
+)
+
+/* ================= 压缩编排:切段 → 落盘 → 子 agent → 校验 → 写回 =================
+ *
+ * loop 阈值压缩与手动压缩共用这一条路径,唯一区别是「输入从哪来」与「档位」。
+ * 溢出路径(上游报超窗)不进这里:它对时间最敏感,继续走单次快速摘要。
+ */
+
+// 压缩档位(手动压缩可选;自动压缩固定用 quality)。
+const (
+	// compactQualityHigh 保留质量:优先保住细节与结论。
+	compactQualityHigh = "quality"
+	// compactQualityMax 极致压缩:只留仍然有用的结论与待办。
+	compactQualityMax = "max"
+)
+
+// compactNothingToDo 没有可压缩的内容(历史太短 / 全在尾部活跃区)。
+var compactNothingToDo = errors.New("没有可压缩的旧内容")
+
+// compactRunOptions 一次 agent 压缩的参数。
+type compactRunOptions struct {
+	ConvId       string
+	Messages     *[]map[string]any
+	BaseURL      string
+	APIKey       string
+	CurrentModel string // 当前对话模型(用于挑压缩模型、比较窗口)
+	ThresholdPct float64
+	Quality      string
+	// OnProgress 进度回调(宿主据此更新状态栏);可为 nil。
+	OnProgress func(text string)
+}
+
+// runCompactAgent 执行一次压缩子 agent,返回渲染后的摘要与被压缩的段。
+// 失败时 messages 不变(调用方据此降级到单次摘要)。
+func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (string, []compactSegment, error) {
+	if opt.Messages == nil || len(*opt.Messages) == 0 {
+		return "", nil, compactNothingToDo
+	}
+	cfg := a.loadSettings()
+	segs, _ := buildCompactSegments(*opt.Messages)
+	if len(segs) == 0 {
+		// 带上条数:只有两三个回合、或都已经落在保底保留范围内时,这里会直接返回,
+		// 用户看到「没有可压缩的旧内容」也能知道是历史不够长,而不是功能坏了。
+		return "", nil, fmt.Errorf("%w(当前模型消息 %d 条,最近 %d 个回合会被保底保留)",
+			compactNothingToDo, len(*opt.Messages), compactKeepTurns)
+	}
+	root, err := compactRootDir(opt.ConvId)
+	if err != nil {
+		return "", nil, err
+	}
+	archiveDir, err := writeCompactArchive(root, segs)
+	if err != nil {
+		return "", nil, err
+	}
+	sb, cleanup, err := newCompactSandbox(root)
+	if err != nil {
+		return "", nil, err
+	}
+	defer cleanup()
+
+	cov := compact.NewCoverage()
+	tools := compact.NewTools(sb, cov)
+	model := resolveCompactionModel(cfg, opt.CurrentModel)
+	if model == "" {
+		// 请求没带模型名(手动压缩、或宿主上下文缺模型)时退回默认对话模型:
+		// 压缩是「任务不能中断」的必需动作,不能因为拿不到模型名就放弃。
+		model = strings.TrimSpace(cfg.DefaultModel)
+	}
+	if model == "" {
+		return "", nil, fmt.Errorf("没有可用的压缩模型")
+	}
+	// 子 agent 的窗口:用它实际调用的模型窗口(已保证 ≥ 主模型,见 resolveCompactionModel)
+	subCtxLimit := modelCtxLimit(cfg, model)
+
+	totalTokens := 0
+	for _, s := range segs {
+		totalTokens += s.Tokens
+	}
+	maxChars := int(float64(totalTokens) * chapterSizeGate)
+	if maxChars < 500 {
+		maxChars = 500
+	}
+	quality := opt.Quality
+	if quality != compactQualityMax {
+		quality = compactQualityHigh
+	}
+	vars := map[string]any{
+		"Segments":   renderSegmentList(segs),
+		"Quality":    qualityDesc(quality),
+		"MaxChars":   maxChars,
+		"SegmentNum": len(segs),
+	}
+	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
+
+	res, err := compact.Run(ctx, compact.Config{
+		LLM:      llm,
+		Sandbox:  sb,
+		Coverage: cov,
+		Tools:    tools,
+		System:   promptText("compact", vars),
+		Task:     promptText("compact_task", vars),
+		CtxLimit: subCtxLimit,
+		// 与主 agent 同一个阈值百分比:用户设的 80% 对子 agent 同样成立
+		ThresholdPct: opt.ThresholdPct,
+		ReadFiles:    segmentRels(segs),
+		Validate: func(raw string) error {
+			return validateCompactChapter(raw, segs, archiveDir, maxChars)
+		},
+		OnEvent: func(ev compact.Event) {
+			if opt.OnProgress != nil && ev.Kind != "done" {
+				opt.OnProgress(ev.Text)
+			}
+		},
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	summary, err := parseAndRenderChapter(res.Chapter)
+	if err != nil {
+		return "", nil, err
+	}
+	// 只保留仍被当前段引用的笔记(能复用才留,不能复用就清掉)
+	pruneCompactNotes(root, segs)
+	return summary, segs, nil
+}
+
+// applyCompactSummary 用摘要替换被压缩的段:保留其余消息,摘要块插到最前。
+// 工具结果的缓存路径不能丢(压缩后仍要能按路径取回原文),附在摘要尾部。
+func applyCompactSummary(messages *[]map[string]any, segs []compactSegment, summary string) (removed, coveredFront int) {
+	if messages == nil || len(*messages) == 0 || len(segs) == 0 {
+		return 0, 0
+	}
+	drop := make(map[int]bool, len(segs)*4)
+	for _, s := range segs {
+		for i := s.From; i <= s.To && i < len(*messages); i++ {
+			drop[i] = true
+		}
+	}
+	kept := make([]map[string]any, 0, len(*messages))
+	var removedMsgs []map[string]any
+	for i, m := range *messages {
+		if drop[i] {
+			removedMsgs = append(removedMsgs, m)
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if len(removedMsgs) == 0 {
+		return 0, 0
+	}
+	text := strings.TrimSpace(summary)
+	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
+		text += "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
+	}
+	out := make([]map[string]any, 0, len(kept)+2)
+	out = append(out, agent.SummaryBlock(text))
+	// 保留部分若仍以旧摘要块开头(未被压缩的 prior-summary),跳过它避免出现两段摘要
+	for _, m := range kept {
+		if len(out) == 1 && isSummaryMessage(m) {
+			continue
+		}
+		out = append(out, m)
+	}
+	*messages = agent.EnsureSummaryAck(agent.MergeAdjacentUsers(out))
+	return len(removedMsgs), countFrontMessages(removedMsgs)
+}
+
+// renderSegmentList 渲染给子 agent 看的段清单(纯数据,不是提示词正文)。
+func renderSegmentList(segs []compactSegment) string {
+	var b strings.Builder
+	for i, s := range segs {
+		kind := "用户回合"
+		if s.Kind == "prior-summary" {
+			kind = "旧摘要(需要吸收并改写,不要原样复制)"
+		}
+		fmt.Fprintf(&b, "%d. %s · %s · %d 行 · ID %s", i+1, s.Rel(), kind, s.Lines, s.ID)
+		if s.Head != "" {
+			fmt.Fprintf(&b, " · %s", s.Head)
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// segmentRels 返回段在沙箱内的相对路径(覆盖校验用)。
+func segmentRels(segs []compactSegment) []string {
+	out := make([]string, 0, len(segs))
+	for _, s := range segs {
+		out = append(out, s.Rel())
+	}
+	return out
+}
+
+// qualityDesc 把档位译成提示词里的说明。
+func qualityDesc(quality string) string {
+	if quality == compactQualityMax {
+		return "极致压缩——只保留之后仍然有用的结论与待办;过程、方法、试错细节全部丢弃"
+	}
+	return "保留质量——结论、待办、约束与关键路径都要留住;宁可长一些,也不要丢信息"
+}

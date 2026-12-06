@@ -498,7 +498,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
 				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
 				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved)})
+					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved), Silent: true})
 			}
 		}
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息,
@@ -559,7 +559,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content:      fmt.Sprintf("上下文已压缩:清理 %d 条旧消息%s", removed, note),
 					Summary:      summary,
-					CoveredCount: covered})
+					CoveredCount: covered,
+					Silent:       true})
 			}
 		}
 		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器。
@@ -587,7 +588,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				if trimmed > 0 {
 					ctxLogMediaTrim(req, round, trimmed, before)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed)})
+						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed), Silent: true})
 				}
 			}
 		}
@@ -730,7 +731,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
-						CoveredCount: covered})
+						CoveredCount: covered,
+						Silent:       true})
 					continue
 				}
 				// R14 兜底:压缩一条也没删掉(整段对话就是一个超长单回合,没有可整块
@@ -741,7 +743,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved)})
+						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved), Silent: true})
 					continue
 				}
 				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」,
