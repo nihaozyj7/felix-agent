@@ -3,7 +3,8 @@ import { ref } from 'vue';
 import type { Attachment, AttachmentBatch } from '../types';
 import HtmlPreview from './HtmlPreview.vue';
 import TextPreview from './TextPreview.vue';
-import { isTextFile } from '../utils/textFiles';
+import ImagePreview from './ImagePreview.vue';
+import { isImageFile, isTextFile } from '../utils/textFiles';
 
 const props = defineProps<{
   batches: AttachmentBatch[];
@@ -28,8 +29,11 @@ const isHtml = (name: string) => /\.html?$/i.test(name);
 /** 文本类文件:可在站内预览(👁 查看) */
 const isText = (name: string) => !isHtml(name) && isTextFile(name);
 
-/** 已识别类型(网页/文本):才给「↗ 打开」;未知二进制不在程序里替用户启动 */
-const isKnown = (name: string) => isHtml(name) || isTextFile(name);
+/** 图片:给「🖼 预览」入口(宿主按路径读成大图 data URI,见 App.ImagePreview) */
+const isImage = (name: string) => isImageFile(name);
+
+/** 已识别类型(网页/文本/图片):才给「↗ 打开」;未知二进制不在程序里替用户启动 */
+const isKnown = (name: string) => isHtml(name) || isTextFile(name) || isImage(name);
 
 /** 该文件在工作区外:后端拒绝另存(不在影子仓库里),此时只隐藏「另存为」 */
 const isExternal = (a: Attachment) => !!a.external;
@@ -60,6 +64,8 @@ const toggleExpand = (bi: number) => {
 
 const preview = ref<{ name: string; html?: string; url?: string } | null>(null);
 const textPreview = ref<{ name: string; path: string } | null>(null);
+/** 图片预览层(经 App.ImagePreview 取大图 data URI) */
+const imagePreview = ref<{ name: string; path: string } | null>(null);
 const busy = ref(false);
 
 const openPreview = async (a: Attachment) => {
@@ -92,6 +98,15 @@ const openPreview = async (a: Attachment) => {
             <button class="btn-outline small" @click="onReveal(b.files[0].path)">
               📂 打开所在位置
             </button>
+            <!-- 图片交付物:程序内直接看(宿主按路径取 1200px 大图) -->
+            <button
+              v-if="isImage(b.files[0].name)"
+              class="btn-outline small"
+              :disabled="busy"
+              @click="imagePreview = { name: b.files[0].name, path: b.files[0].path }"
+            >
+              🖼 预览
+            </button>
             <!-- HTML 交付物:源码与预览并存,用户既能读代码也能看运行效果 -->
             <button
               v-if="isHtml(b.files[0].name)"
@@ -117,7 +132,7 @@ const openPreview = async (a: Attachment) => {
             >
               👁 查看
             </button>
-            <!-- 已识别类型(网页/文本)才给「打开」:未知二进制不在程序里替用户启动 -->
+            <!-- 已识别类型(网页/文本/图片)才给「打开」:未知二进制不在程序里替用户启动 -->
             <button
               v-if="isKnown(b.files[0].name)"
               class="btn-outline small"
@@ -163,6 +178,14 @@ const openPreview = async (a: Attachment) => {
               <button class="btn-outline small" @click="onReveal(a.path)">
                 📂 打开所在位置
               </button>
+              <button
+                v-if="isImage(a.name)"
+                class="btn-outline small"
+                :disabled="busy"
+                @click="imagePreview = { name: a.name, path: a.path }"
+              >
+                🖼 预览
+              </button>
               <!-- HTML 交付物:源码与预览并存 -->
               <button
                 v-if="isHtml(a.name)"
@@ -188,7 +211,7 @@ const openPreview = async (a: Attachment) => {
               >
                 👁 查看
               </button>
-              <!-- 已识别类型(网页/文本)才给「打开」 -->
+              <!-- 已识别类型(网页/文本/图片)才给「打开」 -->
               <button
                 v-if="isKnown(a.name)"
                 class="btn-outline small"
@@ -226,5 +249,12 @@ const openPreview = async (a: Attachment) => {
     :path="textPreview.path"
     :on-read="onRead"
     :on-close="() => (textPreview = null)"
+  />
+
+  <ImagePreview
+    v-if="imagePreview"
+    :title="imagePreview.name"
+    :path="imagePreview.path"
+    :on-close="() => (imagePreview = null)"
   />
 </template>
