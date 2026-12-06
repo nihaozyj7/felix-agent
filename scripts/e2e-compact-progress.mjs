@@ -238,6 +238,7 @@ try {
   await mkdir(felixDir, { recursive: true });
 
   let compressCalls = 0;
+  let oneshotCalls = 0;
   api = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -250,6 +251,22 @@ try {
       payload = JSON.parse(body);
     } catch {
       /* 普通对话 */
+    }
+    /* oneshot 主路径:stream:false 且不带 tools —— 一次返回自由纪要。
+     * 摘要文本要能被 applyCompactSummary 直接写回(含 ## 目标 等小标题)。 */
+    if (payload.stream === false && !Array.isArray(payload.tools)) {
+      compressCalls++;
+      oneshotCalls++;
+      /* 故意放慢(4s):oneshot 只有一次调用,要留出窗口让注入脚本观察
+       * 「压缩中」面板、点关闭、选等待/取消这些交互(见下方 e2e 步骤)。 */
+      await sleep(4000);
+      const summary = '## 目标\n端到端验证单次摘要压缩路径\n\n## 硬性约束\n> 不要动 README.md\n\n## 待办\n- 跑完整 e2e';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        choices: [{ message: { content: summary }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 800, completion_tokens: 100 },
+      }));
+      return;
     }
     if (payload.stream === false && Array.isArray(payload.tools) && payload.tools.length > 0) {
       compressCalls++;
@@ -378,8 +395,9 @@ try {
   if (!(compacted.count > 0)) failures.push(`压缩后 compacted.count 应 > 0: ${compactedLine}`);
   if (!compacted.hasSummary) failures.push(`压缩后应写回摘要: ${compactedLine}`);
 
-  if (compressCalls === 0) failures.push('假服务没收到压缩子 agent 的请求(链路没走通)');
-  log(`\n压缩子 agent 调用 ${compressCalls} 次`);
+  if (compressCalls === 0) failures.push('假服务没收到压缩请求(链路没走通)');
+  if (oneshotCalls === 0) failures.push('假服务没收到 oneshot 单次摘要请求(主路径没走 oneshot)');
+  log(`\n压缩调用 ${compressCalls} 次(其中 oneshot ${oneshotCalls} 次)`);
   server.close();
 } finally {
   if (exe) {

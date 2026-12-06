@@ -37,11 +37,15 @@ func sharedCompactClient() *http.Client {
 }
 
 // compactModelLLM 把一次 LLM 调用适配成 compact.LLM。
+// 压缩调用一律关闭思考:思考 token 对「整理已有历史」没有贡献,却实测让单次
+// 调用从 ~1s 涨到 ~1.5s、输出 token 翻倍(compactlab 对照实验)。
 type compactModelLLM struct {
 	baseURL string
 	apiKey  string
 	model   string
 	client  *http.Client
+	// extra 覆盖请求体里的可选参数(测试注入关思考断言用);nil 时按 model 自动下发
+	extra map[string]any
 }
 
 // Chat 发起一次带工具的对话,返回可直接回填的 assistant 消息与解析后的调用。
@@ -52,6 +56,16 @@ func (c *compactModelLLM) Chat(ctx context.Context, system string, messages []ma
 	}
 	msgs = append(msgs, messages...)
 	body := map[string]any{"model": c.model, "messages": msgs, "stream": false}
+	// 关思考:按模型家族下发正确参数(DeepSeek=thinking.type disabled,
+	// OpenAI 推理系=reasoning_effort none)。nil 表示该家族无法关闭,保持默认。
+	if tp := thinkingParamFor(c.model, thinkingOff); tp != nil {
+		for k, v := range tp {
+			body[k] = v
+		}
+	}
+	for k, v := range c.extra {
+		body[k] = v
+	}
 	if maxTokens > 0 {
 		body["max_tokens"] = maxTokens
 	}
