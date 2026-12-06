@@ -543,7 +543,7 @@ func acpToolKind(name string) string {
 		return acp.ToolKindEdit
 	case name == "grep", name == "glob":
 		return acp.ToolKindSearch
-	case name == "web_fetch", name == "screenshot":
+	case name == "web_fetch":
 		return acp.ToolKindFetch
 	case name == "ask_user", name == "show_files":
 		return acp.ToolKindOther

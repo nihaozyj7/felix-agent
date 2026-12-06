@@ -228,6 +228,7 @@ export function describeToolCall(tool: string, args?: string): ToolCallDesc | nu
       use('url');
       break;
 
+    // 历史对话兼容:screenshot 已随页面截图能力移除,这段摘要只为旧气泡仍能读懂参数
     case 'screenshot': {
       const url = get('url');
       const path = get('path');

@@ -43,7 +43,6 @@ var promptSampleVars = map[string]any{
 	"VisionCapable": true,
 	"HelperModel":   "vision-helper",
 	"MaxImages":     agent.MaxAttachedImages,
-	"MaxViewports":  screenshotMaxViewports,
 }
 
 // ListPrompts 列出全部可编辑提示词片段(系统提示词 + 内置工具描述)。
