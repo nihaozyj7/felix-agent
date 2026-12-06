@@ -1,0 +1,345 @@
+package compact
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+/* ================= 压缩子 agent 的最小循环 =================
+ *
+ * 这是一个独立的 agent 循环,不复用 agent 包的 Engine:
+ *   - Engine 的 Host 接口耦合了权限询问、表单、循环检测、用量埋点,压缩一次都用不上;
+ *   - Engine 里 ContextPressure 等状态是包级全局的,并发压缩会互相覆盖;
+ *   - 独立循环可以注入假 LLM 做表驱动测试。
+ *
+ * 吞吐靠两条替代「窗口」的机制:
+ *   ① 读完即占位:一段原文被读到结尾后,下轮把这条 tool 结果换成一行占位,
+ *     子 agent 的常驻占用于是只与「当前正在读的一段」有关,与历史总长无关;
+ *   ② 阈值 checkpoint:沿用主 agent 的压缩阈值百分比,越过线就把更早的
+ *     工具结果也占位化(兜底,正常流程靠 ① 就不会到这一步)。
+ *
+ * 没有轮数/token/墙钟硬上限(用户明确要求:压缩质量优先,不省 token);
+ * 唯一的刹车是停滞检测与用户取消。
+ */
+
+const (
+	// placeholderMinRunes 小于该字符数的工具结果不值得占位(占位本身也要占地方)。
+	placeholderMinRunes = 800
+	// defaultStallRounds 连续多少轮既没有新读完的段、也没有合格产物就判定停滞。
+	defaultStallRounds = 5
+	// chapterFileName 最终产物的文件名(相对 out/)。
+	chapterFileName = "chapter.json"
+)
+
+// ToolCall 模型返回的一次工具调用。
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments string
+}
+
+// Response 一次模型调用的结果。
+type Response struct {
+	// Message 可直接追加进 messages 的 assistant 消息(含 tool_calls 数组),
+	// 由适配层按上游返回原样构造,避免本包重复实现协议细节。
+	Message map[string]any
+	// ToolCalls 解析后的工具调用(执行用)。
+	ToolCalls []ToolCall
+}
+
+// LLM 压缩子 agent 的模型调用接口(宿主注入:接哪个模型、带不带工具都在适配层)。
+type LLM interface {
+	Chat(ctx context.Context, system string, messages []map[string]any, tools []map[string]any, maxTokens int) (Response, error)
+}
+
+// Event 压缩过程中的进度事件(宿主据此更新状态栏)。
+type Event struct {
+	Kind string // "round" | "read" | "chapter" | "done"
+	Text string
+}
+
+// Config 一次压缩运行的参数。
+type Config struct {
+	LLM      LLM
+	Sandbox  *Sandbox
+	Coverage *Coverage
+	Tools    []*Tool
+	// System 子 agent 的 system prompt(压缩任务说明,由宿主按档位渲染)。
+	System string
+	// Task 首条 user 消息(压缩目标:待压段清单、质量档位、产物格式)。
+	Task string
+	// MaxTokens 单次调用输出上限。
+	MaxTokens int
+	// CtxLimit 子 agent 调用模型的实际上下文窗口;ThresholdPct 是与主 agent
+	// 同一个百分比设置(复用主 agent 的阈值口径)。
+	CtxLimit     int
+	ThresholdPct float64
+	// ReadFiles 需要被读到结尾的 input 段(相对路径);用于停滞判定与覆盖校验。
+	ReadFiles []string
+	// Validate 产物校验(宿主实现:覆盖、引用抽查、大小门);返回 error 时会作为
+	// 工具结果回填给子 agent 让它接着改。
+	Validate func(chapterJSON string) error
+	// OnEvent 进度回调(可选)。
+	OnEvent func(Event)
+	// StallRounds 停滞判定轮数(0 = 默认 5)。
+	StallRounds int
+}
+
+// Result 一次压缩运行的结果。
+type Result struct {
+	Chapter  string          // 通过校验的产物 JSON 原文
+	Rounds   int             // 实际轮数
+	Reads    []string        // 读到结尾的段(相对路径)
+	Coverage map[string]bool // 全部覆盖标记
+}
+
+// ErrStalled 子 agent 长时间没有进展(既没有新读完的段,也没有合格产物)。
+var ErrStalled = errors.New("压缩 agent 连续多轮没有进展")
+
+// ErrNoChapter 子 agent 结束了但没有产出合格的 chapter.json。
+var ErrNoChapter = errors.New("压缩 agent 未产出合格的 chapter.json")
+
+// Run 执行压缩子 agent 循环,直到产出合格产物、停滞或取消。
+func Run(ctx context.Context, cfg Config) (Result, error) {
+	if cfg.LLM == nil || cfg.Sandbox == nil {
+		return Result{}, errors.New("压缩运行缺少 LLM 或沙箱")
+	}
+	if cfg.Coverage == nil {
+		cfg.Coverage = NewCoverage()
+	}
+	if cfg.Tools == nil {
+		cfg.Tools = NewTools(cfg.Sandbox, cfg.Coverage)
+	}
+	stallLimit := cfg.StallRounds
+	if stallLimit <= 0 {
+		stallLimit = defaultStallRounds
+	}
+	schemas := Schemas(cfg.Tools)
+	msgs := []map[string]any{{"role": "user", "content": cfg.Task}}
+	res := Result{}
+	var pendingPlaceholder []int // 上一轮读完、本轮要占位化的 tool 消息下标
+	stall := 0
+	prevCovered := 0
+	threshold := 0
+	if cfg.CtxLimit > 0 && cfg.ThresholdPct > 0 {
+		threshold = int(float64(cfg.CtxLimit) * cfg.ThresholdPct / 100)
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		res.Rounds++
+		// ① 读完即占位:上一轮读到结尾的原文移出上下文(模型已处理过,结论应写进 notes/)
+		for _, i := range pendingPlaceholder {
+			if i >= 0 && i < len(msgs) {
+				msgs[i]["content"] = "[该段原文已移出上下文(你已读完);结论请写在 notes/ 里,后续按笔记工作]"
+			}
+		}
+		pendingPlaceholder = nil
+		// ② 阈值兜底:自己的占用越过与主 agent 同一个阈值线时,把更早的长结果也占位化
+		if threshold > 0 {
+			used := EstimateMessagesTokens(msgs) + estimateTextTokens(cfg.System) + EstimateMessagesTokens(schemas)
+			if used > threshold {
+				for i := range msgs {
+					if used <= threshold {
+						break
+					}
+					if r, _ := msgs[i]["role"].(string); r != "tool" {
+						continue
+					}
+					c := contentString(msgs[i])
+					if CountRunes(c) <= placeholderMinRunes || strings.HasPrefix(c, "[") {
+						continue
+					}
+					used -= CountRunes(c) - 20
+					msgs[i]["content"] = "[旧工具结果已清理(超出子 agent 阈值);需要时按原参数重新调用]"
+				}
+			}
+		}
+
+		resp, err := cfg.LLM.Chat(ctx, cfg.System, msgs, schemas, cfg.MaxTokens)
+		if err != nil {
+			return res, err
+		}
+		if len(resp.ToolCalls) == 0 {
+			// 模型不再调工具:它可能已经写好了产物
+			chapter, cerr := tryFinish(cfg)
+			if cerr == nil {
+				res.Chapter = chapter
+				res.Reads = coveredOf(cfg)
+				res.Coverage = cfg.Coverage.Snapshot()
+				emit(cfg, Event{Kind: "done", Text: fmt.Sprintf("压缩完成(%d 轮)", res.Rounds)})
+				return res, nil
+			}
+			// 没有产物:催一次,连续催到停滞上限就放弃
+			if resp.Message != nil {
+				msgs = append(msgs, resp.Message)
+			} else if c := lastContent(resp); !isBlank(c) {
+				msgs = append(msgs, map[string]any{"role": "assistant", "content": c})
+			}
+			msgs = append(msgs, map[string]any{"role": "user",
+				"content": "还没有合格的 " + AreaOut + "/" + chapterFileName + "(" + cerr.Error() +
+					")。请继续:先把还没读完的段读完并写 notes/,然后按要求的 JSON 结构写出产物文件。"})
+			stall++
+			if stall >= stallLimit {
+				return res, ErrStalled
+			}
+			continue
+		}
+
+		if resp.Message != nil {
+			msgs = append(msgs, resp.Message)
+		} else {
+			msgs = append(msgs, map[string]any{"role": "assistant", "content": lastContent(resp)})
+		}
+		progress := false
+		for _, tc := range resp.ToolCalls {
+			out, terr := executeTool(ctx, cfg, tc)
+			if terr != nil {
+				out = "错误: " + terr.Error()
+			}
+			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": out})
+			idx := len(msgs) - 1
+			// read 把某段读到了结尾 → 该结果下一轮占位化(读完即占位)
+			if tc.Name == "read" && CountRunes(out) > placeholderMinRunes {
+				pendingPlaceholder = append(pendingPlaceholder, idx)
+				progress = true
+			}
+			// write 写出的就是产物 → 立即校验,不合格把错误回填让它改
+			if tc.Name == "write" && isChapterWrite(tc.Arguments) {
+				if chapter, cerr := tryFinish(cfg); cerr == nil {
+					res.Chapter = chapter
+					res.Reads = coveredOf(cfg)
+					res.Coverage = cfg.Coverage.Snapshot()
+					emit(cfg, Event{Kind: "done", Text: fmt.Sprintf("压缩完成(%d 轮)", res.Rounds)})
+					return res, nil
+				}
+				emit(cfg, Event{Kind: "chapter", Text: "产物校验未通过,继续修订"})
+			}
+		}
+		covered := len(coveredOf(cfg))
+		if covered > prevCovered {
+			progress = true
+			prevCovered = covered
+			emit(cfg, Event{Kind: "read", Text: fmt.Sprintf("已读完 %d/%d 段", covered, len(cfg.ReadFiles))})
+		}
+		if progress {
+			stall = 0
+		} else {
+			stall++
+		}
+		if stall >= stallLimit {
+			return res, ErrStalled
+		}
+	}
+}
+
+// executeTool 执行一个工具调用;write out/chapter.json 在校验失败时把错误并入结果,
+// 让子 agent 在同一轮就看到问题(而不是等它自己再读一遍产物)。
+func executeTool(ctx context.Context, cfg Config, tc ToolCall) (string, error) {
+	t := Find(cfg.Tools, tc.Name)
+	if t == nil {
+		return "", fmt.Errorf("未知工具 %q(可用: ls/read/grep/write/edit)", tc.Name)
+	}
+	args := json.RawMessage(tc.Arguments)
+	if isBlank(tc.Arguments) {
+		args = json.RawMessage("{}")
+	}
+	out, err := t.Handler(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	if tc.Name == "write" && isChapterWrite(tc.Arguments) && cfg.Validate != nil {
+		chapter, cerr := readChapter(cfg.Sandbox)
+		if cerr == nil {
+			if verr := cfg.Validate(chapter); verr != nil {
+				return out + "\n产物校验未通过: " + verr.Error() +
+					"\n请按提示修改后重新写入 out/" + chapterFileName, nil
+			}
+		}
+	}
+	return out, nil
+}
+
+// isChapterWrite 判断这次 write 是否在写产物文件。
+func isChapterWrite(argJSON string) bool {
+	var p struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(argJSON), &p); err != nil {
+		return false
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(p.Path), "\\", "/")
+	return strings.HasSuffix(norm, AreaOut+"/"+chapterFileName)
+}
+
+// tryFinish 尝试收官:产物存在且通过校验才算完成。
+func tryFinish(cfg Config) (string, error) {
+	chapter, err := readChapter(cfg.Sandbox)
+	if err != nil {
+		return "", err
+	}
+	if cfg.Validate != nil {
+		if verr := cfg.Validate(chapter); verr != nil {
+			return "", verr
+		}
+	}
+	return chapter, nil
+}
+
+// readChapter 读取并校验产物文件;返回产物 JSON 原文。
+func readChapter(sb *Sandbox) (string, error) {
+	full, err := sb.Resolve(AreaOut+"/"+chapterFileName, false)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", fmt.Errorf("尚未写出产物(需要 write 到 out/%s)", chapterFileName)
+	}
+	if isBlank(string(data)) {
+		return "", errors.New("产物文件是空的")
+	}
+	return string(data), nil
+}
+
+// coveredOf 返回已读到结尾的段(保持 ReadFiles 顺序)。
+func coveredOf(cfg Config) []string {
+	if cfg.Coverage == nil {
+		return nil
+	}
+	done := cfg.Coverage.Snapshot()
+	var out []string
+	for _, p := range cfg.ReadFiles {
+		if done[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// lastContent 取响应正文(适配层没给 Message 时的兜底)。
+func lastContent(resp Response) string {
+	if resp.Message != nil {
+		return contentString(resp.Message)
+	}
+	return ""
+}
+
+// emit 推送进度事件(未配置回调时为空操作)。
+func emit(cfg Config, ev Event) {
+	if cfg.OnEvent != nil {
+		cfg.OnEvent(ev)
+	}
+}
+
+// OutPath 返回产物文件的绝对路径(宿主写提示词时用)。
+func (s *Sandbox) OutPath() string {
+	return filepath.Join(s.Root(AreaOut), chapterFileName)
+}
