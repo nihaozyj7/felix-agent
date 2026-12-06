@@ -89,16 +89,27 @@ export function useChatStore() {
         try {
           const snap = await go!.main.App.LoadConversation(id);
           const msgs = Array.isArray(snap?.messages) ? (snap.messages as ChatMessage[]) : [];
+          /* 历史对话的侧栏时间用快照「最近保存时刻」回填,不再显示首次创建时刻:
+           * 快照里 time 形如 "YYYY-MM-DD HH:MM"(见 git.go writeConvSnapshot),取 HH:MM。
+           * R1 之前建的老对话索引里存的是创建时刻,而快照每次完成都会重写,更接近
+           * 「最后一次完成」。空快照(没保存过)不回填,保留创建时刻;跨天只改显示
+           * 文本,group 分组由数据自带、不在此重算。 */
+          const hhmm = typeof snap?.time === 'string' ? snap.time.slice(-5) : '';
+          const timePatch = /^\d{2}:\d{2}$/.test(hhmm) ? { time: hhmm } : {};
           if (cancelled) return;
           const prev = chat.value;
           chat.value = {
             ...prev,
             conversations: prev.conversations.map((c) => {
               if (c.id !== id) return c;
-              if (c.messages.length === 0) return { ...c, messages: msgs };
+              if (c.messages.length === 0) return { ...c, messages: msgs, ...timePatch };
               /* 用户已抢先写入:合并,内存消息按 id 优先 */
               const memIds = new Set(c.messages.map((m) => m.id));
-              return { ...c, messages: [...msgs.filter((m) => !memIds.has(m.id)), ...c.messages] };
+              return {
+                ...c,
+                messages: [...msgs.filter((m) => !memIds.has(m.id)), ...c.messages],
+                ...timePatch,
+              };
             }),
           };
         } catch {
