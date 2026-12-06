@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import type { Seg } from '../types';
+import type { Seg, ToolFilePreview } from '../types';
 import { toolLabel } from '../utils/toolNames';
 import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
 import { describeToolCall } from '../utils/toolDesc';
+import { isImageFile } from '../utils/textFiles';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 import TextPreview from './TextPreview.vue';
+import ImagePreview from './ImagePreview.vue';
 import Portal from './Portal.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
-const props = defineProps<{ seg: ToolSeg; /** 紧凑时间线行(执行过程折叠块内) */ compact?: boolean }>();
+const props = defineProps<{
+  seg: ToolSeg;
+  /** 紧凑时间线行(执行过程折叠块内) */
+  compact?: boolean;
+  /** 对话 id:工具读过/看过的文件要按工作区解析相对路径(见 PreviewConversationFile) */
+  convId?: string;
+}>();
 
 /** 工具调用用时格式化 */
 function fmtDur(s: ToolSeg): string {
@@ -93,6 +101,58 @@ async function openFullResult() {
     previewBusy.value = false;
   }
 }
+
+/* ---------- 工具读过的文件:气泡内的「查看」入口 ----------
+ * read / view_image 的参数路径是**相对工作区**的,前端自己打不开:交给宿主解析 + 判定类型
+ * (App.PreviewConversationFile)。文本落到 TextPreview、图片落到 ImagePreview,
+ * 其余二进制文件用系统默认程序打开——不给入口的只有「路径为空 / 不是读类工具」。 */
+const FILE_VIEW_TOOLS = new Set(['read', 'view_image']);
+
+/** 这次调用读的文件路径(原始参数,可能相对工作区);非读类工具返回空串 */
+const readPath = computed(() => {
+  if (!FILE_VIEW_TOOLS.has(props.seg.tool)) return '';
+  try {
+    const obj = JSON.parse(props.seg.args || '{}') as { path?: unknown };
+    return typeof obj.path === 'string' ? obj.path.trim() : '';
+  } catch {
+    return '';
+  }
+});
+/** 按扩展名选文案(真正的类型判定由宿主按魔数做) */
+const readIsImage = computed(() => isImageFile(readPath.value));
+const readBusy = ref(false);
+const readError = ref('');
+const fileText = ref<{ title: string; content: string; truncated: boolean } | null>(null);
+const fileImage = ref<{ title: string; src: string; path: string } | null>(null);
+
+async function openReadFile() {
+  const api = window.go?.main?.App?.PreviewConversationFile;
+  if (!api || !readPath.value || readBusy.value) return;
+  readBusy.value = true;
+  readError.value = '';
+  try {
+    const res: ToolFilePreview = await api(props.convId || '', readPath.value);
+    if (res.error) {
+      readError.value = res.error;
+      return;
+    }
+    if (res.kind === 'image' && res.dataURI) {
+      fileImage.value = { title: res.title || readPath.value, src: res.dataURI, path: res.path };
+      return;
+    }
+    if (res.kind === 'text') {
+      fileText.value = { title: res.title || readPath.value, content: res.content, truncated: res.truncated };
+      return;
+    }
+    // 二进制等程序内看不了的:直接交给系统默认程序,不让用户对着空白弹层
+    const err = res.path ? await window.go?.main?.App?.OpenExternal?.(res.path) : '';
+    if (err) readError.value = err;
+  } catch (e) {
+    readError.value = e instanceof Error ? e.message : '打开失败';
+  } finally {
+    readBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -111,6 +171,23 @@ async function openFullResult() {
     <template #meta>
       <span class="dot status-dot" :class="dotClass" />
       {{ stateText }}
+    </template>
+    <!-- 读过的文件:整行可点,文本给「查看」、图片给「预览」,其余直接交给默认程序 -->
+    <template v-if="readPath">
+      <div class="tool-result">
+        <div class="mini-label">读取的文件</div>
+        <button
+          class="read-file"
+          :disabled="readBusy"
+          :title="`${readPath}(点击${readIsImage ? '预览图片' : '查看文件内容'})`"
+          @click="openReadFile"
+        >
+          <span class="read-file-icon">{{ readIsImage ? '🖼' : '📄' }}</span>
+          <span class="read-file-name">{{ readPath }}</span>
+          <span class="read-file-act">{{ readBusy ? '打开中…' : readIsImage ? '预览' : '查看' }}</span>
+        </button>
+        <div v-if="readError" class="read-file-err">{{ readError }}</div>
+      </div>
     </template>
     <template v-if="showArgs">
       <div class="tool-params">
@@ -139,7 +216,7 @@ async function openFullResult() {
         </div>
       </div>
     </template>
-    <div v-if="!showArgs && !showResult && !showFiles" class="tool-empty">
+    <div v-if="!showArgs && !showResult && !showFiles && !readPath" class="tool-empty">
       {{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}
     </div>
   </StepCard>
@@ -151,4 +228,19 @@ async function openFullResult() {
       :onClose="() => (fullPreview = null)"
     />
   </Portal>
+  <!-- 读过的文件:文本走文本预览层、图片走图片预览层(都复用各自的弹层样式) -->
+  <TextPreview
+    v-if="fileText"
+    :title="fileText.title"
+    :content="fileText.content"
+    :truncated="fileText.truncated"
+    :onClose="() => (fileText = null)"
+  />
+  <ImagePreview
+    v-if="fileImage"
+    :title="fileImage.title"
+    :src="fileImage.src"
+    :path="fileImage.path"
+    :on-close="() => (fileImage = null)"
+  />
 </template>

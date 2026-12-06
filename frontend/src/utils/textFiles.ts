@@ -15,3 +15,15 @@ const TEXT_EXT_RE =
 export function isTextFile(name: string): boolean {
   return TEXT_EXT_RE.test(name) || /^dockerfile$/i.test(name.trim());
 }
+
+/**
+ * 图片扩展名白名单:这些文件给「预览」入口(宿主按路径读成 data URI)。
+ * 只用于决定按钮文案与预览方式;真正的类型判定以文件头魔数为准(见 file_preview.go),
+ * 所以不在名单里的文件也可能被识别成图片,只是入口按「查看/打开」呈现。
+ */
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+
+/** 是否为图片文件(按扩展名;用于选预览方式与按钮文案) */
+export function isImageFile(name: string): boolean {
+  return IMAGE_EXT_RE.test(name);
+}

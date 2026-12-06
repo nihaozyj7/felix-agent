@@ -213,6 +213,13 @@
   .dialog-body { @apply flex-1 min-h-0 overflow-hidden flex flex-col; }
   /* 文本预览弹层内容区:覆盖 dialog-body 的 overflow-hidden,改为可纵向滚动 */
   .text-preview-body { @apply flex-1 min-h-0 overflow-y-auto; }
+  /* 图片预览弹层:图居中显示,最多占 74vh(留出标题栏空间);底色比容器略深一档,
+   * 透明 PNG 也能看出边界 */
+  .img-preview-body {
+    @apply flex-1 min-h-0 overflow-auto p-3 items-center justify-center;
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
+  .img-preview { @apply max-w-full max-h-[74vh] object-contain rounded-ctrl; }
   /* 编辑回复弹层的输入区:占满弹层正文,focus 时不要额外轮廓(外层弹窗已足够醒目) */
   .edit-msg-input {
     @apply flex-1 min-h-0 w-full resize-none bg-transparent px-4 py-3 text-[13px] leading-relaxed text-text outline-none border-0;
@@ -1659,6 +1666,21 @@
   .tool-file {
     @apply text-[11.5px] text-text bg-default border border-border px-2 py-0.5 rounded whitespace-nowrap;
   }
+  /* 工具读过的文件:整行可点(查看文本 / 预览图片),右侧是动作字 */
+  .read-file {
+    @apply flex items-center gap-2 w-full px-2.5 py-1.5 border border-border rounded bg-default text-[11.5px] text-text;
+    text-align: left;
+    transition: border-color 0.15s;
+  }
+  .read-file:hover:not(:disabled) { border-color: var(--status); }
+  .read-file:disabled { @apply opacity-60; }
+  .read-file-icon { @apply flex-none; }
+  .read-file-name {
+    @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
+    font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  }
+  .read-file-act { @apply flex-none text-[10px] font-semibold text-status; }
+  .read-file-err { @apply mt-1 text-[11px] text-error; }
 
   /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
   .codeblock {

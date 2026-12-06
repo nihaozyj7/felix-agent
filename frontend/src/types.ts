@@ -257,10 +257,23 @@ export interface PathInspect {
   error: string;
 }
 
+
 /** 气泡文本文件预览结果(自带预览弹出层) */
 export interface TextPreview {
   content: string;
   truncated: boolean;
+  error: string;
+}
+
+/** 工具读过的文件 → 前端可预览形态(kind: text / image / other;见 file_preview.go) */
+export interface ToolFilePreview {
+  kind: 'text' | 'image' | 'other' | '';
+  /** 解析后的绝对路径(相对路径按对话工作区解析) */
+  path: string;
+  title: string;
+  content: string;
+  truncated: boolean;
+  dataURI: string;
   error: string;
 }
 

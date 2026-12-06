@@ -1,0 +1,109 @@
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { CloseIcon } from './icons';
+import Portal from './Portal.vue';
+
+/**
+ * 图片预览层(轻量 lightbox)。
+ *
+ * 两个入口共用:
+ *   - 交付卡片 / 工具详情:宿主已经把图片读成 data URI(src),直接渲染;
+ *   - 只给路径(path):挂载时按路径向宿主要一张长边 ≤1200 的 data URI(App.ImagePreview)。
+ *
+ * 图片进不了程序内的预览时(格式无法解码、体积超限)落到提示文案 + 「用默认程序打开」,
+ * 不让用户对着一个空白弹层。
+ */
+const props = defineProps<{
+  title: string;
+  /** 已取到的 data URI(工具预览:宿主连类型一起判好了) */
+  src?: string;
+  /** 文件绝对路径:没有 src 时按它现取,也用于「打开所在位置」 */
+  path?: string;
+  /** 宿主给的可读错误(取图失败原因) */
+  error?: string;
+  onClose: () => void;
+}>();
+
+/** 图片 data URI(src 优先,其次现取) */
+const uri = ref(props.src || '');
+const state = ref<'loading' | 'ok' | 'error'>(props.src ? 'ok' : 'loading');
+const errText = ref(props.error || '');
+
+onMounted(async () => {
+  if (!uri.value) {
+    const api = window.go?.main?.App?.ImagePreview;
+    if (!api || !props.path) {
+      state.value = 'error';
+      errText.value = errText.value || '当前环境不支持预览图片';
+      return;
+    }
+    try {
+      uri.value = await api(props.path);
+    } catch {
+      uri.value = '';
+    }
+    if (!uri.value) {
+      state.value = 'error';
+      errText.value = errText.value || '这张图片无法在程序内预览(格式不支持或体积过大)';
+      return;
+    }
+    state.value = 'ok';
+  }
+});
+
+/** 用系统默认程序打开(失败时把原因显示在弹层里,不弹系统框) */
+const openFailed = ref('');
+async function openExternal(): Promise<void> {
+  const api = window.go?.main?.App?.OpenExternal;
+  if (!api || !props.path) return;
+  const err = await api(props.path);
+  openFailed.value = err || '';
+}
+
+/** 在资源管理器中定位该文件 */
+function reveal(): void {
+  const api = window.go?.main?.App?.RevealInExplorer;
+  if (api && props.path) void api(props.path);
+}
+
+const canOpen = computed(() => !!props.path);
+
+/* Esc 关闭 */
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') props.onClose();
+};
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+</script>
+
+<template>
+  <Portal>
+    <div class="overlay" v-dismiss="onClose">
+      <div class="dialog" style="width: min(960px, 94vw); max-height: 88vh" @click.stop>
+        <div class="dialog-head">
+          <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">🖼 {{ title }}</span>
+          <div class="flex-none flex items-center gap-1.5">
+            <button v-if="canOpen" class="btn-outline small" title="用系统默认程序打开这张图片" @click="openExternal">
+              ↗ 打开
+            </button>
+            <button v-if="canOpen" class="btn-outline small" title="在资源管理器中定位该文件" @click="reveal">
+              📂 所在位置
+            </button>
+            <button class="icon-btn" aria-label="关闭预览" @click="onClose">
+              <CloseIcon />
+            </button>
+          </div>
+        </div>
+        <div class="dialog-body scroll img-preview-body">
+          <div v-if="state === 'loading'" class="py-12 text-center text-[13px] text-text-secondary">加载中…</div>
+          <div v-else-if="state === 'error'" class="py-12 text-center text-[13px] text-text-secondary">
+            <div>{{ errText }}</div>
+            <button v-if="canOpen" class="btn-outline small mt-3" @click="openExternal">↗ 用默认程序打开</button>
+          </div>
+          <img v-else class="img-preview" :src="uri" :alt="title" draggable="false" />
+          <div v-if="openFailed" class="text-[11.5px] text-error text-center pb-2">{{ openFailed }}</div>
+        </div>
+      </div>
+    </div>
+  </Portal>
+</template>

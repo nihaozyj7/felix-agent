@@ -416,6 +416,11 @@ declare global {
           OpenExternal: (path: string) => Promise<string>;
           /** 读取文本文件内容供自带预览层展示 */
           ReadTextPreview: (path: string) => Promise<TextPreview>;
+          /** 工具读过的文件(read/view_image):按对话工作区解析路径并回可预览形态
+           *  (文本内容 / 图片 data URI / other + 绝对路径) */
+          PreviewConversationFile: (convId: string, path: string) => Promise<import('./types').ToolFilePreview>;
+          /** 查看大图:长边 ≤1200 的 data URI(读不到/非图片/超限返回空串) */
+          ImagePreview: (path: string) => Promise<string>;
           /** 在资源管理器中打开文件所在目录并选中它(交付卡片的工作区外文件) */
           RevealInExplorer: (path: string) => Promise<string>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */

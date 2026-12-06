@@ -716,6 +716,7 @@ onBeforeUnmount(() => {
                   :streaming="false"
                   :elapsed="elapsedText || undefined"
                   :tok-rate="tokRate"
+                  :conv-id="convId"
                   :on-open-path="onOpenPath"
                 />
               </template>
@@ -739,6 +740,7 @@ onBeforeUnmount(() => {
               :streaming="!!msg.streaming"
               :elapsed="elapsedText || undefined"
               :tok-rate="tokRate"
+              :conv-id="convId"
               :on-open-path="onOpenPath"
             />
 
