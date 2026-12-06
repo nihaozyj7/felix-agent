@@ -115,6 +115,11 @@ export type Seg =
       args?: string;
       status: 'running' | 'done' | 'error' | 'denied' | 'interrupted';
       result?: string;
+      /** 压缩卡片的实时进度(仅 tool === 'compact_context') */
+      progress?: { phase: string; text: string; done: number; total: number };
+      /** 虚拟工具段:不是模型发起的工具调用(如「压缩上下文」过程卡片)。
+       *  只用于界面展示,回传模型时一律跳过(见 useConversations.resumeHistory)。 */
+      virtual?: boolean;
       /** 完整输出的落盘路径(结果超长时后端写进正文的「[结果已保存] 路径」行) */
       resultPath?: string;
       /** 工具结果原始字符数(大于 result 长度说明气泡里已被截断) */
@@ -126,6 +131,33 @@ export type Seg =
       ts?: number;
       round?: number;
     };
+
+/** 一次压缩运行的实时状态。
+ *  两路来源汇到同一份:自动压缩(引擎在工具循环里发起,气泡里有对应的虚拟工具卡片)
+ *  与手动压缩(上下文面板按钮)。存于 App 层——面板一关就卸载,压缩却还在跑。 */
+export interface CompactRunState {
+  convId: string;
+  source: 'auto' | 'manual';
+  /** prepare | round | read | chapter | finish */
+  phase: string;
+  /** 最近一条进度文案(给人看的) */
+  text: string;
+  /** 已读完段数 / 需读段数(0 = 未知) */
+  done: number;
+  total: number;
+  /** 起始时刻(ms):状态栏据此显示已用秒数 */
+  startedAt: number;
+  /** 已结束(成功/失败/取消) */
+  finished: boolean;
+  canceled: boolean;
+  error: string;
+  /** 终态结论文案 */
+  result: string;
+  summary: string;
+  coveredCount: number;
+  removed: number;
+  durationMs: number;
+}
 
 /** 本轮回复的非正常结束信息(调用出错异常中断 / 用户主动停止)。
  *  由 App 层在流式收尾时写入,气泡下方渲染一条提示条,支持查看详情与继续。 */

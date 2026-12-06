@@ -1,0 +1,356 @@
+/**
+ * 端到端验证:压缩过程可见性(本次改造的核心诉求)。
+ *
+ * 用户报的问题:压缩时界面完全静止、没有任何进度;关掉上下文面板后界面恢复正常,
+ * 但那边的网关还在请求 —— 压缩是个黑箱。本脚本在真实 exe 里逐条断言:
+ *
+ *   1) 点「保留质量」后,上下文面板的「上下文」tab **整块换成压缩过程视图**
+ *      (阶段 + 段进度 + 已用秒数),不是一句静态的「进行中…」;
+ *   2) 压缩中点关闭 → 出现关闭确认条(继续等待 / 取消压缩并关闭 / 后台压缩并关闭);
+ *   3) 选「后台压缩并关闭」→ 面板关掉,但**状态栏出现「压缩中 …s」胶囊**(不再消失);
+ *   4) 点状态栏胶囊 → 弹出压缩进度浮层,里面能「停止压缩」;
+ *   5) 点停止 → 状态栏变成「压缩已取消」(后端确实被取消,不是前端自己关掉显示);
+ *   6) 重新压缩并等它跑完 → 状态栏显示「已压缩 N 条」,会话 compacted.count 落盘。
+ *
+ * 隔离手段同其它 e2e:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
+ * 界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),不碰用户数据。
+ * 假服务对压缩调用故意延迟 500ms/次,好让「进行中」的状态有机会被观察到。
+ *
+ * 用法(需要先构建 exe):
+ *   wails build -o felix-verify   然后补 .exe 后缀(见 MEMORY.md)
+ *   node scripts/e2e-compact-progress.mjs
+ */
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
+  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
+  : path.join(root, 'build', 'bin', 'felix-verify');
+const MODEL = 'compact-progress-model';
+const SEG_RE = /input\/[0-9a-f]{8}\.md/g;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (m) => console.log(m);
+
+/** 假模型的压缩流程:ls input/ → 逐段 read → 写 out/chapter.json */
+const compressStep = (messages) => {
+  const segs = [];
+  const read = [];
+  for (const m of messages) {
+    const content = typeof m.content === 'string' ? m.content : '';
+    if (m.role === 'tool') {
+      for (const s of content.match(SEG_RE) || []) if (!segs.includes(s)) segs.push(s);
+    } else if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        const args = tc.function?.arguments || '';
+        if (tc.function?.name === 'read') {
+          const hit = (args.match(SEG_RE) || [])[0];
+          if (hit && !read.includes(hit)) read.push(hit);
+        }
+      }
+    }
+  }
+  const call = (id, name, args) => ({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  });
+  if (segs.length === 0) return call('c-ls', 'ls', { path: 'input/' });
+  const next = segs.find((s) => !read.includes(s));
+  if (next) return call('c-read-' + read.length, 'read', { path: next });
+  const chapter = {
+    segments: segs.map((s) => path.basename(s, '.md')),
+    goal: '端到端验证压缩进度可见性',
+    constraints: ['不要动 README.md'],
+    state: ['压缩子 agent 已读完全部段'],
+  };
+  return call('c-write', 'write', { path: 'out/chapter.json', content: JSON.stringify(chapter) });
+};
+
+const injectJS = `(async () => {
+  const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const app = () => window.go.main.App;
+  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const dlg = () => document.querySelector('[role="dialog"][aria-label="上下文"]');
+  const openPanel = async () => {
+    document.querySelector('button[aria-label="上下文"]')?.click();
+    for (let i = 0; i < 40; i++) {
+      await sleep(200);
+      if (dlg()) break;
+    }
+    const tab = [...(dlg()?.querySelectorAll('.set-tab') || [])].find((el) => norm(el.innerText) === '上下文');
+    tab?.click();
+    await sleep(600);
+    return !!tab;
+  };
+  const compactBtn = () => dlg()?.querySelector('button[aria-label="压缩进度"]') || null;
+  const statusPill = () => document.querySelector('button[aria-label="压缩进度"]');
+  const pillText = () => norm(statusPill()?.innerText || '');
+  const popup = () => document.querySelector('[role="dialog"][aria-label="压缩进度"]');
+
+  await sleep(2600);
+
+  /* 三条消息:压缩按用户回合切段并保底保留最近 2 个回合 */
+  const ta = document.querySelector('textarea');
+  if (!ta) { LOG('no-input'); return; }
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  for (const text of ['第一条:建对话', '第二条:补充需求', '第三条:再补充']) {
+    desc.set.call(ta, text);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(300);
+    const btn = document.querySelector('button[aria-label="发送消息"]');
+    if (!btn) { LOG('no-send-btn'); return; }
+    btn.click();
+    await sleep(2400);
+  }
+  LOG('messages ' + ((document.querySelectorAll('.msg-row, .msg') || []).length));
+
+  /* ---- 1) 点压缩后面板换成过程视图 ---- */
+  if (!(await openPanel())) { LOG('no-panel'); return; }
+  const q = [...dlg().querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
+  if (!q) { LOG('no-compress-btn'); return; }
+  q.click();
+  await sleep(900);
+  const proc = dlg()?.querySelector('.settings-body')?.innerText || '';
+  LOG('panel-progress ' + JSON.stringify({
+    hasProgress: /压缩中|准备|读取原文|整理中|段/.test(proc),
+    hasStop: [...dlg().querySelectorAll('button')].some((el) => norm(el.innerText) === '停止压缩'),
+    text: norm(proc).slice(0, 160),
+  }));
+
+  /* ---- 2) 压缩中点关闭 → 确认条 ---- */
+  dlg()?.querySelector('button[aria-label="关闭上下文面板"]')?.click();
+  await sleep(400);
+  const ask = dlg()?.querySelector('.mem-close-ask');
+  LOG('close-ask ' + JSON.stringify({
+    open: !!ask,
+    buttons: [...(ask?.querySelectorAll('button') || [])].map((el) => norm(el.innerText)),
+    text: norm(ask?.innerText || '').slice(0, 120),
+  }));
+
+  /* ---- 3) 后台压缩并关闭 → 面板消失,状态栏胶囊出现 ---- */
+  [...(ask?.querySelectorAll('button') || [])]
+    .find((el) => norm(el.innerText).includes('后台压缩并关闭'))
+    ?.click();
+  await sleep(700);
+  LOG('after-close ' + JSON.stringify({
+    panelGone: !dlg(),
+    pill: pillText(),
+    pillExists: !!statusPill(),
+  }));
+
+  /* ---- 4) 点状态栏胶囊 → 浮层 + 停止按钮 ---- */
+  statusPill()?.click();
+  await sleep(500);
+  const pop = popup();
+  LOG('popup ' + JSON.stringify({
+    open: !!pop,
+    hasStop: [...(pop?.querySelectorAll('button') || [])].some((el) => norm(el.innerText) === '停止压缩'),
+    text: norm(pop?.innerText || '').slice(0, 160),
+  }));
+
+  /* ---- 5) 停止压缩 → 状态变成已取消 ---- */
+  [...(pop?.querySelectorAll('button') || [])]
+    .find((el) => norm(el.innerText) === '停止压缩')
+    ?.click();
+  await sleep(1500);
+  LOG('after-cancel ' + JSON.stringify({ pill: pillText() }));
+  /* 关掉浮层,别挡住后面的面板操作 */
+  [...(popup()?.querySelectorAll('button') || [])]
+    .find((el) => norm(el.innerText) === '✕')
+    ?.click();
+  await sleep(300);
+
+  /* ---- 6) 再压一次并等完成 → 状态栏出「已压缩 N 条」 ---- */
+  if (!(await openPanel())) { LOG('no-panel-2'); return; }
+  const q2 = [...dlg().querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
+  if (!q2) { LOG('no-compress-btn-2'); return; }
+  q2.click();
+  let done = '';
+  for (let i = 0; i < 240; i++) {
+    await sleep(500);
+    const pill = pillText();
+    const panel = norm(dlg()?.innerText || '');
+    if (/已压缩/.test(pill) || /已压缩:整理/.test(panel)) { done = pill || panel.slice(0, 120); break; }
+    if (/压缩失败|没有可压缩/.test(panel)) { done = 'ERR ' + panel.slice(0, 200); break; }
+  }
+  LOG('finish ' + JSON.stringify({ done }));
+
+  /* 会话 compacted 落盘(UI 状态有防抖,轮询一会儿) */
+  for (let i = 0; i < 20; i++) {
+    await sleep(600);
+    const vals = (await app().UIStateLoad()).values || {};
+    const idx = JSON.parse(vals['wrc-chat-index-v1'] || '{}');
+    const conv = (idx.conversations || []).find((c) => c.id === idx.activeId) || {};
+    if (conv.compacted && conv.compacted.count > 0) {
+      LOG('compacted ' + JSON.stringify({ count: conv.compacted.count, hasSummary: !!conv.compacted.summary }));
+      return;
+    }
+  }
+  LOG('compacted null');
+})();`;
+
+const failures = [];
+const pageLog = [];
+let exe = null;
+let api = null;
+let appData = '';
+
+try {
+  appData = await mkdtemp(path.join(tmpdir(), 'felix-compact-progress-'));
+  const felixDir = path.join(appData, 'Felix');
+  await mkdir(felixDir, { recursive: true });
+
+  let compressCalls = 0;
+  api = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (!req.url.includes('/chat/completions')) {
+      res.writeHead(404).end();
+      return;
+    }
+    let payload = {};
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      /* 普通对话 */
+    }
+    if (payload.stream === false && Array.isArray(payload.tools) && payload.tools.length > 0) {
+      compressCalls++;
+      /* 故意放慢(1.5s/次):让「进行中」的状态有机会被断言到 ——
+       * 真实场景也就这个量级(每轮一次模型调用 + 长输出) */
+      await sleep(1500);
+      const msg = compressStep(payload.messages || []);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: msg, finish_reason: 'stop' }] }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  await new Promise((r) => api.listen(0, '127.0.0.1', r));
+  const apiBase = `http://127.0.0.1:${api.address().port}`;
+
+  await writeFile(
+    path.join(felixDir, 'settings.json'),
+    JSON.stringify(
+      {
+        apiServer: `${apiBase}/v1`,
+        apiKey: 'test-key',
+        defaultModel: MODEL,
+        models: [MODEL],
+        theme: 'dark',
+        startMode: 'new',
+        compressThreshold: 70,
+      },
+      null,
+      2
+    )
+  );
+
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    pageLog.push(body);
+    log(`[page] ${body.trim().slice(0, 400)}`);
+    res.writeHead(204).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+
+  exe = spawn(exePath, [], {
+    cwd: root,
+    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  exe.stdout.on('data', () => {});
+  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+
+  const waitFor = async (pred, what, timeoutMs = 180000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const hit = pageLog.find((l) => pred(l.trim()));
+      if (hit) return hit.trim();
+      await sleep(300);
+    }
+    throw new Error(`等待超时:${what}`);
+  };
+
+  /* 1) 面板压缩过程视图 */
+  const panelLine = await waitFor((l) => l.startsWith('panel-progress '), '面板压缩过程视图');
+  const panel = JSON.parse(panelLine.slice('panel-progress '.length));
+  if (!panel.hasProgress) failures.push(`面板里没有压缩进度(仍是静态文案或没切视图): ${panelLine}`);
+  if (!panel.hasStop) failures.push(`压缩中面板里没有「停止压缩」按钮: ${panelLine}`);
+
+  /* 2) 关闭确认条:三个选项都要在 */
+  const askLine = await waitFor((l) => l.startsWith('close-ask '), '关闭确认条');
+  const ask = JSON.parse(askLine.slice('close-ask '.length));
+  if (!ask.open) failures.push(`压缩中关面板没有确认条: ${askLine}`);
+  for (const want of ['继续等待', '取消压缩并关闭', '后台压缩并关闭']) {
+    if (!ask.buttons.includes(want)) failures.push(`确认条缺少「${want}」: ${askLine}`);
+  }
+
+  /* 3) 关掉面板后状态栏常驻进度 —— 这就是「退出面板后界面恢复正常」的修复点 */
+  const afterLine = await waitFor((l) => l.startsWith('after-close '), '状态栏压缩进度');
+  const afterClose = JSON.parse(afterLine.slice('after-close '.length));
+  if (!afterClose.panelGone) failures.push(`选「后台压缩并关闭」后面板还在: ${afterLine}`);
+  if (!afterClose.pillExists) failures.push(`面板关掉后状态栏没有压缩进度胶囊(黑箱回归): ${afterLine}`);
+  if (!/压缩中/.test(afterClose.pill || '')) failures.push(`状态栏胶囊文本不含「压缩中」: ${afterLine}`);
+
+  /* 4) 状态栏胶囊能点开浮层 */
+  const popupLine = await waitFor((l) => l.startsWith('popup '), '压缩进度浮层');
+  const popup = JSON.parse(popupLine.slice('popup '.length));
+  if (!popup.open) failures.push(`点状态栏胶囊没弹出压缩进度浮层: ${popupLine}`);
+  if (!popup.hasStop) failures.push(`浮层里没有「停止压缩」按钮: ${popupLine}`);
+
+  /* 5) 停止压缩真的生效 */
+  const cancelLine = await waitFor((l) => l.startsWith('after-cancel '), '停止压缩');
+  const canceled = JSON.parse(cancelLine.slice('after-cancel '.length));
+  if (!/已取消/.test(canceled.pill || '')) failures.push(`点停止后状态栏没有显示「已取消」: ${cancelLine}`);
+
+  /* 6) 完成路径 */
+  const finishLine = await waitFor((l) => l.startsWith('finish '), '压缩完成');
+  const finish = JSON.parse(finishLine.slice('finish '.length));
+  if (!finish.done) failures.push(`压缩没有完成(状态栏/面板都没出「已压缩」): ${finishLine}`);
+  if (String(finish.done).startsWith('ERR')) failures.push(`压缩失败: ${finishLine}`);
+
+  const compactedLine = await waitFor((l) => l.startsWith('compacted '), '会话 compacted 状态', 60000);
+  const compacted = JSON.parse(compactedLine.slice('compacted '.length));
+  if (!(compacted.count > 0)) failures.push(`压缩后 compacted.count 应 > 0: ${compactedLine}`);
+  if (!compacted.hasSummary) failures.push(`压缩后应写回摘要: ${compactedLine}`);
+
+  if (compressCalls === 0) failures.push('假服务没收到压缩子 agent 的请求(链路没走通)');
+  log(`\n压缩子 agent 调用 ${compressCalls} 次`);
+  server.close();
+} finally {
+  if (exe) {
+    try {
+      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch {
+      /* ignore */
+    }
+    await sleep(800);
+  }
+  if (api) api.close();
+  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+}
+
+if (failures.length) {
+  console.log('\n失败:');
+  for (const f of failures) console.log('  - ' + f);
+  console.log(`  (临时数据目录保留以便排查: ${appData})`);
+  process.exit(1);
+}
+console.log('\n全部通过');
+process.exit(0);

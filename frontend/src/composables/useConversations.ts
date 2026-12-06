@@ -277,7 +277,9 @@ export function useConversations(opts: UseConversationsOptions) {
       const r = s.round ?? 0;
       const g = groups.get(r) || { texts: [], tools: [] };
       if (s.type === 'text') g.texts.push(s.text);
-      else if (s.status === 'done' || s.status === 'error' || s.status === 'denied') g.tools.push(s);
+      // 虚拟工具段(压缩上下文的过程卡片)不是模型发起的调用,物化成 tool_calls
+      // 会把不存在的工具名发给模型(上游直接报错),一律跳过
+      else if (!s.virtual && (s.status === 'done' || s.status === 'error' || s.status === 'denied')) g.tools.push(s);
       groups.set(r, g);
     }
     const out: WailsChatMessage[] = [];

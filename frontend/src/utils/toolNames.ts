@@ -24,6 +24,9 @@ let TOOL_LABELS: Record<string, string> = {
   // (与后端 tool_labels.go 同一口径,不要在清理时删掉)
   view_video: '看视频',
   web_fetch: '网页抓取',
+  // 压缩上下文不是模型可调用的工具:这是气泡里展示压缩过程的那张虚拟卡片
+  // (与后端 compactToolName 一致)
+  compact_context: '压缩上下文',
   // 历史对话兼容:screenshot 已移除,映射只为旧气泡仍显示中文名(与后端 tool_labels.go 同口径)
   screenshot: '页面截图',
 };

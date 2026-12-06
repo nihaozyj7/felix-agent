@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watchEffect, onUnmounted } from 'vue';
 import type { Seg, ToolFilePreview } from '../types';
 import { toolLabel } from '../utils/toolNames';
 import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
 import { describeToolCall } from '../utils/toolDesc';
 import { isImageFile } from '../utils/textFiles';
+import { COMPACT_TOOL } from '../streamModel';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 import TextPreview from './TextPreview.vue';
@@ -35,21 +36,61 @@ function fmtSize(n: number): string {
 }
 
 const name = computed(() => props.seg.label || toolLabel(props.seg.tool));
+
+/* ---------- 压缩上下文(虚拟工具卡片) ----------
+ * 压缩子 agent 可能跑几分钟,卡片要能看出「正在做什么、做到哪」:
+ * 运行中显示「3/5 段 · 42s」并每秒刷新,终态显示结论。 */
+const isCompact = computed(() => props.seg.tool === COMPACT_TOOL);
+const nowTick = ref(Date.now());
+let tickTimer: number | null = null;
+const stopTick = () => {
+  if (tickTimer !== null) {
+    window.clearInterval(tickTimer);
+    tickTimer = null;
+  }
+};
+watchEffect(() => {
+  stopTick();
+  if (!isCompact.value || props.seg.status !== 'running') return;
+  nowTick.value = Date.now();
+  tickTimer = window.setInterval(() => (nowTick.value = Date.now()), 1000);
+});
+onUnmounted(stopTick);
+const compactSeconds = computed(() =>
+  typeof props.seg.ts === 'number' ? Math.max(0, Math.round((nowTick.value - props.seg.ts) / 1000)) : 0
+);
+const compactProgressText = computed(() => {
+  const p = props.seg.progress;
+  if (!p) return '';
+  if (p.total > 0) return `${p.done}/${p.total} 段`;
+  return p.phase === 'prepare' ? '准备中' : '';
+});
 /* 默认折叠(展开看参数/结果);运行中保持头部展示状态 */
 const open = ref(false);
 
-const stateText = computed(
-  () =>
-    props.seg.status === 'running'
-      ? '运行中…'
-      : props.seg.status === 'done'
-        ? `完成 · ${fmtDur(props.seg)}`
-        : props.seg.status === 'denied'
-          ? '已拒绝'
-          : props.seg.status === 'interrupted'
-            ? '已中断'
-            : '失败'
-);
+const stateText = computed(() => {
+  if (isCompact.value) {
+    if (props.seg.status === 'running') {
+      const p = compactProgressText.value;
+      return `${p ? `压缩中 ${p} · ` : '压缩中 '}${compactSeconds.value}s`;
+    }
+    if (props.seg.status === 'denied') return '已拒绝';
+    if (props.seg.status === 'interrupted') return '已中断';
+    if (props.seg.status === 'error') {
+      return (props.seg.error || '').includes('取消') ? '已取消' : `失败 · ${fmtDur(props.seg)}`;
+    }
+    return `完成 · ${fmtDur(props.seg)}`;
+  }
+  return props.seg.status === 'running'
+    ? '运行中…'
+    : props.seg.status === 'done'
+      ? `完成 · ${fmtDur(props.seg)}`
+      : props.seg.status === 'denied'
+        ? '已拒绝'
+        : props.seg.status === 'interrupted'
+          ? '已中断'
+          : '失败';
+});
 const dotClass = computed(
   () =>
     props.seg.status === 'running'
@@ -64,8 +105,10 @@ const showArgs = computed(() => !!props.seg.args && props.seg.args !== '{}');
 const showResult = computed(() => !!props.seg.result);
 const showFiles = computed(() => !!props.seg.attachments && props.seg.attachments.length > 0);
 
-/** 单行参数摘要(点开展开可见完整参数与结果) */
-const previewText = computed(() => toolArgsSummary(props.seg.args) || undefined);
+/** 单行参数摘要(点开展开可见完整参数与结果);压缩卡片显示的是实时进度 */
+const previewText = computed(() =>
+  isCompact.value ? props.seg.progress?.text || undefined : toolArgsSummary(props.seg.args) || undefined
+);
 
 /**
  * 头部标题:优先「动作 + 对象」的短句(读取 a.go 文件 / 查看 src 目录),

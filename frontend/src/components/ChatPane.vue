@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import type { AttachMode, ChatMessage, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
+import type { AttachMode, ChatMessage, CompactRunState, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -128,6 +128,10 @@ const props = defineProps<{
   alignTarget?: { id: string; seq: number } | null;
   /** 手动压缩当前对话上下文(上下文面板的「上下文」tab):返回摘要与覆盖条数 */
   onCompressContext: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
+  /** 当前对话的压缩运行态(App 层维护):压缩中上下文面板换成过程视图,关面板要确认 */
+  compactRun?: CompactRunState | null;
+  /** 停止当前对话的手动压缩 */
+  onCancelCompact?: () => void;
   /** 查看当前上下文构成(只读):固定开销 + 逐条消息的估算占用 */
   onInspectContext: () => Promise<WailsContextInspect>;
   /** 取上下文清单某一项的全文(点开详情) */
@@ -224,6 +228,8 @@ defineExpose({ jumpToMsg, focusComposer });
             :has-workspace="!!workspace"
             :on-close="() => (ctxPanelOpen = false)"
             :on-compress="onCompressContext"
+            :compact-run="compactRun"
+            :on-cancel-compact="onCancelCompact"
             :on-inspect="onInspectContext"
             :on-inspect-detail="onInspectContextDetail"
           />
