@@ -143,6 +143,14 @@ const injectJS = `(async () => {
 
   const buttons = [...dlg.querySelectorAll('button')].map((el) => norm(el.innerText));
   LOG('buttons ' + JSON.stringify(buttons));
+  /* 布局断言:概要卡(含压缩与刷新按钮)必须在固定区里,只有构成清单跟随滚动 */
+  const pinned = dlg.querySelector('.ctx-pinned');
+  const scroll = dlg.querySelector('.ctx-scroll');
+  LOG('pinned ' + JSON.stringify({
+    overviewInPinned: !!pinned?.querySelector('.ctx-overview'),
+    overviewInScroll: !!scroll?.querySelector('.ctx-overview'),
+    actions: [...dlg.querySelectorAll('.ctx-overview .ctx-actions button')].map((el) => norm(el.innerText)),
+  }));
   const quality = [...dlg.querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
   const maxBtn = [...dlg.querySelectorAll('button')].find((el) => norm(el.innerText) === '极致压缩');
   if (!quality || !maxBtn) { LOG('no-buttons: 两档压缩率按钮不全'); return; }
@@ -298,6 +306,15 @@ try {
   const btns = JSON.parse(btnsLine.slice(8));
   if (!btns.includes('保留质量')) failures.push(`缺少「保留质量」按钮: ${btnsLine}`);
   if (!btns.includes('极致压缩')) failures.push(`缺少「极致压缩」按钮: ${btnsLine}`);
+
+  /* 布局:概要卡在固定区(不在滚动区里),压缩两档与刷新都在概要卡内 */
+  const pinnedLine = await waitFor((l) => l.startsWith('pinned '), '上下文固定区布局');
+  const pinned = JSON.parse(pinnedLine.slice(7));
+  if (!pinned.overviewInPinned) failures.push(`概要卡不在固定区 .ctx-pinned 内: ${pinnedLine}`);
+  if (pinned.overviewInScroll) failures.push(`概要卡仍在滚动区 .ctx-scroll 内(应固定): ${pinnedLine}`);
+  for (const want of ['保留质量', '极致压缩', '刷新']) {
+    if (!pinned.actions.includes(want)) failures.push(`「${want}」不在概要卡操作区里: ${pinnedLine}`);
+  }
 
   const doneLine = await waitFor((l) => l.startsWith('done ') || l.startsWith('error '), '压缩结果');
   if (doneLine.startsWith('error ')) {
