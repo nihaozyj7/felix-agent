@@ -43,6 +43,9 @@ type ContextCompressResult struct {
 
 // CompressContext 手动触发一次 agent 压缩,返回可直接写进对话 compacted 的摘要。
 // 失败时返回错误(前端提示),不改动对话数据。
+//
+// 过程可见:压缩期间持续推 compact:progress(阶段/段进度/已用秒数),
+// 可用 CancelCompact 中途取消 —— 面板关了也能在状态栏看到并停下它。
 func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult, error) {
 	started := time.Now()
 	convId := strings.TrimSpace(req.ConvId)
@@ -59,6 +62,18 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 	if quality != compactQualityMax {
 		quality = compactQualityHigh
 	}
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	// 同一对话不允许并发压缩:两次运行会各自改写同一份历史,摘要互相覆盖
+	if _, ok := a.beginCompactSession(convId, cancel); !ok {
+		return ContextCompressResult{}, errors.New("该对话已有压缩在进行中,请等它完成或先取消")
+	}
+	a.progressCompactSession(convId, compactProgress{Phase: "prepare", Text: "正在切分待压缩的历史…"})
+
 	opt := compactRunOptions{
 		ConvId:       convId,
 		Messages:     &msgs,
@@ -67,32 +82,42 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 		CurrentModel: firstNonEmpty(req.Model, cfg.DefaultModel),
 		ThresholdPct: cfg.CompressThreshold,
 		Quality:      quality,
+		OnProgress: func(p compactProgress) {
+			a.progressCompactSession(convId, p)
+		},
 	}
 	baseURL, apiKey := cfg.APIServer, cfg.APIKey
 	opt.BaseURL, opt.APIKey = baseURL, apiKey
 
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	summary, segs, err := a.runCompactAgent(ctx, opt)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			a.endCompactSession(CompactProgressEvent{ConvId: convId, Canceled: true, Text: "已取消压缩"})
+			return ContextCompressResult{}, errors.New("已取消压缩")
+		}
+		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})
 		return ContextCompressResult{}, err
 	}
 	// 只统计覆盖量,不落盘改对话(前端持有权威历史)
 	removed, covered := applyCompactSummary(&msgs, segs, summary)
 	if removed == 0 {
-		return ContextCompressResult{}, errors.New("没有可压缩的旧回合(历史太短,都已落在保留范围内)")
+		err := errors.New("没有可压缩的旧回合(历史太短,都已落在保留范围内)")
+		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})
+		return ContextCompressResult{}, err
 	}
-	return ContextCompressResult{
+	model := firstNonEmpty(resolveCompactionModel(cfg, opt.CurrentModel), cfg.DefaultModel)
+	res := ContextCompressResult{
 		Summary:      summary,
 		CoveredCount: covered,
 		Removed:      removed,
-		Model:        firstNonEmpty(resolveCompactionModel(cfg, opt.CurrentModel), cfg.DefaultModel),
+		Model:        model,
 		DurationMs:   time.Since(started).Milliseconds(),
-	}, nil
+	}
+	a.endCompactSession(CompactProgressEvent{
+		ConvId: convId, Text: "压缩完成", Summary: summary,
+		CoveredCount: covered, Removed: removed, Model: model,
+	})
+	return res, nil
 }
 
 // firstNonEmpty 返回第一个非空白字符串。

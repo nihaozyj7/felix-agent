@@ -39,6 +39,11 @@ type App struct {
 	// 后台任务注册表(命令工具 background:true 启动):task id -> 任务
 	bgMu    sync.Mutex
 	bgTasks map[string]*bgTask
+	// 手动压缩运行表(上下文面板按钮):convId -> 运行中的压缩(用于进度/取消)
+	compactMu   sync.Mutex
+	compactRuns map[string]*compactSession
+	// 手动压缩进度事件的发射钩子(测试注入;为空走 Wails runtime)
+	compactEmitHook func(CompactProgressEvent)
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
 	llmOnce   sync.Once
 	llmClient *http.Client
@@ -58,11 +63,12 @@ type App struct {
 
 func NewApp() *App {
 	a := &App{
-		mcp:        newMCPManager(),
-		toolAskMap: map[string]*toolAskEntry{},
-		loopAskMap: map[string]chan bool{},
-		formMap:    map[string]*formEntry{},
-		bgTasks:    map[string]*bgTask{},
+		mcp:         newMCPManager(),
+		toolAskMap:  map[string]*toolAskEntry{},
+		loopAskMap:  map[string]chan bool{},
+		formMap:     map[string]*formEntry{},
+		bgTasks:     map[string]*bgTask{},
+		compactRuns: map[string]*compactSession{},
 	}
 	a.engine = agent.NewEngine(a)
 	a.mcp.builtin = a.builtinMCPServer

@@ -57,10 +57,15 @@ type LLM interface {
 	Chat(ctx context.Context, system string, messages []map[string]any, tools []map[string]any, maxTokens int) (Response, error)
 }
 
-// Event 压缩过程中的进度事件(宿主据此更新状态栏)。
+// Event 压缩过程中的进度事件(宿主据此渲染过程卡片与状态栏)。
+//
+// Kind 是事件类别,done/total 只对 "read" 有意义(已读段数 / 总段数),其余为 0。
+// 宿主不必解析 Text——它是给人看的文案,结构化进度走 Done/Total。
 type Event struct {
-	Kind string // "round" | "read" | "chapter" | "done"
-	Text string
+	Kind  string // "round" | "read" | "chapter" | "done"
+	Text  string
+	Done  int // 已完成的段数(仅 "read")
+	Total int // 需要读的段总数(仅 "read";0 表示未知)
 }
 
 // Config 一次压缩运行的参数。
@@ -135,6 +140,9 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			return res, err
 		}
 		res.Rounds++
+		// 每轮开始推一条进度:子 agent 一轮可能要几十秒(大段读取 + 长输出),
+		// 宿主界面若只在「读完一段」时更新,用户会以为卡死了。
+		emit(cfg, Event{Kind: "round", Text: fmt.Sprintf("第 %d 轮:正在分析并整理", res.Rounds)})
 		// ① 读完即占位:上一轮读到结尾的原文移出上下文(模型已处理过,结论应写进 notes/)
 		for _, i := range pendingPlaceholder {
 			if i >= 0 && i < len(msgs) {
@@ -227,7 +235,8 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		if covered > prevCovered {
 			progress = true
 			prevCovered = covered
-			emit(cfg, Event{Kind: "read", Text: fmt.Sprintf("已读完 %d/%d 段", covered, len(cfg.ReadFiles))})
+			emit(cfg, Event{Kind: "read", Text: fmt.Sprintf("已读完 %d/%d 段", covered, len(cfg.ReadFiles)),
+				Done: covered, Total: len(cfg.ReadFiles)})
 		}
 		if progress {
 			stall = 0
