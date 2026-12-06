@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +80,59 @@ func newACPHost(app *App) *acpHost {
 	}
 }
 
+/* ---------------- 模型选择 ---------------- */
+
+// Models 返回这个会话可选的模型与当前选中项。
+//
+// 候选集就是设置里的模型列表(与 GUI 的模型下拉同一份,不另设白名单):用户在
+// Felix 设置里维护的那几个模型,ACP 客户端就能选那几个。
+func (h *acpHost) Models(_ context.Context, sessionID string) (acp.SessionModels, error) {
+	if _, ok := h.session(sessionID); !ok {
+		return acp.SessionModels{}, fmt.Errorf("未知会话: %s", sessionID)
+	}
+	cfg := h.app.loadSettings()
+	out := acp.SessionModels{AvailableModels: make([]acp.ModelInfo, 0, len(cfg.Models))}
+	for _, name := range cfg.Models {
+		out.AvailableModels = append(out.AvailableModels, acp.ModelInfo{
+			ModelID:     name,
+			Name:        name,
+			Description: modelDescription(cfg, name),
+		})
+	}
+	// 切过就看记录;没切过给默认模型(空串会让客户端下拉没有选中项)
+	if out.CurrentModelID = h.app.CurrentModel(sessionID); out.CurrentModelID == "" {
+		out.CurrentModelID = resolveModel("", cfg)
+	}
+	return out, nil
+}
+
+// SetModel 切换该会话使用的模型。
+//
+// 记录进 convModel(与 GUI 切换模型同一个落点),引擎每轮经 Host.CurrentModel
+// 读取,所以在一轮工具调用循环中途切换也生效。不在模型列表里的名字直接报错:
+// 静默换成别的模型会让用户以为切成功了。
+func (h *acpHost) SetModel(_ context.Context, sessionID, modelID string) (acp.SessionModels, error) {
+	if _, ok := h.session(sessionID); !ok {
+		return acp.SessionModels{}, fmt.Errorf("未知会话: %s", sessionID)
+	}
+	cfg := h.app.loadSettings()
+	modelID = strings.TrimSpace(modelID)
+	if !slices.Contains(cfg.Models, modelID) {
+		return acp.SessionModels{}, fmt.Errorf("模型 %q 不在设置里的模型列表中", modelID)
+	}
+	h.app.SetConversationModel(sessionID, modelID)
+	return h.Models(context.Background(), sessionID)
+}
+
+// modelDescription 给下拉用的补充说明(上下文窗口),没配窗口就留空。
+func modelDescription(cfg Settings, name string) string {
+	mc, ok := cfg.ModelContexts[name]
+	if !ok || mc.Input <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("上下文 %d tokens", mc.Input)
+}
+
 /* ---------------- 会话 ---------------- */
 
 // NewSession 创建会话:校验 cwd 并把该目录登记为这个对话的工作区。
@@ -112,8 +166,7 @@ func (h *acpHost) NewSession(_ context.Context, p acp.NewSessionParams) (string,
 	return convId, nil
 }
 
-// acpMCPServerConfigs 把协议里的 mcpServers 转成 Felix 自己的 server 配置。
-// 非法项(空名、stdio 缺 command、http/sse 缺 url、未知类型)逐条丢弃并记日志:
+// acpMCPServerConfigs 把协议里的 mcpServers 转成 Felix 自己的 server 配置。// 非法项(空名、stdio 缺 command、http/sse 缺 url、未知类型)逐条丢弃并记日志:
 // 一个坏条目不该让整次 session/new 失败——会话照常可用,只是少了那个 server。
 func acpMCPServerConfigs(list []acp.MCPServer) []MCPServerConfig {
 	out := make([]MCPServerConfig, 0, len(list))
@@ -351,9 +404,11 @@ loop:
 }
 
 // applyModelBudget 按设置里的模型列表补齐模型与上下文预算(客户端不传这些)。
+// 模型取「这个会话当前选中的」:客户端用 session/set_model 切过就按新模型算预算,
+// 没切过则退回默认模型(resolveModel 的口径)。
 func (h *acpHost) applyModelBudget(req *StreamRequest) {
 	cfg := h.app.loadSettings()
-	model := resolveModel("", cfg)
+	model := resolveModel(h.app.CurrentModel(req.ConvId), cfg)
 	req.Model = model
 	if mc, ok := cfg.ModelContexts[model]; ok {
 		if mc.Input >= 1024 {
