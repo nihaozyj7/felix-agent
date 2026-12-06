@@ -749,7 +749,7 @@ const sendHint = computed(
 </script>
 
 <template>
-  <div v-if="open" class="overlay" @click="onClose">
+  <div v-if="open" class="overlay" v-dismiss="onClose">
     <div class="dialog settings-dialog" @click.stop>
       <div class="settings-head">
         <span class="settings-title">
@@ -1116,7 +1116,7 @@ const sendHint = computed(
                       <path d="m6 9 6 6 6-6" />
                     </svg>
                   </button>
-                  <div v-if="modelComboOpen" class="mm-combo-mask" @click="modelComboOpen = false"></div>
+                  <div v-if="modelComboOpen" class="mm-combo-mask" v-dismiss="() => (modelComboOpen = false)"></div>
                   <div v-if="modelComboOpen" class="mm-combo-menu" role="listbox">
                     <div v-if="fetching" class="mm-combo-tip">正在从 {{ draft.apiServer.trim() || 'API 地址' }}/models 拉取模型…</div>
                     <div v-else-if="fetchError" class="mm-combo-tip err">
@@ -1596,7 +1596,7 @@ const sendHint = computed(
     </div>
 
     <!-- 创建 / 编辑 MCP 服务器弹窗 -->
-    <div v-if="mcpModalOpen" class="overlay" style="z-index: 95" @click="mcpModalOpen = false">
+    <div v-if="mcpModalOpen" class="overlay" style="z-index: 95" v-dismiss="() => (mcpModalOpen = false)">
       <div class="dialog mcp-dialog" @click.stop>
         <div class="dlg-head">
           <span class="dlg-title">
@@ -1672,7 +1672,7 @@ const sendHint = computed(
     </div>
 
     <!-- 编辑模型(表格操作列的「编辑」入口) -->
-    <div v-if="modelEditOpen" class="overlay" style="z-index: 95" @click="closeEditModel">
+    <div v-if="modelEditOpen" class="overlay" style="z-index: 95" v-dismiss="closeEditModel">
       <div class="dialog model-dialog" @click.stop>
         <div class="dlg-head">
           <span class="dlg-title">

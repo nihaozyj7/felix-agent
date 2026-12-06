@@ -70,7 +70,7 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
 
 <template>
   <Portal>
-    <div class="overlay" @click="onClose">
+    <div class="overlay" v-dismiss="onClose">
       <div class="dialog" style="width: min(860px, 92vw); max-height: 84vh" @click.stop>
         <div class="dialog-head">
           <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">📄 {{ title }}</span>

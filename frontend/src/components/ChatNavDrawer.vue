@@ -30,7 +30,7 @@ const previewOf = (m: ChatMessage): string =>
 
 <template>
   <div class="absolute inset-0 z-30 flex justify-end">
-    <div class="flex-1 bg-[rgba(0,0,0,0.26)] nav-drawer-veil" @click="onClose" />
+    <div class="flex-1 bg-[rgba(0,0,0,0.26)] nav-drawer-veil" v-dismiss="onClose" />
     <div class="nav-drawer w-[320px] max-w-[82%] h-full bg-bg border-l border-border flex flex-col overflow-hidden" role="dialog" aria-label="对话记录">
       <div class="flex-none flex items-center gap-2 px-3 h-9 border-b border-border">
         <span class="text-xs font-semibold">对话记录</span>

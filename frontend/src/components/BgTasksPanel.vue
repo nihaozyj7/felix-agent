@@ -56,7 +56,7 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
 </script>
 
 <template>
-  <div class="fixed inset-0 z-30" @click="onClose" />
+  <div class="fixed inset-0 z-30" v-dismiss="onClose" />
   <div
     class="fixed z-40 flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
     :style="panelStyle"

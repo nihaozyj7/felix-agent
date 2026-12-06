@@ -147,7 +147,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <Portal>
-    <div class="overlay" @click="tryClose">
+    <div class="overlay" v-dismiss="tryClose">
       <!-- 骨架与设置弹层同一套(settings-dialog / settings-head / settings-tabs / set-tab):
            两者都是「顶栏/底栏色块 + pane 底 + 内容卡片」的浮层语言,尺寸也一致,
            不要再退回 .dialog-head 那套描边骨架 -->

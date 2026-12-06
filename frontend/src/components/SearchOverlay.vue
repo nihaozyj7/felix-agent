@@ -36,7 +36,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <!-- 遮罩:点击空白关闭 -->
-  <div class="fixed left-0 right-0 bottom-0 z-40" style="top: var(--titlebar-h, 42px)" @click="onClose" />
+  <div class="fixed left-0 right-0 bottom-0 z-40" style="top: var(--titlebar-h, 42px)" v-dismiss="onClose" />
   <div
     class="fixed right-4 z-50 w-[420px] max-w-[92vw] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
     style="top: calc(var(--titlebar-h, 42px) + 8px)"
