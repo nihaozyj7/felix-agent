@@ -118,6 +118,8 @@ export interface WailsStreamEvent {
   compactPhase?: string;
   compactDone?: number;
   compactTotal?: number;
+  /** 本条进度是一条过程日志(result 是日志行文本,不是阶段文案) */
+  compactLog?: boolean;
   /** 静默事件:照常推送(可用于更新状态栏进度),但不要弹提示条 */
   silent?: boolean;
   /* ctx_budget 事件字段:本轮真实预算口径(状态栏阈值刻度与后端一致) */
@@ -382,6 +384,10 @@ export interface WailsCompactProgress {
   finished: boolean;
   canceled?: boolean;
   error?: string;
+  /** 过程日志全量快照(每次模型请求/返回/工具结果一行,面板重开靠它恢复) */
+  logs?: { at: number; text: string }[];
+  /** 这条事件只更新日志列表(阶段/文案沿用上一份) */
+  logAppend?: boolean;
   summary?: string;
   coveredCount?: number;
   removed?: number;

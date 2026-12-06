@@ -62,7 +62,7 @@ type LLM interface {
 // Kind 是事件类别,done/total 只对 "read" 有意义(已读段数 / 总段数),其余为 0。
 // 宿主不必解析 Text——它是给人看的文案,结构化进度走 Done/Total。
 type Event struct {
-	Kind  string // "round" | "read" | "chapter" | "done"
+	Kind  string // "round" | "read" | "chapter" | "done" | "log"
 	Text  string
 	Done  int // 已完成的段数(仅 "read")
 	Total int // 需要读的段总数(仅 "read";0 表示未知)
@@ -91,8 +91,11 @@ type Config struct {
 	Validate func(chapterJSON string) error
 	// OnEvent 进度回调(可选)。
 	OnEvent func(Event)
-	// StallRounds 停滞判定轮数(0 = 默认 5)。
+	// StallRounds 停滞判定轮数(0 = 默认 5;**负数 = 关闭停滞判定**)。
+	// 关闭后本循环只剩「用户取消」一个刹车,跑多久完全由模型与产物校验决定。
 	StallRounds int
+	// ModelName 仅用于过程日志展示(实际调哪个模型由 LLM 实现决定)。
+	ModelName string
 }
 
 // Result 一次压缩运行的结果。
@@ -121,9 +124,11 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		cfg.Tools = NewTools(cfg.Sandbox, cfg.Coverage)
 	}
 	stallLimit := cfg.StallRounds
-	if stallLimit <= 0 {
+	if stallLimit == 0 {
 		stallLimit = defaultStallRounds
 	}
+	// 负数 = 关闭停滞判定(用户明确要求先把阈值拉到无穷大,看真实过程再决定是否保留)
+	stallOff := stallLimit < 0
 	schemas := Schemas(cfg.Tools)
 	msgs := []map[string]any{{"role": "user", "content": cfg.Task}}
 	res := Result{}
@@ -142,7 +147,13 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		res.Rounds++
 		// 每轮开始推一条进度:子 agent 一轮可能要几十秒(大段读取 + 长输出),
 		// 宿主界面若只在「读完一段」时更新,用户会以为卡死了。
-		emit(cfg, Event{Kind: "round", Text: fmt.Sprintf("第 %d 轮:正在分析并整理", res.Rounds)})
+		emit(cfg, Event{Kind: "round", Text: fmt.Sprintf("第 %d 轮:正在分析并整理", res.Rounds),
+			Done: prevCovered, Total: len(cfg.ReadFiles)})
+		// 过程日志(给人看的一行一条):请求什么、模型回了什么、工具做了什么。
+		// 这不是调试日志,是界面下半部分那份滚动列表的正文 —— 没有它用户只能看到
+		// 「第 N 轮:正在分析并整理」这一句永远不动的文案(用户明确报过的黑箱)。
+		emitLog(cfg, fmt.Sprintf("▸ 请求 #%d · %d 条消息 ≈ %s tokens · 模型 %s",
+			res.Rounds, len(msgs)+1, humanTokens(EstimateMessagesTokens(msgs)), cfg.ModelName))
 		// ① 读完即占位:上一轮读到结尾的原文移出上下文(模型已处理过,结论应写进 notes/)
 		for _, i := range pendingPlaceholder {
 			if i >= 0 && i < len(msgs) {
@@ -173,8 +184,10 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 
 		resp, err := cfg.LLM.Chat(ctx, cfg.System, msgs, schemas, cfg.MaxTokens)
 		if err != nil {
+			emitLog(cfg, "✗ 模型调用失败:"+shortText(err.Error(), 200))
 			return res, err
 		}
+		emitResponseLog(cfg, resp)
 		if len(resp.ToolCalls) == 0 {
 			// 模型不再调工具:它可能已经写好了产物
 			chapter, cerr := tryFinish(cfg)
@@ -183,8 +196,10 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 				res.Reads = coveredOf(cfg)
 				res.Coverage = cfg.Coverage.Snapshot()
 				emit(cfg, Event{Kind: "done", Text: fmt.Sprintf("压缩完成(%d 轮)", res.Rounds)})
+				emitLog(cfg, fmt.Sprintf("✓ 产物校验通过,压缩完成(%d 轮)", res.Rounds))
 				return res, nil
 			}
+			emitLog(cfg, "产物不合格,已催促继续:"+shortText(cerr.Error(), 160))
 			// 没有产物:催一次,连续催到停滞上限就放弃
 			if resp.Message != nil {
 				msgs = append(msgs, resp.Message)
@@ -195,7 +210,8 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 				"content": "还没有合格的 " + AreaOut + "/" + chapterFileName + "(" + cerr.Error() +
 					")。请继续:先把还没读完的段读完并写 notes/,然后按要求的 JSON 结构写出产物文件。"})
 			stall++
-			if stall >= stallLimit {
+			if !stallOff && stall >= stallLimit {
+				emitLog(cfg, fmt.Sprintf("✗ 连续 %d 轮没有新进展,按停滞判定结束", stall))
 				return res, ErrStalled
 			}
 			continue
@@ -220,6 +236,8 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			if terr != nil {
 				out = "错误: " + terr.Error()
 			}
+			// 工具结果也成一条日志:用户要能看见「它到底读到了什么、写成功了没有」
+			emitLog(cfg, "→ "+tc.Name+" "+shortText(out, 180))
 			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": out})
 			idx := len(msgs) - 1
 			// read 把某段读到了结尾 → 该结果下一轮占位化(读完即占位)
@@ -234,6 +252,7 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 					res.Reads = coveredOf(cfg)
 					res.Coverage = cfg.Coverage.Snapshot()
 					emit(cfg, Event{Kind: "done", Text: fmt.Sprintf("压缩完成(%d 轮)", res.Rounds)})
+					emitLog(cfg, fmt.Sprintf("✓ 产物校验通过,压缩完成(%d 轮)", res.Rounds))
 					return res, nil
 				}
 				emit(cfg, Event{Kind: "chapter", Text: "产物校验未通过,继续修订"})
@@ -251,10 +270,57 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		} else {
 			stall++
 		}
-		if stall >= stallLimit {
+		if !stallOff && stall >= stallLimit {
+			emitLog(cfg, fmt.Sprintf("✗ 连续 %d 轮没有新进展,按停滞判定结束", stall))
 			return res, ErrStalled
 		}
 	}
+}
+
+// emitLog 推一条过程日志(界面下半部分的滚动列表)。
+func emitLog(cfg Config, text string) {
+	emit(cfg, Event{Kind: "log", Text: text})
+}
+
+// emitResponseLog 把一次模型返回摘成日志:有正文写正文摘要,有工具调用写调用清单。
+// 明细只留「看起来在干什么」的粒度(路径/命令/参数),不贴整段原文。
+func emitResponseLog(cfg Config, resp Response) {
+	var calls []string
+	for _, tc := range resp.ToolCalls {
+		calls = append(calls, tc.Name+"("+shortText(tc.Arguments, 120)+")")
+	}
+	content := shortText(lastContent(resp), 200)
+	switch {
+	case len(calls) > 0 && content != "":
+		emitLog(cfg, "◂ 输出:"+content+" | 调用:"+strings.Join(calls, " "))
+	case len(calls) > 0:
+		emitLog(cfg, "◂ 调用:"+strings.Join(calls, " "))
+	case content != "":
+		emitLog(cfg, "◂ 输出:"+content)
+	default:
+		emitLog(cfg, "◂ 空返回(没有正文也没有工具调用)")
+	}
+}
+
+// shortText 压缩空白并把过长文本截断(日志一行一句,不能带换行)。
+func shortText(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) > limit {
+		return string(r[:limit]) + "…"
+	}
+	return s
+}
+
+// humanTokens 把 token 数写成 12.3k 这种形式(日志用)。
+func humanTokens(n int) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d", n)
+	}
+	if n < 1000000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprintf("%.2fM", float64(n)/1000000)
 }
 
 // executeTool 执行一个工具调用;write out/chapter.json 在校验失败时把错误并入结果,

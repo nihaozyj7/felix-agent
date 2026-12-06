@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -73,6 +74,12 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 		return ContextCompressResult{}, errors.New("该对话已有压缩在进行中,请等它完成或先取消")
 	}
 	a.progressCompactSession(convId, compactProgress{Phase: "prepare", Text: "正在切分待压缩的历史…"})
+	// 过程日志的第一行:用户点下去之后要立刻看见「它开始了、用什么档位」
+	qualityLabel := "保留质量"
+	if quality == compactQualityMax {
+		qualityLabel = "极致压缩"
+	}
+	a.progressCompactSession(convId, compactProgress{Log: "开始压缩 · 档位:" + qualityLabel})
 
 	opt := compactRunOptions{
 		ConvId:       convId,
@@ -92,9 +99,11 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 	summary, segs, err := a.runCompactAgent(ctx, opt)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			a.progressCompactSession(convId, compactProgress{Log: "✗ 已取消压缩"})
 			a.endCompactSession(CompactProgressEvent{ConvId: convId, Canceled: true, Text: "已取消压缩"})
 			return ContextCompressResult{}, errors.New("已取消压缩")
 		}
+		a.progressCompactSession(convId, compactProgress{Log: "✗ 压缩失败:" + err.Error()})
 		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})
 		return ContextCompressResult{}, err
 	}
@@ -102,10 +111,14 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 	removed, covered := applyCompactSummary(&msgs, segs, summary)
 	if removed == 0 {
 		err := errors.New("没有可压缩的旧回合(历史太短,都已落在保留范围内)")
+		a.progressCompactSession(convId, compactProgress{Log: "✗ " + err.Error()})
 		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})
 		return ContextCompressResult{}, err
 	}
 	model := firstNonEmpty(resolveCompactionModel(cfg, opt.CurrentModel), cfg.DefaultModel)
+	a.progressCompactSession(convId, compactProgress{
+		Log: fmt.Sprintf("✓ 完成:清理 %d 条旧消息,覆盖 %d 条历史,摘要 %d 字", removed, covered, len([]rune(summary))),
+	})
 	res := ContextCompressResult{
 		Summary:      summary,
 		CoveredCount: covered,

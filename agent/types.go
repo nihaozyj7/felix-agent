@@ -119,6 +119,8 @@ type StreamEvent struct {
 	CompactPhase string `json:"compactPhase,omitempty"` // prepare | round | read | chapter
 	CompactDone  int    `json:"compactDone,omitempty"`  // 已读完段数(仅 read)
 	CompactTotal int    `json:"compactTotal,omitempty"` // 需读段总数
+	// CompactLog 本条 tool_progress 是一条过程日志(Result 是日志行文本,不是阶段文案)
+	CompactLog bool `json:"compactLog,omitempty"`
 	// Silent 静默事件:后端照常推送(前端可用它更新状态栏进度),但不要弹提示条。
 	// 用于引擎的例行通知(压缩进度、微压缩、媒体降级)——它们是引擎行为而非任务内容,
 	// 每次都弹一条会盖住气泡正文。

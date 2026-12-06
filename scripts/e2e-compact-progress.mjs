@@ -112,76 +112,73 @@ const injectJS = `(async () => {
   }
   LOG('messages ' + ((document.querySelectorAll('.msg-row, .msg') || []).length));
 
-  /* ---- 1) 点压缩后面板换成过程视图 ---- */
+  /* ---- 1) 点压缩后面板换成过程视图(压缩中,请等待 + 转动圈 + 过程日志) ---- */
   if (!(await openPanel())) { LOG('no-panel'); return; }
   const q = [...dlg().querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
   if (!q) { LOG('no-compress-btn'); return; }
   q.click();
-  await sleep(900);
-  const proc = dlg()?.querySelector('.settings-body')?.innerText || '';
+  await sleep(1200);
+  const body = dlg()?.querySelector('.settings-body');
+  const proc = body?.innerText || '';
+  const logLines = [...(body?.querySelectorAll('.cp-log-line') || [])].map((el) => norm(el.innerText));
   LOG('panel-progress ' + JSON.stringify({
-    hasProgress: /压缩中|准备|读取原文|整理中|段/.test(proc),
+    hasWaiting: /压缩中,请等待/.test(proc),
+    hasSpinner: !!body?.querySelector('.animate-spin'),
+    hasLogBox: !!body?.querySelector('.cp-log'),
+    logLines,
     hasStop: [...dlg().querySelectorAll('button')].some((el) => norm(el.innerText) === '停止压缩'),
-    text: norm(proc).slice(0, 160),
+    text: norm(proc).slice(0, 200),
   }));
 
-  /* ---- 2) 压缩中点关闭 → 确认条 ---- */
+  /* ---- 2) 压缩中点关闭 → 只问两个选择 ---- */
   dlg()?.querySelector('button[aria-label="关闭上下文面板"]')?.click();
   await sleep(400);
-  const ask = dlg()?.querySelector('.mem-close-ask');
+  const ask = dlg()?.querySelector('.mem-ask-layer');
   LOG('close-ask ' + JSON.stringify({
     open: !!ask,
     buttons: [...(ask?.querySelectorAll('button') || [])].map((el) => norm(el.innerText)),
-    text: norm(ask?.innerText || '').slice(0, 120),
+    text: norm(ask?.innerText || '').slice(0, 140),
   }));
 
-  /* ---- 3) 后台压缩并关闭 → 面板消失,状态栏胶囊出现 ---- */
+  /* ---- 3) 选「等待压缩完成」→ 确认层收起、留在面板里,日志继续长 ---- */
   [...(ask?.querySelectorAll('button') || [])]
-    .find((el) => norm(el.innerText).includes('后台压缩并关闭'))
+    .find((el) => norm(el.innerText) === '等待压缩完成')
     ?.click();
-  await sleep(700);
-  LOG('after-close ' + JSON.stringify({
-    panelGone: !dlg(),
-    pill: pillText(),
-    pillExists: !!statusPill(),
+  await sleep(1600);
+  LOG('after-wait ' + JSON.stringify({
+    askGone: !dlg()?.querySelector('.mem-ask-layer'),
+    panelStillOpen: !!dlg(),
+    logCount: (dlg()?.querySelectorAll('.cp-log-line') || []).length,
   }));
 
-  /* ---- 4) 点状态栏胶囊 → 浮层 + 停止按钮 ---- */
-  statusPill()?.click();
-  await sleep(500);
-  const pop = popup();
-  LOG('popup ' + JSON.stringify({
-    open: !!pop,
-    hasStop: [...(pop?.querySelectorAll('button') || [])].some((el) => norm(el.innerText) === '停止压缩'),
-    text: norm(pop?.innerText || '').slice(0, 160),
-  }));
-
-  /* ---- 5) 停止压缩 → 状态变成已取消 ---- */
-  [...(pop?.querySelectorAll('button') || [])]
-    .find((el) => norm(el.innerText) === '停止压缩')
+  /* ---- 4) 再点关闭并选「取消压缩并退出」→ 面板关、后端压缩被取消 ---- */
+  dlg()?.querySelector('button[aria-label="关闭上下文面板"]')?.click();
+  await sleep(300);
+  [...(dlg()?.querySelectorAll('.mem-ask-layer button') || [])]
+    .find((el) => norm(el.innerText) === '取消压缩并退出')
     ?.click();
   await sleep(1500);
-  LOG('after-cancel ' + JSON.stringify({ pill: pillText() }));
-  /* 关掉浮层,别挡住后面的面板操作 */
-  [...(popup()?.querySelectorAll('button') || [])]
-    .find((el) => norm(el.innerText) === '✕')
-    ?.click();
-  await sleep(300);
+  LOG('after-cancel-exit ' + JSON.stringify({
+    panelGone: !dlg(),
+    pill: pillText(),
+  }));
 
-  /* ---- 6) 再压一次并等完成 → 状态栏出「已压缩 N 条」 ---- */
+  /* ---- 5) 重新压缩并等它跑完 → 状态栏出「已压缩 N 条」,过程日志成串 ---- */
   if (!(await openPanel())) { LOG('no-panel-2'); return; }
   const q2 = [...dlg().querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
   if (!q2) { LOG('no-compress-btn-2'); return; }
   q2.click();
   let done = '';
+  let maxLog = 0;
   for (let i = 0; i < 240; i++) {
     await sleep(500);
     const pill = pillText();
     const panel = norm(dlg()?.innerText || '');
+    maxLog = Math.max(maxLog, (dlg()?.querySelectorAll('.cp-log-line') || []).length);
     if (/已压缩/.test(pill) || /已压缩:整理/.test(panel)) { done = pill || panel.slice(0, 120); break; }
     if (/压缩失败|没有可压缩/.test(panel)) { done = 'ERR ' + panel.slice(0, 200); break; }
   }
-  LOG('finish ' + JSON.stringify({ done }));
+  LOG('finish ' + JSON.stringify({ done, maxLog }));
 
   /* 会话 compacted 落盘(UI 状态有防抖,轮询一会儿) */
   for (let i = 0; i < 20; i++) {
@@ -287,43 +284,43 @@ try {
     throw new Error(`等待超时:${what}`);
   };
 
-  /* 1) 面板压缩过程视图 */
+  /* 1) 面板压缩过程视图:压缩中,请等待 + 转动圈 + 过程日志框 */
   const panelLine = await waitFor((l) => l.startsWith('panel-progress '), '面板压缩过程视图');
   const panel = JSON.parse(panelLine.slice('panel-progress '.length));
-  if (!panel.hasProgress) failures.push(`面板里没有压缩进度(仍是静态文案或没切视图): ${panelLine}`);
+  if (!panel.hasWaiting) failures.push(`面板里没有「压缩中,请等待」: ${panelLine}`);
+  if (!panel.hasSpinner) failures.push(`压缩中没有转动动画(.animate-spin): ${panelLine}`);
+  if (!panel.hasLogBox) failures.push(`面板里没有过程日志框(.cp-log): ${panelLine}`);
+  if (!(panel.logLines || []).length) failures.push(`过程日志是空的(黑箱回归): ${panelLine}`);
   if (!panel.hasStop) failures.push(`压缩中面板里没有「停止压缩」按钮: ${panelLine}`);
 
-  /* 2) 关闭确认条:三个选项都要在 */
-  const askLine = await waitFor((l) => l.startsWith('close-ask '), '关闭确认条');
+  /* 2) 关闭确认层:只有两个选择(用户明确要求) */
+  const askLine = await waitFor((l) => l.startsWith('close-ask '), '关闭确认层');
   const ask = JSON.parse(askLine.slice('close-ask '.length));
-  if (!ask.open) failures.push(`压缩中关面板没有确认条: ${askLine}`);
-  for (const want of ['继续等待', '取消压缩并关闭', '后台压缩并关闭']) {
-    if (!ask.buttons.includes(want)) failures.push(`确认条缺少「${want}」: ${askLine}`);
+  if (!ask.open) failures.push(`压缩中关面板没有确认层: ${askLine}`);
+  if (ask.buttons.length !== 2) failures.push(`确认层应只有两个按钮,实际 ${JSON.stringify(ask.buttons)}: ${askLine}`);
+  for (const want of ['取消压缩并退出', '等待压缩完成']) {
+    if (!ask.buttons.includes(want)) failures.push(`确认层缺少「${want}」: ${askLine}`);
   }
 
-  /* 3) 关掉面板后状态栏常驻进度 —— 这就是「退出面板后界面恢复正常」的修复点 */
-  const afterLine = await waitFor((l) => l.startsWith('after-close '), '状态栏压缩进度');
-  const afterClose = JSON.parse(afterLine.slice('after-close '.length));
-  if (!afterClose.panelGone) failures.push(`选「后台压缩并关闭」后面板还在: ${afterLine}`);
-  if (!afterClose.pillExists) failures.push(`面板关掉后状态栏没有压缩进度胶囊(黑箱回归): ${afterLine}`);
-  if (!/压缩中/.test(afterClose.pill || '')) failures.push(`状态栏胶囊文本不含「压缩中」: ${afterLine}`);
+  /* 3) 选「等待压缩完成」→ 层收起、面板还在、日志继续变长 */
+  const waitLine = await waitFor((l) => l.startsWith('after-wait '), '等待压缩完成');
+  const afterWait = JSON.parse(waitLine.slice('after-wait '.length));
+  if (!afterWait.askGone) failures.push(`点「等待压缩完成」后确认层没收起: ${waitLine}`);
+  if (!afterWait.panelStillOpen) failures.push(`点「等待压缩完成」后不应关掉面板: ${waitLine}`);
+  if (!(afterWait.logCount > 0)) failures.push(`过程日志没有内容: ${waitLine}`);
 
-  /* 4) 状态栏胶囊能点开浮层 */
-  const popupLine = await waitFor((l) => l.startsWith('popup '), '压缩进度浮层');
-  const popup = JSON.parse(popupLine.slice('popup '.length));
-  if (!popup.open) failures.push(`点状态栏胶囊没弹出压缩进度浮层: ${popupLine}`);
-  if (!popup.hasStop) failures.push(`浮层里没有「停止压缩」按钮: ${popupLine}`);
+  /* 4) 选「取消压缩并退出」→ 面板关、后端压缩确实被取消 */
+  const cancelLine = await waitFor((l) => l.startsWith('after-cancel-exit '), '取消压缩并退出');
+  const canceled = JSON.parse(cancelLine.slice('after-cancel-exit '.length));
+  if (!canceled.panelGone) failures.push(`选「取消压缩并退出」后面板还在: ${cancelLine}`);
+  if (!/已取消/.test(canceled.pill || '')) failures.push(`取消后状态栏没有显示「已取消」(后端没停): ${cancelLine}`);
 
-  /* 5) 停止压缩真的生效 */
-  const cancelLine = await waitFor((l) => l.startsWith('after-cancel '), '停止压缩');
-  const canceled = JSON.parse(cancelLine.slice('after-cancel '.length));
-  if (!/已取消/.test(canceled.pill || '')) failures.push(`点停止后状态栏没有显示「已取消」: ${cancelLine}`);
-
-  /* 6) 完成路径 */
+  /* 5) 完成路径 */
   const finishLine = await waitFor((l) => l.startsWith('finish '), '压缩完成');
   const finish = JSON.parse(finishLine.slice('finish '.length));
   if (!finish.done) failures.push(`压缩没有完成(状态栏/面板都没出「已压缩」): ${finishLine}`);
   if (String(finish.done).startsWith('ERR')) failures.push(`压缩失败: ${finishLine}`);
+  if (!(finish.maxLog >= 2)) failures.push(`压缩过程日志行数 = ${finish.maxLog},want ≥2: ${finishLine}`);
 
   const compactedLine = await waitFor((l) => l.startsWith('compacted '), '会话 compacted 状态', 60000);
   const compacted = JSON.parse(compactedLine.slice('compacted '.length));
