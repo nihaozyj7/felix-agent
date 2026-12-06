@@ -166,7 +166,7 @@ const kindLabel = (k: string): string =>
 /* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
 let closeArmed = false;
 
-/* 手动压缩(「压缩」tab):后端会起一个压缩子 agent 逐段读原文,同步跑几分钟很正常。
+/* 手动压缩(「上下文」tab):后端会起一个压缩子 agent 逐段读原文,同步跑几分钟很正常。
  * 本层只负责按钮状态与结果提示,历史组装与 compacted 回写在 App 侧的 onCompress 里。 */
 const compressBusy = ref(false);
 const compressError = ref('');
@@ -293,8 +293,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
         <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩 -->
         <div v-else-if="active === 'compact'" class="settings-body">
-          <div class="ctx-scroll">
-            <!-- 概要:总占用 / 窗口 / 阈值刻度 / 三块明细 -->
+          <!-- 概要卡与压缩操作固定在顶部,不随清单滚动:滚动区域只剩「构成清单」,
+               看长清单时占用数字与压缩按钮仍然在眼前 -->
+          <div class="ctx-pinned">
+            <!-- 概要:总占用 / 窗口 / 阈值刻度 / 三块明细 + 压缩与刷新 -->
             <div class="ctx-overview">
               <div class="ctx-head">
                 <span class="ctx-usage">
@@ -307,14 +309,32 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 </span>
                 <div class="flex-1"></div>
                 <span v-if="overThreshold" class="ctx-badge">已到压缩阈值</span>
-                <button
-                  class="btn-outline"
-                  :disabled="inspectBusy || !onInspect"
-                  title="重新读取当前上下文(压缩或发送后数字会变)"
-                  @click="loadInspect"
-                >
-                  {{ inspectBusy ? '读取中…' : '刷新' }}
-                </button>
+                <div class="ctx-actions">
+                  <button
+                    class="btn-solid"
+                    :disabled="compressBusy || !onCompress"
+                    title="结论、待办、约束与关键路径都留住(宁可长一些,也不丢信息)"
+                    @click="runCompress('quality')"
+                  >
+                    保留质量
+                  </button>
+                  <button
+                    class="btn-outline"
+                    :disabled="compressBusy || !onCompress"
+                    title="只保留之后仍然有用的结论与待办,过程与试错细节全部丢弃"
+                    @click="runCompress('max')"
+                  >
+                    极致压缩
+                  </button>
+                  <button
+                    class="btn-outline"
+                    :disabled="inspectBusy || !onInspect"
+                    title="重新读取当前上下文(压缩或发送后数字会变)"
+                    @click="loadInspect"
+                  >
+                    {{ inspectBusy ? '读取中…' : '刷新' }}
+                  </button>
+                </div>
               </div>
               <div class="ctx-bar" :title="`已用 ${fmtTok(inspect?.totalTokens ?? 0)} / ${fmtTok(inspect?.limit ?? 0)} token`">
                 <div class="ctx-bar-fill" :class="{ 'is-over': overThreshold }" :style="{ width: usedPct + '%' }"></div>
@@ -332,6 +352,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTok(inspect.triggerTokens) }}</span>
               </div>
             </div>
+            <!-- 状态行与说明同占一行位置:有状态时顶掉默认说明,布局不跳 -->
+            <div v-if="compressBusy" class="ctx-status is-hint">
+              压缩进行中:子 agent 正在逐段读取并整理,可能需要几分钟…
+            </div>
+            <div v-else-if="compressError" class="ctx-status is-error">{{ compressError }}</div>
+            <div v-else-if="compressDone" class="ctx-status is-hint">{{ compressDone }}</div>
+            <div v-else class="ctx-status">
+              压缩只处理清单里「可压缩」的部分,已被压缩过的不再重复处理;最近两个回合与当前回合的尾部原样保留。
+            </div>
+          </div>
+          <div class="ctx-scroll">
             <div v-if="inspectError" class="mem-note is-error">{{ inspectError }}</div>
             <!-- 构成清单:system prompt → 工具 schema → 摘要块 → 逐条消息,顺序即发送顺序 -->
             <div v-else-if="inspect && inspect.items.length" class="ctx-list">
@@ -344,39 +375,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </div>
             <div v-else class="mem-note">
               {{ inspectBusy ? '正在读取当前上下文…' : '当前对话还没有可发送的内容(新对话只有固定开销)' }}
-            </div>
-            <div class="mem-compact">
-            <p class="mem-compact-desc">
-              上面清单里「可压缩 N 条」就是下面按钮要处理的部分:交给压缩子 agent 逐段读完原文、写笔记,
-              再把结论汇总成摘要替换掉这些旧内容。已被压缩过的部分不会重复处理。
-            </p>
-            <p class="mem-compact-desc">
-              最近两个回合与当前回合的尾部会原样保留 —— 正在用的文件与刚跑的命令不该被压掉。
-              子 agent 会逐段读原文,可能跑几分钟;期间对话里不会有输出。
-            </p>
-            <div class="mem-compact-row">
-              <button
-                class="btn-solid"
-                :disabled="compressBusy || !onCompress"
-                title="结论、待办、约束与关键路径都留住(宁可长一些,也不丢信息)"
-                @click="runCompress('quality')"
-              >
-                保留质量
-              </button>
-              <button
-                class="btn-outline"
-                :disabled="compressBusy || !onCompress"
-                title="只保留之后仍然有用的结论与待办,过程与试错细节全部丢弃"
-                @click="runCompress('max')"
-              >
-                极致压缩
-              </button>
-            </div>
-            <div v-if="compressBusy" class="mem-note is-hint">
-              压缩进行中:子 agent 正在逐段读取并整理,可能需要几分钟…
-            </div>
-            <div v-else-if="compressError" class="mem-note is-error">{{ compressError }}</div>
-            <div v-else-if="compressDone" class="mem-note is-hint">{{ compressDone }}</div>
             </div>
           </div>
         </div>
@@ -526,12 +524,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   color: var(--text-secondary);
 }
 
-/* 「上下文」tab:概览 → 构成清单 → 压缩操作三段。整段可滚动:清单可能上百条,
- * 弹层高度固定,靠内部滚动而不是把弹层撑长 */
+/* 「上下文」tab:概要(固定) → 构成清单(滚动)两段。概要卡与压缩按钮不跟随滚动,
+ * 只有清单在弹层内部滚动 —— 清单可能上百条,不能让数字和按钮跟着划走 */
+.ctx-pinned {
+  flex: none;
+  min-width: 0;
+}
 .ctx-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  padding-top: 2px;
 }
 /* 概览 = 弹层底(--pane)上的一张 --bg 卡片,与设置里的 .section 同一层次语言 */
 .ctx-overview {
@@ -544,6 +547,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   display: flex;
   align-items: center;
   gap: 10px;
+}
+/* 压缩两档 + 刷新并排:都是概要卡内的操作,不另起一行 */
+.ctx-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 .ctx-usage {
   display: flex;
@@ -663,22 +673,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   font-size: 11.5px;
 }
 
-/* 「压缩」tab:一段说明 + 两档按钮(保留质量 / 极致压缩)。
- * 底色与内边距沿用设置里的内容区口径(px-5),与其它 tab 左边缘对齐 */
-.mem-compact {
-  padding: 8px 20px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.mem-compact-desc {
-  font-size: 12.5px;
-  line-height: 1.7;
+/* 「上下文」tab:固定行的状态/说明,有状态时顶掉默认说明(高度一致,不跳) */
+.ctx-status {
+  padding: 4px 20px 2px;
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--text-secondary);
 }
-.mem-compact-row {
-  display: flex;
-  gap: 8px;
-  padding-top: 4px;
+.ctx-status.is-hint {
+  color: var(--success);
+}
+.ctx-status.is-error {
+  color: var(--error);
 }
 </style>
