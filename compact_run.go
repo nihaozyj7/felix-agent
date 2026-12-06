@@ -197,7 +197,7 @@ func applyCompactSummary(ctx context.Context, messages *[]map[string]any, segs [
 	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
 		text += "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
 	}
-	if verbatim := preserveUserVerbatim(removedMsgs, userPreserveBudget(ctx)); verbatim != "" {
+	if verbatim := preserveUserVerbatim(text, removedMsgs, userPreserveBudget(ctx)); verbatim != "" {
 		text += "\n\n" + verbatim
 	}
 	out := make([]map[string]any, 0, len(kept)+2)
@@ -239,7 +239,10 @@ func userPreserveBudget(ctx context.Context) int {
 // preserveUserVerbatim 从被移除的消息里挑出用户原话,逐字保留(按时间顺序)。
 // 只认真正的用户输入:role=user 且不是摘要块(摘要块也是 user 角色)。
 // 从最新往前挑到预算为止 —— 越近的原话越可能仍约束着当前任务。
-func preserveUserVerbatim(removedMsgs []map[string]any, budgetTokens int) string {
+//
+// existing 是已经有摘要正文:确定性瘦身路径产出的 checkpoint 本就含用户原文,
+// 已逐字包含的原话不再重复追加,否则摘要块会凭空膨胀一倍。
+func preserveUserVerbatim(existing string, removedMsgs []map[string]any, budgetTokens int) string {
 	if budgetTokens <= 0 || len(removedMsgs) == 0 {
 		return ""
 	}
@@ -256,6 +259,9 @@ func preserveUserVerbatim(removedMsgs []map[string]any, budgetTokens int) string
 		body := strings.TrimSpace(contentOf(m))
 		if body == "" {
 			continue
+		}
+		if existing != "" && strings.Contains(existing, body) {
+			continue // 已有正文里逐字包含了这条原话
 		}
 		cost := agent.EstimateMessagesTokens([]map[string]any{{"role": "user", "content": body}})
 		if used+cost > budgetTokens {

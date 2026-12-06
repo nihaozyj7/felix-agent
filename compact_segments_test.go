@@ -253,7 +253,7 @@ func TestPreserveUserVerbatim(t *testing.T) {
 		agent.SummaryBlock("(旧摘要,不该被当成用户原话)"),
 		userMsg("第二轮:用中文回答"),
 	}
-	got := preserveUserVerbatim(removed, compactUserKeepMaxTokens)
+	got := preserveUserVerbatim("", removed, compactUserKeepMaxTokens)
 	if !strings.Contains(got, "不要动 prompts/base 段") || !strings.Contains(got, "用中文回答") {
 		t.Fatalf("用户原话未逐字保留:\n%s", got)
 	}
@@ -264,11 +264,17 @@ func TestPreserveUserVerbatim(t *testing.T) {
 		t.Errorf("保留的原话应按时间顺序: %d, %d", i, j)
 	}
 	// 预算紧时只留最新的原话(越近的原话越可能仍约束当前任务)
-	tight := preserveUserVerbatim(removed, 12)
+	tight := preserveUserVerbatim("", removed, 12)
 	if strings.Contains(tight, "不要动 prompts/base 段") && !strings.Contains(tight, "用中文回答") {
 		t.Errorf("预算不足时应优先保留最新的用户原话:\n%s", tight)
 	}
-	if preserveUserVerbatim(removed, 0) != "" {
+	if preserveUserVerbatim("", removed, 0) != "" {
 		t.Error("预算为 0 时不应保留任何原话")
+	}
+	// 已有正文逐字包含的原话不再重复追加(确定性瘦身产物里本就含用户原文)
+	if got := preserveUserVerbatim("第二轮:用中文回答", removed, compactUserKeepMaxTokens); got == "" {
+		t.Error("未包含的那条原话仍应保留")
+	} else if strings.Contains(got, "用中文回答") {
+		t.Errorf("已包含的原话不应重复追加:\n%s", got)
 	}
 }

@@ -69,10 +69,16 @@ func compactTestCtx(t *testing.T, reason string) context.Context {
 func TestCompactUsesSubAgent(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	app := NewApp()
-
-	// 3 个回合 → 切出 1 段(最近 2 个回合保留)
+	// 回合0 塞满工具往返,使确定性瘦身后的文本仍超过 compactDigestDirectMaxTokens,
+	// 从而真的调一次模型(否则会命中 0 调用短路路径)。模型的第一个回复是工具调用
+	// (正文为空),单次摘要因此返回「空内容」,压缩降级到子 agent —— 这正是要验的路径。
 	var msgs []map[string]any
-	for i := 0; i < 3; i++ {
+	msgs = append(msgs, map[string]any{"role": "user", "content": "回合0 的需求"})
+	for i := 0; i < 10; i++ {
+		msgs = append(msgs, map[string]any{"role": "assistant", "content": strings.Repeat("过程正文占位内容。", 200)})
+		msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": "tm", "content": strings.Repeat("结果 ", 100)})
+	}
+	for i := 1; i < 3; i++ {
 		msgs = append(msgs, map[string]any{"role": "user", "content": fmt.Sprintf("回合%d 的需求", i)})
 		msgs = append(msgs, map[string]any{"role": "assistant", "content": fmt.Sprintf("回合%d 的回复", i)})
 	}
