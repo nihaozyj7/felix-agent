@@ -67,9 +67,27 @@ func TestRunCompactOneShot(t *testing.T) {
 	if _, hasTools := bodies[0]["tools"]; hasTools {
 		t.Error("oneshot 不应带 tools")
 	}
+	if _, hasMaxTokens := bodies[0]["max_tokens"]; hasMaxTokens {
+		t.Error("oneshot 不应设 max_tokens 上限:摘要详略只由提示词决定")
+	}
+	if strings.Contains(systemText(bodies[0]), "字符以内") {
+		t.Error("提示词不应再写死摘要字数上限")
+	}
 	if len(logs) < 2 {
 		t.Errorf("进度日志应至少含请求与输出两行,实际 %v", logs)
 	}
+}
+
+// systemText 从请求体里取 system 消息正文(断言提示词内容用)。
+func systemText(body map[string]any) string {
+	msgs, _ := body["messages"].([]any)
+	for _, m := range msgs {
+		if mm, ok := m.(map[string]any); ok && mm["role"] == "system" {
+			s, _ := mm["content"].(string)
+			return s
+		}
+	}
+	return ""
 }
 
 // TestRunCompactOneShotTooLarge 原文超过窗口时返回 compactTooLarge,让调用方降级。

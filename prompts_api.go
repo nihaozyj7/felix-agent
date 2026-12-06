@@ -45,7 +45,6 @@ var promptSampleVars = map[string]any{
 	"MaxImages":     agent.MaxAttachedImages,
 	"Segments":      "1. input/a3f9c1d2.md · 用户回合 · 812 行 · ID a3f9c1d2 · 帮我修一下构建脚本\n2. input/7b21ee04.md · 用户回合 · 233 行 · ID 7b21ee04 · 再跑一下测试",
 	"Quality":       "保留质量——结论、待办、约束与关键路径都要留住;宁可长一些,也不要丢信息",
-	"MaxChars":      4000,
 	"SegmentNum":    2,
 }
 

@@ -20,14 +20,14 @@ func mkSeg(t *testing.T, segDir, id, body string) compactSegment {
 func TestValidateChapterCoverage(t *testing.T) {
 	dir := t.TempDir()
 	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "内容A"), mkSeg(t, dir, "bbbb2222", "内容B")}
-	err := validateCompactChapter(`{"segments":["aaaa1111"],"goal":"g"}`, segs, dir, 0)
+	err := validateCompactChapter(`{"segments":["aaaa1111"],"goal":"g"}`, segs, dir)
 	if err == nil {
 		t.Fatal("缺少段覆盖时应报错")
 	}
 	if !strings.Contains(err.Error(), "bbbb2222") {
 		t.Errorf("错误信息应指出缺失的段, got %v", err)
 	}
-	if err := validateCompactChapter(`{"segments":["aaaa1111","bbbb2222"],"goal":"g"}`, segs, dir, 0); err != nil {
+	if err := validateCompactChapter(`{"segments":["aaaa1111","bbbb2222"],"goal":"g"}`, segs, dir); err != nil {
 		t.Errorf("全部覆盖时应通过, got %v", err)
 	}
 }
@@ -37,32 +37,28 @@ func TestValidateChapterVerbatim(t *testing.T) {
 	dir := t.TempDir()
 	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "### 用户\n不要动 README.md 这个文件")}
 	good := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"不要动 README.md 这个文件"}]}`
-	if err := validateCompactChapter(good, segs, dir, 0); err != nil {
+	if err := validateCompactChapter(good, segs, dir); err != nil {
 		t.Errorf("原话确实存在时应通过, got %v", err)
 	}
 	fake := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"不要动这个 README.md 文件"}]}`
 	// 语序被改写 → 不是逐字原话(也不是原文子串),必须被拒
-	if err := validateCompactChapter(fake, segs, dir, 0); err == nil {
+	if err := validateCompactChapter(fake, segs, dir); err == nil {
 		t.Error("改写过/缩写的原话应被拒绝")
 	}
 	unknown := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"zzzz","quote":"x"}]}`
-	if err := validateCompactChapter(unknown, segs, dir, 0); err == nil {
+	if err := validateCompactChapter(unknown, segs, dir); err == nil {
 		t.Error("引用不存在的段应被拒绝")
 	}
 }
 
-// TestValidateChapterSizeGate 摘要超过大小门要被拒(带可执行的修改建议)。
-func TestValidateChapterSizeGate(t *testing.T) {
+// TestValidateChapterNoSizeGate 摘要不再有长度上限:几万 token 的历史不能被强行压成几百字符,
+// 详略只由提示词决定。超长摘要只要覆盖与引用合法就应通过。
+func TestValidateChapterNoSizeGate(t *testing.T) {
 	dir := t.TempDir()
 	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "x")}
-	big := `{"segments":["aaaa1111"],"goal":"` + strings.Repeat("很长的目标", 100) + `"}`
-	if err := validateCompactChapter(big, segs, dir, 50); err == nil {
-		t.Fatal("超过大小门应被拒绝")
-	} else if !strings.Contains(err.Error(), "摘要过长") {
-		t.Errorf("错误信息应说明摘要过长, got %v", err)
-	}
-	if err := validateCompactChapter(big, segs, dir, 0); err != nil {
-		t.Errorf("maxChars=0 时不校验大小门, got %v", err)
+	big := `{"segments":["aaaa1111"],"goal":"` + strings.Repeat("很长的目标", 1000) + `"}`
+	if err := validateCompactChapter(big, segs, dir); err != nil {
+		t.Fatalf("超长摘要不应再被拒: %v", err)
 	}
 }
 
