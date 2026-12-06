@@ -1,0 +1,109 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// mkSeg 造一个段并把它落盘到 segDir(verbatim 回查需要真文件)。
+func mkSeg(t *testing.T, segDir, id, body string) compactSegment {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(segDir, id+".md"), []byte(body), 0o644); err != nil {
+		t.Fatalf("写入段文件失败: %v", err)
+	}
+	return compactSegment{ID: id, Kind: "turn"}
+}
+
+// TestValidateChapterCoverage 段没被覆盖时要明确指出缺哪一段。
+func TestValidateChapterCoverage(t *testing.T) {
+	dir := t.TempDir()
+	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "内容A"), mkSeg(t, dir, "bbbb2222", "内容B")}
+	err := validateCompactChapter(`{"segments":["aaaa1111"],"goal":"g"}`, segs, dir, 0)
+	if err == nil {
+		t.Fatal("缺少段覆盖时应报错")
+	}
+	if !strings.Contains(err.Error(), "bbbb2222") {
+		t.Errorf("错误信息应指出缺失的段, got %v", err)
+	}
+	if err := validateCompactChapter(`{"segments":["aaaa1111","bbbb2222"],"goal":"g"}`, segs, dir, 0); err != nil {
+		t.Errorf("全部覆盖时应通过, got %v", err)
+	}
+}
+
+// TestValidateChapterVerbatim verbatim 原话必须在段文件里真的存在。
+func TestValidateChapterVerbatim(t *testing.T) {
+	dir := t.TempDir()
+	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "### 用户\n不要动 README.md 这个文件")}
+	good := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"不要动 README.md 这个文件"}]}`
+	if err := validateCompactChapter(good, segs, dir, 0); err != nil {
+		t.Errorf("原话确实存在时应通过, got %v", err)
+	}
+	fake := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"不要动这个 README.md 文件"}]}`
+	// 语序被改写 → 不是逐字原话(也不是原文子串),必须被拒
+	if err := validateCompactChapter(fake, segs, dir, 0); err == nil {
+		t.Error("改写过/缩写的原话应被拒绝")
+	}
+	unknown := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"zzzz","quote":"x"}]}`
+	if err := validateCompactChapter(unknown, segs, dir, 0); err == nil {
+		t.Error("引用不存在的段应被拒绝")
+	}
+}
+
+// TestValidateChapterSizeGate 摘要超过大小门要被拒(带可执行的修改建议)。
+func TestValidateChapterSizeGate(t *testing.T) {
+	dir := t.TempDir()
+	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "x")}
+	big := `{"segments":["aaaa1111"],"goal":"` + strings.Repeat("很长的目标", 100) + `"}`
+	if err := validateCompactChapter(big, segs, dir, 50); err == nil {
+		t.Fatal("超过大小门应被拒绝")
+	} else if !strings.Contains(err.Error(), "摘要过长") {
+		t.Errorf("错误信息应说明摘要过长, got %v", err)
+	}
+	if err := validateCompactChapter(big, segs, dir, 0); err != nil {
+		t.Errorf("maxChars=0 时不校验大小门, got %v", err)
+	}
+}
+
+// TestRenderCompactChapterDeterministic 同一产物渲染两次字节相等(摘要块是稳定前缀)。
+func TestRenderCompactChapterDeterministic(t *testing.T) {
+	ch := compactChapter{
+		Goal:        "把压缩改成子 agent",
+		Constraints: []string{"不要动 README.md", "  "},
+		Decisions:   []string{"用独立最小循环"},
+		State:       []string{"沙箱与工具已完成"},
+		Artifacts:   []string{"compact/agent.go"},
+		OpenItems:   []string{"接入 loop"},
+		Verbatim:    []compactQuote{{Seg: "a", Quote: "用户原话"}},
+	}
+	a := renderCompactChapter(ch)
+	b := renderCompactChapter(ch)
+	if a != b {
+		t.Fatal("渲染不确定")
+	}
+	for _, want := range []string{"## 目标", "## 硬性约束(用户原话)", "## 待办", "> 用户原话", "- 不要动 README.md"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("渲染结果缺少 %q:\n%s", want, a)
+		}
+	}
+	// 空段落整段省略(不留空标题)
+	empty := renderCompactChapter(compactChapter{Goal: "只有目标"})
+	if strings.Contains(empty, "## 待办") {
+		t.Errorf("空段落不应出现标题:\n%s", empty)
+	}
+}
+
+// TestParseAndRenderChapterRejectsEmpty 没有任何内容时不产出空摘要。
+func TestParseAndRenderChapterRejectsEmpty(t *testing.T) {
+	if _, err := parseAndRenderChapter(`{"segments":[]}`); err == nil {
+		t.Fatal("空产物应被拒绝")
+	}
+	out, err := parseAndRenderChapter(`{"goal":"目标","state":["状态"]}`)
+	if err != nil {
+		t.Fatalf("合法产物理应通过: %v", err)
+	}
+	if !strings.Contains(out, "## 目标") || !strings.Contains(out, "## 当前状态与结论") {
+		t.Errorf("渲染结果 = %q", out)
+	}
+}
