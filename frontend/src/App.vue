@@ -1097,6 +1097,10 @@ const sendPrompt = (
         markConvStreaming(convId, false);
         /* 任务正常结束 → 历史栏标记「任务已完成」(切到该对话即清除) */
         markConvDone(convId);
+        /* 侧栏时间从「首次创建时刻」改为「本轮完成时刻」:done 即 agent 正常收尾,
+         * 把当前 HH:MM 写回对话,随 UI 状态索引持久化。用户主动停止 / 异常中断
+         * 不走这条分支(它们不写 time),因此那两种结束不会冒充「完成」。 */
+        patchConv(convId, { time: nowTime() });
         /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器播完
          * (严格段序不跳过),播放完成回调 player 内部统一收尾。
          * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
