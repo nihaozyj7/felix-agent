@@ -27,6 +27,7 @@ node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层标签�
 node scripts/e2e-compact-progress.mjs # 端到端:压缩过程可见性(面板压缩后顶部概要卡/按钮原地不动 + 按钮变「压缩中…」+ 下方日志新的在最上边 + 关闭面板确认条 + 状态栏常驻「压缩中 · Ns」+ 浮层停止压缩 + 完成回写)
 node scripts/e2e-compact-card.mjs # 端到端:自动压缩在气泡里呈现为 compact_context 虚拟工具卡片(有进度、落终态、文案不进模型上下文、段标记 virtual)
 node scripts/e2e-compact-panel.mjs # 端到端:上下文面板标签只在成立时显示(临时工作区无 AGENTS.md/MEMORY.md → 只剩「上下文」+「全局记忆」)、「上下文」tab 的占用构成清单 + 点行弹详情浮层(正文=该行全文)+ 两档压缩(点「保留质量」后压缩子 agent 走通并回写 compacted);并断言概要卡在固定区 .ctx-pinned(不随清单滚动)、压缩两档与刷新同处概要卡操作区、清单行徽标不与 label 重复
+node scripts/e2e-startmode-persist.mjs # 端到端:设置「启动时」选项重启后仍保持(改 last → 落盘 → 重启回读)
 node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/消失,以及窄窗口下弹出面板完整留在视口内
 felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编辑器/其它客户端接入
 ```
@@ -68,7 +69,7 @@ felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编�
 - `clipboard*.go` / `attach_prefix.go` / `filedrop.go` / `attachpick.go` / `pasteimage.go` / `paste_text.go` — 附件入口统一(附件按钮/拖放/粘贴)都经 `classifyPaths` 分流;**发送时只带原绝对路径,不复制、不预读、不预处理**。两处例外:剪贴板位图(截图/录屏)落 `%AppData%\Felix\attachments\<对话id>\`、超阈值的粘贴文本落成工作区文件(消息里只带路径)。用户附的图片同样**不填 `VisionImages`、不读像素**——图片进上下文的唯一入口是模型自己调 `view_image`(缩放/体积闸在 `vision_budget.go`,动图见 `gifanim.go`:多帧 GIF 只能看到首帧,结论里点明帧数)。前端 `onPaste` 必须在第一个 await 之前同步快照 `clipboardData`。
 - `workspace.go` / `git.go` — 对话工作区、路径安全、go-git 自动提交/历史/回退;影子仓库忽略规则 = 内置清单 + 用户 git 配置,另无条件排除记忆文件与粘贴落盘目录。
 - `stream.go` / `thinking_caps.go` — SSE 流式(`chat:stream` 事件带全局 `seq`)。**思考档位由 `agent/stream.go` 的 `thinkingCapsRules`(前端可选档位)与 `thinkingStrengthRules`(下发参数)共同决定,改一处必须同步另一处**,`agent/thinking_caps_test.go` 校验。
-- `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。
+- `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。**前端 `Settings` 的每个字段都必须在 Go `Settings` 结构体里有对应字段**,否则 SaveConfig 序列化时静默丢掉该键(用户改完保存一次就回默认值,曾因此让「启动时」选项存不住)。
 - `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。上下文类问题(占用超预期、估算偏差、压缩收益)用 `go run ./cmd/ctxreport` 分析同目录的 `ctx-*.jsonl`。
 - `openpath.go` / `file_preview.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。图片/文本能否在程序内查看由宿主判定(魔数说了算):`PreviewConversationFile`(工具读过的文件,按对话工作区解析相对路径)、`ImagePreview`(查看大图 data URI)。前端只用扩展名挑按钮文案,**类型一律以回传的 `kind` 为准**(text → TextPreview、image → ImagePreview、other → 系统默认程序)。
 - `plan.go` / `components/PlanPanel.vue` / `composables/usePlanTasks.ts` — 任务面板:工作区根 `plan.md`(coding 技能的待办清单)存在时,状态栏出现「任务 done/total」入口,点开是只读清单;**清理由宿主做**:用户发新消息时(`StartStream` 里 `cleanupFinishedPlan`)若发现每条都已勾选就删掉它,不靠模型自觉(模型收尾常忘,残留清单会让下一轮技能读到「全部 [x]」而跳过拆分);文件不存在后入口与面板自动消失(前端 3 秒轮询 `ReadPlanTasks`)。**只读**:面板不回写文件、`plan.md` 也不进 system prompt(它描述本轮进度,不是长期事实)。状态栏/顶栏的弹出面板位置一律走 `composables/useViewportPanel`(fixed + 按按钮矩形与视口尺寸钳制),**不要写 `absolute right-0`**——那是相对触发按钮,而按钮不在窗口右端,窗口一窄面板就整块跑到窗口外。
