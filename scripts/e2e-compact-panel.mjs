@@ -1,0 +1,308 @@
+/**
+ * 端到端验证:上下文面板的「压缩」tab(手动压缩,两档压缩率)。
+ *
+ * 验的是真实 exe 里的一整条链,单测覆盖不到:
+ *   1) 上下文弹层多出第 4 个 tab「压缩」,点开能看到两档按钮;
+ *   2) 点「保留质量」后,后端把当前上下文落盘交给压缩子 agent(假模型按
+ *      ls → read → write chapter.json 的协议应答),拿回摘要;
+ *   3) 压缩完成后前端把摘要与覆盖条数写回会话(uistate 里 compacted.count > 0),
+ *      下一次发送才会真的用摘要替换被压段。
+ *
+ * 隔离手段同其它 e2e:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
+ * 界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),不碰用户数据。
+ *
+ * 为什么要连发三条消息:压缩按用户回合切段,并保底保留最近 2 个回合——
+ * 少于 3 个回合就没有可压的段,后端会直接报「没有可压缩的旧内容」。
+ *
+ * 用法(需要先构建 exe):
+ *   wails build -o felix-verify.exe
+ *   node scripts/e2e-compact-panel.mjs
+ */
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
+  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
+  : path.join(root, 'build', 'bin', 'felix-verify');
+const MODEL = 'compact-e2e-model';
+const SEG_RE = /input\/[0-9a-f]{8}\.md/g;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (m) => console.log(m);
+
+/** 假模型的压缩流程:ls input/ → 逐段 read → 写 out/chapter.json */
+const compressStep = (messages) => {
+  const segs = [];
+  const read = [];
+  for (const m of messages) {
+    const role = m.role;
+    const content = typeof m.content === 'string' ? m.content : '';
+    if (role === 'tool') {
+      for (const s of content.match(SEG_RE) || []) if (!segs.includes(s)) segs.push(s);
+    } else if (role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        const name = tc.function?.name;
+        const args = tc.function?.arguments || '';
+        if (name === 'read') {
+          const hit = (args.match(SEG_RE) || [])[0];
+          if (hit && !read.includes(hit)) read.push(hit);
+        }
+      }
+    }
+  }
+  const call = (id, name, args) => ({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  });
+  if (segs.length === 0) return call('c-ls', 'ls', { path: 'input/' });
+  const next = segs.find((s) => !read.includes(s));
+  if (next) return call('c-read-' + read.length, 'read', { path: next });
+  const chapter = {
+    segments: segs.map((s) => path.basename(s, '.md')),
+    goal: '端到端验证手动压缩',
+    constraints: ['不要动 README.md'],
+    state: ['压缩子 agent 已读完全部段'],
+  };
+  return call('c-write', 'write', { path: 'out/chapter.json', content: JSON.stringify(chapter) });
+};
+
+const injectJS = `(async () => {
+  const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const app = () => window.go.main.App;
+  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const activeConv = async () => {
+    try {
+      const vals = (await app().UIStateLoad()).values || {};
+      const idx = JSON.parse(vals['wrc-chat-index-v1'] || '{}');
+      return idx.activeId || null;
+    } catch (e) { return null; }
+  };
+  await sleep(2500);
+
+  /* 连发三条消息:压缩按用户回合切段并保底保留最近 2 个回合,少于 3 个回合就压不出东西 */
+  const ta = document.querySelector('textarea');
+  if (!ta) { LOG('no-conv: 没有输入框'); return; }
+  const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  for (const text of ['第一条:建对话', '第二条:补充需求', '第三条:再补充']) {
+    desc.set.call(ta, text);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    /* 先让 Vue 完成一次重渲染:按钮的 disabled 状态依赖输入框内容,
+     * 刚 dispatch 完就点会点在仍处于 disabled 的按钮上(点了等于没点) */
+    await sleep(300);
+    /* 等「发送」按钮可用:上一轮流式播放期间它会变成「停止」 */
+    let btn = null;
+    for (let i = 0; i < 60; i++) {
+      btn = document.querySelector('button[aria-label="发送消息"]');
+      if (btn) break;
+      await sleep(250);
+    }
+    if (!btn) { LOG('no-conv: 没有发送按钮'); return; }
+    btn.click();
+    await sleep(600);
+    LOG('send "' + text + '" cleared=' + (ta.value === ''));
+    await sleep(2200);
+  }
+  const idx0v = (await app().UIStateLoad()).values || {};
+  const idx0 = JSON.parse(idx0v['wrc-chat-index-v1'] || '{}');
+  const conv0 = (idx0.conversations || []).find((x) => x.id === idx0.activeId) || {};
+  LOG('conv-keys ' + Object.keys(conv0).join(',') + ' msgLen ' + ((conv0.messages || []).length || 0));
+
+  /* 打开上下文弹层并切到「压缩」tab */
+  const ctxBtn = document.querySelector('button[aria-label="上下文"]');
+  if (!ctxBtn) { LOG('no-panel: 没有上下文按钮'); return; }
+  ctxBtn.click();
+  await sleep(700);
+  const dlg = document.querySelector('[role="dialog"][aria-label="上下文"]');
+  if (!dlg) { LOG('no-panel: 弹层没打开'); return; }
+  const tabs = [...dlg.querySelectorAll('.set-tab')].map((el) => norm(el.innerText));
+  LOG('tabs ' + JSON.stringify(tabs));
+  const compactTab = [...dlg.querySelectorAll('.set-tab')].find((el) => norm(el.innerText) === '压缩');
+  if (!compactTab) { LOG('no-tab: 没有「压缩」标签'); return; }
+  compactTab.click();
+  await sleep(500);
+
+  const buttons = [...dlg.querySelectorAll('button')].map((el) => norm(el.innerText));
+  LOG('buttons ' + JSON.stringify(buttons));
+  const quality = [...dlg.querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
+  const maxBtn = [...dlg.querySelectorAll('button')].find((el) => norm(el.innerText) === '极致压缩');
+  if (!quality || !maxBtn) { LOG('no-buttons: 两档压缩率按钮不全'); return; }
+  quality.click();
+
+  /* 等结果提示:成功 = 已压缩…;失败 = 后端报错(把原文带出来便于排查) */
+  let last = '';
+  for (let i = 0; i < 200; i++) {
+    await sleep(500);
+    const cur = document.querySelector('[role="dialog"][aria-label="上下文"]');
+    const text = norm(cur ? cur.innerText : '');
+    if (text !== last) { last = text; }
+    if (text.includes('已压缩')) { LOG('done ' + text.slice(0, 200)); break; }
+    if (text.includes('失败') || text.includes('没有可压缩')) { LOG('error ' + text.slice(0, 300)); break; }
+  }
+  const convId = await activeConv();
+  if (!convId) { LOG('no-conv-id'); return; }
+  LOG('conv ' + convId);
+  /* UI 状态落盘有防抖:压缩完立刻读可能还是旧值,轮询一小会儿 */
+  for (let i = 0; i < 15; i++) {
+    await sleep(800);
+    const vals = (await app().UIStateLoad()).values || {};
+    const idx = JSON.parse(vals['wrc-chat-index-v1'] || '{}');
+    const conv = (idx.conversations || []).find((c) => c.id === convId) || {};
+    if (conv.compacted && conv.compacted.count > 0) {
+      LOG('compacted ' + JSON.stringify(conv.compacted));
+      return;
+    }
+  }
+  LOG('compacted null');
+})();`;
+
+let failures = [];
+const pageLog = [];
+const states = [];
+
+let exe = null;
+let api = null;
+let appData = '';
+
+try {
+  appData = await mkdtemp(path.join(tmpdir(), 'felix-compact-e2e-'));
+  const felixDir = path.join(appData, 'Felix');
+  await mkdir(felixDir, { recursive: true });
+
+  let compressCalls = 0;
+  api = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    if (!req.url.includes('/chat/completions')) {
+      res.writeHead(404).end();
+      return;
+    }
+    let payload = {};
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      /* 忽略:下面按普通对话处理 */
+    }
+    /* 压缩子 agent 的调用:非流式 + 带 tools(普通对话是流式、也带 tools,不能只看 tools) */
+    if (payload.stream === false && Array.isArray(payload.tools) && payload.tools.length > 0) {
+      compressCalls++;
+      const msg = compressStep(payload.messages || []);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: msg, finish_reason: 'stop' }] }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
+    res.write('data: [DONE]\n\n');
+    res.end();
+  });
+  await new Promise((r) => api.listen(0, '127.0.0.1', r));
+  const apiBase = `http://127.0.0.1:${api.address().port}`;
+
+  await writeFile(
+    path.join(felixDir, 'settings.json'),
+    JSON.stringify(
+      {
+        apiServer: `${apiBase}/v1`,
+        apiKey: 'test-key',
+        defaultModel: MODEL,
+        models: [MODEL],
+        theme: 'dark',
+        startMode: 'new',
+        compressThreshold: 70,
+      },
+      null,
+      2
+    )
+  );
+
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    pageLog.push(body);
+    const line = body.trim();
+    log(`[page] ${line}`);
+    if (line.startsWith('tabs ') || line.startsWith('buttons ') || line.startsWith('done ') || line.startsWith('error ')) {
+      states.push(line);
+    }
+    res.writeHead(204).end();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+
+  exe = spawn(exePath, [], {
+    cwd: root,
+    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  exe.stdout.on('data', () => {});
+  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+
+  const waitFor = async (pred, what, timeoutMs = 120000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const hit = pageLog.find((l) => pred(l.trim()));
+      if (hit) return hit.trim();
+      await sleep(300);
+    }
+    throw new Error(`等待超时:${what}`);
+  };
+
+  const tabsLine = await waitFor((l) => l.startsWith('tabs '), '上下文面板标签');
+  const tabs = JSON.parse(tabsLine.slice(5));
+  if (!tabs.includes('压缩')) failures.push(`上下文面板没有「压缩」标签: ${JSON.stringify(tabs)}`);
+  if (tabs.length !== 4) failures.push(`标签数 = ${tabs.length}, want 4(三个文件 + 压缩)`);
+
+  const btnsLine = await waitFor((l) => l.startsWith('buttons '), '压缩按钮');
+  const btns = JSON.parse(btnsLine.slice(8));
+  if (!btns.includes('保留质量')) failures.push(`缺少「保留质量」按钮: ${btnsLine}`);
+  if (!btns.includes('极致压缩')) failures.push(`缺少「极致压缩」按钮: ${btnsLine}`);
+
+  const doneLine = await waitFor((l) => l.startsWith('done ') || l.startsWith('error '), '压缩结果');
+  if (doneLine.startsWith('error ')) {
+    // 注入侧只在后端报错时打 error 前缀(文案可能被截断,失败原因仍然可读)
+    failures.push(`压缩失败: ${doneLine}`);
+  }
+
+  const compactedLine = await waitFor((l) => l.startsWith('compacted '), '会话 compacted 状态');
+  const compacted = JSON.parse(compactedLine.slice(10));
+  if (!compacted || !(compacted.count > 0)) {
+    failures.push(`压缩后 compacted.count 应 > 0,实际 ${compactedLine}`);
+  }
+  if (!compacted?.summary || !String(compacted.summary).includes('目标')) {
+    failures.push(`摘要内容不像渲染后的产物: ${compactedLine.slice(0, 200)}`);
+  }
+  if (compressCalls === 0) failures.push('假服务没收到压缩子 agent 的请求(链路没走通)');
+
+  log(`\n压缩子 agent 调用 ${compressCalls} 次`);
+  server.close();
+} finally {
+  if (exe) {
+    try {
+      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch {
+      /* ignore */
+    }
+    await sleep(800);
+  }
+  if (api) api.close();
+  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+}
+
+if (failures.length) {
+  console.log('\n失败:');
+  for (const f of failures) console.log('  - ' + f);
+  console.log(`  (临时数据目录保留以便排查: ${appData})`);
+  process.exit(1);
+}
+console.log('\n全部通过');
+process.exit(0);

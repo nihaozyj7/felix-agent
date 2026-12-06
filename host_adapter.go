@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -78,8 +79,43 @@ func (a *App) ExecuteTool(ctx context.Context, name string, args json.RawMessage
 	return a.executeTool(ctx, name, args)
 }
 
-// Compact 上下文压缩(价值分级 + 摘要)。
+// Compact 上下文压缩。
+//
+// 两条路径:
+//   - 常规(阈值触发 / 用户点按钮):交给「带沙箱工作区的压缩子 agent」——把被压内容
+//     落盘成段,子 agent 自己 ls/grep/read,产出结构化 JSON,再渲染成摘要;
+//   - 溢出自救(上游已报超窗):继续走单次快速摘要。它对时间最敏感,等不了几分钟。
+//
+// 子 agent 路径失败时降级到单次摘要,绝不静默丢历史。
 func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (int, int, string) {
+	if agent.CompactReason(ctx) != "overflow" {
+		cfg := a.loadSettings()
+		opt := compactRunOptions{
+			ConvId:       convId,
+			Messages:     messages,
+			BaseURL:      baseURL,
+			APIKey:       apiKey,
+			CurrentModel: agent.Model(ctx),
+			ThresholdPct: cfg.CompressThreshold,
+			Quality:      compactQualityHigh,
+			OnProgress: func(text string) {
+				if h := agent.HostFrom(ctx); h != nil {
+					h.Emit(agent.StreamEvent{Kind: "context_compacted", ConvId: convId,
+						RequestId: agent.RequestId(ctx), Content: "正在压缩上下文:" + text, Silent: true})
+				}
+			},
+		}
+		summary, segs, err := a.runCompactAgent(ctx, opt)
+		if err == nil {
+			if removed, covered := applyCompactSummary(messages, segs, summary); removed > 0 {
+				return removed, covered, summary
+			}
+			// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径
+		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// 用户停止:不降级(那时再去调模型反而更慢)
+			return 0, 0, ""
+		}
+	}
 	return a.compactMessages(ctx, convId, baseURL, apiKey, a.loadSettings(), messages, ctxLimit)
 }
 

@@ -90,7 +90,9 @@ func buildCompactSegments(msgs []map[string]any) ([]compactSegment, int) {
 		keepTurns = 0
 	}
 	for i := 0; i < keepTurns; i++ {
-		segs = append(segs, newCompactSegment("turn", rest, offsets[i]-start, offsets[i]-start+len(turns[i])-1))
+		// 段下标一律用「相对整段 msgs」的绝对下标:产物写回(applyCompactSummary)按它删消息,
+		// 用子切片下标会在存在旧摘要块时整体错位。
+		segs = append(segs, newCompactSegment("turn", msgs, offsets[i], offsets[i]+len(turns[i])-1))
 	}
 	keepFrom := len(msgs)
 	if keepTurns < len(turns) {
@@ -101,8 +103,9 @@ func buildCompactSegments(msgs []map[string]any) ([]compactSegment, int) {
 		cur := turns[len(turns)-1]
 		if len(cur) > compactIntraTurnKeepMsgs+1 {
 			cut := len(cur) - compactIntraTurnKeepMsgs
-			segs = append(segs, newCompactSegment("turn", cur, 0, cut-1))
-			keepFrom = offsets[len(turns)-1] + cut
+			from := offsets[len(turns)-1]
+			segs = append(segs, newCompactSegment("turn", msgs, from, from+cut-1))
+			keepFrom = from + cut
 		}
 	}
 	return segs, keepFrom
@@ -265,6 +268,16 @@ func newCompactSandbox(root string) (*compact.Sandbox, func(), error) {
 	}
 	cleanup := func() { _ = os.RemoveAll(runDir) }
 	return sb, cleanup, nil
+}
+
+// clearCompactDir 删除对话的整个压缩工作区(archive / notes / runs)。
+// 压缩素材是机制中间产物,随对话删除即可(用户确认不做额外保留策略)。
+func clearCompactDir(convId string) {
+	base, err := appDataDir()
+	if err != nil {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(base, "compact", safeConvID(convId)))
 }
 
 // pruneCompactNotes 清理不再被任何当前段引用的笔记:

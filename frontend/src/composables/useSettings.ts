@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: Settings = {
   models: [],
   visionModels: [],
   visionHelperModel: '',
+  compactModel: '',
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
@@ -64,6 +65,9 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 读图模型必须仍支持图片输入,否则清空(Go 侧 normalizeVisionHelper 同规则) */
   if (typeof base.visionHelperModel !== 'string') base.visionHelperModel = '';
   if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
+  /* 压缩模型必须在 models 内(Go 侧 normalizeCompactModel 同规则);窗口是否够大由后端判定 */
+  if (typeof base.compactModel !== 'string') base.compactModel = '';
+  if (base.compactModel && !base.models.includes(base.compactModel)) base.compactModel = '';
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';

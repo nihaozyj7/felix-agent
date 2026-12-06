@@ -359,6 +359,11 @@ const saveModelEdit = () => {
   if (helper === origin) helper = modelEditDraft.value.vision ? name : '';
   if (helper && !visionModels.includes(helper)) helper = '';
   next = { ...next, visionHelperModel: helper };
+  /* 压缩模型跟随改名;改名后不在模型列表里就清空(后端也会拒绝不存在的模型) */
+  let compact = draft.value.compactModel;
+  if (compact === origin) compact = name;
+  if (compact && !models.includes(compact)) compact = '';
+  next = { ...next, compactModel: compact };
   draft.value = next;
   props.onSave(next);
   closeEditModel();
@@ -411,6 +416,7 @@ const removeModel = (m: string) => {
   delete modelContexts[m];
   let next: Settings = { ...draft.value, models, visionModels, modelContexts };
   if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
+  if (draft.value.compactModel === m) next = { ...next, compactModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   props.onSave(next);
@@ -1231,6 +1237,17 @@ const sendHint = computed(
                   <select class="qs-input" style="width: 220px" :value="draft.visionHelperModel" @change="set('visionHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="读图模型">
                     <option value="">(未配置:不支持看图的模型无法读图)</option>
                     <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  压缩模型<small>压缩上下文的子 agent 用它;上下文窗口必须不小于当前对话模型,否则自动回退到对话模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 220px" :value="draft.compactModel" @change="set('compactModel', ($event.target as HTMLSelectElement).value)" aria-label="压缩模型">
+                    <option value="">(跟随当前对话模型)</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>
                 </div>
               </div>

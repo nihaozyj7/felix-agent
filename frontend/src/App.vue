@@ -1104,9 +1104,10 @@ const sendPrompt = (
         toastMsg(ev.content || '已切换模型,下一次请求生效');
         break;
       case 'context_compacted':
-        /* 上下文已自动压缩:轻提示;若携带摘要与覆盖条数,回写会话状态,
-         * 下次请求直接复用摘要,避免每轮重复压缩同样的旧内容(A1) */
-        toastMsg(ev.content || '上下文已自动压缩');
+        /* 上下文已压缩。silent = 引擎的例行通知(压缩进度/微压缩/媒体降级):
+         * 只更新状态栏进度,不弹提示条——它们是引擎行为,不是任务内容,
+         * 每次都弹会盖住气泡正文。 */
+        if (!ev.silent) toastMsg(ev.content || '上下文已自动压缩');
         /* 后端压缩摘要时是同步模型调用,期间没有任何事件(实测最坏 65s):
          * 「正在压缩」那条提示带时间戳起算,状态栏据此显示已用时秒数;
          * 其余 context_compacted(压缩完成/微压缩/媒体降级)一律视为结束 */
@@ -1184,6 +1185,34 @@ const sendPrompt = (
       files,
     })
   );
+};
+
+/** 手动压缩当前对话上下文(上下文面板的「压缩」tab)。
+ *  输入是「当前实际上下文」:历史里已被压缩掉的部分由 compactedCount 跳过,
+ *  后端只把这部分落盘交给压缩子 agent;成功后把新摘要写回会话,下一次发送即生效。 */
+const compressContext = async (quality: 'quality' | 'max') => {
+  const convId = activeId.value;
+  const conv = conversations.value.find((c) => c.id === convId);
+  const api = window.go?.main?.App;
+  if (!convId || !conv) throw new Error('当前没有打开的对话,无法压缩上下文');
+  if (!api?.CompressContext) throw new Error('桌面端没有压缩接口(前端与 exe 版本不一致)');
+  const history = toHistory(conv.messages);
+  const prev =
+    conv.compacted && conv.compacted.count > 0
+      ? { summary: conv.compacted.summary || '', count: Math.min(conv.compacted.count, history.length) }
+      : { summary: '', count: 0 };
+  const res = await api.CompressContext({
+    convId,
+    history,
+    compactedSummary: prev.summary,
+    compactedCount: prev.count,
+    model: model.value,
+    maxContextTokens: resolveContextLimit(model.value, settings.value.modelContexts),
+    quality,
+  });
+  /* 覆盖条数累加:下次发送时后端按这个数字跳过已压段,与自动压缩完全同一口径 */
+  patchConv(convId, { compacted: { summary: res.summary, count: prev.count + res.coveredCount } });
+  return res;
 };
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
@@ -2007,6 +2036,7 @@ const toggleTheme = () =>
       :on-reanswer="reanswer"
       :on-continue="continueReply"
       :on-open-path="openPath"
+      :on-compress-context="compressContext"
     />
   </div>
   <StatusBar

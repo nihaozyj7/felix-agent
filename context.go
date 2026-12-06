@@ -280,7 +280,9 @@ func isSummaryMessage(m map[string]any) bool {
 func countFrontMessages(msgs []map[string]any) int {
 	n := 0
 	for _, m := range msgs {
-		if agent.IsSummaryAck(m) {
+		// 摘要块与其固定确认在前端都没有对应条目(界面上只有摘要那段话本身不占一条消息),
+		// 计入会让「已压缩进度」比实际多,下次请求就会多跳过几条真实历史。
+		if agent.IsSummaryAck(m) || agent.IsSummaryBlock(m) {
 			continue
 		}
 		role, _ := m["role"].(string)

@@ -115,6 +115,10 @@ type StreamEvent struct {
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
+	// Silent 静默事件:后端照常推送(前端可用它更新状态栏进度),但不要弹提示条。
+	// 用于引擎的例行通知(压缩进度、微压缩、媒体降级)——它们是引擎行为而非任务内容,
+	// 每次都弹一条会盖住气泡正文。
+	Silent bool `json:"silent,omitempty"`
 	/* ---- ctx_budget 事件字段:本轮真实预算口径(前端阈值刻度与后端一致) ---- */
 	CtxLimit    int     `json:"ctxLimit,omitempty"`    // 模型上下文窗口
 	CtxFixed    int     `json:"ctxFixed,omitempty"`    // system + 工具 schema 固定开销

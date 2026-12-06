@@ -88,6 +88,16 @@ var promptSpecs = []promptSpec{
 		Desc:  "上下文逼近上限时把旧回合压成摘要的指令",
 	},
 	{
+		Key:   "compact",
+		Title: "压缩子 agent(任务说明)",
+		Desc:  "压缩子 agent 的 system 提示词:工作区约定、逐段读+写笔记的流程、产物 JSON 结构与硬要求",
+	},
+	{
+		Key:   "compact_task",
+		Title: "压缩子 agent(开场指令)",
+		Desc:  "压缩子 agent 的首条指令:让它按 system 提示的流程读完段后写出产物",
+	},
+	{
 		Key:   "attach_note",
 		Title: "附件清单",
 		Desc:  "随消息附带文件/文件夹/图片/视频时,追加在用户原话之后的本地路径清单(不含任何使用指导)",

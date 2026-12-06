@@ -19,6 +19,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
                   只放「代码里读不到的」内容(环境事实、记忆约定);项目规范归
                   AGENTS.md、用户约束归记忆,泛化的行为纪律不要往这里塞。
   功能性提示词    meta(会话标题与摘要)/ compaction(上下文压缩)/ attach_note(附件清单)
+                  上下文压缩子 agent: compact(任务说明与产物格式)/ compact_task(开场指令)
   内置工具描述    tool.<工具名>,如 tool.ls、tool.edit;
                   命令执行工具随本机 shell 变化,统一写 tool.shell
                   每个内置工具都必须有一段,缺段会导致模型看不到该工具的说明
@@ -33,6 +34,10 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   VisionCapable  当前模型能否直接读图(布尔)                  view_image
   HelperModel    设置里的读图模型名(空=未配置)                view_image
   MaxImages      view_image 单轮最多携带的图片数              view_image
+  Segments       待压缩段清单(每行一段)                     compact
+  Quality        压缩档位说明(保留质量 / 极致压缩)            compact
+  MaxChars       产物摘要的字符上限                          compact
+  SegmentNum     待压缩段数                                  compact
 
 用户自定义:同名文件位于 %AppData%\Felix\prompts\default.md,格式完全相同,
 只写需要改的片段即可,没写的片段自动沿用本文件的默认内容。
@@ -86,6 +91,49 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 5. 用户偏好:风格、语言、命名等要求
 
 不确定的内容标注「未确认」,不要编造;不要重复原对话的措辞,只留结论。
+
+# [compact]
+
+<!-- 变量: .Segments 待压缩段清单; .Quality 压缩档位说明; .MaxChars 产物字符上限; .SegmentNum 段数 -->
+
+你在做「上下文压缩」:一段即将被移出上下文的历史,之后只能靠你写下的这份纪要继续干活。这份纪要写得好不好,决定后续会不会照着错的前提干活。
+
+## 工作区(只有这四个区,一律用相对路径)
+- input/ 被压缩的原始对话,按用户回合切成 {{.SegmentNum}} 段;只读,不可修改
+- notes/ 你对每一段写的笔记
+- scratch/ 草稿
+- out/ 最终产物 out/chapter.json
+
+## 必须这样做
+1. 先 ls input/ 看有哪些段,再逐段 read 读完。段较长时按返回末尾的提示传 start_line 继续翻页。
+   要定位「哪一段提到过某个文件 / 某条报错 / 某个决定」用 grep,不要为了找一句话通读全部段。
+2. 每读完一段,立刻把该段的要点写进 notes/<段ID>.md。读过的原文下一轮就会从你的上下文里移出,之后只能靠笔记。
+3. 全部段读完后,把结论汇总成 out/chapter.json。
+
+## 产物结构(JSON)
+{
+  "segments": ["全部段的 8 位 ID,缺一段就会被拒收"],
+  "goal": "任务目标,以及现在做到哪一步",
+  "constraints": ["用户明确说过、之后不能再问的硬性约束"],
+  "decisions": ["已确认的决定及其理由"],
+  "state": ["已完成的结论、踩过的坑、验证过的事实"],
+  "artifacts": ["之后还要用到的文件路径 / 标识符 / 命令"],
+  "openItems": ["待办与下一步"],
+  "verbatim": [{"seg": "段ID", "quote": "用户原话"}]
+}
+
+## 硬要求
+- 「不要动 X」「只能用 Y」「必须先做 Z」这类约束必须进 constraints;并把原话逐字放进 verbatim(宿主会回查原文,改写或缩写都会校验失败)。
+- 不确定的内容标注「未确认」,不要编造;不要复述过程,只写结论。
+- 摘要长度上限约 {{.MaxChars}} 字符,超过会被拒收。
+- 压缩档位:{{.Quality}}
+
+待压缩段清单:
+{{.Segments}}
+
+# [compact_task]
+
+开始压缩。按 system 提示里的流程逐段读完,再把结论写进 out/chapter.json。
 
 # [attach_note]
 

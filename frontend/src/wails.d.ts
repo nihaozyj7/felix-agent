@@ -113,6 +113,8 @@ export interface WailsStreamEvent {
   /* context_compacted 事件字段(A1:摘要复用回写) */
   summary?: string;
   coveredCount?: number;
+  /** 静默事件:照常推送(可用于更新状态栏进度),但不要弹提示条 */
+  silent?: boolean;
   /* ctx_budget 事件字段:本轮真实预算口径(状态栏阈值刻度与后端一致) */
   ctxLimit?: number;
   ctxFixed?: number;
@@ -445,6 +447,22 @@ declare global {
           /* 常驻上下文查看/编辑(顶栏「上下文」面板) */
           /** 读取当前对话的项目规范 AGENTS.md、工作区记忆与全局记忆 */
           GetMemories: (convId: string) => Promise<WailsMemorySnapshot>;
+          /** 手动压缩上下文:交给压缩子 agent 整理旧回合,返回摘要与覆盖条数 */
+          CompressContext: (req: {
+            convId: string;
+            history: WailsChatMessage[];
+            compactedSummary: string;
+            compactedCount: number;
+            model: string;
+            maxContextTokens: number;
+            quality: 'quality' | 'max';
+          }) => Promise<{
+            summary: string;
+            coveredCount: number;
+            removed: number;
+            model: string;
+            durationMs: number;
+          }>;
           /** 整体覆盖一份文件(空内容 = 清空;记忆超体积上限或非法 scope 会 reject) */
           SaveMemory: (
             convId: string,

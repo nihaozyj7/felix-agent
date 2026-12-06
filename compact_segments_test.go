@@ -28,6 +28,47 @@ func toolRoundTrip(id, result string) []map[string]any {
 	}
 }
 
+// TestAp plyCompactSummaryWithPriorSummary 有旧摘要块时,段下标仍是整段绝对下标:
+// 写回必须精确删掉被压段(旧摘要块 + 最早的回合),而不是错位删到别的消息。
+func TestApplyCompactSummaryWithPriorSummary(t *testing.T) {
+	msgs := []map[string]any{
+		agent.SummaryBlock("旧摘要正文"), agent.SummaryAckMessage(),
+		userMsg("回合一"), assistantMsg("回复一"),
+		userMsg("回合二"), assistantMsg("回复二"),
+		userMsg("回合三"), assistantMsg("回复三"),
+	}
+	segs, keepFrom := buildCompactSegments(msgs)
+	if len(segs) != 2 {
+		t.Fatalf("段数 = %d, want 2(旧摘要 + 最早回合)", len(segs))
+	}
+	if keepFrom != 4 {
+		t.Errorf("keepFrom = %d, want 4(最近两个回合保留)", keepFrom)
+	}
+	removed, covered := applyCompactSummary(&msgs, segs, "新摘要正文")
+	if removed != 4 {
+		t.Errorf("删除条数 = %d, want 4(旧摘要块 + 确认 + 最早回合两条)", removed)
+	}
+	if covered != 2 {
+		t.Errorf("覆盖前端条数 = %d, want 2(一条 user + 一条纯文本 assistant)", covered)
+	}
+	if !isSummaryMessage(msgs[0]) {
+		t.Fatal("写回后首条应是新摘要块")
+	}
+	if c, _ := msgs[0]["content"].(string); !strings.Contains(c, "新摘要正文") {
+		t.Errorf("摘要块内容 = %q", c)
+	}
+	// 保留段原样留着(回合二、回合三)
+	var kept []string
+	for _, m := range msgs[2:] {
+		if s, ok := m["content"].(string); ok {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) != 4 || !strings.Contains(strings.Join(kept, ","), "回合三") {
+		t.Errorf("保留内容 = %v", kept)
+	}
+}
+
 // TestBuildCompactSegmentsKeepsRecentTurns 最近 compactKeepTurns 个回合原样保留,
 // 更早的回合各自成段。
 func TestBuildCompactSegmentsKeepsRecentTurns(t *testing.T) {
