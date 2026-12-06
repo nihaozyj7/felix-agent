@@ -144,6 +144,7 @@ const emptyCompactRun = (convId: string): CompactRunState => ({
   coveredCount: 0,
   removed: 0,
   durationMs: 0,
+  logs: [] as { at: number; text: string }[],
 });
 const patchCompactRun = (convId: string, patch: Partial<CompactRunState>): void => {
   if (!convId) return;
@@ -438,6 +439,17 @@ onMounted(() => {
    * 这正是之前「关掉面板就完全没进度」的根因。 */
   window.runtime?.EventsOn?.('compact:progress', (ev: WailsCompactProgress) => {
     if (!ev?.convId) return;
+    /* 只带日志增量的事件:追加到现有列表,别用它覆盖阶段/文案
+     * (整份快照由阶段事件与 CompactStatus 负责,这里只补新行) */
+    if (ev.logAppend && !ev.finished) {
+      const prev = compactRuns.value[ev.convId];
+      if (ev.logs?.length) {
+        patchCompactRun(ev.convId, {
+          logs: [...(prev?.logs || []), ...ev.logs.map((l) => ({ at: l.at, text: l.text }))].slice(-400),
+        });
+      }
+      return;
+    }
     if (ev.finished) {
       const text = ev.canceled ? '已取消压缩' : ev.error || ev.text || '压缩完成';
       patchCompactRun(ev.convId, {
@@ -451,6 +463,7 @@ onMounted(() => {
         coveredCount: ev.coveredCount || 0,
         removed: ev.removed || 0,
         durationMs: ev.durationMs || 0,
+        ...(ev.logs ? { logs: ev.logs.map((l) => ({ at: l.at, text: l.text })) } : {}),
         ...(ev.startedAt ? { startedAt: ev.startedAt } : {}),
       });
       return;
@@ -462,6 +475,7 @@ onMounted(() => {
       done: ev.done || 0,
       total: ev.total || 0,
       ...(ev.startedAt ? { startedAt: ev.startedAt } : {}),
+      ...(ev.logs ? { logs: ev.logs.map((l) => ({ at: l.at, text: l.text })) } : {}),
       finished: false,
       canceled: false,
       error: '',
@@ -1018,6 +1032,7 @@ const sendPrompt = (
             canceled: false,
             error: '',
             result: '',
+            logs: [],
           });
         }
         player.feed(ev);
@@ -1025,11 +1040,16 @@ const sendPrompt = (
       case 'tool_progress':
         if (ev.tool === COMPACT_TOOL) {
           const prev = compactRuns.value[convId];
+          /* 自动压缩没有独立 topic:它的过程日志也走这条事件(compactLog=true),
+           * 追加进同一份 logs —— 面板里两种压缩看到的是同一种「过程列表」 */
           patchCompactRun(convId, {
             phase: ev.compactPhase || prev?.phase || '',
-            text: ev.result || prev?.text || '',
+            text: ev.compactLog ? prev?.text || '' : ev.result || prev?.text || '',
             done: ev.compactDone ?? prev?.done ?? 0,
             total: ev.compactTotal || prev?.total || 0,
+            ...(ev.compactLog && ev.result
+              ? { logs: [...(prev?.logs || []), { at: Date.now(), text: ev.result }].slice(-400) }
+              : {}),
           });
         }
         player.feed(ev);

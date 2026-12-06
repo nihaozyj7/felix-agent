@@ -180,7 +180,50 @@ func TestRunAgentStalled(t *testing.T) {
 	}
 }
 
-// TestRunAgentCancel 用户停止时立即返回,不产出任何东西。
+// TestRunAgentStallDisabled 负的 StallRounds = 关闭停滞判定:连续多轮毫无进展也不自行结束,
+// 只有 ctx 取消才收尾(用户要求「先把阈值拉到无穷大,看真实过程」)。
+func TestRunAgentStallDisabled(t *testing.T) {
+	sb, _ := newTestSandbox(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	llm := &fakeLLM{}
+	for i := 0; i < 50; i++ {
+		llm.turns = append(llm.turns, plain("我想想"))
+	}
+	var logs []string
+	_, err := Run(ctx, Config{
+		LLM: llm, Sandbox: sb, Task: "task", StallRounds: -1,
+		OnEvent: func(ev Event) {
+			if ev.Kind == "log" {
+				logs = append(logs, ev.Text)
+			}
+			// 跑到第 8 轮由外部取消:验证「不会自己按停滞退出」
+			if len(llm.seen) >= 8 {
+				cancel()
+			}
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("关闭停滞判定后应一直跑到取消, got %v", err)
+	}
+	if len(llm.seen) < 8 {
+		t.Fatalf("关闭停滞判定后轮数 = %d, want ≥8", len(llm.seen))
+	}
+	// 过程日志:请求 / 输出 两类行都要有(界面下半部分就是靠它们)
+	hasReq, hasOut := false, false
+	for _, l := range logs {
+		if strings.Contains(l, "▸ 请求") {
+			hasReq = true
+		}
+		if strings.Contains(l, "◂") {
+			hasOut = true
+		}
+	}
+	if !hasReq || !hasOut {
+		t.Errorf("过程日志缺少请求/输出行: %v", logs)
+	}
+}
+
+
 func TestRunAgentCancel(t *testing.T) {
 	sb, _ := newTestSandbox(t)
 	ctx, cancel := context.WithCancel(t.Context())

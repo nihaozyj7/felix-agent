@@ -135,6 +135,13 @@ export type Seg =
 /** 一次压缩运行的实时状态。
  *  两路来源汇到同一份:自动压缩(引擎在工具循环里发起,气泡里有对应的虚拟工具卡片)
  *  与手动压缩(上下文面板按钮)。存于 App 层——面板一关就卸载,压缩却还在跑。 */
+/** 压缩过程日志的一行(与后端 CompactLogLine 同构) */
+export interface CompactLogLine {
+  /** 毫秒时间戳 */
+  at: number;
+  text: string;
+}
+
 export interface CompactRunState {
   convId: string;
   source: 'auto' | 'manual';
@@ -149,6 +156,8 @@ export interface CompactRunState {
   startedAt: number;
   /** 已结束(成功/失败/取消) */
   finished: boolean;
+  /** 过程日志(每次模型请求/返回/工具结果一行,自动滚屏) */
+  logs: CompactLogLine[];
   canceled: boolean;
   error: string;
   /** 终态结论文案 */

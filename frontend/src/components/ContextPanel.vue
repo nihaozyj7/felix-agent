@@ -246,6 +246,26 @@ const compressing = computed(() => !!props.compactRun && !props.compactRun.finis
 const canStopCompress = computed(() => compressing.value && props.compactRun?.source === 'manual');
 const compressBusy = computed(() => compressBusyLocal.value || compressing.value);
 
+/** 结束后是否还留着过程视图:只有**失败**才保留(那几十行日志是唯一诊断材料)。
+ *  成功/取消照常回到清单 —— 否则重新打开面板时还挂着上次的日志,看着像又压了一次。 */
+const hideFinished = ref(false);
+watch(
+  () => [compressing.value, props.compactRun?.startedAt] as const,
+  ([busy]) => {
+    if (busy) hideFinished.value = false;
+  }
+);
+const hideFinishedRun = () => {
+  hideFinished.value = true;
+};
+const processRun = computed(() => {
+  const r = props.compactRun;
+  if (!r) return null;
+  if (!r.finished) return r;
+  if (!r.error) return null;
+  return hideFinished.value ? null : r;
+});
+
 const runCompress = async (quality: 'quality' | 'max') => {
   if (compressBusy.value || !props.onCompress) return;
   compressBusyLocal.value = true;
@@ -335,16 +355,12 @@ const tryClose = () => {
   props.onClose();
 };
 
-/** 压缩进行中选「后台继续」:关面板,压缩照跑(状态栏常驻显示进度,可随时停止) */
-const closeKeepCompressing = () => {
-  closeWhileCompressing.value = false;
-  props.onClose();
-};
-
-/** 压缩进行中选「取消压缩」:先取消再关面板;自动压缩停不掉,退化为后台继续 */
+/** 压缩进行中选「取消压缩并退出」:先取消后端压缩,再关面板。
+ *  「等待压缩完成」只是收起确认层(留在面板里看过程)。 */
 const closeCancelCompressing = () => {
   if (canStopCompress.value) props.onCancelCompact?.();
-  closeKeepCompressing();
+  closeWhileCompressing.value = false;
+  props.onClose();
 };
 
 const onKey = (e: KeyboardEvent) => {
@@ -411,25 +427,41 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           <div class="mem-empty">{{ loadError }}</div>
         </template>
         <template v-else>
-        <!-- 关闭询问:压缩还在跑,「关掉就当它没了」是这次要消除的黑箱 -->
-        <div v-if="closeWhileCompressing" class="mem-close-ask">
-          <span>上下文正在压缩中:关掉面板不会停下它(状态栏会一直显示进度与用时)。</span>
-          <div class="mem-close-ask-acts">
-            <button class="btn-outline" @click="closeWhileCompressing = false">继续等待</button>
-            <button v-if="canStopCompress" class="btn-outline" @click="closeCancelCompressing">取消压缩并关闭</button>
-            <button class="btn-solid" @click="closeKeepCompressing">后台压缩并关闭</button>
+        <!-- 压缩进行中关面板:弹一层确认,只有两个选择。
+             用户明确要求:「取消压缩并退出」/「等待压缩完成」——
+             「顺手关掉界面但压缩还在跑」正是这次要消灭的黑箱。 -->
+        <div
+          v-if="closeWhileCompressing"
+          class="mem-ask-layer"
+          v-dismiss="() => (closeWhileCompressing = false)"
+        >
+          <div class="mem-ask-box" role="alertdialog" aria-label="压缩尚未完成" @click.stop>
+            <div class="mem-ask-title">压缩尚未完成</div>
+            <div class="mem-ask-text">
+              压缩子 agent 还在读取并整理历史,现在关掉界面不会停下它。要取消这次压缩并退出吗?
+            </div>
+            <div class="mem-ask-acts">
+              <button class="btn-outline" @click="closeCancelCompressing">取消压缩并退出</button>
+              <button class="btn-solid" @click="closeWhileCompressing = false">等待压缩完成</button>
+            </div>
           </div>
         </div>
-        <!-- 压缩进行中:「上下文」tab 整个换成过程视图(阶段/段进度/已用秒数/停止),
-             而不是一句静态的「进行中…」 -->
-        <div v-if="compressing && active === 'compact'" class="settings-body">
+        <!-- 压缩进行中(或刚结束还没来得及收起):「上下文」tab 整个换成过程视图。
+             结束后**继续保留**这份过程视图,直到用户点「收起」或重新压缩 ——
+             失败时那几十行日志是唯一的诊断材料,不能在收尾瞬间一起消失。 -->
+        <div v-if="processRun && active === 'compact'" class="settings-body">
           <CompactProgress
             inline
-            :run="compactRun!"
+            :run="processRun"
             :on-cancel="canStopCompress ? onCancelCompact : undefined"
           />
-          <div class="ctx-status is-hint">
-            压缩子 agent 正在逐段读取历史并整理,期间网关持续有请求是正常的;关掉本面板不影响它继续跑。
+          <div class="ctx-status is-hint flex items-center gap-2">
+            <span v-if="!compressing">压缩失败,过程日志保留在这里(收起后清除)</span>
+            <span v-else>压缩子 agent 正在逐段读取历史并整理,期间网关持续有请求是正常的。</span>
+            <div class="flex-1"></div>
+            <button v-if="!compressing" class="btn-outline text-[11px] px-2 py-1" @click="hideFinishedRun">
+              收起
+            </button>
           </div>
         </div>
         <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩 -->
@@ -675,27 +707,52 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   color: var(--success);
 }
 
-/* 关闭询问条:压缩还在跑时点关闭出现(内联在内容顶部,不再叠第二层弹层) */
-.mem-close-ask {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin: 0 20px 8px;
-  padding: 8px 12px;
-  border-radius: var(--card-radius);
-  background: var(--warning-soft);
-  color: var(--text);
-  font-size: 11.5px;
-  line-height: 1.6;
+/* 关闭确认层:叠在弹层内容之上的一小块,不是内联条 ——
+ * 内联条容易被当成普通提示扫过去(用户要的是「必须选一个才能关」)。
+ * 遮罩用 v-dismiss(按下/抬起都在遮罩上才算单击),点空白等价于「等待压缩完成」。
+ * 定位基准是弹窗自身:.dialog 本身没有 position(见 tailwind.css),这里补上。 */
+.mem-dialog {
+  position: relative;
 }
-.mem-close-ask-acts {
+.mem-ask-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  flex: none;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--pane) 62%, transparent);
+  backdrop-filter: blur(2px);
+  border-radius: inherit;
+}
+.mem-ask-box {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--card-radius);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+}
+.mem-ask-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mem-ask-text {
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.mem-ask-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* 操作行:与设置的内容区同一语言 —— 直接浮在弹层底(--pane)上,不描边、不铺色块:

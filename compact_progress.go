@@ -74,11 +74,17 @@ func (c *compactCard) progress(p compactProgress) {
 	if c == nil {
 		return
 	}
+	text := p.Text
+	if text == "" {
+		// 过程日志行:卡片上显示最近一条(气泡里的卡片不适合铺整份日志)
+		text = p.Log
+	}
 	c.host.Emit(agent.StreamEvent{
 		Kind: "tool_progress", ConvId: c.convId, RequestId: c.reqId,
 		SegId: c.segId, Tool: compactToolName, ToolLabel: "压缩上下文",
-		Result: p.Text, CompactPhase: p.Phase, CompactDone: p.Done, CompactTotal: p.Total,
-		Silent: true,
+		Result: text, CompactPhase: p.Phase, CompactDone: p.Done, CompactTotal: p.Total,
+		CompactLog: p.Log != "",
+		Silent:     true,
 	})
 }
 
@@ -108,6 +114,13 @@ type CompactProgressEvent struct {
 	Finished  bool   `json:"finished"`
 	Canceled  bool   `json:"canceled,omitempty"`
 	Error     string `json:"error,omitempty"`
+	/* 过程日志(给人看的滚动列表):每次模型请求/返回/工具结果一行,
+	 * 事件带**全量快照**而不是增量 —— 面板中途关掉再打开时靠它恢复上下文,
+	 * 否则重开的界面只有最后一句话,又变黑箱。 */
+	Logs []CompactLogLine `json:"logs,omitempty"`
+	/* LogAppend 这条事件只更新日志列表(阶段/文案沿用上一份):
+	 * 日志一行一条,不跟着它重复推一遍阶段文案,否则前端收到的 phase 事件翻倍 */
+	LogAppend bool `json:"logAppend,omitempty"`
 	/* 终态字段:前端据此回写 compacted 状态与面板结果 */
 	Summary      string `json:"summary,omitempty"`
 	CoveredCount int    `json:"coveredCount,omitempty"`
@@ -116,11 +129,23 @@ type CompactProgressEvent struct {
 	DurationMs   int64  `json:"durationMs,omitempty"`
 }
 
-// compactSession 一次运行中的手动压缩(取消句柄 + 最近一次进度)。
+// CompactLogLine 压缩过程日志的一行。
+type CompactLogLine struct {
+	At   int64  `json:"at"` // 毫秒时间戳
+	Text string `json:"text"`
+}
+
+const (
+	// compactLogCap 一次压缩最多保留多少行日志(够了,再长前端也读不过来)。
+	compactLogCap = 400
+)
+
+// compactSession 一次运行中的手动压缩(取消句柄 + 最近一次进度 + 过程日志)。
 type compactSession struct {
 	cancel    context.CancelFunc
 	startedAt int64
 	last      CompactProgressEvent
+	logs      []CompactLogLine
 }
 
 // emitCompactProgress 推送手动压缩进度(emitHook 供测试注入)。
@@ -151,7 +176,8 @@ func (a *App) beginCompactSession(convId string, cancel context.CancelFunc) (int
 	return startedAt, true
 }
 
-// progressCompactSession 更新运行态并推送进度(phase=="" 表示只更新文本)。
+// progressCompactSession 更新运行态并推送进度。
+// p.Log 非空表示这是一条过程日志(只追加到滚动列表,不改阶段文案)。
 func (a *App) progressCompactSession(convId string, p compactProgress) {
 	a.compactMu.Lock()
 	s := a.compactRuns[convId]
@@ -159,9 +185,27 @@ func (a *App) progressCompactSession(convId string, p compactProgress) {
 		a.compactMu.Unlock()
 		return
 	}
+	if p.Log != "" {
+		line := CompactLogLine{At: time.Now().UnixMilli(), Text: p.Log}
+		s.logs = append(s.logs, line)
+		if len(s.logs) > compactLogCap {
+			s.logs = s.logs[len(s.logs)-compactLogCap:]
+		}
+		ev := s.last
+		ev.Logs = append([]CompactLogLine(nil), s.logs...)
+		s.last = ev // 运行态留整份(CompactStatus 靠它给面板补历史)
+		// 推送只发增量这一行:整份快照由阶段事件负责,否则每多一行就重发几百行
+		out := ev
+		out.Logs = []CompactLogLine{line}
+		out.LogAppend = true
+		a.compactMu.Unlock()
+		a.emitCompactProgress(out)
+		return
+	}
 	ev := CompactProgressEvent{
 		ConvId: convId, Phase: p.Phase, Text: p.Text,
 		Done: p.Done, Total: p.Total, StartedAt: s.startedAt,
+		Logs: append([]CompactLogLine(nil), s.logs...),
 	}
 	// 段总数只在 prepare 时报一次,之后 read 事件里 Total 可能缺(空 ReadFiles),
 	// 沿用上一次已知总数,前端进度分母才不会忽有忽无
@@ -181,6 +225,10 @@ func (a *App) endCompactSession(ev CompactProgressEvent) {
 		delete(a.compactRuns, ev.ConvId)
 		ev.StartedAt = s.startedAt
 		ev.DurationMs = time.Now().UnixMilli() - s.startedAt
+		ev.Logs = append([]CompactLogLine(nil), s.logs...)
+		if ev.Total == 0 {
+			ev.Total = s.last.Total
+		}
 	}
 	a.compactMu.Unlock()
 	ev.Finished = true

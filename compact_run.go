@@ -36,6 +36,8 @@ type compactProgress struct {
 	Text  string
 	Done  int
 	Total int
+	// Log 一条过程日志(非空时追加到界面下半部分那份滚动列表),与阶段/文案互斥。
+	Log string
 }
 
 // compactRunOptions 一次 agent 压缩的参数。
@@ -136,10 +138,22 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		Validate: func(raw string) error {
 			return validateCompactChapter(raw, segs, archiveDir, maxChars)
 		},
+		// 停滞判定已按用户要求关闭(阈值无穷大):先让真实压缩过程完整跑给人看,
+		// 再决定要不要保留这个检测器。刹车只剩「停止压缩」(ctx 取消)。
+		StallRounds: -1,
+		ModelName:   model,
 		OnEvent: func(ev compact.Event) {
-			if opt.OnProgress != nil && ev.Kind != "done" {
-				opt.OnProgress(compactProgress{Phase: ev.Kind, Text: ev.Text, Done: ev.Done, Total: ev.Total})
+			if opt.OnProgress == nil {
+				return
 			}
+			if ev.Kind == "log" {
+				opt.OnProgress(compactProgress{Log: ev.Text})
+				return
+			}
+			if ev.Kind == "done" {
+				return
+			}
+			opt.OnProgress(compactProgress{Phase: ev.Kind, Text: ev.Text, Done: ev.Done, Total: ev.Total})
 		},
 	})
 	if err != nil {

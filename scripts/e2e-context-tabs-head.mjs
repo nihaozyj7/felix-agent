@@ -199,7 +199,10 @@ try {
           `  标签:${g.items.map((i) => `${i.text}${i.active ? '*' : ''}@${i.left.toFixed(0)}-${i.right.toFixed(0)}`).join(' | ')}`
       );
 
-      if (g.items.length !== 3) failures.push(`标签数应为 3,实际 ${g.items.length}`);
+      /* 标签页是动态的(有才显示):临时对话没有工作区,只剩「全局记忆」。
+   * 这里只断言「有标签、且全局记忆在」,比死数字稳 —— 标签数随工作区与文件存在与否变 */
+  if (!g.items.length) failures.push('上下文弹层没有标签页');
+  if (!g.items.some((i) => i.text === '全局记忆')) failures.push(`弹层缺少「全局记忆」标签: ${JSON.stringify(g.items)}`);
       if (gap < 4 || gap > 26) failures.push(`标签应紧贴标题左对齐,间距 ${gap.toFixed(1)}px 不在 4~26 之间`);
       /* 居中会得到 ≈0,左对齐时标签组中心明显在标题栏中心左侧 */
       if (centerOffset > -60) failures.push(`标签组像被居中摆放(偏移 ${centerOffset.toFixed(1)}px),应靠左`);
