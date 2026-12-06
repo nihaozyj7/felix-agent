@@ -17,38 +17,75 @@ import type { WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 const props = defineProps<{
   convId: string;
   onClose: () => void;
+  /** 手动压缩上下文:交给压缩子 agent,返回摘要与覆盖条数 */
+  onCompress?: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
 }>();
 
 type Scope = 'agents' | 'project' | 'global';
+type TabKey = Scope | 'compact';
 
-const tabs: { scope: Scope; label: string; hint: string }[] = [
+const fileTabs: { scope: Scope; label: string; hint: string }[] = [
   { scope: 'agents', label: '项目规范', hint: 'AGENTS.md:本工作区的开发约定与命令,每轮注入' },
   { scope: 'project', label: '工作区记忆', hint: 'MEMORY.md:本工作区的事实与教训,由 memory 工具维护' },
   { scope: 'global', label: '全局记忆', hint: 'global_memory.md:所有对话共享' },
 ];
 
+/* 「压缩」不是一份文件,而是手动触发一次上下文压缩——它不需要草稿与保存,
+ * 所以单独成 tab、单独渲染(见模板里的 v-if),不进 drafts。 */
+const tabs: { scope: TabKey; label: string; hint: string }[] = [
+  ...fileTabs,
+  { scope: 'compact', label: '压缩', hint: '把已经不用的旧回合交给压缩子 agent 整理成纪要' },
+];
+
 const snap = ref<WailsMemorySnapshot | null>(null);
 const drafts = reactive<Record<Scope, string>>({ agents: '', project: '', global: '' });
-const active = ref<Scope>('agents');
+const active = ref<TabKey>('agents');
 const saving = ref(false);
 const loadError = ref('');
 const error = ref('');
 const hint = ref('');
 
-/** 编辑器里的「当前 tab」换成更短的局部变量,模板里少写几层 */
+/** 当前 tab 对应的草稿键(「压缩」tab 不是文件,返回 null) */
+const scopeKey = computed<Scope | null>(() =>
+  active.value === 'compact' ? null : (active.value as Scope),
+);
+
+/** 编辑器里的「当前 tab」换成更短的局部变量,模板里少写几层。
+ *  「压缩」tab 没有草稿(不是一份文件),读写都退化成空串/无操作。 */
 const draft = computed({
-  get: () => drafts[active.value],
-  set: (v: string) => (drafts[active.value] = v),
+  get: () => {
+    const k = scopeKey.value;
+    return k ? drafts[k] : '';
+  },
+  set: (v: string) => {
+    const k = scopeKey.value;
+    if (k) drafts[k] = v;
+  },
 });
 
 /** 当前 tab 对应的文件快照(路径/预算/已保存内容) */
-const current = computed<WailsMemoryFile | null>(() => (snap.value ? snap.value[active.value] : null));
+const current = computed<WailsMemoryFile | null>(() =>
+  snap.value && active.value !== 'compact' ? snap.value[active.value] : null,
+);
+
+/** 该 tab 是否有未保存改动(「压缩」tab 没有草稿) */
+const tabDirty = (key: TabKey): boolean => {
+  if (key === 'compact' || !snap.value) return false;
+  return drafts[key] !== snap.value[key].content;
+};
 
 /** 当前草稿字节数:与后端同一口径(UTF-8 字节),预算按字节算 */
-const used = computed(() => new TextEncoder().encode(drafts[active.value]).length);
+const used = computed(() => {
+  const k = scopeKey.value;
+  return k ? new TextEncoder().encode(drafts[k]).length : 0;
+});
 const budget = computed(() => current.value?.budget ?? 0);
 const overBudget = computed(() => budget.value > 0 && used.value > budget.value);
-const dirty = computed(() => !!current.value && drafts[active.value] !== current.value.content);
+const dirty = computed(() => {
+  const k = scopeKey.value;
+  const cur = current.value;
+  return !!k && !!cur && drafts[k] !== cur.content;
+});
 
 const api = () => window.go?.main?.App;
 
@@ -86,17 +123,43 @@ const load = async () => {
   }
 };
 
-const switchTab = (scope: Scope) => {
+/* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
+let closeArmed = false;
+
+/* 手动压缩(「压缩」tab):后端会起一个压缩子 agent 逐段读原文,同步跑几分钟很正常。
+ * 本层只负责按钮状态与结果提示,历史组装与 compacted 回写在 App 侧的 onCompress 里。 */
+const compressBusy = ref(false);
+const compressError = ref('');
+const compressDone = ref('');
+
+const runCompress = async (quality: 'quality' | 'max') => {
+  if (compressBusy.value || !props.onCompress) return;
+  compressBusy.value = true;
+  compressError.value = '';
+  compressDone.value = '';
+  try {
+    const r = await props.onCompress(quality);
+    compressDone.value = `已压缩:整理 ${r.coveredCount} 条历史,摘要 ${r.summary.length} 字(下一次发送起生效)`;
+  } catch (e) {
+    compressError.value = String((e as Error)?.message || e);
+  } finally {
+    compressBusy.value = false;
+  }
+};
+
+const switchTab = (scope: TabKey) => {
   active.value = scope;
   error.value = '';
   hint.value = '';
+  compressError.value = '';
   closeArmed = false;
 };
 
 /** 丢弃草稿,回到该份记忆已保存的内容 */
 const restore = () => {
-  if (!current.value) return;
-  drafts[active.value] = current.value.content;
+  const k = scopeKey.value;
+  if (!k || !current.value) return;
+  drafts[k] = current.value.content;
   error.value = '';
   hint.value = '';
   closeArmed = false;
@@ -104,16 +167,18 @@ const restore = () => {
 
 const save = async () => {
   const a = api();
+  const k = scopeKey.value;
+  if (!k) return;
   if (!a?.SaveMemory || saving.value || !dirty.value || overBudget.value || !editable.value) return;
   saving.value = true;
   error.value = '';
   hint.value = '';
   try {
-    const file = await a.SaveMemory(props.convId || '', active.value, drafts[active.value]);
-    if (snap.value) snap.value[active.value] = file;
-    drafts[active.value] = file.content;
+    const file = await a.SaveMemory(props.convId || '', k, drafts[k]);
+    if (snap.value) snap.value[k] = file;
+    drafts[k] = file.content;
     hint.value =
-      active.value === 'agents'
+      k === 'agents'
         ? '已保存,下一轮对话即生效(AGENTS.md 不在影子仓库里自动提交,需要时自行 git commit)'
         : '已保存,下一轮对话即生效';
     closeArmed = false;
@@ -125,7 +190,6 @@ const save = async () => {
 };
 
 /* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
-let closeArmed = false;
 const tryClose = () => {
   if (dirty.value && !closeArmed) {
     closeArmed = true;
@@ -169,11 +233,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="t.scope === 'agents'"><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
                 <template v-else-if="t.scope === 'project'"><path d="M6 3h12v18l-6-4-6 4V3Z" /></template>
-                <template v-else><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18" /></template>
+                <template v-else-if="t.scope === 'global'"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18" /></template>
+                <template v-else><path d="M4 6h16M4 12h10M4 18h6" /><path d="m16 15 4 3-4 3" /></template>
               </svg>
               <span class="set-tab-label" :data-label="t.label">{{ t.label }}</span>
               <span
-                v-if="snap && drafts[t.scope] !== snap[t.scope].content"
+                v-if="tabDirty(t.scope)"
                 class="mem-dot"
                 title="有未保存的改动"
               ></span>
@@ -184,6 +249,42 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </button>
         </div>
         <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
+        <!-- 「压缩」tab:不是一份文件,而是手动触发一次上下文压缩(两档压缩率) -->
+        <div v-else-if="active === 'compact'" class="settings-body">
+          <div class="mem-compact">
+            <p class="mem-compact-desc">
+              把当前对话里已经不用的旧回合,交给压缩子 agent 整理成纪要:它会逐段读完原文、写笔记,
+              再把结论汇总成摘要替换掉这些旧内容。已被压缩过的部分不会重复处理。
+            </p>
+            <p class="mem-compact-desc">
+              最近两个回合与当前回合的尾部会原样保留 —— 正在用的文件与刚跑的命令不该被压掉。
+              子 agent 会逐段读原文,可能跑几分钟;期间对话里不会有输出。
+            </p>
+            <div class="mem-compact-row">
+              <button
+                class="btn-solid"
+                :disabled="compressBusy || !onCompress"
+                title="结论、待办、约束与关键路径都留住(宁可长一些,也不丢信息)"
+                @click="runCompress('quality')"
+              >
+                保留质量
+              </button>
+              <button
+                class="btn-outline"
+                :disabled="compressBusy || !onCompress"
+                title="只保留之后仍然有用的结论与待办,过程与试错细节全部丢弃"
+                @click="runCompress('max')"
+              >
+                极致压缩
+              </button>
+            </div>
+            <div v-if="compressBusy" class="mem-note is-hint">
+              压缩进行中:子 agent 正在逐段读取并整理,可能需要几分钟…
+            </div>
+            <div v-else-if="compressError" class="mem-note is-error">{{ compressError }}</div>
+            <div v-else-if="compressDone" class="mem-note is-hint">{{ compressDone }}</div>
+          </div>
+        </div>
         <div v-else class="settings-body">
           <div class="mem-path" :title="current?.path || ''">{{ current?.path || '—' }}</div>
           <div class="mem-edit">
@@ -328,5 +429,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   justify-content: center;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+/* 「压缩」tab:一段说明 + 两档按钮(保留质量 / 极致压缩)。
+ * 底色与内边距沿用设置里的内容区口径(px-5),与其它 tab 左边缘对齐 */
+.mem-compact {
+  padding: 8px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mem-compact-desc {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.mem-compact-row {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
 }
 </style>

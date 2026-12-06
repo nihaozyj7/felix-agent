@@ -126,6 +126,8 @@ const props = defineProps<{
   onOpenPath: (path: string) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
+  /** 手动压缩当前对话上下文(上下文面板「压缩」tab):返回摘要与覆盖条数 */
+  onCompressContext: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
 }>();
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
@@ -212,7 +214,12 @@ defineExpose({ jumpToMsg, focusComposer });
             <LayersIcon />
             <span class="pane-btn-label">上下文</span>
           </button>
-          <ContextPanel v-if="ctxPanelOpen" :conv-id="convId" :on-close="() => (ctxPanelOpen = false)" />
+          <ContextPanel
+            v-if="ctxPanelOpen"
+            :conv-id="convId"
+            :on-close="() => (ctxPanelOpen = false)"
+            :on-compress="onCompressContext"
+          />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。
              还没有工作区(临时对话刚建、默认工作区尚未创建)时不显示:此时点了也只会去开一个空目录 -->
