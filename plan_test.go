@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 /* ================= 任务面板:plan.md 解析与存在性 ================= */
@@ -154,6 +155,80 @@ func TestReadPlanTasksLifecycle(t *testing.T) {
 	}
 	if snap := a.ReadPlanTasks(conv); snap.Exists || len(snap.Tasks) != 0 {
 		t.Fatalf("删除后应回到 Exists=false: %+v", snap)
+	}
+}
+
+// 用户发新消息时的自动清理:清单全部勾选 → 删除;还有未勾选项 / 没有任务行 → 保留。
+// 这是「不靠模型自觉删 plan.md」的保证:模型忘了删,B 也不会让下一轮技能误判成「已完成」。
+func TestCleanupFinishedPlan(t *testing.T) {
+	allDone := "目标: 收尾\n\n- [x] R1: 加接口 | 验证: go test\n- [x] R2: 加按钮 | 验证: 截图\n"
+	noTask := "目标: 刚写下头部,还没拆条目\n"
+	for _, tc := range []struct {
+		name     string
+		content  string
+		wantGone bool
+	}{
+		{"全部完成", allDone, true},
+		{"还有未完成项", planSample, false},
+		{"没有任务行", noTask, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateAppData(t)
+			a := newTestApp(t)
+			conv := "conv-plan-clean"
+			ws := a.CreateWorkspace(conv)
+			p := filepath.Join(ws, planFile)
+			if err := os.WriteFile(p, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got := a.cleanupFinishedPlan(conv)
+			_, err := os.Stat(p)
+			if got != tc.wantGone {
+				t.Fatalf("cleanupFinishedPlan = %v,期望 %v", got, tc.wantGone)
+			}
+			if tc.wantGone && err == nil {
+				t.Fatal("全部勾选后 plan.md 应被删除")
+			}
+			if !tc.wantGone && err != nil {
+				t.Fatalf("不该删除的清单被删掉了: %v", err)
+			}
+		})
+	}
+}
+
+// 未登记工作区(新对话)/ 空 id 一律安静返回,不懒创建工作区
+func TestCleanupFinishedPlanNoWorkspace(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	if a.cleanupFinishedPlan("") || a.cleanupFinishedPlan("conv-never-registered") {
+		t.Fatal("未登记工作区时不应删除任何文件")
+	}
+	if p := testWorkspacePath("conv-never-registered"); p != "" {
+		t.Fatalf("清理不该懒创建工作区,却登记了 %s", p)
+	}
+}
+
+// 发消息这条路径必须真的触发清理(否则技能会一直读到残留的「全部 [x]」)
+func TestStartStreamCleansFinishedPlan(t *testing.T) {
+	isolateAppData(t)
+	rounds := [][]string{{`{"choices":[{"delta":{"content":"好的"}}]}`}}
+	srv := newAgentMock(t, rounds)
+	a := newTestApp(t)
+	conv := "conv-plan-stream"
+	ws := a.CreateWorkspace(conv)
+	p := filepath.Join(ws, planFile)
+	done := "目标: 上一轮\n\n- [x] R1: 改完了 | 验证: go test\n"
+	if err := os.WriteFile(p, []byte(done), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeAppConfig(t, a, srv.URL, nil)
+	collector := newEvCollector()
+	a.emitHook = collector.hook()
+	a.StartStream(StreamRequest{Prompt: "接着做下一件事", ConvId: conv, RequestId: "req-plan", Model: "mock-model"})
+	collector.waitKind("done", 5*time.Second)
+
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("用户发新消息后,已全部勾选的 plan.md 应被自动删除")
 	}
 }
 
