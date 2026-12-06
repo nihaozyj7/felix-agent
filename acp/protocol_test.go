@@ -176,6 +176,10 @@ func TestInitializeCapabilities(t *testing.T) {
 		res.AgentCapabilities.PromptCapabilities.EmbeddedContext {
 		t.Errorf("promptCapabilities 应全为 false, got %+v", res.AgentCapabilities.PromptCapabilities)
 	}
+	// 客户端下发 MCP server 的能力已实现:两种远程传输都要声明,否则客户端不会下发
+	if !res.AgentCapabilities.MCPCapabilities.HTTP || !res.AgentCapabilities.MCPCapabilities.SSE {
+		t.Errorf("mcpCapabilities 应声明 http 与 sse, got %+v", res.AgentCapabilities.MCPCapabilities)
+	}
 }
 
 // session/new 把 cwd 传给 agent;session/prompt 期间 agent 的 Update 会变成 session/update 通知,

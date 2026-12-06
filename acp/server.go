@@ -75,8 +75,8 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 				LoadSession: false,
 				// 不接受客户端内联的图片/音频/富资源,只收 text + resource_link
 				PromptCapabilities: PromptCapabilities{},
-				// 不接客户端下发的 MCP server(用 Felix 自己的设置)
-				MCPCapabilities: MCPCapabilities{},
+				// 接客户端下发的 MCP server(stdio 无需声明;这里声明两种远程传输)
+				MCPCapabilities: MCPCapabilities{HTTP: true, SSE: true},
 			},
 			AgentInfo:   s.info,
 			AuthMethods: []any{},

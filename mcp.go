@@ -72,6 +72,10 @@ type mcpManager struct {
 	mu        sync.Mutex
 	refreshMu sync.Mutex // 序列化 RefreshMCP / ensureConnections,防并发重连互相覆盖/重复连接
 	conns     map[string]*mcpConn
+	// client 是 ACP 客户端经 session/new 随会话下发的 server(按名索引,生命周期跟随进程)。
+	// 它们不写进 settings.json,但与用户配置的 server 走完全相同的连接/心跳/工具暴露链路,
+	// 因此并发读写一律在 mu 下进行,取并集的入口是 App.mcpServers。
+	client map[string]MCPServerConfig
 
 	// builtin 构造内置 server(由 App 注入,工具调用时读取最新设置得到密钥);
 	// nil 表示不提供内置能力
@@ -83,7 +87,7 @@ type mcpManager struct {
 }
 
 func newMCPManager() *mcpManager {
-	return &mcpManager{conns: map[string]*mcpConn{}}
+	return &mcpManager{conns: map[string]*mcpConn{}, client: map[string]MCPServerConfig{}}
 }
 
 /* ---------------- 连接 / 重连 ---------------- */
@@ -109,13 +113,75 @@ func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
 	})
 }
 
+// mcpServers 汇总本进程要连的全部 server:用户配置 ∪ 内置 ∪ ACP 客户端下发。
+// 同名以用户配置为准(客户端下发的不覆盖本机显式设置,避免远端悄悄改本机行为)。
+// 这是连接/状态/工具 schema 三处的唯一取数口径 —— 少一处,客户端下发的 server
+// 就会被 RefreshMCP 的「清理已删除 server」逻辑当成幽灵关掉。
+func (a *App) mcpServers() []MCPServerConfig {
+	out := mergeBuiltinServers(a.loadSettings())
+	seen := make(map[string]bool, len(out))
+	for _, sc := range out {
+		if name := strings.TrimSpace(sc.Name); name != "" {
+			seen[name] = true
+		}
+	}
+	a.mcp.mu.Lock()
+	extra := make([]MCPServerConfig, 0, len(a.mcp.client))
+	for _, sc := range a.mcp.client {
+		extra = append(extra, sc)
+	}
+	a.mcp.mu.Unlock()
+	// map 遍历无序:排序后再拼接,保证 toConnect 顺序稳定(日志与状态列表可复现)
+	sort.Slice(extra, func(i, j int) bool { return extra[i].Name < extra[j].Name })
+	for _, sc := range extra {
+		name := strings.TrimSpace(sc.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		out = append(out, sc)
+		seen[name] = true
+	}
+	return out
+}
+
+// AttachClientMCPServers 登记 ACP 客户端随会话下发的 server,并尽力把它们连上。
+// 登记后 RefreshMCP / 心跳重连 / 工具 schema 全部自然覆盖,不需要另写一套连接逻辑。
+// 连接在后台做,但最多等 mcpAttachWait:客户端通常在建完会话立刻发 prompt,
+// 异步连接会让第一轮对话看不到这些工具。
+func (a *App) AttachClientMCPServers(servers []MCPServerConfig) {
+	if len(servers) == 0 {
+		return
+	}
+	a.mcp.mu.Lock()
+	for _, sc := range servers {
+		name := strings.TrimSpace(sc.Name)
+		if name == "" {
+			continue
+		}
+		sc.Name, sc.Enabled = name, true
+		a.mcp.client[name] = sc
+	}
+	a.mcp.mu.Unlock()
+
+	done := make(chan struct{})
+	safeGo("客户端 MCP 连接", func() {
+		defer close(done)
+		a.RefreshMCP()
+	})
+	select {
+	case <-done:
+	case <-time.After(mcpAttachWait):
+		// 连不上不阻塞建会话:配置已登记,心跳循环会继续重试
+		log.Printf("客户端下发的 MCP server 尚未就绪,转后台连接")
+	}
+}
+
 // RefreshMCP 按当前设置连接/断开全部 MCP server,返回最新状态列表。
 // 连接过程在锁外执行(每 server 最长 30s),不阻塞 agent 工具循环。
 func (a *App) RefreshMCP() []MCPStatus {
 	a.mcp.refreshMu.Lock()
 	defer a.mcp.refreshMu.Unlock()
-	cfg := a.loadSettings()
-	servers := mergeBuiltinServers(cfg)
+	servers := a.mcpServers()
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
 	var toConnect []MCPServerConfig
@@ -187,8 +253,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 
 // MCPStatusList 只读返回当前连接状态(不重连)
 func (a *App) MCPStatusList() []MCPStatus {
-	cfg := a.loadSettings()
-	servers := mergeBuiltinServers(cfg)
+	servers := a.mcpServers()
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
 	statuses := make([]MCPStatus, 0, len(servers))
@@ -271,6 +336,11 @@ func (m *mcpManager) autoReconnectLoop(a *App, stop <-chan struct{}) {
 	}
 }
 
+// mcpAttachWait 建会话时为「客户端下发的 server」等连接的上限。
+// 本地 http server 是毫秒级;给到 5s 是为了容忍冷启动的 stdio 进程,
+// 超时也不失败——配置已登记,心跳循环会接着重试。
+const mcpAttachWait = 5 * time.Second
+
 // mcpPingTimeout 心跳超时:10s 内无响应视为断线
 const mcpPingTimeout = 10 * time.Second
 
@@ -311,7 +381,7 @@ func (a *App) ensureConnections() {
 	defer a.mcp.refreshMu.Unlock()
 	// 与 RefreshMCP 同口径:保活/重连也必须覆盖内置 server(它不在 mcpServers 里,
 	// 用原始配置遍历会让内置搜索断线后永不恢复)
-	servers := mergeBuiltinServers(a.loadSettings())
+	servers := a.mcpServers()
 
 	// 快照阶段(短锁):区分「需重连」与「需心跳」两类
 	type pingTarget struct {
