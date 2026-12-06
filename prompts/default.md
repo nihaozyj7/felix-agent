@@ -30,10 +30,9 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   Text           用户的第一条消息                             meta
   Conversation   被压缩的对话片段                             compaction
   Paths          附件本地路径清单                             attach_note
-  VisionCapable  当前模型能否直接读图(布尔)                  screenshot、view_image
-  HelperModel    设置里的读图模型名(空=未配置)                screenshot、view_image
+  VisionCapable  当前模型能否直接读图(布尔)                  view_image
+  HelperModel    设置里的读图模型名(空=未配置)                view_image
   MaxImages      view_image 单轮最多携带的图片数              view_image
-  MaxViewports   screenshot 一次最多拍摄的视口数              screenshot
 
 用户自定义:同名文件位于 %AppData%\Felix\prompts\default.md,格式完全相同,
 只写需要改的片段即可,没写的片段自动沿用本文件的默认内容。
@@ -157,8 +156,3 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 {{if .VisionCapable}}查看图片内容。图片会作为视觉输入直接附加到本轮上下文,返回一句确认;图片仅本轮可见、不持久保存。单轮最多携带 {{.MaxImages}} 张图片。{{else if .HelperModel}}查看图片内容。当前模型不支持图片输入,本工具会把图片交给读图模型({{.HelperModel}})代看,返回它的文字描述。{{else}}查看图片内容。当前模型不支持图片输入且尚未配置读图模型,调用会失败。{{end}}
 
-# [tool.screenshot]
-
-<!-- 变量: .VisionCapable 当前模型能否读图(布尔); .HelperModel 读图模型名(空=未配置); .MaxViewports 单次最多视口数 -->
-
-把页面渲染后截图(无头浏览器)。{{if .VisionCapable}}截图会作为视觉输入附加到本轮上下文{{else if .HelperModel}}当前模型不支持图片输入,截图会交给读图模型({{.HelperModel}})代看,返回它的文字结论。{{else}}但当前模型不支持图片输入且尚未配置读图模型,调用会失败。{{end}}一次最多拍摄 {{.MaxViewports}} 个视口。

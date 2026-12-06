@@ -27,6 +27,7 @@ var builtinToolLabels = map[string]string{
 	// view_video 已随视频能力移除;标签留着只为让历史对话里的旧气泡仍显示中文名
 	"view_video": "看视频",
 	"web_fetch":  "网页抓取",
+	// screenshot 已随页面截图能力移除;标签留着只为让历史对话里的旧气泡仍显示中文名
 	"screenshot": "页面截图",
 }
 

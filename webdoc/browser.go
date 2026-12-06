@@ -103,13 +103,13 @@ func browserCandidates() []string {
 
 // testProfileHook 测试钩子:每个 profile 目录创建后回调一次。
 // 清理测试靠它精确定位「本次实例」的目录,不再扫描 %TEMP% 全体前缀目录与全体
-// 无头 Edge 进程 —— 同一台机器上并发的其它测试进程(如根包的 screenshot 测试)
-// 用的是同一个 bee-webdoc- 前缀,按前缀全局统计会把别人的活实例误判成自己的残留。
+// 无头 Edge 进程 —— 同一台机器上并发的其它测试进程用的是同一个 bee-webdoc- 前缀,
+// 按前缀全局统计会把别人的活实例误判成自己的残留。
 var testProfileHook func(string)
 
 // withPage 启动浏览器 → 连接一个 page target → 执行 fn → 收尾(关浏览器、删配置目录)。//
-// 抓取正文(renderPage)与截图(Screenshot)共用这套启停流程:两者的差别只在
-// 「连上之后干什么」,因此启动/清理逻辑必须只有一份,否则两处收尾容易漏步骤。
+// 启动/清理逻辑只有这一份:调用方(web_fetch 的渲染)差别只在「连上之后干什么」,
+// 各写一份收尾必然漏步骤。
 func withPage(ctx context.Context, bin string, fn func(conn *cdpConn) error) error {
 	profileDir, err := os.MkdirTemp("", "bee-webdoc-")
 	if err != nil {
@@ -184,12 +184,12 @@ func renderPage(ctx context.Context, bin, target string) (string, string, error)
 
 // browserArgs 组装启动参数(尽量贴近真实浏览器,降低反爬识别概率)。
 //
-// --window-size 只是兜底:headless 下它含浏览器外框、不等于 CSS 视口,精确视口由
-// 截图前的 Emulation.setDeviceMetricsOverride 设定(见 screenshot.go)。
+// --window-size 只是兜底:headless 下它含浏览器外框、不等于 CSS 视口,
+// 抓正文不依赖精确视口。
 // --allow-file-access-from-files 让 file:// 页面能读到同目录的脚本与样式,
-// 否则本地 dist/index.html 的 ES module 会被同源策略挡掉,截出未渲染的骨架。
+// 否则本地页面的 ES module 会被同源策略挡掉,渲染出的是未执行的骨架。
 func browserArgs(profileDir string) []string {
-	vp := DefaultViewport
+	const windowW, windowH = 1440, 900
 	return []string{
 		"--headless=new",
 		"--remote-debugging-port=0",
@@ -201,7 +201,7 @@ func browserArgs(profileDir string) []string {
 		"--disable-blink-features=AutomationControlled",
 		"--hide-scrollbars",
 		"--mute-audio",
-		fmt.Sprintf("--window-size=%d,%d", vp.Width, vp.Height),
+		fmt.Sprintf("--window-size=%d,%d", windowW, windowH),
 		"--allow-file-access-from-files",
 		"--lang=zh-CN",
 		"--user-agent=" + userAgent,

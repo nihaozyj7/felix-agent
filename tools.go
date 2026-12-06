@@ -720,9 +720,6 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 
 // outsideWriteTarget 判断需要「工作区外授权」的工具调用目标(供引擎在执行前强制确认)。
 // 返回越界目标的绝对路径;空串表示不涉及 / 未越界 / 无工作区。
-//
-// 除写工具外,screenshot 的 path 也在内:它能打开任意本地文件渲染,等于把
-// 「读工作区外文件」的能力交给模型,因此与 write/edit 一样要用户点一次确认。
 func outsideWriteTarget(tool string, args json.RawMessage, ws string) string {
 	ws = strings.TrimSpace(ws)
 	if ws == "" {
@@ -732,7 +729,7 @@ func outsideWriteTarget(tool string, args json.RawMessage, ws string) string {
 		Path string `json:"path"`
 	}
 	switch tool {
-	case "write", "edit", "screenshot":
+	case "write", "edit":
 	default:
 		return ""
 	}
