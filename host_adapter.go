@@ -123,7 +123,7 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 		}
 		s, segs, err := a.runCompactAgent(ctx, opt)
 		if err == nil {
-			if r, cov := applyCompactSummary(messages, segs, s); r > 0 {
+			if r, cov := applyCompactSummary(ctx, messages, segs, s); r > 0 {
 				return r, cov, s
 			}
 			// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径

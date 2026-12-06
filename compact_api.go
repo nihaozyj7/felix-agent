@@ -108,7 +108,7 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 		return ContextCompressResult{}, err
 	}
 	// 只统计覆盖量,不落盘改对话(前端持有权威历史)
-	removed, covered := applyCompactSummary(&msgs, segs, summary)
+	removed, covered := applyCompactSummary(ctx, &msgs, segs, summary)
 	if removed == 0 {
 		err := errors.New("没有可压缩的旧回合(历史太短,都已落在保留范围内)")
 		a.progressCompactSession(convId, compactProgress{Log: "✗ " + err.Error()})

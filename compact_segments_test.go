@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -44,7 +45,7 @@ func TestApplyCompactSummaryWithPriorSummary(t *testing.T) {
 	if keepFrom != 4 {
 		t.Errorf("keepFrom = %d, want 4(最近两个回合保留)", keepFrom)
 	}
-	removed, covered := applyCompactSummary(&msgs, segs, "新摘要正文")
+	removed, covered := applyCompactSummary(context.Background(), &msgs, segs, "新摘要正文")
 	if removed != 4 {
 		t.Errorf("删除条数 = %d, want 4(旧摘要块 + 确认 + 最早回合两条)", removed)
 	}
@@ -239,5 +240,35 @@ func TestPruneCompactNotes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(notes, "stale.md")); err == nil {
 		t.Error("不再被引用的笔记应被删除")
+	}
+}
+
+// TestPreserveUserVerbatim 被压缩区间的用户原话必须逐字保留:
+// 摘要是对过程的改写,用户自己说的话(硬约束、偏好、否定项)不能被改写或省略,
+// 否则接手方会按错的前提做事。摘要块虽然也是 user 角色,但不是用户原话。
+func TestPreserveUserVerbatim(t *testing.T) {
+	removed := []map[string]any{
+		userMsg("第一轮:不要动 prompts/base 段"),
+		assistantMsg("好的"),
+		agent.SummaryBlock("(旧摘要,不该被当成用户原话)"),
+		userMsg("第二轮:用中文回答"),
+	}
+	got := preserveUserVerbatim(removed, compactUserKeepMaxTokens)
+	if !strings.Contains(got, "不要动 prompts/base 段") || !strings.Contains(got, "用中文回答") {
+		t.Fatalf("用户原话未逐字保留:\n%s", got)
+	}
+	if strings.Contains(got, "旧摘要,不该被当成用户原话") {
+		t.Error("摘要块不应被当成用户原话保留")
+	}
+	if i, j := strings.Index(got, "第一轮"), strings.Index(got, "第二轮"); i < 0 || j < 0 || i > j {
+		t.Errorf("保留的原话应按时间顺序: %d, %d", i, j)
+	}
+	// 预算紧时只留最新的原话(越近的原话越可能仍约束当前任务)
+	tight := preserveUserVerbatim(removed, 12)
+	if strings.Contains(tight, "不要动 prompts/base 段") && !strings.Contains(tight, "用中文回答") {
+		t.Errorf("预算不足时应优先保留最新的用户原话:\n%s", tight)
+	}
+	if preserveUserVerbatim(removed, 0) != "" {
+		t.Error("预算为 0 时不应保留任何原话")
 	}
 }

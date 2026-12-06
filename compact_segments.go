@@ -253,6 +253,49 @@ func writeCompactArchive(root string, segs []compactSegment) (string, error) {
 	return dir, nil
 }
 
+// compactArchiveIndexMax 摘要尾部索引最多列几段。
+// 索引的用途是「回查入口」而不是段清单:段多时只列最近若干段,其余靠目录与
+// manifest(segments.json)找。取 20:足够覆盖大多数一次压缩的段数,又不让
+// 摘要被路径行撑长。
+const compactArchiveIndexMax = 20
+
+// withArchiveIndex 把本次被压缩的段原文落 archive,并在摘要尾部附回查索引。
+//
+// 摘要正文承载不了全部细节(被省略的工具结果、长文件正文),而压缩会把原消息
+// 从 messages 里删掉。索引给出绝对路径后,模型可以直接 read 取回原文
+// (read 是只读工具,允许工作区外路径),压缩因此从「有损不可逆」变成「可回查」。
+// 落盘失败不影响压缩本身,只是少一个回查入口。
+func withArchiveIndex(convId, summary string, segs []compactSegment) string {
+	if len(segs) == 0 || strings.TrimSpace(convId) == "" {
+		return summary
+	}
+	root, err := compactRootDir(convId)
+	if err != nil {
+		return summary
+	}
+	dir, err := writeCompactArchive(root, segs)
+	if err != nil {
+		return summary
+	}
+	var b strings.Builder
+	b.WriteString("[被压缩的原文存档]\n摘要省略的细节完整保存在下列文件里,需要精确原文时直接 read 这些路径:\n")
+	limit := len(segs)
+	if limit > compactArchiveIndexMax {
+		limit = compactArchiveIndexMax
+	}
+	for _, s := range segs[:limit] {
+		line := "- " + filepath.Join(dir, s.ID+".md")
+		if s.Head != "" {
+			line += " · " + s.Head
+		}
+		b.WriteString(line + "\n")
+	}
+	if len(segs) > limit {
+		fmt.Fprintf(&b, "- …另有 %d 段,目录:%s\n", len(segs)-limit, dir)
+	}
+	return strings.TrimSpace(summary) + "\n\n" + strings.TrimRight(b.String(), "\n")
+}
+
 // newCompactSandbox 为一次压缩运行创建沙箱与运行目录,返回清理函数。
 // 运行目录 runs/<runId>/{scratch,out} 用完即删;notes/ 与 archive/ 跨次保留。
 func newCompactSandbox(root string) (*compact.Sandbox, func(), error) {

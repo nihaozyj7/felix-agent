@@ -62,7 +62,7 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	// 主路径:短历史一次调用直接出自由纪要(关思考)。原文塞不进窗口、或模型失败时
 	// 才落到下面的子 agent(它拆段落盘、多次读取,绕过窗口限制)。取消不降级。
 	if summary, segs, err := a.runCompactOneShot(ctx, opt); err == nil {
-		return summary, segs, nil
+		return withArchiveIndex(opt.ConvId, summary, segs), segs, nil
 	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return "", nil, err
 	} else if opt.OnProgress != nil {
@@ -165,12 +165,13 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	}
 	// 只保留仍被当前段引用的笔记(能复用才留,不能复用就清掉)
 	pruneCompactNotes(root, segs)
-	return summary, segs, nil
+	return withArchiveIndex(opt.ConvId, summary, segs), segs, nil
 }
 
 // applyCompactSummary 用摘要替换被压缩的段:保留其余消息,摘要块插到最前。
-// 工具结果的缓存路径不能丢(压缩后仍要能按路径取回原文),附在摘要尾部。
-func applyCompactSummary(messages *[]map[string]any, segs []compactSegment, summary string) (removed, coveredFront int) {
+// 工具结果的缓存路径不能丢(压缩后仍要能按路径取回原文),附在摘要尾部;
+// 被覆盖区间里的用户原话逐字保留(见 preserveUserVerbatim),同样附在摘要尾部。
+func applyCompactSummary(ctx context.Context, messages *[]map[string]any, segs []compactSegment, summary string) (removed, coveredFront int) {
 	if messages == nil || len(*messages) == 0 || len(segs) == 0 {
 		return 0, 0
 	}
@@ -196,6 +197,9 @@ func applyCompactSummary(messages *[]map[string]any, segs []compactSegment, summ
 	if paths := collectToolCachePaths(removedMsgs); len(paths) > 0 {
 		text += "\n\n[已清理的工具结果缓存]\n" + strings.Join(paths, "\n")
 	}
+	if verbatim := preserveUserVerbatim(removedMsgs, userPreserveBudget(ctx)); verbatim != "" {
+		text += "\n\n" + verbatim
+	}
 	out := make([]map[string]any, 0, len(kept)+2)
 	out = append(out, agent.SummaryBlock(text))
 	// 保留部分若仍以旧摘要块开头(未被压缩的 prior-summary),跳过它避免出现两段摘要
@@ -207,6 +211,68 @@ func applyCompactSummary(messages *[]map[string]any, segs []compactSegment, summ
 	}
 	*messages = agent.EnsureSummaryAck(agent.MergeAdjacentUsers(out))
 	return len(removedMsgs), countFrontMessages(removedMsgs)
+}
+
+// compactUserKeepMaxTokens 压缩时逐字保留的用户原话总预算(参考 codex 的
+// COMPACT_USER_MESSAGE_MAX_TOKENS = 20000)。
+//
+// 用户说过的硬性约束与偏好不会在之后重复出现,一旦被摘要改写或省略,接手方就会
+// 按错的前提做事 —— 这是「压完就忘事」最直接的一个来源。摘要只保留结论,
+// 而用户原话本身就是结论,所以不让模型改写它。
+const compactUserKeepMaxTokens = 20000
+
+// userPreserveBudget 用户原话的保留预算:不超过 compactUserKeepMaxTokens,
+// 且不超过压缩目标预算的 1/4(小窗口上保留段不该吃掉大部分上下文)。
+func userPreserveBudget(ctx context.Context) int {
+	budget := compactUserKeepMaxTokens
+	if t := agent.CompactThreshold(ctx); t > 0 {
+		if q := t / 4; q < budget {
+			budget = q
+		}
+	}
+	if budget < 0 {
+		budget = 0
+	}
+	return budget
+}
+
+// preserveUserVerbatim 从被移除的消息里挑出用户原话,逐字保留(按时间顺序)。
+// 只认真正的用户输入:role=user 且不是摘要块(摘要块也是 user 角色)。
+// 从最新往前挑到预算为止 —— 越近的原话越可能仍约束着当前任务。
+func preserveUserVerbatim(removedMsgs []map[string]any, budgetTokens int) string {
+	if budgetTokens <= 0 || len(removedMsgs) == 0 {
+		return ""
+	}
+	var picked []string
+	used := 0
+	for i := len(removedMsgs) - 1; i >= 0; i-- {
+		m := removedMsgs[i]
+		if role, _ := m["role"].(string); role != "user" {
+			continue
+		}
+		if agent.IsSummaryBlock(m) {
+			continue
+		}
+		body := strings.TrimSpace(contentOf(m))
+		if body == "" {
+			continue
+		}
+		cost := agent.EstimateMessagesTokens([]map[string]any{{"role": "user", "content": body}})
+		if used+cost > budgetTokens {
+			continue
+		}
+		used += cost
+		picked = append(picked, body)
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	// 挑的时候是倒序的,还原成时间顺序
+	for i, j := 0, len(picked)-1; i < j; i, j = i+1, j-1 {
+		picked[i], picked[j] = picked[j], picked[i]
+	}
+	return fmt.Sprintf("[被压缩区间的用户原话 · 逐字保留,共 %d 条]\n%s",
+		len(picked), strings.Join(picked, "\n\n---\n\n"))
 }
 
 // renderSegmentList 渲染给子 agent 看的段清单(纯数据,不是提示词正文)。
