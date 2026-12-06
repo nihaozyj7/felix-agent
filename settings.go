@@ -48,7 +48,12 @@ type Settings struct {
 	// 读图专用模型:当前对话模型不支持图片输入时,view_image 交给它代看再回填文字结论。
 	// 候选集限定为 VisionModels(必须真能看图);空 = 未配置,view_image 直接报错提示。
 	VisionHelperModel string `json:"visionHelperModel"`
-	Theme    string  `json:"theme"`         // "dark" | "light"
+	// 压缩专用模型:上下文压缩子 agent 调用的模型(建议低价快模型)。
+	// 硬约束:它的上下文窗口必须 ≥ 当前对话模型窗口——压缩要把被压内容整段读进来,
+	// 小窗口模型反而更慢更依赖分段。不满足时自动回退当前对话模型(见
+	// resolveCompactionModel),不是静默选用。候选集限定为 Models。
+	CompactModel string `json:"compactModel"`
+	Theme        string `json:"theme"`      // "dark" | "light"
 	FontFamily        string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed     bool   `json:"codeCollapsed"` // 代码块默认折叠
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
@@ -338,6 +343,7 @@ func (a *App) loadSettings() Settings {
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
+	cfg.CompactModel = normalizeCompactModel(cfg.CompactModel, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
@@ -394,6 +400,18 @@ func normalizeVisionHelper(helper string, vision []string) string {
 		return ""
 	}
 	return helper
+}
+
+// normalizeCompactModel 压缩模型必须落在模型列表内:它要真能被调用,配错的模型名
+// 不能静默留在设置里(压缩是「任务不能中断」的必需动作,拿一个不存在的模型去调
+// 只会让每次压缩都降级成单次摘要)。窗口是否够大不在这里判——那取决于当前对话
+// 模型,由 resolveCompactionModel 在每次压缩时按实际窗口比较后回退。
+func normalizeCompactModel(model string, models []string) string {
+	model = strings.TrimSpace(model)
+	if model == "" || !slices.Contains(models, model) {
+		return ""
+	}
+	return model
 }
 
 // GetConfig 返回当前设置(启动时前端调用)
@@ -455,6 +473,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	}
 	cfg.VisionModels = normalizeVisionModels(cfg.VisionModels, cfg.Models)
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
+	cfg.CompactModel = normalizeCompactModel(cfg.CompactModel, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}

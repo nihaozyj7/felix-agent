@@ -572,11 +572,36 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 	return out
 }
 
-// resolveCompactionModel 选择摘要生成用的模型:优先当前对话模型(能力与风格和本轮
-// 一致,且一定可用),拿不到当前模型时才退回设置里的标题模型(空串 = 无可用模型)。
+// modelCtxLimit 按模型解析上下文窗口(全项目统一口径):设置里的「按模型输入上限」
+// 优先,其次内置窗口表,最后 DefaultContextTokens。
+// 必须有这一个函数:引擎按内置表算压缩阈值、宿主按设置覆盖算预算,两处若各用一套
+// 口径,「压缩模型窗口 ≥ 主模型窗口」这个比较结论就不可信。
+func modelCtxLimit(cfg Settings, model string) int {
+	if mc, ok := cfg.ModelContexts[model]; ok && mc.Input >= 1024 {
+		return mc.Input
+	}
+	return agent.ResolveContextLimit(model)
+}
+
+// resolveCompactionModel 选择上下文压缩用的模型,按优先级:
+//
+//  1. 设置里的压缩专用模型(建议低价快模型)——但仅当其上下文窗口 ≥ 当前对话模型;
+//     压缩要把被压缩的整段内容读进来,窗口更小的模型只会更慢、更依赖分段读取;
+//  2. 当前对话模型(能力与风格和本轮一致,且一定可用);
+//  3. 设置里的标题模型(空串 = 无可用模型)。
+//
+// 后两级是必需的保底:压缩是「任务不能中断」的必需动作,不能因为没配压缩模型就
+// 退化成「静默丢弃旧历史」——那是压缩质量最差的一种降级。
 func resolveCompactionModel(cfg Settings, currentModel string) string {
-	if m := strings.TrimSpace(currentModel); m != "" {
-		return m
+	cur := strings.TrimSpace(currentModel)
+	if m := strings.TrimSpace(cfg.CompactModel); m != "" {
+		// 拿不到当前模型时(如手动压缩没带模型名)无从比较,直接用配置值
+		if cur == "" || modelCtxLimit(cfg, m) >= modelCtxLimit(cfg, cur) {
+			return m
+		}
+	}
+	if cur != "" {
+		return cur
 	}
 	return strings.TrimSpace(cfg.TitleModel)
 }
