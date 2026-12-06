@@ -79,9 +79,37 @@ type NewSessionParams struct {
 	McpServers []MCPServer `json:"mcpServers,omitempty"`
 }
 
+// ModelInfo 一个可选模型(协议 ModelInfo)。
+// Name 是展示名:本实现的模型就是「模型列表里的那个名字」,没有单独的别名。
+type ModelInfo struct {
+	ModelID     string `json:"modelId"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// SessionModels 会话可用的模型集合(协议 SessionModelState)。
+// CurrentModelID 是「这个会话现在用哪个」:同一 agent 的不同会话可以各用一个模型。
+type SessionModels struct {
+	AvailableModels []ModelInfo `json:"availableModels"`
+	CurrentModelID  string      `json:"currentModelId"`
+}
+
 // NewSessionResult session/new 的响应。
+// Models 省略表示本 agent 不提供模型选择(客户端据此决定要不要画模型下拉)。
 type NewSessionResult struct {
+	SessionID string         `json:"sessionId"`
+	Models    *SessionModels `json:"models,omitempty"`
+}
+
+// SetModelParams session/set_model 的请求参数。
+type SetModelParams struct {
 	SessionID string `json:"sessionId"`
+	ModelID   string `json:"modelId"`
+}
+
+// SetModelResult session/set_model 的响应:回新的集合,客户端不用自己拼。
+type SetModelResult struct {
+	Models SessionModels `json:"models"`
 }
 
 // CancelParams session/cancel 通知参数。

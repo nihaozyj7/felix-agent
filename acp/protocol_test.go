@@ -108,6 +108,41 @@ type fakeAgent struct {
 	prompts  []PromptRequest
 	cancelCh chan string
 	onPrompt func(ctx context.Context, req PromptRequest, c Client) (string, error)
+	// models 为空表示「不提供模型选择」:session/new 的响应里就不带 models
+	models   []string
+	current  string
+	setCalls []SetModelParams
+}
+
+// Models 实现 Agent。
+func (f *fakeAgent) Models(_ context.Context, _ string) (SessionModels, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := SessionModels{CurrentModelID: f.current}
+	for _, m := range f.models {
+		out.AvailableModels = append(out.AvailableModels, ModelInfo{ModelID: m, Name: m})
+	}
+	return out, nil
+}
+
+// SetModel 实现 Agent。
+func (f *fakeAgent) SetModel(_ context.Context, sessionID, modelID string) (SessionModels, error) {
+	f.mu.Lock()
+	ok := false
+	for _, m := range f.models {
+		if m == modelID {
+			ok = true
+		}
+	}
+	if ok {
+		f.current = modelID
+		f.setCalls = append(f.setCalls, SetModelParams{SessionID: sessionID, ModelID: modelID})
+	}
+	f.mu.Unlock()
+	if !ok {
+		return SessionModels{}, &RPCError{Code: CodeInvalidParams, Message: "没有这个模型"}
+	}
+	return f.Models(context.Background(), sessionID)
 }
 
 func (f *fakeAgent) NewSession(_ context.Context, p NewSessionParams) (string, error) {

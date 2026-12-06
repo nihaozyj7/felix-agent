@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/url"
 	"strings"
 )
@@ -28,6 +29,12 @@ type Agent interface {
 	Prompt(ctx context.Context, params PromptRequest, c Client) (stopReason string, err error)
 	// Cancel 取消该会话正在处理的一轮请求(session/cancel 通知)。
 	Cancel(sessionID string)
+	// Models 返回该会话可选的模型与当前选中项。AvailableModels 为空表示
+	// 本 agent 不提供模型选择(协议里 models 字段就省略,客户端不画下拉)。
+	Models(ctx context.Context, sessionID string) (SessionModels, error)
+	// SetModel 切换该会话使用的模型,返回切换后的集合。
+	// modelID 不在可选集合里时返回错误(不静默换成别的:用户点了 A 却用 B 更糟)。
+	SetModel(ctx context.Context, sessionID, modelID string) (SessionModels, error)
 }
 
 // PromptRequest 归一后的用户输入:文本 + 附件路径。
@@ -94,7 +101,32 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 		if err != nil {
 			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
 		}
-		return NewSessionResult{SessionID: id}, nil
+		res := NewSessionResult{SessionID: id}
+		// 模型集合只是「让客户端画个下拉」,取不到不该让建会话失败:
+		// 记日志并省略 models,客户端按「本 agent 不提供模型选择」处理。
+		if m, err := s.agent.Models(ctx, id); err != nil {
+			log.Printf("ACP session/new: 取模型列表失败(会话照常可用): %v", err)
+		} else if len(m.AvailableModels) > 0 {
+			res.Models = &m
+		}
+		return res, nil
+
+	case "session/set_model":
+		var p SetModelParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_model 参数解析失败: " + err.Error()}
+		}
+		if strings.TrimSpace(p.SessionID) == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_model 缺少 sessionId"}
+		}
+		if strings.TrimSpace(p.ModelID) == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_model 缺少 modelId"}
+		}
+		m, err := s.agent.SetModel(ctx, p.SessionID, p.ModelID)
+		if err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+		}
+		return SetModelResult{Models: m}, nil
 
 	case "session/prompt":
 		var p struct {
