@@ -208,6 +208,14 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 		}
 		progress := false
 		for _, tc := range resp.ToolCalls {
+			// 每次工具调用都推一条「正在做什么」:一轮里可能连着读好几段,
+			// 只在「读完一段」时更新的话中间十几秒界面毫无动静(=黑箱)
+			if tc.Name == "read" {
+				if p := readArgPath(tc.Arguments); p != "" {
+					emit(cfg, Event{Kind: "read", Text: "正在读取 " + p,
+						Done: prevCovered, Total: len(cfg.ReadFiles)})
+				}
+			}
 			out, terr := executeTool(ctx, cfg, tc)
 			if terr != nil {
 				out = "错误: " + terr.Error()
@@ -274,6 +282,17 @@ func executeTool(ctx context.Context, cfg Config, tc ToolCall) (string, error) {
 		}
 	}
 	return out, nil
+}
+
+// readArgPath 取 read 调用的目标路径(进度文案用;解析不出来返回空串)。
+func readArgPath(argJSON string) string {
+	var p struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal([]byte(argJSON), &p); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Path)
 }
 
 // isChapterWrite 判断这次 write 是否在写产物文件。

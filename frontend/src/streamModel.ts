@@ -195,6 +195,14 @@ function toolSegIdOf(ev: WailsStreamEvent): string {
   return ev.segId || ev.callId || '';
 }
 
+/** 虚拟工具名(不是模型发起的工具调用,只是过程展示):压缩上下文。
+ *  与 Go 端 compactToolName 一致;改动必须两处同步。 */
+export const COMPACT_TOOL = 'compact_context';
+
+function isVirtualTool(tool: string | undefined): boolean {
+  return tool === COMPACT_TOOL;
+}
+
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
   if (model.done) return model; // done 后忽略后续事件(防御)
   /* 段序自愈:新思考段 / 正文段 / 工具段一开始,此前仍开着的思考段一律视为结束
@@ -275,10 +283,43 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
         ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
         ...(ev.args ? { args: ev.args } : {}),
         ...(ev.round !== undefined ? { round: ev.round } : {}),
+        ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
         status: 'running',
         time: nowTime(),
         ts: Date.now(),
       });
+    }
+    case 'tool_progress': {
+      /* 进度不终结工具段(压缩子 agent 可能跑几分钟):只把「最新在做的事」写进
+       * result 与 progress,卡片保持 running。 */
+      const segId = toolSegIdOf(ev);
+      const progress = {
+        phase: ev.compactPhase || '',
+        text: ev.result || '',
+        done: ev.compactDone || 0,
+        total: ev.compactTotal || 0,
+      };
+      const exist = findSeg(model, segId);
+      if (!exist) {
+        // 容错:进度先于 tool_begin 到达 → 建段但保持 running
+        return appendSeg(model, {
+          type: 'tool',
+          id: segId,
+          ...(ev.callId ? { callId: ev.callId } : {}),
+          tool: ev.tool || '',
+          ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
+          ...(ev.round !== undefined ? { round: ev.round } : {}),
+          ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
+          status: 'running',
+          result: progress.text,
+          progress,
+          time: nowTime(),
+          ts: Date.now(),
+        });
+      }
+      return updateSeg(model, segId, (s) =>
+        s.type === 'tool' ? { ...s, result: progress.text || s.result, progress } : s
+      );
     }
     case 'tool_result': {
       const segId = toolSegIdOf(ev);
@@ -325,6 +366,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
           tool: ev.tool || '',
           ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           ...(ev.round !== undefined ? { round: ev.round } : {}),
+          ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
           status,
           result,
           resultChars,

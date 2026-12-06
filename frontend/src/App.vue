@@ -36,12 +36,14 @@ import { outputLimitFor, resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
+import { COMPACT_TOOL } from './streamModel';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
 import type {
   ChatMessage,
+  CompactRunState,
   Conversation,
   GuideNote,
   HistoryMode,
@@ -59,6 +61,7 @@ import { THINKING_LEVELS } from './types';
 import type {
   WailsChatMessage,
   WailsCloseConfirmEvent,
+  WailsCompactProgress,
   WailsMCPStatus,
   WailsStreamEvent,
 } from './wails.d';
@@ -116,7 +119,54 @@ const model = computed<string>(() => {
 /* ---------- 瞬态状态 ---------- */
 /* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
 /** 最近一次上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度) */ const ctxBudget = ref<any>(null);
-/** 压缩开始时间戳(ms):摘要压缩是同步模型调用,期间前端收不到任何事件,只能自己计时给用户看进度 */ const compactingSince = ref<number | null>(null);
+
+/* ---------- 压缩运行态(按对话) ----------
+ * 两路来源汇到同一份:
+ *   - 自动压缩:引擎在工具循环里发起,chat:stream 推送那张虚拟工具卡片
+ *     (tool_begin / tool_progress / tool_result,tool = compact_context);
+ *   - 手动压缩:上下文面板按钮,后端推独立 topic compact:progress(它没有请求流)。
+ * 必须放在 App 层:面板一关就卸载,压缩却还在请求 —— 状态跟着面板一起消失
+ * 就是用户报的「完全黑箱」。状态栏与面板都读这一份。 */
+const compactRuns = ref<Record<string, CompactRunState>>({});
+const emptyCompactRun = (convId: string): CompactRunState => ({
+  convId,
+  source: 'manual',
+  phase: '',
+  text: '',
+  done: 0,
+  total: 0,
+  startedAt: Date.now(),
+  finished: false,
+  canceled: false,
+  error: '',
+  result: '',
+  summary: '',
+  coveredCount: 0,
+  removed: 0,
+  durationMs: 0,
+});
+const patchCompactRun = (convId: string, patch: Partial<CompactRunState>): void => {
+  if (!convId) return;
+  compactRuns.value = {
+    ...compactRuns.value,
+    [convId]: { ...(compactRuns.value[convId] || emptyCompactRun(convId)), ...patch },
+  };
+};
+/** 当前对话的压缩运行态(状态栏常驻显示与面板过程视图共用) */
+const activeCompactRun = computed<CompactRunState | null>(() =>
+  activeId.value ? compactRuns.value[activeId.value] || null : null
+);
+/** 停止当前对话的手动压缩(自动压缩跟随本轮回复:用停止回复来中断) */
+const cancelCompact = async (): Promise<void> => {
+  const convId = activeId.value;
+  const api = window.go?.main?.App;
+  if (!convId || !api?.CancelCompact) return;
+  try {
+    await api.CancelCompact(convId);
+  } catch {
+    /* 没有运行中的压缩(刚好结束):无需提示 */
+  }
+};
 /* 输入区附件(状态、顺序表、按对话草稿、三类入口)全部委托给 composables/useAttachments,见下方实例化 */
 /* 瞬态 UI 状态(toast/预览层/两个确认框):业务无关、随时可丢弃,集中在一处 */
 const {
@@ -303,11 +353,11 @@ const pruneThumbsForActiveConv = (): void => {
 };
 
 /* 切到某个对话即视为已看到它的完成状态,清掉历史栏的完成标识(含新建/搜索跳转等所有切换路径);
- * 预算口径按对话隔离,切对话后旧对话的快照不再代表当前进度条 */
+ * 预算口径按对话隔离,切对话后旧对话的快照不再代表当前进度条。
+ * 压缩运行态不清:压缩按对话隔离保存在 compactRuns 里,切走也继续在跑(状态栏照常显示)。 */
 watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
   ctxBudget.value = null;
-  compactingSince.value = null;
   /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
    * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
   if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
@@ -382,6 +432,41 @@ onMounted(() => {
   /* 关闭保护:宿主拦下关闭(有任务在跑)时推事件,这里弹确认框;事件只注册一次 */
   window.runtime?.EventsOn?.('app:close-confirm', (ev: WailsCloseConfirmEvent) => {
     showCloseConfirm({ streams: ev.streams, bgTasks: ev.bgTasks });
+  });
+  /* 手动压缩的进度(上下文面板按钮):它没有请求流(没有 requestId / 播放器),
+   * 后端走独立 topic。全局只听一次 —— 面板关掉后压缩仍在跑,状态栏要继续显示,
+   * 这正是之前「关掉面板就完全没进度」的根因。 */
+  window.runtime?.EventsOn?.('compact:progress', (ev: WailsCompactProgress) => {
+    if (!ev?.convId) return;
+    if (ev.finished) {
+      const text = ev.canceled ? '已取消压缩' : ev.error || ev.text || '压缩完成';
+      patchCompactRun(ev.convId, {
+        phase: 'finish',
+        text,
+        finished: true,
+        canceled: !!ev.canceled,
+        error: ev.error || '',
+        result: text,
+        summary: ev.summary || '',
+        coveredCount: ev.coveredCount || 0,
+        removed: ev.removed || 0,
+        durationMs: ev.durationMs || 0,
+        ...(ev.startedAt ? { startedAt: ev.startedAt } : {}),
+      });
+      return;
+    }
+    patchCompactRun(ev.convId, {
+      source: 'manual',
+      phase: ev.phase || 'prepare',
+      text: ev.text || '',
+      done: ev.done || 0,
+      total: ev.total || 0,
+      ...(ev.startedAt ? { startedAt: ev.startedAt } : {}),
+      finished: false,
+      canceled: false,
+      error: '',
+      result: '',
+    });
   });
   /* 工具中文名与附图上限的唯一来源在后端:启动时拉一次,覆盖前端兜底表 */
   go?.main?.App?.ToolLabelSets?.()
@@ -917,21 +1002,65 @@ const sendPrompt = (
       player.sampleRate(ev.delta.length, ev.kind === 'text_delta');
     }
     switch (ev.kind) {
+      /* 压缩上下文的过程卡片(虚拟工具,不是模型发起的调用):同一份状态喂给
+       * 状态栏与面板(compactRuns),同时照常进段模型在气泡里渲染成一张卡片。
+       * 关掉面板/切走对话都不影响它 —— 这正是之前「压缩黑箱」的根因。 */
+      case 'tool_begin':
+        if (ev.tool === COMPACT_TOOL) {
+          patchCompactRun(convId, {
+            source: 'auto',
+            phase: 'prepare',
+            text: '正在准备压缩…',
+            done: 0,
+            total: 0,
+            startedAt: Date.now(),
+            finished: false,
+            canceled: false,
+            error: '',
+            result: '',
+          });
+        }
+        player.feed(ev);
+        break;
+      case 'tool_progress':
+        if (ev.tool === COMPACT_TOOL) {
+          const prev = compactRuns.value[convId];
+          patchCompactRun(convId, {
+            phase: ev.compactPhase || prev?.phase || '',
+            text: ev.result || prev?.text || '',
+            done: ev.compactDone ?? prev?.done ?? 0,
+            total: ev.compactTotal || prev?.total || 0,
+          });
+        }
+        player.feed(ev);
+        break;
+      case 'tool_result':
+        if (ev.tool === COMPACT_TOOL) {
+          const prev = compactRuns.value[convId];
+          const startedAt = prev?.startedAt ?? Date.now();
+          patchCompactRun(convId, {
+            phase: 'finish',
+            text: ev.result || prev?.text || '',
+            finished: true,
+            canceled: (ev.error || '').includes('取消'),
+            error: ev.error || '',
+            result: ev.error || ev.result || '',
+            durationMs: Math.max(0, Date.now() - startedAt),
+          });
+        }
+        if (ev.callId) removeFormAskByCallId(ev.callId);
+        player.feed(ev);
+        break;
       case 'think_begin':
       case 'think_delta':
       case 'think_end':
       case 'text_begin':
       case 'text_delta':
       case 'text_end':
-      case 'tool_result':
         /* ask_user 的结果已回传(提交 / 取消 / 后端超时跳过)→ 立刻撤掉表单面板:
          * Go 端已经不再等待这个 callId,面板留着就是点不动的僵尸表单(点了提交也没人接)。
          * 其余工具没有待填表单,removeFormAskByCallId 是空操作。 */
         if (ev.callId) removeFormAskByCallId(ev.callId);
-        player.feed(ev);
-        break;
-      case 'tool_begin':
-        /* 段事件:更新段模型并同步界面(顺序由段序列保证,数据多快界面多快) */
         player.feed(ev);
         break;
       case 'usage':
@@ -942,7 +1071,6 @@ const sendPrompt = (
         break;
       case 'done': {
         unsub?.();
-        compactingSince.value = null;
         /* 停止句柄保留到播放结束(fastFinish 才移除):
          * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
          * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
@@ -962,7 +1090,6 @@ const sendPrompt = (
       case 'error': {
         unsub?.();
         streamStops.delete(convId);
-        compactingSince.value = null;
         markConvStreaming(convId, false);
         clearConvAsks(convId);
         /* 异常结束不算任务完成,清掉可能残留的完成标识 */
@@ -1104,15 +1231,11 @@ const sendPrompt = (
         toastMsg(ev.content || '已切换模型,下一次请求生效');
         break;
       case 'context_compacted':
-        /* 上下文已压缩。silent = 引擎的例行通知(压缩进度/微压缩/媒体降级):
-         * 只更新状态栏进度,不弹提示条——它们是引擎行为,不是任务内容,
-         * 每次都弹会盖住气泡正文。 */
+        /* 上下文已压缩。silent = 引擎的例行通知(微压缩/媒体降级/压缩结果):
+         * 不弹提示条——它们是引擎行为,不是任务内容,每次都弹会盖住气泡正文。
+         * 压缩过程本身由 chat:stream 的压缩卡片(tool_begin/progress/result)实时展示,
+         * 这里只负责把摘要与覆盖条数回写进对话状态。 */
         if (!ev.silent) toastMsg(ev.content || '上下文已自动压缩');
-        /* 后端压缩摘要时是同步模型调用,期间没有任何事件(实测最坏 65s):
-         * 「正在压缩」那条提示带时间戳起算,状态栏据此显示已用时秒数;
-         * 其余 context_compacted(压缩完成/微压缩/媒体降级)一律视为结束 */
-        compactingSince.value =
-          typeof ev.content === 'string' && ev.content.includes('正在压缩') ? Date.now() : null;
         /* 只要拿到覆盖条数就回写进度:摘要生成失败时 summary 为空,若不记录,
          * 下轮请求仍从旧锚点开始 → 同样的旧消息被反复压缩、反复丢弃。
          * 摘要为空表示这段历史已无摘要可复用,沿用旧摘要(可能也是空)。 */
@@ -1136,7 +1259,6 @@ const sendPrompt = (
     if (!player.isFinished()) {
       player.markFinished();
       unsub?.();
-      compactingSince.value = null;
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
@@ -1215,7 +1337,43 @@ const compressContext = async (quality: 'quality' | 'max') => {
   if (!convId || !conv) throw new Error('当前没有打开的对话,无法压缩上下文');
   if (!api?.CompressContext) throw new Error('桌面端没有压缩接口(前端与 exe 版本不一致)');
   const payload = contextPayload(convId, conv);
-  const res = await api.CompressContext({ ...payload, quality });
+  /* 先落一份本地起步状态:后端第一个进度事件到达前,按钮就该禁用、
+   * 面板就该切到过程视图(否则用户点了之后还有一瞬间的「没反应」) */
+  const startedAt = Date.now();
+  patchCompactRun(convId, {
+    source: 'manual',
+    phase: 'prepare',
+    text: '正在准备压缩…',
+    done: 0,
+    total: 0,
+    startedAt,
+    finished: false,
+    canceled: false,
+    error: '',
+    result: '',
+    summary: '',
+    coveredCount: 0,
+    removed: 0,
+    durationMs: 0,
+  });
+  let res: Awaited<ReturnType<typeof api.CompressContext>>;
+  try {
+    res = await api.CompressContext({ ...payload, quality });
+  } catch (e) {
+    /* 连启动都没成(如「该对话已有压缩在进行中」):只收尾自己刚落的起步状态,
+     * 不能盲清 —— 那个「已有压缩」可能正跑着,清掉就看不见它了 */
+    if (compactRuns.value[convId]?.startedAt === startedAt) {
+      patchCompactRun(convId, {
+        phase: 'finish',
+        text: String((e as Error)?.message || e),
+        finished: true,
+        error: String((e as Error)?.message || e),
+        result: String((e as Error)?.message || e),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    throw e;
+  }
   /* 覆盖条数累加:下次发送时后端按这个数字跳过已压段,与自动压缩完全同一口径 */
   patchConv(convId, { compacted: { summary: res.summary, count: payload.compactedCount + res.coveredCount } });
   return res;
@@ -2064,6 +2222,8 @@ const toggleTheme = () =>
       :on-continue="continueReply"
       :on-open-path="openPath"
       :on-compress-context="compressContext"
+      :compact-run="activeCompactRun"
+      :on-cancel-compact="cancelCompact"
       :on-inspect-context="inspectContext"
       :on-inspect-context-detail="inspectContextDetail"
     />
@@ -2078,7 +2238,8 @@ const toggleTheme = () =>
     :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
     :ctx-budget="ctxBudget"
-    :compacting-since="compactingSince"
+    :compact-run="activeCompactRun"
+    :on-cancel-compact="cancelCompact"
     :bg-tasks="bgTasks"
     :bg-running-count="bgRunningCount"
     :bg-busy-id="bgBusyId"

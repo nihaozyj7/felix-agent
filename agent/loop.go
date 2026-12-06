@@ -351,6 +351,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	actx = context.WithValue(actx, ConvIdKey, req.ConvId)
 	actx = context.WithValue(actx, ChangedFilesKey, &[]string{}) // 本次写操作变更的文件
 	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
+	/* 请求 id 也要带在 actx 上:宿主侧的压缩过程卡片(虚拟工具段)要按它发事件,
+	 * 前端的 chat:stream 处理器按 requestId 过滤 —— 缺了它压缩进度全被丢掉(黑箱)。 */
+	actx = context.WithValue(actx, RequestIdKey, req.RequestId)
 	// 本轮模型能否直接看图:决定 view_image 走「附图进上下文」还是「转调读图模型」
 	actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
 

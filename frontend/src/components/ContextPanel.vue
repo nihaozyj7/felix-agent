@@ -11,7 +11,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
+import CompactProgress from './CompactProgress.vue';
 import { CloseIcon } from './icons';
+import type { CompactRunState } from '../types';
 import type { WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 
 const props = defineProps<{
@@ -26,6 +28,11 @@ const props = defineProps<{
   onInspect?: () => Promise<WailsContextInspect>;
   /** 取构成清单某一项的全文(点开详情) */
   onInspectDetail?: (index: number) => Promise<WailsContextInspectDetail>;
+  /** 当前对话的压缩运行态(App 层维护):运行中时本面板换成压缩过程视图,
+   *  关闭面板也要据此确认 */
+  compactRun?: CompactRunState | null;
+  /** 停止当前对话的手动压缩 */
+  onCancelCompact?: () => void;
 }>();
 
 type Scope = 'agents' | 'project' | 'global';
@@ -226,14 +233,22 @@ const closeDetail = () => {
 let closeArmed = false;
 
 /* 手动压缩(「上下文」tab):后端会起一个压缩子 agent 逐段读原文,同步跑几分钟很正常。
- * 本层只负责按钮状态与结果提示,历史组装与 compacted 回写在 App 侧的 onCompress 里。 */
-const compressBusy = ref(false);
+ * 运行态在 App 层的 compactRun 里(面板关掉也不会丢),本层只负责触发与错误提示;
+ * 历史组装与 compacted 回写在 App 侧的 onCompress 里。 */
+const compressBusyLocal = ref(false);
 const compressError = ref('');
 const compressDone = ref('');
 
+/** 本对话正在压缩(自动或手动):压缩中把「上下文」tab 换成过程视图,
+ *  关闭面板前也要确认 —— 用户明确要求「关掉弹层时提示正在进行压缩」 */
+const compressing = computed(() => !!props.compactRun && !props.compactRun.finished);
+/** 手动压缩才停得掉(自动压缩跟随本轮回复) */
+const canStopCompress = computed(() => compressing.value && props.compactRun?.source === 'manual');
+const compressBusy = computed(() => compressBusyLocal.value || compressing.value);
+
 const runCompress = async (quality: 'quality' | 'max') => {
   if (compressBusy.value || !props.onCompress) return;
-  compressBusy.value = true;
+  compressBusyLocal.value = true;
   compressError.value = '';
   compressDone.value = '';
   try {
@@ -243,7 +258,7 @@ const runCompress = async (quality: 'quality' | 'max') => {
   } catch (e) {
     compressError.value = String((e as Error)?.message || e);
   } finally {
-    compressBusy.value = false;
+    compressBusyLocal.value = false;
   }
 };
 
@@ -304,8 +319,14 @@ const save = async () => {
   }
 };
 
-/* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
+/* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动。
+ * 压缩进行中另有一层确认:用户要能选「后台继续并关闭 / 取消压缩并关闭 / 继续等待」。 */
+const closeWhileCompressing = ref(false);
 const tryClose = () => {
+  if (compressing.value) {
+    closeWhileCompressing.value = true;
+    return;
+  }
   if (dirty.value && !closeArmed) {
     closeArmed = true;
     hint.value = '有未保存的改动:再点一次关闭(或按一次 Esc)放弃改动,或先点保存/还原';
@@ -314,8 +335,25 @@ const tryClose = () => {
   props.onClose();
 };
 
+/** 压缩进行中选「后台继续」:关面板,压缩照跑(状态栏常驻显示进度,可随时停止) */
+const closeKeepCompressing = () => {
+  closeWhileCompressing.value = false;
+  props.onClose();
+};
+
+/** 压缩进行中选「取消压缩」:先取消再关面板;自动压缩停不掉,退化为后台继续 */
+const closeCancelCompressing = () => {
+  if (canStopCompress.value) props.onCancelCompact?.();
+  closeKeepCompressing();
+};
+
 const onKey = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return;
+  /* 关闭确认层在最上面:Esc 先撤掉它,再轮到详情浮层与面板本身 */
+  if (closeWhileCompressing.value) {
+    closeWhileCompressing.value = false;
+    return;
+  }
   /* 详情浮层叠在面板之上:Esc 先关它,再按一次才轮到面板本身 */
   if (detail.value) {
     closeDetail();
@@ -369,7 +407,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             <CloseIcon />
           </button>
         </div>
-        <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
+        <template v-if="loadError">
+          <div class="mem-empty">{{ loadError }}</div>
+        </template>
+        <template v-else>
+        <!-- 关闭询问:压缩还在跑,「关掉就当它没了」是这次要消除的黑箱 -->
+        <div v-if="closeWhileCompressing" class="mem-close-ask">
+          <span>上下文正在压缩中:关掉面板不会停下它(状态栏会一直显示进度与用时)。</span>
+          <div class="mem-close-ask-acts">
+            <button class="btn-outline" @click="closeWhileCompressing = false">继续等待</button>
+            <button v-if="canStopCompress" class="btn-outline" @click="closeCancelCompressing">取消压缩并关闭</button>
+            <button class="btn-solid" @click="closeKeepCompressing">后台压缩并关闭</button>
+          </div>
+        </div>
+        <!-- 压缩进行中:「上下文」tab 整个换成过程视图(阶段/段进度/已用秒数/停止),
+             而不是一句静态的「进行中…」 -->
+        <div v-if="compressing && active === 'compact'" class="settings-body">
+          <CompactProgress
+            inline
+            :run="compactRun!"
+            :on-cancel="canStopCompress ? onCancelCompact : undefined"
+          />
+          <div class="ctx-status is-hint">
+            压缩子 agent 正在逐段读取历史并整理,期间网关持续有请求是正常的;关掉本面板不影响它继续跑。
+          </div>
+        </div>
         <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩 -->
         <div v-else-if="active === 'compact'" class="settings-body">
           <!-- 概要卡与压缩操作固定在顶部,不随清单滚动:滚动区域只剩「构成清单」,
@@ -506,6 +568,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </button>
           </div>
         </div>
+        </template>
       </div>
     </div>
   </Portal>
@@ -610,6 +673,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 .mem-note.is-hint {
   color: var(--success);
+}
+
+/* 关闭询问条:压缩还在跑时点关闭出现(内联在内容顶部,不再叠第二层弹层) */
+.mem-close-ask {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 20px 8px;
+  padding: 8px 12px;
+  border-radius: var(--card-radius);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.mem-close-ask-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
 }
 
 /* 操作行:与设置的内容区同一语言 —— 直接浮在弹层底(--pane)上,不描边、不铺色块:

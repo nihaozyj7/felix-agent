@@ -74,6 +74,7 @@ export interface WailsStreamEvent {
     | 'text_delta'
     | 'text_end'
     | 'tool_begin'
+    | 'tool_progress' // 工具执行中途进度(压缩子 agent 的虚拟卡片用),不终结工具段
     | 'tool_result'
     | 'tool_ask'
     | 'tool_form'
@@ -113,6 +114,10 @@ export interface WailsStreamEvent {
   /* context_compacted 事件字段(A1:摘要复用回写) */
   summary?: string;
   coveredCount?: number;
+  /* tool_progress 事件字段(压缩过程进度:虚拟工具卡片) */
+  compactPhase?: string;
+  compactDone?: number;
+  compactTotal?: number;
   /** 静默事件:照常推送(可用于更新状态栏进度),但不要弹提示条 */
   silent?: boolean;
   /* ctx_budget 事件字段:本轮真实预算口径(状态栏阈值刻度与后端一致) */
@@ -361,6 +366,29 @@ export interface WailsContextInspect {
   empty: boolean;
 }
 
+/** 手动压缩的进度事件(Go 端 runtime.EventsEmit("compact:progress", ...))。
+ *  手动压缩没有请求流,进度只能走独立 topic;finished=true 是终态。 */
+export interface WailsCompactProgress {
+  convId: string;
+  /** prepare | round | read | chapter | finish */
+  phase: string;
+  /** 最近一条进度文案 */
+  text: string;
+  /** 已读完段数 / 需读段数(0 = 未知) */
+  done: number;
+  total: number;
+  /** 起始时刻(ms):前端据此显示已用秒数 */
+  startedAt: number;
+  finished: boolean;
+  canceled?: boolean;
+  error?: string;
+  summary?: string;
+  coveredCount?: number;
+  removed?: number;
+  model?: string;
+  durationMs?: number;
+}
+
 /** UI 状态存储(localStorage 的后端替代):一次性读取的全部键值 */
 export interface WailsUIStateSnapshot {
   values: Record<string, string>;
@@ -392,6 +420,7 @@ declare global {
       EventsOn: {
         (topic: 'chat:stream', callback: (data: WailsStreamEvent) => void): () => void;
         (topic: 'app:close-confirm', callback: (data: WailsCloseConfirmEvent) => void): () => void;
+        (topic: 'compact:progress', callback: (data: WailsCompactProgress) => void): () => void;
         (topic: string, callback: (data: any) => void): () => void;
       };
       EventsOff: (topic: string, ...more: string[]) => void;
@@ -516,6 +545,10 @@ declare global {
             model: string;
             durationMs: number;
           }>;
+          /** 取消该对话正在运行的手动压缩(没有运行中的压缩返回 false) */
+          CancelCompact: (convId: string) => Promise<boolean>;
+          /** 该对话当前的手动压缩状态(面板打开时同步一次);无运行中的压缩返回零值 */
+          CompactStatus: (convId: string) => Promise<WailsCompactProgress>;
           /** 查看当前上下文:固定开销 + 逐条消息的估算占用与预览(只读) */
           InspectContext: (req: {
             convId: string;

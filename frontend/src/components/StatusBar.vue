@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, ListIcon, RunIcon, TokenIcon } from './icons';
 import BgTasksPanel from './BgTasksPanel.vue';
 import PlanPanel from './PlanPanel.vue';
+import CompactProgress from './CompactProgress.vue';
 import type { WailsBgTask, WailsPlanSnapshot } from '../wails.d';
-import type { ConversationUsage } from '../types';
+import type { CompactRunState, ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
 import type { ModelContexts } from '../utils/context';
 
@@ -22,7 +23,10 @@ const props = defineProps<{
   /** 上下文压缩阈值(%):占比达到后警示(超阈值时 Go 端会自动压缩旧消息) */
   compressThreshold: number;
   /** 本轮预算口径(Go 每轮下发;有值时阈值刻度按后端口径绘制) */ ctxBudget?: any;
-  /** 压缩开始时间戳(ms):有值时状态栏把「压缩上下文」标签换成实时秒数 */ compactingSince?: number | null;
+  /** 当前对话的压缩运行态(App 层维护,面板关掉也在):有值时状态栏常驻显示进度 */
+  compactRun?: CompactRunState | null;
+  /** 停止当前对话的手动压缩 */
+  onCancelCompact?: () => void;
   /** 点击工作区 → 在资源管理器中打开 */
   onOpenWorkspace: () => void;
   /** 当前对话的后台任务(命令工具 background:true 的长驻进程):状态指示器 + 点开的任务列表 */
@@ -103,34 +107,57 @@ const showTokens = computed(
 );
 const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usage?.outputTokens || 0));
 
-/* 压缩进行中的已用秒数:后端摘要压缩是同步模型调用,期间一条事件都没有,
- * 秒数只能由前端从收到「正在压缩」那一刻自己数(见 App.vue 的 compactingSince)。 */
-const nowMs = ref(0);
-let compactTimer: number | null = null;
-const stopCompactTimer = () => {
-  if (compactTimer !== null) {
-    window.clearInterval(compactTimer);
-    compactTimer = null;
-  }
-};
-watch(
-  () => props.compactingSince,
-  (since) => {
-    stopCompactTimer();
-    if (!since) {
-      nowMs.value = 0;
-      return;
-    }
-    nowMs.value = Date.now();
-    compactTimer = window.setInterval(() => {
-      nowMs.value = Date.now();
-    }, 500);
-  },
-);
-onUnmounted(stopCompactTimer);
-const compactingSeconds = computed(() =>
-  props.compactingSince ? Math.max(0, Math.round((nowMs.value - props.compactingSince) / 1000)) : 0
-);
+/* 压缩进度:运行态来自 App 层(按对话保存,面板关掉也在跑),这里只负责每秒刷新
+ * 显示与「点开看明细」。之前状态栏只会显示一句静态「压缩中」,且每次进度事件都
+ * 把起始时间重置成当前时刻 —— 秒数永远从头数,压缩结束也没有事件清掉它。 */
+const nowMs = ref(Date.now());
+const tickTimer = ref<number | null>(null);
+onMounted(() => {
+  tickTimer.value = window.setInterval(() => (nowMs.value = Date.now()), 1000);
+});
+onUnmounted(() => {
+  if (tickTimer.value !== null) window.clearInterval(tickTimer.value);
+});
+
+const run = computed<CompactRunState | null>(() => props.compactRun || null);
+const runRunning = computed(() => !!run.value && !run.value.finished);
+/** 结束后只保留 8 秒结果快照(用户选了「状态栏留结果」),之后退回普通阈值提示 */
+const showRun = computed(() => {
+  const r = run.value;
+  if (!r) return false;
+  if (!r.finished) return true;
+  return nowMs.value - (r.startedAt + (r.durationMs || 0)) < 8000;
+});
+const runSeconds = computed(() => {
+  const r = run.value;
+  if (!r) return 0;
+  const end = r.finished ? r.startedAt + (r.durationMs || 0) : nowMs.value;
+  return Math.max(0, Math.round((end - r.startedAt) / 1000));
+});
+const runLabel = computed(() => {
+  const r = run.value;
+  if (!r) return '';
+  if (!r.finished) return `压缩中${r.total > 0 && r.done > 0 ? ` ${r.done}/${r.total} 段` : ''} · ${runSeconds.value}s`;
+  if (r.canceled) return '压缩已取消';
+  if (r.error) return '压缩失败';
+  const n = r.removed || r.coveredCount || 0;
+  return n > 0 ? `已压缩 ${n} 条` : '压缩完成';
+});
+const runTitle = computed(() => {
+  const r = run.value;
+  if (!r) return '';
+  const lines = [
+    `${r.source === 'auto' ? '自动' : '手动'}压缩上下文(${runRunning.value ? `已用时 ${runSeconds.value} 秒` : `用时 ${runSeconds.value} 秒`})`,
+    r.text || '',
+    !r.finished && r.source === 'manual' ? '点击查看进度并停止压缩' : '',
+  ];
+  return lines.filter(Boolean).join('\n');
+});
+const runPanelOpen = ref(false);
+const runBtnEl = ref<HTMLButtonElement | null>(null);
+watch(showRun, (v) => {
+  if (!v) runPanelOpen.value = false;
+});
 
 /* 任务面板:工作区 plan.md 存在时出现入口,点开向上弹出(与后台任务同一套交互)。
  * 文件被删除(收尾)后 plan 变 null:入口消失,展开中的面板同时收起。
@@ -320,19 +347,40 @@ watch(
         </span>
       </template>
 
-      <!-- 压缩提示:压缩进行中显示实时秒数(后端同步阻塞、期间无事件),否则仅提示已达阈值 -->
+      <!-- 压缩进度:进行中常驻显示实时秒数与段进度(面板关掉也看得见),
+           刚结束保留 8 秒结果快照;点开看阶段明细并停止手动压缩 -->
+      <span v-if="showRun" class="w-px h-[13px] bg-border flex-none mx-1" />
+      <div v-if="showRun" class="relative flex items-center">
+        <button
+          ref="runBtnEl"
+          class="h-[17px] px-2.5 rounded-full bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums cursor-pointer"
+          :class="runRunning ? '' : 'opacity-70'"
+          :title="runTitle"
+          aria-label="压缩进度"
+          aria-haspopup="dialog"
+          :aria-expanded="runPanelOpen"
+          @click="runPanelOpen = !runPanelOpen"
+        >
+          <CompressIcon />
+          <span>{{ runLabel }}</span>
+        </button>
+        <CompactProgress
+          v-if="runPanelOpen && run"
+          :run="run"
+          :anchor="runBtnEl"
+          :on-cancel="onCancelCompact"
+          :on-close="() => (runPanelOpen = false)"
+        />
+      </div>
+
+      <!-- 已达阈值但没在压缩:只提示会触发自动压缩 -->
       <span
-        v-if="ctxState === 'over' || compactingSince"
+        v-if="!showRun && ctxState === 'over'"
         class="h-[17px] px-2.5 rounded-full bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
-        :title="
-          compactingSince
-            ? `正在压缩旧对话:摘要由模型生成,可能需要十几秒到一分钟(已 ${compactingSeconds} 秒)`
-            : '上下文占用已达阈值,继续对话将自动压缩旧消息'
-        "
+        title="上下文占用已达阈值,继续对话将自动压缩旧消息"
       >
         <CompressIcon />
-        <template v-if="compactingSince">压缩中 {{ compactingSeconds }}s</template>
-        <template v-else>压缩上下文</template>
+        压缩上下文
       </span>
     </div>
   </footer>
