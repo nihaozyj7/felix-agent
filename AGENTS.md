@@ -24,7 +24,7 @@ node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思�
 node scripts/e2e-sidebar-elapsed.mjs # 端到端:执行中的对话项右侧显示实时耗时 mm:ss、结束后回到对话时间
 node scripts/e2e-tool-file-preview.mjs # 端到端:工具详情「读取的文件」查看/预览(文本+图片)+ 交付卡片图片预览
 node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层标签在标题栏内贴左、关闭按钮贴右,且与设置弹层同骨架(尺寸/标题栏/胶囊标签/按钮逐项比对计算样式)
-node scripts/e2e-compact-panel.mjs # 端到端:上下文面板「上下文」tab 的占用构成清单 + 两档压缩(点「保留质量」后压缩子 agent 走通并回写 compacted)
+node scripts/e2e-compact-panel.mjs # 端到端:上下文面板「上下文」tab 的占用构成清单 + 两档压缩(点「保留质量」后压缩子 agent 走通并回写 compacted);并断言概要卡在固定区 .ctx-pinned(不随清单滚动)、压缩两档与刷新同处概要卡操作区
 node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/消失,以及窄窗口下弹出面板完整留在视口内
 felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编辑器/其它客户端接入
 ```
