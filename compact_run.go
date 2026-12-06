@@ -27,6 +27,17 @@ const (
 // compactNothingToDo 没有可压缩的内容(历史太短 / 全在尾部活跃区)。
 var compactNothingToDo = errors.New("没有可压缩的旧内容")
 
+// compactProgress 压缩过程中的一次进度快照。
+//
+// Phase 与 compact.Event.Kind 同名(round/read/chapter),外加宿主自报的
+// "prepare"(切段完成、子 agent 即将启动)。Done/Total 只对 read 有意义。
+type compactProgress struct {
+	Phase string
+	Text  string
+	Done  int
+	Total int
+}
+
 // compactRunOptions 一次 agent 压缩的参数。
 type compactRunOptions struct {
 	ConvId       string
@@ -36,8 +47,8 @@ type compactRunOptions struct {
 	CurrentModel string // 当前对话模型(用于挑压缩模型、比较窗口)
 	ThresholdPct float64
 	Quality      string
-	// OnProgress 进度回调(宿主据此更新状态栏);可为 nil。
-	OnProgress func(text string)
+	// OnProgress 进度回调(宿主据此渲染压缩过程卡片/状态栏);可为 nil。
+	OnProgress func(compactProgress)
 }
 
 // runCompactAgent 执行一次压缩子 agent,返回渲染后的摘要与被压缩的段。
@@ -102,6 +113,15 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	}
 	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
 
+	// 子 agent 启动前先报一次总量:之后每轮/每段的进度才有分母可比对
+	if opt.OnProgress != nil {
+		opt.OnProgress(compactProgress{
+			Phase: "prepare",
+			Text:  fmt.Sprintf("已切分 %d 段,压缩子 agent 启动(模型 %s)", len(segs), model),
+			Total: len(segs),
+		})
+	}
+
 	res, err := compact.Run(ctx, compact.Config{
 		LLM:      llm,
 		Sandbox:  sb,
@@ -118,7 +138,7 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		},
 		OnEvent: func(ev compact.Event) {
 			if opt.OnProgress != nil && ev.Kind != "done" {
-				opt.OnProgress(ev.Text)
+				opt.OnProgress(compactProgress{Phase: ev.Kind, Text: ev.Text, Done: ev.Done, Total: ev.Total})
 			}
 		},
 	})

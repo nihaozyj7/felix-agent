@@ -90,7 +90,7 @@ type Usage struct {
 
 // StreamEvent 流式对话过程中推送给前端的事件。
 type StreamEvent struct {
-	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "model_retry" | "model_switched" | "done" | "error"
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "model_retry" | "model_switched" | "done" | "error"
 	Seq  uint64 `json:"seq"`  // 事件全局序号(发射方统一分配,单调递增)
 	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
 	SegId        string `json:"segId,omitempty"`
@@ -115,6 +115,10 @@ type StreamEvent struct {
 	/* ---- context_compacted 事件字段(A1:摘要复用) ---- */
 	Summary      string `json:"summary,omitempty"`      // 生成的摘要(空 = 未生成,如免费裁剪或降级丢弃)
 	CoveredCount int    `json:"coveredCount,omitempty"` // 被覆盖的前端历史条数(user + 纯文本 assistant)
+	/* ---- 压缩过程进度(tool_progress 事件:压缩子 agent 的虚拟工具卡片) ---- */
+	CompactPhase string `json:"compactPhase,omitempty"` // prepare | round | read | chapter
+	CompactDone  int    `json:"compactDone,omitempty"`  // 已读完段数(仅 read)
+	CompactTotal int    `json:"compactTotal,omitempty"` // 需读段总数
 	// Silent 静默事件:后端照常推送(前端可用它更新状态栏进度),但不要弹提示条。
 	// 用于引擎的例行通知(压缩进度、微压缩、媒体降级)——它们是引擎行为而非任务内容,
 	// 每次都弹一条会盖住气泡正文。

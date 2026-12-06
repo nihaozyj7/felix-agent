@@ -43,6 +43,28 @@ func CompactReason(ctx context.Context) string {
 	return s
 }
 
+// compactRoundKeyType 压缩发生时所在工具轮次的 ctx 键。
+type compactRoundKeyType struct{}
+
+var compactRoundKey = compactRoundKeyType{}
+
+// WithCompactRound 给 ctx 标注本次压缩发生在第几轮:宿主据此把压缩过程卡片
+// 放进气泡里对应轮次的过程区,而不是全都堆到第一轮(顺序会看起来像发生了第二次)。
+func WithCompactRound(ctx context.Context, round int) context.Context {
+	return context.WithValue(ctx, compactRoundKey, round)
+}
+
+// CompactRound 读取压缩发生的轮次;未设置返回 0。
+func CompactRound(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	if v, ok := ctx.Value(compactRoundKey).(int); ok {
+		return v
+	}
+	return 0
+}
+
 // compactThresholdKeyType 压缩阈值线(消息 token 数)的 ctx 键。
 type compactThresholdKeyType struct{}
 

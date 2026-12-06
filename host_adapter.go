@@ -87,7 +87,28 @@ func (a *App) ExecuteTool(ctx context.Context, name string, args json.RawMessage
 //   - 溢出自救(上游已报超窗):继续走单次快速摘要。它对时间最敏感,等不了几分钟。
 //
 // 子 agent 路径失败时降级到单次摘要,绝不静默丢历史。
-func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (int, int, string) {
+//
+// 整个压缩过程在气泡里呈现为一张「压缩上下文」虚拟工具卡片:进度实时推,
+// 终态由 defer 收口(任何返回路径都必须闭合它,否则卡片会永远转圈)。
+func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (removed, covered int, summary string) {
+	card := a.startCompactCard(ctx, convId)
+	note := ""     // 终态文案(没压缩成功但也没失败时,告诉用户为什么)
+	canceled := "" // 非空 = 用户取消,卡片显示「已取消」
+	defer func() {
+		switch {
+		case canceled != "":
+			card.finish("", canceled)
+		case removed > 0:
+			text := fmt.Sprintf("已压缩:清理 %d 条旧消息,摘要 %d 字(覆盖 %d 条历史)", removed, len([]rune(summary)), covered)
+			if summary == "" {
+				text = fmt.Sprintf("已压缩:清理 %d 条旧消息(摘要生成失败,旧消息已直接丢弃)", removed)
+			}
+			card.finish(text, "")
+		default:
+			card.finish(note, "")
+		}
+	}()
+
 	if agent.CompactReason(ctx) != "overflow" {
 		cfg := a.loadSettings()
 		opt := compactRunOptions{
@@ -98,25 +119,29 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 			CurrentModel: agent.Model(ctx),
 			ThresholdPct: cfg.CompressThreshold,
 			Quality:      compactQualityHigh,
-			OnProgress: func(text string) {
-				if h := agent.HostFrom(ctx); h != nil {
-					h.Emit(agent.StreamEvent{Kind: "context_compacted", ConvId: convId,
-						RequestId: agent.RequestId(ctx), Content: "正在压缩上下文:" + text, Silent: true})
-				}
-			},
+			OnProgress:   card.progress,
 		}
-		summary, segs, err := a.runCompactAgent(ctx, opt)
+		s, segs, err := a.runCompactAgent(ctx, opt)
 		if err == nil {
-			if removed, covered := applyCompactSummary(messages, segs, summary); removed > 0 {
-				return removed, covered, summary
+			if r, cov := applyCompactSummary(messages, segs, s); r > 0 {
+				return r, cov, s
 			}
 			// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径
+			note = "压缩完成,但没有可移除的旧回合(历史保持不变)"
 		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			// 用户停止:不降级(那时再去调模型反而更慢)
+			canceled = "已取消压缩"
 			return 0, 0, ""
+		} else {
+			// 子 agent 路径失败 → 降级到单次快速摘要,卡片上要写明原因
+			note = "子 agent 路径未完成(" + err.Error() + "),已改用快速摘要"
 		}
 	}
-	return a.compactMessages(ctx, convId, baseURL, apiKey, a.loadSettings(), messages, ctxLimit)
+	removed, covered, summary = a.compactMessages(ctx, convId, baseURL, apiKey, a.loadSettings(), messages, ctxLimit)
+	if canceled == "" && note == "" && removed == 0 {
+		note = "没有可压缩的旧内容(历史太短)"
+	}
+	return removed, covered, summary
 }
 
 // FeedResult 决定工具结果回填给模型的文本。

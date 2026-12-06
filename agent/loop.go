@@ -542,7 +542,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			// 压缩上下文挂在 actx 上:它带着本轮模型(ModelKey),摘要模型未配置时
 			// 宿主可退回当前对话模型,而不是退化成「直接丢弃旧历史」。
-			ctxThreshold := WithCompactThreshold(WithCompactReason(actx, compactReason(overThreshold, overBudget)), compactTarget)
+			ctxThreshold := WithCompactThreshold(WithCompactReason(WithCompactRound(actx, round), compactReason(overThreshold, overBudget)), compactTarget)
 			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
 				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
@@ -724,7 +724,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if !overflowRecovered && IsContextOverflowError(err) {
 				overflowRecovered = true
 				forced := msgBudget * 5 / 6
-				ctxOverflow := WithCompactReason(actx, "overflow")
+				ctxOverflow := WithCompactReason(WithCompactRound(actx, round), "overflow")
 				ctxLogOverflow(req, round, true)
 				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
