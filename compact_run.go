@@ -59,6 +59,15 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	if opt.Messages == nil || len(*opt.Messages) == 0 {
 		return "", nil, compactNothingToDo
 	}
+	// 主路径:短历史一次调用直接出自由纪要(关思考)。原文塞不进窗口、或模型失败时
+	// 才落到下面的子 agent(它拆段落盘、多次读取,绕过窗口限制)。取消不降级。
+	if summary, segs, err := a.runCompactOneShot(ctx, opt); err == nil {
+		return summary, segs, nil
+	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", nil, err
+	} else if opt.OnProgress != nil {
+		opt.OnProgress(compactProgress{Log: "单次摘要不可用(" + err.Error() + "),改用子 agent 分段压缩"})
+	}
 	cfg := a.loadSettings()
 	segs, _ := buildCompactSegments(*opt.Messages)
 	if len(segs) == 0 {
