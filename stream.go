@@ -65,6 +65,10 @@ func (a *App) StartStream(req StreamRequest) {
 		return
 	}
 
+	// 上一轮的任务清单若已全部勾选完成,新消息等于开新活:先清掉 plan.md,
+	// 否则技能会在第 0 步读到「全部 [x]」而跳过拆分(见 cleanupFinishedPlan)。
+	a.cleanupFinishedPlan(req.ConvId)
+
 	a.emitStream(StreamEvent{Kind: "start", ConvId: req.ConvId, RequestId: req.RequestId, Model: model})
 
 	/* 对话自身即 agent:总是启用工具调用循环(内置 + MCP 工具) */

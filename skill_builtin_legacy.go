@@ -8,7 +8,7 @@ package main
 // 维护约定:每次修改 assets/skills/<名称>/SKILL.md 时,把被替换掉的旧正文
 // 追加到对应切片(旧的在前),否则老用户本机那份会永远停在旧版。
 var builtinSkillLegacy = map[string][]string{
-	"coding": {codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6},
+	"coding": {codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6, codingSkillV7},
 	// 子技能是新拆出来的:首次落地即当前版本,暂无历史快照。
 	// 以后修改 assets/skills/coding/<子技能>/SKILL.md 时,在此按 key 追加旧正文。
 }

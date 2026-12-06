@@ -12,7 +12,8 @@ import (
  *
  * coding 技能要求模型把待办写成工作区根目录的 plan.md(头部三行 + 逐条 `- [ ] R1: …`),
  * 这个文件就是「当前任务做到哪一步」的自然载体,所以对话界面直接拿它当任务面板的数据源:
- * 文件在 → 状态栏出现「任务 done/total」指示器,点开是完整清单;文件被删除(收尾)→ 面板消失。
+ * 文件在 → 状态栏出现「任务 done/total」指示器,点开是完整清单;文件不存在(还没拆 / 已清理)→ 面板消失。
+ * 清理由宿主自己做:用户发下一条消息前若发现每条都已勾选,就删掉这个文件(cleanupFinishedPlan)。
  *
  * 只读:面板不回写文件(勾选状态由模型或用户的编辑器改),这里不做任何写入;
  * plan.md 也**不**当记忆注入 system prompt——它描述的是本轮进度,不是长期事实。
@@ -82,6 +83,36 @@ func (a *App) ReadPlanTasks(convId string) PlanSnapshot {
 	parsePlan(string(data), &out)
 	out.Exists = true
 	return out
+}
+
+// cleanupFinishedPlan 用户发来新消息时清理上一轮的清单:工作区 plan.md 存在、
+// 且任务行全部已勾选完成 → 删掉它,返回是否删除。
+//
+// 为什么不由模型删:coding 技能收尾那一步要求模型自己删 plan.md,但模型经常忘,
+// 残留的清单会让下一轮技能在第 0 步读到「全部 [x]」而跳过拆分直接进收尾,新需求
+// 于是没有清单。改由宿主在这一轮真正开始前判定,与模型是否记得无关。
+//
+// 保留条件(宁可留着,误删会让「做到哪一步」突然消失):没有任务行(才写下头部)、
+// 还有未勾选项。跟 ReadPlanTasks 一样走 workspaceIfRegistered,不做懒创建。
+func (a *App) cleanupFinishedPlan(convId string) bool {
+	if strings.TrimSpace(convId) == "" {
+		return false
+	}
+	ws, ok := workspaceIfRegistered(convId)
+	if !ok || ws == "" {
+		return false
+	}
+	path := filepath.Join(ws, planFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var snap PlanSnapshot
+	parsePlan(string(data), &snap)
+	if len(snap.Tasks) == 0 || snap.Done != len(snap.Tasks) {
+		return false
+	}
+	return os.Remove(path) == nil
 }
 
 // parsePlan 把 plan.md 正文解析进快照(头部三行 + 任务行,其余行忽略)。
