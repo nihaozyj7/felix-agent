@@ -126,11 +126,12 @@ func TestCompressContextManual(t *testing.T) {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 
+	// 内容要有足够体量:太短会命中确定性瘦身 0 调用路径甚至回滚,走不到子 agent
 	var history []agent.ChatMsg
 	for i := 0; i < 4; i++ {
 		history = append(history,
-			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i))},
-			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i))})
+			agent.ChatMsg{Role: "user", Content: "需求" + string(rune('A'+i)) + ":" + strings.Repeat("需求细节。", 800)},
+			agent.ChatMsg{Role: "assistant", Content: "回复" + string(rune('A'+i)) + ":" + strings.Repeat("回复细节。", 300)})
 	}
 	res, err := app.CompressContext(ContextCompressRequest{
 		ConvId: "ct-manual", History: history, Model: "main-model", Quality: compactQualityMax,

@@ -112,7 +112,8 @@ try {
       );
       return;
     }
-    const long = '这是本轮回复的内容,用来把历史撑大一些,让压缩有实际收益。'.repeat(12);
+    // 回复要够长,压缩才有实际收益(历史太短时会自适应回滚,面板会显示「已回滚」)
+    const long = '这是本轮回复的内容,用来把历史撑大一些,让压缩有实际收益。'.repeat(60);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: long }, finish_reason: null }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);

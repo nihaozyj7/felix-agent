@@ -191,6 +191,9 @@ const loadHistory = async () => {
   }
 };
 
+/** 耗时展示:不足 1 秒按毫秒(0 调用路径常在几十毫秒,显示 0.0s 会像没测到) */
+const fmtDur = (ms: number): string => (ms <= 0 ? '' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+
 /** 压缩方式的中文名(徽标文案) */
 const modeLabel = (m: string): string =>
   ({ digest: '确定性瘦身', oneshot: '单次摘要', subagent: '子 agent' })[m] || m;
@@ -628,7 +631,7 @@ onBeforeUnmount(() => {
                   {{ fmtAt(r.at) }} · {{ modeLabel(r.mode) }} · {{ fmtTok(r.beforeTokens) }} →
                   {{ fmtTok(r.afterTokens) }}
                   <b class="ctx-history-saved">省 {{ savedPct(r) }}</b
-                  ><template v-if="r.durationMs > 0"> · {{ (r.durationMs / 1000).toFixed(1) }}s</template
+                  ><template v-if="r.durationMs > 0"> · {{ fmtDur(r.durationMs) }}</template
                   ><template v-if="r.inflated"> · 已回滚</template>
                 </span>
               </div>
