@@ -308,6 +308,45 @@ export interface WailsMemorySnapshot {
   global: WailsMemoryFile;
 }
 
+/** 上下文构成里的一项(system / 工具 schema / 摘要块 / 一条消息) */
+export interface WailsContextInspectItem {
+  /** system=常驻提示词;tools=工具 schema 汇总;summary=已压缩摘要;其余为消息角色 */
+  kind: 'system' | 'tools' | 'summary' | 'user' | 'assistant' | 'tool' | string;
+  /** 展示名(「工具结果 read」…) */
+  label: string;
+  /** 估算 token */
+  tokens: number;
+  /** 字符数(schema 汇总项为 0) */
+  chars: number;
+  /** 单行预览 */
+  preview: string;
+}
+
+/** 当前上下文占用概况 + 构成清单(上下文面板「上下文」tab) */
+export interface WailsContextInspect {
+  model: string;
+  /** 上下文窗口 */
+  limit: number;
+  /** 压缩阈值(%) */
+  thresholdPct: number;
+  /** 触发线 = limit × 阈值% */
+  triggerTokens: number;
+  /** 固定开销 = system prompt + 工具 schema */
+  fixedTokens: number;
+  systemTokens: number;
+  schemaTokens: number;
+  messageTokens: number;
+  totalTokens: number;
+  messageCount: number;
+  /** 本次可被压缩的条数 */
+  compactable: number;
+  /** 保底保留(活跃区)条数 */
+  retained: number;
+  items: WailsContextInspectItem[];
+  /** 没有任何消息(新对话) */
+  empty: boolean;
+}
+
 /** UI 状态存储(localStorage 的后端替代):一次性读取的全部键值 */
 export interface WailsUIStateSnapshot {
   values: Record<string, string>;
@@ -463,6 +502,15 @@ declare global {
             model: string;
             durationMs: number;
           }>;
+          /** 查看当前上下文:固定开销 + 逐条消息的估算占用与预览(只读) */
+          InspectContext: (req: {
+            convId: string;
+            history: WailsChatMessage[];
+            compactedSummary: string;
+            compactedCount: number;
+            model: string;
+            maxContextTokens: number;
+          }) => Promise<WailsContextInspect>;
           /** 整体覆盖一份文件(空内容 = 清空;记忆超体积上限或非法 scope 会 reject) */
           SaveMemory: (
             convId: string,

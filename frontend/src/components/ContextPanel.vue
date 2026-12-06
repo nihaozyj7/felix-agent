@@ -12,13 +12,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import Portal from './Portal.vue';
 import { CloseIcon } from './icons';
-import type { WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
+import type { WailsContextInspect, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 
 const props = defineProps<{
   convId: string;
   onClose: () => void;
   /** 手动压缩上下文:交给压缩子 agent,返回摘要与覆盖条数 */
   onCompress?: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
+  /** 查看当前上下文构成(只读) */
+  onInspect?: () => Promise<WailsContextInspect>;
 }>();
 
 type Scope = 'agents' | 'project' | 'global';
@@ -30,11 +32,11 @@ const fileTabs: { scope: Scope; label: string; hint: string }[] = [
   { scope: 'global', label: '全局记忆', hint: 'global_memory.md:所有对话共享' },
 ];
 
-/* 「压缩」不是一份文件,而是手动触发一次上下文压缩——它不需要草稿与保存,
+/* 「上下文」不是一份文件,而是这个对话的用量与构成——它不需要草稿与保存,
  * 所以单独成 tab、单独渲染(见模板里的 v-if),不进 drafts。 */
 const tabs: { scope: TabKey; label: string; hint: string }[] = [
   ...fileTabs,
-  { scope: 'compact', label: '压缩', hint: '把已经不用的旧回合交给压缩子 agent 整理成纪要' },
+  { scope: 'compact', label: '上下文', hint: '当前上下文占用了多少、都由什么组成,以及手动压缩' },
 ];
 
 const snap = ref<WailsMemorySnapshot | null>(null);
@@ -123,6 +125,44 @@ const load = async () => {
   }
 };
 
+/* 上下文构成(「上下文」tab):只读展示「这一轮到底发了什么、各自吃了多少」。
+ * 切到该 tab 时向后端取一次,压缩成功后重取(压缩会改动摘要块与历史)。 */
+const inspect = ref<WailsContextInspect | null>(null);
+const inspectError = ref('');
+const inspectBusy = ref(false);
+
+const loadInspect = async () => {
+  if (!props.onInspect || inspectBusy.value) return;
+  inspectBusy.value = true;
+  inspectError.value = '';
+  try {
+    inspect.value = await props.onInspect();
+  } catch (e) {
+    inspectError.value = String((e as Error)?.message || e);
+  } finally {
+    inspectBusy.value = false;
+  }
+};
+
+/** token 展示:过千折成 k,清单里一列对齐才不会忽长忽短 */
+const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** 占用百分比(相对上下文窗口) */
+const usedPct = computed(() => {
+  const v = inspect.value;
+  if (!v || v.limit <= 0) return 0;
+  return Math.min(100, Math.round((v.totalTokens / v.limit) * 1000) / 10);
+});
+
+/** 已到压缩触发线(与引擎的判定同口径) */
+const overThreshold = computed(() => {
+  const v = inspect.value;
+  return !!v && v.triggerTokens > 0 && v.totalTokens >= v.triggerTokens;
+});
+
+const kindLabel = (k: string): string =>
+  ({ system: '系统', tools: '工具', summary: '摘要', user: '用户', assistant: '助手', tool: '工具' })[k] || k;
+
 /* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
 let closeArmed = false;
 
@@ -140,6 +180,7 @@ const runCompress = async (quality: 'quality' | 'max') => {
   try {
     const r = await props.onCompress(quality);
     compressDone.value = `已压缩:整理 ${r.coveredCount} 条历史,摘要 ${r.summary.length} 字(下一次发送起生效)`;
+    void loadInspect();
   } catch (e) {
     compressError.value = String((e as Error)?.message || e);
   } finally {
@@ -153,6 +194,7 @@ const switchTab = (scope: TabKey) => {
   hint.value = '';
   compressError.value = '';
   closeArmed = false;
+  if (scope === 'compact') void loadInspect();
 };
 
 /** 丢弃草稿,回到该份记忆已保存的内容 */
@@ -249,11 +291,63 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </button>
         </div>
         <div v-if="loadError" class="mem-empty">{{ loadError }}</div>
-        <!-- 「压缩」tab:不是一份文件,而是手动触发一次上下文压缩(两档压缩率) -->
+        <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩 -->
         <div v-else-if="active === 'compact'" class="settings-body">
-          <div class="mem-compact">
+          <div class="ctx-scroll">
+            <!-- 概要:总占用 / 窗口 / 阈值刻度 / 三块明细 -->
+            <div class="ctx-overview">
+              <div class="ctx-head">
+                <span class="ctx-usage">
+                  <b>{{ fmtTok(inspect?.totalTokens ?? 0) }}</b>
+                  <span class="ctx-usage-sub">
+                    / {{ fmtTok(inspect?.limit ?? 0) }} token · {{ usedPct }}%<template v-if="inspect?.model">
+                      · {{ inspect.model }}</template
+                    >
+                  </span>
+                </span>
+                <div class="flex-1"></div>
+                <span v-if="overThreshold" class="ctx-badge">已到压缩阈值</span>
+                <button
+                  class="btn-outline"
+                  :disabled="inspectBusy || !onInspect"
+                  title="重新读取当前上下文(压缩或发送后数字会变)"
+                  @click="loadInspect"
+                >
+                  {{ inspectBusy ? '读取中…' : '刷新' }}
+                </button>
+              </div>
+              <div class="ctx-bar" :title="`已用 ${fmtTok(inspect?.totalTokens ?? 0)} / ${fmtTok(inspect?.limit ?? 0)} token`">
+                <div class="ctx-bar-fill" :class="{ 'is-over': overThreshold }" :style="{ width: usedPct + '%' }"></div>
+                <div
+                  v-if="inspect && inspect.thresholdPct > 0"
+                  class="ctx-bar-mark"
+                  :style="{ left: Math.min(100, inspect.thresholdPct) + '%' }"
+                  :title="`压缩阈值 ${inspect.thresholdPct}%`"
+                ></div>
+              </div>
+              <div v-if="inspect" class="ctx-meta">
+                <span>固定开销 {{ fmtTok(inspect.fixedTokens) }}(提示词 {{ fmtTok(inspect.systemTokens) }} · 工具 {{ fmtTok(inspect.schemaTokens) }})</span>
+                <span>消息 {{ fmtTok(inspect.messageTokens) }} · {{ inspect.messageCount }} 条</span>
+                <span>可压缩 {{ inspect.compactable }} 条 / 保留 {{ inspect.retained }} 条</span>
+                <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTok(inspect.triggerTokens) }}</span>
+              </div>
+            </div>
+            <div v-if="inspectError" class="mem-note is-error">{{ inspectError }}</div>
+            <!-- 构成清单:system prompt → 工具 schema → 摘要块 → 逐条消息,顺序即发送顺序 -->
+            <div v-else-if="inspect && inspect.items.length" class="ctx-list">
+              <div v-for="(it, i) in inspect.items" :key="i" class="ctx-item">
+                <span class="ctx-kind" :class="'is-' + it.kind">{{ kindLabel(it.kind) }}</span>
+                <span class="ctx-label">{{ it.label }}</span>
+                <span class="ctx-preview" :title="it.preview || it.label">{{ it.preview }}</span>
+                <span class="ctx-tok">{{ fmtTok(it.tokens) }}</span>
+              </div>
+            </div>
+            <div v-else class="mem-note">
+              {{ inspectBusy ? '正在读取当前上下文…' : '当前对话还没有可发送的内容(新对话只有固定开销)' }}
+            </div>
+            <div class="mem-compact">
             <p class="mem-compact-desc">
-              把当前对话里已经不用的旧回合,交给压缩子 agent 整理成纪要:它会逐段读完原文、写笔记,
+              上面清单里「可压缩 N 条」就是下面按钮要处理的部分:交给压缩子 agent 逐段读完原文、写笔记,
               再把结论汇总成摘要替换掉这些旧内容。已被压缩过的部分不会重复处理。
             </p>
             <p class="mem-compact-desc">
@@ -283,6 +377,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </div>
             <div v-else-if="compressError" class="mem-note is-error">{{ compressError }}</div>
             <div v-else-if="compressDone" class="mem-note is-hint">{{ compressDone }}</div>
+            </div>
           </div>
         </div>
         <div v-else class="settings-body">
@@ -429,6 +524,143 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   justify-content: center;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+/* 「上下文」tab:概览 → 构成清单 → 压缩操作三段。整段可滚动:清单可能上百条,
+ * 弹层高度固定,靠内部滚动而不是把弹层撑长 */
+.ctx-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 概览 = 弹层底(--pane)上的一张 --bg 卡片,与设置里的 .section 同一层次语言 */
+.ctx-overview {
+  margin: 8px 20px 4px;
+  padding: 12px 14px;
+  border-radius: var(--card-radius);
+  background: var(--bg);
+}
+.ctx-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ctx-usage {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.ctx-usage b {
+  font-size: 1.15em;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.ctx-usage-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 已达阈值:与状态栏的警示同色,而不是新造一个红 */
+.ctx-badge {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.ctx-bar {
+  position: relative;
+  height: 6px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: var(--default);
+  overflow: hidden;
+}
+.ctx-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--status);
+  transition: width 0.2s;
+}
+.ctx-bar-fill.is-over {
+  background: var(--warning);
+}
+/* 阈值刻度:细线画在设置值上(与状态栏同口径:窗口 × 阈值%) */
+.ctx-bar-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--text-secondary);
+  opacity: 0.7;
+}
+.ctx-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* 构成清单:一行一项,预览单行省略(全文看 toolcache / 工作区) */
+.ctx-list {
+  padding: 4px 20px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--ctrl-radius);
+  font-size: 12px;
+}
+.ctx-item:hover {
+  background: var(--hover-overlay);
+}
+.ctx-kind {
+  flex: none;
+  width: 34px;
+  text-align: center;
+  font-size: 10.5px;
+  padding: 1px 0;
+  border-radius: var(--xs-radius);
+  color: var(--text-secondary);
+  background: var(--bg);
+}
+.ctx-kind.is-system,
+.ctx-kind.is-tools,
+.ctx-kind.is-summary {
+  color: var(--status);
+}
+.ctx-label {
+  flex: none;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-preview {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.ctx-tok {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  font-size: 11.5px;
 }
 
 /* 「压缩」tab:一段说明 + 两档按钮(保留质量 / 极致压缩)。

@@ -1187,32 +1187,48 @@ const sendPrompt = (
   );
 };
 
-/** 手动压缩当前对话上下文(上下文面板的「压缩」tab)。
- *  输入是「当前实际上下文」:历史里已被压缩掉的部分由 compactedCount 跳过,
- *  后端只把这部分落盘交给压缩子 agent;成功后把新摘要写回会话,下一次发送即生效。 */
-const compressContext = async (quality: 'quality' | 'max') => {
-  const convId = activeId.value;
-  const conv = conversations.value.find((c) => c.id === convId);
-  const api = window.go?.main?.App;
-  if (!convId || !conv) throw new Error('当前没有打开的对话,无法压缩上下文');
-  if (!api?.CompressContext) throw new Error('桌面端没有压缩接口(前端与 exe 版本不一致)');
+/** 组装「当前实际上下文」载荷:手动压缩与上下文查看共用同一份口径,
+ *  两处若各拼一套,面板显示的东西和压缩真正处理的东西就会不一致。
+ *  历史里已被压缩掉的部分由 compactedCount 跳过,后端只处理剩下的部分。 */
+const contextPayload = (convId: string, conv: { messages: ChatMessage[]; compacted?: { summary: string; count: number } }) => {
   const history = toHistory(conv.messages);
   const prev =
     conv.compacted && conv.compacted.count > 0
       ? { summary: conv.compacted.summary || '', count: Math.min(conv.compacted.count, history.length) }
       : { summary: '', count: 0 };
-  const res = await api.CompressContext({
+  return {
     convId,
     history,
     compactedSummary: prev.summary,
     compactedCount: prev.count,
     model: model.value,
     maxContextTokens: resolveContextLimit(model.value, settings.value.modelContexts),
-    quality,
-  });
+  };
+};
+
+/** 手动压缩当前对话上下文(上下文面板的「上下文」tab)。
+ *  成功后把新摘要写回会话,下一次发送即生效。 */
+const compressContext = async (quality: 'quality' | 'max') => {
+  const convId = activeId.value;
+  const conv = conversations.value.find((c) => c.id === convId);
+  const api = window.go?.main?.App;
+  if (!convId || !conv) throw new Error('当前没有打开的对话,无法压缩上下文');
+  if (!api?.CompressContext) throw new Error('桌面端没有压缩接口(前端与 exe 版本不一致)');
+  const payload = contextPayload(convId, conv);
+  const res = await api.CompressContext({ ...payload, quality });
   /* 覆盖条数累加:下次发送时后端按这个数字跳过已压段,与自动压缩完全同一口径 */
-  patchConv(convId, { compacted: { summary: res.summary, count: prev.count + res.coveredCount } });
+  patchConv(convId, { compacted: { summary: res.summary, count: payload.compactedCount + res.coveredCount } });
   return res;
+};
+
+/** 查看当前上下文:固定开销 + 逐条消息的估算占用(只读,不改动对话) */
+const inspectContext = async () => {
+  const convId = activeId.value;
+  const conv = conversations.value.find((c) => c.id === convId);
+  const api = window.go?.main?.App;
+  if (!convId || !conv) throw new Error('当前没有打开的对话');
+  if (!api?.InspectContext) throw new Error('桌面端没有上下文查看接口(前端与 exe 版本不一致)');
+  return api.InspectContext(contextPayload(convId, conv));
 };
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
@@ -2037,6 +2053,7 @@ const toggleTheme = () =>
       :on-continue="continueReply"
       :on-open-path="openPath"
       :on-compress-context="compressContext"
+      :on-inspect-context="inspectContext"
     />
   </div>
   <StatusBar
