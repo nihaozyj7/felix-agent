@@ -11,10 +11,11 @@
  *   - 上下文面板「上下文」tab → inline(不要遮罩与定位外壳)。
  */
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { CompactRunState } from '../types';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { CompressIcon } from './icons';
+import CompactLog from './CompactLog.vue';
 
 const props = defineProps<{
   run: CompactRunState;
@@ -70,40 +71,8 @@ const stateBadge = computed(() => {
 });
 const canCancel = computed(() => running.value && props.run.source === 'manual' && !!props.onCancel);
 
-/* 过程日志:自动滚到底。用户要求「每次发生请求、干了什么、输出了什么都在下方显示并且自动滚屏」,
- * 所以只要行数变化就跟到底部(用户自己往上翻时不打扰:只在贴底时跟随)。 */
-const logEl = ref<HTMLElement | null>(null);
-let stick = true;
-const onLogScroll = () => {
-  const el = logEl.value;
-  if (el) stick = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-};
-watch(
-  () => props.run.logs.length,
-  async () => {
-    if (!logEl.value) return;
-    await nextTick();
-    const el = logEl.value;
-    if (el && stick) el.scrollTop = el.scrollHeight;
-  }
-);
-watch(
-  running,
-  async (v) => {
-    if (v && logEl.value) {
-      await nextTick();
-      if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
-    }
-  }
-);
-
-/** 日志行首的 mm:ss(相对起始时刻,和界面上「已用 Ns」同一个口径) */
-const stamp = (at: number): string => {
-  const d = Math.max(0, Math.round((at - props.run.startedAt) / 1000));
-  const m = Math.floor(d / 60);
-  const s = d % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-};
+/* 过程日志(CompactLog)自己负责倒序与容器:新的插入到最上边,
+ * 所以这里不需要自动滚屏逻辑(滚屏会把用户刚看到的最新一行推走)。 */
 </script>
 
 <template>
@@ -157,26 +126,14 @@ const stamp = (at: number): string => {
     <!-- 当前阶段一句话(与下面的过程日志互补:这里是「现在」,日志是「刚刚发生了什么」) -->
     <div class="text-[11px] leading-5 text-text break-words">{{ run.text || '正在准备压缩…' }}</div>
 
-    <!-- 过程日志:每次请求 / 工具调用 / 输出一行,自动滚到底 -->
+    <!-- 过程日志:每次请求 / 工具调用 / 输出一行,最新的在最上边 -->
     <div class="flex flex-col gap-1">
       <div class="flex items-center gap-2 text-[11px] text-text-secondary">
         <span>压缩过程</span>
         <div class="flex-1"></div>
         <span class="num mono">{{ run.logs.length }} 行</span>
       </div>
-      <div
-        ref="logEl"
-        class="cp-log"
-        role="log"
-        aria-label="压缩过程日志"
-        @scroll="onLogScroll"
-      >
-        <div v-if="!run.logs.length" class="cp-log-line text-text-secondary">等待子 agent 的第一次请求…</div>
-        <div v-for="(l, i) in run.logs" :key="i" class="cp-log-line">
-          <span class="cp-log-time num mono">{{ stamp(l.at) }}</span>
-          <span class="cp-log-text">{{ l.text }}</span>
-        </div>
-      </div>
+      <CompactLog :logs="run.logs" :started-at="run.startedAt" />
     </div>
 
     <!-- 终态结果:清理条数 / 覆盖历史 / 摘要字数 -->
@@ -196,33 +153,3 @@ const stamp = (at: number): string => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.cp-log {
-  max-height: 200px;
-  overflow-y: auto;
-  padding: 6px 8px;
-  border-radius: var(--ctrl-radius);
-  background: var(--default);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.cp-log-line {
-  font-size: 11px;
-  line-height: 16px;
-  display: flex;
-  gap: 6px;
-  word-break: break-word;
-}
-.cp-log-time {
-  flex: none;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.cp-log-text {
-  flex: 1;
-  min-width: 0;
-  white-space: pre-wrap;
-}
-</style>

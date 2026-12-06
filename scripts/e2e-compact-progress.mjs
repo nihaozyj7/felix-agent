@@ -112,21 +112,53 @@ const injectJS = `(async () => {
   }
   LOG('messages ' + ((document.querySelectorAll('.msg-row, .msg') || []).length));
 
-  /* ---- 1) 点压缩后面板换成过程视图(压缩中,请等待 + 转动圈 + 过程日志) ---- */
+  /* ---- 1) 点压缩后:顶部概要卡与按钮原地不动 + 按钮变「压缩中…」+ 下方逐条追加日志 ---- */
   if (!(await openPanel())) { LOG('no-panel'); return; }
   const q = [...dlg().querySelectorAll('button')].find((el) => norm(el.innerText) === '保留质量');
   if (!q) { LOG('no-compress-btn'); return; }
+  /* 压缩前的顶部几何:压缩开始后这一块必须一动不动(用户报的就是它被整块换掉了) */
+  const geoBefore = (() => {
+    const ov = dlg().querySelector('.ctx-overview');
+    const acts = dlg().querySelector('.ctx-actions');
+    const rb = (el) => { const r = el?.getBoundingClientRect(); return r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width)] : null; };
+    return { overview: rb(ov), actions: rb(acts) };
+  })();
   q.click();
-  await sleep(1200);
+  await sleep(1500);
   const body = dlg()?.querySelector('.settings-body');
   const proc = body?.innerText || '';
   const logLines = [...(body?.querySelectorAll('.cp-log-line') || [])].map((el) => norm(el.innerText));
+  const geoAfter = (() => {
+    const ov = dlg()?.querySelector('.ctx-overview');
+    const acts = dlg()?.querySelector('.ctx-actions');
+    const rb = (el) => { const r = el?.getBoundingClientRect(); return r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width)] : null; };
+    return { overview: rb(ov), actions: rb(acts) };
+  })();
+  /* 日志新的在最上边:取前两行的行首 mm:ss,第一行不该比第二行早 */
+  const stamps = logLines.slice(0, 3).map((l) => {
+    const m = l.match(/^(\d{2}):(\d{2})/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+  });
+  /* 日志框的几何:要撑满下方剩余高度,且不越出弹层(滚动发生在它内部) */
+  const logBox = body?.querySelector('.cp-log');
+  const lr = logBox?.getBoundingClientRect();
+  const dr = dlg()?.getBoundingClientRect();
+  const logBoxRect = lr && dr
+    ? { h: Math.round(lr.height), w: Math.round(lr.width), overflowBottom: Math.round(lr.bottom - dr.bottom) }
+    : null;
   LOG('panel-progress ' + JSON.stringify({
     hasWaiting: /压缩中,请等待/.test(proc),
     hasSpinner: !!body?.querySelector('.animate-spin'),
     hasLogBox: !!body?.querySelector('.cp-log'),
     logLines,
     hasStop: [...dlg().querySelectorAll('button')].some((el) => norm(el.innerText) === '停止压缩'),
+    geoBefore,
+    geoAfter,
+    pinnedSame: JSON.stringify(geoBefore) === JSON.stringify(geoAfter),
+    compressBtnText: [...dlg().querySelectorAll('.ctx-actions button')].map((el) => norm(el.innerText)),
+    newestFirst: stamps.length >= 2 ? stamps[0] >= stamps[1] : null,
+    logBoxRect,
+    overviewStillThere: !!dlg()?.querySelector('.ctx-pinned .ctx-overview'),
     text: norm(proc).slice(0, 200),
   }));
 
@@ -284,7 +316,7 @@ try {
     throw new Error(`等待超时:${what}`);
   };
 
-  /* 1) 面板压缩过程视图:压缩中,请等待 + 转动圈 + 过程日志框 */
+  /* 1) 面板:顶部不动 + 按钮变「压缩中…」+ 下方过程日志 */
   const panelLine = await waitFor((l) => l.startsWith('panel-progress '), '面板压缩过程视图');
   const panel = JSON.parse(panelLine.slice('panel-progress '.length));
   if (!panel.hasWaiting) failures.push(`面板里没有「压缩中,请等待」: ${panelLine}`);
@@ -292,6 +324,25 @@ try {
   if (!panel.hasLogBox) failures.push(`面板里没有过程日志框(.cp-log): ${panelLine}`);
   if (!(panel.logLines || []).length) failures.push(`过程日志是空的(黑箱回归): ${panelLine}`);
   if (!panel.hasStop) failures.push(`压缩中面板里没有「停止压缩」按钮: ${panelLine}`);
+  /* 用户要求:压缩开始后上方那排按钮不要动,压缩按钮自己变成压缩中的状态 */
+  if (!panel.pinnedSame) {
+    failures.push(`压缩后顶部概要卡/按钮位置变了(应原地不动): ${JSON.stringify({ before: panel.geoBefore, after: panel.geoAfter })}`);
+  }
+  if (!panel.overviewStillThere) failures.push(`压缩中概要卡消失了(应始终在固定区): ${panelLine.slice(0, 300)}`);
+  if (!(panel.compressBtnText || []).includes('压缩中…')) {
+    failures.push(`被点的压缩按钮没变成「压缩中…」: ${JSON.stringify(panel.compressBtnText)}`);
+  }
+  /* 新的请求插入到最上边 */
+  if (panel.newestFirst === false) {
+    failures.push(`过程日志不是「新的在最上边」: ${JSON.stringify(panel.logLines.slice(0, 3))}`);
+  }
+  /* 日志区要撑满下方剩余高度、不越出弹层 */
+  const lbr = panel.logBoxRect;
+  if (!lbr) failures.push(`过程日志框没有尺寸(没渲染出来): ${panelLine.slice(0, 200)}`);
+  else {
+    if (!(lbr.h > 120)) failures.push(`过程日志框太矮(${lbr.h}px),没撑满下方区域: ${JSON.stringify(lbr)}`);
+    if (lbr.overflowBottom > 0) failures.push(`过程日志框越出弹层底部 ${lbr.overflowBottom}px: ${JSON.stringify(lbr)}`);
+  }
 
   /* 2) 关闭确认层:只有两个选择(用户明确要求) */
   const askLine = await waitFor((l) => l.startsWith('close-ask '), '关闭确认层');
