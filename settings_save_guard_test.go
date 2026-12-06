@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -84,6 +85,38 @@ func TestSaveConfigAllowsBlankOnEmpty(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(mustSettingsDir(t), settingsFile)); err != nil {
 		t.Fatalf("应写出 settings.json: %v", err)
+	}
+}
+
+// TestSaveConfigKeepsStartMode 启动模式必须真正落盘:Settings 结构体里缺字段时
+// JSON 会静默丢弃该键,前端改完「恢复上次的对话」保存一次就变回「打开新对话」。
+func TestSaveConfigKeepsStartMode(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	saveGuardFixture(t, a)
+
+	cfg := a.loadSettings()
+	cfg.StartMode = "last"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(mustSettingsDir(t), settingsFile))
+	if err != nil {
+		t.Fatalf("读 settings.json 失败: %v", err)
+	}
+	if !strings.Contains(string(raw), `"startMode": "last"`) {
+		t.Fatalf("settings.json 未写出 startMode:\n%s", raw)
+	}
+	if got := a.loadSettings().StartMode; got != "last" {
+		t.Fatalf("启动模式未持久化,回读为 %q", got)
+	}
+	// 非法值(含零值)一律回退 new
+	cfg.StartMode = "whatever"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+	if got := a.loadSettings().StartMode; got != "new" {
+		t.Fatalf("非法启动模式应回退 new,实际 %q", got)
 	}
 }
 

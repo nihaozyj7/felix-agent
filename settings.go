@@ -53,9 +53,13 @@ type Settings struct {
 	// 小窗口模型反而更慢更依赖分段。不满足时自动回退当前对话模型(见
 	// resolveCompactionModel),不是静默选用。候选集限定为 Models。
 	CompactModel string `json:"compactModel"`
-	Theme        string `json:"theme"`      // "dark" | "light"
+	Theme             string `json:"theme"`         // "dark" | "light"
 	FontFamily        string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed     bool   `json:"codeCollapsed"` // 代码块默认折叠
+	// 启动模式:"new" = 打开新对话(默认) | "last" = 恢复上次关闭时的对话。
+	// 字段必须存在于本结构体:缺了它 JSON 序列化/反序列化会静默丢弃该键(前端
+	// 改完设置一次落盘就变回默认值,曾表现为「启动模式保存不住」)。
+	StartMode string `json:"startMode"`
 	/* ---- 外观(设置重设计 v2:界面字号与气泡字号分离) ---- */
 	UIFontSize     int `json:"uiFontSize"`     // 界面字号(px):窗口、侧栏、设置界面
 	BubbleFontSize int `json:"bubbleFontSize"` // 气泡字号(px):仅聊天气泡与历史列表
@@ -119,6 +123,7 @@ func defaultSettings() Settings {
 	return Settings{
 		APIServer:      "https://api.deepseek.com/v1",
 		Theme:          "dark",
+		StartMode:      "new", // 默认打开新对话(旧配置缺该字段时也走这里)
 		UIFontSize:     14,
 		BubbleFontSize: 15,
 		Language:       "中文",
@@ -243,6 +248,12 @@ func normalizeDisplaySettings(cfg *Settings) {
 	}
 	if cfg.HistoryLimit < 0 {
 		cfg.HistoryLimit = 0
+	}
+	// 启动模式:仅接受 new/last,其余(含旧配置缺字段的零值)回退 new
+	switch cfg.StartMode {
+	case "last":
+	default:
+		cfg.StartMode = "new"
 	}
 	// 回复语言:空值/空白回退默认中文
 	if strings.TrimSpace(cfg.Language) == "" {
