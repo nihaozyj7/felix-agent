@@ -22,6 +22,7 @@ cd frontend; npm run build  # 前端类型检查(vue-tsc)+ 生产构建
 cd frontend; npm run dev    # 仅预览 UI(无 window.go,不可对话)
 node scripts/e2e-picker-default.mjs  # 端到端:点模型默认取第二档思考程度(先 wails build -o felix-verify.exe)
 node scripts/e2e-sidebar-elapsed.mjs # 端到端:执行中的对话项右侧显示实时耗时 mm:ss、结束后回到对话时间
+node scripts/e2e-tool-file-preview.mjs # 端到端:工具详情「读取的文件」查看/预览(文本+图片)+ 交付卡片图片预览
 node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层标签在标题栏内贴左、关闭按钮贴右,且与设置弹层同骨架(尺寸/标题栏/胶囊标签/按钮逐项比对计算样式)
 node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/消失,以及窄窗口下弹出面板完整留在视口内
 felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编辑器/其它客户端接入
@@ -61,7 +62,7 @@ felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编�
 - `stream.go` / `thinking_caps.go` — SSE 流式(`chat:stream` 事件带全局 `seq`)。**思考档位由 `agent/stream.go` 的 `thinkingCapsRules`(前端可选档位)与 `thinkingStrengthRules`(下发参数)共同决定,改一处必须同步另一处**,`agent/thinking_caps_test.go` 校验。
 - `settings.go` / `dpapi_windows.go` / `uistate.go` — 设置持久化(密钥 DPAPI 加密)、前端状态镜像。
 - `perfmon/` + `perf_setup.go` + `frontend/src/utils/perfProbe.ts` — 卡顿诊断:后端只记异常(慢操作、CPU/内存采样、goroutine 转储),前端探针测 longtask/loopLag/帧率(帧率以**本机基线**判定,且判定必须放定时器里——rAF 在主线程被饿死时根本不执行);`Ctrl+Alt+P` 手动快照。用户报「卡了」时先读 `%AppData%\Felix\logs\perf-*.jsonl`。上下文类问题(占用超预期、估算偏差、压缩收益)用 `go run ./cmd/ctxreport` 分析同目录的 `ctx-*.jsonl`。
-- `openpath.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。
+- `openpath.go` / `file_preview.go` / `htmlpreview.go` / `fonts_windows.go` — 气泡路径点击打开、交付卡片预览、系统字体列表。图片/文本能否在程序内查看由宿主判定(魔数说了算):`PreviewConversationFile`(工具读过的文件,按对话工作区解析相对路径)、`ImagePreview`(查看大图 data URI)。前端只用扩展名挑按钮文案,**类型一律以回传的 `kind` 为准**(text → TextPreview、image → ImagePreview、other → 系统默认程序)。
 - `plan.go` / `components/PlanPanel.vue` / `composables/usePlanTasks.ts` — 任务面板:工作区根 `plan.md`(coding 技能的待办清单)存在时,状态栏出现「任务 done/total」入口,点开是只读清单;**清理由宿主做**:用户发新消息时(`StartStream` 里 `cleanupFinishedPlan`)若发现每条都已勾选就删掉它,不靠模型自觉(模型收尾常忘,残留清单会让下一轮技能读到「全部 [x]」而跳过拆分);文件不存在后入口与面板自动消失(前端 3 秒轮询 `ReadPlanTasks`)。**只读**:面板不回写文件、`plan.md` 也不进 system prompt(它描述本轮进度,不是长期事实)。状态栏/顶栏的弹出面板位置一律走 `composables/useViewportPanel`(fixed + 按按钮矩形与视口尺寸钳制),**不要写 `absolute right-0`**——那是相对触发按钮,而按钮不在窗口右端,窗口一窄面板就整块跑到窗口外。
 - `acp/` + `acp_bridge.go` — ACP(Agent Client Protocol v1)agent 侧:`felix --acp` 不建窗口,stdio 行分隔 JSON-RPC,被编辑器(Zed 等)当 agent 调用。`acp/` 只管分帧与方法分发(`initialize`/`session/new`/`session/prompt`/`session/cancel`),一轮 prompt 由 `acp_bridge.go` 接现有 `StartStream`,`session/new` 的 cwd 登记为该对话工作区(写工具落用户项目目录)。**无窗口环境下没有前端**:工具授权改走 `session/request_permission`(客户端回 -32601 即放行),表单与循环检测直接降级(`App.acpHooks`,nil = GUI 行为);stdout 只能有 JSON-RPC,日志一律 stderr。
 - `workspace_files.go` / `frontend/src/utils/slashCommands.ts` / `components/ComposerHints.vue` — 输入框 `/` 指令(初始化 / 更新 AGENTS.md)与 `@` 引用当前对话工作区文件:`@` 的候选清单由后端 `ListWorkspaceFiles` 一次取全、前端本地过滤,选中后走既有附件链路(`onDropPaths`→`classifyPaths`);`/` 选中后把提示词填进输入框(不自动发送),提示词是**用户消息模板**,不进 `prompts/default.md`(那是 system prompt)。
