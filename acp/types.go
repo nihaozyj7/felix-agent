@@ -23,7 +23,9 @@ type PromptCapabilities struct {
 	EmbeddedContext bool `json:"embeddedContext"`
 }
 
-// MCPCapabilities agent 能否接入客户端下发的 MCP server(本实现不用,全 false)。
+// MCPCapabilities agent 能否接入客户端下发的 MCP server。
+// 协议里 stdio 型无需声明(command 拉起进程即可),这两个开关只针对远程传输:
+// 客户端据它决定 session/new 的 mcpServers 里能不能放 http / sse 型。
 type MCPCapabilities struct {
 	HTTP bool `json:"http"`
 	SSE  bool `json:"sse"`
@@ -51,11 +53,30 @@ type InitializeParams struct {
 	ClientInfo         *Implementation `json:"clientInfo,omitempty"`
 }
 
+// EnvVar MCP server 配置里的一个键值对(协议里 env / headers 的形式)。
+type EnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// MCPServer 客户端在 session/new 里下发的 MCP server(协议 McpServer 的联合体)。
+// Type 为空等价于 stdio(用 Command/Args/Env);"http" / "sse" 用 URL/Headers。
+type MCPServer struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type,omitempty"`
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Env     []EnvVar `json:"env,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Headers []EnvVar `json:"headers,omitempty"`
+}
+
 // NewSessionParams session/new 的请求参数。
-// MCP servers 由 Felix 自己的设置决定,客户端下发的一律忽略。
+// McpServers 是客户端随会话下发的 server:与 Felix 自己设置里的 server 合并使用
+// (同名时以用户设置里的为准),不写入 settings.json。
 type NewSessionParams struct {
-	Cwd        string            `json:"cwd"`
-	McpServers []json.RawMessage `json:"mcpServers,omitempty"`
+	Cwd        string      `json:"cwd"`
+	McpServers []MCPServer `json:"mcpServers,omitempty"`
 }
 
 // NewSessionResult session/new 的响应。

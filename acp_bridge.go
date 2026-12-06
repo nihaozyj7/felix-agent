@@ -104,7 +104,70 @@ func (h *acpHost) NewSession(_ context.Context, p acp.NewSessionParams) (string,
 	h.mu.Lock()
 	h.sessions[convId] = s
 	h.mu.Unlock()
+	// 客户端随会话下发的 MCP server(stdio/http/sse):登记进 MCP 管理器,
+	// 本会话的工具列表里随后就有它们的工具。同名以用户设置里的为准(见 App.mcpServers)。
+	if cfgs := acpMCPServerConfigs(p.McpServers); len(cfgs) > 0 {
+		h.app.AttachClientMCPServers(cfgs)
+	}
 	return convId, nil
+}
+
+// acpMCPServerConfigs 把协议里的 mcpServers 转成 Felix 自己的 server 配置。
+// 非法项(空名、stdio 缺 command、http/sse 缺 url、未知类型)逐条丢弃并记日志:
+// 一个坏条目不该让整次 session/new 失败——会话照常可用,只是少了那个 server。
+func acpMCPServerConfigs(list []acp.MCPServer) []MCPServerConfig {
+	out := make([]MCPServerConfig, 0, len(list))
+	for _, s := range list {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			log.Printf("ACP mcpServers: 丢弃一个没有名字的 server")
+			continue
+		}
+		typ := strings.ToLower(strings.TrimSpace(s.Type))
+		if typ == "" {
+			typ = "stdio" // 协议:省略 type 即 stdio
+		}
+		sc := MCPServerConfig{Name: name, Type: typ, Enabled: true}
+		switch typ {
+		case "stdio":
+			cmd := strings.TrimSpace(s.Command)
+			if cmd == "" {
+				log.Printf("ACP mcpServers: server %q 是 stdio 型但缺少 command,已丢弃", name)
+				continue
+			}
+			sc.Command, sc.Args = cmd, s.Args
+			sc.Env = envVarMap(s.Env)
+		case "http", "streamable-http", "sse":
+			url := strings.TrimSpace(s.URL)
+			if url == "" {
+				log.Printf("ACP mcpServers: server %q 缺少 url,已丢弃", name)
+				continue
+			}
+			sc.URL, sc.Headers = url, envVarMap(s.Headers)
+		default:
+			log.Printf("ACP mcpServers: server %q 的类型 %q 不支持,已丢弃", name, s.Type)
+			continue
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
+// envVarMap 把协议里的 [{name,value}] 列表转成 map(空名字项忽略)。
+func envVarMap(vars []acp.EnvVar) map[string]string {
+	if len(vars) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(vars))
+	for _, v := range vars {
+		if k := strings.TrimSpace(v.Name); k != "" {
+			m[k] = v.Value
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // normalizeSessionCwd 校验并规范化客户端给的工作目录。
