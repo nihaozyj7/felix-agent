@@ -117,7 +117,7 @@ const codeLineViews = computed(() =>
   </figure>
 
   <Portal v-if="viewerOpen">
-    <div class="overlay" @click="viewerOpen = false">
+    <div class="overlay" v-dismiss="() => (viewerOpen = false)">
       <div class="dialog code-viewer" @click.stop>
         <div class="dialog-head">
           <span>{{ lang || 'code' }} · {{ lines }} 行 · {{ chars }} 字</span>

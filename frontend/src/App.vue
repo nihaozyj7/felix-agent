@@ -2067,7 +2067,7 @@ const toggleTheme = () =>
   />
 
   <!-- 回退到此回复:确认(其后的对话与代码改动都会丢弃) -->
-  <div v-if="pendingRevert" class="overlay" @click="pendingRevert = null">
+  <div v-if="pendingRevert" class="overlay" v-dismiss="() => (pendingRevert = null)">
     <div class="dialog w-[440px]" @click.stop>
       <div class="dialog-head">
         <span>回退到此回复</span>
@@ -2100,7 +2100,7 @@ const toggleTheme = () =>
   </div>
 
   <!-- 删除对话:内置工作区里还有文件时确认(删除会一并删掉工作内容) -->
-  <div v-if="pendingDelete" class="overlay" @click="pendingDelete = null">
+  <div v-if="pendingDelete" class="overlay" v-dismiss="() => (pendingDelete = null)">
     <div class="dialog w-[440px]" @click.stop>
       <div class="dialog-head">
         <span>删除对话</span>
@@ -2129,7 +2129,7 @@ const toggleTheme = () =>
   </div>
 
   <!-- 气泡路径点击:exe 二次确认 -->
-  <div v-if="exeConfirmPath" class="overlay" @click="closeExeConfirm()">
+  <div v-if="exeConfirmPath" class="overlay" v-dismiss="closeExeConfirm">
     <div class="dialog w-[420px]" @click.stop>
       <div class="dialog-head">
         <span>确认运行可执行程序</span>
@@ -2154,7 +2154,7 @@ const toggleTheme = () =>
   </div>
 
   <!-- 关闭保护:还有任务在跑时二次确认,防止误关窗口打断进行中的工作 -->
-  <div v-if="closeConfirm" class="overlay" @click="closeCloseConfirm()">
+  <div v-if="closeConfirm" class="overlay" v-dismiss="closeCloseConfirm">
     <div class="dialog w-[440px]" @click.stop>
       <div class="dialog-head">
         <span>仍有任务在进行</span>

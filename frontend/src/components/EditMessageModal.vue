@@ -63,7 +63,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 <template>
   <Portal>
-    <div class="overlay" @click="close">
+    <div class="overlay" v-dismiss="close">
       <div class="dialog" style="width: min(860px, 92vw); height: min(72vh, 660px)" @click.stop>
         <div class="dialog-head">
           <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">编辑回复内容</span>

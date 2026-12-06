@@ -240,7 +240,7 @@ defineExpose({ jumpToMsg, focusComposer });
             </button>
           </div>
           <template v-if="openMenuOpen">
-            <div class="fixed inset-0 z-30" @click="openMenuOpen = false" />
+            <div class="fixed inset-0 z-30" v-dismiss="() => (openMenuOpen = false)" />
             <div
               class="absolute right-0 top-full mt-1 z-40 w-[200px] py-1 bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.35)]"
               role="menu"
