@@ -57,6 +57,38 @@ func plain(text string) Response {
 	return Response{Message: map[string]any{"role": "assistant", "content": text}}
 }
 
+// TestRunAgentLogsActualUsage 上游回报的实际用量要出现在过程日志里:
+// 用户明确要求界面的过程日志能看见「模型输出了什么、消耗了多少 token」。
+func TestRunAgentLogsActualUsage(t *testing.T) {
+	sb, _ := newTestSandbox(t)
+	llm := &fakeLLM{turns: []Response{{
+		Message:          map[string]any{"role": "assistant", "content": "我先看看"},
+		PromptTokens:     1234,
+		CompletionTokens: 56,
+	}}}
+	var logs []string
+	_, err := Run(t.Context(), Config{
+		LLM: llm, Sandbox: sb, Task: "task", StallRounds: 1,
+		OnEvent: func(ev Event) {
+			if ev.Kind == "log" {
+				logs = append(logs, ev.Text)
+			}
+		},
+	})
+	if err == nil {
+		t.Fatal("没有产物应返回错误")
+	}
+	hit := false
+	for _, l := range logs {
+		if strings.Contains(l, "◂ 输出:我先看看") && strings.Contains(l, "用量 in 1.2k / out 56 tokens") {
+			hit = true
+		}
+	}
+	if !hit {
+		t.Errorf("过程日志里缺少实际用量: %v", logs)
+	}
+}
+
 // writeBlood 构造写产物文件的调用。
 func writeChapter(content string) Response {
 	b, _ := json.Marshal(map[string]any{"path": "out/" + chapterFileName, "content": content})

@@ -1362,6 +1362,7 @@ const compressContext = async (quality: 'quality' | 'max') => {
   const startedAt = Date.now();
   patchCompactRun(convId, {
     source: 'manual',
+    quality,
     phase: 'prepare',
     text: '正在准备压缩…',
     done: 0,

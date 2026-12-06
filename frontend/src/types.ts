@@ -145,6 +145,9 @@ export interface CompactLogLine {
 export interface CompactRunState {
   convId: string;
   source: 'auto' | 'manual';
+  /** 手动压缩选用的档位(quality=保留质量 / max=极致压缩;自动压缩为空)。
+   *  面板据此让**被点的那颗**压缩按钮变成「压缩中…」+ 转动圈 */
+  quality?: 'quality' | 'max';
   /** prepare | round | read | chapter | finish */
   phase: string;
   /** 最近一条进度文案(给人看的) */

@@ -50,6 +50,10 @@ type Response struct {
 	Message map[string]any
 	// ToolCalls 解析后的工具调用(执行用)。
 	ToolCalls []ToolCall
+	// PromptTokens/CompletionTokens 上游回报的实际用量(0 = 上游没报)。
+	// 只用于过程日志里的「消耗了多少 token」,不影响任何编排逻辑。
+	PromptTokens     int
+	CompletionTokens int
 }
 
 // LLM 压缩子 agent 的模型调用接口(宿主注入:接哪个模型、带不带工具都在适配层)。
@@ -290,16 +294,24 @@ func emitResponseLog(cfg Config, resp Response) {
 		calls = append(calls, tc.Name+"("+shortText(tc.Arguments, 120)+")")
 	}
 	content := shortText(lastContent(resp), 200)
+	var line string
 	switch {
 	case len(calls) > 0 && content != "":
-		emitLog(cfg, "◂ 输出:"+content+" | 调用:"+strings.Join(calls, " "))
+		line = "◂ 输出:" + content + " | 调用:" + strings.Join(calls, " ")
 	case len(calls) > 0:
-		emitLog(cfg, "◂ 调用:"+strings.Join(calls, " "))
+		line = "◂ 调用:" + strings.Join(calls, " ")
 	case content != "":
-		emitLog(cfg, "◂ 输出:"+content)
+		line = "◂ 输出:" + content
 	default:
-		emitLog(cfg, "◂ 空返回(没有正文也没有工具调用)")
+		line = "◂ 空返回(没有正文也没有工具调用)"
 	}
+	// 实际用量拼在末尾(正文已按字数截断,不会把它挤掉):
+	// 用户明确要求过程日志里能看到「这次请求消耗了多少 token」
+	if resp.PromptTokens > 0 || resp.CompletionTokens > 0 {
+		line += fmt.Sprintf(" · 用量 in %s / out %s tokens",
+			humanTokens(resp.PromptTokens), humanTokens(resp.CompletionTokens))
+	}
+	emitLog(cfg, line)
 }
 
 // shortText 压缩空白并把过长文本截断(日志一行一句,不能带换行)。

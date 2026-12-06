@@ -102,6 +102,10 @@ func (c *compactModelLLM) Chat(ctx context.Context, system string, messages []ma
 				} `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return compact.Response{}, fmt.Errorf("解析模型响应失败:%v", err)
@@ -111,7 +115,11 @@ func (c *compactModelLLM) Chat(ctx context.Context, system string, messages []ma
 	}
 	msg := parsed.Choices[0].Message
 	assistant := map[string]any{"role": "assistant", "content": msg.Content}
-	out := compact.Response{Message: assistant}
+	out := compact.Response{
+		Message:          assistant,
+		PromptTokens:     parsed.Usage.PromptTokens,
+		CompletionTokens: parsed.Usage.CompletionTokens,
+	}
 	if len(msg.ToolCalls) > 0 {
 		raw := make([]map[string]any, 0, len(msg.ToolCalls))
 		calls := make([]compact.ToolCall, 0, len(msg.ToolCalls))

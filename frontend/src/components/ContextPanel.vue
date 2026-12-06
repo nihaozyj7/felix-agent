@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
-import CompactProgress from './CompactProgress.vue';
+import CompactLog from './CompactLog.vue';
 import { CloseIcon } from './icons';
 import type { CompactRunState } from '../types';
 import type { WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
@@ -266,6 +266,36 @@ const processRun = computed(() => {
   return hideFinished.value ? null : r;
 });
 
+/** 哪一档正在跑:点了「保留质量」就让那颗按钮自己变成「压缩中…」。
+ *  用户明确要求「压缩开始后上方那排按钮不要动,压缩按钮直接变成压缩中的状态并附加动画」——
+ *  旧实现是把整个 tab 换成过程视图,按钮消失、位置全变,这正是「界面有问题」。 */
+const runQuality = computed(() => props.compactRun?.quality || '');
+
+/** 已用秒数:压缩可能要跑几分钟,秒数只能自己数(与状态栏同一口径) */
+const nowMs = ref(Date.now());
+let tick: number | null = null;
+const elapsed = computed(() => {
+  const r = props.compactRun;
+  if (!r) return 0;
+  const end = r.finished ? r.startedAt + (r.durationMs || 0) : nowMs.value;
+  return Math.max(0, Math.round((end - r.startedAt) / 1000));
+});
+
+/** 阶段文案(与 CompactProgress 同一套词,两处不各叫各的) */
+const PHASE_LABELS: Record<string, string> = {
+  prepare: '准备',
+  round: '整理中',
+  read: '读取原文',
+  chapter: '校验产物',
+  finish: '完成',
+};
+const phaseText = computed(() => {
+  const r = props.compactRun;
+  if (!r) return '';
+  const p = PHASE_LABELS[r.phase] || '进行中';
+  return r.total > 0 ? `${p} · ${r.done}/${r.total} 段` : p;
+});
+
 const runCompress = async (quality: 'quality' | 'max') => {
   if (compressBusy.value || !props.onCompress) return;
   compressBusyLocal.value = true;
@@ -382,6 +412,25 @@ onMounted(() => {
   window.addEventListener('keydown', onKey);
 });
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+
+/* 压缩中才需要每秒刷新已用秒数(不压缩时白跑一个定时器没意义) */
+watch(
+  compressing,
+  (v) => {
+    if (tick !== null) {
+      window.clearInterval(tick);
+      tick = null;
+    }
+    if (!v) return;
+    nowMs.value = Date.now();
+    tick = window.setInterval(() => (nowMs.value = Date.now()), 1000);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (tick !== null) window.clearInterval(tick);
+  tick = null;
+});
 </script>
 
 <template>
@@ -446,26 +495,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </div>
           </div>
         </div>
-        <!-- 压缩进行中(或刚结束还没来得及收起):「上下文」tab 整个换成过程视图。
-             结束后**继续保留**这份过程视图,直到用户点「收起」或重新压缩 ——
-             失败时那几十行日志是唯一的诊断材料,不能在收尾瞬间一起消失。 -->
-        <div v-if="processRun && active === 'compact'" class="settings-body">
-          <CompactProgress
-            inline
-            :run="processRun"
-            :on-cancel="canStopCompress ? onCancelCompact : undefined"
-          />
-          <div class="ctx-status is-hint flex items-center gap-2">
-            <span v-if="!compressing">压缩失败,过程日志保留在这里(收起后清除)</span>
-            <span v-else>压缩子 agent 正在逐段读取历史并整理,期间网关持续有请求是正常的。</span>
-            <div class="flex-1"></div>
-            <button v-if="!compressing" class="btn-outline text-[11px] px-2 py-1" @click="hideFinishedRun">
-              收起
-            </button>
-          </div>
-        </div>
-        <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩 -->
-        <div v-else-if="active === 'compact'" class="settings-body">
+        <!-- 「上下文」tab:先看清当前上下文的占用与构成,再决定要不要手动压缩。
+             压缩开始后**顶部这一块不换不挪**(概要卡与按钮原地不动,按钮自己变成
+             「压缩中…」+ 转动圈),只有下方清单区换成压缩过程日志 ——
+             旧实现是整块换成过程视图,按钮消失、位置全变。 -->
+        <div v-if="active === 'compact'" class="settings-body">
           <!-- 概要卡与压缩操作固定在顶部,不随清单滚动:滚动区域只剩「构成清单」,
                看长清单时占用数字与压缩按钮仍然在眼前 -->
           <div class="ctx-pinned">
@@ -484,20 +518,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 <span v-if="overThreshold" class="ctx-badge">已到压缩阈值</span>
                 <div class="ctx-actions">
                   <button
-                    class="btn-solid"
+                    class="btn-solid ctx-compress"
                     :disabled="compressBusy || !onCompress"
-                    title="结论、待办、约束与关键路径都留住(宁可长一些,也不丢信息)"
+                    :title="
+                      compressing && runQuality === 'quality'
+                        ? '正在压缩:子 agent 逐段读取并整理,可能需要几分钟'
+                        : '结论、待办、约束与关键路径都留住(宁可长一些,也不丢信息)'
+                    "
                     @click="runCompress('quality')"
                   >
-                    保留质量
+                    <span
+                      v-if="compressing && runQuality === 'quality'"
+                      class="flex-none w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin"
+                      aria-hidden="true"
+                    ></span>
+                    <span>{{ compressing && runQuality === 'quality' ? '压缩中…' : '保留质量' }}</span>
                   </button>
                   <button
-                    class="btn-outline"
+                    class="btn-outline ctx-compress"
                     :disabled="compressBusy || !onCompress"
-                    title="只保留之后仍然有用的结论与待办,过程与试错细节全部丢弃"
+                    :title="
+                      compressing && runQuality === 'max'
+                        ? '正在压缩:子 agent 逐段读取并整理,可能需要几分钟'
+                        : '只保留之后仍然有用的结论与待办,过程与试错细节全部丢弃'
+                    "
                     @click="runCompress('max')"
                   >
-                    极致压缩
+                    <span
+                      v-if="compressing && runQuality === 'max'"
+                      class="flex-none w-3 h-3 rounded-full border-2 border-border border-t-status animate-spin"
+                      aria-hidden="true"
+                    ></span>
+                    <span>{{ compressing && runQuality === 'max' ? '压缩中…' : '极致压缩' }}</span>
                   </button>
                   <button
                     class="btn-outline"
@@ -525,9 +577,31 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTok(inspect.triggerTokens) }}</span>
               </div>
             </div>
-            <!-- 状态行与说明同占一行位置:有状态时顶掉默认说明,布局不跳 -->
-            <div v-if="compressBusy" class="ctx-status is-hint">
-              压缩进行中:子 agent 正在逐段读取并整理,可能需要几分钟…
+            <!-- 状态行与说明同占一行位置:有状态时顶掉默认说明,布局不跳。
+                 压缩中在这里原地显示阶段/段进度/已用秒数,不另起一块 -->
+            <div v-if="compressing" class="ctx-status is-hint ctx-live">
+              <span
+                class="flex-none w-3 h-3 rounded-full border-2 border-border border-t-status animate-spin"
+                aria-hidden="true"
+              ></span>
+              <span class="ctx-live-text">压缩中,请等待 · {{ phaseText }} · 已用 {{ elapsed }}s</span>
+              <div class="flex-1"></div>
+              <button
+                v-if="canStopCompress"
+                class="btn-outline text-[11px] px-2 py-1"
+                title="停止这次压缩(已读过的段会留在笔记里,下次可复用)"
+                @click="onCancelCompact"
+              >
+                停止压缩
+              </button>
+            </div>
+            <!-- 失败的运行:过程日志保留(那几十行是唯一诊断材料),点「收起」才清 -->
+            <div v-else-if="processRun" class="ctx-status is-error ctx-live">
+              <span class="ctx-live-text">
+                {{ processRun.canceled ? '压缩已取消' : '压缩失败' }}:{{ processRun.error || '—' }}
+              </span>
+              <div class="flex-1"></div>
+              <button class="btn-outline text-[11px] px-2 py-1" @click="hideFinishedRun">收起</button>
             </div>
             <div v-else-if="compressError" class="ctx-status is-error">{{ compressError }}</div>
             <div v-else-if="compressDone" class="ctx-status is-hint">{{ compressDone }}</div>
@@ -535,7 +609,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               压缩只处理清单里「可压缩」的部分,已被压缩过的不再重复处理;最近两个回合与当前回合的尾部原样保留。
             </div>
           </div>
-          <div class="ctx-scroll">
+          <!-- 下方区域:压缩中(或失败的日志还没收起)是过程日志 ——
+               每次模型请求 / 工具调用 / 输出 / 用量一行,新的插入到最上边;
+               其余时候是上下文构成清单 -->
+          <CompactLog
+            v-if="processRun"
+            fill
+            :logs="processRun.logs"
+            :started-at="processRun.startedAt"
+            empty="等待子 agent 的第一次请求…(期间网关持续有请求是正常的)"
+          />
+          <div v-else class="ctx-scroll">
             <div v-if="inspectError" class="mem-note is-error">{{ inspectError }}</div>
             <!-- 构成清单:system prompt → 工具 schema → 摘要块 → 逐条消息,顺序即发送顺序。
                  每一行可点开看全文(清单只带一行预览) -->
@@ -812,6 +896,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   align-items: center;
   gap: 6px;
   flex: none;
+}
+/* 压缩中按钮文案变成「压缩中…」(多一个转动圈):给固定最小宽度,
+ * 否则按钮一变宽,整排右对齐的按钮会整体左移 —— 用户要求「上方那排按钮不要动」 */
+.ctx-compress {
+  min-width: 92px;
+}
+/* 压缩中的状态行:转动圈 + 阶段/段进度/已用秒数 + 停止按钮,单行不换行 */
+.ctx-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ctx-live-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ctx-usage {
   display: flex;
