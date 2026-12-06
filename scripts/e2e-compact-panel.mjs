@@ -1,11 +1,13 @@
 /**
- * 端到端验证:上下文面板的「压缩」tab(手动压缩,两档压缩率)。
+ * 端到端验证:上下文面板的第 4 个 tab「上下文」(查看占用构成 + 手动压缩)。
  *
  * 验的是真实 exe 里的一整条链,单测覆盖不到:
- *   1) 上下文弹层多出第 4 个 tab「压缩」,点开能看到两档按钮;
- *   2) 点「保留质量」后,后端把当前上下文落盘交给压缩子 agent(假模型按
+ *   1) 上下文弹层有第 4 个 tab「上下文」,点开能看到占用概览(总量 / 窗口 / 固定开销)
+ *      与构成清单(system、工具 schema、逐条消息);
+ *   2) 清单里有实际消息分类(用户 / 助手),不是一屏空壳;
+ *   3) 点「保留质量」后,后端把当前上下文落盘交给压缩子 agent(假模型按
  *      ls → read → write chapter.json 的协议应答),拿回摘要;
- *   3) 压缩完成后前端把摘要与覆盖条数写回会话(uistate 里 compacted.count > 0),
+ *   4) 压缩完成后前端把摘要与覆盖条数写回会话(uistate 里 compacted.count > 0),
  *      下一次发送才会真的用摘要替换被压段。
  *
  * 隔离手段同其它 e2e:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
@@ -115,7 +117,7 @@ const injectJS = `(async () => {
   const conv0 = (idx0.conversations || []).find((x) => x.id === idx0.activeId) || {};
   LOG('conv-keys ' + Object.keys(conv0).join(',') + ' msgLen ' + ((conv0.messages || []).length || 0));
 
-  /* 打开上下文弹层并切到「压缩」tab */
+  /* 打开上下文弹层并切到「上下文」tab */
   const ctxBtn = document.querySelector('button[aria-label="上下文"]');
   if (!ctxBtn) { LOG('no-panel: 没有上下文按钮'); return; }
   ctxBtn.click();
@@ -124,10 +126,20 @@ const injectJS = `(async () => {
   if (!dlg) { LOG('no-panel: 弹层没打开'); return; }
   const tabs = [...dlg.querySelectorAll('.set-tab')].map((el) => norm(el.innerText));
   LOG('tabs ' + JSON.stringify(tabs));
-  const compactTab = [...dlg.querySelectorAll('.set-tab')].find((el) => norm(el.innerText) === '压缩');
-  if (!compactTab) { LOG('no-tab: 没有「压缩」标签'); return; }
-  compactTab.click();
-  await sleep(500);
+  const ctxTab = [...dlg.querySelectorAll('.set-tab')].find((el) => norm(el.innerText) === '上下文');
+  if (!ctxTab) { LOG('no-tab: 没有「上下文」标签'); return; }
+  ctxTab.click();
+  /* 切到该 tab 才向后端取上下文构成,等概览与清单渲染出来 */
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    if (dlg.querySelector('.ctx-item')) break;
+  }
+  const overview = norm(dlg.querySelector('.ctx-overview')?.innerText || '');
+  LOG('overview ' + overview.slice(0, 300));
+  const items = [...dlg.querySelectorAll('.ctx-item')].map((el) => norm(el.innerText));
+  LOG('items ' + items.length + ' :: ' + items.slice(0, 4).join(' | '));
+  const kinds = [...dlg.querySelectorAll('.ctx-kind')].map((el) => norm(el.innerText));
+  LOG('kinds ' + JSON.stringify([...new Set(kinds)]));
 
   const buttons = [...dlg.querySelectorAll('button')].map((el) => norm(el.innerText));
   LOG('buttons ' + JSON.stringify(buttons));
@@ -231,7 +243,12 @@ try {
     pageLog.push(body);
     const line = body.trim();
     log(`[page] ${line}`);
-    if (line.startsWith('tabs ') || line.startsWith('buttons ') || line.startsWith('done ') || line.startsWith('error ')) {
+    if (
+      line.startsWith('tabs ') ||
+      line.startsWith('buttons ') ||
+      line.startsWith('done ') ||
+      line.startsWith('error ')
+    ) {
       states.push(line);
     }
     res.writeHead(204).end();
@@ -259,8 +276,23 @@ try {
 
   const tabsLine = await waitFor((l) => l.startsWith('tabs '), '上下文面板标签');
   const tabs = JSON.parse(tabsLine.slice(5));
-  if (!tabs.includes('压缩')) failures.push(`上下文面板没有「压缩」标签: ${JSON.stringify(tabs)}`);
-  if (tabs.length !== 4) failures.push(`标签数 = ${tabs.length}, want 4(三个文件 + 压缩)`);
+  if (!tabs.includes('上下文')) failures.push(`上下文面板没有「上下文」标签: ${JSON.stringify(tabs)}`);
+  if (tabs.length !== 4) failures.push(`标签数 = ${tabs.length}, want 4(三个文件 + 上下文)`);
+
+  /* 上下文查看:概览要有数字,清单要列出实际消息(至少 system/工具 + 用户/助手) */
+  const overviewLine = await waitFor((l) => l.startsWith('overview '), '上下文占用概览');
+  if (!/token/.test(overviewLine)) failures.push(`概览里没有 token 数字: ${overviewLine}`);
+  if (!overviewLine.includes('固定开销')) failures.push(`概览缺少固定开销明细: ${overviewLine}`);
+
+  const itemsLine = await waitFor((l) => l.startsWith('items '), '上下文构成清单');
+  const itemCount = Number(itemsLine.slice(6).split(' :: ')[0]);
+  if (!(itemCount > 2)) failures.push(`构成清单条数 = ${itemCount}, want > 2: ${itemsLine}`);
+
+  const kindsLine = await waitFor((l) => l.startsWith('kinds '), '构成清单分类');
+  const kinds = JSON.parse(kindsLine.slice(6));
+  for (const want of ['系统', '工具', '用户', '助手']) {
+    if (!kinds.includes(want)) failures.push(`清单里缺少「${want}」类项目: ${kindsLine}`);
+  }
 
   const btnsLine = await waitFor((l) => l.startsWith('buttons '), '压缩按钮');
   const btns = JSON.parse(btnsLine.slice(8));

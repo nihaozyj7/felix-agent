@@ -11,7 +11,7 @@ import {
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
 } from './icons';
-import type { WailsWorkspaceOpener } from '../wails.d';
+import type { WailsWorkspaceOpener, WailsContextInspect } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import ChatNavRail from './ChatNavRail.vue';
@@ -126,8 +126,10 @@ const props = defineProps<{
   onOpenPath: (path: string) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
-  /** 手动压缩当前对话上下文(上下文面板「压缩」tab):返回摘要与覆盖条数 */
+  /** 手动压缩当前对话上下文(上下文面板的「上下文」tab):返回摘要与覆盖条数 */
   onCompressContext: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
+  /** 查看当前上下文构成(只读):固定开销 + 逐条消息的估算占用 */
+  onInspectContext: () => Promise<WailsContextInspect>;
 }>();
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
@@ -219,6 +221,7 @@ defineExpose({ jumpToMsg, focusComposer });
             :conv-id="convId"
             :on-close="() => (ctxPanelOpen = false)"
             :on-compress="onCompressContext"
+            :on-inspect="onInspectContext"
           />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。
