@@ -11,7 +11,7 @@ import {
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
 } from './icons';
-import type { WailsWorkspaceOpener, WailsContextInspect } from '../wails.d';
+import type { WailsWorkspaceOpener, WailsContextInspect, WailsContextInspectDetail } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
 import ChatNavRail from './ChatNavRail.vue';
@@ -130,6 +130,8 @@ const props = defineProps<{
   onCompressContext: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
   /** 查看当前上下文构成(只读):固定开销 + 逐条消息的估算占用 */
   onInspectContext: () => Promise<WailsContextInspect>;
+  /** 取上下文清单某一项的全文(点开详情) */
+  onInspectContextDetail: (index: number) => Promise<WailsContextInspectDetail>;
 }>();
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
@@ -219,9 +221,11 @@ defineExpose({ jumpToMsg, focusComposer });
           <ContextPanel
             v-if="ctxPanelOpen"
             :conv-id="convId"
+            :has-workspace="!!workspace"
             :on-close="() => (ctxPanelOpen = false)"
             :on-compress="onCompressContext"
             :on-inspect="onInspectContext"
+            :on-inspect-detail="onInspectContextDetail"
           />
         </div>
         <!-- 打开工作区:拆分按钮——左侧主体直接打开,右侧箭头展开下拉换打开方式。

@@ -9,18 +9,23 @@
  * 经 Portal 挂到 body:消息列表的 content-visibility 会改变 fixed 的参照系。
  */
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
 import { CloseIcon } from './icons';
-import type { WailsContextInspect, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
+import type { WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
 
 const props = defineProps<{
   convId: string;
+  /** 当前对话是否已有工作区:没有工作区时项目规范 / 工作区记忆 / 上下文都不成立,
+   *  面板只剩「全局记忆」(不是显示一份空编辑器让用户对着空白发呆) */
+  hasWorkspace?: boolean;
   onClose: () => void;
   /** 手动压缩上下文:交给压缩子 agent,返回摘要与覆盖条数 */
   onCompress?: (quality: 'quality' | 'max') => Promise<{ summary: string; coveredCount: number }>;
   /** 查看当前上下文构成(只读) */
   onInspect?: () => Promise<WailsContextInspect>;
+  /** 取构成清单某一项的全文(点开详情) */
+  onInspectDetail?: (index: number) => Promise<WailsContextInspectDetail>;
 }>();
 
 type Scope = 'agents' | 'project' | 'global';
@@ -39,7 +44,23 @@ const tabs: { scope: TabKey; label: string; hint: string }[] = [
   { scope: 'compact', label: '上下文', hint: '当前上下文占用了多少、都由什么组成,以及手动压缩' },
 ];
 
+/* 只显示「成立」的标签页:没有工作区就只剩全局记忆;某份文件还不存在时也没有可看的内容
+ * (AGENTS.md 由 /初始化 生成、MEMORY.md 由 memory 工具维护,面板不是它们的唯一入口)。
+ * 一条都不显示会让弹层变成空壳,所以全局记忆永远在。 */
+const visibleTabs = computed(() =>
+  tabs.filter((t) => {
+    if (t.scope === 'global') return true;
+    if (!props.hasWorkspace) return false;
+    if (t.scope === 'compact') return true;
+    const f = snap.value?.[t.scope as Scope];
+    return !!f && f.exists && f.content.trim() !== '';
+  }),
+);
+
 const snap = ref<WailsMemorySnapshot | null>(null);
+/** 首次读盘是否已结束:标签页是按文件是否存在动态筛的,读盘前不做选中项纠正,
+ *  否则会先落到「上下文」再跳回「项目规范」(开机就闪一下) */
+const loaded = ref(false);
 const drafts = reactive<Record<Scope, string>>({ agents: '', project: '', global: '' });
 const active = ref<TabKey>('agents');
 const saving = ref(false);
@@ -122,6 +143,8 @@ const load = async () => {
     drafts.global = s.global.content;
   } catch (e) {
     loadError.value = String((e as Error)?.message || e);
+  } finally {
+    loaded.value = true;
   }
 };
 
@@ -160,8 +183,44 @@ const overThreshold = computed(() => {
   return !!v && v.triggerTokens > 0 && v.totalTokens >= v.triggerTokens;
 });
 
+/** 类型徽标:只写「这一项是什么」,不和 label 重复(label 只带徽标说不了的信息) */
 const kindLabel = (k: string): string =>
-  ({ system: '系统', tools: '工具', summary: '摘要', user: '用户', assistant: '助手', tool: '工具' })[k] || k;
+  ({ system: '系统', tools: '工具', summary: '摘要', user: '用户', assistant: '助手', tool: '工具结果' })[k] || k;
+
+/* 单项详情(点开清单某一行):清单本身只有预览,全文按需向后端取一次。
+ * 详情是叠在弹层之上的第二层浮层,关掉它不影响面板本身。 */
+const detail = ref<WailsContextInspectDetail | null>(null);
+const detailError = ref('');
+const detailBusy = ref(false);
+
+const openDetail = async (item: WailsContextInspect['items'][number], index: number) => {
+  if (detailBusy.value) return;
+  detailBusy.value = true;
+  detailError.value = '';
+  /* 先用预览占位再等全文:大消息的往返有延迟,不能让用户对着空弹层以为点空了 */
+  detail.value = {
+    index,
+    kind: item.kind,
+    label: item.label,
+    tokens: item.tokens,
+    chars: item.chars,
+    text: item.preview,
+    truncated: false,
+  };
+  try {
+    if (!props.onInspectDetail) throw new Error('桌面端没有上下文详情接口(前端与 exe 版本不一致)');
+    detail.value = await props.onInspectDetail(index);
+  } catch (e) {
+    detailError.value = String((e as Error)?.message || e);
+  } finally {
+    detailBusy.value = false;
+  }
+};
+
+const closeDetail = () => {
+  detail.value = null;
+  detailError.value = '';
+};
 
 /* 关层保护:草稿有改动时按两次才关(第一次只提示),遮罩点击与 Esc 同一口径,避免手滑丢改动 */
 let closeArmed = false;
@@ -196,6 +255,20 @@ const switchTab = (scope: TabKey) => {
   closeArmed = false;
   if (scope === 'compact') void loadInspect();
 };
+
+/* 标签页是动态的(某份文件还不存在 / 没有工作区时对应标签不显示):
+ * 当前选中项变得不可见时退到第一个可见的,并把它需要的只读数据拉起来 */
+watch(
+  [visibleTabs, loaded],
+  () => {
+    if (!loaded.value) return;
+    const list = visibleTabs.value;
+    if (!list.length) return;
+    if (list.some((t) => t.scope === active.value)) return;
+    switchTab(list[0].scope);
+  },
+  { immediate: true },
+);
 
 /** 丢弃草稿,回到该份记忆已保存的内容 */
 const restore = () => {
@@ -242,7 +315,13 @@ const tryClose = () => {
 };
 
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') tryClose();
+  if (e.key !== 'Escape') return;
+  /* 详情浮层叠在面板之上:Esc 先关它,再按一次才轮到面板本身 */
+  if (detail.value) {
+    closeDetail();
+    return;
+  }
+  tryClose();
 };
 onMounted(() => {
   void load();
@@ -263,7 +342,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           <!-- 分类标签就在标题栏内,紧贴标题左对齐 -->
           <div class="settings-tabs" role="tablist" aria-label="文件范围">
             <button
-              v-for="t in tabs"
+              v-for="t in visibleTabs"
               :key="t.scope"
               class="set-tab"
               :class="{ active: t.scope === active }"
@@ -364,14 +443,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </div>
           <div class="ctx-scroll">
             <div v-if="inspectError" class="mem-note is-error">{{ inspectError }}</div>
-            <!-- 构成清单:system prompt → 工具 schema → 摘要块 → 逐条消息,顺序即发送顺序 -->
+            <!-- 构成清单:system prompt → 工具 schema → 摘要块 → 逐条消息,顺序即发送顺序。
+                 每一行可点开看全文(清单只带一行预览) -->
             <div v-else-if="inspect && inspect.items.length" class="ctx-list">
-              <div v-for="(it, i) in inspect.items" :key="i" class="ctx-item">
+              <button
+                v-for="(it, i) in inspect.items"
+                :key="i"
+                class="ctx-item"
+                :title="`查看详情:${kindLabel(it.kind)}${it.label ? ' · ' + it.label : ''}`"
+                @click="openDetail(it, i)"
+              >
                 <span class="ctx-kind" :class="'is-' + it.kind">{{ kindLabel(it.kind) }}</span>
-                <span class="ctx-label">{{ it.label }}</span>
-                <span class="ctx-preview" :title="it.preview || it.label">{{ it.preview }}</span>
+                <span v-if="it.label" class="ctx-label">{{ it.label }}</span>
+                <span class="ctx-preview" :title="it.preview">{{ it.preview }}</span>
                 <span class="ctx-tok">{{ fmtTok(it.tokens) }}</span>
-              </div>
+              </button>
             </div>
             <div v-else class="mem-note">
               {{ inspectBusy ? '正在读取当前上下文…' : '当前对话还没有可发送的内容(新对话只有固定开销)' }}
@@ -419,6 +505,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               {{ saving ? '保存中…' : '保存' }}
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  </Portal>
+
+  <!-- 单项详情:叠在面板之上的第二层浮层(单独 Portal,Vue 按 DOM 顺序叠在面板之后)。
+       清单只带一行预览,全文在这里看;工具 schema 项给的是随请求发出去的那份 JSON -->
+  <Portal v-if="detail">
+    <div class="overlay" v-dismiss="closeDetail">
+      <div class="dialog settings-dialog ctx-detail-dialog" role="dialog" aria-label="上下文详情" @click.stop>
+        <div class="settings-head">
+          <span class="settings-title">
+            <span class="mono">ITEM</span>{{ kindLabel(detail.kind) }}<template v-if="detail.label">
+              · {{ detail.label }}</template
+            >
+          </span>
+          <div class="flex-1"></div>
+          <span class="ctx-detail-meta">
+            {{ fmtTok(detail.tokens) }} token · {{ detail.chars }} 字<template v-if="detail.truncated">
+              · 已截断</template
+            >
+          </span>
+          <button class="icon-btn" title="关闭" aria-label="关闭上下文详情" @click="closeDetail">
+            <CloseIcon />
+          </button>
+        </div>
+        <div class="ctx-detail-body">
+          <div v-if="detailError" class="mem-note is-error">{{ detailError }}</div>
+          <pre v-else class="ctx-detail-text">{{ detailBusy ? '读取中…' : detail.text }}</pre>
         </div>
       </div>
     </div>
@@ -628,16 +743,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 5px 8px;
+  border: 0;
   border-radius: var(--ctrl-radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
   font-size: 12px;
+  text-align: left;
+  cursor: pointer;
 }
 .ctx-item:hover {
   background: var(--hover-overlay);
 }
+.ctx-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 .ctx-kind {
   flex: none;
-  width: 34px;
+  min-width: 34px;
   text-align: center;
   font-size: 10.5px;
   padding: 1px 0;
@@ -685,5 +811,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 .ctx-status.is-error {
   color: var(--error);
+}
+
+/* 单项详情浮层:比面板小一号,正文是等宽全文(工具结果/schema JSON 按原样看) */
+.ctx-detail-dialog {
+  width: 760px;
+  height: 560px;
+}
+.ctx-detail-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ctx-detail-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 12px 20px 16px;
+}
+.ctx-detail-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: var(--card-radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

@@ -1231,6 +1231,17 @@ const inspectContext = async () => {
   return api.InspectContext(contextPayload(convId, conv));
 };
 
+/** 取上下文清单某一项的全文(面板点开某一行时用):与 InspectContext 同一份载荷,
+ *  后端按同样方式重新组装,下标因此严格对齐 */
+const inspectContextDetail = async (index: number) => {
+  const convId = activeId.value;
+  const conv = conversations.value.find((c) => c.id === convId);
+  const api = window.go?.main?.App;
+  if (!convId || !conv) throw new Error('当前没有打开的对话');
+  if (!api?.InspectContextDetail) throw new Error('桌面端没有上下文详情接口(前端与 exe 版本不一致)');
+  return api.InspectContextDetail(contextPayload(convId, conv), index);
+};
+
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
 const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue } = useSendQueue({
@@ -2054,6 +2065,7 @@ const toggleTheme = () =>
       :on-open-path="openPath"
       :on-compress-context="compressContext"
       :on-inspect-context="inspectContext"
+      :on-inspect-context-detail="inspectContextDetail"
     />
   </div>
   <StatusBar

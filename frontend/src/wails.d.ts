@@ -312,7 +312,8 @@ export interface WailsMemorySnapshot {
 export interface WailsContextInspectItem {
   /** system=常驻提示词;tools=工具 schema 汇总;summary=已压缩摘要;其余为消息角色 */
   kind: 'system' | 'tools' | 'summary' | 'user' | 'assistant' | 'tool' | string;
-  /** 展示名(「工具结果 read」…) */
+  /** 补充说明(只写类型徽标说不了的部分,空串 = 无需补充):
+   *  工具 schema 项为「schema ×15」、助手调用为「调用 read」、工具结果为工具名 */
   label: string;
   /** 估算 token */
   tokens: number;
@@ -320,6 +321,19 @@ export interface WailsContextInspectItem {
   chars: number;
   /** 单行预览 */
   preview: string;
+}
+
+/** 清单某一项的全文(点开某一行时按需取) */
+export interface WailsContextInspectDetail {
+  /** 在 items 里的下标 */
+  index: number;
+  kind: string;
+  label: string;
+  tokens: number;
+  chars: number;
+  text: string;
+  /** 篇幅过长被截断(极端大的工具结果) */
+  truncated: boolean;
 }
 
 /** 当前上下文占用概况 + 构成清单(上下文面板「上下文」tab) */
@@ -511,6 +525,18 @@ declare global {
             model: string;
             maxContextTokens: number;
           }) => Promise<WailsContextInspect>;
+          /** 取上下文清单某一项的全文(点开详情用;下标与 items 一一对应) */
+          InspectContextDetail: (
+            req: {
+              convId: string;
+              history: WailsChatMessage[];
+              compactedSummary: string;
+              compactedCount: number;
+              model: string;
+              maxContextTokens: number;
+            },
+            index: number,
+          ) => Promise<WailsContextInspectDetail>;
           /** 整体覆盖一份文件(空内容 = 清空;记忆超体积上限或非法 scope 会 reject) */
           SaveMemory: (
             convId: string,

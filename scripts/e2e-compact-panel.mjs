@@ -2,12 +2,15 @@
  * 端到端验证:上下文面板的第 4 个 tab「上下文」(查看占用构成 + 手动压缩)。
  *
  * 验的是真实 exe 里的一整条链,单测覆盖不到:
- *   1) 上下文弹层有第 4 个 tab「上下文」,点开能看到占用概览(总量 / 窗口 / 固定开销)
- *      与构成清单(system、工具 schema、逐条消息);
- *   2) 清单里有实际消息分类(用户 / 助手),不是一屏空壳;
- *   3) 点「保留质量」后,后端把当前上下文落盘交给压缩子 agent(假模型按
+ *   1) 上下文弹层只显示「成立」的标签:临时工作区里没有 AGENTS.md / MEMORY.md,
+ *      所以只剩「上下文」与「全局记忆」(有才显示,没有不显示);
+ *   2) 「上下文」tab 点开能看到占用概览(总量 / 窗口 / 固定开销)与构成清单
+ *      (system、工具 schema、逐条消息),清单行的类型徽标不与 label 重复;
+ *   3) 点清单某一行弹出详情浮层,正文是该行全文(远长于一行预览),能正常关掉;
+ *   4) 清单里有实际消息分类(用户 / 助手),不是一屏空壳;
+ *   5) 点「保留质量」后,后端把当前上下文落盘交给压缩子 agent(假模型按
  *      ls → read → write chapter.json 的协议应答),拿回摘要;
- *   4) 压缩完成后前端把摘要与覆盖条数写回会话(uistate 里 compacted.count > 0),
+ *   6) 压缩完成后前端把摘要与覆盖条数写回会话(uistate 里 compacted.count > 0),
  *      下一次发送才会真的用摘要替换被压段。
  *
  * 隔离手段同其它 e2e:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
@@ -140,6 +143,29 @@ const injectJS = `(async () => {
   LOG('items ' + items.length + ' :: ' + items.slice(0, 4).join(' | '));
   const kinds = [...dlg.querySelectorAll('.ctx-kind')].map((el) => norm(el.innerText));
   LOG('kinds ' + JSON.stringify([...new Set(kinds)]));
+
+  /* 徽标不与 label 重复:同一行里「用户 用户 …」「工具 工具 schema …」都算重复 */
+  const rows = [...dlg.querySelectorAll('.ctx-item')].map((el) => ({
+    kind: norm(el.querySelector('.ctx-kind')?.innerText || ''),
+    label: norm(el.querySelector('.ctx-label')?.innerText || ''),
+  }));
+  LOG('rows ' + JSON.stringify(rows.slice(0, 6)));
+  LOG('dup ' + JSON.stringify(rows.filter((r) => r.label && (r.label === r.kind || r.label.startsWith(r.kind + ' ')))));
+
+  /* 点清单某一行 → 弹出详情浮层,正文是该行全文(远长于一行预览) */
+  const firstRow = dlg.querySelector('.ctx-item');
+  firstRow.click();
+  await sleep(1200);
+  const detailDlg = document.querySelector('[role="dialog"][aria-label="上下文详情"]');
+  LOG('detail ' + JSON.stringify({
+    open: !!detailDlg,
+    meta: norm(detailDlg?.querySelector('.ctx-detail-meta')?.innerText || ''),
+    textLen: (detailDlg?.querySelector('.ctx-detail-text')?.textContent || '').length,
+  }));
+  /* 详情遮罩会挡住面板,先关掉再继续压缩流程 */
+  detailDlg?.querySelector('button[aria-label="关闭上下文详情"]')?.click();
+  await sleep(500);
+  LOG('detail-closed ' + !document.querySelector('[role="dialog"][aria-label="上下文详情"]'));
 
   const buttons = [...dlg.querySelectorAll('button')].map((el) => norm(el.innerText));
   LOG('buttons ' + JSON.stringify(buttons));
@@ -285,7 +311,28 @@ try {
   const tabsLine = await waitFor((l) => l.startsWith('tabs '), '上下文面板标签');
   const tabs = JSON.parse(tabsLine.slice(5));
   if (!tabs.includes('上下文')) failures.push(`上下文面板没有「上下文」标签: ${JSON.stringify(tabs)}`);
-  if (tabs.length !== 4) failures.push(`标签数 = ${tabs.length}, want 4(三个文件 + 上下文)`);
+  if (!tabs.includes('全局记忆')) failures.push(`上下文面板没有「全局记忆」标签: ${JSON.stringify(tabs)}`);
+  /* 临时工作区里既没有 AGENTS.md 也没有 MEMORY.md:这两份文件的标签不该出现
+   * (有才显示,没有不显示 —— 否则打开面板看到的是一堆空编辑器) */
+  for (const gone of ['项目规范', '工作区记忆']) {
+    if (tabs.includes(gone)) failures.push(`文件不存在时不该显示「${gone}」标签: ${JSON.stringify(tabs)}`);
+  }
+
+  /* 徽标与 label 不重复 */
+  const rowsLine = await waitFor((l) => l.startsWith('rows '), '构成清单行');
+  if (!rowsLine.includes('"kind"')) failures.push(`清单行没解析出来: ${rowsLine}`);
+  const dupLine = await waitFor((l) => l.startsWith('dup '), '清单行重复检查');
+  const dupRows = JSON.parse(dupLine.slice(4));
+  if (dupRows.length) failures.push(`清单行出现徽标与 label 重复: ${dupLine}`);
+
+  /* 点开某一行的详情:浮层打开、有元信息、正文比一行预览长 */
+  const detailLine = await waitFor((l) => l.startsWith('detail '), '上下文详情浮层');
+  const detail = JSON.parse(detailLine.slice(7));
+  if (!detail.open) failures.push(`点清单行没打开详情浮层: ${detailLine}`);
+  if (!/token/.test(detail.meta || '')) failures.push(`详情浮层缺少用量信息: ${detailLine}`);
+  if (!(detail.textLen > 200)) failures.push(`详情正文过短(${detail.textLen} 字),不像全文: ${detailLine}`);
+  const detailClosed = await waitFor((l) => l.startsWith('detail-closed '), '详情浮层关闭');
+  if (detailClosed.trim() !== 'detail-closed true') failures.push(`详情浮层没关掉: ${detailClosed}`);
 
   /* 上下文查看:概览要有数字,清单要列出实际消息(至少 system/工具 + 用户/助手) */
   const overviewLine = await waitFor((l) => l.startsWith('overview '), '上下文占用概览');
