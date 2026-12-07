@@ -844,6 +844,8 @@ const sendPrompt = (
     toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
     return;
   }
+  /* 最后活动时刻(历史栏分组按它倒序):发一轮消息就刷新,不必等 done */
+  patchConv(convId, { updatedAt: Date.now() });
   /* 当前对话的思考强度:对话未手动设置过时跟随「新对话默认思考强度」 */
   const convTh = normalizeThinking(conversations.value.find((c) => c.id === convId)?.thinking);
   const thinking = convTh ?? settings.value.defaultThinking;
@@ -1100,7 +1102,7 @@ const sendPrompt = (
         /* 侧栏时间从「首次创建时刻」改为「本轮完成时刻」:done 即 agent 正常收尾,
          * 把当前 HH:MM 写回对话,随 UI 状态索引持久化。用户主动停止 / 异常中断
          * 不走这条分支(它们不写 time),因此那两种结束不会冒充「完成」。 */
-        patchConv(convId, { time: nowTime() });
+        patchConv(convId, { time: nowTime(), updatedAt: Date.now() });
         /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器播完
          * (严格段序不跳过),播放完成回调 player 内部统一收尾。
          * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */

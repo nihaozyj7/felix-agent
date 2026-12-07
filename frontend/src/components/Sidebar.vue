@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
@@ -54,6 +54,19 @@ const pinnedConvs = computed(() => props.conversations.filter((c) => c.pinned));
 /** 未置顶的对话(时间分组与项目分组的输入) */
 const unpinnedConvs = computed(() => props.conversations.filter((c) => !c.pinned));
 
+/** 分组模式下每组最多直接展示的对话条数,超出的折叠成一行「展开剩下的 N 个对话」 */
+const GROUP_FOLD_LIMIT = 5;
+
+/** 对话 id 里的创建毫秒(`id-<毫秒>-<序号>`,见 utils/ids):老数据没有 updatedAt 时的排序兜底 */
+const idCreatedAt = (id: string): number => {
+  const m = /^id-(\d+)/.exec(id || '');
+  return m ? Number(m[1]) : 0;
+};
+
+/** 排序键:最后活动时刻(最近活动的在前)。缺 updatedAt 时退化成创建时刻,
+ *  不会出现「没有时间戳的对话随机漂移」 */
+const convSortKey = (c: Conversation): number => c.updatedAt ?? idCreatedAt(c.id);
+
 interface ProjectGroup {
   /** 规范化后的工作区路径;临时对话组统一为空串(所有临时工作区合并成一组) */
   key: string;
@@ -69,7 +82,8 @@ interface ProjectGroup {
 /** 分组模式:按对话的工作区归类成「项目」。
  *  - 工作区为空或落在临时工作区根目录下的 → 合并为一组「临时对话」;
  *  - 其余(用户在「打开文件夹」里选的真实文件夹)→ 一个文件夹一组,组名为文件夹名。
- *  临时组固定置顶,其它组按组内最新对话在列表中的次序排(列表本身是新→旧)。 */
+ *  组内对话按最后活动时刻倒序(最近活动的在最上),组之间按各自最新那条对话的时刻倒序排
+ *  (临时组固定置顶)。 */
 const projectGroups = computed<ProjectGroup[]>(() => {
   const root = props.workspaceRoot ? normPath(props.workspaceRoot) : '';
   const list = unpinnedConvs.value;
@@ -86,15 +100,23 @@ const projectGroups = computed<ProjectGroup[]>(() => {
     }
     g.items.push(c);
   }
-  const order = new Map(list.map((c, i) => [c.id, i]));
+  /* 组内排序:时间新的在前,同一时刻按创建时刻兜底(避免相对顺序随渲染抖动) */
+  for (const g of map.values()) {
+    g.items = [...g.items].sort((a, b) => convSortKey(b) - convSortKey(a) || idCreatedAt(b.id) - idCreatedAt(a.id));
+  }
+  /* 组间排序:临时组置顶,其余按组内最新一条对话的时刻倒序 */
+  const newestOf = (g: ProjectGroup) => (g.items.length ? convSortKey(g.items[0]) : 0);
   return [...map.values()].sort((a, b) => {
     if (a.temp !== b.temp) return a.temp ? -1 : 1;
-    return (order.get(a.items[0].id) ?? 0) - (order.get(b.items[0].id) ?? 0);
+    return newestOf(b) - newestOf(a);
   });
 });
 
 /** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */
 const [collapsedGroups, setCollapsedGroups] = useLocalStorage<string[]>('wrc-collapsed-projects', []);
+
+/** 已被用户点过「展开剩下的 N 个对话」的组 key(不持久化:重启后回到折叠态) */
+const expandedGroups = ref<string[]>([]);
 
 /** 组的稳定标识:真实文件夹取规范化路径,临时组用固定串(所有临时对话合并成一组) */
 const groupKeyOf = (g: ProjectGroup) => g.key || '__temp';
@@ -102,6 +124,24 @@ const isCollapsed = (g: ProjectGroup) => collapsedGroups.value.includes(groupKey
 const toggleGroup = (g: ProjectGroup) => {
   const k = groupKeyOf(g);
   setCollapsedGroups((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+  /* 整组收起(或再次张开)时清掉「已展开全部」:折叠效果在这一组重新张开后重新生效。
+   * 用户明确不要「收起」按钮 —— 展开是一次性的,靠收整组才复位。 */
+  expandedGroups.value = expandedGroups.value.filter((x) => x !== k);
+};
+
+const isExpanded = (g: ProjectGroup) => expandedGroups.value.includes(groupKeyOf(g));
+
+/** 该组当前实际渲染的对话:未展开且超过上限时只给前 GROUP_FOLD_LIMIT 条 */
+const foldedItems = (g: ProjectGroup): Conversation[] =>
+  !isExpanded(g) && g.items.length > GROUP_FOLD_LIMIT ? g.items.slice(0, GROUP_FOLD_LIMIT) : g.items;
+
+/** 折叠后藏起来的条数(0 = 不显示「展开」按钮) */
+const hiddenCount = (g: ProjectGroup): number =>
+  !isExpanded(g) && g.items.length > GROUP_FOLD_LIMIT ? g.items.length - GROUP_FOLD_LIMIT : 0;
+
+const expandGroup = (g: ProjectGroup) => {
+  const k = groupKeyOf(g);
+  if (!expandedGroups.value.includes(k)) expandedGroups.value = [...expandedGroups.value, k];
 };
 </script>
 
@@ -235,10 +275,11 @@ const toggleGroup = (g: ProjectGroup) => {
               <FolderPlusIcon v-else />
             </button>
           </div>
-          <!-- 折叠后只藏内容,标头仍在(再次点击即可展开) -->
+          <!-- 折叠后只藏内容,标头仍在(再次点击即可展开)。
+               组内超过 GROUP_FOLD_LIMIT 条时只渲染前 5 条,其余交给下面那行「展开剩下的 N 个对话」 -->
           <div v-show="!isCollapsed(p)">
             <SidebarConvItem
-              v-for="c in p.items"
+              v-for="c in foldedItems(p)"
               :key="c.id"
               :conv="c"
               :active="c.id === activeId"
@@ -250,6 +291,15 @@ const toggleGroup = (g: ProjectGroup) => {
               :on-rename="onRename"
               :on-pin="onPin"
             />
+            <button
+              v-if="hiddenCount(p) > 0"
+              class="conv-more"
+              :title="`展开「${p.title}」里其余的 ${hiddenCount(p)} 个对话`"
+              @click.stop="expandGroup(p)"
+            >
+              <ChevronDownIcon class="shrink-0 w-3 h-3" />
+              <span>展开剩下的 {{ hiddenCount(p) }} 个对话</span>
+            </button>
           </div>
         </div>
       </template>
@@ -281,5 +331,29 @@ const toggleGroup = (g: ProjectGroup) => {
 .hdr-btn:focus-visible .hdr-toggle,
 .hdr-btn.is-collapsed .hdr-toggle {
   opacity: 0.75;
+}
+
+/* 「展开剩下的 N 个对话」:左内边距与组内对话项标题同一条竖线(indent 的 pl-[20px]),
+ * 体量比对话项轻一档 —— 它是操作项,不是对话,不占卡片底色,只在 hover 时点亮 */
+.conv-more {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 10px 4px 20px;
+  margin-bottom: 4px;
+  border: none;
+  border-radius: var(--ctrl-radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.conv-more:hover {
+  background: var(--hover-overlay);
+  color: var(--text);
 }
 </style>

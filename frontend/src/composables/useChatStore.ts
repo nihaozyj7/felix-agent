@@ -96,19 +96,27 @@ export function useChatStore() {
            * 文本,group 分组由数据自带、不在此重算。 */
           const hhmm = typeof snap?.time === 'string' ? snap.time.slice(-5) : '';
           const timePatch = /^\d{2}:\d{2}$/.test(hhmm) ? { time: hhmm } : {};
+          /* 同一份快照时刻顺手回填排序用的 updatedAt(历史栏分组按最后活动时间倒序):
+           * time 是 "YYYY-MM-DD HH:MM" 的本地时刻,换成 Date.parse 能认的 ISO 形式;
+           * 解析失败(空快照 / 格式异常)不回填,排序退化到 id 里的创建毫秒。 */
+          const savedAt = typeof snap?.time === 'string' ? Date.parse(snap.time.replace(' ', 'T')) : NaN;
           if (cancelled) return;
           const prev = chat.value;
           chat.value = {
             ...prev,
             conversations: prev.conversations.map((c) => {
               if (c.id !== id) return c;
-              if (c.messages.length === 0) return { ...c, messages: msgs, ...timePatch };
+              /* 取「内存里已有的」与「快照保存时刻」中较新的一个:启动期间用户已经动过的
+               * 对话不该被旧快照时刻排到后面去 */
+              const updatedPatch = Number.isFinite(savedAt) ? { updatedAt: Math.max(c.updatedAt ?? 0, savedAt) } : {};
+              if (c.messages.length === 0) return { ...c, messages: msgs, ...timePatch, ...updatedPatch };
               /* 用户已抢先写入:合并,内存消息按 id 优先 */
               const memIds = new Set(c.messages.map((m) => m.id));
               return {
                 ...c,
                 messages: [...msgs.filter((m) => !memIds.has(m.id)), ...c.messages],
                 ...timePatch,
+                ...updatedPatch,
               };
             }),
           };

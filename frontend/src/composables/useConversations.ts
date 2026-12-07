@@ -61,6 +61,7 @@ export function useConversations(opts: UseConversationsOptions) {
     time: nowTime(),
     summary: '开始一段新的对话',
     messages: [],
+    updatedAt: Date.now(),
     ...(opts.autoApproveByDefault?.() ? { autoApprove: true } : {}),
     ...extra,
   });
