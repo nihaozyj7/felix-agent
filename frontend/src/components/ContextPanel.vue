@@ -168,7 +168,11 @@ const loadInspect = async () => {
   inspectBusy.value = true;
   inspectError.value = '';
   try {
-    inspect.value = await props.onInspect();
+    /* 数组字段兜底:后端返回 null 时模板里的 `.length` 会抛 TypeError,
+     * 而渲染期异常会让整个弹层被 Vue 换成注释节点(面板凭空消失,开合状态却仍是
+     * 「打开」,再点顶栏按钮也打不开)。API 边界一律归一化成空数组。 */
+    const res = await props.onInspect();
+    inspect.value = { ...res, items: Array.isArray(res?.items) ? res.items : [] };
   } catch (e) {
     inspectError.value = String((e as Error)?.message || e);
   } finally {
@@ -185,7 +189,9 @@ const history = ref<WailsCompactRecord[]>([]);
 const loadHistory = async () => {
   if (!props.onHistory) return;
   try {
-    history.value = await props.onHistory();
+    /* 同 loadInspect:后端没有记录时可能给回 null(Go 的 nil 切片),这里归一化成空数组 */
+    const list = await props.onHistory();
+    history.value = Array.isArray(list) ? list : [];
   } catch {
     history.value = [];
   }
