@@ -525,6 +525,9 @@ export interface Conversation {
   pinned?: boolean;
   /** 标题被用户手动重命名过:首条消息的自动标题生成不再覆盖它 */
   titleEdited?: boolean;
+  /** 最后活动时刻(ms):发消息 / 回复完成时刷新,启动时按快照保存时刻回填。
+   *  历史栏分组模式按它倒序排(最近活动的在前);缺字段的老数据退化用 id 里的创建毫秒。 */
+  updatedAt?: number;
   /** 早期对话已压缩为摘要(A1:复用,避免每轮重复压缩)。
    * summary = 摘要文本;count = 已覆盖的「过滤后历史条数」
    * (toHistory 输出口径,即后端跳过前 count 条)。随 UI 状态持久化。 */
