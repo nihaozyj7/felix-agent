@@ -78,17 +78,21 @@ const compactHistoryLimit = 20
 
 // CompactHistory 读取该对话最近的压缩记录(新的在前)。
 // 供上下文面板显示;没有记录时返回空切片(前端按空态处理)。
+// 必须返回**非 nil** 切片:nil 切片序列化成 JSON 的 null,前端 `history.length`
+// 会直接抛异常 —— 而渲染期异常会让整个弹层被 Vue 换成注释节点(面板凭空消失,
+// 且开关状态仍是「打开」,再点按钮打不开)。所以这里一律给空切片。
 func (a *App) CompactHistory(convId string) []CompactRecord {
+	empty := []CompactRecord{}
 	if strings.TrimSpace(convId) == "" {
-		return nil
+		return empty
 	}
 	path, err := compactRecordFile(convId)
 	if err != nil {
-		return nil
+		return empty
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return empty
 	}
 	defer f.Close()
 	var all []CompactRecord

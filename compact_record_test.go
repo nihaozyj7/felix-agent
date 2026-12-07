@@ -16,6 +16,10 @@ func TestCompactHistoryRecord(t *testing.T) {
 	app := NewApp()
 	if got := app.CompactHistory("no-such-conv"); len(got) != 0 {
 		t.Errorf("无记录时应返回空,实际 %d 条", len(got))
+	} else if got == nil {
+		/* 必须是非 nil 空切片:nil 序列化成 JSON 的 null,前端 `history.length`
+		 * 会抛异常,整个上下文弹层被 Vue 换成注释节点(面板消失且之后点不开) */
+		t.Error("无记录时应返回空切片而不是 nil")
 	}
 	appendCompactRecord("rec-1", CompactRecord{Mode: compactModeDigest, BeforeTokens: 1000, AfterTokens: 200, Segments: 3})
 	appendCompactRecord("rec-1", CompactRecord{Mode: compactModeOneShot, BeforeTokens: 2000, AfterTokens: 300, Model: "m"})
