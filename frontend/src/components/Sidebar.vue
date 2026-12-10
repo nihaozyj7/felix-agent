@@ -194,10 +194,18 @@ const expandGroup = (g: ProjectGroup) => {
       <div v-if="conversations.length === 0" class="px-3 py-6 text-center text-[13px] text-text-secondary">
         还没有对话,点上方新建吧
       </div>
-      <!-- 置顶分区:两种展示模式共用,置顶的对话不再出现在下面的时间/项目分组里 -->
+      <!-- 置顶分区:两种展示模式共用,置顶的对话不再出现在下面的时间/项目分组里。
+           标头骨架与分组模式的组头完全一致(同 px-0.5 + 15px 图标槽 + gap-1.5 + 12.5px 字号),
+           于是图钉左沿与下方文件夹/闪电图标同一条竖线、文案左沿也与组标题同一条竖线;
+           图钉声明尺寸 13px 是给对话项悬停按钮用的,这里显式放大到 15px 与组头图标同口径 -->
       <div v-if="pinnedConvs.length" class="mt-1.5">
-        <div class="flex items-center gap-1.5 px-2 pb-1.5 text-[11px] tracking-[0.02em] text-text-secondary">
-          <PinIcon class="shrink-0 opacity-70" />
+        <div
+          data-header="pinned"
+          class="flex items-center gap-1.5 px-0.5 pt-0.5 pb-1 text-[12.5px] tracking-[0.02em] text-text-secondary"
+        >
+          <span class="shrink-0 w-[15px] h-[15px] grid place-items-center">
+            <PinIcon class="w-[15px] h-[15px] opacity-70" />
+          </span>
           <span>置顶</span>
         </div>
         <SidebarConvItem
