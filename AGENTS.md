@@ -29,6 +29,7 @@ node scripts/e2e-compact-progress.mjs # 端到端:压缩过程可见性(面板�
 node scripts/e2e-compact-card.mjs # 端到端:自动压缩在气泡里呈现为 compact_context 虚拟工具卡片(有进度、落终态、文案不进模型上下文、段标记 virtual)
 node scripts/e2e-compact-panel.mjs # 端到端:上下文面板标签只在成立时显示(临时工作区无 AGENTS.md/MEMORY.md → 只剩「上下文」+「全局记忆」)、「上下文」tab 的占用构成清单 + 点行弹详情浮层(正文=该行全文)+ 两档压缩(点「保留质量」后压缩子 agent 走通并回写 compacted);并断言概要卡在固定区 .ctx-pinned(不随清单滚动)、压缩两档与刷新同处概要卡操作区、清单行徽标不与 label 重复
 node scripts/e2e-startmode-persist.mjs # 端到端:设置「启动时」选项重启后仍保持(改 last → 落盘 → 重启回读)
+node scripts/e2e-workspace-resync.mjs  # 端到端:UI 索引里丢了 workspace 时,启动按后端登记回填(状态栏/历史栏分组) 
 node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/消失,以及窄窗口下弹出面板完整留在视口内
 felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编辑器/其它客户端接入
 ```
@@ -81,7 +82,7 @@ felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编�
 ## Conventions
 
 - Go:标准库风格,根包单文件平铺;可脱离桌面壳复用的逻辑拆独立子包(`agent/`、`webdoc/`、`builtinmcp/`);注释写简体中文;表驱动测试,用 `httptest` 模拟 LLM API
-- 工作区登记:`workspaceFor` 会懒创建并登记 `%AppData%\Felix\workspace\<id>`,**只给写路径用**(agent 工具、粘贴落盘、git 快照);只读接口(任务面板、@ 文件清单、附件读取/另存、HTML 内联预览、资源管理器打开工作区、`OpenWorkspaceWith`)一律用 `workspaceIfRegistered`——读路径懒创建会跟前端并发的 `ReuseWorkspace`(把新对话登记到项目文件夹)抢写,后写盘把项目工作区覆盖成临时目录(曾导致「在项目里新建对话,实际却在临时工作区干活」)。懒创建写登记用 `setIfAbsent`(已有登记优先),显式登记永远胜出。
+- 工作区登记:`workspaceFor` 会懒创建并登记 `%AppData%\Felix\workspace\<id>`,**只给写路径用**(agent 工具、粘贴落盘、git 快照);只读接口(任务面板、@ 文件清单、附件读取/另存、HTML 内联预览、资源管理器打开工作区、`OpenWorkspaceWith`)一律用 `workspaceIfRegistered`——读路径懒创建会跟前端并发的 `ReuseWorkspace`(把新对话登记到项目文件夹)抢写,后写盘把项目工作区覆盖成临时目录(曾导致「在项目里新建对话,实际却在临时工作区干活」)。懒创建写登记用 `setIfAbsent`(已有登记优先),显式登记永远胜出。**工作区的唯一真相是 `workspace\index.json`**:前端 UI 状态索引里每个对话的 `workspace` 只是镜像,启动时用 `RegisteredWorkspaces()` 无条件按后端回填(镜像丢了会让状态栏显示「无工作区」、历史栏把对话归进临时对话组,而对话其实一直在自己的项目里干活——system prompt 与工具只认后端)。
 - 工具权限:只读默认放行;写工具受工作区所有权约束(词法 + symlink/junction 真实路径双重校验),目标**实际逃逸工作区时不直接拒绝**,而由引擎强行弹一次确认条(任何权限模式下都问,允许一次即放行,`agent.OutsideWriteApproved`)。三档 `permissionMode`:`auto`(工作区内写操作直接执行)/`ask`/`yolo`,`toolPermissions` 单工具覆盖优先于全局模式,`AlwaysAsk` 工具在任何模式下都要确认一次。命令工具只要求 `command`,标记 `NoConfirm`/`NoTimeout`,不再逐次询问。
 - 前端:组件位于 `frontend/src/components/`,状态/常量用 `wrc-*` key;样式走 Tailwind 令牌类(`bg-bg`/`text-text`/`border-border` 等),颜色只在新样式需要时先进 `theme.css` 定义变量,不在组件里硬编码色值
 - 圆角只有四档令牌(`theme.css` 的 `--xs-radius`/`--ctrl-radius`/`--card-radius`/`--modal-radius` → `rounded-xs/ctrl/card/modal`),按体量定档:小件 4px / 控件 8px / 卡片 12px / 弹窗 16px;圆形用 `50%`,≤2px 细线端头用 `999px`。**禁止再写 `rounded-[7px]`、`border-radius: 6px` 这种一次性数值**(Tailwind 尺度表 `rounded-sm/md/lg` 已映射到前两档,裸 `rounded` 由 `@layer utilities` 覆盖成控件档)。另外**实心色块子元素会以方角盖掉父级圆角**:圆角容器里若有不透明标题栏/工具栏子元素,必须给父级加 `overflow: hidden`(设置弹窗就是这样丢掉圆角的)
