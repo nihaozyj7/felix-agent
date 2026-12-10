@@ -223,6 +223,27 @@ func (a *App) WorkspaceRootDir() string {
 	return root
 }
 
+// RegisteredWorkspaces 返回「对话 id → 已登记工作区路径」的只读快照(不懒创建、不写盘)。
+// 前端启动时用它回填每个对话的工作区:UI 状态索引(uistate)里的 workspace 只是镜像,
+// 一旦丢失(旧版本写回、手工改文件、迁移),状态栏会显示「无工作区」、历史栏把它归到
+// 临时对话组,而对话实际一直在自己的工作区里干活(工具与 system prompt 只认后端登记)。
+// 权威永远在 workspace/index.json,前端那份随时可以按本接口重建。
+func (a *App) RegisteredWorkspaces() map[string]string {
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return map[string]string{}
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	out := make(map[string]string, len(idx.Workspaces))
+	for id, p := range idx.Workspaces {
+		if p != "" {
+			out[id] = p
+		}
+	}
+	return out
+}
+
 // DeleteWorkspace 删除对话的工作区登记,磁盘清理由后台 goroutine 完成(不阻塞前端)。
 // 大工作区做 os.RemoveAll 可能耗时很久,若同步执行,前端点「删除」后会明显卡一下;
 // 索引登记必须同步移除 —— 否则期间新建对话可能复用到即将被删掉的路径。

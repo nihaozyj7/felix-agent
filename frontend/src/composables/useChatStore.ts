@@ -75,6 +75,27 @@ export function useChatStore() {
       };
       lastActiveId.value = base.activeId;
 
+      /* 2.5) 工作区回填(后端为准):UI 索引里的 workspace 只是镜像,丢了就会「状态栏显示
+       * 无工作区、历史栏归到临时对话组」,而对话其实一直在自己的工作区里干活(工具与
+       * system prompt 只认 workspace\index.json)。丢失来源通常是旧版本/外部工具写回索引
+       * 时丢字段,这里每次都按后端登记重建,坏一次也能自愈。 */
+      try {
+        const reg = await go?.main?.App?.RegisteredWorkspaces?.();
+        if (cancelled) return;
+        if (reg) {
+          const prevWs = chat.value;
+          const patched = prevWs.conversations.map((c) => {
+            const backend = (reg[c.id] || '').trim();
+            return backend && backend !== c.workspace ? { ...c, workspace: backend } : c;
+          });
+          if (patched.some((c, i) => c !== prevWs.conversations[i])) {
+            chat.value = { ...prevWs, conversations: patched };
+          }
+        }
+      } catch {
+        /* 读不到就沿用索引里的旧值(下一次启动再试) */
+      }
+
       /* 3) 后台加载对话消息:当前会话立即加载(首帧体验优先),其余在浏览器空闲时
        * 逐个补全——requestIdleCallback 在用户拖动/点击期间会让路,不会和首帧
        * 抢主线程(过去「一口气加载全部对话」正是刚启动时拖窗口不跟手的原因)。
