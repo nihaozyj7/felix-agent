@@ -84,6 +84,8 @@ const liveCount = computed(() => agents.value.filter((a) => a.status === 'runnin
 let timer: number | null = null;
 let tick: number | null = null;
 let lastRefresh = 0;
+/** 请求序号:只应用最新一次快照(异步乱序时旧快照会盖掉新值) */
+let reqSeq = 0;
 
 const refresh = async (force = false) => {
   const at = Date.now();
@@ -95,8 +97,10 @@ const refresh = async (force = false) => {
     wait.value = null;
     return;
   }
+  const seq = ++reqSeq;
   try {
     const r = await api.CollabList(props.convId);
+    if (seq !== reqSeq) return;
     if (r.error) notice.value = r.error;
     agents.value = r.agents || [];
     wait.value = r.wait || null;
@@ -228,6 +232,12 @@ onMounted(() => {
     if (ev.kind === 'live' && ev.agentId) {
       const hit = agents.value.find((a) => a.id === ev.agentId);
       if (hit) hit.live = ev.text || '';
+      return;
+    }
+    /* 等待状态自带快照:直接应用,不重拉 —— 拉快照是异步的,等待开始与结束
+     * 紧挨着时先发起的请求可能后返回,用旧值覆盖掉新值(等待行会一直挂着) */
+    if (ev.kind === 'wait') {
+      wait.value = ev.wait || null;
       return;
     }
     void refresh();

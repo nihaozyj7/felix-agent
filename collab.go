@@ -932,7 +932,7 @@ func (m *collabManager) liveAgentIds(mainConv string) []string {
 type CollabEvent struct {
 	ConvId  string `json:"convId"` // 主对话 id
 	AgentId string `json:"agentId"`
-	Kind    string `json:"kind"` // status | log | live | message | done
+	Kind    string `json:"kind"` // status | log | live | message | done | wait
 	Text    string `json:"text,omitempty"`
 	Status  string `json:"status,omitempty"`
 	Round   int    `json:"round,omitempty"`
@@ -941,6 +941,11 @@ type CollabEvent struct {
 	// LogKind 过程日志的行种类(start/think/text/tool/result/usage/msg/err/done/status),
 	// 前端据它着色。Kind=log 时有效。
 	LogKind string `json:"logKind,omitempty"`
+	// Wait 主对话当前的等待状态(Kind=wait 时有效;nil = 已不在等待)。
+	// 直接把快照带在事件里,前端不必再拉一次 CollabList —— 拉快照是异步的,
+	// 等待开始/结束紧挨着发生时,先发起的那次请求可能后返回,用旧值覆盖掉新值
+	// (踩过:等待结束后状态栏的脉冲点一直不消失)。
+	Wait *collabWaitState `json:"wait,omitempty"`
 }
 
 /* ---------------- 宿主入口 ---------------- */

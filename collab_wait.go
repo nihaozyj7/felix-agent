@@ -170,7 +170,7 @@ func (m *collabManager) setWait(mainConv string, st *collabWaitState) {
 	m.waits[mainConv] = st
 	m.mu.Unlock()
 	if m.logHook != nil {
-		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "wait", Text: st.Summary})
+		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "wait", Text: st.Summary, Wait: st})
 	}
 }
 
@@ -185,7 +185,6 @@ func (m *collabManager) clearWait(mainConv string, since int64) {
 		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "wait", Text: ""})
 	}
 }
-
 // currentWait 读当前等待(面板快照用;没有则 nil)。
 func (m *collabManager) currentWait(mainConv string) *collabWaitState {
 	m.mu.Lock()
