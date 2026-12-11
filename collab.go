@@ -500,8 +500,15 @@ func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 	ag.Status = collabStatusStopped
 	ag.LastLine = firstNonEmpty(reason, "已销毁")
 	ag.UpdatedAt = time.Now().UnixMilli()
+	agentId, lastLine := ag.ID, ag.LastLine
 	m.saveLocked(mainConv, st)
 	m.mu.Unlock()
+	// 必须把状态变化推给前端:状态栏的协同入口按「是否还有未销毁的 agent」显隐,
+	// 不推事件的话销毁后入口会一直挂着(徽标停在旧数字)。
+	if m.logHook != nil {
+		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "status", AgentId: agentId,
+			Status: collabStatusStopped, Text: lastLine})
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -711,6 +718,12 @@ func (a *App) CollabManager() *collabManager {
 				return false
 			}
 			return a.engine.InjectGuidance(convId, text)
+		}
+		// 管理器自己产生的事件(消息落信箱、销毁改状态)也必须推到前端:
+		// 状态栏的协同入口按「是否还有未销毁的 agent」显隐,不推事件的话
+		// 销毁后入口会一直挂着(徽标停在旧数字),面板往来也要等下次轮询才更新。
+		a.collab.logHook = func(mainConv string, ev CollabEvent) {
+			a.emitCollab(ev)
 		}
 	})
 	return a.collab

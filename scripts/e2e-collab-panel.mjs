@@ -1,13 +1,15 @@
 /**
- * 端到端验证:协同 agent(多对话互联)的顶栏面板。
+ * 端到端验证:协同 agent(多对话互联)的状态栏入口与面板。
  *
  * 验的是一整条链(单测覆盖不到「真实界面 + 真实工具循环」这段):
- *   1) 主对话的模型调用 agent_spawn → 协同 agent 真的被派出去并跑起来;
- *   2) 顶栏「协同」按钮出现数量徽标,点开面板能看到它(名字/状态/最近活动);
- *   3) 展开「往来」能看到派单消息;
- *   4) 面板位置被钳制在视口内:量当前窗口与缩到最小窗口(920×640)两次矩形,
- *      两次都要求整块在视口内(顶栏按钮不在窗口右端,写死 absolute 会被裁);
- *   5) 点销毁 → 状态变「已销毁」。
+ *   1) 派单前这个对话没有协同 agent,状态栏不出现协同入口(没有就不显示);
+ *   2) 主对话的模型调用 agent_spawn → 协同 agent 真的被派出去并跑起来,
+ *      状态栏出现「协同 N」入口;
+ *   3) 点开面板能看到它(名字/状态/最近活动),且面板向上弹(底边在按钮上方);
+ *   4) 展开「往来」能看到派单消息;
+ *   5) 面板位置被钳制在视口内:量当前窗口与缩到最小窗口(520×480)两次矩形,
+ *      两次都要求整块在视口内(状态栏按钮不在窗口右端,写死 absolute 会被裁);
+ *   6) 点销毁 → 全部销毁后入口与面板一起消失(没有就不显示)。
  *
  * 隔离手段同 e2e-plan-panel.mjs:APPDATA 指到临时目录,模型指向脚本内置的假 OpenAI 服务,
  * 界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),不碰用户数据。
@@ -42,6 +44,9 @@ const injectJS = `(async () => {
   };
   await sleep(2500);
 
+  /* 派单前:这个对话还没有协同 agent,状态栏不该有这个入口(用户要求:没有就不显示) */
+  if (!document.querySelector('button[aria-label="协同 agent"]')) LOG('pre-hidden');
+
   /* 发一条消息:模型会调用 agent_spawn 把任务派出去(假服务决定的) */
   const ta = document.querySelector('textarea');
   if (!ta) { LOG('no-conv: 没有输入框'); return; }
@@ -57,18 +62,27 @@ const injectJS = `(async () => {
   await sleep(5000);
 
   const btn = document.querySelector('button[aria-label="协同 agent"]');
-  if (!btn) { LOG('no-btn: 顶栏没有协同按钮'); return; }
+  if (!btn) { LOG('no-btn: 状态栏没有协同按钮'); return; }
   LOG('badge ' + norm(btn.innerText));
+  const btnRect = btn.getBoundingClientRect();
+  LOG('btn top ' + Math.round(btnRect.top) + ' bottom ' + Math.round(btnRect.bottom));
   btn.click();
   await sleep(600);
 
   let last = '';
   let phase = 0;
   let rectNormalSent = false;
+  let stopClicked = false;
+  let goneSent = false;
   setInterval(async () => {
     const dlg = panel();
     const state = dlg ? 'OPEN ' + norm(dlg.innerText) : 'CLOSED';
     if (state !== last) { last = state; LOG('state ' + state); }
+    /* 销毁后所有 agent 都没了:状态栏入口应当整个消失(没有就不显示) */
+    if (stopClicked && !goneSent && !document.querySelector('button[aria-label="协同 agent"]')) {
+      goneSent = true;
+      LOG('entry-gone');
+    }
     if (!dlg) return;
 
     if (!rectNormalSent) {
@@ -88,7 +102,7 @@ const injectJS = `(async () => {
       const d3 = panel();
       if (d3) {
         const del = d3.querySelector('button[aria-label="销毁该协同 agent"]');
-        if (del) { del.click(); LOG('stopped-clicked'); }
+        if (del) { del.click(); stopClicked = true; LOG('stopped-clicked'); }
         else LOG('no-stop-btn');
       }
     }
@@ -227,9 +241,14 @@ try {
     throw new Error(`等待超时:${what}`);
   };
 
-  /* 1) 顶栏按钮带数量徽标(有协同 agent 在跑/待命) */
-  const badge = await waitFor((l) => l.startsWith('badge '), '顶栏协同按钮徽标');
-  if (badge === 'badge') failures.push('顶栏协同按钮没有数量徽标(协同 agent 没被派出?)');
+  /* 0) 派单前状态栏不该有协同入口 */
+  await waitFor((l) => l === 'pre-hidden' || l.startsWith('no-conv:'), '派单前没有协同入口');
+
+  /* 1) 状态栏出现协同入口,数字是还在干活的个数 */
+  const badge = await waitFor((l) => l.startsWith('badge '), '状态栏协同入口');
+  if (!/协同/.test(badge)) failures.push(`状态栏协同入口文案不对: ${badge}`);
+  const btnLine = await waitFor((l) => l.startsWith('btn top '), '协同按钮矩形');
+  const btnTop = Number((btnLine.match(/^btn top (\d+)/) || [])[1] || 0);
 
   /* 2) 面板展开且显示协同 agent 的名字与状态 */
   const opened = await waitFor((l) => l.startsWith('state OPEN'), '协同面板展开');
@@ -260,15 +279,19 @@ try {
     return { r, vw, vh };
   };
   const normal = parseRect('当前窗口', await waitFor((l) => l.startsWith('rect normal '), '面板矩形(当前窗口)'));
+  /* 面板从状态栏向上弹:底边必须在按钮顶上方(否则就是改回了向下弹) */
+  if (normal && btnTop && normal.r.bottom > btnTop) {
+    failures.push(`面板没有向上弹(面板底 ${normal.r.bottom} > 按钮顶 ${btnTop})`);
+  }
   const small = parseRect('最小窗口', await waitFor((l) => l.startsWith('rect small '), '面板矩形(最小窗口)'));
   if (normal && small && small.vw >= normal.vw) {
     failures.push(`窗口没能缩小(${normal.vw} → ${small.vw}),这条用例没验到窄窗口`);
   }
 
-  /* 5) 销毁后状态变「已销毁」 */
+  /* 5) 点销毁;6) 全部销毁后入口与面板一起消失(没有就不显示) */
   await waitFor((l) => l === 'stopped-clicked' || l === 'no-stop-btn', '点销毁按钮');
   if (pageLog.some((l) => l.trim() === 'no-stop-btn')) failures.push('面板里没有销毁按钮');
-  await waitFor((l) => l.startsWith('state OPEN') && l.includes('已销毁'), '销毁后状态变「已销毁」');
+  await waitFor(() => pageLog.some((l) => l.trim() === 'entry-gone'), '销毁后状态栏入口消失');
 
   server.close();
 } finally {

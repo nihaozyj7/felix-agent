@@ -11,7 +11,6 @@ import StatusBar from './components/StatusBar.vue';
 import Toast from './components/Toast.vue';
 import TextPreviewDialog from './components/TextPreview.vue';
 import SearchOverlay, { type SearchHit } from './components/SearchOverlay.vue';
-import CollabPanel from './components/CollabPanel.vue';
 import { CloseIcon } from './components/icons';
 import type { ToolAsk } from './components/ToolAskBar.vue';
 import type { FormAsk } from './components/FormPanel.vue';
@@ -368,30 +367,30 @@ watch(activeId, (id, oldId) => {
   pruneThumbsForActiveConv();
 });
 
-/* ---------- 协同 agent(顶栏面板) ----------
+/* ---------- 协同 agent(状态栏入口) ----------
  * 协同 agent 是主对话派出去、独立跑在后台的另一条对话,靠信箱与主对话收发消息。
- * 顶栏按钮只显示「还在干活的数量」(运行中 + 待命),面板自己拉详情。 */
-const collabOpen = ref(false);
-const collabAnchor = ref<HTMLElement | null>(null);
-const collabCount = ref(0);
-const toggleCollabPanel = (el: HTMLElement) => {
-  collabAnchor.value = el;
-  collabOpen.value = !collabOpen.value;
-};
-/** 徽标的刷新节流:运行中的活动行变化很频繁,400ms 内只拉一次 */
+ * 状态栏按钮只在「本对话有未销毁的协同 agent」时出现(没有就不占地方),
+ * 数字是还在干活的个数(运行中 + 待命);面板自己拉详情。 */
+const collabLive = ref(0);
+const collabTotal = ref(0);
+/** 计数的刷新节流:运行中的活动行变化很频繁,400ms 内只拉一次 */
 let collabRefreshAt = 0;
 async function refreshCollabCount(): Promise<void> {
   const convId = active.value?.id || '';
   const api = window.go?.main?.App;
   if (!convId || !api?.CollabList) {
-    collabCount.value = 0;
+    collabLive.value = 0;
+    collabTotal.value = 0;
     return;
   }
   try {
     const r = await api.CollabList(convId);
-    collabCount.value = (r.agents || []).filter((a) => a.status === 'running' || a.status === 'idle').length;
+    const agents = (r.agents || []).filter((a) => a.status !== 'stopped');
+    collabTotal.value = agents.length;
+    collabLive.value = agents.filter((a) => a.status === 'running' || a.status === 'idle').length;
   } catch {
-    collabCount.value = 0;
+    collabLive.value = 0;
+    collabTotal.value = 0;
   }
 }
 /* 后端每次协同状态/活动变化都推 collab:progress:徽标据此跟着变(面板自己也会刷新) */
@@ -2187,18 +2186,9 @@ const toggleTheme = () =>
   <TopBar
     :theme="settings.theme"
     :workspace="workspaceName"
-    :collab-count="collabCount"
-    :collab-open="collabOpen"
     :on-toggle-theme="toggleTheme"
     :on-settings="() => (settingsOpen = true)"
     :on-search="() => (searchOpen = true)"
-    :on-collab="toggleCollabPanel"
-  />
-  <CollabPanel
-    v-if="collabOpen"
-    :conv-id="active?.id || ''"
-    :anchor="collabAnchor"
-    :on-close="() => (collabOpen = false)"
   />
   <SearchOverlay
     v-if="searchOpen"
@@ -2328,6 +2318,9 @@ const toggleTheme = () =>
     :bg-error="bgError"
     :on-kill-bg-task="killBgTask"
     :plan="plan"
+    :conv-id="active?.id || ''"
+    :collab-live="collabLive"
+    :collab-total="collabTotal"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

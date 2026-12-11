@@ -1,5 +1,5 @@
 /**
- * 协同 agent 面板(顶栏「协同」入口)。
+ * 协同 agent 面板(状态栏「协同」入口)。
  *
  * 协同 agent 是主对话派出去、独立跑在后台的「另一条对话」:它们有自己的上下文,
  * 与主对话共享工作区与模型,靠信箱互相收发消息(异步,不需要谁等谁)。
@@ -9,7 +9,8 @@
  *   - 以用户身份给它发消息(等于 agent_send,它没在跑就顺手唤起);
  *   - 销毁不需要的 agent。
  *
- * 位置由 useViewportPanel 按「按钮矩形 + 视口尺寸」算(fixed),窗口变窄时收窄并夹在视口内
+ * 入口在状态栏(见 StatusBar.vue),所以面板自下向上弹;位置由 useViewportPanel 按
+ * 「按钮矩形 + 视口尺寸」算(fixed),窗口变窄时收窄并夹在视口内
  * ——不能写死 absolute:那个按钮不在窗口右端,窗口一窄面板就会被裁到窗口外。
  */
 <script setup lang="ts">
@@ -21,8 +22,10 @@ import { RefreshIcon, SendIcon, TrashIcon } from './icons';
 const props = defineProps<{
   /** 主对话 id(协同 agent 都属于它) */
   convId: string;
-  /** 定位基准:顶栏的协同按钮(面板挂在它下方) */
+  /** 定位基准:状态栏的协同按钮(面板挂在它上方) */
   anchor?: HTMLElement | null;
+  /** 弹出方向:up = 状态栏(默认)/ down = 顶栏风格入口 */
+  direction?: 'up' | 'down';
   onClose: () => void;
 }>();
 
@@ -30,7 +33,7 @@ const { style: panelStyle } = useViewportPanel({
   anchor: computed(() => props.anchor),
   width: 420,
   maxHeight: 560,
-  direction: 'down',
+  direction: props.direction || 'up',
 });
 
 const agents = ref<WailsCollabAgent[]>([]);
