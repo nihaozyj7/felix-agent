@@ -6,6 +6,9 @@
  *   2) 主对话的模型调用 agent_spawn → 协同 agent 真的被派出去并跑起来,
  *      状态栏出现「协同 N」入口;
  *   3) 点开面板能看到它(名字/状态/最近活动),且面板向上弹(底边在按钮上方);
+ *   3b) 面板不是黑箱:收起态就有 token 用量与工具调用次数;
+ *   3c) 「过程」页滚出请求/工具调用/工具结果/收尾日志;
+ *   3d) 「输出」页能看到它写的正文;
  *   4) 展开「往来」能看到派单消息;
  *   5) 面板位置被钳制在视口内:量当前窗口与缩到最小窗口(520×480)两次矩形,
  *      两次都要求整块在视口内(状态栏按钮不在窗口右端,写死 absolute 会被裁);
@@ -88,9 +91,20 @@ const injectJS = `(async () => {
     if (!rectNormalSent) {
       rectNormalSent = true;
       LOG('rect normal ' + JSON.stringify(rectOf(dlg)) + ' vw ' + window.innerWidth + ' vh ' + window.innerHeight);
-      /* 展开「往来」看消息 */
-      const openBtn = Array.from(dlg.querySelectorAll('button')).find((b) => /往来/.test(b.innerText));
+      /* 元信息条:面板不能是黑箱 —— 收起态就要看得见「烧了多少 token / 调了几次工具」 */
+      LOG('meta ' + norm(dlg.innerText));
+      const tabBtn = (re) => Array.from(dlg.querySelectorAll('button')).find((b) => re.test(b.innerText));
+      /* 「过程」页:每次请求、每个工具调用都要滚出来 */
+      const logTab = tabBtn(/^过程/);
+      if (logTab) { logTab.click(); await sleep(500); LOG('logtab ' + norm(dlg.innerText)); }
+      else LOG('no-logtab');
+      /* 「往来」页:派单消息 */
+      const openBtn = tabBtn(/^往来/);
       if (openBtn) { openBtn.click(); await sleep(400); LOG('expanded ' + norm(dlg.innerText)); }
+      /* 「输出」页:各轮正文全文 */
+      const outTab = tabBtn(/^输出/);
+      if (outTab) { outTab.click(); await sleep(400); LOG('outtab ' + norm(dlg.innerText)); }
+      else LOG('no-outtab');
       /* 缩小窗口,面板必须重新钳制 */
       try { window.runtime.WindowSetSize(520, 480); } catch (e) {}
       await sleep(1800);
@@ -148,9 +162,29 @@ try {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
     const chunk = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
     if (isCollab) {
-      chunk({ choices: [{ delta: { content: '我先列提纲,然后逐章写。', reasoning_content: '' } }] });
-      chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
-      chunk({ choices: [], usage: { prompt_tokens: 20, completion_tokens: 8 } });
+      /* 协同 agent:先调一次工具(ls),拿到结果后再输出正文 ——
+       * 面板的过程页必须能看见「调了什么工具、结果是什么」,这是「不是黑箱」的核心 */
+      if (!hasToolResult) {
+        chunk({
+          choices: [
+            {
+              delta: {
+                tool_calls: [{ index: 0, id: 'call_ls', type: 'function', function: { name: 'ls', arguments: '' } }],
+              },
+            },
+          ],
+        });
+        chunk({
+          choices: [
+            { delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ path: '.' }) } }] } },
+          ],
+        });
+        chunk({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+      } else {
+        chunk({ choices: [{ delta: { content: '我先列提纲,然后逐章写。', reasoning_content: '' } }] });
+        chunk({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+        chunk({ choices: [], usage: { prompt_tokens: 20, completion_tokens: 8 } });
+      }
     } else if (!hasToolResult) {
       chunk({
         choices: [
@@ -259,6 +293,26 @@ try {
   const expanded = await waitFor((l) => l.startsWith('expanded '), '展开消息往来');
   if (!/派单/.test(expanded)) failures.push(`展开往来后没看到派单消息: ${expanded}`);
   if (!expanded.includes('写三章')) failures.push(`往来里没看到任务原话: ${expanded}`);
+
+  /* 3b) 面板不能是黑箱:收起态就有 token 用量与工具调用次数 */
+  const meta = await waitFor((l) => l.startsWith('meta '), '元信息条');
+  if (!/次工具/.test(meta)) failures.push(`面板没显示工具调用次数: ${meta}`);
+  if (!/↑\d/.test(meta)) failures.push(`面板没显示 token 用量: ${meta}`);
+
+  /* 3c) 「过程」页:请求、工具调用、结果、用量都要滚出来 */
+  const logtab = await waitFor((l) => l.startsWith('logtab ') || l === 'no-logtab', '「过程」页');
+  if (logtab === 'no-logtab') failures.push('面板里没有「过程」页');
+  else {
+    if (!/轮开始/.test(logtab)) failures.push(`过程日志里没有请求记录: ${logtab}`);
+    if (!/调用 ls/.test(logtab)) failures.push(`过程日志里没有工具调用记录: ${logtab}`);
+    if (!/完成 ls/.test(logtab)) failures.push(`过程日志里没有工具结果记录: ${logtab}`);
+    if (!/token 用量|本轮结束/.test(logtab)) failures.push(`过程日志里没有用量/收尾记录: ${logtab}`);
+  }
+
+  /* 3d) 「输出」页:它写出来的正文全文 */
+  const outtab = await waitFor((l) => l.startsWith('outtab ') || l === 'no-outtab', '「输出」页');
+  if (outtab === 'no-outtab') failures.push('面板里没有「输出」页');
+  else if (!/列提纲/.test(outtab)) failures.push(`输出页里没看到它写的正文: ${outtab}`);
 
   /* 4) 位置钳制:当前窗口与最小窗口都整块在视口内 */
   const parseRect = (label, line) => {

@@ -3,11 +3,13 @@
  *
  * 协同 agent 是主对话派出去、独立跑在后台的「另一条对话」:它们有自己的上下文,
  * 与主对话共享工作区与模型,靠信箱互相收发消息(异步,不需要谁等谁)。
- * 面板负责四件事,都只读/发消息,不替模型做决策:
- *   - 看每个协同 agent 的状态(运行中/待命/已完成/已销毁/出错)与最近活动;
- *   - 展开它和主对话的消息往来(谁问了什么、谁答了什么);
- *   - 以用户身份给它发消息(等于 agent_send,它没在跑就顺手唤起);
- *   - 销毁不需要的 agent。
+ *
+ * 用户对这块的要求很明确:不能是黑箱 —— 要看得见它「此刻在干什么、写了什么、
+ * 调了什么工具、烧了多少 token、跑了多久」。所以每个 agent 是一张卡片:
+ *   - 收起态就有:状态胶囊、第几轮、已跑时长、累计 token、工具调用次数、当前活动行;
+ *   - 运行中额外贴一块「正在输出」:正文尾部(后端节流推送,400ms 一次);
+ *   - 展开后四页:过程(完整日志,新的在最上) / 往来(信箱消息) / 输出(各轮正文) / 任务(派单原话);
+ *   - 还能以用户身份给它发消息(等于 agent_send)、销毁它。
  *
  * 入口在状态栏(见 StatusBar.vue),所以面板自下向上弹;位置由 useViewportPanel 按
  * 「按钮矩形 + 视口尺寸」算(fixed),窗口变窄时收窄并夹在视口内
@@ -15,7 +17,7 @@
  */
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import type { WailsCollabAgent } from '../wails.d';
+import type { WailsCollabAgent, WailsCollabLogLine } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { RefreshIcon, SendIcon, TrashIcon } from './icons';
 
@@ -31,18 +33,21 @@ const props = defineProps<{
 
 const { style: panelStyle } = useViewportPanel({
   anchor: computed(() => props.anchor),
-  width: 420,
-  maxHeight: 560,
+  width: 560,
+  maxHeight: 660,
   direction: props.direction || 'up',
 });
 
 const agents = ref<WailsCollabAgent[]>([]);
-const loading = ref(false);
 const notice = ref('');
-/** 展开消息往来的 agent id */
-const expanded = reactive<Record<string, boolean>>({});
+/** 卡片展开状态(默认展开正在干的那些) */
+const openOf = reactive<Record<string, boolean>>({});
+/** 展开后的当前页 */
+const tabOf = reactive<Record<string, 'log' | 'mail' | 'out' | 'task'>>({});
 /** 正在输入的 agent id → 草稿 */
 const drafts = reactive<Record<string, string>>({});
+/** 当前时刻(每秒跳一次:运行中的「已跑 Ns」要实时走) */
+const now = ref(Date.now());
 
 const STATUS_TEXT: Record<string, string> = {
   running: '运行中',
@@ -51,7 +56,6 @@ const STATUS_TEXT: Record<string, string> = {
   stopped: '已销毁',
   error: '出错',
 };
-
 const statusText = (s: string): string => STATUS_TEXT[s] || s;
 
 /** 状态点/胶囊配色:运行中走状态色,出错走危险色,已完成走成功色,其余次要 */
@@ -70,30 +74,38 @@ const statusClass = (s: string): string => {
 
 const liveCount = computed(() => agents.value.filter((a) => a.status === 'running' || a.status === 'idle').length);
 
+/* ---------------- 数据同步 ---------------- */
+
 let timer: number | null = null;
+let tick: number | null = null;
 let lastRefresh = 0;
 
-/** 拉一次快照(节流:运行中的活动行变化很频繁,300ms 内只拉一次) */
 const refresh = async (force = false) => {
-  const now = Date.now();
-  if (!force && now - lastRefresh < 300) return;
-  lastRefresh = now;
+  const at = Date.now();
+  if (!force && at - lastRefresh < 500) return;
+  lastRefresh = at;
   const api = window.go?.main?.App;
   if (!props.convId || !api?.CollabList) {
     agents.value = [];
     return;
   }
-  loading.value = true;
   try {
     const r = await api.CollabList(props.convId);
     if (r.error) notice.value = r.error;
     agents.value = r.agents || [];
+    // 第一次见到某个 agent 且它正在跑:直接展开它的过程页(别让用户先点一下才看得见)
+    for (const a of agents.value) {
+      if (openOf[a.id] === undefined && a.status === 'running') {
+        openOf[a.id] = true;
+        tabOf[a.id] = 'log';
+      }
+    }
   } catch (e) {
     notice.value = String(e);
-  } finally {
-    loading.value = false;
   }
 };
+
+/* ---------------- 操作 ---------------- */
 
 const send = async (a: WailsCollabAgent) => {
   const text = (drafts[a.id] || '').trim();
@@ -113,6 +125,68 @@ const stopAgent = async (a: WailsCollabAgent) => {
   void refresh(true);
 };
 
+const toggle = (a: WailsCollabAgent, tab?: 'log' | 'mail' | 'out' | 'task') => {
+  if (tab) {
+    openOf[a.id] = true;
+    tabOf[a.id] = tab;
+    return;
+  }
+  openOf[a.id] = !openOf[a.id];
+  if (openOf[a.id] && !tabOf[a.id]) tabOf[a.id] = 'log';
+};
+
+/* ---------------- 展示辅助 ---------------- */
+
+const fmtDur = (ms: number): string => {
+  if (!ms || ms <= 0) return '0s';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
+};
+
+const fmtTokens = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+const fmtTime = (ms: number): string => {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
+/** 运行中已经跑了多久(每秒跳) */
+const runElapsed = (a: WailsCollabAgent): number => (a.runStartedAt > 0 ? Math.max(0, now.value - a.runStartedAt) : 0);
+
+/** 过程日志:新的在最上边(与压缩过程日志同一口径) */
+const logRows = (a: WailsCollabAgent): WailsCollabLogLine[] => [...(a.log || [])].reverse();
+
+/** 日志行的着色:工具/结果/来信/出错各有颜色,其余次要 */
+const logClass = (kind: string): string => {
+  switch (kind) {
+    case 'tool':
+      return 'text-status';
+    case 'result':
+      return 'text-text';
+    case 'msg':
+      return 'text-success';
+    case 'err':
+      return 'text-danger';
+    case 'done':
+    case 'start':
+      return 'text-text';
+    default:
+      return 'text-text-secondary';
+  }
+};
+
+/** 各轮正文(输出页):assistant 历史就是每轮结论 */
+const replies = (a: WailsCollabAgent): string[] => {
+  const out = (a.turns || []).filter((t) => t.role === 'assistant' && t.text.trim()).map((t) => t.text);
+  if (!out.length && a.lastReply) out.push(a.lastReply);
+  return out;
+};
+
 /** 消息往来的发送方显示名 */
 const senderName = (from: string): string => {
   if (from === 'main') return '主对话';
@@ -124,19 +198,11 @@ const KIND_LABEL: Record<string, string> = {
   task: '派单',
   guide: '引导',
   answer: '回答',
-  answer_: '回答',
   ask: '提问',
   report: '上报',
   note: '互递',
 };
 const kindLabel = (k: string): string => KIND_LABEL[k] || k;
-
-const fmtTime = (ms: number): string => {
-  if (!ms) return '';
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
 
 /* Esc 关闭 */
 const onKey = (e: KeyboardEvent) => {
@@ -147,15 +213,27 @@ let unsub: (() => void) | null = null;
 onMounted(() => {
   window.addEventListener('keydown', onKey);
   void refresh(true);
-  // 后端每次状态/活动变化都会推这个 topic(见 collab_run.go),这里只负责节流刷新
-  unsub = window.runtime?.EventsOn?.('collab:progress', () => void refresh()) || null;
+  // 后端每次状态/日志/正文变化都推这个 topic(见 collab_run.go 的 Emit)。
+  // 事件只当「该刷新了」的信号:快照里的日志才是权威(事件行不本地累加,
+  // 否则快照替换时会重复)。live 事件例外 —— 它每 400ms 一次,只能即时写。
+  unsub = window.runtime?.EventsOn?.('collab:progress', (ev: any) => {
+    if (!ev || (ev.convId && ev.convId !== props.convId)) return;
+    if (ev.kind === 'live' && ev.agentId) {
+      const hit = agents.value.find((a) => a.id === ev.agentId);
+      if (hit) hit.live = ev.text || '';
+      return;
+    }
+    void refresh();
+  }) || null;
   // 运行中的轮次可能长时间不产生事件(模型思考中):每秒兜一次,保证状态不僵住
   timer = window.setInterval(() => void refresh(), 2000);
+  tick = window.setInterval(() => (now.value = Date.now()), 1000);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   if (unsub) unsub();
   if (timer !== null) window.clearInterval(timer);
+  if (tick !== null) window.clearInterval(tick);
 });
 </script>
 
@@ -201,54 +279,129 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <div v-for="a in agents" :key="a.id" class="mb-1 rounded-ctrl">
-        <div class="flex items-center gap-2 px-2 py-1.5 rounded-ctrl hover:bg-hover-overlay">
-          <span class="text-xs text-text font-medium truncate max-w-[38%]" :title="a.name">{{ a.name }}</span>
+      <div v-for="a in agents" :key="a.id" class="mb-1.5 rounded-card border border-border/70 overflow-hidden">
+        <!-- 头部:名字 · 状态 · 轮次 · 展开切换 -->
+        <div
+          class="flex items-center gap-2 px-2 py-1.5 cursor-pointer hover:bg-hover-overlay"
+          role="button"
+          :aria-expanded="!!openOf[a.id]"
+          @click="toggle(a)"
+        >
+          <span class="flex-none text-text-secondary text-[10px]">{{ openOf[a.id] ? '▾' : '▸' }}</span>
+          <span class="text-xs text-text font-medium truncate max-w-[30%]" :title="a.name">{{ a.name }}</span>
           <span class="flex-none text-[10px] leading-4 px-1.5 rounded border" :class="statusClass(a.status)">
             {{ statusText(a.status) }}
           </span>
           <span class="flex-none num mono text-[10px] text-text-secondary">第 {{ a.rounds }} 轮</span>
           <div class="flex-1"></div>
           <button
-            class="flex-none text-[11px] px-1.5 py-0.5 rounded-ctrl text-text-secondary hover:bg-hover-overlay hover:text-text"
-            :title="expanded[a.id] ? '收起消息往来' : '看消息往来'"
-            @click="expanded[a.id] = !expanded[a.id]"
-          >
-            {{ expanded[a.id] ? '收起' : `往来 ${a.messages.length}` }}
-          </button>
-          <button
             v-if="a.status !== 'stopped'"
             class="flex-none w-6 h-6 rounded-ctrl flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-danger"
             title="销毁该协同 agent"
             aria-label="销毁该协同 agent"
-            @click="void stopAgent(a)"
+            @click.stop="void stopAgent(a)"
           >
             <TrashIcon />
           </button>
         </div>
 
-        <!-- 最近活动:一眼看出它此刻在干什么 -->
-        <div v-if="a.lastLine" class="px-2 pb-1 text-[11px] text-text-secondary truncate" :title="a.lastLine">
-          {{ a.lastLine }}
+        <!-- 元信息条:跑了多久 · 烧了多少 token · 调了几次工具 · 用的什么模型 -->
+        <div class="px-2 pb-1 flex items-center gap-2 flex-wrap text-[10px] text-text-secondary num mono">
+          <span v-if="a.runStartedAt > 0" class="text-status">已跑 {{ fmtDur(runElapsed(a)) }}</span>
+          <span v-else-if="a.elapsedMs > 0">累计 {{ fmtDur(a.elapsedMs) }}</span>
+          <span>↑{{ fmtTokens(a.usage.promptTokens) }} ↓{{ fmtTokens(a.usage.completionTokens) }}</span>
+          <span>{{ a.toolCalls }} 次工具</span>
+          <span v-if="a.model" class="truncate max-w-[45%]" :title="a.model">{{ a.model }}</span>
+          <span class="ml-auto opacity-70">{{ fmtTime(a.updatedAt) }}</span>
         </div>
 
-        <!-- 派单原话(收起时只显示一行,展开往来时完整显示) -->
-        <div v-if="!expanded[a.id]" class="px-2 pb-1.5 text-[11px] text-text-secondary/80 break-words line-clamp-2">
-          {{ a.task }}
+        <!-- 当前活动:一眼看出它此刻在干什么 -->
+        <div class="px-2 pb-1 flex items-start gap-1.5 text-[11px]">
+          <span v-if="a.status === 'running'" class="flex-none mt-1 w-1.5 h-1.5 rounded-full bg-status animate-pulse"></span>
+          <span class="flex-1 min-w-0 text-text-secondary break-words">{{ a.lastLine || '—' }}</span>
         </div>
 
-        <div v-if="expanded[a.id]" class="mx-2 mb-1.5 rounded-ctrl border border-border overflow-hidden">
-          <div class="px-2 py-1 text-[11px] text-text-secondary bg-hover-overlay break-words">任务:{{ a.task }}</div>
-          <div class="max-h-[220px] overflow-y-auto scroll">
-            <div v-for="m in a.messages" :key="m.id" class="px-2 py-1 border-t border-border/60">
+        <!-- 正在输出:正文尾部(后端 400ms 节流推送),让「跑了几分钟没动静」不再像黑箱 -->
+        <div v-if="a.runStartedAt > 0 && a.live" class="mx-2 mb-1 px-2 py-1 rounded-ctrl bg-hover-overlay">
+          <div class="text-[10px] text-text-secondary mb-0.5">正在输出…</div>
+          <div class="text-[11px] text-text leading-4 break-words whitespace-pre-wrap max-h-16 overflow-hidden">
+            {{ a.live }}
+          </div>
+        </div>
+
+        <!-- 页签:过程 / 往来 / 输出 / 任务 -->
+        <div class="px-2 pb-1 flex items-center gap-1">
+          <button
+            class="text-[11px] px-1.5 py-0.5 rounded-ctrl hover:bg-hover-overlay"
+            :class="openOf[a.id] && (tabOf[a.id] || 'log') === 'log' ? 'text-text bg-hover-overlay' : 'text-text-secondary'"
+            @click.stop="toggle(a, 'log')"
+          >过程 {{ (a.log || []).length }}</button>
+          <button
+            class="text-[11px] px-1.5 py-0.5 rounded-ctrl hover:bg-hover-overlay"
+            :class="openOf[a.id] && tabOf[a.id] === 'mail' ? 'text-text bg-hover-overlay' : 'text-text-secondary'"
+            @click.stop="toggle(a, 'mail')"
+          >往来 {{ a.messages.length }}</button>
+          <button
+            class="text-[11px] px-1.5 py-0.5 rounded-ctrl hover:bg-hover-overlay"
+            :class="openOf[a.id] && tabOf[a.id] === 'out' ? 'text-text bg-hover-overlay' : 'text-text-secondary'"
+            @click.stop="toggle(a, 'out')"
+          >输出 {{ replies(a).length }}</button>
+          <button
+            class="text-[11px] px-1.5 py-0.5 rounded-ctrl hover:bg-hover-overlay"
+            :class="openOf[a.id] && tabOf[a.id] === 'task' ? 'text-text bg-hover-overlay' : 'text-text-secondary'"
+            @click.stop="toggle(a, 'task')"
+          >任务</button>
+        </div>
+
+        <!-- 展开区:四页内容 -->
+        <div v-if="openOf[a.id]" class="mx-2 mb-1.5 rounded-ctrl border border-border overflow-hidden">
+          <!-- 过程:完整日志,新的在最上边 -->
+          <div v-if="(tabOf[a.id] || 'log') === 'log'" class="max-h-[240px] overflow-y-auto scroll p-1.5">
+            <div
+              v-for="(l, i) in logRows(a)"
+              :key="`${l.at}-${i}`"
+              class="flex gap-1.5 text-[11px] leading-4 py-[1px]"
+            >
+              <span class="flex-none num mono text-[10px] text-text-secondary/70">{{ fmtTime(l.at) }}</span>
+              <span class="flex-1 min-w-0 break-words whitespace-pre-wrap" :class="logClass(l.kind)">{{ l.text }}</span>
+            </div>
+            <div v-if="!(a.log || []).length" class="px-1 py-2 text-[11px] text-text-secondary">
+              还没有过程记录(它一开跑,每次请求、每个工具调用都会落在这里)
+            </div>
+          </div>
+
+          <!-- 往来:信箱消息 -->
+          <div v-else-if="tabOf[a.id] === 'mail'" class="max-h-[240px] overflow-y-auto scroll">
+            <div v-for="m in a.messages" :key="m.id" class="px-2 py-1 border-b border-border/60 last:border-b-0">
               <div class="flex items-baseline gap-1.5 text-[10px] text-text-secondary">
-                <span class="font-medium text-text-secondary">{{ senderName(m.from) }}</span>
+                <span class="font-medium">{{ senderName(m.from) }}</span>
                 <span>· {{ kindLabel(m.kind) }}</span>
                 <span class="num mono opacity-60">{{ fmtTime(m.at) }}</span>
               </div>
               <div class="text-[11px] text-text break-words whitespace-pre-wrap">{{ m.text }}</div>
             </div>
             <div v-if="a.messages.length === 0" class="px-2 py-2 text-[11px] text-text-secondary">还没有往来消息</div>
+          </div>
+
+          <!-- 输出:各轮正文全文(最新的在最上) -->
+          <div v-else-if="tabOf[a.id] === 'out'" class="max-h-[240px] overflow-y-auto scroll p-2">
+            <div v-for="(r, i) in [...replies(a)].reverse()" :key="i" class="mb-2 last:mb-0">
+              <div class="text-[10px] text-text-secondary mb-0.5">
+                第 {{ replies(a).length - i }} 段输出 · {{ r.length }} 字
+              </div>
+              <div class="text-[11px] text-text leading-4 break-words whitespace-pre-wrap">{{ r }}</div>
+            </div>
+            <div v-if="!replies(a).length" class="text-[11px] text-text-secondary">
+              它还没产出正文(运行中会先显示在上面的「正在输出」里)
+            </div>
+          </div>
+
+          <!-- 任务:派单原话 -->
+          <div v-else class="max-h-[240px] overflow-y-auto scroll p-2">
+            <div class="text-[10px] text-text-secondary mb-0.5">
+              派单于 {{ fmtTime(a.createdAt) }}
+            </div>
+            <div class="text-[11px] text-text leading-4 break-words whitespace-pre-wrap">{{ a.task }}</div>
           </div>
         </div>
 

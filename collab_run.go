@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -53,48 +54,149 @@ type collabHost struct {
 	mu     sync.Mutex
 	answer string // 最近一轮 done 事件的正文(收尾时作为 assistant 历史)
 	err    string // error 事件文本
+	// 正在生成的正文(只留尾部,面板显示「它此刻在写什么」)
+	curText  string
+	textLen  int   // 本轮正文总字数(日志里报「写了 N 字」)
+	lastPush int64 // 上次推 live 的时刻(节流用,ms)
 }
+
+// collabLivePushMs 「正在写什么」的最小推送间隔:逐字转发会把面板刷爆,
+// 400ms 既跟得上又不会让 WebView 一直在重排。
+const collabLivePushMs = 400
 
 // compile-time 断言
 var _ agent.Host = (*collabHost)(nil)
 
-// Emit 把引擎事件压缩成面板可见的状态与活动行。
-// 正文增量(text_delta/think_delta)不转发:协同 agent 的逐字输出没有展示位,
-// 面板看的是「第几轮、在干什么」,整段正文由 done 事件一次性取回。
+// Emit 把引擎事件压缩成面板可见的状态、过程日志与「正在写什么」。
+// 逐字增量(text_delta/think_delta)不整体转发:协同 agent 的正文没有独立气泡,
+// 面板要的是「在做什么 + 写了什么」——正文走节流后的 live 尾部,全文由 done 取回。
 func (h *collabHost) Emit(ev agent.StreamEvent) {
 	m := h.app.CollabManager()
 	switch ev.Kind {
 	case "start":
-		m.setStatus(h.mainConv, h.agentId, collabStatusRunning, "开始分析")
-		h.notify("status", "开始运行", collabStatusRunning, 0)
+		// 引擎不发 start(那是宿主 App 自己发给前端的),留一个兜底:有就记一行
+		m.setModelName(h.mainConv, h.agentId, ev.Model)
+		h.log(collabLogStart, "开始请求 · 模型 "+firstNonEmpty(ev.Model, h.app.CurrentModel(h.mainConv)), ev.Round)
+	case "think_begin":
+		m.noteActivity(h.mainConv, h.agentId, "思考中…")
+		h.log(collabLogThink, "开始思考", ev.Round)
+	case "think_end":
+		h.log(collabLogThink, "思考结束", ev.Round)
+	case "text_begin":
+		m.noteActivity(h.mainConv, h.agentId, "输出正文…")
+		h.log(collabLogText, "开始输出正文", ev.Round)
+	case "text_delta":
+		h.pushLive(ev.Delta, ev.Round)
+	case "text_end":
+		if n := h.takeTextLen(); n > 0 {
+			h.log(collabLogText, fmt.Sprintf("正文段落完毕 · %d 字", n), ev.Round)
+		}
 	case "tool_begin":
-		line := "调用 " + ev.Tool
+		// 引擎会先发一次「准备调用」(不带参数,预取阶段)再发带参数的,
+		// 面板上分成两行读起来才不重复
+		brief := collabArgsBrief(ev.Args)
+		line := "调用 " + ev.Tool + brief
+		if brief == "" {
+			line = "准备调用 " + ev.Tool
+		}
+		m.noteToolCall(h.mainConv, h.agentId)
 		m.noteActivity(h.mainConv, h.agentId, line)
-		h.notify("log", line, collabStatusRunning, ev.Round)
+		h.log(collabLogTool, line, ev.Round)
+	case "tool_progress":
+		// 只有带正文的进度值得留一行(压缩子 agent 那类逐行日志太多,面板放不下)
+		if strings.TrimSpace(ev.Result) != "" && !ev.Silent {
+			h.log(collabLogTool, "进度 · "+collabClip(ev.Result, 120), ev.Round)
+		}
 	case "tool_result":
 		tail := ev.Result
+		kind := collabLogResult
 		if ev.Error != "" {
 			tail = "失败:" + ev.Error
+			kind = collabLogErr
 		}
-		line := "完成 " + ev.Tool + " · " + collabClip(tail, 120)
+		line := "完成 " + ev.Tool + " · " + collabClip(collabFirstLine(tail), 140)
 		m.noteActivity(h.mainConv, h.agentId, line)
-		h.notify("log", line, collabStatusRunning, ev.Round)
+		h.log(kind, line, ev.Round)
+	case "usage":
+		m.addUsage(h.mainConv, h.agentId, ev.Usage)
+		// 全 0 的用量是引擎的占位事件(部分上游不报 usage),不写进日志免成噪音
+		if ev.Usage != nil && ev.Usage.PromptTokens+ev.Usage.CompletionTokens > 0 {
+			h.log(collabLogUsage, fmt.Sprintf("token 用量 · 输入 %d / 输出 %d",
+				ev.Usage.PromptTokens, ev.Usage.CompletionTokens), ev.Round)
+		}
+	case "context_compacted":
+		h.log(collabLogStatus, fmt.Sprintf("压缩了上下文(覆盖 %d 条历史)", ev.CoveredCount), ev.Round)
+	case "model_switched", "model_retry":
+		h.log(collabLogStatus, collabClip(firstNonEmpty(ev.Content, ev.Error, ev.Kind), 140), ev.Round)
+	case "loop_detected":
+		h.log(collabLogStatus, "检测到疑似循环,继续执行", ev.Round)
 	case "done":
 		h.mu.Lock()
 		h.answer = strings.TrimSpace(ev.Content)
 		h.mu.Unlock()
-		h.notify("log", "本轮结束", "", ev.Round)
+		h.log(collabLogDone, fmt.Sprintf("本轮结束 · 正文 %d 字", len([]rune(strings.TrimSpace(ev.Content)))), ev.Round)
 	case "error":
 		h.mu.Lock()
 		h.err = strings.TrimSpace(ev.Error)
 		h.mu.Unlock()
+		h.log(collabLogErr, "出错:"+collabClip(ev.Error, 160), ev.Round)
 		h.notify("log", "出错:"+collabClip(ev.Error, 160), collabStatusError, ev.Round)
 	case "guidance_lost":
 		// 收尾时仍未消费的来信:本轮已经结束,它不会再进模型上下文。
 		// 不重投(重投会立刻唤醒它、可能自我循环),但必须在面板上留痕 ——
 		// 全文在协同面板的消息往来里,用户能看见并决定要不要再发一次。
-		h.notify("log", "有一条来信未送达(本轮已结束):"+collabClip(ev.Content, 120), "", ev.Round)
+		h.log(collabLogMsg, "有一条来信未送达(本轮已结束):"+collabClip(ev.Content, 120), ev.Round)
 	}
+}
+
+// log 追加一行过程日志并推给面板(日志增量:只带新那一行)。
+func (h *collabHost) log(kind, text string, round int) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	h.app.CollabManager().logLine(h.mainConv, h.agentId, kind, text)
+	h.app.emitCollab(CollabEvent{
+		ConvId: h.mainConv, AgentId: h.agentId, Kind: "log",
+		LogKind: kind, Text: text, Round: round,
+	})
+}
+
+// pushLive 累积正文增量并按 collabLivePushMs 节流推送尾部。
+func (h *collabHost) pushLive(delta string, round int) {
+	if delta == "" {
+		return
+	}
+	now := time.Now().UnixMilli()
+	h.mu.Lock()
+	h.curText += delta
+	h.textLen += len([]rune(delta))
+	// 只留尾部两倍长度:转换 rune 是 O(n),正文再长也不会退化
+	if r := []rune(h.curText); len(r) > collabLiveTail*2 {
+		h.curText = string(r[len(r)-collabLiveTail*2:])
+	}
+	tail := h.curText
+	if r := []rune(tail); len(r) > collabLiveTail {
+		tail = string(r[len(r)-collabLiveTail:])
+	}
+	push := now-h.lastPush >= collabLivePushMs
+	if push {
+		h.lastPush = now
+	}
+	h.mu.Unlock()
+	if !push {
+		return
+	}
+	h.app.CollabManager().setLive(h.mainConv, h.agentId, tail)
+	h.notify("live", tail, "", round)
+}
+
+// takeTextLen 取走并清零本段正文字数(text_end 报一句「写了多少字」)。
+func (h *collabHost) takeTextLen() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := h.textLen
+	h.textLen = 0
+	return n
 }
 
 // notify 推一条协同事件给前端面板(未初始化时为空操作)。
@@ -103,6 +205,45 @@ func (h *collabHost) notify(kind, text, status string, round int) {
 		ConvId: h.mainConv, AgentId: h.agentId, Kind: kind,
 		Text: text, Status: status, Round: round,
 	})
+}
+
+// collabArgsBrief 把工具参数压成一行(面板日志用):取各字段的值拼起来并截断。
+func collabArgsBrief(args string) string {
+	args = strings.TrimSpace(args)
+	if args == "" {
+		return ""
+	}
+	var obj map[string]any
+	brief := ""
+	if err := json.Unmarshal([]byte(args), &obj); err == nil {
+		parts := make([]string, 0, len(obj))
+		for k, v := range obj {
+			s := strings.TrimSpace(fmt.Sprint(v))
+			if s == "" {
+				continue
+			}
+			parts = append(parts, k+"="+s)
+		}
+		sort.Strings(parts)
+		brief = strings.Join(parts, " ")
+	} else {
+		brief = args
+	}
+	brief = strings.Join(strings.Fields(brief), " ")
+	if brief == "" {
+		return ""
+	}
+	return " · " + collabClip(brief, 160)
+}
+
+// collabFirstLine 取多行文本的第一行非空内容(工具结果摘要在日志里只要一行)。
+func collabFirstLine(s string) string {
+	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // AskTool 协同 agent 无人值守:需要用户确认的调用一律拒绝。
@@ -275,7 +416,12 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 		}
 	}
 	m.setStatus(mainConv, agentId, collabStatusRunning, "开始分析")
+	m.beginRun(mainConv, agentId)
 	m.addRound(mainConv, agentId)
+	m.setModelName(mainConv, agentId, model)
+	// 「每次请求都要留下痕迹」:面板的过程页从这里开始一条
+	m.logLine(mainConv, agentId, collabLogStart,
+		fmt.Sprintf("第 %d 轮开始 · 模型 %s", v.Rounds+1, model))
 	m.addTurn(mainConv, agentId, "user", prompt)
 	go a.collabRun(mainConv, v, prompt, cfg, ws, baseURL, apiKey, model)
 	return true, nil
@@ -301,6 +447,9 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 	answer, errText := host.answer, host.err
 	host.mu.Unlock()
 
+	// 无论成功、失败还是被销毁,都要收掉本轮运行态(面板上的「已跑 Ns」与正文尾部)
+	elapsed := m.endRun(mainConv, v.ID, answer)
+
 	cur, ok := m.get(mainConv, v.ID)
 	if !ok || cur.Status == collabStatusStopped {
 		return // 用户已销毁:状态不再改写
@@ -314,6 +463,9 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 			status, line = collabStatusError, "运行失败:"+collabClip(errText, 160)
 		}
 		m.setStatus(mainConv, v.ID, status, line)
+		m.logLine(mainConv, v.ID, collabLogStatus,
+			fmt.Sprintf("收尾 · 用时 %.1fs · 累计 %.1fs · 状态:%s", float64(elapsed)/1000,
+				float64(cur.ElapsedMs)/1000, collabStatusText(status)))
 		a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status", Status: status, Text: line})
 	}
 	// 收尾时又有新来信(await 期间主对话发的)→ 立刻再跑一轮
