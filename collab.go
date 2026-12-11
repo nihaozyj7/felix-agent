@@ -40,6 +40,13 @@ const (
 	collabMsgKeep = 300
 	// collabTurnKeep 每个协同 agent 保留的纯文本历史条数(续跑用)。
 	collabTurnKeep = 60
+	// collabLogKeep 每个协同 agent 保留的过程日志行数(环形,超出丢最旧)。
+	collabLogKeep = 400
+	// collabLogViewMax 一次快照带给前端的日志行数(全量快照只用于面板重开,
+	// 运行中的增量行走 collab:progress 事件;给太多会让每次刷新都很重)。
+	collabLogViewMax = 200
+	// collabLiveTail 面板上「它此刻在写什么」保留的字符数(正文尾部)。
+	collabLiveTail = 1200
 	// collabAgentPrefix 协同 agent 的 convId 前缀。
 	collabAgentPrefix = "cl-"
 	// collabMain peer 名:主对话在信箱里的地址。
@@ -65,6 +72,25 @@ const (
 	collabKindNote   = "note"   // 协同 → 兄弟:互发消息
 )
 
+// collabKindText 把信箱消息种类译成可读词(过程日志用)。
+func collabKindText(kind string) string {
+	switch kind {
+	case collabKindTask:
+		return "派单"
+	case collabKindGuide:
+		return "引导"
+	case collabKindAnswer:
+		return "回答"
+	case collabKindAsk:
+		return "提问"
+	case collabKindReport:
+		return "上报"
+	case collabKindNote:
+		return "互递"
+	}
+	return kind
+}
+
 // collabMsg 信箱里的一条消息。
 type collabMsg struct {
 	ID   string `json:"id"`
@@ -82,22 +108,60 @@ type collabTurn struct {
 	Text string `json:"text"`
 }
 
+// collabLogLine 协同 agent 过程日志的一行。面板「过程」页按它滚出来 ——
+// 用户对协同 agent 的要求是「不能是黑箱:每次请求、干了什么、输出了什么都要看得见」。
+type collabLogLine struct {
+	At   int64  `json:"at"`
+	Kind string `json:"kind"` // 见下面的 collabLog* 常量
+	Text string `json:"text"`
+}
+
+// 过程日志的行种类(只用于前端着色,不影响后端逻辑)。
+const (
+	collabLogStart  = "start"  // 一轮开始
+	collabLogThink  = "think"  // 开始思考 / 思考结束
+	collabLogText   = "text"   // 开始输出正文 / 正文结束(字数)
+	collabLogTool   = "tool"   // 调用工具(带参数摘要)
+	collabLogResult = "result" // 工具结果(带结果摘要)
+	collabLogUsage  = "usage"  // token 用量
+	collabLogMsg    = "msg"    // 信箱消息(来信/发信)
+	collabLogErr    = "err"    // 出错
+	collabLogDone   = "done"   // 本轮结束
+	collabLogStatus = "status" // 状态变更
+)
+
+// collabUsage 协同 agent 累计的 token 用量(面板显示「它烧了多少」)。
+type collabUsage struct {
+	PromptTokens     int `json:"promptTokens"`
+	CompletionTokens int `json:"completionTokens"`
+}
+
 // collabAgent 一个协同 agent 的完整状态。
 type collabAgent struct {
-	ID        string       `json:"id"`
-	Name      string       `json:"name"`
-	Task      string       `json:"task"` // 派单原话(含主对话给的背景)
-	MainConv  string       `json:"mainConv"`
-	Status    string       `json:"status"`
-	Rounds    int          `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
-	LastLine  string       `json:"lastLine"` // 最近一条活动(面板显示用)
-	CreatedAt int64        `json:"createdAt"`
-	UpdatedAt int64        `json:"updatedAt"`
-	Turns     []collabTurn `json:"turns"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Task      string         `json:"task"` // 派单原话(含主对话给的背景)
+	MainConv  string         `json:"mainConv"`
+	Status    string         `json:"status"`
+	Rounds    int            `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
+	LastLine  string         `json:"lastLine"` // 最近一条活动(面板显示用)
+	CreatedAt int64          `json:"createdAt"`
+	UpdatedAt int64          `json:"updatedAt"`
+	Turns     []collabTurn   `json:"turns"`
+	Log       []collabLogLine `json:"log,omitempty"` // 过程日志(环形,collabLogKeep)
+	Usage     collabUsage    `json:"usage"`
+	Model     string         `json:"model"`     // 最近一轮用的模型
+	ToolCalls int            `json:"toolCalls"` // 累计工具调用次数
+	LastReply string         `json:"lastReply"` // 最近一轮的正文(面板「输出」页)
+	ElapsedMs int64          `json:"elapsedMs"` // 累计运行耗时(各轮相加)
 
 	// 运行时字段(不落盘):取消函数与正在跑的请求 id
 	cancel    func() `json:"-"`
 	requestId string `json:"-"`
+	// 本轮开始时刻(运行中面板据此算「已跑 Ns」),非运行中为 0
+	runStart int64 `json:"-"`
+	// liveText 正在生成的正文尾部(面板显示「它此刻在写什么」)
+	liveText string `json:"-"`
 }
 
 // collabState 一个主对话的协同状态(agent 列表 + 信箱 + id 序号)。
@@ -252,6 +316,7 @@ func (m *collabManager) spawn(mainConv, name, task string) (collabAgentView, err
 		LastLine:  "已派出,等待开跑",
 	}
 	st.Agents = append(st.Agents, ag)
+	appendLogLocked(ag, collabLogStart, "已派出,等待开跑")
 	collabOwners.Store(ag.ID, mainConv)
 	m.deliverLocked(mainConv, st, collabMsg{From: collabMain, To: ag.ID, Kind: collabKindTask, Text: task})
 	m.saveLocked(mainConv, st)
@@ -297,6 +362,16 @@ func (m *collabManager) deliverLocked(mainConv string, st *collabState, msg coll
 	st.Mail = append(st.Mail, msg)
 	if len(st.Mail) > collabMsgKeep {
 		st.Mail = st.Mail[len(st.Mail)-collabMsgKeep:]
+	}
+	// 往来消息也进过程日志:面板「过程」页能一路看下来(用户要的是不黑箱)
+	if ag := findCollabAgent(st, msg.To); ag != nil {
+		who := "主对话"
+		if msg.From != collabMain {
+			if f := findCollabAgent(st, msg.From); f != nil {
+				who = f.Name
+			}
+		}
+		appendLogLocked(ag, collabLogMsg, "收到「"+who+"」的消息("+collabKindText(msg.Kind)+"):"+collabClip(msg.Text, 120))
 	}
 	if m.logHook != nil {
 		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "message", AgentId: msg.To, Text: msg.Text, From: msg.From, MsgKind: msg.Kind})
@@ -463,6 +538,126 @@ func (m *collabManager) addTurn(mainConv, agentId, role, text string) {
 	m.saveLocked(mainConv, st)
 }
 
+/* ---------------- 过程可见性(面板「过程」「输出」页的数据源) ---------------- */
+
+// logLine 追加一行过程日志(不落盘:一行一行写盘太重,落盘由状态变更顺带完成)。
+func (m *collabManager) logLine(mainConv, agentId, kind, text string) {
+	text = strings.TrimSpace(text)
+	// 日志行自身也是一行文本:不允许它把面板撑爆
+	if text == "" {
+		return
+	}
+	now := time.Now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, agentId)
+	if ag == nil {
+		return
+	}
+	appendLogLocked(ag, kind, text)
+	ag.UpdatedAt = now
+}
+
+// appendLogLocked 往环形日志里追加一行(调用方已持锁)。
+func appendLogLocked(ag *collabAgent, kind, text string) {
+	ag.Log = append(ag.Log, collabLogLine{At: time.Now().UnixMilli(), Kind: kind, Text: text})
+	if len(ag.Log) > collabLogKeep {
+		ag.Log = ag.Log[len(ag.Log)-collabLogKeep:]
+	}
+}
+
+// addUsage 累计一次模型调用的用量。
+func (m *collabManager) addUsage(mainConv, agentId string, u *agent.Usage) {
+	if u == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, agentId)
+	if ag == nil {
+		return
+	}
+	ag.Usage.PromptTokens += u.PromptTokens
+	ag.Usage.CompletionTokens += u.CompletionTokens
+}
+
+// noteToolCall 记一次工具调用(面板显示「它调了几次工具」)。
+func (m *collabManager) noteToolCall(mainConv, agentId string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	if ag := findCollabAgent(st, agentId); ag != nil {
+		ag.ToolCalls++
+	}
+}
+
+// setModelName 记录最近一轮用的模型。
+func (m *collabManager) setModelName(mainConv, agentId, model string) {
+	if strings.TrimSpace(model) == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	if ag := findCollabAgent(st, agentId); ag != nil {
+		ag.Model = strings.TrimSpace(model)
+	}
+}
+
+// beginRun 标记本轮开始(面板据此实时显示「已跑 Ns」),并清掉上一轮的正文尾部。
+func (m *collabManager) beginRun(mainConv, agentId string) {
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, agentId)
+	if ag == nil {
+		return
+	}
+	ag.runStart = now.UnixMilli()
+	ag.liveText = ""
+	ag.UpdatedAt = now.UnixMilli()
+}
+
+// setLive 更新「正在生成的正文尾部」(面板显示它此刻在写什么)。
+// 传进来的已是截好的尾部;非运行中收到的落后事件直接忽略。
+func (m *collabManager) setLive(mainConv, agentId, text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	if ag := findCollabAgent(st, agentId); ag != nil {
+		ag.liveText = text
+	}
+}
+
+// endRun 收尾本轮:累加耗时、记住正文、清掉运行态(面板不再显示「已跑 Ns」)。
+func (m *collabManager) endRun(mainConv, agentId, reply string) int64 {
+	now := time.Now().UnixMilli()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, agentId)
+	if ag == nil {
+		return 0
+	}
+	var elapsed int64
+	if ag.runStart > 0 {
+		elapsed = now - ag.runStart
+		if elapsed > 0 {
+			ag.ElapsedMs += elapsed
+		}
+	}
+	ag.runStart = 0
+	ag.liveText = ""
+	ag.UpdatedAt = now
+	if r := strings.TrimSpace(reply); r != "" {
+		ag.LastReply = r
+	}
+	return elapsed
+}
+
 // addRound 记一轮已跑过的对话。
 func (m *collabManager) addRound(mainConv, agentId string) {
 	m.mu.Lock()
@@ -497,9 +692,19 @@ func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 	}
 	cancel := ag.cancel
 	ag.cancel = nil
+	now := time.Now().UnixMilli()
+	// 收尾运行态:销毁后不该再显示「已跑 Ns」或留着半截正文尾部
+	if ag.runStart > 0 {
+		if el := now - ag.runStart; el > 0 {
+			ag.ElapsedMs += el
+		}
+		ag.runStart = 0
+	}
+	ag.liveText = ""
 	ag.Status = collabStatusStopped
 	ag.LastLine = firstNonEmpty(reason, "已销毁")
-	ag.UpdatedAt = time.Now().UnixMilli()
+	ag.UpdatedAt = now
+	appendLogLocked(ag, collabLogStatus, "已销毁:"+ag.LastLine)
 	agentId, lastLine := ag.ID, ag.LastLine
 	m.saveLocked(mainConv, st)
 	m.mu.Unlock()
@@ -548,6 +753,15 @@ type collabAgentView struct {
 	UpdatedAt int64        `json:"updatedAt"`
 	Messages  []collabMsg  `json:"messages"`
 	Turns     []collabTurn `json:"turns"`
+	// 过程可见性(面板):日志尾部、累计用量/耗时、最近一轮正文、正在写的正文尾部
+	Log          []collabLogLine `json:"log"`
+	Usage        collabUsage     `json:"usage"`
+	Model        string          `json:"model"`
+	ToolCalls    int             `json:"toolCalls"`
+	LastReply    string          `json:"lastReply"`
+	ElapsedMs    int64           `json:"elapsedMs"`
+	Live         string          `json:"live"`
+	RunStartedAt int64           `json:"runStartedAt"` // >0 = 正在跑(面板实时算已用时长)
 }
 
 // view 把内部结构转成只读视图(不含落盘/运行字段)。
@@ -557,6 +771,18 @@ func (ag *collabAgent) view() collabAgentView {
 		Rounds: ag.Rounds, LastLine: ag.LastLine,
 		CreatedAt: ag.CreatedAt, UpdatedAt: ag.UpdatedAt,
 		Turns: append([]collabTurn(nil), ag.Turns...),
+		Usage: ag.Usage, Model: ag.Model, ToolCalls: ag.ToolCalls,
+		LastReply: ag.LastReply, ElapsedMs: ag.ElapsedMs, Live: ag.liveText,
+		RunStartedAt: ag.runStart,
+	}
+	// 日志只带尾部:全量快照是给「面板刚打开/切换对话」补历史用的,
+	// 运行中新增的行走 collab:progress 事件(见 collab_run.go 的 Emit)。
+	if n := len(ag.Log); n > 0 {
+		from := n - collabLogViewMax
+		if from < 0 {
+			from = 0
+		}
+		v.Log = append([]collabLogLine(nil), ag.Log[from:]...)
 	}
 	return v
 }
@@ -690,12 +916,15 @@ func (m *collabManager) liveAgentIds(mainConv string) []string {
 type CollabEvent struct {
 	ConvId  string `json:"convId"` // 主对话 id
 	AgentId string `json:"agentId"`
-	Kind    string `json:"kind"` // status | log | message | done
+	Kind    string `json:"kind"` // status | log | live | message | done
 	Text    string `json:"text,omitempty"`
 	Status  string `json:"status,omitempty"`
 	Round   int    `json:"round,omitempty"`
 	From    string `json:"from,omitempty"`
 	MsgKind string `json:"msgKind,omitempty"`
+	// LogKind 过程日志的行种类(start/think/text/tool/result/usage/msg/err/done/status),
+	// 前端据它着色。Kind=log 时有效。
+	LogKind string `json:"logKind,omitempty"`
 }
 
 /* ---------------- 宿主入口 ---------------- */

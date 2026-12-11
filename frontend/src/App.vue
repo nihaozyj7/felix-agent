@@ -393,9 +393,12 @@ async function refreshCollabCount(): Promise<void> {
     collabTotal.value = 0;
   }
 }
-/* 后端每次协同状态/活动变化都推 collab:progress:徽标据此跟着变(面板自己也会刷新) */
-window.runtime?.EventsOn?.('collab:progress', (ev: { convId?: string }) => {
+/* 后端每次协同状态/日志/消息变化都推 collab:progress:徽标据此跟着变(面板自己也会刷新)。
+ * live 事件(正文尾部,400ms 一次)跳过:徽标只关心「有几个在干活」,
+ * 为它每 400ms 拉一次带过程日志的快照太浪费。 */
+window.runtime?.EventsOn?.('collab:progress', (ev: { convId?: string; kind?: string }) => {
   if (ev?.convId && ev.convId !== active.value?.id) return;
+  if (ev?.kind === 'live') return;
   const now = Date.now();
   if (now - collabRefreshAt < 400) return;
   collabRefreshAt = now;

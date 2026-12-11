@@ -283,6 +283,20 @@ export interface WailsCollabMsg {
   read: boolean;
 }
 
+/** 协同面板:过程日志的一行(面板「过程」页) */
+export interface WailsCollabLogLine {
+  at: number;
+  /** start | think | text | tool | result | usage | msg | err | done | status */
+  kind: string;
+  text: string;
+}
+
+/** 协同面板:累计 token 用量 */
+export interface WailsCollabUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
 /** 协同面板:一个协同 agent 的快照(独立上下文,与主对话共享工作区与模型) */
 export interface WailsCollabAgent {
   id: string;
@@ -301,6 +315,22 @@ export interface WailsCollabAgent {
   messages: WailsCollabMsg[];
   /** 纯文本历史(续跑用) */
   turns: { role: string; text: string }[];
+  /** 过程日志尾部(完整日志靠 collab:progress 的增量事件累积) */
+  log: WailsCollabLogLine[];
+  /** 累计 token 用量 */
+  usage: WailsCollabUsage;
+  /** 最近一轮用的模型 */
+  model: string;
+  /** 累计工具调用次数 */
+  toolCalls: number;
+  /** 最近一轮的正文(「输出」页) */
+  lastReply: string;
+  /** 累计运行耗时(ms) */
+  elapsedMs: number;
+  /** 正在生成的正文尾部(运行中才有) */
+  live: string;
+  /** >0 = 正在跑(面板据此实时算已用时长) */
+  runStartedAt: number;
 }
 
 export interface WailsCollabListResult {
