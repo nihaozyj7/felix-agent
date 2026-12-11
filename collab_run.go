@@ -42,11 +42,6 @@ var collabAgentOnlyTools = map[string]bool{
 	"agent_ask": true, "agent_report": true,
 }
 
-// isCollabTool 判断是否协同专用工具(主对话侧的工具集据此屏蔽 ask/report)。
-func isCollabTool(name string) bool {
-	return collabMainOnlyTools[name] || collabAgentOnlyTools[name]
-}
-
 /* ---------------- 宿主适配 ---------------- */
 
 // collabHost 协同 agent 的宿主:包一层 App,只改动它与主对话不该共享的部分。
