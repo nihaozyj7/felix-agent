@@ -128,8 +128,18 @@ const send = async (a: WailsCollabAgent) => {
   void refresh(true);
 };
 
-const stopAgent = async (a: WailsCollabAgent) => {
+/** 可以「重试」的状态:跑失败或半途停下(保留上下文接着干,不必销毁重派) */
+const canRetry = (a: WailsCollabAgent): boolean => a.status === 'error' || a.status === 'idle';
+
+const retry = async (a: WailsCollabAgent) => {
   const api = window.go?.main?.App;
+  if (!api?.CollabRetryAgent) return;
+  const err = await api.CollabRetryAgent(props.convId, a.id);
+  notice.value = err || '';
+  void refresh(true);
+};
+
+const stopAgent = async (a: WailsCollabAgent) => {  const api = window.go?.main?.App;
   if (!api?.CollabStopAgent) return;
   const err = await api.CollabStopAgent(props.convId, a.id);
   if (err) notice.value = err;
@@ -324,6 +334,15 @@ onBeforeUnmount(() => {
           </span>
           <span class="flex-none num mono text-[10px] text-text-secondary">第 {{ a.rounds }} 轮</span>
           <div class="flex-1"></div>
+          <button
+            v-if="canRetry(a)"
+            class="flex-none h-6 px-1.5 rounded-ctrl flex items-center gap-1 text-[10px] text-text-secondary hover:bg-hover-overlay hover:text-status"
+            title="从上次中断处继续(保留上下文与已完成的产出,不必销毁重派)"
+            aria-label="重试该协同 agent"
+            @click.stop="void retry(a)"
+          >
+            <RefreshIcon />重试
+          </button>
           <button
             v-if="a.status !== 'stopped'"
             class="flex-none w-6 h-6 rounded-ctrl flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-danger"

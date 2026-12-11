@@ -29,7 +29,7 @@ func callCollabTool(t *testing.T, ctx context.Context, name, args string) (strin
 }
 
 func TestAgentToolsRegistered(t *testing.T) {
-	for _, name := range []string{"agent_spawn", "agent_send", "agent_inbox", "agent_transcript", "agent_stop", "agent_ask", "agent_report"} {
+	for _, name := range []string{"agent_spawn", "agent_send", "agent_inbox", "agent_transcript", "agent_stop", "agent_retry", "agent_ask", "agent_report"} {
 		tool := findBuiltinTool(name)
 		if tool == nil {
 			t.Fatalf("协同工具 %s 未注册", name)
@@ -164,6 +164,55 @@ func TestAgentStopTool(t *testing.T) {
 }
 
 /* ---------------- 协同侧工具(R4) ---------------- */
+
+func TestAgentRetryTool(t *testing.T) {
+	a := newCollabTestApp(t)
+	m := a.CollabManager()
+	conv := "main-retry"
+	ctx := collabToolCtx(a, conv)
+	ag, _ := m.spawn(conv, "写手", "写三章")
+	m.unreadFor(conv, ag.ID) // 清掉派单消息
+	// 跑失败了:状态置为 error(真实路径见 collabRun 里 errText != "" 的分支)
+	m.setStatus(conv, ag.ID, collabStatusError, "运行失败:上游 502")
+	m.beginRun(conv, ag.ID)
+	m.endRun(conv, ag.ID, "")
+
+	out, err := callCollabTool(t, ctx, "agent_retry", `{"agent":"写手"}`)
+	if err != nil {
+		t.Fatalf("agent_retry: %v", err)
+	}
+	// 没配密钥 → 唤起失败要说明,但「继续」这条引导必须已经进了它的信箱
+	if !strings.Contains(out, "接着排进它的信箱") {
+		t.Fatalf("agent_retry 输出异常: %s", out)
+	}
+	msgs := m.unreadFor(conv, ag.ID)
+	if len(msgs) != 1 || msgs[0].Kind != collabKindGuide {
+		t.Fatalf("应投递一条引导: %+v", msgs)
+	}
+	// 引导里要说清「接着干、别从头重做」(它是同一个人,不是新派来的)
+	for _, want := range []string{"从中断处继续", "不要从头重做"} {
+		if !strings.Contains(msgs[0].Text, want) {
+			t.Fatalf("重试引导缺 %q: %s", want, msgs[0].Text)
+		}
+	}
+	// 正在跑的不用重试(要改方向用 agent_send)
+	m.setStatus(conv, ag.ID, collabStatusRunning, "在跑")
+	if _, err := callCollabTool(t, ctx, "agent_retry", `{"agent":"写手"}`); err == nil ||
+		!strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("运行中的重试应报错,得到 %v", err)
+	}
+	// 已销毁的不能重试
+	m.stop(conv, ag.ID, "不要了")
+	if _, err := callCollabTool(t, ctx, "agent_retry", `{"agent":"写手"}`); err == nil ||
+		!strings.Contains(err.Error(), "已被销毁") {
+		t.Fatalf("销毁后的重试应报错,得到 %v", err)
+	}
+	// 协同侧没有重试权
+	other, _ := m.spawn(conv, "乙", "任务乙")
+	if _, err := callCollabTool(t, collabToolCtx(a, other.ID), "agent_retry", `{"agent":"乙"}`); err == nil {
+		t.Fatal("协同 agent 不应能调用 agent_retry")
+	}
+}
 
 func TestAgentAskTool(t *testing.T) {
 	a := newCollabTestApp(t)
