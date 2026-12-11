@@ -616,6 +616,10 @@ func (a *App) OpenWorkspaceFolder() WorkspaceOpenResult {
 //
 // 只读接口不要用它 —— 懒创建会写 index.json,见 workspaceIfRegistered 的说明。
 func workspaceFor(convId string) (string, error) {
+	// 协同 agent 与主对话共享工作区:cl-* 归属回主对话,不另建目录(见 collab.go)
+	if main, ok := collabOwnerConv(convId); ok {
+		convId = main
+	}
 	if p, ok := workspaceIfRegistered(convId); ok {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			return "", err
@@ -652,6 +656,10 @@ func workspaceFor(convId string) (string, error) {
 // 兼容老对话:未登记但磁盘上已有默认工作区目录时照样返回(老版本留下的目录),
 // 仍然不创建、不登记。
 func workspaceIfRegistered(convId string) (string, bool) {
+	// 协同 agent 的 convId 归属回主对话(只读路径同样要映射,否则会为 cl-* 懒建目录)
+	if main, ok := collabOwnerConv(convId); ok {
+		convId = main
+	}
 	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return "", false

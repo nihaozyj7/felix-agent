@@ -42,6 +42,11 @@ type App struct {
 	// 手动压缩运行表(上下文面板按钮):convId -> 运行中的压缩(用于进度/取消)
 	compactMu   sync.Mutex
 	compactRuns map[string]*compactSession
+	// 协同 agent(多对话互联)的状态与信箱,见 collab.go
+	collabOnce sync.Once
+	collab     *collabManager
+	// 协同进度事件的发射钩子(测试注入;为空走 Wails runtime)
+	collabEmitHook func(CollabEvent)
 	// 手动压缩进度事件的发射钩子(测试注入;为空走 Wails runtime)
 	compactEmitHook func(CompactProgressEvent)
 	// 共享 LLM HTTP 客户端(连接池复用,懒创建)
@@ -69,6 +74,7 @@ func NewApp() *App {
 		formMap:     map[string]*formEntry{},
 		bgTasks:     map[string]*bgTask{},
 		compactRuns: map[string]*compactSession{},
+		collab:      newCollabManager(),
 	}
 	a.engine = agent.NewEngine(a)
 	a.mcp.builtin = a.builtinMCPServer

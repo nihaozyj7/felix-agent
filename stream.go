@@ -69,6 +69,14 @@ func (a *App) StartStream(req StreamRequest) {
 	// 否则技能会在第 0 步读到「全部 [x]」而跳过拆分(见 cleanupFinishedPlan)。
 	a.cleanupFinishedPlan(req.ConvId)
 
+	// 协同 agent 在主对话没在跑时发来的消息:前置到本轮输入(见 collab_run.go)。
+	// 主对话正在跑的时候它们走引导注入,不会堆到这里。
+	if pre := a.takeCollabInbox(req.ConvId); pre != "" {
+		req.Prompt = pre + "\n\n" + req.Prompt
+	}
+	// 协同 agent 读「主对话最近 N 条消息」靠这份快照(见 collab.go 的 transcript)
+	a.CollabManager().snapshotMainHistory(req.ConvId, req.Prompt, req.History)
+
 	a.emitStream(StreamEvent{Kind: "start", ConvId: req.ConvId, RequestId: req.RequestId, Model: model})
 
 	/* 对话自身即 agent:总是启用工具调用循环(内置 + MCP 工具) */
