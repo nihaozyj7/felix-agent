@@ -350,7 +350,7 @@ const collabTitle = computed(() => {
         :title="hasConversation ? `当前对话共 ${messageCount} 条消息 · ${group}` : '尚未创建对话'"
       >
         <ChatBubbleIcon />
-        <span class="num mono sb-t">{{ messageCount }}</span>
+        <span class="num mono sb-t sb-num">{{ messageCount }}</span>
         <span class="tracking-[0.02em] max-[760px]:hidden sb-t">消息</span>
       </span>
 
@@ -371,7 +371,7 @@ const collabTitle = computed(() => {
           "
         >
           <ContextGaugeIcon />
-          <span class="num mono sb-t" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
+          <span class="num mono sb-t sb-num" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
           <span class="relative w-16 h-1.5 rounded-full bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden sb-shape">
             <span
               class="absolute left-0 top-0 bottom-0 rounded-full transition-[width,background-color] duration-300"
@@ -380,7 +380,7 @@ const collabTitle = computed(() => {
             />
             <span class="absolute top-[-1px] bottom-[-1px] w-[1.5px] bg-tick z-[2] rounded-full" :style="{ left: `${triggerPct}%` }" />
           </span>
-          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2 sb-t">{{ Math.round(compressThreshold) }}%</span>
+          <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2 sb-t sb-num">{{ Math.round(compressThreshold) }}%</span>
           <span
             class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite] sb-shape"
             :class="ctxState === 'over' ? 'block' : 'hidden'"
@@ -401,7 +401,7 @@ const collabTitle = computed(() => {
           "
         >
           <ContextIcon />
-          <span class="num mono sb-t">{{ Math.round(cachePct) }}%</span>
+          <span class="num mono sb-t sb-num">{{ Math.round(cachePct) }}%</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">缓存命中</span>
         </span>
 
@@ -420,7 +420,7 @@ const collabTitle = computed(() => {
           "
         >
           <TokenIcon />
-          <span class="num mono sb-t">{{ fmtTokens(totalTokens) }}</span>
+          <span class="num mono sb-t sb-num">{{ fmtTokens(totalTokens) }}</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">tokens</span>
         </span>
       </template>
