@@ -54,6 +54,41 @@ func TestBasePromptToolBatching(t *testing.T) {
 	}
 }
 
+// 派单判据:用户实测主模型把「五种互不相干的排序演示程序」全部自己串行写完,一次都没
+// 调用 agent_spawn——base 缺「什么时候该派给协同 agent、什么时候自己做」的判据。
+//
+// 断言只锁不变式:base 点名 agent_spawn;该段里给出可派单工作的特征(彼此独立/可并行),
+// 并成对给出「自己做」的边界(强顺序 / 需要同一份上下文)。判据必须与工具名同段,否则
+// 「并行」这类词在其它小节也能撞上,断言会退化成空测。不锁具体措辞与标题。
+func TestBasePromptDelegate(t *testing.T) {
+	base := builtinPromptDefault(agent.PromptBase)
+	if !strings.Contains(base, "agent_spawn") {
+		t.Fatal("base 未点名 agent_spawn:模型不会想到把活派给协同 agent")
+	}
+	var block string
+	for _, b := range strings.Split(base, "\n\n") {
+		if strings.Contains(b, "agent_spawn") {
+			block = b
+			break
+		}
+	}
+	if block == "" {
+		t.Fatal("base 中 agent_spawn 所在段落为空")
+	}
+	// 可派单的特征:若干部分彼此独立、可并行。
+	if !hasAny(block, "独立", "互不依赖", "可并行") {
+		t.Fatal("base 未给出可派单工作的特征(彼此独立/可并行)")
+	}
+	// 自己做的一面:前后强顺序(后一步要用前一步的结果)。
+	if !hasAny(block, "强顺序", "顺序") {
+		t.Fatal("base 未给出「前后强顺序的活自己做」的边界")
+	}
+	// 自己做的一面:必须靠同一份上下文才能做对。
+	if !hasAny(block, "同一份上下文", "同一上下文", "同一个上下文") {
+		t.Fatal("base 未给出「需要同一份上下文就自己做」的边界")
+	}
+}
+
 // hasAny 报告 s 是否包含 candidates 中的任意一个。
 func hasAny(s string, candidates ...string) bool {
 	for _, c := range candidates {
