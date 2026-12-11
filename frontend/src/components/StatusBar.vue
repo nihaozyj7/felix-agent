@@ -250,9 +250,10 @@ const collabTitle = computed(() => {
 
     <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
-      <!-- 指示器区(协同/进度/后台)自成一段:首尾各一条竖线,与后面的数据区(消息/上下文/缓存/tokens)分开。
-           三条线各自的显示条件由 hasIndicators 统一决定,任何一条缺失都不会留一条孤线。 -->
-      <span v-if="hasIndicators" class="w-px h-[13px] bg-border flex-none mx-1" />
+      <!-- 指示器区(协同/进度/后台)与数据区分开:每个指示器前面一条竖线,
+           数据区第一条(消息)前再一条收口——所以缺哪条指示器都不会留孤线,
+           也不会出现两条线紧挨着。 -->
+      <span v-if="(collabTotal ?? 0) > 0" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 协同 agent:本对话有未销毁的协同 agent 时才出现(没有就不显示),
            数字是还在干活的个数;点开向上弹出面板,可看状态/往来、发消息、销毁。 -->
@@ -286,6 +287,8 @@ const collabTitle = computed(() => {
         />
       </div>
 
+      <span v-if="plan" class="w-px h-[13px] bg-border flex-none mx-1" />
+
       <!-- 进度面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
            点开向上弹出清单。全部完成时图标转成功色。 -->
       <div v-if="plan" class="relative flex items-center">
@@ -307,6 +310,8 @@ const collabTitle = computed(() => {
         </button>
         <PlanPanel v-if="planPanelOpen" :plan="plan" :anchor="planBtnEl" :on-close="() => (planPanelOpen = false)" />
       </div>
+
+      <span v-if="(bgTasks?.length ?? 0) > 0" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 后台任务:本对话有任务时才出现(运行中的用主色 + 徽标),点开可结束长驻进程。
            面板向上弹(状态栏在最底部)。 -->
