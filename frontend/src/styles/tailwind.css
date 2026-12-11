@@ -383,10 +383,14 @@
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-xs text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
-  /* 文字墨迹中线校准:11px 行内文字的墨迹中心比行盒几何中心高约 1px(字体 ascent 大于
-   * descent 导致,与 Cascadia/雅黑的具体 metrics 有关),而 svg 图标与进度条按几何居中。
-   * 不补偿时同一行里「图标看着比文字低一截」,且不同图标 ink 重心不同会让有的条目更明显。
-   * 统一把文字下移 1px(亚像素量级,DPR 非整数时也能落到半像素上)。 */
+  /* 状态栏的墨迹中线校准(数值由 scripts/e2e-statusbar-align.mjs 实测,不是估的):
+   * flex 的 items-center 让 svg / 进度条 / 状态点按**几何**居中,而 11px 行内的中文墨迹
+   * 全部落在基线上方(字形几乎没有 descent),行盒按字体 ascent/descent 分配空间,
+   * 于是中文墨迹中心比行盒中心高约 4px、图标中心与行盒中心重合 —— 整排看起来
+   * 「图标比文字低一截」。实测差 3px(文字另有 1px 下移补偿时),故图形子元素统一上移 3px。
+   * 纯文字的微调仍走 .sb-t 的下移 1px;改字号/行高后必须重跑那个脚本重新校正。 */
+  .sb-btn > svg,
+  .sb-btn > .sb-shape { position: relative; top: -3px; }
   .sb-btn > .sb-t { position: relative; top: 1px; }
 
   /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
