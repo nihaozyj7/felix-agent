@@ -1,8 +1,11 @@
 /**
- * 端到端验证:「置顶」分区标头与分组模式组头的图标/文案对齐
+ * 端到端验证:「置顶」分区标头与分组模式组头的图标/文案对齐,
+ * 以及置顶分区里对话项与其它对话项的左沿对齐
  *   - 图钉图标与组头文件夹(闪电)图标同一尺寸(15px)、同一左沿;
  *   - 「置顶」文案与组标题文案同一左沿;
- *   - 图标与文案在同一条水平中线上。
+ *   - 图标与文案在同一条水平中线上;
+ *   - 分组模式:置顶对话项与组内对话项标题左沿一致(置顶项也要吃 pl-[20px] 缩进);
+ *   - 列表模式:置顶对话项与时间分组里的对话项标题左沿一致(都是 pl-2)。
  *
  * 为什么需要它:这套对齐靠的是 px-0.5 / 15px 图标槽 / gap-1.5 三处数值互相咬合,
  * 而且图钉图标声明尺寸是 13px(给对话项悬停按钮用),标头处靠 class 放大到 15px ——
@@ -73,6 +76,31 @@ const injectJS = `(async () => {
     groupText: box(rect(hdr?.querySelector('span.truncate'))),
   };
   LOG('align=' + JSON.stringify(snap));
+
+  // 对话项左沿:置顶区的对话项必须与该模式下其它对话项同一条竖线
+  const itemByTitle = (t) =>
+    [...document.querySelectorAll('.conv-item')].find((el) => (el.querySelector('.conv-title')?.textContent || '').includes(t));
+  const itemLeft = (t) => {
+    const el = itemByTitle(t);
+    if (!el) return null;
+    const title = el.querySelector('.conv-title');
+    return { card: box(rect(el)), title: box(rect(title)), pl: getComputedStyle(el).paddingLeft };
+  };
+  const readItems = (label) => {
+    const s = { mode: label, pinnedItem: itemLeft('置顶一'), groupItem: itemLeft('甲一') };
+    LOG('items-' + label + '=' + JSON.stringify(s));
+  };
+  readItems('group');
+
+  // 切到列表模式再看一遍(置顶项与时间分组项必须同样对齐)
+  const toggle = document.querySelector('button[aria-label="切换为列表模式"]');
+  if (toggle) {
+    toggle.click();
+    await sleep(500);
+    readItems('list');
+  } else {
+    LOG('items-list=' + JSON.stringify({ error: '没找到模式切换按钮' }));
+  }
   LOG('done');
 })();`;
 
@@ -163,6 +191,40 @@ try {
     }
     if (pinnedIcon && pinnedText && Math.abs(pinnedIcon.cy - pinnedText.cy) > 1) {
       failures.push(`图标与文案不在同一中线:图标中心 ${pinnedIcon.cy} vs 文案中心 ${pinnedText.cy}`);
+    }
+  }
+
+  /* 对话项左沿:置顶区与其它对话项必须落在同一条竖线上(用户在分组模式发现差 12px) */
+  for (const mode of ['group', 'list']) {
+    const raw = (pageLog.find((l) => l.startsWith(`items-${mode}=`)) || '').slice(`items-${mode}=`.length).trim();
+    let s = null;
+    try {
+      s = raw ? JSON.parse(raw) : null;
+    } catch {
+      s = null;
+    }
+    if (!s) {
+      failures.push(`[${mode}] 没读到对话项度量`);
+      continue;
+    }
+    if (s.error) {
+      failures.push(`[${mode}] ${s.error}`);
+      continue;
+    }
+    if (!s.pinnedItem || !s.groupItem) {
+      failures.push(`[${mode}] 置顶项或普通对话项没渲染出来`);
+      continue;
+    }
+    if (Math.abs(s.pinnedItem.title.left - s.groupItem.title.left) > 0.5) {
+      failures.push(
+        `[${mode}] 置顶项与普通对话项标题左沿不一致:置顶 ${s.pinnedItem.title.left} vs 普通 ${s.groupItem.title.left}` +
+          `(padding-left 分别为 ${s.pinnedItem.pl} / ${s.groupItem.pl})`
+      );
+    }
+    if (Math.abs(s.pinnedItem.card.left - s.groupItem.card.left) > 0.5) {
+      failures.push(
+        `[${mode}] 置顶项与普通对话项卡片左沿不一致:置顶 ${s.pinnedItem.card.left} vs 普通 ${s.groupItem.card.left}`
+      );
     }
   }
 

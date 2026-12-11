@@ -197,7 +197,10 @@ const expandGroup = (g: ProjectGroup) => {
       <!-- 置顶分区:两种展示模式共用,置顶的对话不再出现在下面的时间/项目分组里。
            标头骨架与分组模式的组头完全一致(同 px-0.5 + 15px 图标槽 + gap-1.5 + 12.5px 字号),
            于是图钉左沿与下方文件夹/闪电图标同一条竖线、文案左沿也与组标题同一条竖线;
-           图钉声明尺寸 13px 是给对话项悬停按钮用的,这里显式放大到 15px 与组头图标同口径 -->
+           图钉声明尺寸 13px 是给对话项悬停按钮用的,这里显式放大到 15px 与组头图标同口径。
+           置顶对话项的缩进**跟随模式**:分组模式下组内对话项是 pl-[20px](隶属某个项目),
+           置顶项也要吃同样的缩进,否则它与下面的对话项左沿差 12px(曾被用户指出);
+           列表模式没有项目缩进,置顶项就跟时间分组里的对话项一样用 pl-2。 -->
       <div v-if="pinnedConvs.length" class="mt-1.5">
         <div
           data-header="pinned"
@@ -215,6 +218,7 @@ const expandGroup = (g: ProjectGroup) => {
           :active="c.id === activeId"
           :waiting="waitingIds?.has(c.id)"
           :done="doneIds?.has(c.id)"
+          :indent="mode === 'group'"
           :on-select="onSelect"
           :on-delete="onDelete"
           :on-rename="onRename"
