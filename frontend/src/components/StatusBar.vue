@@ -350,7 +350,7 @@ const collabTitle = computed(() => {
         :title="hasConversation ? `当前对话共 ${messageCount} 条消息 · ${group}` : '尚未创建对话'"
       >
         <ChatBubbleIcon />
-        <span class="num mono sb-t sb-num">{{ messageCount }}</span>
+        <span class="num mono sb-t sb-num sb-num-msg">{{ messageCount }}</span>
         <span class="tracking-[0.02em] max-[760px]:hidden sb-t">消息</span>
       </span>
 

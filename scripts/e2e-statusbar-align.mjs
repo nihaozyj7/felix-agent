@@ -105,7 +105,12 @@ const measureJS = () => {
   const items = [];
   footer.querySelectorAll('.sb-btn').forEach((btn) => {
     const svg = btn.querySelector('svg');
-    const texts = [...btn.querySelectorAll('.sb-t')].map((el) => ({ ...inkOf(el), adjusted: el.classList.contains('sb-num') }));
+    const texts = [...btn.querySelectorAll('.sb-t')].map((el) => ({
+      ...inkOf(el),
+      adjusted: el.classList.contains('sb-num'),
+      /* 消息数是 .sb-num 里唯一被单独微调过的那一个(.sb-num-msg),判定时单列一组 */
+      msgNum: el.classList.contains('sb-num-msg'),
+    }));
     items.push({
       label: (btn.getAttribute('aria-label') || btn.textContent || '').trim().slice(0, 16),
       icon: svg ? iconInk(svg) : null,
@@ -147,16 +152,19 @@ try {
   const problems = [];
   const cjk = /[\u4e00-\u9fff]/;
   const nums = [];
+  const msgNums = [];
   const cjks = [];
   const icons = [];
   /* 分组口径按**类名**认,不按「含不含中文」认:
-   *   nums = 显式标了 .sb-num 的数字(用户要求统一下移 2px 的那批)
-   *   cjks = 中文标签;其余(工作区路径、5/6 这类纯展示)只打印不判定 */
+   *   nums    = 显式标了 .sb-num 的数字(用户要求统一下移 2px 的那批)
+   *   msgNums = 消息数(.sb-num-msg,用户单独上抬 2px),自成一组,组内只有一条 → 不判定
+   *   cjks    = 中文标签;其余(工作区路径、5/6 这类纯展示)只打印不判定 */
   for (const it of data.items) {
     if (it.icon) icons.push({ label: it.label, ...it.icon });
     for (const t of it.texts) {
       const rec = { label: it.label, text: t.text, center: t.center };
-      if (t.adjusted) nums.push(rec);
+      if (t.msgNum) msgNums.push(rec);
+      else if (t.adjusted) nums.push(rec);
       else if (cjk.test(t.text)) cjks.push(rec);
     }
   }
@@ -186,8 +194,10 @@ try {
   const numMed = nums.length ? median(nums.map((c) => c.center)) : null;
   const iconMed = icons.length ? median(icons.map((c) => c.center)) : null;
   const rel = (v) => (v === null || cjkMed === null ? '  n/a ' : (v - cjkMed).toFixed(2).padStart(6));
-  console.log('');
-  console.log(`相对中文标签的墨迹中心偏移(正=更靠下):图标 ${rel(iconMed)}  数字 ${rel(numMed)}`);
+  const msgRel = (v) => (v === null || numMed === null ? '  n/a ' : (v - numMed).toFixed(2).padStart(6));
+  const msgMed = msgNums.length ? median(msgNums.map((c) => c.center)) : null;
+  console.log(`相对中文标签的墨迹中心偏移(正=更靠下):图标 ${rel(iconMed)}  数字 ${rel(numMed)}  消息数 ${rel(msgMed)}`);
+  console.log(`消息数相对其它数字:${msgRel(msgMed)}(负数=更靠上,用户单独微调的量)`);
 
   console.log('');
   if (problems.length) {
