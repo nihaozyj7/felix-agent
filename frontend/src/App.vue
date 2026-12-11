@@ -373,6 +373,8 @@ watch(activeId, (id, oldId) => {
  * 数字是还在干活的个数(运行中 + 待命);面板自己拉详情。 */
 const collabLive = ref(0);
 const collabTotal = ref(0);
+/** 主对话正在等待协同事件时的文案(空 = 没在等);状态栏据此打脉冲点 */
+const collabWait = ref('');
 /** 计数的刷新节流:运行中的活动行变化很频繁,400ms 内只拉一次 */
 let collabRefreshAt = 0;
 async function refreshCollabCount(): Promise<void> {
@@ -381,6 +383,7 @@ async function refreshCollabCount(): Promise<void> {
   if (!convId || !api?.CollabList) {
     collabLive.value = 0;
     collabTotal.value = 0;
+    collabWait.value = '';
     return;
   }
   try {
@@ -388,9 +391,11 @@ async function refreshCollabCount(): Promise<void> {
     const agents = (r.agents || []).filter((a) => a.status !== 'stopped');
     collabTotal.value = agents.length;
     collabLive.value = agents.filter((a) => a.status === 'running' || a.status === 'idle').length;
+    collabWait.value = r.wait?.summary || '';
   } catch {
     collabLive.value = 0;
     collabTotal.value = 0;
+    collabWait.value = '';
   }
 }
 /* 后端每次协同状态/日志/消息变化都推 collab:progress:徽标据此跟着变(面板自己也会刷新)。
@@ -2324,6 +2329,7 @@ const toggleTheme = () =>
     :conv-id="active?.id || ''"
     :collab-live="collabLive"
     :collab-total="collabTotal"
+    :collab-wait="collabWait"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

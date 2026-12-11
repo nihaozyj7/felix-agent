@@ -31,6 +31,7 @@ var builtinToolLabels = map[string]string{
 	"agent_spawn":      "派出协同 agent",
 	"agent_send":       "给协同 agent 发消息",
 	"agent_inbox":      "协同来信",
+	"agent_wait":       "等待协同 agent",
 	"agent_transcript": "读对方对话",
 	"agent_stop":       "销毁协同 agent",
 	"agent_ask":        "向主对话提问",

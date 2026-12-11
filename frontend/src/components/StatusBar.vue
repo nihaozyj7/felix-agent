@@ -47,6 +47,8 @@ const props = defineProps<{
   collabLive?: number;
   /** 该对话尚未销毁的协同 agent 数量:为 0 时整个入口不显示(没有就不占地方) */
   collabTotal?: number;
+  /** 主对话正在等待协同事件时的文案(空 = 没在等):按钮上打脉冲点,一眼看出它卡在等 */
+  collabWait?: string;
 }>();
 
 /** 截断长路径:保留头尾 */
@@ -219,7 +221,9 @@ const collabTitle = computed(() => {
   const live = props.collabLive ?? 0;
   const total = props.collabTotal ?? 0;
   const head = live > 0 ? `协同 agent:${live} 个在干活(共 ${total} 个)` : `协同 agent:${total} 个(都没在跑)`;
-  return `${head}\n点击查看状态与消息往来`;
+  const waiting = (props.collabWait || '').trim();
+  const tail = waiting ? `\n主对话正在${waiting}\n点击查看状态与消息往来` : '\n点击查看状态与消息往来';
+  return `${head}${tail}`;
 });
 </script>
 
@@ -257,6 +261,12 @@ const collabTitle = computed(() => {
           <BotIcon :class="(collabLive ?? 0) > 0 ? 'text-status' : ''" />
           <span class="num mono sb-t">{{ collabLive ?? 0 }}</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">协同</span>
+          <!-- 主对话正卡在 agent_wait 上:打一个脉冲点,避免「界面安静但其实在等」 -->
+          <span
+            v-if="(collabWait || '').trim()"
+            class="flex-none w-1.5 h-1.5 rounded-full bg-status animate-pulse"
+            aria-label="主对话正在等待协同 agent"
+          ></span>
         </button>
         <CollabPanel
           v-if="collabPanelOpen"

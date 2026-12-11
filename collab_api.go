@@ -11,7 +11,9 @@ import "strings"
 // CollabListResult 协同面板的一次快照。
 type CollabListResult struct {
 	Agents []collabAgentView `json:"agents"`
-	Error  string            `json:"error,omitempty"`
+	// Wait 主对话此刻是否正卡在 agent_wait 上(面板显示「正在等待 …」;没有则 null)
+	Wait  *collabWaitState `json:"wait,omitempty"`
+	Error string           `json:"error,omitempty"`
 }
 
 // CollabList 返回某主对话下全部协同 agent(新的在前,含消息往来与最近活动)。
@@ -23,7 +25,7 @@ func (a *App) CollabList(convId string) CollabListResult {
 	if strings.TrimSpace(convId) == "" {
 		return CollabListResult{}
 	}
-	return CollabListResult{Agents: m.list(convId)}
+	return CollabListResult{Agents: m.list(convId), Wait: m.currentWait(convId)}
 }
 
 // CollabSendUser 以用户身份给某个协同 agent 发消息(等于主对话的 agent_send),
