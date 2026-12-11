@@ -7,10 +7,13 @@
  * 渲染组件的探针页(frontend/sbalign.html,只渲染 StatusBar 并喂全套假 props),
  * 再用 canvas 度量文字墨迹、getBoundingClientRect 量图标墨迹,把偏差算成像素。
  *
- * 判定口径:
- *   1) 同一条目内,图标 / 数字 / 中文的墨迹中心极差 ≤ 0.6px(11px 字号下半个物理像素量级);
- *   2) 所有条目的中文标签墨迹中心彼此一致(≤ 0.5px),否则整排文字看着不在一条线上;
- *   3) 数字与中文的墨迹中心差 ≤ 0.4px(同一行里的两种字体,基线不齐最扎眼)。
+ * 判定口径(现状:用户手动校准过的视觉口径,不是「三者绝对重合」):
+ *   1) 所有条目的数字墨迹中心彼此一致(≤ 0.5px)——某一处数字自己歪了必须被抓出来;
+ *   2) 所有条目的图标墨迹中心彼此一致(≤ 0.5px);
+ *   3) 所有条目的中文标签墨迹中心彼此一致(≤ 0.5px);
+ *   4) 图标 / 数字 相对中文标签的**整体偏移量只打印不判定**——用户按视觉要求把数据区数字
+ *      统一下移了(.sb-num 的 top),把这条也写死成「必须 0」会让守卫永远红着。
+ * 要改相对偏移就改 .sb-num / svg 的 CSS 一处,再跑本脚本看打印出的偏差量。
  *
  * 用法:node scripts/e2e-statusbar-align.mjs(自带 vite dev server,跑完自动关)
  */
@@ -102,7 +105,7 @@ const measureJS = () => {
   const items = [];
   footer.querySelectorAll('.sb-btn').forEach((btn) => {
     const svg = btn.querySelector('svg');
-    const texts = [...btn.querySelectorAll('.sb-t')].map(inkOf);
+    const texts = [...btn.querySelectorAll('.sb-t')].map((el) => ({ ...inkOf(el), adjusted: el.classList.contains('sb-num') }));
     items.push({
       label: (btn.getAttribute('aria-label') || btn.textContent || '').trim().slice(0, 16),
       icon: svg ? iconInk(svg) : null,
@@ -143,38 +146,48 @@ try {
   /* ---- 判定 ---- */
   const problems = [];
   const cjk = /[\u4e00-\u9fff]/;
-  const centers = {};
+  const nums = [];
+  const cjks = [];
+  const icons = [];
+  /* 分组口径按**类名**认,不按「含不含中文」认:
+   *   nums = 显式标了 .sb-num 的数字(用户要求统一下移 2px 的那批)
+   *   cjks = 中文标签;其余(工作区路径、5/6 这类纯展示)只打印不判定 */
   for (const it of data.items) {
-    const ico = it.icon ? it.icon.center : null;
-    const num = it.texts.find((t) => !cjk.test(t.text));
-    const cjkText = it.texts.find((t) => cjk.test(t.text));
-    if (num && cjkText) centers[num.text] = cjkText.center;
-
-    const all = [ico, num ? num.center : null, cjkText ? cjkText.center : null].filter((v) => v !== null);
-    if (all.length > 1) {
-      const spread = Math.max(...all) - Math.min(...all);
-      if (spread > 0.6) {
-        problems.push(`[${it.label}] 图标/数字/中文墨迹中心极差 ${spread.toFixed(2)}px 超 0.6px`);
+    if (it.icon) icons.push({ label: it.label, ...it.icon });
+    for (const t of it.texts) {
+      const rec = { label: it.label, text: t.text, center: t.center };
+      if (t.adjusted) nums.push(rec);
+      else if (cjk.test(t.text)) cjks.push(rec);
+    }
+  }
+  /** 同组内彼此一致(以第一条为基准),一条自己歪了会在报告里点名 */
+  const sameLine = (group, what, tol) => {
+    if (group.length < 2) return;
+    const ref = group[0];
+    for (const g of group.slice(1)) {
+      const d = Math.abs(g.center - ref.center);
+      if (d > tol) {
+        problems.push(`${what}「${g.text || g.label}」与「${ref.text || ref.label}」墨迹中心差 ${d.toFixed(2)}px 超 ${tol}px`);
       }
     }
-    if (num && cjkText) {
-      /* 不同汉字的墨迹高度不同(「务」比「息」多伸 1px 下缘),0.5px 是字形差异不是对齐问题 */
-      const d = Math.abs(num.center - cjkText.center);
-      if (d > 0.6) problems.push(`[${it.label}] 数字与中文墨迹中心差 ${d.toFixed(2)}px 超 0.6px`);
-    }
-  }
-  /* 所有中文标签的中心必须落在同一条线上(判定基准:第一个中文标签) */
-  const cjkCenters = data.items
-    .map((it) => it.texts.find((t) => cjk.test(t.text)))
-    .filter(Boolean)
-    .map((t) => ({ text: t.text, center: t.center }));
-  if (cjkCenters.length > 1) {
-    const ref = cjkCenters[0];
-    for (const c of cjkCenters.slice(1)) {
-      const d = Math.abs(c.center - ref.center);
-      if (d > 0.5) problems.push(`中文标签「${c.text}」与「${ref.text}」墨迹中心差 ${d.toFixed(2)}px 超 0.5px`);
-    }
-  }
+  };
+  sameLine(nums, '数字', 0.5);
+  sameLine(cjks, '中文标签', 0.5);
+  sameLine(icons, '图标', 0.5);
+
+  /* 相对偏移量:只打印。图标 vs 中文、数字 vs 中文各给一个中位偏差,
+   * 用户手调的视觉口径就体现在这两个数上。 */
+  const median = (arr) => {
+    const s = [...arr].sort((a, b) => a - b);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  const cjkMed = cjks.length ? median(cjks.map((c) => c.center)) : null;
+  const numMed = nums.length ? median(nums.map((c) => c.center)) : null;
+  const iconMed = icons.length ? median(icons.map((c) => c.center)) : null;
+  const rel = (v) => (v === null || cjkMed === null ? '  n/a ' : (v - cjkMed).toFixed(2).padStart(6));
+  console.log('');
+  console.log(`相对中文标签的墨迹中心偏移(正=更靠下):图标 ${rel(iconMed)}  数字 ${rel(numMed)}`);
 
   console.log('');
   if (problems.length) {
@@ -182,7 +195,7 @@ try {
     console.log(`对齐未通过(${problems.length} 项):`);
     problems.forEach((p) => console.log('  - ' + p));
   } else {
-    console.log('对齐通过:图标 / 数字 / 中文的墨迹中心在同一水平线上(<=0.6px)');
+    console.log('对齐通过:同类元素(图标 / 数字 / 中文各自)墨迹中心在同一水平线上(<=0.5px)');
   }
 } catch (e) {
   failed = true;
