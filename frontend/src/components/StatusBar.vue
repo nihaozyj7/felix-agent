@@ -217,11 +217,12 @@ watch(
     if (n === 0) collabPanelOpen.value = false;
   },
 );
-/** 指示器区(协同 / 进度 / 后台)是否有内容:决定首尾两条分隔线是否显示——
- *  任何一条指示器缺失都不该留一条孤线,也不该让数据区贴到线上。 */
-const hasIndicators = computed(
-  () => (props.collabTotal ?? 0) > 0 || !!props.plan || (props.bgTasks?.length ?? 0) > 0,
-);
+/** 指示器区(协同 / 进度 / 后台)各自的「成立」条件,供模板与分隔线共用。 */
+const hasCollab = computed(() => (props.collabTotal ?? 0) > 0);
+const hasPlan = computed(() => !!props.plan);
+const hasBg = computed(() => (props.bgTasks?.length ?? 0) > 0);
+/** 指示器区整体是否有内容:决定它与数据区之间的收口线是否显示。 */
+const hasIndicators = computed(() => hasCollab.value || hasPlan.value || hasBg.value);
 const collabTitle = computed(() => {
   const live = props.collabLive ?? 0;
   const total = props.collabTotal ?? 0;
@@ -250,11 +251,10 @@ const collabTitle = computed(() => {
 
     <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
-      <!-- 指示器区(协同/进度/后台)与数据区分开:每个指示器前面一条竖线,
-           数据区第一条(消息)前再一条收口——所以缺哪条指示器都不会留孤线,
+      <!-- 竖线口径:只在「指示器之间」与「数据区之间」画,指示器区最前面那条不画
+           (它左边是工作区路径与一段空白,再画一条就是孤线,用户明确要求去掉);
+           指示器区整体与数据区之间保留一条收口线。所以缺哪条指示器都不留孤线,
            也不会出现两条线紧挨着。 -->
-      <span v-if="(collabTotal ?? 0) > 0" class="w-px h-[13px] bg-border flex-none mx-1" />
-
       <!-- 协同 agent:本对话有未销毁的协同 agent 时才出现(没有就不显示),
            数字是还在干活的个数;点开向上弹出面板,可看状态/往来、发消息、销毁。 -->
       <div v-if="(collabTotal ?? 0) > 0" class="relative flex items-center">
@@ -269,7 +269,7 @@ const collabTitle = computed(() => {
           @click="toggleCollabPanel"
         >
           <BotIcon :class="(collabLive ?? 0) > 0 ? 'text-status' : ''" />
-          <span class="num mono sb-t">{{ collabLive ?? 0 }}</span>
+          <span class="num mono sb-t sb-num">{{ collabLive ?? 0 }}</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">协同</span>
           <!-- 主对话正卡在 agent_wait 上:打一个脉冲点,避免「界面安静但其实在等」 -->
           <span
@@ -287,7 +287,7 @@ const collabTitle = computed(() => {
         />
       </div>
 
-      <span v-if="plan" class="w-px h-[13px] bg-border flex-none mx-1" />
+      <span v-if="hasCollab && hasPlan" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 进度面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
            点开向上弹出清单。全部完成时图标转成功色。 -->
@@ -306,12 +306,12 @@ const collabTitle = computed(() => {
         >
           <ListIcon :class="planAllDone ? 'text-success' : ''" />
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">进度</span>
-          <span class="num mono sb-t">{{ plan.done }}/{{ plan.tasks.length }}</span>
+          <span class="num mono sb-t sb-num">{{ plan.done }}/{{ plan.tasks.length }}</span>
         </button>
         <PlanPanel v-if="planPanelOpen" :plan="plan" :anchor="planBtnEl" :on-close="() => (planPanelOpen = false)" />
       </div>
 
-      <span v-if="(bgTasks?.length ?? 0) > 0" class="w-px h-[13px] bg-border flex-none mx-1" />
+      <span v-if="hasBg && (hasCollab || hasPlan)" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 后台任务:本对话有任务时才出现(运行中的用主色 + 徽标),点开可结束长驻进程。
            面板向上弹(状态栏在最底部)。 -->
@@ -327,7 +327,7 @@ const collabTitle = computed(() => {
           @click="toggleBgPanel"
         >
           <RunIcon :class="(bgRunningCount ?? 0) > 0 ? 'text-success' : ''" />
-          <span class="num mono sb-t">{{ bgRunningCount ?? 0 }}</span>
+          <span class="num mono sb-t sb-num">{{ bgRunningCount ?? 0 }}</span>
           <span class="tracking-[0.02em] max-[760px]:hidden sb-t">后台任务</span>
         </button>
         <BgTasksPanel
