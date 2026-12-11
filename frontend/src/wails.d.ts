@@ -270,6 +270,44 @@ export interface WailsPlanTask {
   done: boolean;
 }
 
+/** 协同面板:一条信箱消息 */
+export interface WailsCollabMsg {
+  id: string;
+  /** 发送方:main = 主对话,否则是协同 agent 的 id */
+  from: string;
+  to: string;
+  /** task(派单)/ guide(引导)/ answer(回答提问)/ ask(提问)/ report(上报)/ note(兄弟互递) */
+  kind: string;
+  text: string;
+  at: number;
+  read: boolean;
+}
+
+/** 协同面板:一个协同 agent 的快照(独立上下文,与主对话共享工作区与模型) */
+export interface WailsCollabAgent {
+  id: string;
+  name: string;
+  /** 派单原话(含主对话给的背景) */
+  task: string;
+  /** running | idle | done | stopped | error */
+  status: string;
+  /** 已经跑过的对话轮数 */
+  rounds: number;
+  /** 最近一条活动(调用哪个工具 / 出错信息) */
+  lastLine: string;
+  createdAt: number;
+  updatedAt: number;
+  /** 与主对话的消息往来(按时间) */
+  messages: WailsCollabMsg[];
+  /** 纯文本历史(续跑用) */
+  turns: { role: string; text: string }[];
+}
+
+export interface WailsCollabListResult {
+  agents: WailsCollabAgent[];
+  error?: string;
+}
+
 /** 任务面板快照(工作区 plan.md;文件不存在时 exists=false,此时不显示面板) */
 export interface WailsPlanSnapshot {
   exists: boolean;
@@ -612,6 +650,13 @@ declare global {
           /* 任务面板(工作区 plan.md) */
           /** 读该对话工作区的 plan.md 并解析成任务快照(文件不存在时 exists=false) */
           ReadPlanTasks: (convId: string) => Promise<WailsPlanSnapshot>;
+          /* 协同 agent(多对话互联) */
+          /** 该对话派出的协同 agent 快照(含状态、最近活动、消息往来) */
+          CollabList: (convId: string) => Promise<WailsCollabListResult>;
+          /** 以用户身份给协同 agent 发消息(它没在跑时会唤醒);空串=成功,否则是提示文本 */
+          CollabSendUser: (convId: string, agent: string, text: string) => Promise<string>;
+          /** 销毁一个协同 agent(取消正在跑的循环);空串=成功 */
+          CollabStopAgent: (convId: string, agent: string) => Promise<string>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

@@ -1,15 +1,25 @@
 <script setup lang="ts">
-import { CloseIcon, MaxIcon, MinIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
+import { ref } from 'vue';
+import { BotIcon, CloseIcon, MaxIcon, MinIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
 import LogoMark from './LogoMark.vue';
 
 defineProps<{
   theme: 'dark' | 'light';
   /** 当前对话的工作区名(临时对话显示「临时对话」),跟在品牌字后面一起展示 */
   workspace?: string;
+  /** 协同 agent 数量(运行中 + 待命;0 时按钮仍显示,点开是说明) */
+  collabCount?: number;
+  /** 协同面板是否展开(TopBar 只是触发器,面板由 App 渲染在按钮下方) */
+  collabOpen?: boolean;
   onToggleTheme: () => void;
   onSettings: () => void;
   onSearch: () => void;
+  /** 点协同按钮:把按钮元素交给 App 作为面板定位锚点 */
+  onCollab?: (el: HTMLElement) => void;
 }>();
+
+/** 协同按钮元素:面板位置以它的矩形为基准 */
+const collabBtnEl = ref<HTMLElement | null>(null);
 
 /**
  * 窗口控制:Wails(WebView2)环境下调用 runtime;
@@ -44,6 +54,20 @@ const close = () => window.runtime?.Quit();
     </span>
   </div>
   <div class="flex-1"></div>
+  <!-- 协同 agent:派出去独立跑的后台对话。按钮常驻(数量为 0 时也能打开看说明),
+       有 agent 时右上角带数量徽标;点开的面板挂在按钮下方(useViewportPanel 钳制位置) -->
+  <button
+    ref="collabBtnEl"
+    class="icon-btn relative"
+    :class="collabCount ? 'text-text' : ''"
+    :title="collabCount ? `协同 agent:${collabCount} 个` : '协同 agent'"
+    aria-label="协同 agent"
+    :aria-expanded="collabOpen"
+    @click="onCollab?.(collabBtnEl as HTMLElement)"
+  >
+    <BotIcon />
+    <span v-if="collabCount" class="collab-badge">{{ collabCount > 9 ? '9+' : collabCount }}</span>
+  </button>
   <button class="icon-btn" title="搜索对话" aria-label="搜索对话" @click="onSearch">
     <SearchIcon />
   </button>
@@ -80,9 +104,26 @@ const close = () => window.runtime?.Quit();
   --wails-draggable: no-drag;
 }
 
+/* 协同按钮上的数量徽标:压在图标右上角,不占布局(数量变化不推动其它按钮) */
+.collab-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--status);
+  color: #fff;
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 /* 品牌字:终端单词「felix」——等宽字体、全小写、非斜体,
- * 文字沿用品牌色→前景色渐变填充。 */
-.brand-word {
+ * 文字沿用品牌色→前景色渐变填充。 */.brand-word {
   display: inline-flex;
   align-items: center;
   line-height: 1;
