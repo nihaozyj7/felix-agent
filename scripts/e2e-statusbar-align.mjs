@@ -11,8 +11,10 @@
  *   1) 所有条目的数字墨迹中心彼此一致(≤ 0.5px)——某一处数字自己歪了必须被抓出来;
  *   2) 所有条目的图标墨迹中心彼此一致(≤ 0.5px);
  *   3) 所有条目的中文标签墨迹中心彼此一致(≤ 0.5px);
- *   4) 图标 / 数字 相对中文标签的**整体偏移量只打印不判定**——用户按视觉要求把数据区数字
+ *   4) 图标 / 数字 相对中文标签的**整体偏移量只打印不判定**——用户按视觉要求把数字
  *      统一下移了(.sb-num 的 top),把这条也写死成「必须 0」会让守卫永远红着。
+ *   5) 竖线只画在**相邻条目之间**:指示器区最前面不能是孤线,也不能出现两条紧挨的线。
+ *      逐个指示器组合(?only=…)渲染检查,覆盖「只有某一个指示器」的情形。
  * 要改相对偏移就改 .sb-num / svg 的 CSS 一处,再跑本脚本看打印出的偏差量。
  *
  * 用法:node scripts/e2e-statusbar-align.mjs(自带 vite dev server,跑完自动关)
@@ -120,6 +122,21 @@ const measureJS = () => {
   return { items, font: getComputedStyle(footer).fontFamily, dpr: window.devicePixelRatio };
 };
 
+/* 右区的竖线排布:分隔线(`w-px`)与条目按 DOM 顺序压成一条序列。
+ * 判定只两条:①指示器区最前面不留孤线(第一条就只能是条目,不能是线);
+ * ②任意两条线不相邻(缺某个指示器时不能既留它前排线又留收口线)。 */
+const dividerJS = () => {
+  const right = document.querySelector('footer').children[1];
+  const seq = [];
+  for (const el of right.children) {
+    const isDivider = el.tagName === 'SPAN' && el.className.includes('w-px');
+    if (isDivider) { seq.push('|'); continue; }
+    const label = el.querySelector('svg')?.parentElement?.getAttribute('aria-label');
+    seq.push(label || (el.textContent || '').trim().slice(0, 6) || el.tagName);
+  }
+  return seq;
+};
+
 const { proc, ready } = startDev();
 let browser;
 let failed = false;
@@ -199,13 +216,38 @@ try {
   console.log(`相对中文标签的墨迹中心偏移(正=更靠下):图标 ${rel(iconMed)}  数字 ${rel(numMed)}  消息数 ${rel(msgMed)}`);
   console.log(`消息数相对其它数字:${msgRel(msgMed)}(负数=更靠上,用户单独微调的量)`);
 
+  /* ---- 竖线结构:逐个指示器组合看右区的线与条目排布 ----
+   * 探针页用 ?only=collab,plan,bg,usage 选渲染哪几个,覆盖「只有某一个指示器」
+   * 这种最容易留孤线的组合。 */
+  const VARIANTS = [
+    'collab,plan,bg,usage',
+    'plan,usage',
+    'collab,plan,usage',
+    'plan,bg,usage',
+    'collab,bg,usage',
+    'collab,usage',
+    'bg,usage',
+    'usage',
+  ];
+  console.log('');
+  console.log('竖线排布(「|」= 分隔线):');
+  for (const only of VARIANTS) {
+    await page.goto(`http://127.0.0.1:${PORT}/sbalign.html?only=${only}`, { waitUntil: 'load' });
+    await page.waitForSelector('footer .sb-btn', { timeout: 20000 });
+    await page.waitForTimeout(300);
+    const seq = await page.evaluate(dividerJS);
+    console.log(`  ${only.padEnd(20)} ${seq.join(' ')}`);
+    if (seq[0] === '|') problems.push(`${only}: 指示器区最前面是一条孤线(它左边没有条目)`);
+    if (seq.some((v, i) => v === '|' && seq[i + 1] === '|')) problems.push(`${only}: 出现两条相邻的分隔线`);
+  }
+
   console.log('');
   if (problems.length) {
     failed = true;
-    console.log(`对齐未通过(${problems.length} 项):`);
+    console.log(`校验未通过(${problems.length} 项):`);
     problems.forEach((p) => console.log('  - ' + p));
   } else {
-    console.log('对齐通过:同类元素(图标 / 数字 / 中文各自)墨迹中心在同一水平线上(<=0.5px)');
+    console.log('通过:同类元素(图标 / 数字 / 中文各自)墨迹中心在同一水平线上(<=0.5px);竖线只在相邻条目之间');
   }
 } catch (e) {
   failed = true;

@@ -44,6 +44,14 @@ const bgTasks: WailsBgTask[] = [
   { id: 't1', command: 'npm run dev', pid: 4321, running: true, exitCode: 0, startedMs: Date.now() - 60000, status: '运行中' },
 ];
 
+/* ?only=collab,plan,bg,usage 可只渲染部分指示器/用量区(默认全给):
+ * 用来复现「只有某个指示器时」的状态栏形态(比如只有 plan.md 时指示器区前面不该有孤线)。 */
+const only = (new URLSearchParams(location.search).get('only') || 'collab,plan,bg,usage')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+const withUsage = only.includes('usage');
+
 const app = createApp({
   render: () =>
     h(StatusBar, {
@@ -52,14 +60,14 @@ const app = createApp({
       group: '临时对话',
       hasConversation: true,
       workspace: 'C:\\Users\\Easecat\\Desktop\\Projects\\bee-llm-chat',
-      usage,
+      usage: withUsage ? usage : undefined,
       modelContexts: { 'deepseek-chat': { input: 262144, output: 8192 } },
       compressThreshold: 80,
       onOpenWorkspace: () => {},
-      plan,
-      bgTasks,
+      plan: only.includes('plan') ? plan : null,
+      bgTasks: only.includes('bg') ? bgTasks : [],
       bgRunningCount: 1,
-      collabTotal: 2,
+      collabTotal: only.includes('collab') ? 2 : 0,
       collabLive: 1,
     }),
 });
