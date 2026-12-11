@@ -310,12 +310,26 @@ func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, l
 // Run 执行一轮 agent 对话(工具调用循环),通过 host.Emit 推送过程事件。
 // ws 为当前对话工作区(宿主解析后传入);结束时发 done 或 error。
 func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
+	e.runWith(e.host, req, cfg, ws, baseURL, apiKey, model)
+}
+
+// RunWith 用指定宿主执行一轮对话(引擎自带的取消表与引导表照常复用)。
+//
+// 协同 agent(见根包 collab_run.go)借用同一个 Engine:外部仍可用 Stop(requestId)
+// 取消它、InjectGuidance(convId) 给它投递来信,而事件、工具集与权限询问走它自己的
+// 宿主适配 —— 否则协同 agent 的流式事件会推进主对话的气泡。
+func (e *Engine) RunWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
+	e.runWith(host, req, cfg, ws, baseURL, apiKey, model)
+}
+
+// runWith 是 Run / RunWith 的共同实现(host 为本轮使用的宿主)。
+func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
 	// 组装工具 schema:内置 + MCP(已连接),过滤禁用的工具
 	disabled := map[string]bool{}
 	for _, d := range cfg.DisabledTools {
 		disabled[strings.TrimSpace(d)] = true
 	}
-	tools := e.host.ToolSchemas(disabled, model)
+	tools := host.ToolSchemas(disabled, model)
 
 	// 会话取消(先建:工具执行上下文也挂在此 cancel 下,StopStream 可中断正在执行的工具)
 	parent := e.baseCtx
@@ -340,14 +354,14 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		delete(e.guidance, req.RequestId)
 		e.mu.Unlock()
 		for _, g := range left {
-			e.host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+			host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
 		}
 	}()
 
 	// 上下文
-	system := BuildAgentSystem(cfg, ws, e.host)
+	system := BuildAgentSystem(cfg, ws, host)
 	actx := context.WithValue(ctx, WorkspaceKey, ws)
-	actx = context.WithValue(actx, HostKey, e.host)
+	actx = context.WithValue(actx, HostKey, host)
 	actx = context.WithValue(actx, ConvIdKey, req.ConvId)
 	actx = context.WithValue(actx, ChangedFilesKey, &[]string{}) // 本次写操作变更的文件
 	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
@@ -372,7 +386,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 	// 表现为「进度条已过压缩阈值,却迟迟不触发压缩,直到超上限报错」。
 	if schemaNeedsCompact(tools, ctxLimit) {
 		SetCompactToolSchemas(true)
-		tools = e.host.ToolSchemas(disabled, model)
+		tools = host.ToolSchemas(disabled, model)
 	} else {
 		SetCompactToolSchemas(false)
 	}
@@ -445,10 +459,10 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// (工具循环可能跑很久,不能等整条回复结束才生效)。模型一变就必须同步刷新
 		// 预算口径与工具 schema —— 沿用旧模型的窗口会把新模型撑爆,工具的自身能力
 		// 说明(view_image 附图还是转调读图模型)也会跟着错。
-		if switched := e.host.CurrentModel(req.ConvId); switched != "" && switched != model {
+		if switched := host.CurrentModel(req.ConvId); switched != "" && switched != model {
 			prevModel := model
 			model = switched
-			tools = e.host.ToolSchemas(disabled, model)
+			tools = host.ToolSchemas(disabled, model)
 			fixedTokens = estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
 			actx = context.WithValue(actx, ModelKey, model)
 			actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
@@ -458,7 +472,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			ctxLimit = ResolveContextLimit(model)
 			reservedOutput = resolveOutputReserve(0)
 			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
-			e.host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
+			host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
 				Model: model, Content: fmt.Sprintf("已切换模型:%s → %s", prevModel, model)})
 		}
 		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
@@ -466,7 +480,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
 			for _, g := range gs {
 				messages = append(messages, map[string]any{"role": "user", "content": g})
-				e.host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
 			}
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
@@ -475,7 +489,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 每轮重读「输入上下文 / 输出上限 / 压缩阈值」的最新设置:用户在长工具循环
 		// 进行中调整后立即生效,不再沿用请求开始时的快照(否则窗口改大了还会按旧
 		// 窗口的阈值线反复压缩)。返回值 <= 0 的项沿用请求解析值。
-		if oIn, oOut, oTh := e.host.ContextOverrides(model); oIn > 0 || oOut > 0 || oTh > 0 {
+		if oIn, oOut, oTh := host.ContextOverrides(model); oIn > 0 || oOut > 0 || oTh > 0 {
 			ctxLimit, reservedOutput, thresholdPct = (contextOverrides{oIn, oOut, oTh}).apply(ctxLimit, reservedOutput, thresholdPct)
 			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 		}
@@ -500,7 +514,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		if realInput >= pruneThreshold && len(roundMsgStart) > microCompactKeepRounds {
 			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
 				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
-				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved), Silent: true})
 			}
 		}
@@ -513,7 +527,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		// 每轮工具调用前闭合正文段
 		closeTextSeg := func() {
 			if hasOpenText {
-				e.host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
+				host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
 				hasOpenText = false
 			}
 		}
@@ -546,7 +560,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			// 压缩上下文挂在 actx 上:它带着本轮模型(ModelKey),摘要模型未配置时
 			// 宿主可退回当前对话模型,而不是退化成「直接丢弃旧历史」。
 			ctxThreshold := WithCompactThreshold(WithCompactReason(WithCompactRound(actx, round), compactReason(overThreshold, overBudget)), compactTarget)
-			if removed, covered, summary := e.host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
+			if removed, covered, summary := host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
 				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
 				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
 				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
@@ -559,7 +573,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 						note = "(仅清理旧工具结果,完整输出可按路径 read 取回)"
 					}
 				}
-				e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content:      fmt.Sprintf("上下文已压缩:清理 %d 条旧消息%s", removed, note),
 					Summary:      summary,
 					CoveredCount: covered,
@@ -590,7 +604,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				}
 				if trimmed > 0 {
 					ctxLogMediaTrim(req, round, trimmed, before)
-					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed), Silent: true})
 				}
 			}
@@ -601,7 +615,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		var err error
 		attemptsMade := 0 // 本轮实际发起的模型调用次数(含失败尝试),失败埋点用
 		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens, realInput)
-		e.host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
+		host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if ctx.Err() != nil {
@@ -609,15 +623,15 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				}
 				// 收尾上次失败尝试残留的思考/正文段,重试内容以新段呈现
 				if hasOpenThink {
-					e.host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastThinkSeg, Round: round})
+					host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastThinkSeg, Round: round})
 					hasOpenThink = false
 				}
 				if hasOpenText {
-					e.host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
+					host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
 					hasOpenText = false
 				}
 				lastThinkSeg, lastTextSeg = "", ""
-				e.host.Emit(StreamEvent{Kind: "model_retry", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "model_retry", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("模型调用失败(%v),正在重试(%d/%d)", err, attempt, modelRetryMax)})
 				// 可取消退避:等待期间用户停止则立即返回
 				timer := time.NewTimer(modelRetryBase << (attempt - 1))
@@ -637,23 +651,23 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					attFirstMs = time.Since(attStart).Milliseconds()
 				}
 			}
-			resp, err = StreamLLM(ctx, e.host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, req.MaxOutputTokens, round, attempt, StreamIdleTime,
+			resp, err = StreamLLM(ctx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, req.MaxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
 					markAtt()
 					attThink += utf8.RuneCountInString(delta)
 					if segId != lastThinkSeg {
-						e.host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastThinkSeg = segId
 						hasOpenThink = true
 					}
-					e.host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
+					host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 				},
 				// 思考段闭合:正文开始或本轮流结束
 				func(segId string) {
 					if hasOpenThink {
-						e.host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						hasOpenThink = false
 					}
 				},
@@ -663,19 +677,19 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 					markAtt()
 					attText += utf8.RuneCountInString(delta)
 					if segId != lastTextSeg {
-						e.host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
+						host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastTextSeg = segId
 						hasOpenText = true
 					}
-					e.host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
+					host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 				},
 				// 工具名在流中一出现即显示到工具条(转圈表示执行中)
 				func(index int, name string) {
 					markFirstResp()
 					markAtt()
 					attTools++
-					e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: e.host.ToolLabel(name), Round: round})
+					host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
 				},
 			)
 			if err == nil {
@@ -729,9 +743,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				forced := msgBudget * 5 / 6
 				ctxOverflow := WithCompactReason(WithCompactRound(actx, round), "overflow")
 				ctxLogOverflow(req, round, true)
-				if removed, covered, summary := e.host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
+				if removed, covered, summary := host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
-					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
 						Summary:      summary,
 						CoveredCount: covered,
@@ -745,7 +759,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				if pruned, saved := pruneOldToolResults(messages, len(messages), 1); pruned > 0 {
 					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
-					e.host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved), Silent: true})
 					continue
 				}
@@ -753,11 +767,11 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				// 同时落一条 recovered=false 的埋点,便于事后统计「超窗且无法自救」的发生率。
 				ctxLogOverflow(req, round, false)
 				msg := "上下文超出模型窗口,且已无可压缩内容(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
-				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
 				return
 			}
-			e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
+			host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
 			return
 		}
@@ -793,7 +807,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		}
 
 		// 每轮工具调用结束立即上报本轮用量
-		e.host.Emit(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
+		host.Emit(StreamEvent{Kind: "usage", ConvId: req.ConvId, RequestId: req.RequestId, Usage: &resp.Usage})
 		logRounds = round + 1
 		llmMs := time.Since(roundStart).Milliseconds()
 		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), llmMs)
@@ -824,7 +838,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			 * 不自动重试:思考预算由上游/网关决定,原样重发大概率再等一遍再撞同一堵墙。 */
 			if resp.FinishReason == "length" {
 				msg := outputLengthMessage(resp, req.MaxOutputTokens)
-				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: "output_length",
 					Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
 						resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, req.MaxOutputTokens),
@@ -841,7 +855,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			if !firstResp.IsZero() {
 				firstMs = firstResp.Sub(start).Milliseconds()
 			}
-			e.host.Emit(StreamEvent{
+			host.Emit(StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
 				Content: content, ThinkContent: strings.Join(thinkParts, ""), Usage: &totalUsage,
 				FirstMs: firstMs,
@@ -868,7 +882,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 		var roundToolMs, roundAskMs int64
 		// 同轮只读工具并行预取:见 agent/parallel.go。事件与消息仍由下面的循环
 		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。
-		prefetched := e.prefetchReadOnly(actx, req.ConvId, req.RequestId, round, resp.ToolCalls, cfg, disabled)
+		prefetched := prefetchReadOnly(host, actx, req.ConvId, req.RequestId, round, resp.ToolCalls, cfg, disabled)
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
@@ -887,12 +901,12 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			toolStart := time.Now()
 
 			// 权限
-			tool, found := e.host.FindTool(toolName)
+			tool, found := host.FindTool(toolName)
 			if !found {
 				// 未知工具:反馈给模型
-				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Args: tc.Function.Arguments, Round: round})
-				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "未知工具"})
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:未知工具 " + toolName,
@@ -903,9 +917,9 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			// 禁用工具检查
 			if disabled[toolName] {
-				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
-				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
+				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "工具已被禁用"})
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:工具 " + toolName + " 已被禁用,请勿调用",
@@ -916,23 +930,23 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 			// 权限(confirmed 由 ToolAskConfirmed 消费一次,后续判断复用同一结果)
 			ws := Workspace(actx)
-			confirmed := e.host.ToolAskConfirmed(callId)
+			confirmed := host.ToolAskConfirmed(callId)
 			allowed, why := DecidePermissionArgs(tool, argsRaw, cfg, confirmed)
 			// 工作区外写入:任何权限模式下都要用户确认一次
 			// (对话开启「自动批准」时,前端会自动应答该确认条)
-			outsideTarget := e.host.OutsideWriteTarget(toolName, argsRaw, ws)
+			outsideTarget := host.OutsideWriteTarget(toolName, argsRaw, ws)
 			if outsideTarget != "" && !confirmed {
 				allowed, why = false, "outside"
 			}
 			if !allowed && (why == "ask" || why == "always" || why == "outside") {
-				e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
-				allowed = e.host.AskTool(ctx, StreamEvent{
+				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+					CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
+				allowed = host.AskTool(ctx, StreamEvent{
 					Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
 				}, toolName, tc.Function.Arguments)
 			}
 			if !allowed {
-				e.host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
+				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, Error: "用户拒绝"})
 				messages = append(messages, map[string]any{
 					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
@@ -945,8 +959,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			}
 
 			// 执行(tool_begin 幂等:流中已上报工具名,这里补全参数)
-			e.host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
+			host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
+				CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 			// 执行。自带超时的工具(命令执行)由自己控制超时,agent 层不额外套 300s 硬超时。
 			toolCtx := actx
 			tCancel := func() {}
@@ -975,7 +989,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				pr := <-ch
 				result, err = pr.result, pr.err
 			} else {
-				result, err = e.host.ExecuteTool(toolCtx, toolName, argsRaw)
+				result, err = host.ExecuteTool(toolCtx, toolName, argsRaw)
 			}
 			tCancel()
 			execMs := time.Since(execStart).Milliseconds()
@@ -986,7 +1000,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 			ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount, askMs, execMs, err != nil)
 
 			ev := StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
-				CallId: callId, Tool: toolName, ToolLabel: e.host.ToolLabel(toolName), Result: result, Round: round}
+				CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Result: result, Round: round}
 			// 交付类工具(show_files)展示的文件:只在成功时附带,失败的错误卡不展示文件
 			if err == nil && len(callFiles) > 0 {
 				ev.Attachments = callFiles
@@ -995,13 +1009,13 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 				ev.Error = err.Error()
 				ev.Result = "错误: " + err.Error()
 			}
-			e.host.Emit(ev)
+			host.Emit(ev)
 			// 回填给模型的工具结果:价值分级 + 落盘 + 预览
 			feedText := result
 			if ev.Error != "" {
 				feedText = ev.Result
 			}
-			feedContent, _ := e.host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
+			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})
@@ -1026,8 +1040,8 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 
 		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定
 		if detail := guard.observe(resp.ToolCalls, roundResults); detail != "" {
-			if !e.host.AskLoop(ctx, req, detail) {
-				e.host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
+			if !host.AskLoop(ctx, req, detail) {
+				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
 					Error: "检测到工具调用循环,已停止"})
 				return
 			}

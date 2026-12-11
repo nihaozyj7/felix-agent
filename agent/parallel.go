@@ -40,7 +40,7 @@ type prefetchResult struct {
 //
 // 只有「参数级权限判定直接放行」的工具才会预取:任何需要用户确认的调用
 // 都必须回到主循环走确认流程,否则会出现「没问用户就已经执行」。
-func (e *Engine) prefetchReadOnly(actx context.Context, convId, requestId string, round int, calls []ToolCall, cfg Config, disabled map[string]bool) map[string]chan prefetchResult {
+func prefetchReadOnly(host Host, actx context.Context, convId, requestId string, round int, calls []ToolCall, cfg Config, disabled map[string]bool) map[string]chan prefetchResult {
 	if len(calls) < 2 {
 		return nil
 	}
@@ -50,7 +50,7 @@ func (e *Engine) prefetchReadOnly(actx context.Context, convId, requestId string
 		if !parallelSafeTool(name) || disabled[name] {
 			continue
 		}
-		tool, found := e.host.FindTool(name)
+		tool, found := host.FindTool(name)
 		if !found {
 			continue
 		}
@@ -73,7 +73,7 @@ func (e *Engine) prefetchReadOnly(actx context.Context, convId, requestId string
 			tctx = context.WithValue(tctx, RequestIdKey, requestId)
 			// 预取阶段不发事件:tool_begin/tool_result 仍由主循环按序发出,
 			// 否则并发 goroutine 直接 Emit 会让「开始/结束」穿插错乱。
-			res, err := e.host.ExecuteTool(tctx, name, argsRaw)
+			res, err := host.ExecuteTool(tctx, name, argsRaw)
 			ch <- prefetchResult{result: res, err: err, ms: time.Since(start).Milliseconds()}
 			close(ch)
 		}(callId, name, argsRaw)

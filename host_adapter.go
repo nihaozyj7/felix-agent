@@ -42,6 +42,13 @@ func (a *App) AskForm(ctx context.Context, convId, requestId, callId, formJSON s
 // ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
 // model 决定工具看到的「自身能力说明」(view_image 在支持读图的模型下只要 path)。
 func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]any {
+	return a.toolSchemasFor(disabled, model, false)
+}
+
+// toolSchemasFor 组装工具 schema。forCollab 表示调用方是协同 agent:
+// 两侧能看到的协同工具不同(主对话不该看到 agent_ask/agent_report,
+// 协同 agent 不该看到派单类),两张表见 collab_run.go。
+func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab bool) []map[string]any {
 	cfg := a.loadSettings()
 	view := agent.ToolView{
 		Model:         model,
@@ -50,7 +57,14 @@ func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]a
 	}
 	tools := make([]map[string]any, 0)
 	for _, t := range builtinToolSchemasFor(view) {
-		if name, _ := t["function"].(map[string]any)["name"].(string); disabled[name] {
+		name, _ := t["function"].(map[string]any)["name"].(string)
+		if disabled[name] {
+			continue
+		}
+		if forCollab && collabMainOnlyTools[name] {
+			continue
+		}
+		if !forCollab && collabAgentOnlyTools[name] {
 			continue
 		}
 		tools = append(tools, t)

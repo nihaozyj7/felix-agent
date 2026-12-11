@@ -107,6 +107,11 @@ var promptSpecs = []promptSpec{
 		Title: "附件清单",
 		Desc:  "随消息附带文件/文件夹/图片/视频时,追加在用户原话之后的本地路径清单(不含任何使用指导)",
 	},
+	{
+		Key:   "collab",
+		Title: "协同 agent(身份与交流纪律)",
+		Desc:  "协同 agent 的 system 提示词附加段:它看不到用户与主对话的完整对话、与他人共享工作区,用 agent_ask / agent_report / agent_transcript 交流;只注入协同 agent,不影响主对话",
+	},
 }
 
 // promptSpecByKey 按片段名查元信息;动态片段(tool.*)返回 (零值, false)。
