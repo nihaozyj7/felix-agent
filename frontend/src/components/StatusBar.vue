@@ -217,6 +217,11 @@ watch(
     if (n === 0) collabPanelOpen.value = false;
   },
 );
+/** 指示器区(协同 / 进度 / 后台)是否有内容:决定首尾两条分隔线是否显示——
+ *  任何一条指示器缺失都不该留一条孤线,也不该让数据区贴到线上。 */
+const hasIndicators = computed(
+  () => (props.collabTotal ?? 0) > 0 || !!props.plan || (props.bgTasks?.length ?? 0) > 0,
+);
 const collabTitle = computed(() => {
   const live = props.collabLive ?? 0;
   const total = props.collabTotal ?? 0;
@@ -245,6 +250,10 @@ const collabTitle = computed(() => {
 
     <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
+      <!-- 指示器区(协同/进度/后台)自成一段:首尾各一条竖线,与后面的数据区(消息/上下文/缓存/tokens)分开。
+           三条线各自的显示条件由 hasIndicators 统一决定,任何一条缺失都不会留一条孤线。 -->
+      <span v-if="hasIndicators" class="w-px h-[13px] bg-border flex-none mx-1" />
+
       <!-- 协同 agent:本对话有未销毁的协同 agent 时才出现(没有就不显示),
            数字是还在干活的个数;点开向上弹出面板,可看状态/往来、发消息、销毁。 -->
       <div v-if="(collabTotal ?? 0) > 0" class="relative flex items-center">
@@ -264,7 +273,7 @@ const collabTitle = computed(() => {
           <!-- 主对话正卡在 agent_wait 上:打一个脉冲点,避免「界面安静但其实在等」 -->
           <span
             v-if="(collabWait || '').trim()"
-            class="flex-none w-1.5 h-1.5 rounded-full bg-status animate-pulse"
+            class="flex-none w-1.5 h-1.5 rounded-full bg-status animate-pulse sb-shape"
             aria-label="主对话正在等待协同 agent"
           ></span>
         </button>
@@ -277,7 +286,7 @@ const collabTitle = computed(() => {
         />
       </div>
 
-      <!-- 任务面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
+      <!-- 进度面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
            点开向上弹出清单。全部完成时图标转成功色。 -->
       <div v-if="plan" class="relative flex items-center">
         <button
@@ -285,21 +294,19 @@ const collabTitle = computed(() => {
           class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
           :class="planPanelOpen ? 'bg-hover-overlay text-text' : ''"
           :title="
-            `任务进度 ${plan.done}/${plan.tasks.length}` + (plan.goal ? `\n目标:${plan.goal}` : '') + '\n点击查看清单'
+            `进度 ${plan.done}/${plan.tasks.length}` + (plan.goal ? `\n目标:${plan.goal}` : '') + '\n点击查看清单'
           "
-          aria-label="任务面板"
+          aria-label="进度面板"
           aria-haspopup="dialog"
           :aria-expanded="planPanelOpen"
           @click="togglePlanPanel"
         >
           <ListIcon :class="planAllDone ? 'text-success' : ''" />
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">进度</span>
           <span class="num mono sb-t">{{ plan.done }}/{{ plan.tasks.length }}</span>
-          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">任务</span>
         </button>
         <PlanPanel v-if="planPanelOpen" :plan="plan" :anchor="planBtnEl" :on-close="() => (planPanelOpen = false)" />
       </div>
-
-      <span v-if="plan && hasConversation" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 后台任务:本对话有任务时才出现(运行中的用主色 + 徽标),点开可结束长驻进程。
            面板向上弹(状态栏在最底部)。 -->
@@ -330,7 +337,7 @@ const collabTitle = computed(() => {
         />
       </div>
 
-      <span v-if="(bgTasks?.length ?? 0) > 0 && hasConversation" class="w-px h-[13px] bg-border flex-none mx-1" />
+      <span v-if="hasIndicators" class="w-px h-[13px] bg-border flex-none mx-1" />
 
       <!-- 消息数 -->
       <span
@@ -360,7 +367,7 @@ const collabTitle = computed(() => {
         >
           <ContextGaugeIcon />
           <span class="num mono sb-t" :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''">{{ Math.round(pct) }}%</span>
-          <span class="relative w-16 h-1.5 rounded-full bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden">
+          <span class="relative w-16 h-1.5 rounded-full bg-progress-track flex-none overflow-hidden max-[760px]:w-11 max-[560px]:hidden sb-shape">
             <span
               class="absolute left-0 top-0 bottom-0 rounded-full transition-[width,background-color] duration-300"
               :class="ctxState === 'over' ? 'bg-error' : ctxState === 'warn' ? 'bg-warning' : 'bg-status ctx-bar-ok'"
@@ -370,7 +377,7 @@ const collabTitle = computed(() => {
           </span>
           <span class="underline decoration-dotted decoration-[var(--border)] underline-offset-2 sb-t">{{ Math.round(compressThreshold) }}%</span>
           <span
-            class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite]"
+            class="w-1.5 h-1.5 rounded-full bg-error animate-[tpulse_1s_ease-in-out_infinite] sb-shape"
             :class="ctxState === 'over' ? 'block' : 'hidden'"
           />
         </span>

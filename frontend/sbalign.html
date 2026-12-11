@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!--
+  临时探针页(仅供 scripts/e2e-statusbar-align.mjs 使用,不是应用入口):
+  单独渲染状态栏组件并传入全套假 props,让每个条目(协同/进度/后台/消息/上下文/缓存/tokens)
+  都出现在同一行里,便于逐条量「图标墨迹中心 / 数字墨迹中心 / 中文墨迹中心」的垂直偏差。
+  不引入 App.vue,因此不需要 window.go(后端绑定)。
+-->
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>状态栏对齐探针</title>
+  </head>
+  <body class="bg-bg">
+    <div id="app" style="position: fixed; left: 0; right: 0; bottom: 0"></div>
+    <script type="module" src="/src/sbalign.ts"></script>
+  </body>
+</html>
