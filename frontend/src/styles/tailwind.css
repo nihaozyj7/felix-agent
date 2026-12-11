@@ -383,13 +383,11 @@
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-xs text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
-  /* 状态栏垂直对齐:整体走 flex items-center(几何居中),中文文字不做任何偏移。
-   * 两类例外,偏移量都只写在这两行里(模板/别处不要再叠 top):
-   *   .sb-shape / .sb-num 的 top 是用户按视觉定的现值 —— 中文墨迹全在基线上方,
-   *   items-center 让图形与数字都偏低,所以图形与数字各自上抬一档。
+  /* 状态栏垂直对齐:整体走 flex items-center(几何居中),图标与中文都不做偏移。
+   * 唯一的偏移是「数字区」的 .sb-num —— 用户按视觉定的现值是下移 2px,
+   * 偏移量只写在这一行里(模板/别处不要再叠 top)。
    * 调整前后一律用 scripts/e2e-statusbar-align.mjs 量(探针页 frontend/sbalign.html),
    * 该脚本只硬判「同类元素彼此一致」,相对偏移量仅打印。 */
-  .sb-btn > svg, .sb-btn > .sb-shape { position: relative; top: -1px; }
   .sb-num { position: relative; top: 2px; }
 
   /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
