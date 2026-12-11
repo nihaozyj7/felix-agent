@@ -383,15 +383,11 @@
     @apply flex items-center gap-1.5 h-[19px] px-1.5 rounded-xs text-text-secondary text-[11px] whitespace-nowrap relative;
   }
   .sb-btn:hover .icon { color: var(--text); }
-  /* 状态栏的墨迹中线校准(数值由 scripts/e2e-statusbar-align.mjs 实测,不是估的):
-   * flex 的 items-center 让 svg / 进度条 / 状态点按**几何**居中,而 11px 行内的中文墨迹
-   * 全部落在基线上方(字形几乎没有 descent),行盒按字体 ascent/descent 分配空间,
-   * 于是中文墨迹中心比行盒中心高约 4px、图标中心与行盒中心重合 —— 整排看起来
-   * 「图标比文字低一截」。实测差 3px(文字另有 1px 下移补偿时),故图形子元素统一上移 3px。
-   * 纯文字的微调仍走 .sb-t 的下移 1px;改字号/行高后必须重跑那个脚本重新校正。 */
-  .sb-btn > svg,
-  .sb-btn > .sb-shape { position: relative; top: -3px; }
-  .sb-btn > .sb-t { position: relative; top: 1px; }
+  /* 状态栏垂直方向**一律纯 flex 居中**(items-center),不做任何 top 微调。
+   * 用户要求「先整体直接垂直居中,不要微调」——原先把 svg/状态点上移 3px、
+   * 文字下移 1px 的校准已全部撤掉。模板里的 .sb-shape(图形子元素)与
+   * .sb-t(纯文字)两个类保留为挂钩,当前不产生任何偏移;若以后要再校准,
+   * 只在这里加一行,并用 scripts/e2e-statusbar-align.mjs 量,不要散落各处。 */
 
   /* ---- 对话位置指示器(消息区右侧的刻度条,见 ChatNavRail.vue) ----
    * 形态参照时间轴刻度:短横线按**固定间距**排成一串、整体垂直居中(不是拉满整列高度,
