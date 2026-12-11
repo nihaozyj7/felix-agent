@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ChatBubbleIcon, CompressIcon, ContextGaugeIcon, ContextIcon, FolderIcon, ListIcon, RunIcon, TokenIcon } from './icons';
+import { BotIcon } from './icons';
 import BgTasksPanel from './BgTasksPanel.vue';
+import CollabPanel from './CollabPanel.vue';
 import PlanPanel from './PlanPanel.vue';
 import CompactProgress from './CompactProgress.vue';
 import type { WailsBgTask, WailsPlanSnapshot } from '../wails.d';
@@ -39,6 +41,12 @@ const props = defineProps<{
   onKillBgTask?: (taskId: string) => void;
   /** 当前对话工作区的任务清单(plan.md;null = 没有 plan.md,不显示任务面板入口) */
   plan?: WailsPlanSnapshot | null;
+  /** 当前对话 id(协同面板按它拉归属的 agent 列表) */
+  convId?: string;
+  /** 协同 agent 里还在干活的数量(运行中 + 待命):按钮上的数字 */
+  collabLive?: number;
+  /** 该对话尚未销毁的协同 agent 数量:为 0 时整个入口不显示(没有就不占地方) */
+  collabTotal?: number;
 }>();
 
 /** 截断长路径:保留头尾 */
@@ -191,6 +199,28 @@ watch(
     if (n === 0) bgPanelOpen.value = false;
   },
 );
+
+/* 协同 agent 入口:只在「这个对话有未销毁的协同 agent」时出现——
+ * 没有 agent 的对话不该多占一格状态栏(用户明确要求)。面板自下向上弹,
+ * 与任务/后台任务同一套交互(useViewportPanel 钳制位置)。
+ * 全部销毁后入口自动消失,展开中的面板同时收起。 */
+const collabPanelOpen = ref(false);
+const collabBtnEl = ref<HTMLButtonElement | null>(null);
+const toggleCollabPanel = () => {
+  collabPanelOpen.value = !collabPanelOpen.value;
+};
+watch(
+  () => props.collabTotal ?? 0,
+  (n) => {
+    if (n === 0) collabPanelOpen.value = false;
+  },
+);
+const collabTitle = computed(() => {
+  const live = props.collabLive ?? 0;
+  const total = props.collabTotal ?? 0;
+  const head = live > 0 ? `协同 agent:${live} 个在干活(共 ${total} 个)` : `协同 agent:${total} 个(都没在跑)`;
+  return `${head}\n点击查看状态与消息往来`;
+});
 </script>
 
 <template>
@@ -211,6 +241,32 @@ watch(
 
     <!-- 右区:用量信息(纯状态显示,不可点击) + 后台任务(可点开管理) -->
     <div class="flex items-center gap-1 ml-auto min-w-0">
+      <!-- 协同 agent:本对话有未销毁的协同 agent 时才出现(没有就不显示),
+           数字是还在干活的个数;点开向上弹出面板,可看状态/往来、发消息、销毁。 -->
+      <div v-if="(collabTotal ?? 0) > 0" class="relative flex items-center">
+        <button
+          ref="collabBtnEl"
+          class="sb-btn cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text"
+          :class="collabPanelOpen ? 'bg-hover-overlay text-text' : ''"
+          :title="collabTitle"
+          aria-label="协同 agent"
+          aria-haspopup="dialog"
+          :aria-expanded="collabPanelOpen"
+          @click="toggleCollabPanel"
+        >
+          <BotIcon :class="(collabLive ?? 0) > 0 ? 'text-status' : ''" />
+          <span class="num mono sb-t">{{ collabLive ?? 0 }}</span>
+          <span class="tracking-[0.02em] max-[760px]:hidden sb-t">协同</span>
+        </button>
+        <CollabPanel
+          v-if="collabPanelOpen"
+          direction="up"
+          :conv-id="convId || ''"
+          :anchor="collabBtnEl"
+          :on-close="() => (collabPanelOpen = false)"
+        />
+      </div>
+
       <!-- 任务面板:工作区存在 plan.md 时才出现(收尾删文件即消失),只读展示,
            点开向上弹出清单。全部完成时图标转成功色。 -->
       <div v-if="plan" class="relative flex items-center">
