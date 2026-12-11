@@ -33,6 +33,7 @@ var builtinToolLabels = map[string]string{
 	"agent_inbox":      "协同来信",
 	"agent_wait":       "等待协同 agent",
 	"agent_transcript": "读对方对话",
+	"agent_retry":      "重试协同 agent",
 	"agent_stop":       "销毁协同 agent",
 	"agent_ask":        "向主对话提问",
 	"agent_report":     "上报主对话",

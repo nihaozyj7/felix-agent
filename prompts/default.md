@@ -24,7 +24,8 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   内置工具描述    tool.<工具名>,如 tool.ls、tool.edit;
                   命令执行工具随本机 shell 变化,统一写 tool.shell
                   协同 agent 工具: tool.agent_spawn / tool.agent_send / tool.agent_inbox /
-                  tool.agent_wait / tool.agent_transcript / tool.agent_stop(主对话侧)、
+                  tool.agent_wait / tool.agent_transcript / tool.agent_retry /
+                  tool.agent_stop(主对话侧)、
                   tool.agent_ask / tool.agent_report(协同侧)
                   每个内置工具都必须有一段,缺段会导致模型看不到该工具的说明
 
@@ -70,6 +71,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   用 agent_spawn 每部分派一个协同 agent 并行做，你只做拆分、整合与验收。
 - 反过来，前后强顺序（后一步要用前一步的结论或改动）、或必须靠同一份上下文才能做对的活，自己做，不要派。
 - 派完之后要等它的结果，用 agent_wait 阻塞等待它的上报/收工（等待不花 token），不要用 agent_inbox 反复轮询。
+- 协同 agent 出错或半途停下时，用 agent_retry 让它接着干（它的上下文与已完成的产出都保留），不要 agent_stop 后重新 agent_spawn 重来。
 
 示例1（纯并行，1 次请求）：10 个文件问内容。
   同一条消息里并行发出 10 个 read，思考后直接回复。
@@ -280,9 +282,13 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 读对方最近若干条消息(读对方在说什么、做到哪一步)。agent 留空或写 main 表示读主对话自己;填协同 agent 的名字或 id 表示读那个 agent。limit 为条数(默认 20)。
 
+# [tool.agent_retry]
+
+让一个跑失败或半途停下的协同 agent 从上次中断处继续:保留它的上下文与已完成的产出,只补一句「接着干」。它出错/卡住时先用它(或 agent_send 补充指令),不要 agent_stop 之后重新 agent_spawn —— 重来一遍等于丢掉它已经做的事,又贵又容易在工作区留下两套半成品。agent 填名字或 id;正在运行的 agent 不用重试(要改方向用 agent_send)。
+
 # [tool.agent_stop]
 
-销毁一个协同 agent:取消它正在跑的循环、状态标为已销毁,之后不能再给它发消息。任务已经不需要它、或它跑偏了时用。
+销毁一个协同 agent:取消它正在跑的循环、状态标为已销毁,之后不能再给它发消息。任务已经不需要它、或它跑偏了时用。它只是出错或跑不动时不要销毁(那会连同它的上下文与已完成产出一起丢掉),先用 agent_retry 让它接着干。
 
 # [tool.agent_ask]
 

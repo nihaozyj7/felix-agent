@@ -36,6 +36,8 @@ const collabEventTopic = "collab:progress"
 // 协同 agent 看不到它们 —— 协同只有一层,不允许再往下派生。
 var collabMainOnlyTools = map[string]bool{
 	"agent_spawn": true, "agent_send": true, "agent_inbox": true, "agent_stop": true,
+	// 重试也只给主对话:它是「让别人的活接着干」,协同侧没有这个权力
+	"agent_retry": true,
 	// 等待也只给主对话:两个协同 agent 互相等会一起卡死,协同之间一律走异步信箱
 	"agent_wait": true,
 }

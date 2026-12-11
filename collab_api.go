@@ -49,6 +49,28 @@ func (a *App) CollabSendUser(convId, agent, text string) string {
 	return ""
 }
 
+// CollabRetryAgent 让一个已经停下的协同 agent 从上次中断处继续(保留上下文与
+// 已完成的产出),而不是让用户/主对话销毁后重新派单。
+func (a *App) CollabRetryAgent(convId, agent string) string {
+	convId = strings.TrimSpace(convId)
+	agent = strings.TrimSpace(agent)
+	if convId == "" || isCollabConv(convId) {
+		return "缺少对话"
+	}
+	m := a.CollabManager()
+	if m == nil {
+		return "协同功能未初始化"
+	}
+	if _, err := m.retry(convId, agent); err != nil {
+		return err.Error()
+	}
+	if _, err := a.collabStart(convId, agent); err != nil {
+		// 消息已经在它的信箱里,只是没唤起:把原因说清楚,不当作完全失败
+		return "已让它继续,但没能唤起它:" + err.Error()
+	}
+	return ""
+}
+
 // CollabStopAgent 销毁一个协同 agent(取消正在跑的循环)。
 func (a *App) CollabStopAgent(convId, agent string) string {
 	convId = strings.TrimSpace(convId)

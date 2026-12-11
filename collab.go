@@ -695,6 +695,43 @@ func (m *collabManager) bindRun(mainConv, agentId, requestId string, cancel func
 	ag.cancel = cancel
 }
 
+// retry 让一个已经停下的协同 agent 从上次中断处继续:往它信箱里投一条引导,
+// 由调用方随后唤起它(collabStart)。
+//
+// 为什么要有它:协同 agent 跑一轮失败(error)或半途收工(idle)时,主对话以前只能
+// agent_stop 再 agent_spawn —— 那等于把它的上下文与已完成的产出全丢掉重来,既贵
+// 又容易把工作区搞成两套半成品。重试保留历史,只补一句「接着干」。
+func (m *collabManager) retry(mainConv, ref string) (collabMsg, error) {
+	m.mu.Lock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, ref)
+	if ag == nil {
+		m.mu.Unlock()
+		return collabMsg{}, fmt.Errorf("没有名为 %s 的协同 agent", ref)
+	}
+	name, status, lastLine, id := ag.Name, ag.Status, ag.LastLine, ag.ID
+	if status == collabStatusStopped {
+		m.mu.Unlock()
+		return collabMsg{}, fmt.Errorf("协同 agent %s 已被销毁,不能重试(确实还要做就重新派一个)", name)
+	}
+	if status == collabStatusRunning {
+		m.mu.Unlock()
+		return collabMsg{}, fmt.Errorf("协同 agent %s 正在运行,不用重试(要改方向用 agent_send)", name)
+	}
+	m.mu.Unlock()
+	return m.send(mainConv, collabMain, id, collabKindGuide, collabRetryGuide(status, lastLine))
+}
+
+// collabRetryGuide 生成「接着干」的引导文本。失败过的要把失败原因告诉它并强调
+// 「不要从头重做」——它是同一段上下文里的同一个人,不是新派来的。
+func collabRetryGuide(status, lastLine string) string {
+	if status == collabStatusError {
+		return "上一轮运行没有跑完(" + collabClip(lastLine, 160) + ")。请从中断处继续把任务做完:" +
+			"先看已有历史与工作区现状,不要从头重做,已经产出/改好的东西不要再来一遍;做完后用 agent_report(done=true) 上报。"
+	}
+	return "请继续推进任务:把还没做完的部分做完,做完后用 agent_report(done=true) 上报,并写清产出位置与遗留问题。"
+}
+
 // stop 销毁一个协同 agent:取消正在跑的循环并标记结束。
 func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 	m.mu.Lock()

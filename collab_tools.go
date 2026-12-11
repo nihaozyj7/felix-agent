@@ -170,6 +170,59 @@ func init() {
 	})
 
 	registerTool(&Tool{
+		Name:     "agent_retry",
+		ReadOnly: false,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"agent": { "type": "string", "description": "协同 agent 的名字或 id" }
+			},
+			"required": ["agent"]
+		}`),
+		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var p struct {
+				Agent string `json:"agent"`
+			}
+			if err := json.Unmarshal(args, &p); err != nil {
+				return "", err
+			}
+			m, err := collabMgr(ctx)
+			if err != nil {
+				return "", err
+			}
+			mainConv, self, err := collabCallSite(ctx)
+			if err != nil {
+				return "", err
+			}
+			if self != collabMain {
+				return "", fmt.Errorf("只有主对话能让协同 agent 重试")
+			}
+			v, ok := m.get(mainConv, p.Agent)
+			if !ok {
+				return "", fmt.Errorf("没有名为 %s 的协同 agent", p.Agent)
+			}
+			if _, err := m.retry(mainConv, v.ID); err != nil {
+				return "", err
+			}
+			started := false
+			var startErr error
+			if r, ok := agent.HostFrom(ctx).(collabRunner); ok {
+				started, startErr = r.CollabStart(mainConv, v.ID)
+			}
+			if !started {
+				msg := fmt.Sprintf("已把「%s」的任务接着排进它的信箱(当前状态:%s),但没能立刻唤起它",
+					v.Name, collabStatusText(v.Status))
+				if startErr != nil {
+					msg += ":" + startErr.Error()
+				}
+				return msg + "。修好后用 agent_retry 或 agent_send 再唤起。", nil
+			}
+			return fmt.Sprintf("已让「%s」从中断处继续。它的上下文与已完成的产出都保留着,"+
+				"后续用 agent_wait / agent_inbox 看进展 —— 不要 agent_stop 后重新派单。", v.Name), nil
+		},
+	})
+
+	registerTool(&Tool{
 		Name:     "agent_inbox",
 		ReadOnly: true,
 		Schema: json.RawMessage(`{
