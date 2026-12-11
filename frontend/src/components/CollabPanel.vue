@@ -131,6 +131,9 @@ const send = async (a: WailsCollabAgent) => {
 /** 可以「重试」的状态:跑失败或半途停下(保留上下文接着干,不必销毁重派) */
 const canRetry = (a: WailsCollabAgent): boolean => a.status === 'error' || a.status === 'idle';
 
+/** 按钮文案:失败叫「重试」,只是停下等新的叫「继续」 */
+const retryLabel = (a: WailsCollabAgent): string => (a.status === 'error' ? '重试' : '继续');
+
 const retry = async (a: WailsCollabAgent) => {
   const api = window.go?.main?.App;
   if (!api?.CollabRetryAgent) return;
@@ -381,7 +384,7 @@ onBeforeUnmount(() => {
             aria-label="重试该协同 agent"
             @click.stop="void retry(a)"
           >
-            <RefreshIcon />重试
+            <RefreshIcon />{{ retryLabel(a) }}
           </button>
           <button
             v-if="a.status !== 'stopped'"
