@@ -294,10 +294,17 @@ try {
   if (!/派单/.test(expanded)) failures.push(`展开往来后没看到派单消息: ${expanded}`);
   if (!expanded.includes('写三章')) failures.push(`往来里没看到任务原话: ${expanded}`);
 
-  /* 3b) 面板不能是黑箱:收起态就有 token 用量与工具调用次数 */
+  /* 3b) 面板不能是黑箱:收起态就把「干什么 / 在干什么 / 上次输出 / 工具 / 用量」全摆出来 */
   const meta = await waitFor((l) => l.startsWith('meta '), '元信息条');
-  if (!/次工具/.test(meta)) failures.push(`面板没显示工具调用次数: ${meta}`);
+  if (!/个工具调用/.test(meta)) failures.push(`面板没显示工具调用次数: ${meta}`);
   if (!/↑\d/.test(meta)) failures.push(`面板没显示 token 用量: ${meta}`);
+  if (!/任务/.test(meta) || !/写三章/.test(meta)) failures.push(`卡片没显示「它是干什么的」: ${meta}`);
+  if (!/正在/.test(meta)) failures.push(`卡片没显示「此刻在干什么」: ${meta}`);
+  if (!/输出/.test(meta)) failures.push(`卡片没显示上一次输出的正文: ${meta}`);
+  /* 工具行只给名字(不给详情、点了不响应):假服务里它调了 ls */
+  if (!/列出目录/.test(meta)) failures.push(`工具行没显示工具名: ${meta}`);
+  /* 模型与主对话一致,不要占一行 */
+  if (meta.includes(MODEL)) failures.push(`卡片不该显示模型名: ${meta}`);
 
   /* 3c) 「过程」页:请求、工具调用、结果、用量都要滚出来 */
   const logtab = await waitFor((l) => l.startsWith('logtab ') || l === 'no-logtab', '「过程」页');

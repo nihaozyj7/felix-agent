@@ -37,8 +37,8 @@ func TestCollabProcessLogLifecycle(t *testing.T) {
 	m.logLine(conv, ag.ID, collabLogTool, "调用 read")
 	m.setLive(conv, ag.ID, "正在写的正文")
 	m.addUsage(conv, ag.ID, &agent.Usage{PromptTokens: 1200, CompletionTokens: 340})
-	m.noteToolCall(conv, ag.ID)
-	m.noteToolCall(conv, ag.ID)
+	m.noteToolCall(conv, ag.ID, "read")
+	m.noteToolCall(conv, ag.ID, "ls")
 
 	mid, _ := m.get(conv, ag.ID)
 	if !strings.Contains(mid.Live, "正在写的正文") {
@@ -49,6 +49,10 @@ func TestCollabProcessLogLifecycle(t *testing.T) {
 	}
 	if mid.ToolCalls != 2 {
 		t.Fatalf("工具调用次数错误: %d", mid.ToolCalls)
+	}
+	// 面板「工具调用」一行只给名字:顺序按调用先后,新一轮开始清空
+	if len(mid.RecentTools) != 2 || mid.RecentTools[0] != "read" || mid.RecentTools[1] != "ls" {
+		t.Fatalf("最近工具名记录错误: %+v", mid.RecentTools)
 	}
 	if len(mid.Log) < 2 {
 		t.Fatalf("过程日志应累积: %+v", mid.Log)

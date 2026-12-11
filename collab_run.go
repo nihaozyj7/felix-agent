@@ -60,6 +60,25 @@ type collabHost struct {
 	curText  string
 	textLen  int   // 本轮正文总字数(日志里报「写了 N 字」)
 	lastPush int64 // 上次推 live 的时刻(节流用,ms)
+	// seenCalls 已经记过数的工具调用 id(引擎对同一次调用会发多条 tool_begin)
+	seenCalls map[string]bool
+}
+
+// markCall 登记一次工具调用;返回 false 表示这次调用已经记过了(同 callId 重复上报)。
+func (h *collabHost) markCall(callId string) bool {
+	if callId == "" {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.seenCalls == nil {
+		h.seenCalls = map[string]bool{}
+	}
+	if h.seenCalls[callId] {
+		return false
+	}
+	h.seenCalls[callId] = true
+	return true
 }
 
 // collabLivePushMs 「正在写什么」的最小推送间隔:逐字转发会把面板刷爆,
@@ -94,14 +113,16 @@ func (h *collabHost) Emit(ev agent.StreamEvent) {
 			h.log(collabLogText, fmt.Sprintf("正文段落完毕 · %d 字", n), ev.Round)
 		}
 	case "tool_begin":
-		// 引擎会先发一次「准备调用」(不带参数,预取阶段)再发带参数的,
-		// 面板上分成两行读起来才不重复
+		// 引擎对同一次调用会发两条 tool_begin(流里先报工具名、执行前补参数),
+		// 计数与「用了哪些工具」必须按 callId 去重,否则一次调用被记两次。
 		brief := collabArgsBrief(ev.Args)
+		if h.markCall(ev.CallId) {
+			m.noteToolCall(h.mainConv, h.agentId, ev.Tool)
+		}
 		line := "调用 " + ev.Tool + brief
 		if brief == "" {
 			line = "准备调用 " + ev.Tool
 		}
-		m.noteToolCall(h.mainConv, h.agentId)
 		m.noteActivity(h.mainConv, h.agentId, line)
 		h.log(collabLogTool, line, ev.Round)
 	case "tool_progress":

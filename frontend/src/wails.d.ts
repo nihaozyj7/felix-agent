@@ -329,6 +329,8 @@ export interface WailsCollabAgent {
   elapsedMs: number;
   /** 正在生成的正文尾部(运行中才有) */
   live: string;
+  /** 本轮调用过的工具名(按调用顺序,只有最近几个;面板只显示名字,不给详情) */
+  recentTools: string[];
   /** >0 = 正在跑(面板据此实时算已用时长) */
   runStartedAt: number;
 }

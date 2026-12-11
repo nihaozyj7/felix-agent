@@ -47,6 +47,9 @@ const (
 	collabLogViewMax = 200
 	// collabLiveTail 面板上「它此刻在写什么」保留的字符数(正文尾部)。
 	collabLiveTail = 1200
+	// collabRecentToolsKeep 面板「工具调用」一行保留的最近工具名个数(只给名字,
+	// 不给详情;更早的用省略号概括)。
+	collabRecentToolsKeep = 6
 	// collabAgentPrefix 协同 agent 的 convId 前缀。
 	collabAgentPrefix = "cl-"
 	// collabMain peer 名:主对话在信箱里的地址。
@@ -154,6 +157,10 @@ type collabAgent struct {
 	ToolCalls int            `json:"toolCalls"` // 累计工具调用次数
 	LastReply string         `json:"lastReply"` // 最近一轮的正文(面板「输出」页)
 	ElapsedMs int64          `json:"elapsedMs"` // 累计运行耗时(各轮相加)
+	// RecentTools 本轮调用过的工具名(按调用顺序,只留最近 collabRecentToolsKeep 个)。
+	// 面板上一行「读取文件、列出目录 …  8 个工具调用」就是它 —— 用户只想知道
+	// 「它在用什么工具」,不需要点进去看参数与结果(要细节去「过程」页)。
+	RecentTools []string `json:"recentTools,omitempty"`
 
 	// 运行时字段(不落盘):取消函数与正在跑的请求 id
 	cancel    func() `json:"-"`
@@ -595,13 +602,21 @@ func (m *collabManager) addUsage(mainConv, agentId string, u *agent.Usage) {
 	ag.Usage.CompletionTokens += u.CompletionTokens
 }
 
-// noteToolCall 记一次工具调用(面板显示「它调了几次工具」)。
-func (m *collabManager) noteToolCall(mainConv, agentId string) {
+// noteToolCall 记一次工具调用(面板显示「它调了几次工具」与最近用了哪些工具)。
+// 同一次调用会被引擎上报多次(流里先报工具名、执行前补参数),去重由调用方按 callId 做。
+func (m *collabManager) noteToolCall(mainConv, agentId, tool string) {
+	tool = strings.TrimSpace(tool)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.load(mainConv)
 	if ag := findCollabAgent(st, agentId); ag != nil {
 		ag.ToolCalls++
+		if tool != "" {
+			ag.RecentTools = append(ag.RecentTools, tool)
+			if n := len(ag.RecentTools); n > collabRecentToolsKeep {
+				ag.RecentTools = ag.RecentTools[n-collabRecentToolsKeep:]
+			}
+		}
 	}
 }
 
@@ -630,6 +645,8 @@ func (m *collabManager) beginRun(mainConv, agentId string) {
 	}
 	ag.runStart = now.UnixMilli()
 	ag.liveText = ""
+	// 工具行说的是「这一轮在用什么工具」,新一轮开始就清空(累计次数另算)
+	ag.RecentTools = nil
 	ag.UpdatedAt = now.UnixMilli()
 }
 
@@ -777,6 +794,7 @@ type collabAgentView struct {
 	LastReply    string          `json:"lastReply"`
 	ElapsedMs    int64           `json:"elapsedMs"`
 	Live         string          `json:"live"`
+	RecentTools  []string        `json:"recentTools"`
 	RunStartedAt int64           `json:"runStartedAt"` // >0 = 正在跑(面板实时算已用时长)
 }
 
@@ -789,6 +807,7 @@ func (ag *collabAgent) view() collabAgentView {
 		Turns: append([]collabTurn(nil), ag.Turns...),
 		Usage: ag.Usage, Model: ag.Model, ToolCalls: ag.ToolCalls,
 		LastReply: ag.LastReply, ElapsedMs: ag.ElapsedMs, Live: ag.liveText,
+		RecentTools:  append([]string(nil), ag.RecentTools...),
 		RunStartedAt: ag.runStart,
 	}
 	// 日志只带尾部:全量快照是给「面板刚打开/切换对话」补历史用的,
