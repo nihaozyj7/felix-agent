@@ -4,12 +4,16 @@
  * 协同 agent 是主对话派出去、独立跑在后台的「另一条对话」:它们有自己的上下文,
  * 与主对话共享工作区与模型,靠信箱互相收发消息(异步,不需要谁等谁)。
  *
- * 用户对这块的要求很明确:不能是黑箱 —— 要看得见它「此刻在干什么、写了什么、
- * 调了什么工具、烧了多少 token、跑了多久」。所以每个 agent 是一张卡片:
- *   - 收起态就有:状态胶囊、第几轮、已跑时长、累计 token、工具调用次数、当前活动行;
- *   - 运行中额外贴一块「正在输出」:正文尾部(后端节流推送,400ms 一次);
- *   - 展开后四页:过程(完整日志,新的在最上) / 往来(信箱消息) / 输出(各轮正文) / 任务(派单原话);
- *   - 还能以用户身份给它发消息(等于 agent_send)、销毁它。
+ * 用户对这块的要求很明确:不能是黑箱,但也不要一堆要点开才知道的东西。所以每张卡片
+ * 顶部就是五件事,一行一件(收起态全部可见):
+ *   1. 它是干什么的 —— 派单任务一句话(单行,溢出省略;全文在「任务」页);
+ *   2. 此刻在干什么 —— 当前活动行(运行中转圈);
+ *   3. 上一次输出的正文 —— 单行,溢出省略(运行中显示正在写的正文尾部);
+ *   4. 工具调用 —— 只列最近几个工具的中文名 + 累计次数,不给详情、点了也没反应
+ *      (要看参数与结果去「过程」页);
+ *   5. 跑了多久 / 烧了多少 token / 最近一次活动时间(模型与主对话一致,不显示);
+ * 展开后才是四页明细:过程(完整日志,新的在最上) / 往来(信箱消息) / 输出(各轮正文) / 任务。
+ * 还能以用户身份给它发消息(等于 agent_send)、让它重试、销毁它。
  *
  * 入口在状态栏(见 StatusBar.vue),所以面板自下向上弹;位置由 useViewportPanel 按
  * 「按钮矩形 + 视口尺寸」算(fixed),窗口变窄时收窄并夹在视口内
@@ -20,6 +24,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { WailsCollabAgent, WailsCollabLogLine, WailsCollabWait } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { RefreshIcon, SendIcon, TrashIcon } from './icons';
+import { toolLabel } from '../utils/toolNames';
 
 const props = defineProps<{
   /** 主对话 id(协同 agent 都属于它) */
@@ -104,13 +109,8 @@ const refresh = async (force = false) => {
     if (r.error) notice.value = r.error;
     agents.value = r.agents || [];
     wait.value = r.wait || null;
-    // 第一次见到某个 agent 且它正在跑:直接展开它的过程页(别让用户先点一下才看得见)
-    for (const a of agents.value) {
-      if (openOf[a.id] === undefined && a.status === 'running') {
-        openOf[a.id] = true;
-        tabOf[a.id] = 'log';
-      }
-    }
+    // 卡片收起态已经把「干什么 / 在干什么 / 上次输出 / 工具 / 用量」全摆在明面上,
+    // 不再自动展开某一页把版面撑长;要看明细用户自己点。
   } catch (e) {
     notice.value = String(e);
   }
@@ -178,6 +178,46 @@ const fmtTime = (ms: number): string => {
 
 /** 运行中已经跑了多久(每秒跳) */
 const runElapsed = (a: WailsCollabAgent): number => (a.runStartedAt > 0 ? Math.max(0, now.value - a.runStartedAt) : 0);
+
+/** 多行文本的第一行非空内容(卡片上每项只占一行,溢出交给 truncate 省略) */
+const firstLineOf = (s: string | undefined): string => {
+  for (const line of String(s || '').split('\n')) {
+    const t = line.trim();
+    if (t) return t;
+  }
+  return '';
+};
+
+/** 它是干什么的:派单任务的第一行(全文在「任务」页) */
+const taskBrief = (a: WailsCollabAgent): string => firstLineOf(a.task) || '—';
+
+/**
+ * 上一次输出的正文(单行):运行中显示正在写的正文尾部(后端 400ms 节流推送),
+ * 否则显示最近一轮的完整正文。全文都在「输出」页。
+ */
+const outputBrief = (a: WailsCollabAgent): string => {
+  const line = firstLineOf(a.runStartedAt > 0 && a.live ? a.live : a.lastReply);
+  if (line) return line;
+  return a.status === 'running' ? '还没写出正文' : '还没有输出';
+};
+
+/** 输出的完整正文(给 title 用:鼠标悬停能看到全文,不必展开) */
+const outputTip = (a: WailsCollabAgent): string =>
+  (a.runStartedAt > 0 && a.live ? a.live : a.lastReply || '').trim();
+
+/**
+ * 本轮调过的工具名(最近 5 个,中文名,用顿号连):用户只想看「它在用什么工具」,
+ * 参数与结果一律不给 —— 那一行的点击不做任何响应。
+ */
+const toolNames = (a: WailsCollabAgent): string => {
+  const all = a.recentTools || [];
+  if (!all.length) return '';
+  const shown = all.slice(-5).map((t) => toolLabel(t));
+  return (all.length > shown.length ? '… ' : '') + shown.join('、');
+};
+
+/** 活动行的着色:出错红、其余次要(运行中用转圈点提示) */
+const activityClass = (s: string): string => (s === 'error' ? 'text-danger' : 'text-text');
 
 /** 过程日志:新的在最上边(与压缩过程日志同一口径) */
 const logRows = (a: WailsCollabAgent): WailsCollabLogLine[] => [...(a.log || [])].reverse();
@@ -320,15 +360,15 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-for="a in agents" :key="a.id" class="mb-1.5 rounded-card border border-border/70 overflow-hidden">
-        <!-- 头部:名字 · 状态 · 轮次 · 展开切换 -->
+        <!-- 头部:名字 · 状态 · 轮次 · 重试/销毁(点整行展开明细) -->
         <div
-          class="flex items-center gap-2 px-2 py-1.5 cursor-pointer hover:bg-hover-overlay"
+          class="flex items-center gap-2 px-2 pt-1.5 cursor-pointer hover:bg-hover-overlay"
           role="button"
           :aria-expanded="!!openOf[a.id]"
           @click="toggle(a)"
         >
           <span class="flex-none text-text-secondary text-[10px]">{{ openOf[a.id] ? '▾' : '▸' }}</span>
-          <span class="text-xs text-text font-medium truncate max-w-[30%]" :title="a.name">{{ a.name }}</span>
+          <span class="text-xs text-text font-medium truncate max-w-[34%]" :title="a.name">{{ a.name }}</span>
           <span class="flex-none text-[10px] leading-4 px-1.5 rounded border" :class="statusClass(a.status)">
             {{ statusText(a.status) }}
           </span>
@@ -354,28 +394,40 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <!-- 元信息条:跑了多久 · 烧了多少 token · 调了几次工具 · 用的什么模型 -->
-        <div class="px-2 pb-1 flex items-center gap-2 flex-wrap text-[10px] text-text-secondary num mono">
+        <!-- 它是干什么的:派单任务一行(全文见「任务」页) -->
+        <div class="px-2 pt-1 flex items-baseline gap-1.5 text-[11px]">
+          <span class="flex-none text-text-secondary">任务</span>
+          <span class="flex-1 min-w-0 truncate text-text" :title="a.task">{{ taskBrief(a) }}</span>
+        </div>
+
+        <!-- 此刻在干什么(运行中带脉冲点) -->
+        <div class="px-2 pt-0.5 flex items-center gap-1.5 text-[11px]">
+          <span v-if="a.status === 'running'" class="flex-none w-1.5 h-1.5 rounded-full bg-status animate-pulse"></span>
+          <span class="flex-none text-text-secondary">正在</span>
+          <span class="flex-1 min-w-0 truncate" :class="activityClass(a.status)" :title="a.lastLine">
+            {{ a.lastLine || '—' }}
+          </span>
+        </div>
+
+        <!-- 上一次输出的正文:单行,溢出省略(全文见「输出」页) -->
+        <div class="px-2 pt-0.5 flex items-baseline gap-1.5 text-[11px]">
+          <span class="flex-none text-text-secondary">输出</span>
+          <span class="flex-1 min-w-0 truncate text-text" :title="outputTip(a)">{{ outputBrief(a) }}</span>
+        </div>
+
+        <!-- 工具调用:只给名字与次数,不给详情、点了也不响应(要细节去「过程」页) -->
+        <div class="px-2 pt-1 flex items-center gap-1.5 text-[10px] text-text-secondary select-none">
+          <span v-if="a.status === 'running'" class="flex-none proc-spin" aria-hidden="true"></span>
+          <span class="flex-1 min-w-0 truncate">{{ toolNames(a) || (a.status === 'running' ? '还没调用工具' : '没调用工具') }}</span>
+          <span class="flex-none num mono">{{ a.toolCalls }} 个工具调用</span>
+        </div>
+
+        <!-- 元信息:跑了多久 · 烧了多少 token · 最近一次活动(模型与主对话一致,不显示) -->
+        <div class="px-2 pt-0.5 pb-1 flex items-center gap-2 flex-wrap text-[10px] text-text-secondary num mono">
           <span v-if="a.runStartedAt > 0" class="text-status">已跑 {{ fmtDur(runElapsed(a)) }}</span>
           <span v-else-if="a.elapsedMs > 0">累计 {{ fmtDur(a.elapsedMs) }}</span>
           <span>↑{{ fmtTokens(a.usage.promptTokens) }} ↓{{ fmtTokens(a.usage.completionTokens) }}</span>
-          <span>{{ a.toolCalls }} 次工具</span>
-          <span v-if="a.model" class="truncate max-w-[45%]" :title="a.model">{{ a.model }}</span>
           <span class="ml-auto opacity-70">{{ fmtTime(a.updatedAt) }}</span>
-        </div>
-
-        <!-- 当前活动:一眼看出它此刻在干什么 -->
-        <div class="px-2 pb-1 flex items-start gap-1.5 text-[11px]">
-          <span v-if="a.status === 'running'" class="flex-none mt-1 w-1.5 h-1.5 rounded-full bg-status animate-pulse"></span>
-          <span class="flex-1 min-w-0 text-text-secondary break-words">{{ a.lastLine || '—' }}</span>
-        </div>
-
-        <!-- 正在输出:正文尾部(后端 400ms 节流推送),让「跑了几分钟没动静」不再像黑箱 -->
-        <div v-if="a.runStartedAt > 0 && a.live" class="mx-2 mb-1 px-2 py-1 rounded-ctrl bg-hover-overlay">
-          <div class="text-[10px] text-text-secondary mb-0.5">正在输出…</div>
-          <div class="text-[11px] text-text leading-4 break-words whitespace-pre-wrap max-h-16 overflow-hidden">
-            {{ a.live }}
-          </div>
         </div>
 
         <!-- 页签:过程 / 往来 / 输出 / 任务 -->
