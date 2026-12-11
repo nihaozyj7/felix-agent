@@ -27,6 +27,14 @@ var builtinToolLabels = map[string]string{
 	// view_video 已随视频能力移除;标签留着只为让历史对话里的旧气泡仍显示中文名
 	"view_video": "看视频",
 	"web_fetch":  "网页抓取",
+	// 协同 agent(多对话互联)工具
+	"agent_spawn":      "派出协同 agent",
+	"agent_send":       "给协同 agent 发消息",
+	"agent_inbox":      "协同来信",
+	"agent_transcript": "读对方对话",
+	"agent_stop":       "销毁协同 agent",
+	"agent_ask":        "向主对话提问",
+	"agent_report":     "上报主对话",
 	// screenshot 已随页面截图能力移除;标签留着只为让历史对话里的旧气泡仍显示中文名
 	"screenshot": "页面截图",
 }
