@@ -86,7 +86,8 @@ const injectJS = `(async () => {
     return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
   };
   setInterval(async () => {
-    const btn = document.querySelector('button[aria-label="任务面板"]');
+    /* 状态栏入口的 aria-label 是「进度面板」(可见文案「进度 6/6」),弹出的面板本身仍叫「任务面板」 */
+    const btn = document.querySelector('button[aria-label="进度面板"]');
     if (btn && !clicked) { clicked = true; btn.click(); }
     const dlg = document.querySelector('[role="dialog"][aria-label="任务面板"]');
     const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
