@@ -181,6 +181,13 @@ type collabManager struct {
 	mainHistory map[string][]agent.ChatMsg
 	// mainPrompt 主对话最近一条用户消息(同上)
 	mainPrompt map[string]string
+	// waiters 正在等协同事件的工具调用(每个 agent_wait 注册一个)。
+	// 任何「状态/信箱变化」都唤醒它们,唤醒后由等待方自己重新判定条件
+	// —— 判定只写在 collab_wait.go 一处,信号点不需要认识事件语义。
+	waiters map[*collabWaiter]struct{}
+	// waits 主对话 id → 当前正在进行的等待(只用于面板展示,不落盘:
+	// 进程重启后没有任何等待)。
+	waits map[string]*collabWaitState
 	// logHook 协同过程的通知回调(前端刷新/测试断言用;为空时只更新状态)
 	logHook func(mainConv string, ev CollabEvent)
 	// injectHook 往「正在运行的对话」即时投递一条 user 消息(引擎的引导机制)。
@@ -193,6 +200,8 @@ func newCollabManager() *collabManager {
 		states:      map[string]*collabState{},
 		mainHistory: map[string][]agent.ChatMsg{},
 		mainPrompt:  map[string]string{},
+		waiters:     map[*collabWaiter]struct{}{},
+		waits:       map[string]*collabWaitState{},
 	}
 }
 
@@ -373,6 +382,8 @@ func (m *collabManager) deliverLocked(mainConv string, st *collabState, msg coll
 		}
 		appendLogLocked(ag, collabLogMsg, "收到「"+who+"」的消息("+collabKindText(msg.Kind)+"):"+collabClip(msg.Text, 120))
 	}
+	// 有信就是有新事件:让 agent_wait 的等待者立刻醒来判定
+	m.signalWaitersLocked()
 	if m.logHook != nil {
 		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "message", AgentId: msg.To, Text: msg.Text, From: msg.From, MsgKind: msg.Kind})
 	}
@@ -501,6 +512,7 @@ func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) {
 	}
 	ag.UpdatedAt = time.Now().UnixMilli()
 	m.saveLocked(mainConv, st)
+	m.signalWaitersLocked()
 }
 
 // noteActivity 只更新活动行(不落盘:日志行更新频繁,落盘交给状态变更)。
@@ -655,6 +667,7 @@ func (m *collabManager) endRun(mainConv, agentId, reply string) int64 {
 	if r := strings.TrimSpace(reply); r != "" {
 		ag.LastReply = r
 	}
+	m.signalWaitersLocked()
 	return elapsed
 }
 
@@ -665,6 +678,7 @@ func (m *collabManager) addRound(mainConv, agentId string) {
 	st := m.load(mainConv)
 	if ag := findCollabAgent(st, agentId); ag != nil {
 		ag.Rounds++
+		m.signalWaitersLocked()
 	}
 }
 
@@ -707,6 +721,8 @@ func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 	appendLogLocked(ag, collabLogStatus, "已销毁:"+ag.LastLine)
 	agentId, lastLine := ag.ID, ag.LastLine
 	m.saveLocked(mainConv, st)
+	// 状态变更同样算事件:等「它收工/出错」的 agent_wait 要立刻醒
+	m.signalWaitersLocked()
 	m.mu.Unlock()
 	// 必须把状态变化推给前端:状态栏的协同入口按「是否还有未销毁的 agent」显隐,
 	// 不推事件的话销毁后入口会一直挂着(徽标停在旧数字)。
@@ -916,7 +932,7 @@ func (m *collabManager) liveAgentIds(mainConv string) []string {
 type CollabEvent struct {
 	ConvId  string `json:"convId"` // 主对话 id
 	AgentId string `json:"agentId"`
-	Kind    string `json:"kind"` // status | log | live | message | done
+	Kind    string `json:"kind"` // status | log | live | message | done | wait
 	Text    string `json:"text,omitempty"`
 	Status  string `json:"status,omitempty"`
 	Round   int    `json:"round,omitempty"`
@@ -925,6 +941,11 @@ type CollabEvent struct {
 	// LogKind 过程日志的行种类(start/think/text/tool/result/usage/msg/err/done/status),
 	// 前端据它着色。Kind=log 时有效。
 	LogKind string `json:"logKind,omitempty"`
+	// Wait 主对话当前的等待状态(Kind=wait 时有效;nil = 已不在等待)。
+	// 直接把快照带在事件里,前端不必再拉一次 CollabList —— 拉快照是异步的,
+	// 等待开始/结束紧挨着发生时,先发起的那次请求可能后返回,用旧值覆盖掉新值
+	// (踩过:等待结束后状态栏的脉冲点一直不消失)。
+	Wait *collabWaitState `json:"wait,omitempty"`
 }
 
 /* ---------------- 宿主入口 ---------------- */

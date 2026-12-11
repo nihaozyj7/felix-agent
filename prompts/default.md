@@ -24,8 +24,8 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   内置工具描述    tool.<工具名>,如 tool.ls、tool.edit;
                   命令执行工具随本机 shell 变化,统一写 tool.shell
                   协同 agent 工具: tool.agent_spawn / tool.agent_send / tool.agent_inbox /
-                  tool.agent_transcript / tool.agent_stop(主对话侧)、tool.agent_ask /
-                  tool.agent_report(协同侧)
+                  tool.agent_wait / tool.agent_transcript / tool.agent_stop(主对话侧)、
+                  tool.agent_ask / tool.agent_report(协同侧)
                   每个内置工具都必须有一段,缺段会导致模型看不到该工具的说明
 
 可注入变量总表(在正文里写 {{.名字}} 取用;某个片段能用哪些,见该段的变量注释行):
@@ -69,6 +69,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 - 派单判据：一件活能拆成若干互不依赖、可并行的部分（例如「各写一个独立程序」「分别调研三份材料」）时，
   用 agent_spawn 每部分派一个协同 agent 并行做，你只做拆分、整合与验收。
 - 反过来，前后强顺序（后一步要用前一步的结论或改动）、或必须靠同一份上下文才能做对的活，自己做，不要派。
+- 派完之后要等它的结果，用 agent_wait 阻塞等待它的上报/收工（等待不花 token），不要用 agent_inbox 反复轮询。
 
 示例1（纯并行，1 次请求）：10 个文件问内容。
   同一条消息里并行发出 10 个 read，思考后直接回复。
@@ -255,6 +256,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 ## 纪律
 - 只做交给你的那件事;要动别人的范围,先问再动。
 - 你不能派单(agent_spawn 只属于主对话):交给你的活自己做完,拆不开也得自己做。
+- 你也不能等待别人(agent_wait 只属于主对话):要同步就发消息,然后继续做手上的事。
 - 不设轮数上限:该做的做完再收工,不要为了省事跳过验证。
 - 你无法向用户提问(ask_user 不可用)。要问就问主对话。
 
@@ -269,6 +271,10 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 # [tool.agent_inbox]
 
 收协同 agent 的来信并查看各自状态。来信取走即销账(读过的不再重复返回,全文仍在协同面板里);agent 可选:只看某个协同 agent 的状态与它发来的消息。
+
+# [tool.agent_wait]
+
+等某个协同 agent 的某个事件:阻塞到你等的事发生或超时,期间不消耗 token。等它的结论/提问用 event=report(最常用),等它彻底收工用 event=done,任何来信用 message;要同时等几件事就写 report,done。agent 填名字或 id(多个用逗号分隔),留空等任意一个;timeout_sec 默认 120、最多 900,可传 -1 只查一次当前状态。等到之后,它发来的未读消息会一并返回(不必再调 agent_inbox)。不要用 agent_inbox 反复轮询来「等」——每次轮询都要付一次模型请求。
 
 # [tool.agent_transcript]
 

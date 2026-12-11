@@ -333,8 +333,22 @@ export interface WailsCollabAgent {
   runStartedAt: number;
 }
 
+/** 协同面板:「主对话此刻正卡在 agent_wait 上」的等待状态(没有则 null) */
+export interface WailsCollabWait {
+  /** 目标名字(空 = 任意协同 agent) */
+  agents: string[];
+  /** any | message | report | done | round | status */
+  event: string;
+  /** 人类可读:「等待 写手 的上报」 */
+  summary: string;
+  /** 开始等待的时刻(面板据此算「已等 Ns」) */
+  since: number;
+}
+
 export interface WailsCollabListResult {
   agents: WailsCollabAgent[];
+  /** 主对话正在等待某个协同 agent 的事件(没有则 null) */
+  wait?: WailsCollabWait | null;
   error?: string;
 }
 

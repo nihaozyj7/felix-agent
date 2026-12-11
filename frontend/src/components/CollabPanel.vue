@@ -17,7 +17,7 @@
  */
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import type { WailsCollabAgent, WailsCollabLogLine } from '../wails.d';
+import type { WailsCollabAgent, WailsCollabLogLine, WailsCollabWait } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { RefreshIcon, SendIcon, TrashIcon } from './icons';
 
@@ -38,6 +38,11 @@ const { style: panelStyle } = useViewportPanel({
   direction: props.direction || 'up',
 });
 
+/**
+ * 主对话此刻是否正卡在 agent_wait 上(阻塞等待某个协同 agent 的事件)。
+ * 主 agent 在等的时候界面上不能一片安静 —— 那又变成黑箱了。
+ */
+const wait = ref<WailsCollabWait | null>(null);
 const agents = ref<WailsCollabAgent[]>([]);
 const notice = ref('');
 /** 卡片展开状态(默认展开正在干的那些) */
@@ -79,6 +84,8 @@ const liveCount = computed(() => agents.value.filter((a) => a.status === 'runnin
 let timer: number | null = null;
 let tick: number | null = null;
 let lastRefresh = 0;
+/** 请求序号:只应用最新一次快照(异步乱序时旧快照会盖掉新值) */
+let reqSeq = 0;
 
 const refresh = async (force = false) => {
   const at = Date.now();
@@ -87,12 +94,16 @@ const refresh = async (force = false) => {
   const api = window.go?.main?.App;
   if (!props.convId || !api?.CollabList) {
     agents.value = [];
+    wait.value = null;
     return;
   }
+  const seq = ++reqSeq;
   try {
     const r = await api.CollabList(props.convId);
+    if (seq !== reqSeq) return;
     if (r.error) notice.value = r.error;
     agents.value = r.agents || [];
+    wait.value = r.wait || null;
     // 第一次见到某个 agent 且它正在跑:直接展开它的过程页(别让用户先点一下才看得见)
     for (const a of agents.value) {
       if (openOf[a.id] === undefined && a.status === 'running') {
@@ -223,6 +234,12 @@ onMounted(() => {
       if (hit) hit.live = ev.text || '';
       return;
     }
+    /* 等待状态自带快照:直接应用,不重拉 —— 拉快照是异步的,等待开始与结束
+     * 紧挨着时先发起的请求可能后返回,用旧值覆盖掉新值(等待行会一直挂着) */
+    if (ev.kind === 'wait') {
+      wait.value = ev.wait || null;
+      return;
+    }
     void refresh();
   }) || null;
   // 运行中的轮次可能长时间不产生事件(模型思考中):每秒兜一次,保证状态不僵住
@@ -269,6 +286,19 @@ onBeforeUnmount(() => {
 
     <div v-if="notice" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)] break-words">
       {{ notice }}
+    </div>
+
+    <!-- 主对话正在等待:agent_wait 把它卡在这里,界面上必须有这一行 -->
+    <div
+      v-if="wait"
+      class="flex-none flex items-center gap-2 px-3 py-1.5 border-b border-border bg-hover-overlay"
+      aria-live="polite"
+    >
+      <span class="flex-none w-1.5 h-1.5 rounded-full bg-status animate-pulse"></span>
+      <span class="flex-1 min-w-0 text-[11px] text-text truncate" :title="wait.summary">
+        主对话正在{{ wait.summary }}
+      </span>
+      <span class="flex-none num mono text-[10px] text-text-secondary">已等 {{ fmtDur(now - wait.since) }}</span>
     </div>
 
     <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll">
