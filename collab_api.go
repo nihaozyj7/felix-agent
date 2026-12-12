@@ -71,6 +71,23 @@ func (a *App) CollabRetryAgent(convId, agent string) string {
 	return ""
 }
 
+// CollabStopAll 销毁该对话的全部协同 agent(删除对话时调用),返回销毁数量。
+// 删除对话时前端只停主流 + 清队列,不调这里的话 cl-* 会继续在后台跑并写工作区。
+func (a *App) CollabStopAll(convId, reason string) int {
+	convId = strings.TrimSpace(convId)
+	if convId == "" || isCollabConv(convId) {
+		return 0
+	}
+	m := a.CollabManager()
+	if m == nil {
+		return 0
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "对话已删除"
+	}
+	return m.stopAll(convId, reason)
+}
+
 // CollabStopAgent 销毁一个协同 agent(取消正在跑的循环)。
 func (a *App) CollabStopAgent(convId, agent string) string {
 	convId = strings.TrimSpace(convId)

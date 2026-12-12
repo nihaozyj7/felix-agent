@@ -185,6 +185,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
 	var toConnect []MCPServerConfig
+	var closing []*mcpConn        // 已摘除、待锁外关闭的连接(Close 可能阻塞数秒)
 	prevFails := map[string]int{} // 上次连续失败次数,用于失败后的退避累加
 	a.mcp.mu.Lock()
 	enabled := map[string]bool{}
@@ -199,7 +200,7 @@ func (a *App) RefreshMCP() []MCPStatus {
 			continue
 		}
 		if !sc.Enabled {
-			a.mcp.closeLocked(name)
+			closing = append(closing, a.mcp.detachLocked(name))
 			continue
 		}
 		if conn, ok := a.mcp.conns[name]; ok {
@@ -208,16 +209,20 @@ func (a *App) RefreshMCP() []MCPStatus {
 			}
 			prevFails[name] = conn.failCount
 		}
-		a.mcp.closeLocked(name)
+		closing = append(closing, a.mcp.detachLocked(name))
 		toConnect = append(toConnect, sc)
 	}
 	// 清理设置中已删除的 server
 	for name := range a.mcp.conns {
 		if !enabled[name] {
-			a.mcp.closeLocked(name)
+			closing = append(closing, a.mcp.detachLocked(name))
 		}
 	}
 	a.mcp.mu.Unlock()
+	// 锁外关闭:stdio 的 Close 会等子进程退出(数秒),绝不能占着锁
+	for _, c := range closing {
+		closeMCPConn(c)
+	}
 
 	// 第二步:锁外逐个连接(手动刷新/进设置页不受退避限制,但仍累计失败次数)
 	for _, sc := range toConnect {
@@ -282,15 +287,28 @@ func (m *mcpManager) connStatusLockedOrError(name string, sc MCPServerConfig) MC
 	return MCPStatus{Name: name, Type: sc.Type, Enabled: true, Status: "error", Error: "未连接"}
 }
 
-func (m *mcpManager) closeLocked(name string) {
-	if conn, ok := m.conns[name]; ok {
-		if conn.client != nil {
-			_ = conn.client.Close() // 释放 stdio 子进程/SSE 读取 goroutine
-		}
-		if conn.cancel != nil {
-			conn.cancel()
-		}
-		delete(m.conns, name)
+// detachLocked 把某 server 的连接从表里摘下来并返回,由调用方在**锁外**关闭。
+// 不能在锁内 Close:stdio 客户端的 Close 是「等 2s → Kill → 等 3s」(约 5~8 秒),
+// 而 m.mu 是每轮组装工具 schema 的必经之路 —— 一次 MCP 断线就能把所有对话卡住几秒。
+func (m *mcpManager) detachLocked(name string) *mcpConn {
+	conn, ok := m.conns[name]
+	if !ok {
+		return nil
+	}
+	delete(m.conns, name)
+	return conn
+}
+
+// closeMCPConn 关闭一条已经从连接表里摘除的连接(锁外调用)。
+func closeMCPConn(conn *mcpConn) {
+	if conn == nil {
+		return
+	}
+	if conn.client != nil {
+		_ = conn.client.Close() // 释放 stdio 子进程/SSE 读取 goroutine
+	}
+	if conn.cancel != nil {
+		conn.cancel()
 	}
 }
 
@@ -395,6 +413,7 @@ func (a *App) ensureConnections() {
 	}
 	var targets []pingTarget
 	var toReconnect []reconnectTask
+	var closing []*mcpConn // 已摘除、待锁外关闭的连接
 	a.mcp.mu.Lock()
 	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
@@ -411,13 +430,16 @@ func (a *App) ensureConnections() {
 				}
 				fails = conn.failCount
 			}
-			a.mcp.closeLocked(name)
+			closing = append(closing, a.mcp.detachLocked(name))
 			toReconnect = append(toReconnect, reconnectTask{sc: sc, fails: fails})
 			continue
 		}
 		targets = append(targets, pingTarget{sc: sc, name: name, conn: conn})
 	}
 	a.mcp.mu.Unlock()
+	for _, c := range closing {
+		closeMCPConn(c)
+	}
 
 	// 心跳阶段(锁外网络 IO)
 	for _, t := range targets {
@@ -425,6 +447,7 @@ func (a *App) ensureConnections() {
 		err := t.conn.client.Ping(pingCtx)
 		cancel()
 		disconnected := false
+		var doomed *mcpConn
 		a.mcp.mu.Lock()
 		// 仅在连接仍是同一条时改动:并发重连可能已经换了新连接
 		if cur, ok := a.mcp.conns[t.name]; ok && cur == t.conn {
@@ -433,12 +456,14 @@ func (a *App) ensureConnections() {
 			} else {
 				t.conn.pingMiss++
 				if t.conn.pingMiss >= mcpPingMissLimit {
-					a.mcp.closeLocked(t.name)
+					doomed = a.mcp.detachLocked(t.name)
 					disconnected = true
 				}
 			}
 		}
 		a.mcp.mu.Unlock()
+		// 关闭在锁外:stdio Close 会等子进程退出数秒,不能占着每轮都要用的锁
+		closeMCPConn(doomed)
 		if disconnected {
 			toReconnect = append(toReconnect, reconnectTask{sc: t.sc, fails: t.conn.failCount})
 		}

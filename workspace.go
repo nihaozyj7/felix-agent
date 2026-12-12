@@ -312,6 +312,11 @@ func (a *App) DeleteWorkspace(convId string) {
 	if !isValidConvID(convId) {
 		return
 	}
+	// 先停掉该对话仍在跑的协同 agent:它们与主对话共享工作区,不停就会在
+	// 「对话已被删除」之后继续改用户的文件
+	if m := a.CollabManager(); m != nil {
+		m.stopAll(convId, "对话已删除")
+	}
 	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return

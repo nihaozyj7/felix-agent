@@ -141,22 +141,22 @@ type collabUsage struct {
 
 // collabAgent 一个协同 agent 的完整状态。
 type collabAgent struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Task      string         `json:"task"` // 派单原话(含主对话给的背景)
-	MainConv  string         `json:"mainConv"`
-	Status    string         `json:"status"`
-	Rounds    int            `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
-	LastLine  string         `json:"lastLine"` // 最近一条活动(面板显示用)
-	CreatedAt int64          `json:"createdAt"`
-	UpdatedAt int64          `json:"updatedAt"`
-	Turns     []collabTurn   `json:"turns"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Task      string          `json:"task"` // 派单原话(含主对话给的背景)
+	MainConv  string          `json:"mainConv"`
+	Status    string          `json:"status"`
+	Rounds    int             `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
+	LastLine  string          `json:"lastLine"` // 最近一条活动(面板显示用)
+	CreatedAt int64           `json:"createdAt"`
+	UpdatedAt int64           `json:"updatedAt"`
+	Turns     []collabTurn    `json:"turns"`
 	Log       []collabLogLine `json:"log,omitempty"` // 过程日志(环形,collabLogKeep)
-	Usage     collabUsage    `json:"usage"`
-	Model     string         `json:"model"`     // 最近一轮用的模型
-	ToolCalls int            `json:"toolCalls"` // 累计工具调用次数
-	LastReply string         `json:"lastReply"` // 最近一轮的正文(面板「输出」页)
-	ElapsedMs int64          `json:"elapsedMs"` // 累计运行耗时(各轮相加)
+	Usage     collabUsage     `json:"usage"`
+	Model     string          `json:"model"`     // 最近一轮用的模型
+	ToolCalls int             `json:"toolCalls"` // 累计工具调用次数
+	LastReply string          `json:"lastReply"` // 最近一轮的正文(面板「输出」页)
+	ElapsedMs int64           `json:"elapsedMs"` // 累计运行耗时(各轮相加)
 	// RecentTools 本轮调用过的工具名(按调用顺序,只留最近 collabRecentToolsKeep 个)。
 	// 面板上一行「读取文件、列出目录 …  8 个工具调用」就是它 —— 用户只想知道
 	// 「它在用什么工具」,不需要点进去看参数与结果(要细节去「过程」页)。
@@ -791,6 +791,32 @@ func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 }
 
 /* ---------------- 查询 ---------------- */
+
+// stopAll 销毁该对话下所有还没销毁的协同 agent,返回销毁数量。
+//
+// 删除对话时必须调它:从前前端只停主流 + 清队列、后端只删磁盘,而 cl-* 的循环
+// 还在跑、还在往工作区写文件 —— 用户以为对话没了,后台却还在改他的项目。
+func (m *collabManager) stopAll(mainConv, reason string) int {
+	if m == nil || strings.TrimSpace(mainConv) == "" {
+		return 0
+	}
+	m.mu.Lock()
+	st := m.load(mainConv)
+	ids := make([]string, 0, len(st.Agents))
+	for _, ag := range st.Agents {
+		if ag.Status != collabStatusStopped {
+			ids = append(ids, ag.ID)
+		}
+	}
+	m.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		if m.stop(mainConv, id, reason) {
+			n++
+		}
+	}
+	return n
+}
 
 // findCollabAgent 按 id 或名字找 agent(id 精确优先,其次名字精确)。
 func findCollabAgent(st *collabState, ref string) *collabAgent {

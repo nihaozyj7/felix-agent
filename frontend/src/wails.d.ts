@@ -712,6 +712,8 @@ declare global {
           CollabSendUser: (convId: string, agent: string, text: string) => Promise<string>;
           /** 销毁一个协同 agent(取消正在跑的循环);空串=成功 */
           CollabStopAgent: (convId: string, agent: string) => Promise<string>;
+          /** 销毁该对话的全部协同 agent(删除对话时调用);返回销毁数量 */
+          CollabStopAll: (convId: string, reason: string) => Promise<number>;
           /** 让它从上次中断处继续(保留上下文与已完成的产出);空串=成功 */
           CollabRetryAgent: (convId: string, agent: string) => Promise<string>;
           /* MCP */

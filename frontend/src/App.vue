@@ -761,6 +761,9 @@ const {
      * 该对话的排队消息一并丢弃(对话都没了,没有可发的去处) */
     stopConvStream(convId);
     clearQueue(convId);
+    /* 该对话派出去的协同 agent 也要停:它们与主对话共享工作区,不停就会在
+     * 「对话已被删除」之后继续在后台跑、继续改用户的文件(后端也会兜一层) */
+    window.go?.main?.App?.CollabStopAll?.(convId, '对话已删除')?.catch(() => undefined);
     /* 该对话的输入区附件草稿一并丢弃(对话都没了,没有可恢复的去处) */
     dropAttachDraft(convId);
   },
