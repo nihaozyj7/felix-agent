@@ -154,7 +154,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 **消息操作**:重新生成(regenerate)、重新回答(reanswer)、分叉为新对话(fork)、编辑/删除消息,均在 `App.vue` 中实现;编辑用弹层(懒加载 `EditMessageModal.vue`,经 `Portal` 挂 body,打开才挂载)。
 
-**回退到此回复**(AI 气泡操作行的回旋箭头按钮,`RevertWorkspaceCode`):确认后把**对话截断到该条回复**(其后的消息全部删除)并把**工作区文件硬回退到这条回复完成时的版本**。每条 AI 回复完成后前端把当时的版本库 HEAD 记在消息上(`ChatMessage.headCommit`,`CommitWorkspace` 无改动时也返回当前完整 HEAD),回退据此精确 reset;旧数据没有该字段时只截断对话、不动文件,并在确认框里说明。原先聊天头部的「历史」按钮与工作区版本历史弹层已移除(回退改绑到对话上更直观)。
+**回退到此回复**(AI 气泡操作行的回旋箭头按钮,`RevertWorkspaceCode`):确认后把**对话截断到该条回复**(其后的消息全部删除)并把**工作区里已被版本跟踪的文件恢复到这条回复完成时的版本**(逐路径写回,工作区里的未跟踪文件——`node_modules/`、`dist/`、`.env`,以及 `.gitignore`/`.gitattributes`——一个都不动;回退前会把当时的版本记到 `refs/felix/pre-revert/<ts>`,反悔时可找回)。每条 AI 回复完成后前端把当时的版本库 HEAD 记在消息上(`ChatMessage.headCommit`,`CommitWorkspace` 无改动时也返回当前完整 HEAD),回退据此精确恢复;旧数据没有该字段时只截断对话、不动文件,并在确认框里说明。原先聊天头部的「历史」按钮与工作区版本历史弹层已移除(回退改绑到对话上更直观)。
 
 ## 设置面板(顶部居中悬浮胶囊导航)
 
@@ -308,7 +308,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 ### 版本管理(go-git,git.go)
 
-内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\Felix\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区硬回退到该回复完成时的版本(只动代码、不改写对话快照),对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。**忽略规则 = 内置默认清单 + 用户 git 配置**:内置清单(`builtinExcludeNames`)覆盖 `node_modules` 等常见依赖/构建产物目录与嵌套 `.git`——对话工作区通常没有 `.gitignore`,完全沿用用户配置会让依赖目录被当源码遍历、哈希、入库;它是**最低优先级**,在工作区 `.gitignore` 里写 `!` 规则即可找回任意一项。用户级排除文件按 `core.excludesFile` 定位(读 `$XDG_CONFIG_HOME/git/config` 与 `~/.gitconfig`,后者优先;未配置时用默认位置 `$XDG_CONFIG_HOME/git/ignore`,Windows 上即 `%USERPROFILE%\.config\git\ignore`),工作区 `.gitignore`(含子目录)按 git 语义叠加;记忆文件与粘贴落盘目录无条件排除。内置清单生效前就已入库的历史遗留(如已跟踪的 `node_modules`)会在提交时被主动摘出索引(磁盘文件不动,gitignore 对已跟踪文件无效)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\Felix\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
+内置回退 git 采用「影子仓库」:git 元数据在 `%AppData%\Felix\git\<对话id>\`,工作区目录本身不生成 `.git`(与用户自身的版本管理完全隔离)。对话完成(有工作区文件改动)时,前端调用 `CommitWorkspace` 把工作区文件改动提交一次;无改动跳过,不产生空提交(此时返回当前 HEAD 的完整 hash,仍记到该条回复上)。提交后对比父提交生成本轮文件变更 diff(仅用于提交记录,前端不再在回复末尾渲染变更卡片)。**回退入口在气泡上**:AI 回复操作行的回旋箭头「回退到此回复」——`RevertWorkspaceCode` 把工作区里**已被跟踪的文件**恢复到该回复完成时的版本(只动代码、不改写对话快照)。实现是「按 `HEAD..target` 的 DiffTree 逐路径写回 + 把工作区里内容与目标版本不一致的已跟踪文件一并恢复」,**不是 `HardReset`**:go-git 的 hard reset 不过忽略规则,会把工作区里所有未跟踪文件(依赖目录、构建产物、用户 `.env`、`.gitignore` 本身)一起删掉。对话截断由前端按消息完成。聊天头部的「历史」按钮、版本历史弹层与提交级快照(`snapshots\<hash>.json`)已随该功能一起移除,`ListWorkspaceCommits` / `RevertWorkspace` / `GetWorkspaceStatus` 等无人调用的 Go 接口也已删除。**忽略规则 = 内置默认清单 + 用户 git 配置**:内置清单(`builtinExcludeNames`)覆盖 `node_modules` 等常见依赖/构建产物目录与嵌套 `.git`——对话工作区通常没有 `.gitignore`,完全沿用用户配置会让依赖目录被当源码遍历、哈希、入库;它是**最低优先级**,在工作区 `.gitignore` 里写 `!` 规则即可找回任意一项。用户级排除文件按 `core.excludesFile` 定位(读 `$XDG_CONFIG_HOME/git/config` 与 `~/.gitconfig`,后者优先;未配置时用默认位置 `$XDG_CONFIG_HOME/git/ignore`,Windows 上即 `%USERPROFILE%\.config\git\ignore`),工作区 `.gitignore`(含子目录)按 git 语义叠加;记忆文件与粘贴落盘目录无条件排除。内置清单生效前就已入库的历史遗留(如已跟踪的 `node_modules`)会在提交时被主动摘出索引(磁盘文件不动,gitignore 对已跟踪文件无效)。消息正文另经 `SaveConversation` 频繁落盘到 `%AppData%\Felix\conversations\<对话id>.json`(localStorage 只存轻量索引,启动时 `LoadConversation` 后台补全)。
 
 ## 对话特性
 

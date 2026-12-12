@@ -1785,11 +1785,18 @@ const doRevertToMsg = async () => {
   if (idx < 0) return;
   const head = conv.messages[idx].headCommit;
   let codeOk = false;
+  let codeInfo = '';
   if (head && window.go?.main?.App?.RevertWorkspaceCode) {
     try {
       const res = await window.go.main.App.RevertWorkspaceCode(p.convId, head);
       codeOk = res.ok;
       if (!res.ok && res.error) toastMsg(`代码未回退:${res.error}`);
+      if (res.ok) {
+        const parts: string[] = [];
+        if (res.restored) parts.push(`${res.restored} 个文件写回`);
+        if (res.deleted) parts.push(`${res.deleted} 个文件删除`);
+        if (parts.length) codeInfo = ` · ${parts.join(' / ')}`;
+      }
     } catch {
       codeOk = false;
     }
@@ -1800,7 +1807,7 @@ const doRevertToMsg = async () => {
       c.id === p.convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
     ),
   }));
-  toastMsg(codeOk ? '已回退到此回复(对话 + 工作区代码)' : '已回退对话到此回复(该回复没有对应的代码版本)');
+  toastMsg(codeOk ? `已回退到此回复(对话 + 工作区代码${codeInfo})` : '已回退对话到此回复(该回复没有对应的代码版本)');
 };
 
 /** 编辑消息文本(段模型:重建为单一正文段,保留其他字段) */
@@ -2399,8 +2406,8 @@ const toggleTheme = () =>
             </template>
             <template v-else>当前已是最后一条回复,</template>
             <template v-if="pendingRevert.hasCode">
-              工作区文件同时回退到这条回复完成时的状态,之后的文件改动
-              <strong>无法恢复</strong>。
+              工作区里已被版本跟踪的文件同时回退到这条回复完成时的状态,之后的文件改动
+              <strong>无法恢复</strong>(未跟踪的文件,如 <code>node_modules/</code>、<code>.env</code> 等不受影响)。
             </template>
             <template v-else>
               该回复没有对应的代码版本,<strong>只回退对话</strong>(工作区文件不动)。
