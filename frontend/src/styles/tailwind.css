@@ -440,7 +440,7 @@
     background: var(--hover-overlay);
     color: var(--text);
   }
-  .nav-rail-btn .icon { width: 14px; height: 14px; }
+  .nav-rail-btn .icon { width: 14px; height: 14px; stroke-width: 3.09; }
 
   /* 刻度尺基線:一条极淡的竖线贯穿整列,刻度才能被读成「时间轴上的刻度」而不是散点。
    * 竖线压在「未读刻度」的左端(= 距右缘 8px),刻度从轴上向右伸出。 */
@@ -719,7 +719,15 @@
     transition: background 150ms ease;
   }
   .step-head:hover { @apply bg-hover-overlay; }
-  .step-icon { @apply w-[15px] h-[15px] flex-none text-text-secondary; }
+  /* 步骤卡片图标槽:16px 档。stroke-width 必须同时写内层 svg —— 本类是套在 svg 外面的 span,
+   * 而 svg 自身的 stroke-width 属性优先于从父级继承来的值,只写在 span 上是无效的。 */
+  .step-icon {
+    @apply flex-none text-text-secondary;
+    width: 16px;
+    height: 16px;
+  }
+  .step-icon,
+  .step-icon svg { stroke-width: 2.7; }
   .step-label { @apply text-xs font-semibold tracking-[0.02em] flex-none text-text; }
   .step-preview {
     @apply flex-1 min-w-0 text-xs text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis;
@@ -730,7 +738,7 @@
   .step-meta .dot.done { background: var(--success); }
   .step-meta .dot.denied { background: var(--warning); }
   .step-meta .dot.error { background: var(--error); }
-  .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; transition: transform 200ms var(--ease-out-soft); }
+  .step-chevron { @apply w-3.5 h-3.5 flex-none text-text-secondary; stroke-width: 3.09; transition: transform 200ms var(--ease-out-soft); }
   .step.open > .step-head .step-chevron { transform: rotate(180deg); }
   .step-body {
     display: grid;
@@ -756,7 +764,7 @@
   .proc-status {
     @apply flex items-center gap-2 min-h-[18px] text-[11.5px] text-text-secondary select-none whitespace-nowrap overflow-hidden;
   }
-  .proc-status-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
+  .proc-status-icon { @apply w-3.5 h-3.5 flex-none opacity-80; stroke-width: 3.09; }
   .proc-status-text { @apply flex-none font-medium; }
   .proc-status-tools { @apply flex items-center gap-1.5 min-w-0 overflow-hidden; }
   .proc-status-tool { @apply inline-flex items-center gap-1 flex-none; }
@@ -782,7 +790,7 @@
   /* 状态行可点(打开过程弹层):整行 hover 反馈 + 行尾指向右侧的箭头 */
   .proc-status.clickable { @apply -mx-1 px-1 rounded cursor-pointer; }
   .proc-status.clickable:hover { @apply bg-hover-overlay; }
-  .proc-status-chevron { @apply w-3 h-3 flex-none opacity-60; transform: rotate(-90deg); }
+  .proc-status-chevron { @apply w-3 h-3 flex-none opacity-60; stroke-width: 3.6; transform: rotate(-90deg); }
   /* 最近一分钟平均输出速率(tok/s) */
   .proc-status-rate { @apply flex-none tabular-nums opacity-90 whitespace-nowrap; }
 
@@ -895,9 +903,13 @@
     border-color: var(--status);
     background: var(--attach-chip-hover);
   }
+  /* 图标尺寸档与描边宽度是**成对**的口径:stroke-width 按「有效线宽 1.8px × 24 ÷ 显示尺寸」反算
+   * (16px → 2.7 / 14px → 3.09 / 12px → 3.6),改了尺寸必须同步改它。
+   * 尺寸一律取偶数:奇数尺寸在偶数高度的行里居中会落在半像素上,整张图上下都糊。 */
   .attach-chip-icon {
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
+    stroke-width: 3.09;
     flex: none;
     color: var(--text-secondary);
   }
@@ -1191,7 +1203,7 @@
     border-bottom-color: color-mix(in srgb, var(--accent) 75%, var(--border));
     box-shadow: 0 5px 12px -7px rgba(0, 0, 0, 0.55);
   }
-  .round-tools-icon { @apply w-[13px] h-[13px] flex-none opacity-80; }
+  .round-tools-icon { @apply w-3.5 h-3.5 flex-none opacity-80; stroke-width: 3.09; }
   /* 工具调用条:一行逐条列出本轮(两段正文之间)的工具调用,时间序(最早在左、最新在右)。
    * 宽度由 RoundBlock 的 layoutStrip 控制:放得下就全部显示,真放不下时更早的条目才整体收起
    * (max-width 收到 0 + 淡出)。这里**不能再限 50% 宽**——限宽会让「隐藏旧工具 → 气泡变窄 →
@@ -1334,6 +1346,7 @@
   }
   .round-tools-chevron {
     @apply w-3 h-3 flex-none opacity-60;
+    stroke-width: 3.6;
     transform: rotate(-90deg);
     transition: transform 200ms var(--ease-out-soft);
   }
@@ -1444,7 +1457,7 @@
     opacity: 0.75;
     transition: opacity 150ms ease, background 150ms ease, color 150ms ease;
   }
-  .think-bulb svg { width: 14px; height: 14px; }
+  .think-bulb svg { width: 14px; height: 14px; stroke-width: 3.09; }
   /* 无正文时的折叠形态(预览行):灯泡 + 一行截断的思考正文 + 字数,整行可点展开全文。
    * width:auto 是必须的——基础灯泡写死了 w-[21px],不覆盖就只能露出一枚图标。
    * 文本宽度上限按 em 固定:气泡宽度由内容 fit-content 撑开,长思考若不设上限会一路顶到
@@ -1622,8 +1635,10 @@
     @apply gap-1.5 px-2 py-[3px];
   }
   .step.compact .step-icon {
-    @apply w-[13px] h-[13px] opacity-70;
+    @apply w-3.5 h-3.5 opacity-70;
+    stroke-width: 3.09;
   }
+  .step.compact .step-icon svg { stroke-width: 3.09; }
   .step.compact .step-label {
     @apply text-[11.5px] font-medium text-text-secondary;
   }
@@ -1874,7 +1889,7 @@
     background-image: linear-gradient(135deg, var(--active-bg), color-mix(in srgb, var(--active-bg) 60%, transparent));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--status) 25%, transparent);
   }
-  .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; }
+  .set-tab svg { @apply w-3.5 h-3.5 flex-none text-text-secondary; stroke-width: 3.09; }
   .set-tab.active svg { @apply text-status; }
   /* 内容区:导航在标题栏内,这里只留呼吸空间;各标签页共用这一个滚动容器,
    * 由脚本在切页时把 scrollTop 归零 */
@@ -2000,7 +2015,7 @@
     transition: background 0.15s, color 0.15s;
   }
   .mm-combo-btn:hover { @apply bg-hover-overlay text-text; }
-  .mm-combo-btn svg { @apply w-3 h-3; transition: transform 0.15s; }
+  .mm-combo-btn svg { @apply w-3 h-3; stroke-width: 3.6; transition: transform 0.15s; }
   .mm-combo-btn.open svg { transform: rotate(180deg); }
   .mm-combo-mask { @apply fixed inset-0 z-[30]; }
   .mm-combo-menu {
@@ -2099,7 +2114,7 @@
     @apply w-[30px] h-[30px] rounded-ctrl bg-default flex-none flex items-center justify-center text-status;
   }
   .skill-icon svg,
-  .tool-icon svg { @apply w-3.5 h-3.5; }
+  .tool-icon svg { @apply w-3.5 h-3.5; stroke-width: 3.09; }
   .skill-main,
   .tool-main { @apply flex-1 min-w-0; }
   /* 名称与描述各自独占一行:两者都是 <span>,不显式设 block 会挤在同一行,

@@ -37,6 +37,7 @@ node scripts/e2e-plan-panel.mjs # 端到端:任务面板(plan.md)入口/内容/�
 node scripts/e2e-collab-panel.mjs # 端到端:协同 agent(没有 agent 时不显示入口→模型调 agent_spawn 真派出→状态栏入口/面板向上弹/收起态就有用量与工具次数/过程页滚出请求·工具·结果·收尾·输出页正文/往来消息/窄窗口钳制→销毁后入口消失)
 node scripts/e2e-collab-wait.mjs  # 端到端:agent_wait 阻塞等待(等待期间 CollabList.wait 非空、面板顶部「主对话正在等待」行在走、状态栏脉冲点出现→协同 agent 上报后立刻返回、等待态与脉冲点消失、工具卡结果含「等到了」)
 node scripts/e2e-statusbar-align.mjs # 端到端:状态栏每条目「图标 / 数字 / 中文标签」的墨迹中心是否落在同一水平线上(探针页 frontend/sbalign.html 渲染真实组件,canvas 度量 + 逐条算像素偏差)
+node scripts/icons-crisp-probe.mjs # 图标清晰度量化:把 icons.ts 每个图标按声明尺寸 1x 光栅化,统计满覆盖/半覆盖像素比例(ghost 越低越锐利;改图标尺寸或线宽后必跑)
 felix.exe --acp      # 以 ACP agent 模式跑(无窗口,stdio JSON-RPC),供编辑器/其它客户端接入
 ```
 
