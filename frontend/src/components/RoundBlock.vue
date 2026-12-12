@@ -92,6 +92,22 @@ const doneThinkText = computed(() =>
     .filter(Boolean)
     .join('\n\n')
 );
+/** 正文本块没有正文时,顶在正文位置的那段思考摘要:**只取本块第一段已结束的思考**。
+ *
+ *  不能沿用 doneThinkText(全部已结束思考拼接):本块会把「没有正文的轮次」并在一起
+ *  (见 MessageItem 的切块规则),于是块里常有「思考 → 工具 → 思考 → 工具 …」好几段思考。
+ *  全拼进来时,顶上那行摘要里塞的是所有轮次的推理(几万字),而工具条展开详情里这些思考
+ *  又逐条列着 —— 读起来就是「工具调用栏里的思考被追加到顶上那一段里」。
+ *  它顶替的是正文的位置,代表的是「想完就去调工具」的那一次推理,只该显示自己。 */
+const previewThinkText = computed(() => {
+  const live = liveThink.value?.id;
+  for (const s of thinkSegs.value) {
+    if (s.id === live) continue;
+    const text = s.text.trim();
+    if (text) return text;
+  }
+  return '';
+});
 /** 工具段(不含 show_files:展示附件由气泡尾部统一渲染) */
 const toolSegs = computed(() =>
   props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
@@ -702,10 +718,10 @@ onBeforeUnmount(() => {
          点开原位展开全文。这是首轮回复最常见的形态,灯泡若落在工具条下方会离它所解释的
          内容太远,顺序也反了。 -->
     <div
-      v-else-if="doneThinkText && !open && !detailClosing"
+      v-else-if="previewThinkText && !open && !detailClosing"
       class="round-body-row round-think-preview-row"
     >
-      <ThinkingStep :text="doneThinkText" :streaming="false" preview />
+      <ThinkingStep :text="previewThinkText" :streaming="false" preview />
     </div>
 
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
