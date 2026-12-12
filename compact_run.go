@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"felix/agent"
@@ -160,6 +162,15 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		ThresholdPct: opt.ThresholdPct,
 		ReadFiles:    segmentRels(segs),
 		Validate: func(raw string) error {
+			/* 压缩素材没了(对话被删时 clearCompactDir 会抹掉 archive)时,任何校验
+			 * 都不可能再通过:回查读不到原文、覆盖率也永远补不齐。这里先查一遍,
+			 * 命中就返回 ErrAbort 让子 agent 立刻收口 —— 否则它会一轮轮催促模型读
+			 * 「读不到的文件」,几千轮之后撞上上游窗口才结束。 */
+			for _, s := range segs {
+				if _, serr := os.Stat(filepath.Join(archiveDir, s.ID+".md")); serr != nil {
+					return fmt.Errorf("%w:段 %s 的原文已不可读(压缩素材被清理)", compact.ErrAbort, s.ID)
+				}
+			}
 			if err := validateCompactChapter(raw, segs, archiveDir); err != nil {
 				return err
 			}

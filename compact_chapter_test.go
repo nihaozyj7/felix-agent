@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"felix/compact"
 )
 
 // mkSeg 造一个段并把它落盘到 segDir(verbatim 回查需要真文件)。
@@ -48,6 +51,41 @@ func TestValidateChapterVerbatim(t *testing.T) {
 	unknown := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"zzzz","quote":"x"}]}`
 	if err := validateCompactChapter(unknown, segs, dir); err == nil {
 		t.Error("引用不存在的段应被拒绝")
+	}
+}
+
+// verbatim 里带着 read 输出的行号前缀也应能通过回查:模型看到的是带行号的文本,
+// 照抄时连行号写上很自然,而这类「永远过不了」的失败会一直催到撞上游窗口。
+func TestValidateChapterVerbatimAllowsLineNumbers(t *testing.T) {
+	dir := t.TempDir()
+	segs := []compactSegment{mkSeg(t, dir, "aaaa1111", "### 用户\n不要动 README.md 这个文件")}
+	// 模型照抄 read 输出:行号 + 原文
+	quoted := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"   12: 不要动 README.md 这个文件"}]}`
+	if err := validateCompactChapter(quoted, segs, dir); err != nil {
+		t.Errorf("带行号前缀的原话应能通过回查, got %v", err)
+	}
+	// 内容本身被改写时仍必须拒(剥行号不能顺带放宽逐字要求)
+	rewritten := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"   12: 不要动这个 README.md 文件"}]}`
+	if err := validateCompactChapter(rewritten, segs, dir); err == nil {
+		t.Error("剥掉行号后内容仍被改写时应拒绝")
+	}
+}
+
+// 原文已不可读(压缩素材被清理)时,校验要把 compact.ErrAbort 交回去让子 agent 立刻收口,
+// 而不是给一条普通错误让模型一遍遍重试。
+func TestValidateChapterArchiveMissingAborts(t *testing.T) {
+	dir := t.TempDir()
+	seg := mkSeg(t, dir, "aaaa1111", "内容")
+	raw := `{"segments":["aaaa1111"],"goal":"g","verbatim":[{"seg":"aaaa1111","quote":"内容"}]}`
+	if err := os.Remove(filepath.Join(dir, "aaaa1111.md")); err != nil {
+		t.Fatal(err)
+	}
+	err := validateCompactChapter(raw, []compactSegment{seg}, dir)
+	if err == nil {
+		t.Fatal("原文不可读时应报错")
+	}
+	if !errors.Is(err, compact.ErrAbort) {
+		t.Fatalf("原文不可读应带 compact.ErrAbort(子 agent 据此立刻收口), got %v", err)
 	}
 }
 

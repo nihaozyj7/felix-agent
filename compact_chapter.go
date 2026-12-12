@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"felix/compact"
 )
 
 /* ================= 压缩产物:chapter.json 的校验与渲染 =================
@@ -48,6 +51,11 @@ type compactQuote struct {
 	Quote string `json:"quote"` // 原话
 }
 
+// lineNumberPrefix 去掉 read 输出左侧的行号前缀("   12: ")。
+// read 的每一行都带行号(见 compact/tools.go),而 archive 里的原文不带 ——
+// 模型照抄时很容易把行号一起写进 verbatim,回查就必失败,催促多少轮都过不了。
+var lineNumberPrefix = regexp.MustCompile(`(?m)^\s*\d+:\s?`)
+
 // validateCompactChapter 校验产物;segDir 为 archive 目录(用于回查 verbatim 原话)。
 // 只校验覆盖与 verbatim 引用;摘要长度不设上限——压缩的详略由提示词决定,
 // 硬门会把几万 token 的历史强行压成几百字符(用户明确要求移除)。
@@ -86,10 +94,15 @@ func validateCompactChapter(raw string, segs []compactSegment, segDir string) er
 		}
 		body, err := os.ReadFile(filepath.Join(segDir, seg.ID+".md"))
 		if err != nil {
-			return fmt.Errorf("回查段 %s 失败:%v", seg.ID, err)
+			// 原文已不可读 → 回查永远不可能通过,交给调用方立刻收口(见 compact.ErrAbort)
+			return fmt.Errorf("%w:段 %s 的原文已不可读(%v)", compact.ErrAbort, seg.ID, err)
 		}
-		if !strings.Contains(strings.ReplaceAll(string(body), "\r\n", "\n"), strings.ReplaceAll(quote, "\r\n", "\n")) {
-			return fmt.Errorf("verbatim 里的原话在段 %s 中找不到:%q(必须与原文逐字一致,不要改写)",
+		normBody := strings.ReplaceAll(string(body), "\r\n", "\n")
+		normQuote := strings.ReplaceAll(quote, "\r\n", "\n")
+		// 先按原样比对;不中再把 quote 左侧的「行号:」剥掉重试 —— 模型看到的是带行号的
+		// read 输出,照抄时连行号写上是很自然的事,而原文里没有行号。
+		if !strings.Contains(normBody, normQuote) && !strings.Contains(normBody, lineNumberPrefix.ReplaceAllString(normQuote, "")) {
+			return fmt.Errorf("verbatim 里的原话在段 %s 中找不到:%q(必须与原文逐字一致,不要改写,也不要带行号)",
 				seg.ID, quote)
 		}
 	}

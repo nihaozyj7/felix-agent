@@ -113,6 +113,11 @@ type Result struct {
 // ErrStalled 子 agent 长时间没有进展(既没有新读完的段,也没有合格产物)。
 var ErrStalled = errors.New("压缩 agent 连续多轮没有进展")
 
+// ErrAbort 产物校验发现「再怎么改也不可能通过」的原因(例如压缩素材已被清理)。
+// 子 agent 拿到它必须立刻终止,而不是把错误回填、催促模型继续:那种情况下每一轮
+// 都是白发请求,直到撞上上游窗口上限才结束。
+var ErrAbort = errors.New("压缩无法继续")
+
 // ErrNoChapter 子 agent 结束了但没有产出合格的 chapter.json。
 var ErrNoChapter = errors.New("压缩 agent 未产出合格的 chapter.json")
 
@@ -204,6 +209,12 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 				return res, nil
 			}
 			emitLog(cfg, "产物不合格,已催促继续:"+shortText(cerr.Error(), 160))
+			/* 「无论如何都不可能通过」的失败(原文已被清理等)不能催:再催也只是
+			 * 一轮又一轮白发请求,最后撞上上游窗口才结束。立刻把原因交回去。 */
+			if errors.Is(cerr, ErrAbort) {
+				emitLog(cfg, "✗ 压缩无法继续:"+shortText(cerr.Error(), 200))
+				return res, cerr
+			}
 			// 没有产物:催一次,连续催到停滞上限就放弃
 			if resp.Message != nil {
 				msgs = append(msgs, resp.Message)
@@ -258,13 +269,19 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			}
 			// write 写出的就是产物 → 立即校验,不合格把错误回填让它改
 			if tc.Name == "write" && isChapterWrite(tc.Arguments) {
-				if chapter, cerr := tryFinish(cfg); cerr == nil {
+				chapter, cerr := tryFinish(cfg)
+				if cerr == nil {
 					res.Chapter = chapter
 					res.Reads = coveredOf(cfg)
 					res.Coverage = cfg.Coverage.Snapshot()
 					emit(cfg, Event{Kind: "done", Text: fmt.Sprintf("压缩完成(%d 轮)", res.Rounds)})
 					emitLog(cfg, fmt.Sprintf("✓ 产物校验通过,压缩完成(%d 轮)", res.Rounds))
 					return res, nil
+				}
+				// 「不可能通过」的失败(原文已被清理)立刻收口,别再让它改下去
+				if errors.Is(cerr, ErrAbort) {
+					emitLog(cfg, "✗ 压缩无法继续:"+shortText(cerr.Error(), 200))
+					return res, cerr
 				}
 				emit(cfg, Event{Kind: "chapter", Text: "产物校验未通过,继续修订"})
 			}
