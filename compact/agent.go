@@ -244,10 +244,17 @@ func Run(ctx context.Context, cfg Config) (Result, error) {
 			emitLog(cfg, "→ "+tc.Name+" "+shortText(out, 180))
 			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": out})
 			idx := len(msgs) - 1
-			// read 把某段读到了结尾 → 该结果下一轮占位化(读完即占位)
-			if tc.Name == "read" && CountRunes(out) > placeholderMinRunes {
-				pendingPlaceholder = append(pendingPlaceholder, idx)
+			/* read 把某段读到结尾 → 该结果下一轮占位化(读完即占位)。
+			 * 没读到结尾的结果绝不能占位:它尾部那句「…(还有 N 行;继续读请传 start_line=X)」
+			 * 是模型唯一的分页线索,占位掉就等于骗它「这段已读完」——
+			 * 大段从此永远读不完,而产物校验要求每个段都真的读到结尾。 */
+			if tc.Name == "read" {
+				// 读到一页就算进展(没读完也是推进;否则「读完即占位」关掉后
+				// 大段的每一次翻页都会被停滞检测算作无进展)
 				progress = true
+				if !strings.Contains(out, readMoreHint) && CountRunes(out) > placeholderMinRunes {
+					pendingPlaceholder = append(pendingPlaceholder, idx)
+				}
 			}
 			// write 写出的就是产物 → 立即校验,不合格把错误回填让它改
 			if tc.Name == "write" && isChapterWrite(tc.Arguments) {

@@ -161,6 +161,38 @@ func TestRunAgentHappyPath(t *testing.T) {
 	}
 }
 
+// 只读了一页的 read 结果不能占位:尾部的续读提示是模型唯一的分页线索,
+// 占位掉就等于骗它「这段已读完」——大段从此永远读不完(产物校验要求每段读到结尾)。
+func TestRunAgentKeepsPartialRead(t *testing.T) {
+	sb, _ := newTestSandbox(t)
+	cov := NewCoverage()
+	// 每行 100 字 × 800 行,远超单页预算(readPageChars)
+	seedInput(t, sb, "0001.md", strings.Repeat(strings.Repeat("段", 100)+"\n", 800))
+	llm := &fakeLLM{turns: []Response{
+		toolCall("r1", "read", `{"path":"input/0001.md"}`),
+		writeChapter(`{"goal":"g"}`),
+	}}
+	_, _ = Run(t.Context(), Config{
+		LLM: llm, Sandbox: sb, Coverage: cov,
+		System: "system", Task: "task", MaxTokens: 2000,
+		ReadFiles:   []string{"input/0001.md"},
+		Validate:    func(string) error { return nil },
+		StallRounds: 1,
+	})
+	if len(llm.seen) < 2 {
+		t.Fatalf("调用次数 = %d, want ≥ 2", len(llm.seen))
+	}
+	var readMsg string
+	for _, m := range llm.seen[1] {
+		if r, _ := m["role"].(string); r == "tool" && m["tool_call_id"] == "r1" {
+			readMsg = contentString(m)
+		}
+	}
+	if !strings.Contains(readMsg, readMoreHint) {
+		t.Errorf("未读完的 read 结果被占位了(模型再也看不到续读提示): %q", shortText(readMsg, 200))
+	}
+}
+
 // TestRunAgentValidationFeedback 产物不合格时把错误回填,改到达标才结束。
 func TestRunAgentValidationFeedback(t *testing.T) {
 	sb, _ := newTestSandbox(t)
@@ -254,7 +286,6 @@ func TestRunAgentStallDisabled(t *testing.T) {
 		t.Errorf("过程日志缺少请求/输出行: %v", logs)
 	}
 }
-
 
 func TestRunAgentCancel(t *testing.T) {
 	sb, _ := newTestSandbox(t)

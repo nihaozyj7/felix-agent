@@ -25,6 +25,11 @@ import (
 // 又不会让子 agent 自己的窗口被一次读取吃满。
 const readPageChars = 32000
 
+// readMoreHint 未读完时的续读提示。它同时是「这一页没读到底」的判据:
+// 压缩子 agent 的「读完即占位」必须靠它区分「读完了」与「只读了一页」,
+// 改文案要同步 agent.go 的占位条件。
+const readMoreHint = "继续读请传 start_line="
+
 // grepMaxHits 单次 grep 最多返回的命中行数。
 const grepMaxHits = 200
 
@@ -314,7 +319,7 @@ func readTool(sb *Sandbox, cov *Coverage) *Tool {
 				cov.Mark(sb.Rel(full))
 				return head + b.String(), nil
 			}
-			return head + b.String() + fmt.Sprintf("…(还有 %d 行;继续读请传 start_line=%d)", total-last, last+1), nil
+			return head + b.String() + fmt.Sprintf("…(还有 %d 行;%s%d)", total-last, readMoreHint, last+1), nil
 		},
 	}
 }

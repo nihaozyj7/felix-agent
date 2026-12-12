@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,70 @@ func compactTestCtx(t *testing.T, reason string) context.Context {
 	return agent.WithCompactReason(ctx, reason)
 }
 
+// pagingHandler 模拟一个「真的翻页读段、读完再写产物」的压缩子 agent:
+// 它从上一轮 tool 结果里读出「继续读请传 start_line=N」并据此翻页 ——
+// 压缩校验要求每个段真被读完,固定脚本读一页就写产物已经过不了。
+func pagingHandler(t *testing.T, segRel, chapter string) http.HandlerFunc {
+	t.Helper()
+	pageRe := regexp.MustCompile(`继续读请传 start_line=(\d+)`)
+	var mu sync.Mutex
+	round := 0
+	return func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		round++
+		n := round
+		mu.Unlock()
+		// 找最后一条工具结果:里面带着「还有 N 行;继续读请传 start_line=X」
+		var lastTool string
+		if list, ok := body["messages"].([]any); ok {
+			for i := len(list) - 1; i >= 0; i-- {
+				m, _ := list[i].(map[string]any)
+				if m == nil {
+					continue
+				}
+				if role, _ := m["role"].(string); role == "tool" {
+					lastTool, _ = m["content"].(string)
+					break
+				}
+			}
+		}
+		var msg map[string]any
+		switch {
+		case pageRe.MatchString(lastTool):
+			next := pageRe.FindStringSubmatch(lastTool)[1]
+			t.Logf("第 %d 轮:翻页 start_line=%s(上一页结果头 %q)", n, next, firstLine(lastTool))
+			msg = toolCallMsg(fmt.Sprintf("r%d", n), "read",
+				`{"path":`+mustJSON(segRel)+`,"start_line":`+next+`}`)
+		case strings.Contains(lastTool, "已移出上下文"),
+			strings.Contains(lastTool, "共 ") && !strings.Contains(lastTool, "还有"):
+			// 已读到段尾(读完的结果下一轮会被占位)→ 写产物
+			t.Logf("第 %d 轮:段已读完,写产物", n)
+			msg = toolCallMsg(fmt.Sprintf("w%d", n), "write",
+				`{"path":"out/chapter.json","content":`+mustJSON(chapter)+`}`)
+		default:
+			t.Logf("第 %d 轮:首次读段(上一条工具结果 %q)", n, firstLine(lastTool))
+			msg = toolCallMsg("r0", "read", `{"path":`+mustJSON(segRel)+`}`)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": msg, "finish_reason": "stop"}},
+		})
+	}
+}
+
+// firstLine 取字符串第一行(截断),用于测试日志
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len([]rune(s)) > 120 {
+		s = string([]rune(s)[:120])
+	}
+	return s
+}
+
 // TestCompactUsesSubAgent 阈值路径走压缩子 agent:读段 → 写产物 → 摘要替换历史。
 func TestCompactUsesSubAgent(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
@@ -93,10 +158,7 @@ func TestCompactUsesSubAgent(t *testing.T) {
 		"state":       []string{"沙箱与工具已完成"},
 		"openItems":   []string{"接入 loop"},
 	})
-	srv := httptest.NewServer((&scriptedLLM{replies: []map[string]any{
-		toolCallMsg("c1", "read", `{"path":"`+segs[0].Rel()+`"}`),
-		toolCallMsg("c2", "write", `{"path":"out/chapter.json","content":`+mustJSON(string(chapter))+`}`),
-	}}).handler())
+	srv := httptest.NewServer(pagingHandler(t, segs[0].Rel(), string(chapter)))
 	defer srv.Close()
 
 	removed, covered, summary := app.Compact(compactTestCtx(t, "threshold"), "ct-agent-path", srv.URL, "k", &msgs, 100_000)

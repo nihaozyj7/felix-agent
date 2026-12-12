@@ -136,7 +136,18 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		ThresholdPct: opt.ThresholdPct,
 		ReadFiles:    segmentRels(segs),
 		Validate: func(raw string) error {
-			return validateCompactChapter(raw, segs, archiveDir)
+			if err := validateCompactChapter(raw, segs, archiveDir); err != nil {
+				return err
+			}
+			/* 读过才算数:没有这一道,模型第 1 轮直接写 out/chapter.json(列全段 ID、
+			 * verbatim 随便抄一句)就能通过校验,原消息随即被替换成摘要 —— 而摘要其实
+			 * 一个字节原文都没读过。压缩是唯一一条「静默改写历史」的路径,这种产物没有
+			 * 任何观测信号(进度条照走、日志不报)。 */
+			if missing := cov.Missing(segmentRels(segs)); len(missing) > 0 {
+				return fmt.Errorf("还有 %d 段没有被读完(read 读到段尾才算):%s。请先把它们读完、把结论写进 notes/,再写产物",
+					len(missing), strings.Join(missing, "、"))
+			}
+			return nil
 		},
 		// 停滞判定已按用户要求关闭(阈值无穷大):先让真实压缩过程完整跑给人看,
 		// 再决定要不要保留这个检测器。刹车只剩「停止压缩」(ctx 取消)。
