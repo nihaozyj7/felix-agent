@@ -40,7 +40,7 @@ func TestThinkingCapabilities(t *testing.T) {
 		{model: "grok-4.7", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		// 始终开启,只能调强度
 		{model: "kimi-k3.1-pro", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingMedium, ThinkingHigh}},
-		{model: "deepseek-reasoner", mode: CapsModeAlways, values: []string{ThinkingMedium}},		// 只有开关,强度档折叠
+		{model: "deepseek-reasoner", mode: CapsModeAlways, values: []string{ThinkingMedium}}, // 只有开关,强度档折叠
 		{model: "glm-5.3", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		{model: "doubao-seed-2-1-pro-260915", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		{model: "kimi-k2", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},

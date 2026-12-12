@@ -24,13 +24,13 @@ func ctxLogCompact(ctx context.Context, convId string, beforeTok, removed, cover
 	// 压缩后体积无法从命名返回值里拿到(指针已在函数内改写),由调用方按 before 与预算比对,
 	// 这里只记增量指标:移除条数、覆盖条数、摘要长度与耗时。
 	ctxlog.Emit(convId, "compact", map[string]any{
-		"reason":      agent.CompactReason(ctx),
-		"before":      beforeTok,
-		"removed":     removed,
-		"covered":     coveredFront,
-		"summaryOk":   summary != "",
-		"sumChars":    len([]rune(summary)),
-		"ms":          time.Since(started).Milliseconds(),
+		"reason":    agent.CompactReason(ctx),
+		"before":    beforeTok,
+		"removed":   removed,
+		"covered":   coveredFront,
+		"summaryOk": summary != "",
+		"sumChars":  len([]rune(summary)),
+		"ms":        time.Since(started).Milliseconds(),
 	})
 }
 

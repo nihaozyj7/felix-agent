@@ -35,13 +35,13 @@ func TestInlineResolverDirectoryCacheConsistency(t *testing.T) {
 		rel  string
 		want bool
 	}{
-		{"sub/a.png", true},                                         // 正常相对引用
-		{"../" + filepath.Base(outside) + "/secret.png", false},      // 越界(工作区外)
-		{"sub/a.png", true},                                         // 命中缓存后仍为真
-		{"sub/../sub/a.png", true},                                  // 归一化后仍在工作区内
-		{"../" + filepath.Base(outside) + "/secret.png", false},      // 缓存不改变否定结论
-		{"missing.png", false},                                      // 文件不存在
-		{"sub", false},                                              // 目录不算资源
+		{"sub/a.png", true}, // 正常相对引用
+		{"../" + filepath.Base(outside) + "/secret.png", false}, // 越界(工作区外)
+		{"sub/a.png", true},                                     // 命中缓存后仍为真
+		{"sub/../sub/a.png", true},                              // 归一化后仍在工作区内
+		{"../" + filepath.Base(outside) + "/secret.png", false}, // 缓存不改变否定结论
+		{"missing.png", false},                                  // 文件不存在
+		{"sub", false},                                          // 目录不算资源
 	}
 	for _, c := range cases {
 		_, got := res.resolve(c.rel)

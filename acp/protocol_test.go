@@ -407,7 +407,7 @@ func TestRequestPermissionSelected(t *testing.T) {
 		t.Errorf("permission 参数不符: %+v", permReq)
 	}
 	// 回「选中 allow-once」
-	h.send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(permFrame["id"]),
+	h.send(map[string]any{"jsonrpc": "2.0", "id": permFrame["id"],
 		"result": map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "allow-once"}}})
 
 	for {
@@ -444,7 +444,7 @@ func TestRequestPermissionUnsupported(t *testing.T) {
 	for {
 		f := h.readFrame()
 		if string(f["method"]) == `"session/request_permission"` {
-			h.send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(f["id"]),
+			h.send(map[string]any{"jsonrpc": "2.0", "id": f["id"],
 				"error": map[string]any{"code": CodeMethodNotFound, "message": "method not found"}})
 			break
 		}

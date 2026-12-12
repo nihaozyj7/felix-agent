@@ -52,10 +52,10 @@ type Settings struct {
 	// 硬约束:它的上下文窗口必须 ≥ 当前对话模型窗口——压缩要把被压内容整段读进来,
 	// 小窗口模型反而更慢更依赖分段。不满足时自动回退当前对话模型(见
 	// resolveCompactionModel),不是静默选用。候选集限定为 Models。
-	CompactModel string `json:"compactModel"`
-	Theme             string `json:"theme"`         // "dark" | "light"
-	FontFamily        string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
-	CodeCollapsed     bool   `json:"codeCollapsed"` // 代码块默认折叠
+	CompactModel  string `json:"compactModel"`
+	Theme         string `json:"theme"`         // "dark" | "light"
+	FontFamily    string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
+	CodeCollapsed bool   `json:"codeCollapsed"` // 代码块默认折叠
 	// 启动模式:"new" = 打开新对话(默认) | "last" = 恢复上次关闭时的对话。
 	// 字段必须存在于本结构体:缺了它 JSON 序列化/反序列化会静默丢弃该键(前端
 	// 改完设置一次落盘就变回默认值,曾表现为「启动模式保存不住」)。
@@ -76,12 +76,12 @@ type Settings struct {
 	// 提示音响度(百分比 20~150,100 = 标准):混在音乐/视频里听不清时可调大
 	NotifyVolume int `json:"notifyVolume"`
 	/* ---- 生成参数 ---- */
-	DefaultThinking string  `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
+	DefaultThinking string `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
 	CompressThreshold float64 `json:"compressThreshold"`
-	DisableCtxLog bool `json:"disableCtxLog"`
+	DisableCtxLog     bool    `json:"disableCtxLog"`
 	// 性能埋点(卡顿诊断):记录慢操作、掉帧、长任务与进程资源,
 	// 写入数据目录 logs\perf-*.jsonl;流畅时日志几乎不增长
 	DisablePerfLog bool `json:"disablePerfLog"`

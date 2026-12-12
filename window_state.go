@@ -21,11 +21,11 @@ import (
  */
 
 const (
-	swShowMaximized     = 3
-	monitorinfoPrimary  = 1 // MONITORINFOF_PRIMARY
-	windowPlacementOldSize = 44 // 不含 rcDevice 的旧版 WINDOWPLACEMENT
-	minRestoreWidth     = 920 // 与 main.go 的 MinWidth 一致
-	minRestoreHeight    = 640 // 与 main.go 的 MinHeight 一致
+	swShowMaximized        = 3
+	monitorinfoPrimary     = 1   // MONITORINFOF_PRIMARY
+	windowPlacementOldSize = 44  // 不含 rcDevice 的旧版 WINDOWPLACEMENT
+	minRestoreWidth        = 920 // 与 main.go 的 MinWidth 一致
+	minRestoreHeight       = 640 // 与 main.go 的 MinHeight 一致
 )
 
 const windowStateFile = "window.json"

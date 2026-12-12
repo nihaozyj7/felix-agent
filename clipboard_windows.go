@@ -34,11 +34,11 @@ var (
 	procGetClipboardData = modUser32.NewProc("GetClipboardData")
 	procDragQueryFileW   = modShell32.NewProc("DragQueryFileW")
 
-	procEnumClipboardFormats      = modUser32.NewProc("EnumClipboardFormats")
-	procGetClipboardFormatNameW   = modUser32.NewProc("GetClipboardFormatNameW")
-	procGlobalSize                = modKernel32.NewProc("GlobalSize")
-	procGlobalLock                = modKernel32.NewProc("GlobalLock")
-	procGlobalUnlock              = modKernel32.NewProc("GlobalUnlock")
+	procEnumClipboardFormats    = modUser32.NewProc("EnumClipboardFormats")
+	procGetClipboardFormatNameW = modUser32.NewProc("GetClipboardFormatNameW")
+	procGlobalSize              = modKernel32.NewProc("GlobalSize")
+	procGlobalLock              = modKernel32.NewProc("GlobalLock")
+	procGlobalUnlock            = modKernel32.NewProc("GlobalUnlock")
 )
 
 func init() {

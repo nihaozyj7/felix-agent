@@ -48,11 +48,6 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 func CountRunes(s string) int { return len([]rune(s)) }
 
 // hasToolCalls 判断 assistant 消息是否带工具调用。
-func hasToolCalls(m map[string]any) bool {
-	_, ok := m["tool_calls"]
-	return ok
-}
-
 // contentString 取消息正文(非字符串视为空)。
 func contentString(m map[string]any) string {
 	s, _ := m["content"].(string)

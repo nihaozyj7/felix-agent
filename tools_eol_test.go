@@ -14,15 +14,15 @@ import (
 // 写回时未改动的字节保持原样,插入的 new 采用文件自身的主换行风格。
 func TestApplyReplaceEOL(t *testing.T) {
 	cases := []struct {
-		name      string
-		content   string
-		old       string
-		new       string
+		name       string
+		content    string
+		old        string
+		new        string
 		replaceAll bool
-		wantOut   string
-		wantMatch int
-		wantRepl  int
-		wantErr   bool
+		wantOut    string
+		wantMatch  int
+		wantRepl   int
+		wantErr    bool
 	}{
 		{
 			name:      "CRLF 文件 + LF 原文(单行)",

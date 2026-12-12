@@ -122,13 +122,13 @@ func TestSearchSuccessFormat(t *testing.T) {
 	text := toolText(t, res)
 	for _, want := range []string{
 		"命中 2 条结果",
-		"**DeepSeek V4 模型发布**",          // 标题加粗
-		"https://example.com/deepseek-v4",  // 链接
+		"**DeepSeek V4 模型发布**",               // 标题加粗
+		"https://example.com/deepseek-v4",    // 链接
 		"Example News · 2026-06-01 · 评分 2.4", // 元信息(日期只留年月日)
 		"权威 3",
-		"改进了工具调用与长上下文能力",           // summary 优先
+		"改进了工具调用与长上下文能力",                   // summary 优先
 		"**https://example.com/no-title**", // 标题缺失时用链接代替
-		"第一行正文 第二行正文",                 // need_content 正文压平空白
+		"第一行正文 第二行正文",                      // need_content 正文压平空白
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("结果缺少 %q\n---\n%s", want, text)

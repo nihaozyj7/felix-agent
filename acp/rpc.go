@@ -163,9 +163,8 @@ func (c *conn) dispatch(ctx context.Context, line []byte) {
 			go c.notify(f.Method, f.Params)
 		}
 	case len(f.ID) > 0:
-		key := string(f.ID)
 		c.pmu.Lock()
-		ch := c.pending[key]
+		ch := c.pending[string(f.ID)]
 		c.pmu.Unlock()
 		if ch != nil {
 			select {

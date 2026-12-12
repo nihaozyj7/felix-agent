@@ -348,4 +348,3 @@ func blockedCommandText(command, reason string) string {
 		"\n这是宿主侧的硬拦截,重试同一条命令不会成功。请改写成只影响工作区内文件的安全做法;" +
 		"若确实需要执行,请让用户自己在终端里手动运行。"
 }
-

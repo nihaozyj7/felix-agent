@@ -28,10 +28,9 @@ import (
 /* ---------------- 假客户端 ---------------- */
 
 type acpTestClient struct {
-	t  *testing.T
-	w  *io.PipeWriter
-	r  *bufio.Reader
-	mu sync.Mutex
+	t *testing.T
+	w *io.PipeWriter
+	r *bufio.Reader
 }
 
 func newACPTestClient(t *testing.T, agent acp.Agent) *acpTestClient {
@@ -130,9 +129,9 @@ func (c *acpTestClient) prompt(sessionID, text string, onPerm func(params json.R
 				respond = map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "allow-once"}}
 			}
 			if respond != nil {
-				c.send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(f["id"]), "result": respond})
+				c.send(map[string]any{"jsonrpc": "2.0", "id": f["id"], "result": respond})
 			} else {
-				c.send(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(f["id"]),
+				c.send(map[string]any{"jsonrpc": "2.0", "id": f["id"],
 					"error": map[string]any{"code": acp.CodeMethodNotFound, "message": "不支持的请求"}})
 			}
 			continue

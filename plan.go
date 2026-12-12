@@ -61,7 +61,8 @@ var planTaskIDRe = regexp.MustCompile(`^([A-Za-z]{1,3}\d{1,3})\s*[:：]\s*(.*)$`
 // ReadPlanTasks 读当前对话工作区的 plan.md 并解析成任务面板快照。
 // 只读、无副作用;新对话尚未创建工作区时安静地返回 Exists=false
 // (所以必须用 workspaceIfRegistered:这条路径每次切换对话都会调用,若走
-//  workspaceFor 的懒创建,会和 ReuseWorkspace 竞争把项目工作区改成临时目录)。
+//
+//	workspaceFor 的懒创建,会和 ReuseWorkspace 竞争把项目工作区改成临时目录)。
 func (a *App) ReadPlanTasks(convId string) PlanSnapshot {
 	out := PlanSnapshot{Tasks: []PlanTask{}}
 	if strings.TrimSpace(convId) == "" {

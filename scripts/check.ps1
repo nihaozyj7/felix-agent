@@ -1,0 +1,70 @@
+# Felix 交付前门禁:格式 + 静态检查 + 测试 + 前端类型检查
+#
+#   pwsh scripts/check.ps1              # 全跑
+#   pwsh scripts/check.ps1 -SkipTests   # 只跑格式/静态检查/前端构建(改提示词或前端时够用)
+#
+# 两个坑写在这里,免得下次再踩:
+#   1) 裸 `gofmt -l .` 在这个仓库里不可用:工作区的 .go 文件 CRLF/LF 混存(git 索引里是 LF),
+#      gofmt 会把所有 CRLF 文件都报成「不合规」(330+ 条假阳性)。下面按 LF 归一化后逐文件比对。
+#   2) PowerShell 会给不带引号的 `-flag=值` 在「= 后那个点」拆参:`-coverpkg=./...` 变成
+#      `-coverpkg=` + `./...`,Go 收到空 pattern —— 退出码 0、覆盖率照打、profile 不落盘。
+#      所有带点号的 go 参数一律加引号。
+
+param([switch]$SkipTests)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+Set-Location $root
+$fail = 0
+
+Write-Host '== gofmt(按 LF 归一化比对,避开 CRLF 假阳性) =='
+$bad = @()
+$files = Get-ChildItem -Recurse -Filter *.go -File |
+  Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\|\\node_modules\\' }
+foreach ($f in $files) {
+  $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($f.FullName)) -replace "`r`n", "`n"
+  $tmp = Join-Path $env:TEMP ("gofmt-" + [Guid]::NewGuid().ToString("N") + ".go")
+  [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+  $out = (& gofmt $tmp 2>$null) -join "`n"
+  $code = $LASTEXITCODE
+  Remove-Item $tmp -Force
+  if ($code -ne 0) { $bad += "$($f.FullName.Replace($root + '\', ''))(解析失败)"; continue }
+  if ($out.TrimEnd("`n") -ne $text.TrimEnd("`n")) { $bad += $f.FullName.Replace($root + '\', '') }
+}
+if ($bad.Count -gt 0) {
+  Write-Host "不合规 $($bad.Count) 个(gofmt -w 或按同样方式修):" -ForegroundColor Yellow
+  $bad | ForEach-Object { Write-Host "  $_" }
+  $fail = 1
+} else {
+  Write-Host 'gofmt 通过'
+}
+
+Write-Host '== go vet =='
+& go vet ./...
+if ($LASTEXITCODE -ne 0) { $fail = 1 }
+
+Write-Host '== golangci-lint =='
+if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
+  & golangci-lint run ./...
+  if ($LASTEXITCODE -ne 0) { $fail = 1 }
+} else {
+  Write-Host '未安装 golangci-lint,跳过(安装:go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest)'
+}
+
+if (-not $SkipTests) {
+  Write-Host '== go test(含覆盖率聚合) =='
+  & go test ./... "-coverpkg=./..." "-timeout" "900s"
+  if ($LASTEXITCODE -ne 0) { $fail = 1 }
+}
+
+Write-Host '== 前端类型检查 + 构建 =='
+Push-Location frontend
+& npm run build
+if ($LASTEXITCODE -ne 0) { $fail = 1 }
+Pop-Location
+
+if ($fail -ne 0) {
+  Write-Host '门禁未通过' -ForegroundColor Red
+  exit 1
+}
+Write-Host '门禁通过' -ForegroundColor Green

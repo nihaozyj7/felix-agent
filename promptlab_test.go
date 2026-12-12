@@ -699,7 +699,7 @@ func labChatOnce(ctx context.Context, env labEnv, system, user string, tools []m
 // 这是技能失效最常见的两种原因里第一种:description 不够吸引导致从没被加载。
 // 单步测试只花几百 token,可以大样本采样,方差远小于全流程。
 //
-//   go test -tags promptlab -run TestLabSingleStep -v -timeout 900s
+//	go test -tags promptlab -run TestLabSingleStep -v -timeout 900s
 func TestLabSingleStep(t *testing.T) {
 	env := loadLabEnv(t)
 	fx := buildLabFixture(t)

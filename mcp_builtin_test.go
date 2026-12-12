@@ -250,4 +250,3 @@ func TestEnsureConnectionsCoversBuiltin(t *testing.T) {
 		t.Fatalf("关闭内置搜索后保活不应连接: %+v", conn)
 	}
 }
-

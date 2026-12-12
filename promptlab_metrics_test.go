@@ -28,25 +28,25 @@ import (
 
 // labMetrics 一次会话的可判定指标。
 type labMetrics struct {
-	ToolCalls       int     // 工具调用总次数
-	FirstTool       string  // 第一个工具名(期望 ls/glob/grep,而非 read)
-	FullReadCount   int     // 整读大文件次数(read 未传区间 且 文件 >200 行)
-	ReadBytes       int     // read 结果字节数总和(= 上下文污染度)
-	LsCount         int
-	GrepCount       int
-	GlobCount       int
-	ReadCount       int
-	UseSkill        bool // 是否加载了 explore
-	Rounds          int
-	AnswerChars     int
-	CitationCount   int // 答案里「文件:行号」出现次数
-	CitedSites      int // 命中真实调用点的个数
-	SiteTotal       int // 真实调用点总数
-	MaxCodeEchoRun  int // 连续逐字复述源码的最大行数(应接近 0)
-	PromptTokens    int
-	CacheHitTokens  int
-	ElapsedSec      float64
-	Err             string
+	ToolCalls      int    // 工具调用总次数
+	FirstTool      string // 第一个工具名(期望 ls/glob/grep,而非 read)
+	FullReadCount  int    // 整读大文件次数(read 未传区间 且 文件 >200 行)
+	ReadBytes      int    // read 结果字节数总和(= 上下文污染度)
+	LsCount        int
+	GrepCount      int
+	GlobCount      int
+	ReadCount      int
+	UseSkill       bool // 是否加载了 explore
+	Rounds         int
+	AnswerChars    int
+	CitationCount  int // 答案里「文件:行号」出现次数
+	CitedSites     int // 命中真实调用点的个数
+	SiteTotal      int // 真实调用点总数
+	MaxCodeEchoRun int // 连续逐字复述源码的最大行数(应接近 0)
+	PromptTokens   int
+	CacheHitTokens int
+	ElapsedSec     float64
+	Err            string
 }
 
 // SiteRecall 调用点召回率(%)
@@ -330,7 +330,7 @@ func (g *labAgg) summary(t *testing.T) {
 
 // TestLabExplore 全流程 A/B:同一任务、同一夹具,对比「有/无 explore 技能」。
 //
-//   go test -tags promptlab -run TestLabExplore -v -timeout 1800s
+//	go test -tags promptlab -run TestLabExplore -v -timeout 1800s
 func TestLabExplore(t *testing.T) {
 	env := loadLabEnv(t)
 	fx := buildLabFixture(t)
@@ -387,10 +387,10 @@ func TestLabExplore(t *testing.T) {
 // TestLabAblation 失败模式②隔离:把技能正文直接塞进 system prompt,
 // 模拟「技能已被 use_skill 加载」的状态,只看正文纪律本身是否生效。
 //
-//   强制注入后合规   → 问题在 description(模型原本不会去加载)
-//   强制注入后不合规 → 问题在正文措辞
+//	强制注入后合规   → 问题在 description(模型原本不会去加载)
+//	强制注入后不合规 → 问题在正文措辞
 //
-//   go test -tags promptlab -run TestLabAblation -v -timeout 1800s
+//	go test -tags promptlab -run TestLabAblation -v -timeout 1800s
 func TestLabAblation(t *testing.T) {
 	env := loadLabEnv(t)
 	fx := buildLabFixture(t)

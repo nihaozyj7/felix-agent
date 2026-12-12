@@ -185,6 +185,7 @@ func (m *collabManager) clearWait(mainConv string, since int64) {
 		m.logHook(mainConv, CollabEvent{ConvId: mainConv, Kind: "wait", Text: ""})
 	}
 }
+
 // currentWait 读当前等待(面板快照用;没有则 nil)。
 func (m *collabManager) currentWait(mainConv string) *collabWaitState {
 	m.mu.Lock()
@@ -332,12 +333,12 @@ type collabWaitBrief struct {
 
 // collabWaitOutcome 一次等待的结果。
 type collabWaitOutcome struct {
-	Hit     bool            // 是否等到了符合条件的事件
-	Why     string          // 命中的事件描述(「上报或提问」等)
-	Who     string          // 命中者的名字
-	Waited  time.Duration   // 实际等了多久
-	Agents  []collabWaitBrief
-	Msgs    []collabMsg     // 顺手取走的未读来信(取走即销账)
+	Hit    bool          // 是否等到了符合条件的事件
+	Why    string        // 命中的事件描述(「上报或提问」等)
+	Who    string        // 命中者的名字
+	Waited time.Duration // 实际等了多久
+	Agents []collabWaitBrief
+	Msgs   []collabMsg // 顺手取走的未读来信(取走即销账)
 }
 
 // waitEvents 等目标的事件。ctx 取消(用户点停止)时返回 ctx.Err()。

@@ -22,9 +22,9 @@ import (
 type formAnswerItem struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
-	Type     string   `json:"type"` // single / multi / text
-	Values   []string `json:"values"` // 选中项或输入内容(空 = 未填)
-	Note     string   `json:"note"`   // 本题补充说明(目前 UI 未单独提供,预留)
+	Type     string   `json:"type"`    // single / multi / text
+	Values   []string `json:"values"`  // 选中项或输入内容(空 = 未填)
+	Note     string   `json:"note"`    // 本题补充说明(目前 UI 未单独提供,预留)
 	Skipped  bool     `json:"skipped"` // 条件题未显示给用户
 	Required bool     `json:"required"`
 }

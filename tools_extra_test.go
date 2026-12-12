@@ -230,4 +230,3 @@ func TestBuiltinToolSchemasHaveType(t *testing.T) {
 		}
 	}
 }
-

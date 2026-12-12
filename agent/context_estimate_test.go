@@ -9,8 +9,8 @@ func TestEstimateToolSchemasTokens(t *testing.T) {
 		{
 			"type": "function",
 			"function": map[string]any{
-				"name":        "read", // 4 字符 ascii → 1 token
-				"description": "读取文件内容",  // 6 个 CJK → 6 token
+				"name":        "read",   // 4 字符 ascii → 1 token
+				"description": "读取文件内容", // 6 个 CJK → 6 token
 				"parameters": map[string]any{
 					"type": "object",
 					"properties": map[string]any{

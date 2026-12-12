@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,7 +92,7 @@ func TestLoadSkillNestedName(t *testing.T) {
 	}
 	a := &App{}
 	for _, name := range []string{"new-project", "coding/new-project"} {
-		body, err := a.LoadSkill(nil, name, "")
+		body, err := a.LoadSkill(context.TODO(), name, "")
 		if err != nil || !strings.Contains(body, "先定架构") {
 			t.Fatalf("LoadSkill(%q) = %q err=%v", name, body, err)
 		}

@@ -69,8 +69,8 @@ func TestRequireUTF8Text(t *testing.T) {
 	}{
 		{"UTF8", []byte("中文内容\n"), false},
 		{"ASCII", []byte("plain"), false},
-		{"GBK", []byte{0xD6, 0xD0, 0xCE, 0xC4}, true},          // "中文" 的 GBK 编码
-		{"UTF16LE", []byte{0xFF, 0xFE, 0x2D, 0x4E}, true},      // BOM + "中"
+		{"GBK", []byte{0xD6, 0xD0, 0xCE, 0xC4}, true},     // "中文" 的 GBK 编码
+		{"UTF16LE", []byte{0xFF, 0xFE, 0x2D, 0x4E}, true}, // BOM + "中"
 	}
 	for _, c := range cases {
 		err := requireUTF8Text("f.txt", c.data)

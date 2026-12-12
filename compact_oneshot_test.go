@@ -52,7 +52,7 @@ func TestRunCompactOneShot(t *testing.T) {
 	summary, segs, _, err := app.runCompactOneShot(context.Background(), compactRunOptions{
 		ConvId: "oneshot-1", Messages: &msgs, BaseURL: srv.URL, APIKey: "k",
 		CurrentModel: "deepseek-flash",
-		OnProgress: func(p compactProgress) { logs = append(logs, p.Text+p.Log) },
+		OnProgress:   func(p compactProgress) { logs = append(logs, p.Text+p.Log) },
 	})
 	if err != nil {
 		t.Fatalf("runCompactOneShot: %v", err)
@@ -249,7 +249,7 @@ func TestRunCompactOneShotShortCircuits(t *testing.T) {
 	}
 }
 
-// TestRunCompactOneShotTooLarge 原文超过窗口时返回 compactTooLarge,让调用方降级。
+// TestRunCompactOneShotTooLarge 原文超过窗口时返回 errCompactTooLarge,让调用方降级。
 func TestRunCompactOneShotTooLarge(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 	app := NewApp()
@@ -270,6 +270,6 @@ func TestRunCompactOneShotTooLarge(t *testing.T) {
 		APIKey: "k", CurrentModel: "tiny",
 	})
 	if err == nil || !strings.Contains(err.Error(), "超出单次摘要窗口") {
-		t.Errorf("err = %v, want compactTooLarge", err)
+		t.Errorf("err = %v, want errCompactTooLarge", err)
 	}
 }

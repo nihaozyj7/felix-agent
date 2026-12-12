@@ -80,4 +80,3 @@ type Host interface {
 	// 模型后,引擎在下一次模型请求前读取并改用新模型(空串 = 未切换,沿用请求模型)。
 	CurrentModel(convId string) string
 }
-

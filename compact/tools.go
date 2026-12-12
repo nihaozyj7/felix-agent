@@ -507,7 +507,7 @@ func editTool(sb *Sandbox) *Tool {
 			if n == 0 {
 				return "", fmt.Errorf("old 未在文件中出现(需精确匹配,含换行与缩进)")
 			}
-			next := text
+			var next string
 			if p.ReplaceAll {
 				next = strings.ReplaceAll(text, p.Old, p.New)
 			} else {

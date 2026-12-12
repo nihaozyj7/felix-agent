@@ -56,4 +56,3 @@ func collapseBlank(s string) string {
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
-

@@ -22,15 +22,15 @@ var overflowExcludeMarkers = []string{
 
 // overflowMarkers 各家「输入超过上下文窗口」错误的常见措辞(小写比较)。
 var overflowMarkers = []string{
-	"context_length_exceeded",        // OpenAI / DeepSeek 错误码
-	"maximum context length",         // OpenAI 兼容实现
-	"context window",                 // "exceeds the context window"
-	"too many tokens",                // 常见网关文案
-	"request too large",              // 网关 413
-	"prompt is too long",             // Anthropic
+	"context_length_exceeded",           // OpenAI / DeepSeek 错误码
+	"maximum context length",            // OpenAI 兼容实现
+	"context window",                    // "exceeds the context window"
+	"too many tokens",                   // 常见网关文案
+	"request too large",                 // 网关 413
+	"prompt is too long",                // Anthropic
 	"reduce the length of the messages", // OpenAI messages 版
-	"input is too long",              // 部分兼容实现
-	"exceeds the maximum",            // "exceeds the maximum number of tokens"
+	"input is too long",                 // 部分兼容实现
+	"exceeds the maximum",               // "exceeds the maximum number of tokens"
 }
 
 // IsContextOverflowError 判断一次模型调用失败是否属于「输入超过上下文窗口」。

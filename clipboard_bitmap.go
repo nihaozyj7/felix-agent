@@ -25,8 +25,8 @@ import (
  */
 
 const (
-	biRGB           = 0
-	biBitfields     = 3
+	biRGB            = 0
+	biBitfields      = 3
 	biAlphabitfields = 6
 )
 
@@ -93,14 +93,14 @@ func decodeDIB(data []byte) (*image.NRGBA, error) {
 
 // dibInfo 解析后的位图头信息。
 type dibInfo struct {
-	width      int
-	height     int
-	topDown    bool
-	bitCount   int
+	width       int
+	height      int
+	topDown     bool
+	bitCount    int
 	compression uint32
-	dataOffset int       // 像素数据起始偏移
-	palette    []color.NRGBA // 8 位索引色
-	masks      [4]uint32 // R,G,B,A 掩码(BI_BITFIELDS 系列)
+	dataOffset  int           // 像素数据起始偏移
+	palette     []color.NRGBA // 8 位索引色
+	masks       [4]uint32     // R,G,B,A 掩码(BI_BITFIELDS 系列)
 }
 
 // parseDIBHeader 解析 BITMAPCOREHEADER / BITMAPINFOHEADER 家族的头与调色板。

@@ -140,10 +140,10 @@ func TestACPMCPServerConfigs(t *testing.T) {
 // 非法条目逐条丢弃,不影响合法条目。
 func TestACPMCPServerConfigsDropsInvalid(t *testing.T) {
 	got := acpMCPServerConfigs([]acp.MCPServer{
-		{Name: "  "},                                       // 无名
-		{Name: "no-command"},                               // stdio 缺 command
-		{Name: "no-url", Type: "http"},                     // http 缺 url
-		{Name: "weird", Type: "websocket", URL: "ws://x"},  // 不支持的传输
+		{Name: "  "},                   // 无名
+		{Name: "no-command"},           // stdio 缺 command
+		{Name: "no-url", Type: "http"}, // http 缺 url
+		{Name: "weird", Type: "websocket", URL: "ws://x"},   // 不支持的传输
 		{Name: "ok", Type: "http", URL: "http://127.0.0.1"}, // 唯一合法
 	})
 	if len(got) != 1 || got[0].Name != "ok" {

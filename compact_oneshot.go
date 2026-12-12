@@ -16,12 +16,12 @@ import (
  * 对照实验(compactlab_test.go)显示:短历史一次调用直接出自由 markdown 纪要,
  * 事实命中率与子 agent 相同,耗时降到 ~5s、输入 token 降到 1/20。
  *
- * 主路径先试 oneshot;原文塞不进模型窗口时返回 compactTooLarge,
+ * 主路径先试 oneshot;原文塞不进模型窗口时返回 errCompactTooLarge,
  * 由调用方降级到子 agent(它把历史拆段落盘,靠多次读取绕过窗口限制)。
  */
 
-// compactTooLarge 待压缩原文超出模型窗口,oneshot 不成立,应降级到子 agent。
-var compactTooLarge = errors.New("待压缩原文超出单次摘要窗口")
+// errCompactTooLarge 待压缩原文超出模型窗口,oneshot 不成立,应降级到子 agent。
+var errCompactTooLarge = errors.New("待压缩原文超出单次摘要窗口")
 
 // compactOneShotHeadroom 原文相对模型窗口的占用上限。
 // 取 0.8:留出输出空间与协议开销,同时不会过早降级(窗口利用率低时本来就该走 oneshot)。
@@ -35,16 +35,16 @@ const compactOneShotHeadroom = 0.8
 var compactOneShotTimeout = 2 * time.Minute
 
 // runCompactOneShot 一次调用把待压缩原文压成自由 markdown 纪要。
-// 成功返回 (摘要, segs, nil);原文过大返回 compactTooLarge;无内容返回
-// compactNothingToDo;模型/解析失败返回错误(调用方据此降级到子 agent)。
+// 成功返回 (摘要, segs, nil);原文过大返回 errCompactTooLarge;无内容返回
+// errCompactNothingToDo;模型/解析失败返回错误(调用方据此降级到子 agent)。
 func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (string, []compactSegment, string, error) {
 	if opt.Messages == nil || len(*opt.Messages) == 0 {
-		return "", nil, "", compactNothingToDo
+		return "", nil, "", errCompactNothingToDo
 	}
 	segs, _ := buildCompactSegments(*opt.Messages)
 	if len(segs) == 0 {
 		return "", nil, "", fmt.Errorf("%w(当前模型消息 %d 条,最近 %d 个回合会被保底保留)",
-			compactNothingToDo, len(*opt.Messages), compactKeepTurns)
+			errCompactNothingToDo, len(*opt.Messages), compactKeepTurns)
 	}
 	cfg := a.loadSettings()
 	model := resolveCompactionModel(cfg, opt.CurrentModel)
@@ -67,7 +67,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	window := modelCtxLimit(cfg, model)
 	if window > 0 && float64(inTokens) > float64(window)*compactOneShotHeadroom {
 		return "", nil, "", fmt.Errorf("%w:瘦身后约 %d token,模型窗口 %d",
-			compactTooLarge, inTokens, window)
+			errCompactTooLarge, inTokens, window)
 	}
 	if inTokens > 0 && inTokens <= compactDigestDirectMaxTokens {
 		// 瘦身后已经足够小:再花一次模型调用把它改写成散文,省不下多少还必然丢细节

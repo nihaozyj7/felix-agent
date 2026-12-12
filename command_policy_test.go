@@ -178,4 +178,3 @@ func TestRunCommandBlacklistBlocksExecution(t *testing.T) {
 		}
 	}
 }
-

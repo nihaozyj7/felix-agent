@@ -122,8 +122,9 @@ func shadowIgnoredPath(ws, rel string) bool {
 }
 
 // commitCandidates 挑出本轮需要纳入提交的路径:
-//   changed —— 工作区里 mtime 晚于 since(上次提交时间)的文件;
-//   removed —— 索引里存在但工作区已不存在的文件。
+//
+//	changed —— 工作区里 mtime 晚于 since(上次提交时间)的文件;
+//	removed —— 索引里存在但工作区已不存在的文件。
 //
 // 两者都是相对工作区、/ 分隔的路径,已按字典序排好。since 为零值时
 // (尚无任何提交)全部文件都是候选。

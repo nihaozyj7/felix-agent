@@ -19,6 +19,7 @@ import (
 // (前端把气泡里已完成的工具轮次原样回传,引擎据此续跑最后一轮请求):
 //   - assistant 消息可带 ToolCalls(该轮模型发起的工具调用,可同时带正文 Content);
 //   - tool 消息用 ToolCallID 指向所属调用,Content 为工具结果文本。
+//
 // 正常请求(history 只有 user/assistant 纯文本)行为不变。
 type ChatMsg struct {
 	Role       string     `json:"role"`

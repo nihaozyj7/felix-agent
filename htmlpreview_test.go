@@ -70,16 +70,16 @@ func TestInlineHtmlAssets(t *testing.T) {
 
 func TestIsRelURL(t *testing.T) {
 	cases := map[string]bool{
-		"./style.css": true,
-		"game.js":     true,
-		"../x.png":    true,
-		"/root.css":   true,
-		"http://a.b/c": false,
-		"https://a.b": false,
+		"./style.css":              true,
+		"game.js":                  true,
+		"../x.png":                 true,
+		"/root.css":                true,
+		"http://a.b/c":             false,
+		"https://a.b":              false,
 		"data:image/png;base64,xx": false,
-		"blob:abc": false,
-		"#anchor": false,
-		"//cdn/x.js": false,
+		"blob:abc":                 false,
+		"#anchor":                  false,
+		"//cdn/x.js":               false,
 	}
 	for u, want := range cases {
 		if got := isRelURL(u); got != want {

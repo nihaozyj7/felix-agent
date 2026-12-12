@@ -137,9 +137,9 @@ func TestParsePromptDocErrors(t *testing.T) {
 // 写回的文档能被重新解析成同样内容(序列化/解析一致)
 func TestSerializePromptDocRoundTrip(t *testing.T) {
 	docs := map[string]string{
-		"base": "你是助手。",
-		"tool.ls":  "列目录。\n\n第二段。",
-		"custom":   "手写片段",
+		"base":    "你是助手。",
+		"tool.ls": "列目录。\n\n第二段。",
+		"custom":  "手写片段",
 	}
 	text := serializePromptDoc(docs)
 	back, err := parsePromptDoc(text)

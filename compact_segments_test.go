@@ -12,7 +12,7 @@ import (
 )
 
 // userMsg / assistantMsg / toolMsg 构造测试消息。
-func userMsg(s string) map[string]any  { return map[string]any{"role": "user", "content": s} }
+func userMsg(s string) map[string]any { return map[string]any{"role": "user", "content": s} }
 func assistantMsg(s string) map[string]any {
 	return map[string]any{"role": "assistant", "content": s}
 }
@@ -271,6 +271,7 @@ func TestCompactRollbackWhenInflated(t *testing.T) {
 		t.Errorf("回滚后首条消息被改动:%q", c)
 	}
 }
+
 // 摘要是对过程的改写,用户自己说的话(硬约束、偏好、否定项)不能被改写或省略,
 // 否则接手方会按错的前提做事。摘要块虽然也是 user 角色,但不是用户原话。
 func TestPreserveUserVerbatim(t *testing.T) {

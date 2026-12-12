@@ -47,6 +47,7 @@ const (
 //   - xAI Grok 4.x:reasoning_effort(低/中/高),Grok 4.5+ 无法关闭 → off 时只不注入
 //   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
+//
 // ThinkingOption 思考档位选择器(前端为分段按钮组)里的一项。
 // Value 与 ThinkingParamFor 的 level 取值一致;Label 是该档位在此模型下的说法
 // (只有开关的模型把强度档折叠成「开启思考」);Short 是按钮上的极短标签

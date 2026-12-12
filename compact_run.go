@@ -26,8 +26,8 @@ const (
 	compactQualityMax = "max"
 )
 
-// compactNothingToDo 没有可压缩的内容(历史太短 / 全在尾部活跃区)。
-var compactNothingToDo = errors.New("没有可压缩的旧内容")
+// errCompactNothingToDo 没有可压缩的内容(历史太短 / 全在尾部活跃区)。
+var errCompactNothingToDo = errors.New("没有可压缩的旧内容")
 
 // compactProgress 压缩过程中的一次进度快照。
 //
@@ -75,7 +75,7 @@ func compactCanceledBy(ctx context.Context, err error) bool {
 // 失败时 messages 不变(调用方据此降级到单次摘要)。
 func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (string, []compactSegment, string, error) {
 	if opt.Messages == nil || len(*opt.Messages) == 0 {
-		return "", nil, "", compactNothingToDo
+		return "", nil, "", errCompactNothingToDo
 	}
 	// 主路径:短历史一次调用直接出自由纪要(关思考)。原文塞不进窗口、或模型失败时
 	// 才落到下面的子 agent(它拆段落盘、多次读取,绕过窗口限制)。取消不降级。
@@ -100,7 +100,7 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		// 带上条数:只有两三个回合、或都已经落在保底保留范围内时,这里会直接返回,
 		// 用户看到「没有可压缩的旧内容」也能知道是历史不够长,而不是功能坏了。
 		return "", nil, "", fmt.Errorf("%w(当前模型消息 %d 条,最近 %d 个回合会被保底保留)",
-			compactNothingToDo, len(*opt.Messages), compactKeepTurns)
+			errCompactNothingToDo, len(*opt.Messages), compactKeepTurns)
 	}
 	root, err := compactRootDir(opt.ConvId)
 	if err != nil {

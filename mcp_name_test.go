@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -12,10 +11,10 @@ import (
 func TestSanitizeMCPName(t *testing.T) {
 	nameRe := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	cases := []struct{ in, want string }{
-		{"web_search", "web_search"},          // 全合法 → 原样
-		{"搜索", "b64_5pCc57Si"},               // 中文 → base64url
-		{"a b", "b64_YSBi"},                   // 空格 → base64url
-		{"server-1_x", "server-1_x"},          // 合法符号
+		{"web_search", "web_search"}, // 全合法 → 原样
+		{"搜索", "b64_5pCc57Si"},       // 中文 → base64url
+		{"a b", "b64_YSBi"},          // 空格 → base64url
+		{"server-1_x", "server-1_x"}, // 合法符号
 		{"", ""},
 	}
 	for _, c := range cases {
@@ -80,9 +79,9 @@ func TestMCPToolNamesValidInBody(t *testing.T) {
 	tools := []map[string]any{{
 		"type": "function",
 		"function": map[string]any{
-			"name":       full,
+			"name":        full,
 			"description": "test",
-			"parameters": map[string]any{"type": "object"},
+			"parameters":  map[string]any{"type": "object"},
 		},
 	}}
 	body := map[string]any{"model": "m", "messages": []map[string]any{{"role": "user", "content": "hi"}}, "stream": true, "tools": tools}

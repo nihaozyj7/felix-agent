@@ -85,8 +85,8 @@ func TestUIStateFilePathUnique(t *testing.T) {
 	dir := "D:\\x"
 	cases := []string{
 		"wrc-theme",
-		"WRC-THEME",          // 仅大小写不同(Windows 文件系统不敏感)→ 必须不同文件
-		"a/b:c*?\"<>|",       // 非法文件名字符 → 净化后可落地
+		"WRC-THEME",             // 仅大小写不同(Windows 文件系统不敏感)→ 必须不同文件
+		"a/b:c*?\"<>|",          // 非法文件名字符 → 净化后可落地
 		strings.Repeat("长", 40), // 超长 key → 截断 + crc 区分
 	}
 	seen := map[string]string{}

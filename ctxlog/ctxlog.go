@@ -28,12 +28,12 @@ const (
 )
 
 var (
-	mu      sync.Mutex
-	dir     string   // 日志目录(空 = 关闭)
-	file    *os.File // 当前写入文件
-	fileDate string  // 当前文件对应的日期(yyyy-mm-dd)
-	fileSeq  int     // 当天第几个分片(0 = 无后缀)
-	fileSize int64   // 当前文件已写字节数
+	mu       sync.Mutex
+	dir      string   // 日志目录(空 = 关闭)
+	file     *os.File // 当前写入文件
+	fileDate string   // 当前文件对应的日期(yyyy-mm-dd)
+	fileSeq  int      // 当天第几个分片(0 = 无后缀)
+	fileSize int64    // 当前文件已写字节数
 	dropped  atomic.Int64
 	queue    chan map[string]any
 	once     sync.Once

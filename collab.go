@@ -994,20 +994,6 @@ func (m *collabManager) snapshotMainHistory(mainConv, prompt string, history []a
 	m.mainPrompt[mainConv] = prompt
 }
 
-// liveAgentIds 返回某主对话下仍在运行/待命的 agent id 列表(事件路由用)。
-func (m *collabManager) liveAgentIds(mainConv string) []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	st := m.load(mainConv)
-	var out []string
-	for _, ag := range st.Agents {
-		if ag.Status == collabStatusRunning || ag.Status == collabStatusIdle {
-			out = append(out, ag.ID)
-		}
-	}
-	return out
-}
-
 /* ---------------- 事件(面板) ---------------- */
 
 // CollabEvent 协同过程的进度事件(前端「协同」面板据此刷新,不走 chat:stream)。
