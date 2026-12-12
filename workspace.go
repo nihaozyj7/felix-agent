@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"felix/ctxlog"
 )
 
 /* ================= 工作区:对话拥有独立的磁盘文件夹 =================
@@ -76,19 +80,70 @@ type workspaceIndex struct {
 // 因此 set/remove 必须在锁内基于"磁盘最新状态"合并后写回。
 var workspaceIdxMu sync.Mutex
 
+/* 工作区索引是全项目唯一「丢了就不可自愈」的登记表:
+ * 前端 UI 状态里的 workspace 只是镜像(启动时按这里回填),对话的 system prompt 与
+ * 工具路径全部只认这张表。所以它必须原子写 + 留备份 + 读侧不吞错 ——
+ * 半截 JSON 若被当成「空表」,下一次懒创建 set 就会拿空表 merge 整体写回,
+ * 全部登记一次性消失,所有项目对话静默改道到临时工作区。 */
+
+// workspaceIndexBak 上一次有效索引的备份(主文件损坏时的恢复来源)
+const workspaceIndexBak = workspaceIndexFile + ".bak"
+
+// errWorkspaceIndexCorrupt 索引主文件损坏且没有可用备份。
+// 这个错误会让所有「读-改-写」路径直接放弃写入(见 set/setIfAbsent/remove):
+// 拿空表写回等于销毁登记,比「这次没登记上」严重得多。
+var errWorkspaceIndexCorrupt = errors.New("工作区索引损坏且无可用备份")
+
+// decodeWorkspaceIndex 严格解析一份索引数据;用于主文件与 .bak 两条路径
+func decodeWorkspaceIndex(data []byte) (map[string]string, error) {
+	var decoded struct {
+		Workspaces map[string]string `json:"workspaces"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(decoded.Workspaces))
+	for id, p := range decoded.Workspaces {
+		if p != "" {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
 func loadWorkspaceIndex() (*workspaceIndex, error) {
 	root, err := workspaceRoot()
 	if err != nil {
 		return nil, err
 	}
 	idx := &workspaceIndex{Workspaces: map[string]string{}, path: filepath.Join(root, workspaceIndexFile)}
-	if data, err := os.ReadFile(idx.path); err == nil {
-		_ = json.Unmarshal(data, idx)
+	data, err := os.ReadFile(idx.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			// 读不出来(权限/占用)时不能当成空表:调用方会把空表写回,登记全丢
+			log.Printf("工作区索引读取失败(%v)", err)
+			return idx, errWorkspaceIndexCorrupt
+		}
+		return idx, nil // 首次启动还没有索引,属正常情况
 	}
-	if idx.Workspaces == nil {
-		idx.Workspaces = map[string]string{}
+	workspaces, derr := decodeWorkspaceIndex(data)
+	if derr == nil {
+		idx.Workspaces = workspaces
+		return idx, nil
 	}
-	return idx, nil
+	// 主文件损坏(截断/写坏):先记日志,再回读备份,绝不静默按空表处理
+	log.Printf("工作区索引解析失败(%v),尝试回读 %s", derr, workspaceIndexBak)
+	ctxlog.Emit("", "workspace_index_corrupt", map[string]any{"bytes": len(data), "err": derr.Error()})
+	if bakData, berr := os.ReadFile(idx.path + ".bak"); berr == nil {
+		if bakWorkspaces, berr := decodeWorkspaceIndex(bakData); berr == nil {
+			log.Printf("已从 %s 恢复工作区索引(%d 条登记)", workspaceIndexBak, len(bakWorkspaces))
+			ctxlog.Emit("", "workspace_index_recovered", map[string]any{"from": workspaceIndexBak, "count": len(bakWorkspaces)})
+			idx.Workspaces = bakWorkspaces
+			return idx, nil
+		}
+	}
+	log.Printf("工作区索引损坏且无可用备份:本次不写入索引,以免抹掉已有登记")
+	return idx, errWorkspaceIndexCorrupt
 }
 
 func (idx *workspaceIndex) save() error {
@@ -98,7 +153,12 @@ func (idx *workspaceIndex) save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(idx.path, data, 0o644)
+	// 覆写前留上一版(旧文件本身已损坏时不备份,避免把好备份覆盖成坏数据),
+	// 两处写盘都走原子写(tmp + fsync + rename),避免截断留下半截 index.json。
+	if old, rerr := os.ReadFile(idx.path); rerr == nil && len(old) > 0 && json.Valid(old) {
+		_ = atomicWriteFile(idx.path+".bak", old, 0o644)
+	}
+	return atomicWriteFile(idx.path, data, 0o644)
 }
 
 func (idx *workspaceIndex) get(convId string) (string, bool) {

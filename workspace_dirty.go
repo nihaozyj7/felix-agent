@@ -93,6 +93,13 @@ func (a *App) noteToolWorkspaceChange(ctx context.Context, name string, args jso
 	if convId == "" {
 		return
 	}
+	/* 协同 agent 写过的文件也属于主对话工作区的改动:脏路径必须记在主对话名下。
+	 * 否则这些路径记在 cl-* 桶里,主对话提交时 takeDirty(主对话) 永远取不到 ——
+	 * 协同产出长期停在「未跟踪」,既进不了版本历史,又会被下一次回退(它只按
+	 * 已跟踪路径判断)当成遗留垃圾,清理时整批丢掉。映射口径与 workspaceFor 一致。 */
+	if main, ok := collabOwnerConv(convId); ok {
+		convId = main
+	}
 	// 命令执行:可能改动任意文件,提交时改用遍历兜底
 	if name == shellToolName() {
 		noteDirtyUnknown(convId)
