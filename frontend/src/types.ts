@@ -86,6 +86,15 @@ export interface ConversationUsage {
   thinkingTokens: number;
 }
 
+/** 协同 agent 的累计用量(该对话全部协同 agent,含已销毁的;Go 端 CollabList 下发)。
+ *  状态栏把「总 token / 缓存命中」按「当前对话的总消耗」合并统计它,上下文占比不合并。 */
+export interface CollabUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cacheHitTokens: number;
+  reasoningTokens: number;
+}
+
 /** 消息段(数据驱动气泡模型:一条 AI 回复 = 有序的段序列)。
  * think 段:思考过程(每轮独立);text 段:正文(markdown);tool 段:工具调用状态。
  * open = 段仍在流式接收中(渲染时显示光标);tool 段位置即段序,不依赖文本锚点。 */

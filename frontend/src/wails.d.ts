@@ -300,10 +300,12 @@ export interface WailsCollabLogLine {
   text: string;
 }
 
-/** 协同面板:累计 token 用量 */
+/** 协同面板:累计 token 用量(与主对话 ConversationUsage 同口径) */
 export interface WailsCollabUsage {
   promptTokens: number;
   completionTokens: number;
+  cacheHitTokens: number;
+  reasoningTokens: number;
 }
 
 /** 协同面板:一个协同 agent 的快照(独立上下文,与主对话共享工作区与模型) */
@@ -360,6 +362,9 @@ export interface WailsCollabListResult {
   agents: WailsCollabAgent[];
   /** 主对话正在等待某个协同 agent 的事件(没有则 null) */
   wait?: WailsCollabWait | null;
+  /** 该对话全部协同 agent 的累计用量(含已销毁的):状态栏把总 token 与缓存命中率
+   *  按「当前对话的总消耗」合并显示,上下文占比不合并 */
+  usage?: WailsCollabUsage | null;
   error?: string;
 }
 

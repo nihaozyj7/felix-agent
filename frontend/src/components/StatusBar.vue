@@ -7,7 +7,7 @@ import CollabPanel from './CollabPanel.vue';
 import PlanPanel from './PlanPanel.vue';
 import CompactProgress from './CompactProgress.vue';
 import type { WailsBgTask, WailsPlanSnapshot } from '../wails.d';
-import type { CompactRunState, ConversationUsage } from '../types';
+import type { CollabUsage, CompactRunState, ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
 import type { ModelContexts } from '../utils/context';
 
@@ -49,6 +49,8 @@ const props = defineProps<{
   collabTotal?: number;
   /** 主对话正在等待协同事件时的文案(空 = 没在等):按钮上打脉冲点,一眼看出它卡在等 */
   collabWait?: string;
+  /** 该对话全部协同 agent 的累计用量:总 token 与缓存命中率按「当前对话总消耗」合并统计 */
+  collabUsage?: CollabUsage | null;
 }>();
 
 /** 截断长路径:保留头尾 */
@@ -63,10 +65,29 @@ function shortPath(p: string, n = 30): string {
  * 上限按模型解析(设置里单独设的输入上限 → 内置模型表 → 默认 128K 兜底),
  * 与 Go 端压缩判定同口径,进度条与统计恒显示,不再整块消失;
  * estimated = 该上限为估算值(tooltip 中标注,提示可在设置 → 模型列表里指定具体值)。 */
+/* 协同 agent 的用量合并进「当前对话的总消耗」(用户明确要求):总 token、输入、
+ * 缓存命中都把协同 agent 算进去 —— 那才是这个对话烧掉的钱。上下文占比不合并:
+ * 每个 agent 有自己的窗口与水位,把它们的输入拼进同一个百分比没有物理意义。 */
+const collabUsage = computed<CollabUsage | null>(() => {
+  const c = props.collabUsage;
+  return c && (c.promptTokens > 0 || c.completionTokens > 0) ? c : null;
+});
+const merged = computed<ConversationUsage>(() => {
+  const u = props.usage;
+  const c = collabUsage.value;
+  return {
+    inputTokens: (u?.inputTokens || 0) + (c?.promptTokens || 0),
+    /* 上下文占比只认主对话最近一次请求的输入量 */
+    lastInputTokens: u?.lastInputTokens ?? u?.inputTokens ?? 0,
+    cacheHitTokens: (u?.cacheHitTokens || 0) + (c?.cacheHitTokens || 0),
+    outputTokens: (u?.outputTokens || 0) + (c?.completionTokens || 0),
+    thinkingTokens: (u?.thinkingTokens || 0) + (c?.reasoningTokens || 0),
+  };
+});
 const limit = computed(() => resolveContextLimit(props.model, props.modelContexts));
 const estimated = computed(() => contextLimitFor(props.model, props.modelContexts) === null);
-const used = computed(() => props.usage?.inputTokens || 0);
-const lastIn = computed(() => props.usage?.lastInputTokens ?? used.value);
+const used = computed(() => merged.value.inputTokens);
+const lastIn = computed(() => merged.value.lastInputTokens);
 const pct = computed(() => {
   const l = limit.value;
   return l && l > 0 ? Math.min(100, (lastIn.value / l) * 100) : null;
@@ -102,20 +123,19 @@ const ctxState = computed(() => {
   if (p === null) return null;
   return p >= triggerPct.value ? 'over' : p >= triggerPct.value - 10 ? 'warn' : 'ok';
 });
-/* 缓存命中率 = 累计命中输入 token ÷ 累计输入 token */
+/* 缓存命中率 = 累计命中输入 token ÷ 累计输入 token(含协同 agent) */
 const cachePct = computed(() =>
-  props.usage && props.usage.inputTokens > 0
-    ? Math.min(100, (props.usage.cacheHitTokens / props.usage.inputTokens) * 100)
+  merged.value.inputTokens > 0
+    ? Math.min(100, (merged.value.cacheHitTokens / merged.value.inputTokens) * 100)
     : null
 );
 /* 有实际用量才显示统计区 */
 const showTokens = computed(
   () =>
-    !!props.usage &&
     props.hasConversation &&
-    (props.usage.inputTokens > 0 || props.usage.outputTokens > 0)
+    (merged.value.inputTokens > 0 || merged.value.outputTokens > 0)
 );
-const totalTokens = computed(() => (props.usage?.inputTokens || 0) + (props.usage?.outputTokens || 0));
+const totalTokens = computed(() => merged.value.inputTokens + merged.value.outputTokens);
 
 /* 压缩进度:运行态来自 App 层(按对话保存,面板关掉也在跑),这里只负责每秒刷新
  * 显示与「点开看明细」。之前状态栏只会显示一句静态「压缩中」,且每次进度事件都
@@ -397,7 +417,11 @@ const collabTitle = computed(() => {
           class="sb-btn cursor-default"
           :title="
             `缓存命中率 ${Math.round(cachePct)}%` +
-            `\n命中 ${fmtTokens(usage!.cacheHitTokens)} / 输入 ${fmtTokens(usage!.inputTokens)}`
+            (collabUsage ? '(含协同 agent)' : '') +
+            `\n命中 ${fmtTokens(merged.cacheHitTokens)} / 输入 ${fmtTokens(merged.inputTokens)}` +
+            (collabUsage
+              ? `\n协同 agent:命中 ${fmtTokens(collabUsage.cacheHitTokens)} / 输入 ${fmtTokens(collabUsage.promptTokens)}`
+              : '')
           "
         >
           <ContextIcon />
@@ -411,12 +435,16 @@ const collabTitle = computed(() => {
           class="sb-btn cursor-default"
           :title="
             `模型累计消耗 ${totalTokens.toLocaleString('en-US')} tokens` +
+            (collabUsage ? '(含协同 agent)' : '') +
             `\n输入 ${used.toLocaleString('en-US')}` +
             (cachePct !== null
-              ? `(缓存命中 ${Math.round(cachePct)}% / ${fmtTokens(usage!.cacheHitTokens)})`
+              ? `(缓存命中 ${Math.round(cachePct)}% / ${fmtTokens(merged.cacheHitTokens)})`
               : '') +
-            ` · 输出 ${(usage!.outputTokens || 0).toLocaleString('en-US')}` +
-            (usage!.thinkingTokens > 0 ? `(思考 ${fmtTokens(usage!.thinkingTokens)})` : '')
+            ` · 输出 ${(merged.outputTokens || 0).toLocaleString('en-US')}` +
+            (merged.thinkingTokens > 0 ? `(思考 ${fmtTokens(merged.thinkingTokens)})` : '') +
+            (collabUsage
+              ? `\n协同 agent:输入 ${collabUsage.promptTokens.toLocaleString('en-US')} · 输出 ${collabUsage.completionTokens.toLocaleString('en-US')}`
+              : '')
           "
         >
           <TokenIcon />
