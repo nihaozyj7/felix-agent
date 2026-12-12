@@ -134,9 +134,25 @@ const (
 )
 
 // collabUsage 协同 agent 累计的 token 用量(面板显示「它烧了多少」)。
+//
+// 四个字段与主对话 ConversationUsage 同口径:状态栏的「总 token / 缓存命中率」要把
+// 协同 agent 的花费算进「当前对话的总消耗」,缓存命中率就得有分子(CacheHitTokens)。
 type collabUsage struct {
 	PromptTokens     int `json:"promptTokens"`
 	CompletionTokens int `json:"completionTokens"`
+	CacheHitTokens   int `json:"cacheHitTokens"`
+	ReasoningTokens  int `json:"reasoningTokens"`
+}
+
+// add 累加一次模型调用的用量。
+func (c *collabUsage) add(u *agent.Usage) {
+	if u == nil {
+		return
+	}
+	c.PromptTokens += u.PromptTokens
+	c.CompletionTokens += u.CompletionTokens
+	c.CacheHitTokens += u.CacheHitTokens
+	c.ReasoningTokens += u.ReasoningTokens
 }
 
 // collabAgent 一个协同 agent 的完整状态。
@@ -176,6 +192,10 @@ type collabState struct {
 	Agents []*collabAgent `json:"agents"`
 	Mail   []collabMsg    `json:"mail"`
 	Seq    int64          `json:"seq"`
+	// UsageTotal 该对话全部协同 agent 的累计用量(含已销毁的)。
+	// 状态栏把「总 token / 缓存命中」按「这个对话烧了多少」合并显示,所以它必须
+	// 单调增长:从单个 agent 的 Usage 求和会在它被销毁后把数字往回扣。
+	UsageTotal collabUsage `json:"usageTotal"`
 }
 
 // collabManager 全部对话的协同状态(内存为准,变更即落盘)。
@@ -598,8 +618,15 @@ func (m *collabManager) addUsage(mainConv, agentId string, u *agent.Usage) {
 	if ag == nil {
 		return
 	}
-	ag.Usage.PromptTokens += u.PromptTokens
-	ag.Usage.CompletionTokens += u.CompletionTokens
+	ag.Usage.add(u)
+	st.UsageTotal.add(u)
+}
+
+// usageTotal 返回该主对话全部协同 agent 的累计用量(含已销毁的;状态栏合并统计用)。
+func (m *collabManager) usageTotal(mainConv string) collabUsage {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.load(mainConv).UsageTotal
 }
 
 // noteToolCall 记一次工具调用(面板显示「它调了几次工具」与最近用了哪些工具)。

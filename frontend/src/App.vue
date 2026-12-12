@@ -43,6 +43,7 @@ import { perfMark, startPerfProbe } from './utils/perfProbe';
 
 import type {
   ChatMessage,
+  CollabUsage,
   CompactRunState,
   Conversation,
   GuideNote,
@@ -375,6 +376,10 @@ const collabLive = ref(0);
 const collabTotal = ref(0);
 /** 主对话正在等待协同事件时的文案(空 = 没在等);状态栏据此打脉冲点 */
 const collabWait = ref('');
+/** 该对话全部协同 agent 的累计用量(含已销毁的):状态栏把总 token 与缓存命中率
+ *  按「当前对话的总消耗」合并统计(用户明确要求),上下文占比与消息数不合并。
+ *  取后端快照而不是累加事件:切到别的对话时 collab:progress 会被丢弃,累加会漏。 */
+const collabUsage = ref<CollabUsage | null>(null);
 /** 计数的刷新节流:运行中的活动行变化很频繁,400ms 内只拉一次 */
 let collabRefreshAt = 0;
 /** 快照请求的序号:只应用最新一次请求的结果(异步返回可能乱序,旧快照会盖掉新值) */
@@ -386,6 +391,7 @@ async function refreshCollabCount(): Promise<void> {
     collabLive.value = 0;
     collabTotal.value = 0;
     collabWait.value = '';
+    collabUsage.value = null;
     return;
   }
   const seq = ++collabReqSeq;
@@ -396,11 +402,13 @@ async function refreshCollabCount(): Promise<void> {
     collabTotal.value = agents.length;
     collabLive.value = agents.filter((a) => a.status === 'running' || a.status === 'idle').length;
     collabWait.value = r.wait?.summary || '';
+    collabUsage.value = r.usage ?? null;
   } catch {
     if (seq !== collabReqSeq) return;
     collabLive.value = 0;
     collabTotal.value = 0;
     collabWait.value = '';
+    collabUsage.value = null;
   }
 }
 /* 后端每次协同状态/日志/消息变化都推 collab:progress:徽标据此跟着变(面板自己也会刷新)。
@@ -408,19 +416,27 @@ async function refreshCollabCount(): Promise<void> {
  * 为它每 400ms 拉一次带过程日志的快照太浪费。
  * wait 事件(主对话开始/结束阻塞等待)必须**当场应用且不吃节流**:它自带快照,
  * 而拉快照是异步的 —— 等待开始与结束紧挨着时,先发起的请求可能后返回,
- * 用旧值把新值覆盖掉(踩过:等待结束后脉冲点一直不消失)。 */
-window.runtime?.EventsOn?.('collab:progress', (ev: { convId?: string; kind?: string; wait?: { summary?: string } | null }) => {
-  if (ev?.convId && ev.convId !== active.value?.id) return;
-  if (ev?.kind === 'live') return;
-  if (ev?.kind === 'wait') {
-    collabWait.value = ev.wait?.summary || '';
-    return;
+ * 用旧值把新值覆盖掉(踩过:等待结束后脉冲点一直不消失)。
+ * 用量与终态事件(usage / done / err / status)**一律不吃节流**:状态栏的总 token
+ * 与缓存命中率按快照算(见 collabUsage),协同 agent 跑得快时(几秒就收工)
+ * 节流会把最后一次刷新挡在用量写入之前,之后又没有事件 —— 数字会永久停在旧值。 */
+const COLLAB_REFRESH_URGENT_LOG = new Set(['usage', 'done', 'err']);
+window.runtime?.EventsOn?.(
+  'collab:progress',
+  (ev: { convId?: string; kind?: string; logKind?: string; wait?: { summary?: string } | null }) => {
+    if (ev?.convId && ev.convId !== active.value?.id) return;
+    if (ev?.kind === 'live') return;
+    if (ev?.kind === 'wait') {
+      collabWait.value = ev.wait?.summary || '';
+      return;
+    }
+    const urgent = ev?.kind === 'status' || (ev?.kind === 'log' && COLLAB_REFRESH_URGENT_LOG.has(ev.logKind || ''));
+    const now = Date.now();
+    if (!urgent && now - collabRefreshAt < 400) return;
+    collabRefreshAt = now;
+    void refreshCollabCount();
   }
-  const now = Date.now();
-  if (now - collabRefreshAt < 400) return;
-  collabRefreshAt = now;
-  void refreshCollabCount();
-});
+);
 watch(activeId, () => void refreshCollabCount(), { immediate: true });
 
 /** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
@@ -2369,6 +2385,7 @@ const toggleTheme = () =>
     :collab-live="collabLive"
     :collab-total="collabTotal"
     :collab-wait="collabWait"
+    :collab-usage="collabUsage"
     :on-open-workspace="openWorkspaceInExplorer"
   />
   <Toast :message="toast" />

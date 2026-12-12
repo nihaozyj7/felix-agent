@@ -12,8 +12,11 @@ import "strings"
 type CollabListResult struct {
 	Agents []collabAgentView `json:"agents"`
 	// Wait 主对话此刻是否正卡在 agent_wait 上(面板显示「正在等待 …」;没有则 null)
-	Wait  *collabWaitState `json:"wait,omitempty"`
-	Error string           `json:"error,omitempty"`
+	Wait *collabWaitState `json:"wait,omitempty"`
+	// Usage 该对话全部协同 agent 的累计用量(含已销毁的):状态栏把总 token 与
+	// 缓存命中率按「当前对话的总消耗」合并显示(用户明确要求),上下文占比不合并。
+	Usage collabUsage `json:"usage"`
+	Error string      `json:"error,omitempty"`
 }
 
 // CollabList 返回某主对话下全部协同 agent(新的在前,含消息往来与最近活动)。
@@ -25,7 +28,7 @@ func (a *App) CollabList(convId string) CollabListResult {
 	if strings.TrimSpace(convId) == "" {
 		return CollabListResult{}
 	}
-	return CollabListResult{Agents: m.list(convId), Wait: m.currentWait(convId)}
+	return CollabListResult{Agents: m.list(convId), Wait: m.currentWait(convId), Usage: m.usageTotal(convId)}
 }
 
 // CollabSendUser 以用户身份给某个协同 agent 发消息(等于主对话的 agent_send),
