@@ -29,6 +29,11 @@ var compactTooLarge = errors.New("待压缩原文超出单次摘要窗口")
 // 压缩阈值 % 是「主上下文触发压缩的线」,与这里的窗口容量判定不是一回事,不要混用。
 const compactOneShotHeadroom = 0.8
 
+// compactOneShotTimeout 单次摘要的时间上限。超时只说明上游慢或上下文太大,
+// **不是用户取消**(见 compactCanceledBy):调用方会继续降级到子 agent。
+// 设为变量只是为了测试能把窗口压到毫秒级。
+var compactOneShotTimeout = 2 * time.Minute
+
 // runCompactOneShot 一次调用把待压缩原文压成自由 markdown 纪要。
 // 成功返回 (摘要, segs, nil);原文过大返回 compactTooLarge;无内容返回
 // compactNothingToDo;模型/解析失败返回错误(调用方据此降级到子 agent)。
@@ -91,7 +96,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 		opt.OnProgress(compactProgress{Log: fmt.Sprintf("▸ 单次请求 · %d 段 · ≈ %d → %d tokens · 模型 %s",
 			len(segs), rawTokens, inTokens, model)})
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	callCtx, cancel := context.WithTimeout(ctx, compactOneShotTimeout)
 	defer cancel()
 	resp, err := llm.Chat(callCtx, system, nil, nil, 0)
 	if err != nil {

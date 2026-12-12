@@ -98,10 +98,18 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 
 	summary, segs, mode, err := a.runCompactAgent(ctx, opt)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if compactCanceledBy(ctx, err) {
 			a.progressCompactSession(convId, compactProgress{Log: "✗ 已取消压缩"})
 			a.endCompactSession(CompactProgressEvent{ConvId: convId, Canceled: true, Text: "已取消压缩"})
 			return ContextCompressResult{}, errors.New("已取消压缩")
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			/* 超时与用户取消是两件事:从前它被归到「已取消压缩」,用户明明没点停止,
+			 * 界面却说他取消了 —— 而且真正的原因是上游慢,重试一次往往就好。 */
+			msg := "压缩超时(上游响应太慢,超过时间上限);可以再点一次压缩重试"
+			a.progressCompactSession(convId, compactProgress{Log: "✗ " + msg})
+			a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: msg, Text: msg})
+			return ContextCompressResult{}, errors.New(msg)
 		}
 		a.progressCompactSession(convId, compactProgress{Log: "✗ 压缩失败:" + err.Error()})
 		a.endCompactSession(CompactProgressEvent{ConvId: convId, Error: err.Error(), Text: err.Error()})

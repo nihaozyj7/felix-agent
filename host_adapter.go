@@ -144,7 +144,7 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 				Mode: mode, BeforeTokens: applied.BeforeTokens, AfterTokens: applied.AfterTokens,
 				DurationMs: time.Since(started).Milliseconds(), KeptUserMsgs: applied.KeptUserMsgs,
 				Segments: applied.Segments, SummaryRunes: applied.SummaryRunes,
-				Model: firstNonEmpty(resolveCompactionModel(cfg, agent.Model(ctx)), cfg.DefaultModel),
+				Model:    firstNonEmpty(resolveCompactionModel(cfg, agent.Model(ctx)), cfg.DefaultModel),
 				Inflated: applied.Inflated,
 			})
 			if r > 0 {
@@ -156,10 +156,13 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 				// 摘要生成了却一条也没删掉:按「无可压缩」处理,继续走降级路径
 				note = "压缩完成,但没有可移除的旧回合(历史保持不变)"
 			}
-		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		} else if compactCanceledBy(ctx, err) {
 			// 用户停止:不降级(那时再去调模型反而更慢)
 			canceled = "已取消压缩"
 			return 0, 0, ""
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			// 超时不是取消:降级到快速摘要,并在卡片上说明真实原因
+			note = "压缩超时(上游响应太慢),已改用快速摘要"
 		} else {
 			// 子 agent 路径失败 → 降级到单次快速摘要,卡片上要写明原因
 			note = "子 agent 路径未完成(" + err.Error() + "),已改用快速摘要"

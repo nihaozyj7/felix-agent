@@ -53,6 +53,22 @@ type compactRunOptions struct {
 	OnProgress func(compactProgress)
 }
 
+// compactCanceledBy 判断压缩失败是否属于「用户取消」——是则立即收口、不再降级。
+//
+// 超时**不在其列**:2 分钟单次摘要超时只说明上游慢或上下文太大,应当继续降级;
+// 从前把它一起当成取消,结果是本轮一次压缩都没发生(白等两分钟),下一轮原样重来,
+// 而界面报「已取消压缩」,用户以为是自己点的。父上下文被取消(用户点停止、上层
+// 关闭)才算真取消。
+func compactCanceledBy(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if ctx == nil {
+		return false
+	}
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
 // runCompactAgent 执行一次压缩子 agent,返回渲染后的摘要与被压缩的段。
 // 失败时 messages 不变(调用方据此降级到单次摘要)。
 func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (string, []compactSegment, string, error) {
@@ -63,8 +79,16 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 	// 才落到下面的子 agent(它拆段落盘、多次读取,绕过窗口限制)。取消不降级。
 	if summary, segs, mode, err := a.runCompactOneShot(ctx, opt); err == nil {
 		return withArchiveIndex(opt.ConvId, summary, segs), segs, mode, nil
-	} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	} else if compactCanceledBy(ctx, err) {
+		// 用户点了停止(或上层已取消):立刻退出,不再去调模型 —— 那时再降级只会更慢
 		return "", nil, "", err
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		/* 单次摘要的 2 分钟超时不是用户取消:它只说明上游慢或上下文太大。
+		 * 从前这里被当成「已取消」直接返回,结果是本轮一次压缩都没发生(白等两分钟),
+		 * 下一轮原样重来,而界面上三处都报「已取消压缩」,用户以为是自己点的。 */
+		if opt.OnProgress != nil {
+			opt.OnProgress(compactProgress{Log: "单次摘要超时(2 分钟未返回),改用子 agent 分段压缩"})
+		}
 	} else if opt.OnProgress != nil {
 		opt.OnProgress(compactProgress{Log: "单次摘要不可用(" + err.Error() + "),改用子 agent 分段压缩"})
 	}
