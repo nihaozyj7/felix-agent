@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -215,6 +216,44 @@ var bannedPatterns = []struct {
 
 /* ---------------- 判定 ---------------- */
 
+// pathTokenRe 匹配命令文本里的绝对路径 token(Windows 盘符路径、UNC、Unix 风格)。
+// 只用于「管道/子表达式里的删除目标」这一种兜底判定,不参与其他策略。
+var pathTokenRe = regexp.MustCompile(`(?i)[a-z]:\\[^\s"'|;()<>]*|\\\\[^\s"'|;()<>]+|/[^\s"'|;()<>]*`)
+
+// pathsInCommand 提取整条命令里出现的绝对路径(跨管道段共用)。
+func pathsInCommand(command string) []string {
+	return pathTokenRe.FindAllString(command, -1)
+}
+
+// dangerousDeleteHit 判断一条删除命令是否命中危险目标。
+//
+// 先看本段参数;本段一个目标都没有时(典型写法
+// `Get-ChildItem C:\Windows | Remove-Item -Recurse -Force`)再看整条命令里
+// 其他段出现的绝对路径 —— 否则「管道目标」永远不在被判定之列。
+func dangerousDeleteHit(args []string, outerPaths []string) bool {
+	for _, a := range args {
+		if dangerousDeleteTarget(a) {
+			return true
+		}
+	}
+	hasOwnTarget := false
+	for _, a := range args {
+		if a != "" && !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "/") {
+			hasOwnTarget = true
+			break
+		}
+	}
+	if hasOwnTarget {
+		return false
+	}
+	for _, p := range outerPaths {
+		if dangerousDeleteTarget(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // dangerousDeleteTarget 判断一个删除目标是否是「不可挽回」的位置:
 // 盘根、系统目录、用户主目录(及其上级)、当前目录/上级目录、裸通配符。
 func dangerousDeleteTarget(tok string) bool {
@@ -284,8 +323,13 @@ func blockedCommand(command string) string {
 
 func blockedCommandDepth(command string, depth int) string {
 	if depth > maxUnwrapDepth {
-		return ""
+		/* fail-closed:命令被套了这么多层包装,我们已经无法看清它实际执行什么。
+		 * 从前这里返回空串(= 放行),而爆出它的正是 `cmd /c cmd /c …` 五层嵌套 ——
+		 * 最外层看起来合法,真正要执行的 format C: 从未被校验过。 */
+		return fmt.Sprintf("命令嵌套超过 %d 层,无法校验其真实内容(请把要执行的命令直接写出,不要层层包 cmd /c / pwsh -Command)", maxUnwrapDepth)
 	}
+	// 管道/子表达式里的删除目标不在本段参数里(见下方 destructiveCommands 分支)
+	outerPaths := pathsInCommand(command)
 	for _, seg := range splitCmdSegments(command) {
 		cmdName, args := tokenizeSegment(seg)
 		if cmdName == "" {
@@ -314,10 +358,8 @@ func blockedCommandDepth(command string, depth int) string {
 			}
 		}
 		if destructiveCommands[name] {
-			for _, a := range args {
-				if dangerousDeleteTarget(a) {
-					return "删除盘根/系统目录/用户目录"
-				}
+			if dangerousDeleteHit(args, outerPaths) {
+				return "删除盘根/系统目录/用户目录"
 			}
 		}
 		if inner := unwrapScript(name, args); inner != "" {

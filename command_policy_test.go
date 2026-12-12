@@ -144,6 +144,29 @@ func TestBlockedCommandAllowed(t *testing.T) {
 	}
 }
 
+// 嵌套层数超过上限时 fail-closed:看不清内容就拒绝(从前是放行,`cmd /c` 套五层即可绕过)。
+func TestBlockedCommandDeepNestingFailsClosed(t *testing.T) {
+	deep := `format C:`
+	for i := 0; i < 6; i++ {
+		deep = "cmd /c " + deep
+	}
+	if reason := blockedCommand(deep); reason == "" {
+		t.Fatal("嵌套过深应拒绝(无法校验真实内容)")
+	}
+}
+
+// 管道目标也要判定:`Get-ChildItem C:\Windows | Remove-Item -Recurse -Force`
+// 的 Remove-Item 段一个目标都没有,单看本段参数永远放行。
+func TestBlockedCommandPipeDeleteTarget(t *testing.T) {
+	if reason := blockedCommand(`Get-ChildItem C:\Windows | Remove-Item -Recurse -Force`); reason == "" {
+		t.Fatal("管道删除系统目录应被拒绝")
+	}
+	// 删构建产物照旧放行(口径宁窄不宽)
+	if reason := blockedCommand(`Get-ChildItem .\build | Remove-Item -Recurse -Force`); reason != "" {
+		t.Fatalf("删构建产物不应被拦: %s", reason)
+	}
+}
+
 func TestDangerousDeleteTarget(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	bad := []string{"/", `C:\`, "C:", "*", ".", "..", "~", "%USERPROFILE%", home,
