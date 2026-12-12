@@ -127,8 +127,11 @@ type processTree struct {
 	pid  int
 	job  windows.Handle
 	seen map[uint32]uint64 // 运行期间出现过的后代(pid → 创建时间,用来识别 pid 复用)
-	stop chan struct{}
-	once sync.Once
+	// started 命令启动时刻(FILETIME):兜底判定只接受「此后的」新进程,
+	// 否则 pid 复用会把早就在跑的老进程当成我们的残留。
+	started uint64
+	stop    chan struct{}
+	once    sync.Once
 }
 
 // processTreeScanInterval 后代快照的采样间隔。
@@ -149,6 +152,7 @@ func newProcessTree(cmd *exec.Cmd) *processTree {
 	t.pid = cmd.Process.Pid
 	t.job = createJobFor(uint32(t.pid))
 	t.seen = make(map[uint32]uint64, 16)
+	t.started = filetimeNow()
 	t.stop = make(chan struct{})
 	safeGo("进程树后代快照", t.watch)
 	return t
@@ -204,14 +208,33 @@ func (t *processTree) watch() {
 }
 
 // recordDescendants 把当前的后代 pid 记进 seen(带创建时间,防 pid 复用误杀)。
+//
+// 两条路都走,因为它们各自漏一半:
+//   - 活链:从 shell 出发按「pid → 父 pid」找后代。中间层还活着时最准;
+//   - 死父补链 + 创建时间兜底:msedge launcher 这类中间层存活可能不到一个采样周期,
+//     它退出后真浏览器的 ppid 永久指向一个死 pid,活链从此走不到它。于是①把已记录
+//     的后代 pid 也当 BFS 起点(父 pid 作键的子进程条目仍在快照里)②再把「父进程
+//     已不存在、且创建时间晚于命令启动」的进程也算进来。少了这条,2026-11-29 那种
+//     「一晚上累积 9 个 swiftshader Edge」的残留对模型仍然是隐形的。
 func (t *processTree) recordDescendants() {
-	desc := descendantPIDs(uint32(t.pid), processParents())
+	parents := processParents()
+	t.mu.Lock()
+	roots := make([]uint32, 0, len(t.seen)+1)
+	roots = append(roots, uint32(t.pid))
+	for pid := range t.seen {
+		roots = append(roots, pid)
+	}
+	started := t.started
+	t.mu.Unlock()
+
+	desc := descendantPIDsFrom(roots, parents)
+	desc = append(desc, orphanPIDs(parents, started)...)
 	if len(desc) == 0 {
 		return
 	}
 	found := make(map[uint32]uint64, len(desc))
 	for _, pid := range desc {
-		if created, ok := liveProcessCreation(pid); ok {
+		if created, ok := liveProcessCreation(pid); ok && created >= started {
 			found[pid] = created
 		}
 	}
@@ -225,6 +248,31 @@ func (t *processTree) recordDescendants() {
 		}
 	}
 	t.mu.Unlock()
+}
+
+// filetimeNow 返回当前时刻的 FILETIME(与进程创建时间同一口径,可直接比较)。
+func filetimeNow() uint64 {
+	ft := windows.NsecToFiletime(time.Now().UnixNano())
+	return uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+}
+
+// orphanPIDs 返回「父进程已经不在进程表里、但自己是在命令启动之后才创建」的进程。
+// 用于兜住「短命中间层一次都没被采样到」的情形(见 recordDescendants 的说明)。
+// 创建时间下界把误报限制在「命令运行期间新出现的孤儿」,不会把用户早先开的程序算进来。
+func orphanPIDs(parents map[uint32]uint32, started uint64) []uint32 {
+	var out []uint32
+	for pid, ppid := range parents {
+		if ppid == 0 || ppid == pid {
+			continue
+		}
+		if _, alive := parents[ppid]; alive {
+			continue // 父还在,交给活链处理
+		}
+		if created, ok := liveProcessCreation(pid); ok && created >= started {
+			out = append(out, pid)
+		}
+	}
+	return out
 }
 
 // liveProcessCreation 取仍存活进程的创建时间(FILETIME,只用于比对);
@@ -302,16 +350,24 @@ func processParents() map[uint32]uint32 {
 	return parents
 }
 
-// descendantPIDs 返回 root 的全部后代 pid(广度优先,基于 processParents 的快照)。
-// 先建「父 → 子」索引再遍历:命令运行期间每 600ms 都要调一次,不能是 O(n²)。
-func descendantPIDs(root uint32, parents map[uint32]uint32) []uint32 {
+// descendantPIDsFrom 返回「以 roots 为起点」走到的后代 pid(不含 roots 自身)。
+// roots 里可以包含**已经退出**的 pid:子进程条目仍以「父 pid」为键存在于快照里,
+// 所以中间层(msedge launcher 之类)退出后,它的子进程还能被找回来。
+func descendantPIDsFrom(roots []uint32, parents map[uint32]uint32) []uint32 {
 	children := make(map[uint32][]uint32, len(parents))
 	for pid, ppid := range parents {
 		children[ppid] = append(children[ppid], pid)
 	}
 	var out []uint32
-	seen := map[uint32]bool{root: true}
-	queue := []uint32{root}
+	seen := make(map[uint32]bool, len(roots)*2)
+	queue := make([]uint32, 0, len(roots))
+	for _, r := range roots {
+		if seen[r] {
+			continue
+		}
+		seen[r] = true
+		queue = append(queue, r)
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
