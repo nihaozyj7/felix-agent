@@ -292,11 +292,40 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     renderDirty = false;
   };
 
+  /* ---- 兜底收尾:rAF 停摆时「本轮结束」也必须处理完 ----
+   * 窗口最小化/切到后台时 Chromium 暂停 requestAnimationFrame,而播放推进完全靠 rAF:
+   * onPlayComplete 永远不触发 → 耗时落定、排队消息 flush、自动 git 提交全部停住,
+   * 气泡一直显示「生成中」,直到用户把窗口切回来才补齐(发出去就最小化是最常见用法)。
+   * 标题生成早就不依赖 rAF 了,收尾同样不能依赖:定时器在后台仍会触发,
+   * 到点若还没播完就直接走完整收尾。 */
+  let idleFinishTimer = 0;
+  const clearIdleFinish = () => {
+    if (idleFinishTimer) {
+      clearTimeout(idleFinishTimer);
+      idleFinishTimer = 0;
+    }
+  };
+  const scheduleIdleFinish = () => {
+    if (idleFinishTimer || playCompleted) return;
+    /* 预估剩余播放时长 + 2s 余量,上限 15s(内容早就到齐了,再慢也该收尾) */
+    const remain = Math.max(0, totalTextLen() - playedChars());
+    const perChar = liveRate > 0 ? 1000 / liveRate : 20;
+    const delay = Math.min(15000, Math.max(3000, remain * perChar + 2000));
+    idleFinishTimer = window.setTimeout(() => {
+      idleFinishTimer = 0;
+      if (playCompleted) return;
+      /* 走完整收尾(全量闭合 + onFinished 里的耗时落定/git 提交 + onIdle 的排队发送)。
+       * 不能用 fastFinish —— 那是「停止/异常」语义,不触发 onFinished/onIdle。 */
+      onPlayComplete();
+    }, delay);
+  };
+
   /* 播放完成(仅 done 后调用):最终收尾——全量闭合视图、落 text/think/stats、
    * 记录速度样本、交回调做标题生成与 git 提交 */
   const onPlayComplete = () => {
     if (playCompleted || !finished) return;
     playCompleted = true;
+    clearIdleFinish();
     opts.clearStopHandle();
     cancelRender();
     const closed = closeStreamModel(smodel);
@@ -481,6 +510,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
    * 与 onPlayComplete 一致地冗余落 text/think(编辑/复制/持久化兼容)。 */
   const fastFinish = () => {
     playCompleted = true;
+    clearIdleFinish();
     opts.clearStopHandle();
     stopTokTimer();
     cancelRender();
@@ -531,6 +561,9 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     /* 剩余批次由 batchIntervalMs(finished=true) 在 CATCHUP_BUDGET_MS 预算内补完,
      * 既不会瞬间全量跳变,也不会无限拖。 */
     ensurePlay();
+    /* rAF 可能已被浏览器暂停(窗口最小化/切后台):安排一次兜底收尾,
+     * 到点还没播完就直接收口,不让「本轮结束」卡在播放动画上。 */
+    scheduleIdleFinish();
   };
 
   /** error:异常结束 → 已生成内容瞬间全显,不再逐批播放 */
