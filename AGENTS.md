@@ -26,6 +26,7 @@ node scripts/e2e-sidebar-elapsed.mjs # 端到端:执行中的对话项右侧显�
 node scripts/e2e-sidebar-group-sort-fold.mjs # 端到端:分组模式组内按最后活动时间倒序、超过 5 个折叠为「展开剩下的 N 个对话」、整组收起再张开才重新折叠
 node scripts/e2e-sidebar-header-align.mjs # 端到端:「置顶」分区标头与分组组头的图标同尺寸同左沿、文案同左沿
 node scripts/e2e-tool-file-preview.mjs # 端到端:工具详情「读取的文件」查看/预览(文本+图片)+ 交付卡片图片预览
+node scripts/e2e-round-think-preview.mjs # 端到端:本块没有正文时顶在正文位置的思考摘要只显示第一段(多轮「思考+工具」并块时不再把工具详情里的思考全拼进来)
 node scripts/e2e-context-tabs-head.mjs # 端到端:「上下文」弹层标签在标题栏内贴左、关闭按钮贴右,且与设置弹层同骨架(尺寸/标题栏/胶囊标签/按钮逐项比对计算样式)
 node scripts/e2e-compact-progress.mjs # 端到端:压缩过程可见性(面板压缩后顶部概要卡/按钮原地不动 + 按钮变「压缩中…」+ 下方日志新的在最上边 + 关闭面板确认条 + 状态栏常驻「压缩中 · Ns」+ 浮层停止压缩 + 完成回写)
 node scripts/e2e-compact-card.mjs # 端到端:自动压缩在气泡里呈现为 compact_context 虚拟工具卡片(有进度、落终态、文案不进模型上下文、段标记 virtual)
