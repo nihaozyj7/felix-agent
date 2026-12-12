@@ -230,6 +230,12 @@ export interface WailsRevertCodeResult {
   hash: string;
   ok: boolean;
   error: string;
+  /** 本次写回的已跟踪文件数 */
+  restored: number;
+  /** 本次删除的已跟踪文件数(目标版本里没有) */
+  deleted: number;
+  /** 回退前的版本引用(refs/felix/pre-revert/<ts>),可用于反悔 */
+  safeRef: string;
 }
 
 /** 对话快照(磁盘 %AppData%\Felix\conversations\<convId>.json 的镜像,消息正文持久化用) */
