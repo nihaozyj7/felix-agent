@@ -195,9 +195,9 @@ const expandGroup = (g: ProjectGroup) => {
         还没有对话,点上方新建吧
       </div>
       <!-- 置顶分区:两种展示模式共用,置顶的对话不再出现在下面的时间/项目分组里。
-           标头骨架与分组模式的组头完全一致(同 px-0.5 + 15px 图标槽 + gap-1.5 + 12.5px 字号),
+           标头骨架与分组模式的组头完全一致(同 px-0.5 + 16px 图标槽 + gap-1.5 + 12.5px 字号),
            于是图钉左沿与下方文件夹/闪电图标同一条竖线、文案左沿也与组标题同一条竖线;
-           图钉声明尺寸 13px 是给对话项悬停按钮用的,这里显式放大到 15px 与组头图标同口径。
+           图标槽取 16px(偶数)而不是 15px:14px 的图钉在 15px 格里居中偏移 0.5px,整个图形落在半像素上,描边上下都被抗锯齿摊成半透明(图标发虚的典型成因)。
            置顶对话项的缩进**跟随模式**:分组模式下组内对话项是 pl-[20px](隶属某个项目),
            置顶项也要吃同样的缩进,否则它与下面的对话项左沿差 12px(曾被用户指出);
            列表模式没有项目缩进,置顶项就跟时间分组里的对话项一样用 pl-2。 -->
@@ -206,9 +206,9 @@ const expandGroup = (g: ProjectGroup) => {
           data-header="pinned"
           class="flex items-center gap-1.5 px-0.5 pt-0.5 pb-1 text-[12.5px] tracking-[0.02em] text-text-secondary"
         >
-          <span class="shrink-0 w-[15px] h-[15px] grid place-items-center">
-            <PinIcon class="w-[15px] h-[15px] opacity-70" />
-          </span>
+            <span class="shrink-0 w-4 h-4 grid place-items-center">
+              <PinIcon class="pinned-head-icon" />
+            </span>
           <span>置顶</span>
         </div>
         <SidebarConvItem
@@ -265,11 +265,11 @@ const expandGroup = (g: ProjectGroup) => {
               :aria-expanded="!isCollapsed(p)"
               @click.stop="toggleGroup(p)"
             >
-              <!-- 折叠箭头与文件夹图标叠在同一格:默认只显示文件夹(与列表模式组头同宽的 15px 图标),
+              <!-- 折叠箭头与文件夹图标叠在同一格:默认只显示文件夹(与列表模式组头同宽的 16px 图标槽),
                    鼠标悬浮/键盘聚焦/已折叠时才换成箭头(折叠时箭头常显,提示「点这里能展开」),
                    这样组头不因为多一个箭头而整体右移 -->
-              <span class="relative shrink-0 w-[15px] h-[15px] grid place-items-center">
-                <ChevronDownIcon class="hdr-toggle w-3 h-3" :class="isCollapsed(p) ? '-rotate-90' : ''" />
+              <span class="relative shrink-0 w-4 h-4 grid place-items-center">
+                <ChevronDownIcon class="hdr-toggle" :class="isCollapsed(p) ? '-rotate-90' : ''" />
                 <FolderIcon v-if="!p.temp" class="hdr-folder absolute inset-0 m-auto" />
                 <SparkIcon v-else class="hdr-folder absolute inset-0 m-auto" />
               </span>
@@ -309,7 +309,7 @@ const expandGroup = (g: ProjectGroup) => {
               :title="`展开「${p.title}」里其余的 ${hiddenCount(p)} 个对话`"
               @click.stop="expandGroup(p)"
             >
-              <ChevronDownIcon class="shrink-0 w-3 h-3" />
+              <ChevronDownIcon class="shrink-0" />
               <span>展开剩下的 {{ hiddenCount(p) }} 个对话</span>
             </button>
           </div>
@@ -324,6 +324,16 @@ const expandGroup = (g: ProjectGroup) => {
  * 默认层叠显示文件夹(SparkIcon 用于临时对话组),图标本身只做弱化的前景提示;
  * 鼠标悬浮、键盘聚焦,或该组已折叠时,folder 隐去、箭头浮现 —— 折叠时箭头常显并转 -90°,
  * 用户不必先悬浮就知道能点开。transform 一并过渡,展开/折叠切换是平滑旋转而不是跳变。 */
+/* 置顶分区标头的图钉:放大到 16px 与组头的文件夹/闪电图标同口径(同槽同尺寸才会同左沿、
+ * 同高度,见 scripts/e2e-sidebar-header-align.mjs);描边宽度同步到 16px 档(有效 1.8px),
+ * 否则按 14px 声明算的线宽放到 16px 上会偏细。 */
+.pinned-head-icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.25;
+  opacity: 0.7;
+}
+
 .hdr-folder,
 .hdr-toggle {
   transition: opacity 0.15s ease, transform 0.15s ease;

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!--
+  临时探针页(仅供 scripts/icons-crisp-probe.mjs 使用,不是应用入口):
+  把 icons.ts 里的每个图标按它自己的声明尺寸渲染一遍,再用 canvas 逐个光栅化,
+  统计「满覆盖像素 / 半覆盖(中间 alpha)像素」的比例 —— 这是「图标发虚」的可量化定义。
+  不引入 App.vue,因此不需要 window.go(后端绑定)。
+-->
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>图标清晰度探针</title>
+  </head>
+  <body class="bg-bg">
+    <div id="app"></div>
+    <script type="module" src="/src/iconsprobe.ts"></script>
+  </body>
+</html>
