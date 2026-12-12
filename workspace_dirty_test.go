@@ -80,6 +80,33 @@ func TestNoteToolWorkspaceChange(t *testing.T) {
 	}
 }
 
+// 协同 agent(cl-*)写工具改过的文件,脏路径必须记在主对话名下:
+// 记在 cl-* 桶里主对话永远取不到,协同产出就进不了版本历史(长期停在「未跟踪」)。
+func TestNoteToolWorkspaceChangeCollabMapsToOwner(t *testing.T) {
+	isolateAppData(t)
+	a := &App{}
+	mainConv := "conv-dirty-main"
+	agentConv := "cl-dirty-agent"
+	ws := a.CreateWorkspace(mainConv)
+	collabOwners.Store(agentConv, mainConv)
+	t.Cleanup(func() { collabOwners.Delete(agentConv) })
+
+	if _, err := a.executeTool(toolCtxOf(agentConv, ws), "write",
+		json.RawMessage(`{"path":"collab/out.md","content":"x"}`)); err != nil {
+		t.Fatalf("协同 agent 写文件失败: %v", err)
+	}
+	paths, unknown := takeDirty(mainConv)
+	if unknown {
+		t.Fatal("只有写工具,不应标记 unknown")
+	}
+	if len(paths) != 1 || paths[0] != "collab/out.md" {
+		t.Fatalf("脏路径应记在主对话名下,实得 %v", paths)
+	}
+	if p, u := takeDirty(agentConv); len(p) != 0 || u {
+		t.Fatalf("协同 agent 桶里不该留下脏路径: %v unknown=%v", p, u)
+	}
+}
+
 // TestCommitWorkspaceOnlyDirtyPaths 只提交本轮写工具碰过的文件,
 // 用户自己放进工作区的无关文件不被拉进版本历史
 func TestCommitWorkspaceOnlyDirtyPaths(t *testing.T) {
