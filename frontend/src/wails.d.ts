@@ -104,6 +104,9 @@ export interface WailsStreamEvent {
   usage?: WailsUsage;
   firstMs?: number;
   totalMs?: number;
+  /** done/error:本轮收尾时还没被消费的引导(注入文本)。前端据此退回排队 ——
+   *  这两个事件里前端就退订了,单独的 guidance_lost 事件已经收不到。 */
+  lostGuidance?: string[];
   /* agent 工具调用字段 */
   callId?: string;
   tool?: string;

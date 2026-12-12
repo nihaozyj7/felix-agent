@@ -322,6 +322,19 @@ func (e *Engine) RunWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	e.runWith(host, req, cfg, ws, baseURL, apiKey, model)
 }
 
+/* emitTerminal 发终态事件(done / error),并把「已经没机会被消费」的引导搭在事件上
+ * 一起交回前端。
+ *
+ * 从前未消费的引导走单独的 guidance_lost 事件,而它由 defer 在 return 之后发出 ——
+ * 顺序固定是「done|error → guidance_lost」,前端在 done/error 里就退订了订阅,
+ * 于是那段「撤气泡 + 退回排队 + 取回附件」的恢复逻辑成了结构性死代码:
+ * error(输出预算耗尽 / 模型连续失败 / 循环检测)与用户停止收尾时,引导已入账却
+ * 永远不会被消费,用户看到的是「引导气泡悬空 + 错误气泡」。 */
+func (e *Engine) emitTerminal(host Host, req StreamRequest, ev StreamEvent) {
+	ev.LostGuidance = e.takeGuidance(req.RequestId)
+	host.Emit(ev)
+}
+
 // runWith 是 Run / RunWith 的共同实现(host 为本轮使用的宿主)。
 func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
 	// 组装工具 schema:内置 + MCP(已连接),过滤禁用的工具
@@ -348,12 +361,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		if e.convStream[req.ConvId] == req.RequestId {
 			delete(e.convStream, req.ConvId)
 		}
-		// 收尾时仍未消费的引导:已经没有下一次请求可用了,交回前端退回普通发送,
-		// 否则这条引导会被静默丢弃(用户以为发出去了,模型永远看不到)。
-		left := e.guidance[req.RequestId]
-		delete(e.guidance, req.RequestId)
 		e.mu.Unlock()
-		for _, g := range left {
+		/* 收尾时仍未消费的引导:已经没有下一次请求可用了,交回前端退回普通发送,
+		 * 否则这条引导会被静默丢弃(用户以为发出去了,模型永远看不到)。
+		 * 正常路径下这里已经空了 —— 终态事件发出前会先把它们取走(见 emitTerminal)。 */
+		for _, g := range e.takeGuidance(req.RequestId) {
 			host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
 		}
 	}()
@@ -767,11 +779,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				// 同时落一条 recovered=false 的埋点,便于事后统计「超窗且无法自救」的发生率。
 				ctxLogOverflow(req, round, false)
 				msg := "上下文超出模型窗口,且已无可压缩内容(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
-				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
 				return
 			}
-			host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
+			e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
 			return
 		}
@@ -838,7 +850,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			 * 不自动重试:思考预算由上游/网关决定,原样重发大概率再等一遍再撞同一堵墙。 */
 			if resp.FinishReason == "length" {
 				msg := outputLengthMessage(resp, req.MaxOutputTokens)
-				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: "output_length",
 					Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
 						resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, req.MaxOutputTokens),
@@ -855,7 +867,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if !firstResp.IsZero() {
 				firstMs = firstResp.Sub(start).Milliseconds()
 			}
-			host.Emit(StreamEvent{
+			e.emitTerminal(host, req, StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
 				Content: content, ThinkContent: strings.Join(thinkParts, ""), Usage: &totalUsage,
 				FirstMs: firstMs,
@@ -1041,7 +1053,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定
 		if detail := guard.observe(resp.ToolCalls, roundResults); detail != "" {
 			if !host.AskLoop(ctx, req, detail) {
-				host.Emit(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
+				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId,
 					Error: "检测到工具调用循环,已停止"})
 				return
 			}

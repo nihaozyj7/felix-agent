@@ -167,8 +167,19 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     return item;
   };
 
+  /** 该对话仍未被模型消费的引导(注入文本)。用户主动停止时订阅已断,
+   *  后端再也发不出 guidance_lost,只能由前端自己把它们退回排队。 */
+  const pendingGuided = (convId: string): string[] => {
+    const prefix = `${convId}\u0000`;
+    const out: string[] = [];
+    for (const k of guidedItems.keys()) {
+      if (k.startsWith(prefix)) out.push(k.slice(prefix.length));
+    }
+    return out;
+  };
+
   /** 删除对话时一并丢弃它的排队消息 */
   const clearQueue = (convId: string) => setQueue(convId, []);
 
-  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue };
+  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, pendingGuided, clearQueue };
 }

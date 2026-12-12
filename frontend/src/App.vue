@@ -1066,6 +1066,37 @@ const sendPrompt = (
     }
   };
 
+  /* 把「本轮收尾时还没被消费」的引导退回排队:撤掉气泡上的引导标记,再按原始
+   * 附件重新排队(本轮收尾时作为普通用户消息发出)。
+   * 三个入口共用:guidance_lost(旧路径兜底)、done/error 事件自带的 lostGuidance、
+   * 用户主动停止(那时订阅已断,后端再也发不出事件,只能由前端自己退)。 */
+  const recoverLostGuidance = (gConv: string, injectedList: string[]) => {
+    const list = injectedList.filter(Boolean);
+    if (!list.length) return;
+    setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) => {
+        if (c.id !== gConv) return c;
+        const msgs = c.messages.map((m) => {
+          if (!m.guides || !m.guides.length) return m;
+          /* note.key 是实际注入给模型的完整文本(含附件清单),用它对照事件内容;
+           * 旧数据没有 key,回退比对正文 */
+          const drop = new Set(list);
+          const kept = m.guides.filter((g) => !drop.has(g.key || g.text));
+          return kept.length === m.guides.length ? m : { ...m, guides: kept };
+        });
+        return { ...c, messages: msgs };
+      }),
+    }));
+    for (const injected of list) {
+      /* 退回排队的必须是「正文 + 原附件」,而不是拼了路径清单的注入文本
+       * (否则重新发送会重复一份清单) */
+      const backed = takeGuided(gConv, injected);
+      enqueueSend(gConv, backed?.text ?? injected, backed?.images ?? [], backed?.files ?? []);
+    }
+    toastMsg('引导没能进入本轮回复,已改为排队发送');
+  };
+
   const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
     if (player.isFinished() || ev.requestId !== requestId) return;
     /* 实时速率采样:增量按实际到达统计(不放在 feed 内,
@@ -1148,6 +1179,10 @@ const sendPrompt = (
         if (ev.usage) accumulateUsage(convId, ev.usage);
         break;
       case 'done': {
+        /* 收尾时仍未消费的引导:后端把它们搭在这个事件上交回来。
+         * 再晚一步这里就 unsub 了,单独的 guidance_lost 事件根本收不到
+         * (那段「撤气泡 + 退回排队」的恢复逻辑曾经是结构性死代码)。 */
+        if (ev.lostGuidance?.length) recoverLostGuidance(ev.convId || convId, ev.lostGuidance);
         unsub?.();
         /* 停止句柄保留到播放结束(fastFinish 才移除):
          * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
@@ -1170,6 +1205,9 @@ const sendPrompt = (
         break;
       }
       case 'error': {
+        /* 异常收尾同样带未消费的引导(输出预算耗尽 / 模型连续失败 / 循环检测):
+         * 引导已入账却永远不会被消费,不退回来就是「引导气泡悬空 + 错误气泡」 */
+        if (ev.lostGuidance?.length) recoverLostGuidance(ev.convId || convId, ev.lostGuidance);
         unsub?.();
         streamStops.delete(convId);
         markConvStreaming(convId, false);
@@ -1271,31 +1309,7 @@ const sendPrompt = (
       case 'guidance_lost': {
         /* agent:引导投递后本轮恰好结束,没能进入模型上下文 → 撤掉刚插的气泡,
          * 退回排队(它会在本轮收尾时正常发出,那时再作为普通用户消息出现) */
-        const gText = ev.content || '';
-        const gConv = ev.convId || convId;
-        if (!gText) break;
-        setChat((s) => ({
-          ...s,
-          conversations: s.conversations.map((c) => {
-            if (c.id !== gConv) return c;
-            const msgs = c.messages.map((m) => {
-              if (!m.guides || !m.guides.length) return m;
-              /* note.key 是实际注入给模型的完整文本(含附件清单),用它对照事件内容;
-               * 旧数据没有 key,回退比对正文 */
-              const gi = m.guides.map((g) => (g.key || g.text) === gText).lastIndexOf(true);
-              if (gi < 0) return m;
-              return { ...m, guides: m.guides.filter((_, i) => i !== gi) };
-            });
-            return { ...c, messages: msgs };
-          }),
-        }));
-        /* 取回投递时的原始快照:退回排队的必须是「正文 + 原附件」,
-         * 而不是拼了路径清单的注入文本(否则重新发送会重复一份清单) */
-        {
-          const backed = takeGuided(gConv, gText);
-          enqueueSend(gConv, backed?.text ?? gText, backed?.images ?? [], backed?.files ?? []);
-        }
-        toastMsg('本轮回复刚好结束,引导已改为排队发送');
+        recoverLostGuidance(ev.convId || convId, [ev.content || '']);
         break;
       }
       case 'ctx_budget': {
@@ -1344,6 +1358,9 @@ const sendPrompt = (
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
+      /* 用户主动停止:订阅已断开,后端再也发不出任何事件 —— 未消费的引导只能由
+       * 前端自己退回排队,否则它会留在气泡上,而模型永远看不到它。 */
+      recoverLostGuidance(convId, pendingGuided(convId));
       /* 用户主动中断:耗时定格在中断这一刻(点「继续」会在此基础上继续累加) */
       const stopElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
       /* 气泡下方同样留一条提示(可继续),与异常中断同构,
@@ -1493,7 +1510,7 @@ const compactHistory = async () => {
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, pendingGuided, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),

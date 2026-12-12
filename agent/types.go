@@ -132,6 +132,11 @@ type StreamEvent struct {
 	CtxTrigger  int     `json:"ctxTrigger,omitempty"`  // 触发压缩的窗口占用 token(窗口 × 阈值%,含固定开销)
 	CtxEst      int     `json:"ctxEst,omitempty"`      // 本轮消息估算 token
 	CtxPressure float64 `json:"ctxPressure,omitempty"` // 上下文压力 0~1(工具结果预览按此缩放)
+	/* LostGuidance 只出现在终态事件(done/error)上:本轮收尾时还没被消费的引导。
+	 * 必须搭终态事件的便车交回前端 —— 前端在 done/error 里就退订了订阅,
+	 * 随后再发的 guidance_lost 一律收不到(那段「撤气泡 + 退回排队」的恢复逻辑
+	 * 曾经因此是结构性死代码)。 */
+	LostGuidance []string `json:"lostGuidance,omitempty"`
 }
 
 // Attachment 附件(show_files 展示的文件;前端据此渲染文件卡片)。
