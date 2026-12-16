@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -153,5 +154,41 @@ func TestOpenerDefs(t *testing.T) {
 	}
 	if !seen["code"] {
 		t.Fatal("候选中应包含 VS Code")
+	}
+	if !seen["winc"] {
+		t.Fatal("候选中应包含 Winc")
+	}
+}
+
+// 便携版 Winc(解压在 %USERPROFILE%\Application\Winc-<版本>/ 下,不在 PATH)
+// 必须能被探测到:通的 * 通配要按「文件存在即用」命中 winc.exe。
+func TestOpenerDefsWincPortable(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("便携版 Winc 的探测路径只在 Windows 分支")
+	}
+	root := t.TempDir()
+	exe := filepath.Join(root, "Application", "Winc-0.3.601-windows-x64-portable", "winc.exe")
+	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USERPROFILE", root)
+	// 清掉其它候选根,确保命中便携路径(避免本机真装了 Winc 干扰断言)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "no-localapp"))
+	t.Setenv("ProgramFiles", filepath.Join(root, "no-progfiles"))
+	t.Setenv("ProgramFiles(x86)", filepath.Join(root, "no-progfiles86"))
+	t.Setenv("PATH", "")
+
+	got := ""
+	for _, d := range openerDefs() {
+		if d.id == "winc" {
+			got = resolveOpenerExe(d)
+			break
+		}
+	}
+	if got != exe {
+		t.Fatalf("便携版 Winc 应探测到 %q,实际 %q", exe, got)
 	}
 }

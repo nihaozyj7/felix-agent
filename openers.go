@@ -12,7 +12,7 @@ import (
  *
  * 顶栏「打开工作区」下拉列出本机可用的打开方式:
  *   - 系统资源管理器(恒存在,排第一)
- *   - 探测到的常用 IDE / 编辑器(VS Code / Cursor / JetBrains 全家桶 / Sublime 等)
+ *   - 探测到的常用 IDE / 编辑器(VS Code / Cursor / Winc / JetBrains 全家桶 / Sublime 等)
  *
  * 探测只做「文件是否存在 / PATH 能否找到命令」判断,不启动任何进程;
  * 真正打开由用户点击触发(OpenWorkspaceWith),越出工作区也允许(用户主动操作)。
@@ -54,6 +54,7 @@ func openerDefs() []openerDef {
 		return []openerDef{
 			{id: "code", name: "VS Code", kind: "ide", cmd: []string{"code"}},
 			{id: "cursor", name: "Cursor", kind: "ide", cmd: []string{"cursor"}},
+			{id: "winc", name: "Winc", kind: "ide", cmd: []string{"winc"}},
 			{id: "code-insiders", name: "VS Code Insiders", kind: "ide", cmd: []string{"code-insiders"}},
 			{id: "sublime", name: "Sublime Text", kind: "ide", cmd: []string{"subl"}},
 			{id: "idea", name: "IntelliJ IDEA", kind: "ide", cmd: []string{"idea"}},
@@ -63,6 +64,7 @@ func openerDefs() []openerDef {
 	localApp := os.Getenv("LOCALAPPDATA")
 	progFiles := os.Getenv("ProgramFiles")
 	progFilesX86 := os.Getenv("ProgramFiles(x86)")
+	userProfile := os.Getenv("USERPROFILE")
 	join := func(base string, elem ...string) string {
 		if base == "" {
 			return ""
@@ -111,6 +113,23 @@ func openerDefs() []openerDef {
 			paths: []string{
 				join(localApp, "Programs", "Windsurf", "Windsurf.exe"),
 				join(progFiles, "Windsurf", "Windsurf.exe"),
+			},
+		},
+		{
+			// Winc(开源 Rust 编辑器,winc.si):安装器/winget/Scoop 会把 winc 放进 PATH,
+			// 便携 ZIP 不放(用户自己解压到任意目录,例如 %USERPROFILE%\Application\Winc-<版本>-...)。
+			// 便携式的 winc.exe 旁边有 data 目录,直接 `winc.exe <目录>` 即可打开工作区
+			// (与 DSH 的 open-with-winc 插件同一调用方式;不用 --launcher,Start 本就不等待)。
+			id: "winc", name: "Winc", kind: "ide",
+			cmd: []string{"winc.exe", "winc.cmd"},
+			paths: []string{
+				join(localApp, "Programs", "winc", "winc.exe"),
+				join(localApp, "winc", "winc.exe"),
+				join(progFiles, "winc", "winc.exe"),
+				join(progFilesX86, "winc", "winc.exe"),
+				join(userProfile, "scoop", "apps", "winc", "current", "winc.exe"),
+				join(userProfile, "Application", "Winc-*", "winc.exe"),
+				join(userProfile, "Application", "winc-*", "winc.exe"),
 			},
 		},
 		{
