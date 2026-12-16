@@ -454,11 +454,10 @@ func init() {
 							"id": { "type": "string", "description": "问题唯一标识(回传结果用)" },
 							"title": { "type": "string", "description": "问题标题" },
 							"type": { "type": "string", "enum": ["single", "multi", "text"], "description": "题型:single 单选 / multi 多选 / text 输入框" },
-							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)" },
+							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)。界面会在每道选择题末尾自动附一行「其他…」,用户可以直接写自己的答案,所以选项只是建议、不必穷举" },
 							"required": { "type": "boolean", "description": "是否必填" },
 							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" },
 							"default": { "type": "string", "description": "默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项(可选,用于预填减少用户输入)" },
-							"allowOther": { "type": "boolean", "description": "选项末尾追加「其他…」自由输入行(仅 single/multi,可选)" },
 							"showIf": {
 								"type": "object",
 								"description": "条件显示:父题(必须是本表单中更前面的题)选中 values 中任一值时,本題才出现",
@@ -504,7 +503,7 @@ type askFormQuestion struct {
 	Required    bool           `json:"required"`
 	Placeholder string         `json:"placeholder"`
 	Default     string         `json:"default"`
-	AllowOther  bool           `json:"allowOther"` // 选项末尾追加「其他…」自由输入
+	AllowOther  bool           `json:"allowOther"` // 选择题恒为 true(见 parseAskForm)
 	ShowIf      *askFormShowIf `json:"showIf"`     // 条件显示:父题选中指定值时才出现
 }
 
@@ -559,8 +558,10 @@ func parseAskForm(args json.RawMessage) (string, error) {
 			if len(q.Options) == 0 {
 				return "", fmt.Errorf("第 %d 个问题(%s)单选/多选需提供 options", i+1, q.ID)
 			}
-		} else if q.AllowOther {
-			// 输入框本来就能自由填写,allowOther 无意义:静默清掉,不因此让表单失败
+			// 选择题一律附带「其他…」自由输入行:模型给的选项常不可靠,用户必须能自己写答案。
+			// 不再取决于模型是否传 allowOther(它可能忘传);输入框本来就能自由填写,text 恒为 false。
+			form.Questions[i].AllowOther = true
+		} else {
 			form.Questions[i].AllowOther = false
 		}
 		// 条件题:父题必须存在,且必须给出至少一个触发值

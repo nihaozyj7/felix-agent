@@ -305,7 +305,7 @@ const failedCount = computed(
 );
 
 /** 概览行右侧 meta(只显示工具调用数与失败数,不显示耗时——
- * 时间信息统一由气泡右下角外侧的 .reply-elapsed 与完成后的 StatsLine 承担) */
+ * 时间信息统一由气泡右下角外侧的 .reply-elapsed 承担) */
 const metaText = computed(() => {
   if (toolSegs.value.length === 0) return '';
   const parts = [`${toolSegs.value.length} 个工具调用`];

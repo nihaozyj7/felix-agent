@@ -37,6 +37,8 @@ const props = defineProps<{
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
+  /** 当前流式回复的「当前速度」(token/秒,本次请求最近几秒的实时速率;0 = 此刻没在输出) */
+  liveTokRate: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
   /** 左侧历史记录面板是否折叠 */
@@ -305,6 +307,7 @@ defineExpose({ jumpToMsg, focusComposer });
         :streaming="streaming"
         :stream-rate="streamRate"
         :tok-rate="tokRate"
+        :live-tok-rate="liveTokRate"
         :align-target="alignTarget"
         :on-save-attachment="onSaveAttachment"
         :on-reveal-attachment="onRevealAttachment"

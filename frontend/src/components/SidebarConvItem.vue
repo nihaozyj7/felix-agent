@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { Conversation } from '../types';
+import { closeConvMenu, convMenuTarget, openConvMenu } from '../utils/convMenu';
 import { formatClock, formatDuration, replyElapsedMs } from '../utils/duration';
-import { EditIcon, PinIcon, TrashIcon, XSmallIcon } from './icons';
+import { EditIcon, FolderIcon, PinIcon, TrashIcon, XSmallIcon } from './icons';
 
 /**
  * 历史栏里的单个对话项(列表模式与分组模式共用)。
@@ -29,6 +30,10 @@ const props = defineProps<{
   onRename: (id: string, title: string) => void;
   /** 置顶 / 取消置顶 */
   onPin: (id: string) => void;
+  /** 该对话是临时对话时的「转为永久对话」入口(永久对话不显示该菜单项) */
+  promotable?: boolean;
+  /** 转为永久对话(id) */
+  onPromote: (id: string) => void;
 }>();
 
 /** 该对话是否有流式回复在进行(接收或打字机播放中)→ 左侧流动光条 + 时间前呼吸圆点 */
@@ -76,8 +81,22 @@ watch(
 
 onBeforeUnmount(stopElapsed);
 
+/** 对话在列表里显示的时刻:优先取**最后一条消息自带的时间**——它是这段对话最后一次
+ *  有动静的真实时刻。快照里的 conv.time 只作兜底(空对话、老数据)。
+ *  这样做的原因:快照 Time 曾经每次保存都写「写盘瞬间」,前端启动时又会把所有对话
+ *  各保存一次,于是旧数据的 conv.time 可能被刷成同一个开机时刻;消息自带的时间不受
+ *  这个污染影响,显示层据此即可自愈。 */
+const convTimeText = computed(() => {
+  const msgs = props.conv.messages || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const t = msgs[i]?.time;
+    if (typeof t === 'string' && /^\d{2}:\d{2}$/.test(t)) return t;
+  }
+  return props.conv.time;
+});
+
 /** 右侧时间文本:执行中「mm:ss」实时走,否则显示对话时间 */
-const timeText = computed(() => (running.value ? formatClock(elapsedMs.value) : props.conv.time));
+const timeText = computed(() => (running.value ? formatClock(elapsedMs.value) : convTimeText.value));
 /** 悬停提示:执行中说清这串数字是耗时,避免被当成时刻 */
 const timeHint = computed(() => (running.value ? `本次已执行 ${formatDuration(elapsedMs.value, true)}` : ''));
 
@@ -145,58 +164,66 @@ const cancelRename = () => {
   renaming.value = false;
 };
 
-/* ---------- 右键菜单(置顶 / 重命名 / 删除) ----------
- * 菜单 Teleport 到 body 并用 fixed 定位在鼠标处,避免被历史栏的滚动容器裁剪;
- * 点击别处、滚动列表、按 Esc 都关闭。菜单里点「重命名」直接进原地编辑。 */
-const menu = ref<{ x: number; y: number } | null>(null);
-/** 菜单尺寸估算值(用于贴边时往内收,避免超出窗口) */
-const MENU_W = 156;
-const MENU_H = 124;
+/* ---------- 右键菜单(转为永久对话 / 置顶 / 重命名 / 删除) ----------
+ * 菜单 Teleport 到 body 并用 fixed 定位在鼠标处,避免被历史栏的滚动容器裁剪。
+ * 菜单状态是**全局单例**(utils/convMenu):同一时刻只允许一份菜单存在——每个对话项各存
+ * 一份时,右键另一项会叠出两份(被右键那项的 @contextmenu.stop 挡住了旧菜单的「点别处
+ * 关闭」),叠着的菜单点不掉、再右键又像「闪一下打不开」。
+ * 菜单里点「重命名」直接进原地编辑。「转为永久对话」只在临时对话上出现(promotable)。 */
+const menuOpen = computed(() => convMenuTarget.value?.id === props.conv.id);
 
-const closeMenu = () => {
-  menu.value = null;
+const menuRef = ref<HTMLElement | null>(null);
+const menuLeft = ref(0);
+const menuTop = ref(0);
+/** 尺寸量好之前先隐藏,避免菜单在旧坐标上闪一帧 */
+const menuPlaced = ref(false);
+/** 菜单与视口边缘的最小留白 */
+const MENU_EDGE = 6;
+
+/** 先落在鼠标坐标,再按实测尺寸把菜单收进视口(贴窗口右/下边弹出也不会被裁) */
+const placeMenu = async () => {
+  const t = convMenuTarget.value;
+  if (!t || t.id !== props.conv.id) return;
+  menuPlaced.value = false;
+  menuLeft.value = t.x;
+  menuTop.value = t.y;
+  await nextTick();
+  const el = menuRef.value;
+  if (!el) return;
+  const maxLeft = Math.max(MENU_EDGE, window.innerWidth - el.offsetWidth - MENU_EDGE);
+  const maxTop = Math.max(MENU_EDGE, window.innerHeight - el.offsetHeight - MENU_EDGE);
+  menuLeft.value = Math.min(Math.max(t.x, MENU_EDGE), maxLeft);
+  menuTop.value = Math.min(Math.max(t.y, MENU_EDGE), maxTop);
+  menuPlaced.value = true;
 };
+
+/* watch 整个 target 而不是 menuOpen:同一项上再右键一次,id 没变但坐标变了,也要重新定位 */
+watch(
+  () => convMenuTarget.value,
+  (t) => {
+    if (t && t.id === props.conv.id) void placeMenu();
+    else menuPlaced.value = false;
+  }
+);
 
 const openMenu = (e: MouseEvent) => {
   e.preventDefault();
-  /* 阻止本次右键冒泡到 window:那里的「点别处关闭」会把刚打开的菜单立刻关掉 */
-  e.stopPropagation();
-  const x = Math.min(e.clientX, Math.max(8, window.innerWidth - MENU_W - 8));
-  const y = Math.min(e.clientY, Math.max(8, window.innerHeight - MENU_H - 8));
-  menu.value = { x, y };
+  /* 旧菜单不用自己关:单例状态一覆盖,旧的那份就随渲染消失 */
+  openConvMenu(props.conv.id, e.clientX, e.clientY);
 };
 
 /** 菜单动作:先关菜单再执行(重命名要在标题位置显现输入框) */
-const menuAction = (act: 'pin' | 'rename' | 'delete') => {
-  closeMenu();
-  if (act === 'pin') props.onPin(props.conv.id);
+const menuAction = (act: 'promote' | 'pin' | 'rename' | 'delete') => {
+  closeConvMenu();
+  if (act === 'promote') props.onPromote(props.conv.id);
+  else if (act === 'pin') props.onPin(props.conv.id);
   else if (act === 'delete') props.onDelete(props.conv.id);
   else void startRename();
 };
 
-const onGlobalPointerDown = (e: MouseEvent) => {
-  if (!menu.value) return;
-  const el = e.target as HTMLElement | null;
-  if (el && el.closest('.conv-menu')) return;
-  closeMenu();
-};
-const onGlobalKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') closeMenu();
-};
-
-onMounted(() => {
-  /* 冒泡阶段监听:Item 上的 @contextmenu.stop 能挡掉「刚打开就被关」的那一次 */
-  window.addEventListener('click', onGlobalPointerDown);
-  window.addEventListener('contextmenu', onGlobalPointerDown);
-  window.addEventListener('keydown', onGlobalKey);
-  /* scroll 不冒泡,用捕获阶段才能收到历史栏滚动容器的滚动 */
-  window.addEventListener('scroll', closeMenu, true);
-});
+/* 菜单开着时该项被卸载(转组/折叠/删除)要把单例状态一并清掉,别留悬空 target */
 onBeforeUnmount(() => {
-  window.removeEventListener('click', onGlobalPointerDown);
-  window.removeEventListener('contextmenu', onGlobalPointerDown);
-  window.removeEventListener('keydown', onGlobalKey);
-  window.removeEventListener('scroll', closeMenu, true);
+  if (convMenuTarget.value?.id === props.conv.id) closeConvMenu();
 });
 </script>
 
@@ -283,16 +310,21 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- 右键菜单:删除 / 重命名 / 置顶(Teleport 到 body,避免被滚动容器裁剪) -->
+    <!-- 右键菜单:转为永久对话 / 置顶 / 重命名 / 删除(Teleport 到 body,避免被滚动容器裁剪) -->
     <Teleport to="body">
       <div
-        v-if="menu"
+        v-if="menuOpen"
+        ref="menuRef"
         class="conv-menu"
-        :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+        :style="{ left: menuLeft + 'px', top: menuTop + 'px', visibility: menuPlaced ? 'visible' : 'hidden' }"
         role="menu"
         @click.stop
         @contextmenu.prevent.stop
       >
+        <button v-if="promotable" class="conv-menu-item" role="menuitem" @click="menuAction('promote')">
+          <FolderIcon />
+          <span>转为永久对话</span>
+        </button>
         <button class="conv-menu-item" role="menuitem" @click="menuAction('pin')">
           <PinIcon />
           <span>{{ conv.pinned ? '取消置顶' : '置顶' }}</span>

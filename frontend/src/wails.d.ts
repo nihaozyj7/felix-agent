@@ -73,6 +73,7 @@ export interface WailsStreamEvent {
     | 'text_begin'
     | 'text_delta'
     | 'text_end'
+    | 'arg_delta' // 模型输出的工具参数字符数(前端只用来算实时速度,不进段模型)
     | 'tool_begin'
     | 'tool_progress' // 工具执行中途进度(压缩子 agent 的虚拟卡片用),不终结工具段
     | 'tool_result'
@@ -96,6 +97,8 @@ export interface WailsStreamEvent {
   model?: string;
   /** 段增量(think_delta / text_delta) */
   delta?: string;
+  /** arg_delta:本次到达的工具参数字符数(它同样是模型的输出 token,算进实时速度) */
+  chars?: number;
   /** done:全部轮次正文拼接(段间 --- 分隔,持久化兼容) */
   content?: string;
   /** done:全部轮次思考拼接 */
@@ -226,6 +229,14 @@ export interface WailsWorkspaceDeleteImpact {
   dirs: number;
   /** 条目过多,统计提前结束 */
   truncated: boolean;
+}
+
+/** 「转为永久对话」的结果(与 Go 端 WorkspacePromoteResult 对应) */
+export interface WailsWorkspacePromoteResult {
+  /** 转换后的工作区路径(失败为空) */
+  path: string;
+  /** 失败原因(成功为空) */
+  error: string;
 }
 
 /** 只回退工作区代码到指定版本(对话截断由前端按消息处理) */
@@ -608,6 +619,9 @@ declare global {
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
           /** 复用 fromConvId 的工作区给 toConvId(新对话共享同一工作区) */
           ReuseWorkspace: (toConvId: string, fromConvId: string) => Promise<string>;
+          /** 把临时对话转为永久对话:destParent 为空=原地重命名(搬进 %AppData%\Felix\projects),
+           *  非空=移动并重命名(搬到 <destParent>\<name>);返回新工作区路径 */
+          PromoteWorkspace: (convId: string, name: string, destParent: string) => Promise<WailsWorkspacePromoteResult>;
           OpenWorkspaceFolder: () => Promise<WailsWorkspaceOpenResult>;
           SelectDirectory: () => Promise<string>;
           /** 在系统资源管理器中打开对话工作区 */
@@ -747,7 +761,7 @@ declare global {
           /* 版本管理 */
           CommitWorkspace: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
           /** 对话持久化:消息正文落盘(%AppData%\Felix\conversations\,不 git 提交) */
-          SaveConversation: (convId: string, title: string, summary: string, messages: unknown) => Promise<WailsCommitResult>;
+          SaveConversation: (convId: string, title: string, summary: string, savedAt: string, messages: unknown) => Promise<WailsCommitResult>;
           /** 对话持久化:按需读回消息正文 */
           LoadConversation: (convId: string) => Promise<WailsConvSnapshot>;
           /** 只回退工作区代码到指定版本(气泡「回退到此回复」用,不动对话快照) */

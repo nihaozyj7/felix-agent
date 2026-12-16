@@ -17,7 +17,7 @@ export interface FormQuestion {
   placeholder?: string;
   /** 默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项 */
   default?: string;
-  /** 选项末尾追加「其他…」自由输入行(仅 single/multi) */
+  /** 兼容字段:选择题一律自带「其他…」自由输入行(见 hasOther),模型传什么值都不影响界面 */
   allowOther?: boolean;
   showIf?: FormShowIf;
 }
@@ -191,6 +191,10 @@ watch(
 
 /* ---------------- 条件题(showIf) ---------------- */
 
+/** 选择题(single/multi)一律提供「其他…」自由输入:模型给的选项常常不可靠,
+ *  用户必须能直接写自己的答案——不取决于模型是否传 allowOther */
+const hasOther = (q: FormQuestion): boolean => q.type === 'single' || q.type === 'multi';
+
 /** 某题当前的值(多选返回多值;「其他」勾选时并入自定义文本) */
 const valuesOf = (qid: string): string[] => {
   const q = props.form?.questions.find((x) => x.id === qid);
@@ -198,10 +202,10 @@ const valuesOf = (qid: string): string[] => {
   const other = (otherText[qid] ?? '').trim();
   if (q.type === 'multi') {
     const arr = [...(multiValues[qid] ?? [])];
-    if (q.allowOther && otherChecked[qid] && other) arr.push(other);
+    if (hasOther(q) && otherChecked[qid] && other) arr.push(other);
     return arr;
   }
-  if (q.allowOther && otherChecked[qid]) return other ? [other] : [];
+  if (hasOther(q) && otherChecked[qid]) return other ? [other] : [];
   const v = (singleValues[qid] ?? '').trim();
   return v ? [v] : [];
 };
@@ -218,11 +222,11 @@ const isAnswered = (q: FormQuestion): boolean => {
   if (q.type === 'multi') {
     return (
       (multiValues[q.id]?.length ?? 0) > 0 ||
-      (q.allowOther === true && otherChecked[q.id] === true && (otherText[q.id] ?? '').trim() !== '')
+      (hasOther(q) && otherChecked[q.id] === true && (otherText[q.id] ?? '').trim() !== '')
     );
   }
   if (q.type === 'text') return (singleValues[q.id] ?? '').trim() !== '';
-  if (q.allowOther === true && otherChecked[q.id] === true) return (otherText[q.id] ?? '').trim() !== '';
+  if (hasOther(q) && otherChecked[q.id] === true) return (otherText[q.id] ?? '').trim() !== '';
   return (singleValues[q.id] ?? '').trim() !== '';
 };
 
@@ -239,11 +243,17 @@ const pickSingle = (q: FormQuestion, opt: string) => {
   clearInvalid(q);
 };
 
-/** 勾选「其他…」:单选清空原选择,多选保持已勾选的普通选项 */
+/** 勾选「其他…」:单选清空原选择,多选保持已勾选的普通选项;
+ *  勾上后直接把光标放进自由输入框(用户点它就是要自己写答案) */
 const pickOther = (q: FormQuestion) => {
   otherChecked[q.id] = otherChecked[q.id] !== true;
   if (q.type === 'single') singleValues[q.id] = '';
   clearInvalid(q);
+  if (otherChecked[q.id]) {
+    nextTick(() => {
+      panelEl.value?.querySelector<HTMLInputElement>(`input[data-other-for="${q.id}"]`)?.focus();
+    });
+  }
 };
 
 const toggleMulti = (qid: string, opt: string) => {
@@ -457,7 +467,7 @@ onUnmounted(() => {
                   <span class="okey">{{ optKey(i) }}</span>
                   <span class="olabel">{{ opt }}</span>
                 </label>
-                <label v-if="q.allowOther" class="opt">
+                <label v-if="hasOther(q)" class="opt">
                   <input
                     type="radio"
                     :name="`ask-${q.id}`"
@@ -486,7 +496,7 @@ onUnmounted(() => {
                   <span class="okey">{{ optKey(i) }}</span>
                   <span class="olabel">{{ opt }}</span>
                 </label>
-                <label v-if="q.allowOther" class="opt">
+                <label v-if="hasOther(q)" class="opt">
                   <input type="checkbox" class="sr" :checked="otherChecked[q.id]" @change="pickOther(q)" />
                   <span class="mark mark-box">
                     <svg viewBox="0 0 12 12"><path d="M2.4 6.3 4.8 8.7 9.6 3.5" /></svg>
@@ -498,11 +508,12 @@ onUnmounted(() => {
 
               <!-- 「其他」自由输入 -->
               <input
-                v-if="q.allowOther && otherChecked[q.id]"
+                v-if="hasOther(q) && otherChecked[q.id]"
                 v-model="otherText[q.id]"
+                :data-other-for="q.id"
                 type="text"
                 class="ask-text"
-                placeholder="填写你自己的选项"
+                placeholder="填写你自己的答案(不限于上面的选项)"
                 @input="clearInvalid(q)"
               />
 

@@ -2,6 +2,7 @@ import { ref, shallowRef, watch, onMounted } from 'vue';
 import type { ChatMessage, Conversation } from '../types';
 import { getItem, setItem, flushUIStore } from '../utils/uiStore';
 import { messagesForDisk } from '../utils/diskMessages';
+import { snapshotStamp } from '../utils/ids';
 
 /**
  * 对话状态持久化 composable(React useChatStore 的 Vue 版,P0 状态分层):
@@ -116,7 +117,6 @@ export function useChatStore() {
            * 「最后一次完成」。空快照(没保存过)不回填,保留创建时刻;跨天只改显示
            * 文本,group 分组由数据自带、不在此重算。 */
           const hhmm = typeof snap?.time === 'string' ? snap.time.slice(-5) : '';
-          const timePatch = /^\d{2}:\d{2}$/.test(hhmm) ? { time: hhmm } : {};
           /* 同一份快照时刻顺手回填排序用的 updatedAt(历史栏分组按最后活动时间倒序):
            * time 是 "YYYY-MM-DD HH:MM" 的本地时刻,换成 Date.parse 能认的 ISO 形式;
            * 解析失败(空快照 / 格式异常)不回填,排序退化到 id 里的创建毫秒。 */
@@ -130,6 +130,10 @@ export function useChatStore() {
               /* 取「内存里已有的」与「快照保存时刻」中较新的一个:启动期间用户已经动过的
                * 对话不该被旧快照时刻排到后面去 */
               const updatedPatch = Number.isFinite(savedAt) ? { updatedAt: Math.max(c.updatedAt ?? 0, savedAt) } : {};
+              /* 显示时间只在「快照时刻不旧于内存里的最后活动时刻」时才回填:启动后用户
+               * 抢先给该对话发了消息时,内存里已是新时刻,旧快照不该把它盖回去。 */
+              const freshSnap = !Number.isFinite(savedAt) || savedAt >= (c.updatedAt ?? 0);
+              const timePatch = freshSnap && /^\d{2}:\d{2}$/.test(hhmm) ? { time: hhmm } : {};
               if (c.messages.length === 0) return { ...c, messages: msgs, ...timePatch, ...updatedPatch };
               /* 用户已抢先写入:合并,内存消息按 id 优先 */
               const memIds = new Set(c.messages.map((m) => m.id));
@@ -202,7 +206,15 @@ export function useChatStore() {
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;
       if (!prev && empty) continue; // 全新空对话不落盘
-      go.main.App.SaveConversation(c.id, c.title, c.summary, messagesForDisk(c.messages || []) as unknown)
+      go.main.App.SaveConversation(
+        c.id,
+        c.title,
+        c.summary,
+        /* 快照时刻用该对话自己的最后活动时刻(不是写盘瞬间):启动时会给每个对话都补写一次,
+         * 传 now 会把所有对话的时间刷成同一个开机时刻(历史栏时间全一样)。 */
+        snapshotStamp(c.updatedAt),
+        messagesForDisk(c.messages || []) as unknown
+      )
         .then((res) => {
           /* 成功才记录:失败(工作区未就绪等)不标记,下次变更重试 */
           if (res && res.ok) lastSavedRef.set(c.id, c);

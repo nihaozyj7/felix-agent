@@ -91,7 +91,7 @@ type Usage struct {
 
 // StreamEvent 流式对话过程中推送给前端的事件。
 type StreamEvent struct {
-	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "model_retry" | "model_switched" | "done" | "error"
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "arg_delta" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "model_retry" | "model_switched" | "done" | "error"
 	Seq  uint64 `json:"seq"`  // 事件全局序号(发射方统一分配,单调递增)
 	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
 	SegId        string `json:"segId,omitempty"`
@@ -99,6 +99,7 @@ type StreamEvent struct {
 	RequestId    string `json:"requestId"`
 	Model        string `json:"model"`
 	Delta        string `json:"delta,omitempty"`        // 段增量(think_delta / text_delta)
+	Chars        int    `json:"chars,omitempty"`        // arg_delta:本次到达的工具参数字符数(模型输出的一部分,供前端算实时速度)
 	Content      string `json:"content,omitempty"`      // done:全部轮次正文拼接(段间 --- 分隔)
 	ThinkContent string `json:"thinkContent,omitempty"` // done:全部轮次思考拼接
 	Error        string `json:"error,omitempty"`

@@ -121,6 +121,7 @@ const isLast = (i: number): boolean => i === props.messages.length - 1;
           v-for="t in ticks"
           :key="t.i"
           class="nav-tick"
+          :data-i="t.i"
           :class="{
             'is-passed': t.i <= activeIndex,
             'is-active': t.i === activeIndex,

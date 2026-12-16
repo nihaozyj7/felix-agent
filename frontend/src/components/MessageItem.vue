@@ -3,8 +3,8 @@ import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
-import { formatDuration, replyElapsedMs } from '../utils/duration';
-import { legacyToSegments, segmentsToFullText, segmentsToThink } from '../streamModel';
+import { formatDuration, formatHms, replyElapsedMs } from '../utils/duration';
+import { legacyToSegments, segmentsToFullText } from '../streamModel';
 import {
   AlertIcon,
   CheckIcon,
@@ -16,6 +16,8 @@ import {
   LayersIcon,
   RefreshIcon,
   RestoreIcon,
+  SpeedIcon,
+  ClockIcon,
   StepChevronIcon,
   StopIcon,
   TrashIcon,
@@ -27,7 +29,6 @@ import LogoMark from './LogoMark.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import ContextMenu from './ContextMenu.vue';
-import StatsLine from './StatsLine.vue';
 import type { ContextMenuItem } from '../types';
 import { useImageThumbs } from '../composables/useImageThumbs';
 
@@ -54,6 +55,9 @@ const props = defineProps<{
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
+  /** 当前流式回复的「当前速度」(token/秒,本次请求最近几秒的实时速率;0 = 此刻没在输出)。
+   *  气泡右下角信息行显示,没有值时显示占位「~」 */
+  liveTokRate: number;
   onSaveAttachment: (path: string) => void;
   /** 打开文件所在位置(工作区外交付文件用) */
   onRevealAttachment: (path: string) => void;
@@ -147,6 +151,43 @@ onBeforeUnmount(() => {
 const elapsedText = computed(() =>
   elapsedMs.value < 1000 ? '' : formatDuration(elapsedMs.value, true)
 );
+
+/** 气泡右下角的耗时文案:紧凑秒表读数「9:14:3」(用户指定形态),与 RoundBlock 状态行
+ * 用的 elapsedText(自然语言「1 分 20 秒」)分开 */
+const elapsedFullText = computed(() => formatHms(elapsedMs.value));
+
+/** 气泡右下角的速率文案(用户指定口径):
+ *  - 回复中 = **当前这次模型请求**的平均速度 = 已传输的输出 token ÷ 首字至今的秒数
+ *    (播放器计量,工具循环里的多轮请求各算各的)。流式中的分子 = 字符单位 × 该模型的
+ *    换算比例(配置项 wrc-token-ratio,每轮请求结束用真实 completionTokens 逐轮配对学习),
+ *    请求结束那一刻直接用真实 completionTokens 定稿;
+ *  - **不主动退回占位「~」**:本次请求结束(该轮 usage 到达)、模型停在工具里时,
+ *    继续显示上一次测到的读数,只有播放器算出「真的变了」的新值才更新
+ *    (用户要求:别一停就变「~」,也别每 500ms 跳一下);
+ *    只有这条回复一次都没测到过速度(还在等首字)时才是「~」;
+ *  - 整轮完全结束(stats 已落定)= 总平均速度 = 真实 completionTokens ÷ 后端总耗时
+ *    (含工具执行时间,与状态行 tok/s 同一口径,重启后依然显示);没有 stats(中断/报错/
+ *    旧数据)时沿用本次会话测到的最后一个读数。
+ *
+ *  sticky 快照放组件内:liveTokRate 由 App 按对话给出(不同对话可同时流式,各写各的槽位),
+ *  这里只在 streaming 时吸收它 —— 气泡收尾后 stats 才是权威口径。 */
+const lastLiveRate = ref(0);
+watch(
+  () => [props.msg.streaming, props.liveTokRate] as const,
+  ([streaming, r]) => {
+    if (streaming && r > 0 && Number.isFinite(r)) lastLiveRate.value = r;
+  },
+  { immediate: true }
+);
+const fmtTokRate = (r: number): string => (r > 0 ? String(Math.max(1, Math.round(r))) : '~');
+const rateText = computed(() => {
+  const show = (r: number): string => `${fmtTokRate(r)} t/s`;
+  if (props.msg.streaming) return lastLiveRate.value > 0 ? show(lastLiveRate.value) : '~';
+  const st = props.msg.stats;
+  const avg = st && st.totalMs > 0 ? st.completionTokens / (st.totalMs / 1000) : 0;
+  if (avg > 0 && Number.isFinite(avg)) return show(avg);
+  return lastLiveRate.value > 0 ? show(lastLiveRate.value) : '~';
+});
 
 
 /* ---------- 按正文切块:每块交给 RoundBlock(正文 + 工具调用条 + 内联详情) ----------
@@ -564,8 +605,6 @@ const startEdit = () => {
   props.onStartEdit(props.convId, props.msg.id, props.msg.text || '');
 };
 
-const totalChars = computed(() => segmentsToFullText(segs.value).length + segmentsToThink(segs.value).length);
-
 /* ---------- 中断提示(异常中断 / 用户主动停止) ---------- */
 /** 详情展开状态(默认收起:错误原文可能很长) */
 const interruptOpen = ref(false);
@@ -816,16 +855,17 @@ onBeforeUnmount(() => {
             </ActButton>
           </div>
           <div class="flex-1"></div>
-          <!-- 气泡右下角外侧的实时耗时:回复过程中就在这里持续计时,回复结束后由 StatsLine 接替 -->
-          <span v-if="msg.streaming && elapsedText" class="reply-elapsed">耗时 {{ elapsedText }}</span>
-          <!-- 结束后:输出速度 + 累计耗时。中断/报错的气泡没有用量统计,只显示耗时
-               (elapsedMs 由 App 层在中断时定格,「继续」后再累加) -->
-          <StatsLine
-            v-if="!msg.streaming && (msg.stats || elapsedMs > 0)"
-            :stats="msg.stats"
-            :total-chars="totalChars"
-            :elapsed-ms="elapsedMs"
-          />
+          <!-- 气泡右下角外侧的信息行:回复中与结束后**同一个样式、同一个位置**——
+                速率(实时速度,没在输出/已结束时是占位「~」)+ 耗时(紧凑读数 9:14:3)。
+                整行只在「正在回复」或「这条回复有过耗时记录」时出现:更早期的旧消息没有
+                elapsedMs,只留一个孤零零的「~」没有意义 -->
+          <span
+            v-if="msg.streaming || elapsedMs > 0"
+            class="reply-elapsed"
+          >
+            <span class="reply-stat"><SpeedIcon />{{ rateText }}</span>
+            <span class="reply-stat"><ClockIcon />{{ elapsedFullText }}</span>
+          </span>
         </div>
       </div>
     </div>

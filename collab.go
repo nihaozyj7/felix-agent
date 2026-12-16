@@ -157,13 +157,18 @@ func (c *collabUsage) add(u *agent.Usage) {
 
 // collabAgent 一个协同 agent 的完整状态。
 type collabAgent struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Task      string          `json:"task"` // 派单原话(含主对话给的背景)
-	MainConv  string          `json:"mainConv"`
-	Status    string          `json:"status"`
-	Rounds    int             `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
-	LastLine  string          `json:"lastLine"` // 最近一条活动(面板显示用)
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Task     string `json:"task"` // 派单原话(含主对话给的背景)
+	MainConv string `json:"mainConv"`
+	Status   string `json:"status"`
+	Rounds   int    `json:"rounds"`   // 已经跑过的对话轮数(每唤醒一次 +1)
+	LastLine string `json:"lastLine"` // 最近一条活动(面板显示用)
+	// EndSeq 进入终结态(done/stopped/error)的累计次数,单调递增。
+	// 「收工」事件的判定必须靠它而不是比状态字符串:目标可能「终结 → 被 retry 复活
+	// → 再次终结」,拿「基线是否终结」当条件会让 event=done 永久不命中(主对话于是
+	// 一直阻塞到超时上限,再等还是等不到)。Rounds 能跨复活,EndSeq 同理。
+	EndSeq    int             `json:"endSeq"`
 	CreatedAt int64           `json:"createdAt"`
 	UpdatedAt int64           `json:"updatedAt"`
 	Turns     []collabTurn    `json:"turns"`
@@ -533,7 +538,11 @@ func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) {
 	if ag == nil {
 		return
 	}
+	prev := ag.Status
 	ag.Status = status
+	if collabTerminal(status) && !collabTerminal(prev) {
+		ag.EndSeq++
+	}
 	if lastLine != "" {
 		ag.LastLine = lastLine
 	}
@@ -796,6 +805,10 @@ func (m *collabManager) stop(mainConv, agentId, reason string) bool {
 		ag.runStart = 0
 	}
 	ag.liveText = ""
+	if !collabTerminal(ag.Status) {
+		// 销毁也是一次终结:agent_wait 等 done 时要能靠 EndSeq 命中(见 collabAgent.EndSeq)
+		ag.EndSeq++
+	}
 	ag.Status = collabStatusStopped
 	ag.LastLine = firstNonEmpty(reason, "已销毁")
 	ag.UpdatedAt = now

@@ -1124,9 +1124,18 @@
     margin-top: 6px;
   }
   /* 正文行右侧:原先的耗时/速率统计已移除(实时总耗时改在气泡右下角外侧显示) */
-  /* 气泡右下角外侧(卡片下方的信息行右端)的实时耗时:回复过程中每秒刷新 */
+  /* 气泡右下角外侧(卡片下方的信息行右端)的实时信息:回复中与结束后同一个样式、
+   * 同一个位置——「速率(当前速度 t/s / 占位 ~)+ 耗时(9:14:3)」,每秒刷新。
+   * 两项各自 flex 居中、间距一致;图标垂直对齐:中文墨迹整体在基线上方,
+   * 纯 items-center 会让 12px 图标相对 10px 文字低约半像素,故给 svg 上提 0.5px。 */
   .reply-elapsed {
-    @apply text-[10px] tracking-[0.02em] text-text-secondary tabular-nums select-none whitespace-nowrap px-1;
+    @apply flex items-center gap-2 text-[10px] tracking-[0.02em] text-text-secondary tabular-nums select-none whitespace-nowrap px-1;
+  }
+  .reply-stat {
+    @apply flex items-center gap-1;
+  }
+  .reply-stat svg {
+    transform: translateY(-0.5px);
   }
   /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情。
    * 不再横向出血(旧版 -mx-1.5 + px-1.5 相抵、hover 底色外扩到卡片内边距):三层折叠条

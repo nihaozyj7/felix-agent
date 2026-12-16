@@ -81,7 +81,7 @@ func TestStreamLLMUsageCacheFields(t *testing.T) {
 			defer srv.Close()
 			onThink, onThinkEnd, onText, onTool := noopStreamCBs()
 			resp, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-				StreamIdleTime, onThink, onThinkEnd, onText, onTool)
+				StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -106,7 +106,7 @@ func TestStreamLLMRequestsUsageChunk(t *testing.T) {
 	defer srv.Close()
 	onThink, onThinkEnd, onText, onTool := noopStreamCBs()
 	if _, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-		StreamIdleTime, onThink, onThinkEnd, onText, onTool); err != nil {
+		StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	so, ok := got["stream_options"].(map[string]any)
@@ -135,7 +135,7 @@ func TestStreamLLMStreamOptionsFallback(t *testing.T) {
 	defer srv.Close()
 	onThink, onThinkEnd, onText, onTool := noopStreamCBs()
 	resp, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-		StreamIdleTime, onThink, onThinkEnd, onText, onTool)
+		StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil)
 	if err != nil {
 		t.Fatalf("降级重试后仍失败: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestStreamLLMNoFallbackOnOtherBadRequest(t *testing.T) {
 	defer srv.Close()
 	onThink, onThinkEnd, onText, onTool := noopStreamCBs()
 	if _, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-		StreamIdleTime, onThink, onThinkEnd, onText, onTool); err == nil {
+		StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	if calls != 1 {

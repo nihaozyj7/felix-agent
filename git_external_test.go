@@ -98,7 +98,7 @@ func TestConversationSnapshotExternal(t *testing.T) {
 	}
 
 	// 保存快照 → 不在工作区,在 conversations 目录
-	if r := a.SaveConversation(conv, "标题", "摘要", json.RawMessage(`[{"role":"user","content":"hi"}]`)); !r.Ok {
+	if r := a.SaveConversation(conv, "标题", "摘要", "", json.RawMessage(`[{"role":"user","content":"hi"}]`)); !r.Ok {
 		t.Fatalf("保存快照失败: %+v", r)
 	}
 	if _, err := os.Stat(filepath.Join(ws, convSnapshotFile)); !os.IsNotExist(err) {

@@ -32,6 +32,10 @@ const (
 	// 实测单轮输出 p50 仅数百 token、p90 不到 1k,16k 足够绝大多数场景;
 	// 真出现超长输出,由上游 max_tokens 截断与超窗自救(overflow)兜住。
 	DefaultOutputReserveTokens = 16384
+	// argFlushChars / argFlushEvery 工具参数增量的上报节流:攒够字符数或隔一小段时间
+	// 才发一条 arg_delta(前端只用它给「本次请求速度」累加分子,逐片发是白推事件)。
+	argFlushChars = 256
+	argFlushEvery = 120 * time.Millisecond
 )
 
 // StreamIdleTime 流式响应空闲超时(包级变量便于测试覆盖)。
@@ -658,6 +662,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			attemptsMade = attempt + 1
 			attFirstMs := int64(-1) // 本次尝试首字延迟(负数 = 全程没收到任何增量)
 			attThink, attText, attTools := 0, 0, 0
+			/* 工具参数增量按批节流上报(前端只用来给「本次请求速度」计数,
+			 * 逐片发只会白推事件):攒够 argFlushChars 或隔 argFlushEvery 发一次。 */
+			argPending, argLastAt := 0, attStart
+			flushArgs := func() {
+				if argPending == 0 {
+					return
+				}
+				host.Emit(StreamEvent{Kind: "arg_delta", ConvId: req.ConvId, RequestId: req.RequestId,
+					Chars: argPending, Round: round})
+				argPending, argLastAt = 0, time.Now()
+			}
 			markAtt := func() {
 				if attFirstMs < 0 {
 					attFirstMs = time.Since(attStart).Milliseconds()
@@ -703,7 +718,18 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
 				},
+				// 工具参数增量:前端拿它把参数算进「本次请求速度」的分子。
+				// 参数是模型输出的大头之一(write 整文件正文、长 JSON),不算进去
+				// 那几秒的速度读数会掉到很低,看起来就是在闪。前端只要长度,
+				// 所以按批节流上报,不逐片发。
+				func(chars int) {
+					argPending += chars
+					if argPending >= argFlushChars || time.Since(argLastAt) >= argFlushEvery {
+						flushArgs()
+					}
+				},
 			)
+			flushArgs()
 			if err == nil {
 				/* 流「干净地」提前断开(上游/网关把连接关了,既没有 [DONE] 也没有
 				 * finish_reason)且这一轮什么也没产出时,当作传输层失败重试:

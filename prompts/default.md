@@ -76,10 +76,11 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
   第2次请求：write（依赖 read 结果，必须第二轮）。
 
 ## agent_spawn 子代理使用约定
-> agent_spawn 可以派发并行任务给子Agent，使用子代理需要满足下面条件
+> agent_spawn 把彼此独立、可并行的活派给子Agent(各部分互不依赖)，满足下面条件才派
 - 当任务量大，且明显可以多Agent协作完成任务时
 - 当需要干净的上下文时，比如复查审查报告，不让审查上下文污染复查上下文时
 - 其他你认为可以提升任务效率的情况时
+- 反过来,这几类自己做、不要派:彼此之间有前后强顺序(后一步要用前一步的结果)、必须靠同一份上下文才能做对、或只有一句话就完的活
 
 # [meta]
 
@@ -206,7 +207,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 # [tool.ask_user]
 
-向用户提问收集信息(表单)。title 为表单标题,questions 每项 {id, title, type, options, required, placeholder, default, allowOther, showIf}:type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options;allowOther=true 时选项末尾追加「其他…」自由输入;showIf={id,values} 让该题只在父题选中指定值时出现。
+向用户提问收集信息(表单)。title 为表单标题,questions 每项 {id, title, type, options, required, placeholder, default, showIf}:type 为 single(单选)/multi(多选)/text(输入框),single/multi 需提供 options;showIf={id,values} 让该题只在父题选中指定值时出现。每道选择题的选项末尾都会自动附一行「其他…」自由输入,用户可以不选你给的选项、直接写自己的答案——所以选项只是建议、尽量贴切但不必穷举;除非确实无法继续,不要标 required(用户宁愿空着也不愿被不可靠的选项逼着选)。
 
 # [tool.show_files]
 
@@ -277,7 +278,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 # [tool.agent_wait]
 
-等某个协同 agent 的某个事件:阻塞到你等的事发生或超时,期间不消耗 token。等它的结论/提问用 event=report(最常用),等它彻底收工用 event=done,任何来信用 message;要同时等几件事就写 report,done。agent 填名字或 id(多个用逗号分隔),留空等任意一个;timeout_sec 默认 120、最多 900,可传 -1 只查一次当前状态。等到之后,它发来的未读消息会一并返回(不必再调 agent_inbox)。不要用 agent_inbox 反复轮询来「等」——每次轮询都要付一次模型请求。
+等协同 agent 的事件:阻塞到你等的事发生或超时,期间不消耗 token。agents 传要等的目标列表(名字或 id):一个元素 = 等单个,多个元素 = 其中任意一个先发生就返回;也可以写 agent(名字或 id,多个用逗号分隔);两者都不写 = 任意协同 agent。等它的结论/提问用 event=report(最常用),等它彻底收工用 event=done,任何来信用 message;要同时等几件事就写 report,done。timeout_sec 默认 120、最多 900,传 0 或 -1 = 只查一次当前状态。目标出错(比如请求失败、任务中断)或停下待命时会立刻返回,不会让你一直等到超时:结果里会点名谁失败了、失败原因是什么,下一步由你决定——想让它接着干就 agent_retry(保留上下文与已完成的产出,别重派),要换做法用 agent_send,确实不要了再 agent_stop。只有「开始等待之后」发生的事才算等到:已经收工的目标不会再触发,它们的结论用 agent_transcript 读,不要反复回来等它们。返回只有「为什么醒来」(等到了什么、等了多久、还有谁在跑)和等到的那封信本身:对方干了什么、产出在哪不随结果返回——需要看它的结论或产出时,自己用 agent_transcript 读,不必为了「它现在怎么样了」再等一次。不要用 agent_inbox 反复轮询来「等」——每次轮询都要付一次模型请求。
 
 # [tool.agent_transcript]
 

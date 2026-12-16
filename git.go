@@ -435,12 +435,22 @@ func snapshotHasMessages(snapPath string) bool {
 	return s != "" && s != "null" && s != "[]"
 }
 
+// convSnapshotTimeLayout 快照 Time 字段的时间格式(前端 utils/ids 的 snapshotStamp 同口径)。
+const convSnapshotTimeLayout = "2006-01-02 15:04"
+
 // writeConvSnapshot 原子写入对话快照(调用方须持 lockConvWrite)。
 // 快照是程序自身数据(10MB 量级),旧的「截断 + 写」在进程被杀/磁盘满/杀软占用
 // 时会留下半截 JSON:下次 LoadConversation 解析失败 → 对话打开为空,再下一次
 // 保存就把旧历史彻底覆盖。改用 atomicWriteFile(tmp + fsync + rename),
 // 要么是完整旧版、要么是完整新版,不会出现半截文件。
-func writeConvSnapshot(convId, title, summary string, messages json.RawMessage) error {
+//
+// savedAt 是「这段对话最后一次活动的本地时刻」("2006-01-02 15:04"),由前端按
+// 对话的 updatedAt 传入;空串表示按写入时刻(now)记。
+// **不要退回「一律写 now」**:快照 Time 会被前端 LoadConversation 回填成历史栏
+// 显示时间与排序键,而前端启动后会把所有对话各保存一次(每条加载完都换了对象引用),
+// 于是「一律 now」等于每次开机把全部对话的时间刷成同一个开机时刻(实测 6 个对话
+// 的 time 全是 19:24)。
+func writeConvSnapshot(convId, title, summary, savedAt string, messages json.RawMessage) error {
 	snapPath, err := convSnapshotPath(convId)
 	if err != nil {
 		return err
@@ -453,7 +463,10 @@ func writeConvSnapshot(convId, title, summary string, messages json.RawMessage) 
 	if err := os.MkdirAll(filepath.Dir(snapPath), 0o755); err != nil {
 		return err
 	}
-	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: time.Now().Format("2006-01-02 15:04"), Messages: messages}
+	snap := ConvSnapshot{ConvId: convId, Title: title, Summary: summary, Time: savedAt, Messages: messages}
+	if snap.Time == "" {
+		snap.Time = time.Now().Format(convSnapshotTimeLayout)
+	}
 	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return err
@@ -464,12 +477,13 @@ func writeConvSnapshot(convId, title, summary string, messages json.RawMessage) 
 // SaveConversation 把对话消息快照写入 %AppData%\Felix\conversations\<convId>.json
 // (仅写盘,不提交 git,供前端频繁持久化;版本提交仍由 CommitWorkspace 在对话完成时负责)。
 // Ok=true 表示写盘成功;失败时前端不记录"已保存"引用,下次变更可重试。
-func (a *App) SaveConversation(convId, title, summary string, messages json.RawMessage) CommitResult {
+// savedAt 见 writeConvSnapshot:前端传该对话的最后活动时刻,空串则按 now。
+func (a *App) SaveConversation(convId, title, summary, savedAt string, messages json.RawMessage) CommitResult {
 	// 与 CommitWorkspace 共用同一把按对话写锁:回复结束瞬间前端的 400ms 防抖保存
 	// 与提交是两个独立调用,并发写同一个快照文件会互相覆盖(见 R27)。
 	unlock := lockConvWrite(convId)
 	defer unlock()
-	if err := writeConvSnapshot(convId, title, summary, messages); err != nil {
+	if err := writeConvSnapshot(convId, title, summary, savedAt, messages); err != nil {
 		if errors.Is(err, errEmptySnapshotOverwrite) {
 			ctxlog.Emit(convId, "conv_snapshot_reject_empty", nil)
 			return CommitResult{Ok: false, Message: "拒绝用空快照覆盖已有对话"}
@@ -607,7 +621,7 @@ func (a *App) CommitWorkspace(convId, title, summary string, messages json.RawMe
 	}
 	// 写对话快照(程序数据,存工作区外):原子写 + 空快照守卫。
 	// 空快照拒绝落盘但不阻断版本提交——代码改动仍应被提交,只是不覆盖旧对话历史。
-	if err := writeConvSnapshot(convId, title, summary, messages); err != nil {
+	if err := writeConvSnapshot(convId, title, summary, "", messages); err != nil {
 		if errors.Is(err, errEmptySnapshotOverwrite) {
 			ctxlog.Emit(convId, "conv_snapshot_reject_empty", nil)
 		} else {

@@ -3,7 +3,7 @@
  * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
  * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
  * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
-import { ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent } from 'vue';
+import { ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
@@ -38,6 +38,7 @@ import { messagesForDisk } from './utils/diskMessages';
 import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
 import { COMPACT_TOOL } from './streamModel';
 import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
+import { baseNameOf, isTempWorkspace } from './utils/workspace';
 import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
@@ -108,18 +109,23 @@ const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings(
  * 早先是全局的单个 localStorage 键,导致在任一对话里切模型会把所有对话一起改掉。 */
 /** 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项) */
 const modelOptions = computed(() => settings.value.models.filter((m) => m && m.trim()));
-/** 当前对话实际使用的模型:对话自己指定的模型若已不在设置列表里,回退到默认模型 */
-const model = computed<string>(() => {
-  const cur = chat.value.conversations.find((c) => c.id === chat.value.activeId);
-  const own = cur?.model;
+/** 某对话实际使用的模型:对话自己指定的模型若已不在设置列表里,回退到默认模型。
+ *  发请求必须按**目标对话**取(见 sendPrompt 的 reqModel):排队出队、后台对话的
+ *  「继续/重新生成」都可能在另一个对话是激活状态时发起,拿激活对话的模型就把模型串了。 */
+const modelForConv = (convId: string | null | undefined): string => {
+  const own = chat.value.conversations.find((c) => c.id === convId)?.model;
   const def = settings.value.defaultModel || modelOptions.value[0] || '';
   if (own && (modelOptions.value.length === 0 || modelOptions.value.includes(own))) return own;
   return def;
-});
+};
+/** 当前对话实际使用的模型(模型下拉显示用) */
+const model = computed<string>(() => modelForConv(chat.value.activeId));
 
 /* ---------- 瞬态状态 ---------- */
 /* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
-/** 最近一次上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度) */ const ctxBudget = ref<any>(null);
+/** 上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度)。按对话存:
+ *  并发对话每一轮都会下发,只存一个值会被后到的那条盖掉。 */
+const ctxBudgets = ref<Record<string, any>>({});
 
 /* ---------- 压缩运行态(按对话) ----------
  * 两路来源汇到同一份:
@@ -211,8 +217,23 @@ const {
 const dragging = ref(false);
 /* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
 const streamRate = ref(SPEED_FALLBACK);
-/* 当前流式回复的实时输出速率(token/秒,最近 1 分钟窗口平均):状态行显示 */
-const tokRate = ref(0);
+/* 流式速率读数按**对话**隔离(convId → 读数),不共用一个 ref:
+ * 不同对话可以同时流式(见下面的 streamStops 并发支持),而播放器是往一个共享 ref 里写
+ * 读数的 —— 两个对话同时跑时后写的那条会把前一条的读数整段覆盖,两个气泡看起来速度
+ * 一模一样。每个对话各有自己的槽位,由 rateRefFor() 包成播放器要的 Ref<number>。
+ *   tokRates     = 状态行「最近一分钟窗口速率」(token/秒)
+ *   liveTokRates = 气泡右下角「当前速度」(本次请求累计平均;0 = 还没测到过) */
+const tokRates = ref<Record<string, number>>({});
+const liveTokRates = ref<Record<string, number>>({});
+
+/** 把「按对话存的速率表」包成播放器接口要的 Ref<number>:读写只落到该对话自己的槽位 */
+const rateRefFor = (map: Ref<Record<string, number>>, convId: string) =>
+  computed<number>({
+    get: () => map.value[convId] ?? 0,
+    set: (v: number) => {
+      map.value = { ...map.value, [convId]: v };
+    },
+  });
 /* 各对话进行中的流式请求停止句柄(convId → stop)。并发支持:不同对话可同时流式,
  * 互不干扰;同一对话同一时刻只保留一个(新请求会先停旧的)。非响应式,仅在停止时读取。 */
 const streamStops = new Map<string, () => void>();
@@ -260,6 +281,11 @@ const formAsks = ref<Record<string, FormAsk>>({});
 const conversations = computed(() => chat.value.conversations);
 const activeId = computed(() => chat.value.activeId);
 const active = computed(() => conversations.value.find((c) => c.id === activeId.value) || null);
+/** 当前对话的速率读数(气泡右下角 / 状态行显示用):按对话取,不会读到别的对话的读数 */
+const activeTokRate = computed(() => tokRates.value[activeId.value ?? ''] ?? 0);
+const activeLiveTokRate = computed(() => liveTokRates.value[activeId.value ?? ''] ?? 0);
+/** 当前对话的上下文预算口径(状态栏阈值刻度用;同样按对话隔离开) */
+const activeCtxBudget = computed(() => ctxBudgets.value[activeId.value ?? ''] ?? null);
 
 /* 关窗/刷新:把正在流式回复的气泡耗时定格。
  * 不定格的话,重启后只能按「开始到现在」估算,把应用没运行的那段时间也算进耗时。
@@ -284,19 +310,11 @@ window.addEventListener('pagehide', () => {
 
 /** 工作区名(顶栏品牌区与任务栏共用):
  *  - 临时工作区(应用自建的 %AppData%\Felix\workspace\<对话id>)→ 「临时对话」;
- *  - 用户手动打开的文件夹 → 文件夹名(路径最后一段)。
- *  判定口径与历史栏分组模式一致(root 前缀比较,Windows 大小写不敏感)。 */
-const baseNameOf = (p: string) => {
-  const parts = p.split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : p;
-};
-const normPathOf = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+ *  - 用户手动打开的文件夹 / 转为永久对话的工作区 → 文件夹名(路径最后一段)。
+ *  判定口径与历史栏分组模式一致(见 utils/workspace 的 isTempWorkspace)。 */
 const workspaceName = computed(() => {
   const ws = (active.value?.workspace || '').trim();
-  if (!ws) return '临时对话';
-  const root = workspaceRoot.value ? normPathOf(workspaceRoot.value) : '';
-  const key = normPathOf(ws);
-  if (root && (key === root || key.startsWith(root + '\\'))) return '临时对话';
+  if (!ws || isTempWorkspace(ws, workspaceRoot.value)) return '临时对话';
   return baseNameOf(ws);
 });
 /** 窗口标题 = 顶栏文字 = 任务栏文字:「felix - <工作区名>」;没有激活对话时只有品牌名 */
@@ -359,7 +377,6 @@ const pruneThumbsForActiveConv = (): void => {
  * 压缩运行态不清:压缩按对话隔离保存在 compactRuns 里,切走也继续在跑(状态栏照常显示)。 */
 watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
-  ctxBudget.value = null;
   /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
    * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
   if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
@@ -985,13 +1002,15 @@ const sendPrompt = (
   requestAlign(aiMsgId);
 
   const requestId = uid();
+  /* 本次请求使用的模型 = **目标对话自己的**模型,不是 model(那是当前激活对话的):
+   * 排队消息出队、后台对话的「继续/重新生成」都会在另一个对话正被看着时走到这里,
+   * 用 model.value 会把激活对话的模型发给目标对话(模型串线)。
+   * 顺带记一份:播放期间(可能跨几十秒)切换模型时,速度样本仍记到发起请求的模型上。 */
+  const reqModel = modelForConv(convId) || model.value;
   /* 渲染播放速率:初始取该模型最近 3 条回复的平均输出速度(字符/秒),仅作
    * 首个实时样本到达前的兜底;流开始后由 liveRate 实时测量接管。 */
-  const playRate = avgSpeed(model.value);
+  const playRate = avgSpeed(reqModel);
   streamRate.value = playRate;
-  /* 记录本次请求使用的模型:播放期间(可能跨几十秒)切换模型时,
-   * 速度样本仍记到发起请求的模型上 */
-  const reqModel = model.value;
 
   /* 渲染播放器:数据层(段模型)与播放层(分批揭示)都在 composables/useStreamPlayer 内,
    * 这里只负责发起请求、分派事件与收尾回调 */
@@ -1001,7 +1020,8 @@ const sendPrompt = (
     initialRate: playRate,
     /* 平滑流式输出(设置里可关):关掉回到按批揭示的旧节奏 */
     smooth: settings.value.smoothStream !== false,
-    tokRate,
+    tokRate: rateRefFor(tokRates, convId),
+    liveTokRate: rateRefFor(liveTokRates, convId),
     patch: (p: Partial<ChatMessage>) => patchMsg(convId, aiMsgId, p),
     onFinished: (s) => finishDone(s),
     onIdle: () => flushQueue(convId),
@@ -1121,8 +1141,9 @@ const sendPrompt = (
     /* 实时速率采样:增量按实际到达统计(不放在 feed 内,
      * 避免乱序重放时对同一 delta 重复计数);播放节奏只跟正文增量走 */
     if ((ev.kind === 'think_delta' || ev.kind === 'text_delta') && ev.delta) {
-      player.sampleRate(ev.delta.length, ev.kind === 'text_delta');
+      player.sampleRate(ev.delta, ev.kind === 'text_delta');
     }
+    if (ev.kind === 'arg_delta' && ev.chars) player.sampleArgDelta(ev.chars);
     switch (ev.kind) {
       /* 压缩上下文的过程卡片(虚拟工具,不是模型发起的调用):同一份状态喂给
        * 状态栏与面板(compactRuns),同时照常进段模型在气泡里渲染成一张卡片。
@@ -1194,8 +1215,12 @@ const sendPrompt = (
       case 'usage':
         /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
          * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
-         * 不必等整个 agent 循环结束。 */
+         * 不必等整个 agent 循环结束。
+         * 同时把「本次请求速度」定稿冻结:这一轮请求结束了,气泡右下角继续显示这一轮的
+         * 读数(用户要求不退回占位「~」),下一轮请求(工具执行完再发起)从自己的首字重新计时。
+         * 定稿用本轮真实 completionTokens 当分子(比估算准),分母是前端测的「首字到现在」。 */
         if (ev.usage) accumulateUsage(convId, ev.usage);
+        player.endRequest(ev.usage?.completionTokens);
         break;
       case 'done': {
         /* 收尾时仍未消费的引导:后端把它们搭在这个事件上交回来。
@@ -1247,7 +1272,7 @@ const sendPrompt = (
           interrupt: {
             kind: 'error',
             message: interruptHeadline(ev.error),
-            detail: interruptDetail(ev.error, model.value, requestId),
+            detail: interruptDetail(ev.error, reqModel, requestId),
             at: Date.now(),
           },
         });
@@ -1334,12 +1359,15 @@ const sendPrompt = (
       case 'ctx_budget': {
         /* 引擎每轮下发本轮的预算口径(窗口/固定开销/消息预算/触发点) */
         const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 };
-        if (b.limit > 0) ctxBudget.value = b;
+        /* 按事件所属对话存:并发对话各自下发,只存一个值会互相盖(状态栏读到别人的刻度) */
+        if (b.limit > 0) ctxBudgets.value = { ...ctxBudgets.value, [ev.convId || convId]: b };
         break;
       }
       case 'model_retry':
-        /* agent:模型调用失败(网络波动等),正在自动重试 */
+        /* agent:模型调用失败(网络波动等),正在自动重试。失败的这一次尝试作废,
+         * 气泡右下角的请求速度跟着收口(读数保持到重试的请求测出新值)。 */
         toastMsg(ev.content || '模型调用失败,正在重试');
+        player.endRequest();
         break;
       case 'model_switched':
         /* agent:工具循环进行中切换的模型已在下一次请求生效 */
@@ -1390,7 +1418,7 @@ const sendPrompt = (
         interrupt: {
           kind: 'stopped',
           message: '已停止生成(用户主动中断)',
-          detail: interruptDetail('用户主动中断本次回复,未完成的输出已保留', model.value, requestId),
+          detail: interruptDetail('用户主动中断本次回复,未完成的输出已保留', reqModel, requestId),
           at: Date.now(),
         },
       });
@@ -1407,13 +1435,13 @@ const sendPrompt = (
 
   /* 上下文预算:输入窗口按当前模型解析(设置里按模型设置 → 内置表 → 128K 兜底),
    * 输出上限仅在「模型列表 → 输出上限」有值时注入 max_tokens(0 = 不限制) */
-  const maxContextTokens = resolveContextLimit(model.value, settings.value.modelContexts);
-  const maxOutputTokens = outputLimitFor(model.value, settings.value.modelContexts) ?? 0;
+  const maxContextTokens = resolveContextLimit(reqModel, settings.value.modelContexts);
+  const maxOutputTokens = outputLimitFor(reqModel, settings.value.modelContexts) ?? 0;
   go.main.App.StartStream(
     buildStreamPayload({
       prompt,
       history,
-      model: model.value,
+      model: reqModel,
       convId,
       requestId,
       thinking,
@@ -1436,13 +1464,16 @@ const contextPayload = (convId: string, conv: { messages: ChatMessage[]; compact
     conv.compacted && conv.compacted.count > 0
       ? { summary: conv.compacted.summary || '', count: Math.min(conv.compacted.count, history.length) }
       : { summary: '', count: 0 };
+  /* 按传入的 convId 取模型,不用「当前激活对话」的 model.value:口径统一成按对话取,
+   * 将来在别的对话上调用时不会串 */
+  const m = modelForConv(convId);
   return {
     convId,
     history,
     compactedSummary: prev.summary,
     compactedCount: prev.count,
-    model: model.value,
-    maxContextTokens: resolveContextLimit(model.value, settings.value.modelContexts),
+    model: m,
+    maxContextTokens: resolveContextLimit(m, settings.value.modelContexts),
   };
 };
 
@@ -2240,6 +2271,91 @@ const startResize = (e: PointerEvent) => {
   window.addEventListener('pointerup', onUp);
 };
 
+/* ---------- 临时对话 → 永久对话 ----------
+ * 临时对话的工作区在 %AppData%\Felix\workspace\<对话id>(应用自建的临时目录,删对话会连带删掉),
+ * 「转为永久对话」就是把它搬出这个根目录并起一个有意义的文件夹名(Go 端 PromoteWorkspace):
+ *  - 原地重命名:搬进 Felix 自己的持久目录 %AppData%\Felix\projects\<名字>;
+ *  - 移动并重命名:再选一个目标目录,搬成 <目标目录>\<名字>。
+ * 两种方式都不改文件夹里的内容;新名字同时作为对话标题(标记 titleEdited,免得被自动标题盖回去)。 */
+const promoteTarget = ref<{
+  id: string;
+  title: string;
+  workspace: string;
+  name: string;
+  error: string;
+  busy: boolean;
+} | null>(null);
+
+/** 打开「转为永久对话」弹层(右键菜单项触发) */
+const startPromote = (id: string) => {
+  const c = conversations.value.find((x) => x.id === id);
+  if (!c) return;
+  promoteTarget.value = {
+    id,
+    title: c.title || '新对话',
+    workspace: c.workspace || '',
+    name: (c.title || '').trim() || '新对话',
+    error: '',
+    busy: false,
+  };
+};
+
+/** 关闭弹层(正在搬目录时不关:中途收起会让用户看不到成败) */
+const closePromote = () => {
+  if (promoteTarget.value?.busy) return;
+  promoteTarget.value = null;
+};
+
+/** 提交转换:destParent 为空 = 原地重命名,非空 = 移动并重命名(调用方先选好目录) */
+const submitPromote = async (destParent: string) => {
+  const p = promoteTarget.value;
+  if (!p || p.busy) return;
+  const name = p.name.trim();
+  if (!name) {
+    p.error = '请输入新的名称';
+    return;
+  }
+  const api = window.go?.main?.App?.PromoteWorkspace;
+  if (!api) {
+    p.error = '浏览器预览模式不支持该操作';
+    return;
+  }
+  p.error = '';
+  p.busy = true;
+  try {
+    const res = await api(p.id, name, destParent);
+    if (res.error) {
+      if (promoteTarget.value) {
+        promoteTarget.value.error = res.error;
+        promoteTarget.value.busy = false;
+      }
+      return;
+    }
+    patchConv(p.id, { workspace: res.path, title: baseNameOf(res.path) || name, titleEdited: true });
+    promoteTarget.value = null;
+    toastMsg('已转为永久对话');
+  } catch (e) {
+    if (promoteTarget.value) {
+      promoteTarget.value.error = '转换失败:' + String(e);
+      promoteTarget.value.busy = false;
+    }
+  }
+};
+
+/** 原地重命名(不选目录,放进应用自己的持久目录) */
+const promoteInPlace = () => void submitPromote('');
+
+/** 移动并重命名:先弹目录选择框,选好再提交(取消则什么都不做) */
+const promoteMove = async () => {
+  const p = promoteTarget.value;
+  if (!p || p.busy) return;
+  const sel = window.go?.main?.App?.SelectDirectory;
+  if (!sel) return;
+  const dir = await sel();
+  if (!dir) return;
+  await submitPromote(dir);
+};
+
 /* 主题切换(由 TopBar 触发) */
 const toggleTheme = () =>
   persistSettings({ ...settings.value, theme: settings.value.theme === 'dark' ? 'light' : 'dark' });
@@ -2279,6 +2395,7 @@ const toggleTheme = () =>
         :on-delete="deleteConv"
         :on-rename="renameConv"
         :on-pin="togglePinConv"
+        :on-promote="startPromote"
         :on-mode="(m: HistoryMode) => setHistoryMode(m)"
         :on-new-in-project="newConvInWorkspace"
       />
@@ -2304,7 +2421,8 @@ const toggleTheme = () =>
       :streaming="activeConvStreaming"
       :align-target="alignTarget"
       :stream-rate="streamRate"
-      :tok-rate="tokRate"
+      :tok-rate="activeTokRate"
+      :live-tok-rate="activeLiveTokRate"
       :sidebar-collapsed="sidebarCollapsed"
       :send-shortcut="settings.sendShortcut"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
@@ -2372,7 +2490,7 @@ const toggleTheme = () =>
     :usage="active?.usage"
     :model-contexts="settings.modelContexts"
     :compress-threshold="settings.compressThreshold"
-    :ctx-budget="ctxBudget"
+    :ctx-budget="activeCtxBudget"
     :compact-run="activeCompactRun"
     :on-cancel-compact="cancelCompact"
     :bg-tasks="bgTasks"
@@ -2454,6 +2572,51 @@ const toggleTheme = () =>
         <div class="confirm-foot">
           <button class="btn-outline" @click="pendingRevert = null">取消</button>
           <button class="btn-danger" @click="() => void doRevertToMsg()">仍要回退</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 临时对话 → 永久对话:原地重命名(放进 Felix 自己的持久目录) 或 移动并重命名(自选目录) -->
+  <div v-if="promoteTarget" class="overlay" v-dismiss="closePromote">
+    <div class="dialog w-[460px]" @click.stop>
+      <div class="dialog-head">
+        <span>转为永久对话</span>
+        <button class="icon-btn" aria-label="关闭" :disabled="promoteTarget.busy" @click="closePromote">
+          <CloseIcon />
+        </button>
+      </div>
+      <div class="dialog-body">
+        <div class="confirm-body">
+          <p class="confirm-text">
+            「{{ promoteTarget.title }}」现在是<strong>临时对话</strong>:工作区放在应用自己的临时目录里
+            (<code>{{ promoteTarget.workspace || '尚未创建' }}</code>),删除对话会把它一并删掉。
+            转为永久对话会把这个文件夹搬出来并改成下面这个名字(内容不变,新名字同时作为对话标题)。
+          </p>
+          <input
+            v-model="promoteTarget.name"
+            class="qs-input"
+            type="text"
+            maxlength="120"
+            placeholder="新的文件夹名 / 对话名"
+            aria-label="新名称"
+            :disabled="promoteTarget.busy"
+            @keydown.enter.prevent="promoteInPlace"
+          />
+          <p class="confirm-text text-[12px]">
+            <strong>原地重命名</strong>:搬进 Felix 自己的持久目录(%AppData%\Felix\projects\&lt;名字&gt;);
+            <strong>移动并重命名</strong>:另选一个目录,搬成 &lt;所选目录&gt;\&lt;名字&gt;。
+          </p>
+          <p v-if="promoteTarget.error" class="text-[12.5px] text-error">{{ promoteTarget.error }}</p>
+        </div>
+        <div class="confirm-foot">
+          <button class="btn-outline" :disabled="promoteTarget.busy" @click="closePromote">取消</button>
+          <button class="btn-outline" :disabled="promoteTarget.busy" @click="() => void promoteMove()">
+            移动并重命名…
+          </button>
+          <button class="btn-solid" :disabled="promoteTarget.busy" @click="promoteInPlace">
+            {{ promoteTarget.busy ? '转换中…' : '原地重命名' }}
+          </button>
         </div>
       </div>
     </div>

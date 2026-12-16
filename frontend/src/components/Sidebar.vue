@@ -4,6 +4,7 @@ import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
 import { useLocalStorage } from '../composables/useLocalStorage';
+import { baseNameOf, isTempWorkspace, normPath } from '../utils/workspace';
 import { ChatBubbleIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, ListBoxIcon, PinIcon, SparkIcon, WorkspaceBoardIcon } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
@@ -27,19 +28,15 @@ const props = defineProps<{
   onRename: (id: string, title: string) => void;
   /** 置顶 / 取消置顶 */
   onPin: (id: string) => void;
+  /** 把临时对话转为永久对话(弹层由 App 层给出) */
+  onPromote: (id: string) => void;
   onMode: (m: HistoryMode) => void;
   /** 在指定对话所在的工作区里新建一个对话(传组内任一对话 id 即可) */
   onNewInProject: (convId: string) => void;
 }>();
 
-/** 路径最后一段(兼容 \ 与 /),作为项目名 */
-const baseName = (p: string) => {
-  const parts = p.split(/[\\/]+/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : p;
-};
-
-/** 统一成「小写 + 反斜杠 + 去尾分隔符」,便于前缀比较(Windows 路径大小写不敏感) */
-const normPath = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+/** 该对话是不是临时对话(工作区位于临时工作区根目录下,或还没有工作区) */
+const isTempConv = (c: Conversation): boolean => isTempWorkspace(c.workspace || '', props.workspaceRoot);
 
 /** 列表模式:按时间分组顺序预分组,只保留有内容的组(避免模板里重复 filter)。
  *  置顶的对话不进时间分组 —— 它们在顶部单独一个「置顶」分区里。 */
@@ -85,17 +82,16 @@ interface ProjectGroup {
  *  组内对话按最后活动时刻倒序(最近活动的在最上),组之间按各自最新那条对话的时刻倒序排
  *  (临时组固定置顶)。 */
 const projectGroups = computed<ProjectGroup[]>(() => {
-  const root = props.workspaceRoot ? normPath(props.workspaceRoot) : '';
   const list = unpinnedConvs.value;
   const map = new Map<string, ProjectGroup>();
   for (const c of list) {
     const ws = (c.workspace || '').trim();
     const key = normPath(ws);
-    const temp = !ws || (!!root && (key === root || key.startsWith(root + '\\')));
+    const temp = isTempConv(c);
     const groupKey = temp ? '' : key;
     let g = map.get(groupKey);
     if (!g) {
-      g = { key: groupKey, title: temp ? '临时对话' : baseName(ws), path: temp ? '' : ws, temp, items: [] };
+      g = { key: groupKey, title: temp ? '临时对话' : baseNameOf(ws), path: temp ? '' : ws, temp, items: [] };
       map.set(groupKey, g);
     }
     g.items.push(c);
@@ -223,6 +219,8 @@ const expandGroup = (g: ProjectGroup) => {
           :on-delete="onDelete"
           :on-rename="onRename"
           :on-pin="onPin"
+          :promotable="isTempConv(c)"
+          :on-promote="onPromote"
         />
       </div>
       <!-- 列表模式:时间分组平铺 -->
@@ -248,6 +246,8 @@ const expandGroup = (g: ProjectGroup) => {
             :on-delete="onDelete"
             :on-rename="onRename"
             :on-pin="onPin"
+            :promotable="isTempConv(c)"
+            :on-promote="onPromote"
           />
         </div>
       </template>
@@ -302,6 +302,8 @@ const expandGroup = (g: ProjectGroup) => {
               :on-delete="onDelete"
               :on-rename="onRename"
               :on-pin="onPin"
+              :promotable="isTempConv(c)"
+              :on-promote="onPromote"
             />
             <button
               v-if="hiddenCount(p) > 0"

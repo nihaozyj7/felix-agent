@@ -416,7 +416,7 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	cfg := a.loadSettings()
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" {
-		return false, fmt.Errorf("未配置 API 密钥,请先在设置中填写")
+		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置 API 密钥,请先在设置中填写"))
 	}
 	baseURL := strings.TrimRight(cfg.APIServer, "/")
 	if baseURL == "" {
@@ -424,11 +424,11 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	}
 	model := resolveModel(a.CurrentModel(mainConv), cfg)
 	if model == "" {
-		return false, fmt.Errorf("未配置模型,请先在设置中添加")
+		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置模型,请先在设置中添加"))
 	}
 	ws, err := workspaceFor(mainConv)
 	if err != nil {
-		return false, err
+		return false, markStartFailed(m, mainConv, agentId, err)
 	}
 	// 取走未读来信作为本轮的输入;没有来信时首轮用派单原话,之后的轮次无事可做
 	msgs := m.unreadFor(mainConv, agentId)
@@ -440,16 +440,34 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 			return false, nil
 		}
 	}
-	m.setStatus(mainConv, agentId, collabStatusRunning, "开始分析")
+	// 运行态先落,再由状态宣告「正在跑」:反过来的话中间有一个
+	// 「status=running 但 runStart=0」的窗口,等待方会把它当成「收尾丢了」
+	// (见 collab_wait.go 的 collabAgentStalled)。
 	m.beginRun(mainConv, agentId)
+	m.setStatus(mainConv, agentId, collabStatusRunning, "开始分析")
 	m.addRound(mainConv, agentId)
 	m.setModelName(mainConv, agentId, model)
 	// 「每次请求都要留下痕迹」:面板的过程页从这里开始一条
 	m.logLine(mainConv, agentId, collabLogStart,
 		fmt.Sprintf("第 %d 轮开始 · 模型 %s", v.Rounds+1, model))
 	m.addTurn(mainConv, agentId, "user", prompt)
-	go a.collabRun(mainConv, v, prompt, cfg, ws, baseURL, apiKey, model)
+	safeGo("协同 agent 运行:"+v.Name, func() { a.collabRun(mainConv, v, prompt, cfg, ws, baseURL, apiKey, model) })
 	return true, nil
+}
+
+// markStartFailed 启动失败时把 agent 落到 error 并带回原错误。
+//
+// 不落 error 的话它会停在 idle(「待命」):主对话 agent_wait 时看不到任何失败信号,
+// 只能等满上限 —— 用户实测的「子 agent 一失败,主对话就卡死在那儿」有一半是这里:
+// 它甚至没跑起来(缺密钥/缺模型/工作区出错),而状态看起来只是「还没开始」。
+func markStartFailed(m *collabManager, mainConv, agentId string, err error) error {
+	if m == nil || err == nil {
+		return err
+	}
+	if v, ok := m.get(mainConv, agentId); ok && !collabTerminal(v.Status) {
+		m.setStatus(mainConv, agentId, collabStatusError, "启动失败:"+collabClip(err.Error(), 160))
+	}
+	return err
 }
 
 // collabRun 在后台跑一轮:调引擎、收事件、收尾(状态 + 正文入史 + 有新来信则再唤醒)。
@@ -458,6 +476,23 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 	requestId := fmt.Sprintf("collab-%s-%d", v.ID, time.Now().UnixNano())
 	host := &collabHost{app: a, mainConv: mainConv, agentId: v.ID}
 	m.bindRun(mainConv, v.ID, requestId, func() { a.engine.Stop(requestId) })
+
+	// 兜底收口:无论正常返回、提前 return 还是 panic,都必须把本轮运行态收掉并把
+	// 状态改出 running。否则面板上那张卡片永远转圈,而 agent_wait 会以为「它还在跑」
+	// 一直等下去 —— 用户报的「子 agent 失败后主对话永远阻塞」里,最难查的就是这条。
+	// closed 一旦为真就说明正常路径已经收过口(含「有新来信立刻再唤醒」),不能再插手改写状态。
+	closed := false
+	defer func() {
+		if closed {
+			return
+		}
+		m.endRun(mainConv, v.ID, "")
+		if cur, ok := m.get(mainConv, v.ID); ok && cur.Status == collabStatusRunning {
+			m.setStatus(mainConv, v.ID, collabStatusError, "运行中断:内部错误(可用 agent_retry 让它从中断处继续)")
+			a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status",
+				Status: collabStatusError, Text: "运行中断:内部错误"})
+		}
+	}()
 
 	req := agent.StreamRequest{
 		ConvId:    v.ID,
@@ -474,6 +509,7 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 
 	// 无论成功、失败还是被销毁,都要收掉本轮运行态(面板上的「已跑 Ns」与正文尾部)
 	elapsed := m.endRun(mainConv, v.ID, answer)
+	closed = true
 
 	cur, ok := m.get(mainConv, v.ID)
 	if !ok || cur.Status == collabStatusStopped {

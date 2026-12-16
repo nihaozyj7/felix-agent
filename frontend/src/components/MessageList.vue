@@ -23,6 +23,8 @@ const props = defineProps<{
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
   tokRate: number;
+  /** 当前流式回复的「当前速度」(token/秒,本次请求最近几秒的实时速率;0 = 此刻没在输出) */
+  liveTokRate: number;
   onSaveAttachment: (path: string) => void;
   /** 打开文件所在位置(工作区外交付文件用) */
   onRevealAttachment: (path: string) => void;
@@ -46,8 +48,7 @@ const containerRef = ref<HTMLDivElement | null>(null);
 const innerRef = ref<HTMLDivElement | null>(null);
 
 /* 当前阅读位置(下标)上报给父组件:右侧的对话位置指示器(ChatNavRail)据此画「已读/当前」刻度。
- * 口径:视口顶部往下 1/3 屏(最多 180px)落在哪条消息里,就算正在读哪一条——
- * 直接用视口顶部会把「刚翻过一屏、下一条只露出一行」判成已读,读数跳得太早。 */
+ * 口径见下方 activeIndex 的说明(视口在整段内容里的相对位置)。 */
 const emit = defineEmits<{ (e: 'progress', index: number): void }>();
 
 /* ---------- 滚动跟随 ----------
@@ -198,16 +199,25 @@ const padBottom = computed(() =>
   virtual.value ? Math.max(0, totalH.value - (offsets.value[range.value.end] ?? totalH.value)) : 0
 );
 
-/** 当前阅读位置的消息下标(见 emit 处的口径说明) */
+/** 当前阅读位置的消息下标(右侧位置指示器据此画「已读/当前」刻度,抽屉据此高亮)。
+ *
+ *  口径:视口在整段内容里的**相对位置**——贴顶 = 第一条,贴底 = 最后一条。
+ *
+ *  为什么不用「视口顶部往下 1/3 屏落在哪条消息里」:那条探针只在视口上部一小段里移动,
+ *  视口下半屏的内容永远够不到它。消息较少或窗口较大时(内容刚够一屏、甚至不足一屏),
+ *  整段对话里探针几乎不动,指示器于是永远停在第 2 根刻度上、滚到底也不动(用户实测:
+ *  「不管怎么滚,只有前面两个横杆在动」)。相对位置还跟「刻度等距排布」的视觉编码一致:
+ *  滚动多少,指针就走多少,不会「滚了一大段、指针没走几格」。 */
 const activeIndex = computed(() => {
   const n = props.messages.length;
   if (n === 0) return -1;
   const off = offsets.value;
-  /* 探针 = 视口顶部往下 1/3 屏(最多 180px),与 offsets 同一坐标系:offsets 是「相对内容
-   * 顶部」的距离,其中已含未渲染消息撑起的占位高度(padTop 正是由 offsets[start] 反推出来的),
-   * 而 scrollTop 量的也是同一条内容轴——所以**不能再减 padTop**,否则重复扣一次占位,
-   * 长对话里探针被拉回到前几条消息上(实测滚动到底仍停在第 4 条,刻度指示器永远卡在上半段)。 */
-  const probe = Math.max(0, viewTop.value + Math.min(viewH.value / 3, 180));
+  const total = totalH.value;
+  const maxScroll = total - viewH.value;
+  /* 内容不足一屏(含恰好一屏):没有可滚动的范围,整段都在视野里 → 位置就是最后一条 */
+  if (maxScroll <= 0.5) return n - 1;
+  /* 探针 = 按滚动比例折算回内容轴上的位置(0 → 内容顶部,1 → 内容底部) */
+  const probe = Math.min(total, Math.max(0, (viewTop.value / maxScroll) * total));
   /* 二分找「顶部 ≤ probe 的最后一条」:滚动时每条消息都算一次,长对话里别做线性扫描 */
   let lo = 0;
   let hi = n - 1;
@@ -579,6 +589,7 @@ watch(
           :enter-anim="enterIds.has(m.id)"
           :stream-rate="streamRate"
           :tok-rate="tokRate"
+          :live-tok-rate="liveTokRate"
           :on-save-attachment="onSaveAttachment"
         :on-reveal-attachment="onRevealAttachment"
           :on-read-attachment="onReadAttachment"

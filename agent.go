@@ -243,5 +243,5 @@ func (a *App) streamLLMWithTools(ctx context.Context, baseURL, apiKey, model, sy
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*llmResp, error) {
 	return agent.StreamLLM(ctx, a.llmHTTPClient(), baseURL, apiKey, model, system,
 		messages, tools, thinking, 0, round, 0, agentStreamIdleTime,
-		onThinkDelta, onThinkEnd, onTextDelta, onToolStart)
+		onThinkDelta, onThinkEnd, onTextDelta, onToolStart, nil)
 }

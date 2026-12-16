@@ -83,7 +83,8 @@ func TestAgentSendAndInboxTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agent_inbox: %v", err)
 	}
-	for _, want := range []string{"## 协同 agent", "写手", "待命", "三章写完了", "[report]"} {
+	// 状态行:测试环境没配密钥,agent_send 的唤起会失败 → 落「出错」(启动失败可见)
+	for _, want := range []string{"## 协同 agent", "写手", "出错", "三章写完了", "[report]"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("agent_inbox 缺 %q:\n%s", want, out)
 		}

@@ -144,17 +144,17 @@ func TestSaveConversationRejectsNullOverwrite(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-null-guard"
 	msgs := json.RawMessage(`[{"role":"user","content":"history"}]`)
-	if r := a.SaveConversation(conv, "标题", "", msgs); !r.Ok {
+	if r := a.SaveConversation(conv, "标题", "", "", msgs); !r.Ok {
 		t.Fatalf("首次保存失败: %+v", r)
 	}
-	if r := a.SaveConversation(conv, "标题", "", nil); r.Ok {
+	if r := a.SaveConversation(conv, "标题", "", "", nil); r.Ok {
 		t.Fatal("空快照应被拒绝")
 	}
 	if got := a.LoadConversation(conv); !strings.Contains(string(got.Messages), "history") {
 		t.Fatalf("已有历史被空快照覆盖: %s", got.Messages)
 	}
 
-	if r := a.SaveConversation(conv, "标题", "", json.RawMessage(`[]`)); !r.Ok {
+	if r := a.SaveConversation(conv, "标题", "", "", json.RawMessage(`[]`)); !r.Ok {
 		t.Fatalf("显式清空应允许: %+v", r)
 	}
 	if got := a.LoadConversation(conv); strings.TrimSpace(string(got.Messages)) != "[]" {
@@ -171,7 +171,7 @@ func TestCommitWorkspaceRejectsNullSnapshotButStillCommits(t *testing.T) {
 	if ws == "" {
 		t.Fatal("无工作区")
 	}
-	if r := a.SaveConversation(conv, "标题", "", json.RawMessage(`[{"role":"user","content":"keep"}]`)); !r.Ok {
+	if r := a.SaveConversation(conv, "标题", "", "", json.RawMessage(`[{"role":"user","content":"keep"}]`)); !r.Ok {
 		t.Fatalf("准备快照失败: %+v", r)
 	}
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1"), 0o644); err != nil {
@@ -241,7 +241,7 @@ func TestSaveConversationConcurrentAtomic(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			msgs := json.RawMessage(`[{"role":"user","content":"` + fmt.Sprintf("%d-", i) + big + `"}]`)
-			if r := a.SaveConversation(conv, fmt.Sprintf("标题%d", i), "", msgs); !r.Ok {
+			if r := a.SaveConversation(conv, fmt.Sprintf("标题%d", i), "", "", msgs); !r.Ok {
 				t.Errorf("并发保存失败: %+v", r)
 			}
 		}(i)

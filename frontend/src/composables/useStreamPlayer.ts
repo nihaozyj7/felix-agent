@@ -11,7 +11,7 @@ import type { ReplyStreamModel } from '../streamModel';
 import type { ChatMessage, ReplyStats, Seg } from '../types';
 import type { WailsStreamEvent, WailsUsage } from '../wails.d';
 import { nextStopAfter, scanBatchStops } from '../utils/sentences';
-import { recordSpeed, recordTokenRatio, tokenRatio } from '../utils/speed';
+import { argUnits, dropLegacyTokenCalibration, learnTokenRatio, outputUnits, recordSpeed, tokenRatio } from '../utils/speed';
 import { perfMark } from '../utils/perfProbe';
 
 /**
@@ -59,6 +59,17 @@ const SMOOTH_TAU_MS = 80;
 const SMOOTH_DONE_TAU_MS = 50;
 /** token 速率滑动窗口(ms):状态行 tok/s 的统计口径 */
 const TOKEN_RATE_WINDOW_MS = 60000;
+/** 气泡右下角「本次请求速度」的刷新间隔(ms) */
+const REQ_RATE_TICK_MS = 500;
+/** 认读数的最短时间跨度(ms):首个增量到达还不满 1 秒时,分子(B)还很小、
+ *  分母(S)也还很小,这个比值误差最大 —— 此时**不发布新值**,继续显示上一次读数。
+ *  这正是用户要的「不主动置为 ~、只在速度变化时更新」。 */
+const REQ_RATE_MIN_SPAN_MS = 1000;
+/** 显示迟滞:新算出的速度与当前显示值相差不足 max(2 t/s, 10%)时不刷新。
+ *  累计平均(B/S)在同一个请求里也会因为分片到达节奏有百分之几的摆动,
+ *  每 500ms 跟着变一次,看起来就是在闪。 */
+const REQ_RATE_MIN_DELTA = 2;
+const REQ_RATE_REL_DELTA = 0.1;
 
 export interface StreamPlayerOptions {
   /** 消息归属(写回时用) */
@@ -69,6 +80,13 @@ export interface StreamPlayerOptions {
   initialRate: number;
   /** 状态行 tok/s 显示值(由 App 持有,收尾时定格) */
   tokRate: Ref<number>;
+  /** 气泡右下角的「当前请求速度」(token/秒):**从本次请求首字到达算起的平均速度**;
+   *  分子 = 已到达的字符单位 × 该模型的换算比例(配置项 wrc-token-ratio,逐轮配对学习),
+   *  请求结束(该轮 usage 到达)时用真实 completionTokens 定稿冻结,界面继续显示这个读数
+   *  (不退回占位「~」,只有一次都没测到过时才是「~」)。整轮结束后界面改用真实
+   *  usage ÷ 总耗时算出的总平均速度(见 MessageItem 的 rateText),与状态行
+   *  「最近一分钟窗口速率」是两个用途。 */
+  liveTokRate: Ref<number>;
   /** 写回消息(patchMsg 绑定) */
   patch: (patch: Partial<ChatMessage>) => void;
   /** done 后的收尾:耗时落定 + 标题生成 + 自动 git 提交(带本次请求的用量与耗时) */
@@ -97,8 +115,14 @@ export interface StreamPlayer {
   abort: (ev: WailsStreamEvent) => void;
   /** 立即收尾(用户停止 / 异常):剩余内容瞬间全显 */
   fastFinish: () => void;
-  /** 实时速率采样(think/text 增量) */
-  sampleRate: (deltaLen: number, isText: boolean) => void;
+  /** 输出增量采样(思考/正文原文):累进本次请求的字符单位(= 速度分子),正文同时驱动播放节奏 */
+  sampleRate: (text: string, isText: boolean) => void;
+  /** 工具参数增量(只有字符数):同样计入本次请求的输出 token(参数的字符单位) */
+  sampleArgDelta: (chars: number) => void;
+  /** 本次模型请求结束(该轮 usage 到达):按**这一轮**真实 completionTokens 更新该模型的
+   *  换算比例,再用真实 token 定稿并冻结读数,界面保留它直到下一次请求测出新值。
+   *  realTokens 缺省时用估算值定稿。 */
+  endRequest: (realTokens?: number) => void;
   /** 是否已收尾(停止过) */
   isCompleted: () => boolean;
   /** 是否已收到 done/error(不再接收新事件) */
@@ -147,39 +171,126 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   let rateChars = 0; // 已计入播放速率采样的正文字符总数
   let ratePoints: Array<{ t: number; chars: number }> = [];
 
-  /* ---- 实时 token 速率(状态行「tok/s」) ----
-   * 真实 usage 只在回复结束时返回,流式中用「每模型 token/字符 比」把到达字符数换算
-   * 为估算 token,再按 TOKEN_RATE_WINDOW_MS 滑动窗口算「最近一分钟平均每秒 token 数」。 */
-  const tokRatio = tokenRatio(opts.model);
-  let tokChars = 0;
-  let tokPoints: Array<{ t: number; tok: number }> = [];
-  const recomputeTokRate = () => {
-    if (tokPoints.length < 2) return;
-    const a = tokPoints[0];
-    const b = tokPoints[tokPoints.length - 1];
-    const dt = (b.t - a.t) / 1000;
-    if (dt >= 1) opts.tokRate.value = (b.tok - a.tok) / dt;
+  /* ---- token 速率(状态行「tok/s」+ 气泡右下角「本次请求速度」) ----
+   * 口径(用户定的):S = 本次请求首个输出增量到达 → 现在;B = 这段期间已传输的
+   * **输出 token**(思考 + 正文 + 工具参数),速度 = B ÷ S。
+   *
+   * 流式过程拿不到真实 usage,所以 B 只能是「字符单位 × 该模型的换算比例」:
+   *  - 字符单位由 utils/speed 的 outputUnits 直接测量(中文等全角 1、其余 0.5),
+   *    与分词器无关,同一段文本永远是同一个值 —— 读数不会因为内容形态而乱跳;
+   *  - 换算比例是持久化配置项(wrc-token-ratio),每轮请求结束用**这一轮**的真实
+   *    completionTokens ÷ 本轮单位量更新(配对说明见 learnTokenRatio),
+   *    于是第一次预估用的也是「本模型学到过的比例」,而不是硬编码常数。
+   * 请求结束那一刻直接用真实 completionTokens 定稿并冻结,界面继续显示这个读数,
+   * 直到下一次请求测出新值 —— 不置 0、不退回占位「~」,空档期一律保持上一次读数。
+   *
+   * 两个用途分开:状态行 tokRate = 整个气泡最近一分钟的窗口平均(跨请求);
+   * 气泡右下角 liveTokRate = 本次请求的累计平均(工具循环里每轮各算各的)。 */
+  dropLegacyTokenCalibration();
+  /** 该模型当前的换算比例(每单位 token 数);学到新值后就地更新,下一轮起生效 */
+  let curRatio = tokenRatio(opts.model);
+  /** 状态行窗口:累计字符单位与采样点(换算 token 时用当前比例,比例更新后旧点也重算) */
+  let tokUnits = 0;
+  let tokPoints: Array<{ t: number; u: number }> = [];
+  /* 当前这次请求的计量:首字到达时刻(0 = 本次请求还没开始吐)、已到达的字符单位、
+   * 本轮锁定的换算比例(请求内不变,读数才平滑;学到的新比例下一轮生效) */
+  let reqStartAt = 0;
+  let reqUnits = 0;
+  let reqRatio = curRatio;
+  let reqActive = false;
+
+  /** 记一笔本次请求的输出(字符单位)与状态行窗口采样 */
+  const addUnits = (units: number, now: number) => {
+    if (units <= 0) return;
+    if (!reqActive) {
+      reqActive = true;
+      reqStartAt = now;
+      reqUnits = 0;
+      reqRatio = curRatio;
+    }
+    reqUnits += units;
+    tokUnits += units;
+    tokPoints.push({ t: now, u: tokUnits });
+    const tokCutoff = now - TOKEN_RATE_WINDOW_MS;
+    while (tokPoints.length > 1 && tokPoints[0].t < tokCutoff) tokPoints.shift();
   };
-  let tokTimer = window.setInterval(recomputeTokRate, 1000);
+
+  /** 本次请求的实时速度(token/秒)= 已到达的字符单位 × 本轮比例 ÷ 首字至今的秒数 */
+  const reqRate = (now: number): number => {
+    const sec = (now - reqStartAt) / 1000;
+    if (sec <= 0) return 0;
+    return (reqUnits * reqRatio) / sec;
+  };
+
+  /** 发布本次请求速度:样本够、且与当前显示值真的变了才刷新(见上面两条常量的注释) */
+  const publishReqRate = (now: number) => {
+    /* 请求之间的空档(等工具执行):读数原地冻结,不置 0、不退回「~」 */
+    if (!reqActive || reqStartAt <= 0) return;
+    if (now - reqStartAt < REQ_RATE_MIN_SPAN_MS) return;
+    const next = reqRate(now);
+    if (!Number.isFinite(next) || next <= 0) return;
+    const prev = opts.liveTokRate.value;
+    if (prev > 0 && Math.abs(next - prev) < Math.max(REQ_RATE_MIN_DELTA, prev * REQ_RATE_REL_DELTA)) return;
+    opts.liveTokRate.value = Math.max(1, Math.round(next));
+  };
+
+  const recomputeTokRate = () => {
+    const now = performance.now();
+    publishReqRate(now);
+    /* 状态行的「最近一分钟窗口速率」:单位量按当前比例换成 token 后算速率 */
+    if (tokPoints.length < 2) {
+      opts.tokRate.value = 0;
+      return;
+    }
+    const last = tokPoints[tokPoints.length - 1];
+    const a = tokPoints[0];
+    const span = (last.t - a.t) / 1000;
+    if (span >= 1) opts.tokRate.value = ((last.u - a.u) * curRatio) / span;
+  };
+  let tokTimer = window.setInterval(recomputeTokRate, REQ_RATE_TICK_MS);
   const stopTokTimer = () => {
     if (tokTimer) {
       window.clearInterval(tokTimer);
       tokTimer = 0;
     }
   };
+  /** 本次请求结束(该轮 usage 到达 / done):先用**这一轮**的真实 completionTokens
+   *  更新该模型的换算比例,再用真实 token 定稿本次读数并冻结。下一次增量到达即开始
+   *  新一次请求的计量。realTokens 是本轮真实输出 token(拿不到时退回估算值)。
+   *
+   *  这里是**唯一**的比例学习点:真实 token 与字符单位必须覆盖同一轮输出。
+   *  不要挪到整轮收尾(onPlayComplete)—— 那里只有最后一轮的 usage,而单位量是整轮
+   *  累计的,配对一错比例就整体偏小 N 倍(N = 本轮请求数),之后所有读数都差 N 倍。 */
+  const endRequest = (realTokens?: number) => {
+    if (reqActive && reqStartAt > 0) {
+      const span = performance.now() - reqStartAt;
+      const real = realTokens && realTokens > 0 ? realTokens : 0;
+      if (real > 0) {
+        curRatio = learnTokenRatio(opts.model, real, reqUnits);
+        /* 跨度太短的请求不更新读数(样本不足,算出来没有代表性) */
+        if (span >= REQ_RATE_MIN_SPAN_MS) {
+          opts.liveTokRate.value = Math.max(1, Math.round(real / (span / 1000)));
+        }
+      } else if (span >= REQ_RATE_MIN_SPAN_MS) {
+        const est = reqUnits * reqRatio;
+        if (est > 0) opts.liveTokRate.value = Math.max(1, Math.round(est / (span / 1000)));
+      }
+    }
+    reqActive = false;
+    reqStartAt = 0;
+    reqUnits = 0;
+  };
   opts.tokRate.value = 0;
+  opts.liveTokRate.value = 0;
 
-  const sampleRate = (deltaLen: number, isText: boolean) => {
-    if (deltaLen <= 0) return;
+  /** 输出增量(思考/正文):累进速度分子(字符单位),正文增量同时驱动播放节奏 */
+  const sampleRate = (text: string, isText: boolean) => {
+    if (!text) return;
     const now = performance.now();
-    /* token 估算采样(think+text 都算,窗口为最近一分钟) */
-    tokChars += deltaLen;
-    tokPoints.push({ t: now, tok: tokChars * tokRatio });
-    const tokCutoff = now - TOKEN_RATE_WINDOW_MS;
-    while (tokPoints.length > 1 && tokPoints[0].t < tokCutoff) tokPoints.shift();
-    /* 播放节奏只用正文增量估算 */
+    addUnits(outputUnits(text), now);
+    /* 播放节奏只用正文增量估算(思考不参与播放,算进来会让正文成坨蹦出) */
     if (!isText) return;
-    rateChars += deltaLen;
+    rateChars += text.length;
     ratePoints.push({ t: now, chars: rateChars });
     const cutoff = now - RATE_WINDOW_MS;
     while (ratePoints.length > 1 && ratePoints[0].t < cutoff) ratePoints.shift();
@@ -192,6 +303,12 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
         if (r >= 1) liveRate = Math.min(r, MAX_STREAM_RATE);
       }
     }
+  };
+
+  /** 工具参数增量(模型在写 write/edit 的参数):同样算输出 token,按长度折成字符单位 */
+  const sampleArgDelta = (chars: number) => {
+    if (chars <= 0) return;
+    addUnits(argUnits(chars), performance.now());
   };
 
   /* ---- 分批播放(严格段序,句/短句为一批) ---- */
@@ -359,12 +476,15 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
         lastTotalMs
       );
     }
-    /* 收尾:停止 token 速率采样,用真实 usage 校准「token/字符 比」并把状态行
-     * 的 tok/s 定格为本次回复的整体输出速率 */
+    /* 收尾:停止 token 速率采样,把状态行的 tok/s 定格为本次回复的整体输出速率
+     * (真实 completionTokens ÷ 后端总耗时)。换算比例的学习已经在每轮 endRequest 里
+     * 逐轮配对完成,这里不再重复记录 —— 拿最后一轮的 usage 去除整轮累计单位量会让比例
+     * 整体偏小 N 倍,是旧实现读数差几倍的根因。 */
     stopTokTimer();
+    /* 气泡右下角的「本次请求速度」到此不再变化(endRequest 已把它定稿冻结)。
+     * 整轮完全结束后界面改用「真实 completionTokens ÷ 后端总耗时」的总平均速度,
+     * 那份数据在消息的 stats 上,不再走这个 ref。 */
     if (lastUsage && lastTotalMs > 0 && lastUsage.completionTokens > 0) {
-      const outChars = segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length;
-      if (outChars > 0) recordTokenRatio(opts.model, lastUsage.completionTokens, outChars);
       opts.tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
     }
     opts.onFinished(stats); /* 耗时落定 + 标题生成 + git 提交 */
@@ -513,6 +633,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     clearIdleFinish();
     opts.clearStopHandle();
     stopTokTimer();
+    endRequest();
     cancelRender();
     if (playRaf) {
       cancelAnimationFrame(playRaf);
@@ -553,6 +674,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   const markDone = (evIn: WailsStreamEvent) => {
     const ev = shiftRound(evIn);
     finished = true;
+    /* 本轮请求到此结束:请求速度定稿冻结(工具循环里该轮 usage 已先一步结束时这里是空操作) */
+    endRequest();
     eventLog.push(ev);
     smodel = applyStreamEvent(smodel, ev);
     lastUsage = ev.usage;
@@ -581,6 +704,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     abort,
     fastFinish,
     sampleRate,
+    sampleArgDelta,
+    endRequest,
     isCompleted: () => playCompleted,
     isFinished: () => finished,
     markFinished: () => {

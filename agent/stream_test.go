@@ -57,7 +57,7 @@ func TestStreamLLMToolCallArgsAccumulate(t *testing.T) {
 		started[index] = name
 	}
 	resp, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-		StreamIdleTime, onThink, onThinkEnd, onText, onTool)
+		StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestStreamLLMIntegrityFlags(t *testing.T) {
 			defer srv.Close()
 			onThink, onThinkEnd, onText, onTool := noopStreamCBs()
 			resp, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0,
-				StreamIdleTime, onThink, onThinkEnd, onText, onTool)
+				StreamIdleTime, onThink, onThinkEnd, onText, onTool, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

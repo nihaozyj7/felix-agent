@@ -29,6 +29,25 @@ export function formatDuration(ms: number, tenths = false): string {
   return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分`;
 }
 
+/**
+ * 计时文本(紧凑秒表读数):「9:14:3」/「14:3」/「0:5」。
+ *
+ * 格式 = 时:分:秒,只有 ≥1 小时才带时,各段**不补零**(用户指定的 `9:14:3` 形态)。
+ * 与 formatDuration 的分工:那是给人读的自然语言(「1 分 20 秒」),适合正文;气泡右下角
+ * 「时钟图标 + 耗时」旁边还要报速率,要的是一眼能比、宽度稳定的读数,所以单列这个函数。
+ *
+ * 秒向下取整(秒表口径):向上取整会在 59.6s 时先跳到「1 分」,读数看起来倒回了。
+ *
+ * @param ms 毫秒(<=0 / 非法值返回「0:0」)
+ */
+export function formatHms(ms: number): string {
+  const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+}
+
 /** 保留 digits 位小数并去掉多余的 0(12.0 → 12,1.50 → 1.5) */
 function trimZero(n: number, digits: number): string {
   return String(Number(n.toFixed(digits)));

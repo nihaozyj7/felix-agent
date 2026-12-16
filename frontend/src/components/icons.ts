@@ -375,3 +375,22 @@ export const PinIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 
   h('path', { d: 'M9 3h6l-1 5 3.5 3.5H5.5L9 8z' }),
   h('path', { d: 'M12 11.5V21' }),
 ]);
+
+/* ============ 气泡右下角信息行图标组(SpeedIcon/ClockIcon)
+ * 与状态栏那组同口径:16 格 viewBox + 12px 显示 + 描边 2.4(有效线宽 1.8px)。
+ * 12px 下只放得下「一条主弧 + 一根指针」这种量级的图形,别再往里塞刻度线。
+ * 两个墨迹都控制在 2.2~13.8 之间(纵向中心 ≈ 8),与紧邻的 10px 数字居中对得上。 */
+
+/** 输出速率(速度表:上半弧 + 指针) */
+export const SpeedIcon = makeIcon(12, 12, '0 0 16 16', { ...base, 'stroke-width': 2.4 }, [
+  h('path', { d: 'M2.2 11.2a6.2 6.2 0 0 1 11.6 0' }),
+  h('path', { d: 'M8 11.2L11.1 6.6' }),
+  /* 圆心点必须填充:12px 下半径不足 1 单位(0.75px)的描边圆会被抗锯齿糊成灰 */
+  h('circle', { cx: 8, cy: 11.2, r: 1.3, fill: 'currentColor', stroke: 'none' }),
+]);
+
+/** 耗时(时钟:圆 + 时分针) */
+export const ClockIcon = makeIcon(12, 12, '0 0 16 16', { ...base, 'stroke-width': 2.4 }, [
+  h('circle', { cx: 8, cy: 8, r: 5.6 }),
+  h('path', { d: 'M8 4.6V8.2l2.6 1.6' }),
+]);

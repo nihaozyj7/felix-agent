@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 /* ---------------- 思考模式参数 ---------------- */
@@ -498,7 +499,8 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	messages []map[string]any, tools []map[string]any, thinking string, maxOutput int, round, attempt int,
 	idleTimeout time.Duration,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
-	onTextDelta func(segId, delta string), onToolStart func(index int, name string)) (*Resp, error) {
+	onTextDelta func(segId, delta string), onToolStart func(index int, name string),
+	onArgDelta func(chars int)) (*Resp, error) {
 
 	body := map[string]any{
 		"model":    model,
@@ -737,6 +739,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 					}
 				}
 				acc.Args.WriteString(tc.Function.Arguments)
+				/* 工具参数增量同样算「模型输出」:前端据它把这段算进速度分子,
+				 * 否则模型在写一个大文件的参数时速度读数会一路掉到 0(实测症状是闪烁)。 */
+				if onArgDelta != nil && tc.Function.Arguments != "" {
+					onArgDelta(utf8.RuneCountInString(tc.Function.Arguments))
+				}
 			}
 		}
 	}

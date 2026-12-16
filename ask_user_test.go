@@ -114,6 +114,34 @@ func TestAskUserForm(t *testing.T) {
 	}
 }
 
+// TestParseAskFormForcesAllowOther 每道选择题一律附带「其他…」自由输入,
+// 不取决于模型是否传 allowOther:模型给的选项常不可靠,用户必须能自己写答案。
+func TestParseAskFormForcesAllowOther(t *testing.T) {
+	out, err := parseAskForm(json.RawMessage(`{"questions":[
+		{"id":"a","title":"选方案","type":"single","options":["x","y"]},
+		{"id":"b","title":"标签","type":"multi","options":["p"],"allowOther":false},
+		{"id":"c","title":"名称","type":"text"}]}`))
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	var form struct {
+		Questions []askFormQuestion `json:"questions"`
+	}
+	if err := json.Unmarshal([]byte(out), &form); err != nil {
+		t.Fatalf("回解析失败: %v", err)
+	}
+	if len(form.Questions) != 3 {
+		t.Fatalf("题数 = %d,期望 3", len(form.Questions))
+	}
+	if !form.Questions[0].AllowOther || !form.Questions[1].AllowOther {
+		t.Fatalf("选择题应强制 AllowOther=true,got single=%v multi=%v",
+			form.Questions[0].AllowOther, form.Questions[1].AllowOther)
+	}
+	if form.Questions[2].AllowOther {
+		t.Fatal("text 题不应带 allowOther(输入框本来就能自由填写)")
+	}
+}
+
 // TestAskUserNoEngineTimeout ask_user 必须标记 NoTimeout:
 // 引擎对普通工具套 300s 硬超时,而用户填表可能更久——套上去会「用户没提交,
 // 工具却已被取消」,agent 自己继续跑,前端表单面板变成点不动的僵尸。
