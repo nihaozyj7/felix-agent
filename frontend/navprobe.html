@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!--
+  临时探针页(仅供 scripts/e2e-nav-rail.mjs 使用,不是应用入口):
+  单独渲染 MessageList + ChatNavRail,喂 10 条长度不等的假消息,
+  让脚本能真正滚动消息区、读出「阅读位置下标」与「哪根刻度是高亮的」。
+  不引入 App.vue,因此不需要 window.go(后端绑定)。
+-->
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>对话位置指示器探针</title>
+  </head>
+  <body class="bg-bg">
+    <div id="app" style="position: fixed; inset: 0"></div>
+    <script type="module" src="/src/navprobe.ts"></script>
+  </body>
+</html>
