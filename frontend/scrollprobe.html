@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<!--
+  临时探针页(仅供 scripts/e2e-smooth-scroll.mjs 使用,不是应用入口):
+  单独渲染 MessageList,喂 12 条假消息(> 虚拟滚动阈值 8,走真实的高度模型与补测路径),
+  让脚本能真的点「滚动到底部」/ 触发 scrollToMessage,并逐帧采样 scrollTop,
+  验证平滑跳转真的是「一段动画」而不是瞬移,且落点正确。
+  不引入 App.vue,因此不需要 window.go(后端绑定)。
+-->
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <title>平滑滚动探针</title>
+  </head>
+  <body class="bg-bg">
+    <div id="app" style="position: fixed; inset: 0"></div>
+    <script type="module" src="/src/scrollprobe.ts"></script>
+  </body>
+</html>
