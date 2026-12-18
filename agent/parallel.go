@@ -48,11 +48,11 @@ func prefetchReadOnly(host Host, actx context.Context, convId, requestId string,
 	for idx, tc := range calls {
 		name := tc.Function.Name
 		if !parallelSafeTool(name) || disabled[name] {
-			continue
+			break
 		}
 		tool, found := host.FindTool(name)
 		if !found {
-			continue
+			break
 		}
 		argsRaw := json.RawMessage(tc.Function.Arguments)
 		if len(argsRaw) == 0 || string(argsRaw) == "null" {
@@ -60,7 +60,7 @@ func prefetchReadOnly(host Host, actx context.Context, convId, requestId string,
 		}
 		// 权限不是「直接放行」就不预取(确认流程必须在主循环里走)
 		if allowed, _ := DecidePermissionArgs(tool, argsRaw, cfg, false); !allowed {
-			continue
+			break
 		}
 		callId := fmt.Sprintf("stream-%d-%d", round, idx)
 		ch := make(chan prefetchResult, 1)

@@ -656,7 +656,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     eventLog.push(ev);
     if (seq > 0 && seq < lastSeq) {
       // 乱序到达:按 seq 排序全量重放,保证段序列正确
-      smodel = replayEvents(eventLog);
+      smodel = replayEvents(eventLog, opts.initialSegments);
     } else {
       lastSeq = seq;
       smodel = applyStreamEvent(smodel, ev);

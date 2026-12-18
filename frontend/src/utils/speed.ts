@@ -47,15 +47,17 @@ function save(samples: SpeedSample[]) {
 export function recordSpeed(model: string, chars: number, ms: number): void {
   if (!model || chars <= 0 || ms <= 0) return;
   const samples = load();
-  samples.push({ model, chars, ms, t: Date.now() });
-  // 每模型只保留最近 MAX_PER_MODEL 条
+  // 新样本放最前:同一毫秒内(时间戳相同)稳定排序时也能保证它排在同时间旧样本之前
+  samples.unshift({ model, chars, ms, t: Date.now() });
+  // 每模型只保留 MAX_PER_MODEL 条:必须先按时间倒序再过滤——之前先过滤时,
+  // 已存数组是「新的在前」,新样本追加在末尾恰好是第 11 条被丢掉,历史从此不再更新。
   const seen: Record<string, number> = {};
   const filtered = samples
+    .sort((a, b) => b.t - a.t)
     .filter((s) => {
       seen[s.model] = (seen[s.model] || 0) + 1;
       return seen[s.model] <= MAX_PER_MODEL;
-    })
-    .sort((a, b) => b.t - a.t); // 新的在前
+    });
   save(filtered);
 }
 

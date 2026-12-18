@@ -280,9 +280,20 @@ const scheduleMeasure = () => {
  * 长对话里大部分消息只有估算高度,一次性 scrollTop = scrollHeight 会落在「虚高」
  * 位置,等它们进入视口拿到真实高度后又离底——表现就是「点一次只滚动一点点」。
  * 这里连续多帧「设置目标位置 → 读 scrollHeight」,直到布局稳定才停。 */
+/** 滚动循环的接管令牌:每次开始新的收敛/平滑循环就 +1,先前的循环下一帧自行退出
+ *  (两个循环同时写 scrollTop 会互相拉扯,表现就是视口在两地之间来回收缩) */
+let scrollSeq = 0;
 function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
   const el = containerRef.value;
   if (!el) return;
+  const token = ++scrollSeq;
+  // 接管进行中的平滑跳转:必须同时取消它的 rAF 并清掉 smoothActive,
+  // 否则旧回调在下一帧发现 token 变了直接 return,smoothActive 会永久卡在 true
+  smoothActive = false;
+  if (smoothRaf) {
+    cancelAnimationFrame(smoothRaf);
+    smoothRaf = 0;
+  }
   let frames = 0;
   let lastKey = Number.NaN;
   let stable = 0;
@@ -290,6 +301,7 @@ function settleScroll(compute: (el: HTMLDivElement) => number, maxFrames = 40) {
   let applied = -1;
   settling = true;
   const step = () => {
+    if (token !== scrollSeq) return; // 已被新的滚动循环接管
     /* 收敛滚动每帧都会把视口重新设到目标位置:用户此刻若正拖着滚动条往上翻,
      * 会被反复拉回底部(表现就是「怎么拖都翻不上去」)。检测到反向位移就中止收敛。 */
     if (applied >= 0 && el.scrollTop < applied - 4) {
@@ -325,6 +337,119 @@ const scrollToBottom = () => {
   settleScroll((el) => el.scrollHeight);
 };
 
+/* ---------- 平滑跳转(只给用户显式触发的跳转用) ----------
+ * 不要给滚动容器加 CSS `scroll-behavior: smooth`:本组件所有自动滚动都是「每帧直接写
+ * scrollTop」的收敛式循环(流式跟随、高度补测后的位置校正、展开详情锁位、settleScroll),
+ * 一旦全局平滑,每次赋值都会变成一段新动画 —— 循环下一帧读回的 scrollTop 只是动画中间值,
+ * 「高度 + 位置」的收敛判定立刻失真(表现:滚不到底、视口自己来回飘)。
+ * 也不用 scrollTo({behavior:'smooth'}):目标是每帧重读的(虚拟滚动下窗口平移会补测高度,
+ * 目标位置本身在动),而原生平滑只认调用那一刻算出的那一个目标。
+ * 平滑只用在两处显式跳转:点「滚动到底部」按钮、位置指示器 / 抽屉 / 搜索跳到某条消息。 */
+let smoothRaf = 0;
+let smoothActive = false;
+
+/** 缓动跑完后还剩的收尾帧上限(60fps 下约 1.5s):目标漂移不收敛时别无限循环 */
+const SMOOTH_MAX_FRAMES = 90;
+
+/** 平滑滚动到 compute 每帧给出的目标位置:先按初始距离折算时长做 ease-out,
+ *  缓动跑完并不等于到位(这段期间窗口平移会补测高度、目标还会挪),继续按同一目标
+ *  收敛到「连续两帧高度与位置都不变」为止。期间按程序化滚动处理(settling):
+ *  不跟随、不做位置校正;用户反向拖动立即中止,把控制权交还用户。 */
+function smoothScrollTo(compute: (el: HTMLDivElement) => number) {
+  const el = containerRef.value;
+  if (!el) return;
+  // 先取消上一段平滑动画(其回调看到 token 变了会直接返回,不能由它清状态)
+  if (smoothRaf) {
+    cancelAnimationFrame(smoothRaf);
+    smoothRaf = 0;
+  }
+  const token = ++scrollSeq;
+  const from = el.scrollTop;
+  const t0 = performance.now();
+  const dur = Math.min(460, Math.max(180, Math.abs(Math.max(0, compute(el)) - from) * 0.3));
+  let last = from;
+  /* 上一帧的内容总高度:用来区分「视口变靠上」是用户拖的,还是高度重算把 scrollTop 夹了 */
+  let lastH = el.scrollHeight;
+  let key = Number.NaN;
+  let stable = 0;
+  let frames = 0;
+  settling = true;
+  smoothActive = true;
+  const finish = (box: HTMLDivElement) => {
+    smoothRaf = 0;
+    smoothActive = false;
+    settling = false;
+    /* 动画期间 handleScroll 不翻转「是否在底部」(见那里的说明),这里按落点补一次;
+     * 落在底部附近就把跟随打开(跳到最新那条之后,流式内容还得继续跟着走) */
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    atBottom.value = nearBottom;
+    if (nearBottom) follow = true;
+  };
+  const step = (now: number) => {
+    smoothRaf = 0;
+    if (token !== scrollSeq) return; // 已被新的滚动循环接管(新循环已负责清理状态)
+    const box = containerRef.value;
+    if (!box) {
+      smoothActive = false;
+      settling = false;
+      return;
+    }
+    /* 用户反向拖动(视口比上一帧我们设置的位置更靠上)→ 中止,别把视口拽回来。
+     * 但内容总高度变了的那些帧不算:虚拟滚动会把刚进视口的消息从「估算高度」换成实测高度,
+     * 总高变了浏览器就会把 scrollTop 夹回去 —— 长对话里跳转时每帧都在发生,那不是用户拖的。
+     * (真用户拖滚动条时总高度不变,下一帧照样能认出来。) */
+    if (box.scrollTop < last - 4 && box.scrollHeight === lastH) {
+      smoothActive = false;
+      settling = false;
+      follow = false;
+      return;
+    }
+    lastH = box.scrollHeight;
+    const to = Math.max(0, compute(box));
+    const p = Math.min(1, (now - t0) / dur);
+    box.scrollTop = from + (to - from) * (1 - (1 - p) ** 3);
+    last = box.scrollTop;
+    syncViewport();
+    measure();
+    if (p >= 1) {
+      const k = box.scrollHeight + box.scrollTop;
+      if (Math.abs(k - key) < 1) {
+        if (++stable >= 2) {
+          finish(box);
+          return;
+        }
+      } else {
+        stable = 0;
+        key = k;
+      }
+    }
+    if (++frames > SMOOTH_MAX_FRAMES) {
+      finish(box);
+      return;
+    }
+    smoothRaf = requestAnimationFrame(step);
+  };
+  smoothRaf = requestAnimationFrame(step);
+}
+
+/** 中止进行中的平滑跳转(用户滚轮 / 触摸接管,控制权交还用户) */
+function abortSmooth() {
+  if (!smoothActive) return;
+  if (smoothRaf) cancelAnimationFrame(smoothRaf);
+  smoothRaf = 0;
+  smoothActive = false;
+  scrollSeq++;
+  settling = false;
+}
+
+/** 「滚动到底部」悬浮按钮:带动画滚到底(打开对话、发送消息那些自动到底仍是瞬时收敛) */
+const smoothScrollToBottom = () => {
+  follow = true;
+  /* 点下去就让按钮消失:动画期间 handleScroll 不更新 atBottom,留着按钮会一直悬在飞行的内容上 */
+  atBottom.value = true;
+  smoothScrollTo((el) => el.scrollHeight);
+};
+
 /** 把指定消息对齐到视口顶部(内容自上而下生长),同样用收敛式滚动多帧校正 */
 const alignMsgTop = (msgId: string, pad = 8) => {
   follow = true;
@@ -338,17 +463,32 @@ const alignMsgTop = (msgId: string, pad = 8) => {
   });
 };
 
-/** 跳转到指定消息(对话导航 / 搜索结果用):不在渲染窗口内时先把窗口挪过去 */
+/** 某条消息顶部在滚动内容里的位置(优先实测节点;虚拟滚动下还没挂载时退回高度模型) */
+const msgTop = (msgId: string, pad = 8): number => {
+  const el = containerRef.value;
+  if (!el) return 0;
+  const node = el.querySelector<HTMLElement>(`#msg-${CSS.escape(msgId)}`);
+  const raw = node
+    ? node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    : offsetOf(msgId);
+  return Math.max(0, raw - pad);
+};
+
+/** 跳转到指定消息(对话导航 / 搜索结果用):不在渲染窗口内时先把窗口挪过去,再平滑滚到它。
+ *  目标是每帧重读的(msgTop):跳转途中窗口跟着视口平移,沿途的消息会被挂载并补测高度,
+ *  高度模型随之变化,一次算好的目标落不到实处。 */
 const scrollToMessage = async (id: string) => {
   const idx = props.messages.findIndex((m) => m.id === id);
   if (idx < 0) return;
+  /* 跳到中间不是要「看最新内容」:先关跟随,落点是否跟随交给 handleScroll 按位置判定 */
+  follow = false;
   if (virtual.value) {
     /* 跳转目标是中间位置:先解除尾部锚定,再按偏移量把窗口挪过去 */
     tailAnchored.value = false;
     viewTop.value = Math.max(0, (offsets.value[idx] ?? 0) - OVERSCAN / 2);
     await nextTick();
   }
-  alignMsgTop(id);
+  smoothScrollTo(() => msgTop(id));
 };
 defineExpose({ scrollToMessage });
 
@@ -382,7 +522,9 @@ const handleScroll = () => {
   /* 锁定期内视口若离开了锁定位置,说明是用户自己滚的:立刻解锁,把控制权交还用户 */
   if (holdTop !== null && Math.abs(el.scrollTop - holdTop) > 2) releaseHold();
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-  atBottom.value = nearBottom;
+  /* 平滑跳转进行中不翻转「是否在底部」:飞到一半时 nearBottom 还是 false,
+   * 「滚动到底部」按钮会先闪出来、落到底又消失。落点由 smoothScrollTo 收尾时补一次。 */
+  if (!smoothActive) atBottom.value = nearBottom;
   /* 跟随底部时渲染窗口锚定尾部(与「底部在哪」的估算误差解耦);
    * 离开底部改用「视口顶部偏移」坐标系,按用户实际位置计算窗口 */
   tailAnchored.value = nearBottom;
@@ -401,11 +543,15 @@ const handleScroll = () => {
 /* 滚轮上滑 = 明确的用户意图,立即取消跟随 */
 const onWheel = (e: WheelEvent) => {
   releaseHold();
-  if (e.deltaY < 0) follow = false;
+  if (e.deltaY < 0) {
+    follow = false;
+    abortSmooth();
+  }
 };
 const onTouchMove = () => {
   releaseHold();
   follow = false;
+  abortSmooth();
 };
 
 /** 解除滚动位置锁定,并恢复浏览器的滚动锚定 */
@@ -484,6 +630,7 @@ onBeforeUnmount(() => {
   ro?.disconnect();
   ro = null;
   if (measureRaf) cancelAnimationFrame(measureRaf);
+  abortSmooth();
 });
 
 /* 渲染窗口变化后补测高度(窗口平移不改变总高度,ResizeObserver 不会触发);
@@ -613,7 +760,7 @@ watch(
       class="absolute left-1/2 -translate-x-1/2 bottom-3.5 w-[42px] h-[42px] rounded-full bg-status text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.35)] z-20 transition-[background-color,scale] hover:bg-[#2b8fd6] hover:scale-[1.06]"
       title="滚动到底部"
       aria-label="滚动到底部"
-      @click="scrollToBottom"
+      @click="smoothScrollToBottom"
     >
       <ArrowDownIcon />
     </button>

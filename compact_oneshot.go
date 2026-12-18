@@ -154,6 +154,5 @@ func parseStateSnapshot(raw string) (body string, tagged bool) {
 
 // contentOf 从 assistant 消息里取正文。
 func contentOf(m map[string]any) string {
-	s, _ := m["content"].(string)
-	return s
+	return messageContentText(m)
 }

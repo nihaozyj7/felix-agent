@@ -46,6 +46,13 @@ func TestInspectPath(t *testing.T) {
 	if r := a.InspectPath(exe); !r.IsExecutable {
 		t.Fatalf("exe 应标记可执行: %+v", r)
 	}
+	// Windows 尾部点/空格绕过写法也必须识别为 exe
+	if r := a.InspectPath(exe + "."); !r.IsExecutable {
+		t.Fatalf("尾部点的 exe 应仍标记可执行: %+v", r)
+	}
+	if r := a.InspectPath(exe + " "); !r.IsExecutable {
+		t.Fatalf("尾部空格的 exe 应仍标记可执行: %+v", r)
+	}
 }
 
 // 交付卡片上工作区外文件的「打开所在位置」:路径无效时必须报错

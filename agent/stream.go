@@ -718,6 +718,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 				if thinkSeg == "" {
 					thinkN++
 					thinkSeg = fmt.Sprintf("think-%d-%d", round, thinkN)
+					if attempt > 0 {
+						// 重试时思考段也要换 id,否则新 think_begin 被前端当重复忽略,
+						// 第二次尝试的思考会追加进失败尝试的思考段里
+						thinkSeg = fmt.Sprintf("think-%d-%d-r%d", round, thinkN, attempt)
+					}
 				}
 				if onThinkDelta != nil {
 					onThinkDelta(thinkSeg, d.Reasoning)

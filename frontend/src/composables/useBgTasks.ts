@@ -21,15 +21,20 @@ export function useBgTasks(convId: () => string) {
   const runningCount = computed(() => tasks.value.filter((t) => t.running).length);
 
   /** 拉一次当前对话的后台任务快照(浏览器预览模式无 window.go,静默跳过) */
+  let reqSeq = 0;
+
   const refresh = async (): Promise<void> => {
     const api = window.go?.main?.App;
     const id = convId();
+    const seq = ++reqSeq;
     if (!api?.ListBackgroundTasks || !id) {
       tasks.value = [];
       return;
     }
     try {
-      tasks.value = await api.ListBackgroundTasks(id);
+      const list = await api.ListBackgroundTasks(id);
+      if (seq !== reqSeq || id !== convId()) return;
+      tasks.value = list;
     } catch {
       /* 轮询失败不打扰用户:下一轮自愈 */
     }

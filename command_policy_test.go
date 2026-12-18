@@ -98,6 +98,14 @@ func TestBlockedCommandBanned(t *testing.T) {
 		`del /s /q C:\`,
 		"rmdir /s /q C:\\Users",
 		"rm -rf " + home,
+		"rm -rf /tmp/../",
+		`Remove-Item C:\Windows\System32\..\.. -Recurse -Force`,
+		`rd /s /q C:\foo\..`,
+		`del /s /q C:\foo\..`,
+		`Remove-Item C:\Windows. -Recurse -Force`,
+		`rd /s /q D:\`,
+		`Remove-Item D:\ -Recurse -Force`,
+		`Remove-Item $env:SystemDrive\ -Recurse -Force`,
 		"rm -rf --no-preserve-root /",
 		// 删库
 		`mysql -e "drop database prod"`,
@@ -170,7 +178,9 @@ func TestBlockedCommandPipeDeleteTarget(t *testing.T) {
 func TestDangerousDeleteTarget(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	bad := []string{"/", `C:\`, "C:", "*", ".", "..", "~", "%USERPROFILE%", home,
-		`C:\Windows`, `C:\Program Files`}
+		`C:\Windows`, `C:\Program Files`,
+		`C:\foo\..`, `C:\Windows\System32\..\..`, `C:\Windows.`, `D:\`, `d:`, `E:\`,
+		`$env:SystemDrive\`, `%SystemDrive%\`, `/tmp/../`}
 	good := []string{"", "temp.txt", "./dist", `C:\proj\app\build`, "node_modules", "/tmp/x"}
 	for _, s := range bad {
 		if !dangerousDeleteTarget(s) {

@@ -358,7 +358,14 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	e.streams[req.RequestId] = cancel
 	// 对话 → 正在运行的请求:引导注入按对话寻址(前端只持有对话 id)
 	e.convStream[req.ConvId] = req.RequestId
+	alreadyStopped := e.stopped[req.RequestId]
+	if alreadyStopped {
+		delete(e.stopped, req.RequestId)
+	}
 	e.mu.Unlock()
+	if alreadyStopped {
+		cancel()
+	}
 	defer func() {
 		e.mu.Lock()
 		delete(e.streams, req.RequestId)
@@ -408,7 +415,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	}
 	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
 	// 输出预留与可发送消息预算(见函数注释)。
-	reservedOutput := resolveOutputReserve(req.MaxOutputTokens)
+	// maxOutputTokens 是「本轮实际下发的 max_tokens」:运行中用户改设置或切模型后
+	// 会跟着 ContextOverrides / 模型切换更新,不再一直沿用请求开始时的快照。
+	maxOutputTokens := req.MaxOutputTokens
+	reservedOutput := resolveOutputReserve(maxOutputTokens)
 	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 	// 压缩阈值(%):请求快照为初值,每轮经宿主重读最新设置覆盖(见 contextOverrides.apply)。
 	thresholdPct := cfg.CompressThreshold
@@ -486,7 +496,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			// 内置窗口表取新模型自己的窗口(与前端同一张表),绝不沿用旧模型的值
 			// (旧窗口更大时会直接超出新模型上限,反之会过早压缩)。
 			ctxLimit = ResolveContextLimit(model)
-			reservedOutput = resolveOutputReserve(0)
+			// 旧模型的输出上限不能沿用到新模型:新模型未单独配置时不下发 max_tokens
+			maxOutputTokens = 0
+			reservedOutput = resolveOutputReserve(maxOutputTokens)
 			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 			host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
 				Model: model, Content: fmt.Sprintf("已切换模型:%s → %s", prevModel, model)})
@@ -507,6 +519,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 窗口的阈值线反复压缩)。返回值 <= 0 的项沿用请求解析值。
 		if oIn, oOut, oTh := host.ContextOverrides(model); oIn > 0 || oOut > 0 || oTh > 0 {
 			ctxLimit, reservedOutput, thresholdPct = (contextOverrides{oIn, oOut, oTh}).apply(ctxLimit, reservedOutput, thresholdPct)
+			if oOut > 0 {
+				maxOutputTokens = oOut
+			}
 			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
 		}
 		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
@@ -678,7 +693,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					attFirstMs = time.Since(attStart).Milliseconds()
 				}
 			}
-			resp, err = StreamLLM(ctx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, req.MaxOutputTokens, round, attempt, StreamIdleTime,
+			resp, err = StreamLLM(ctx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, maxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
@@ -849,6 +864,23 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		logRounds = round + 1
 		llmMs := time.Since(roundStart).Milliseconds()
 		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), llmMs)
+		// 本轮正文先闭合(无论下面走 length 报错、无工具收尾还是执行工具)
+		closeTextSeg()
+
+		/* 输出预算耗尽(finish_reason=length):上游是「max_tokens 用完才停」,
+		 * 不是模型说完了。以前只在「无工具调用」分支判断,带 tool_calls 的截断
+		 * (write 大文件时参数只写了一半)会被跳过检查、拿半截参数去执行工具。
+		 * 必须在工具调用分支之前统一判定:已生成内容全部保留,发 error 让用户
+		 * 调高输出上限后点「继续」原地重试;不自动重试。 */
+		if resp.FinishReason == "length" {
+			msg := outputLengthMessage(resp, maxOutputTokens)
+			e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
+			logFail = reqFailure{Kind: "output_length",
+				Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
+					resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, maxOutputTokens),
+				Round: round, Attempt: attemptsMade}
+			return
+		}
 
 		// 无工具调用 → 可能结束
 		if len(resp.ToolCalls) == 0 {
@@ -865,23 +897,6 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					messages = append(messages, assistantMsg)
 				}
 				continue
-			}
-
-			/* 输出预算耗尽(finish_reason=length):上游是「max_tokens 用完才停」,
-			 * 不是模型说完了。以前这里照常发 done,用户看到的是「干等几分钟后任务
-			 * 静默结束、一个字都没输出」(实测:思考吃光 32000 预算,正文 0 字),
-			 * 既不知道原因,也没法接着跑。改成 error:已生成内容全部保留(前端 abort
-			 * 走 fastFinish,段模型原样落盘),气泡下方挂常驻中断提示 +「继续」按钮,
-			 * 用户调高输出上限或换模型后可原地重试同一轮。
-			 * 不自动重试:思考预算由上游/网关决定,原样重发大概率再等一遍再撞同一堵墙。 */
-			if resp.FinishReason == "length" {
-				msg := outputLengthMessage(resp, req.MaxOutputTokens)
-				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
-				logFail = reqFailure{Kind: "output_length",
-					Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
-						resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, req.MaxOutputTokens),
-					Round: round, Attempt: attemptsMade}
-				return
 			}
 
 			content := strings.Join(textParts, "\n\n---\n\n")
@@ -920,10 +935,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		var roundToolMs, roundAskMs int64
 		// 同轮只读工具并行预取:见 agent/parallel.go。事件与消息仍由下面的循环
 		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。
-		prefetched := prefetchReadOnly(host, actx, req.ConvId, req.RequestId, round, resp.ToolCalls, cfg, disabled)
+		prefetched := map[string]chan prefetchResult{}
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil {
 				return
+			}
+			// 只预取「从当前调用开始、连续的一段」只读调用:前面的写/命令
+			// 已经按顺序执行完,不会让后面的 read 抢到它前面。
+			if _, ok := prefetched[tc.ID]; !ok && parallelSafeTool(tc.Function.Name) {
+				for id, ch := range prefetchReadOnly(host, actx, req.ConvId, req.RequestId, round, resp.ToolCalls[idx:], cfg, disabled) {
+					prefetched[id] = ch
+				}
 			}
 			callId := fmt.Sprintf("stream-%d-%d", round, idx)
 			toolName := tc.Function.Name

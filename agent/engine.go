@@ -18,6 +18,10 @@ type Engine struct {
 	// guidance 按 requestId 暂存待注入的引导文本。
 	convStream map[string]string
 	guidance   map[string][]string
+	// stopped 记录「在 runWith 注册请求之前就已被 Stop 的 requestId」:
+	// stop() 与 goroutine 调度赛跑时 Stop 会早于 e.streams[id] 写入,
+	// 没有这个闩锁那次取消就丢了,已销毁的协同 agent 会照样把整轮跑完。
+	stopped map[string]bool
 }
 
 // NewEngine 创建一个引擎实例。host 提供引擎所需的外部能力。
@@ -27,6 +31,7 @@ func NewEngine(host Host) *Engine {
 		streams:    map[string]context.CancelFunc{},
 		convStream: map[string]string{},
 		guidance:   map[string][]string{},
+		stopped:    map[string]bool{},
 	}
 }
 
@@ -41,6 +46,13 @@ func (e *Engine) SetBaseContext(ctx context.Context) {
 func (e *Engine) Stop(requestId string) {
 	e.mu.Lock()
 	cancel, ok := e.streams[requestId]
+	if !ok && requestId != "" {
+		// 请求还没注册:记下闩锁,runWith 注册时看到它立刻取消并返回
+		if len(e.stopped) > 1024 {
+			e.stopped = map[string]bool{} // 防御性上限:不应有这么多悬空 id
+		}
+		e.stopped[requestId] = true
+	}
 	e.mu.Unlock()
 	if ok {
 		cancel()

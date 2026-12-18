@@ -51,7 +51,10 @@ func (a *App) InspectPath(path string) PathInspect {
 		r.IsDir = true
 		return r
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
+	// Windows 会忽略文件名末尾的点与空格:evil.exe. / evil.exe(尾空格) 实际打开的
+	// 仍是 evil.exe。先剥掉尾部点/空格再取扩展名,否则可执行确认会被绕过。
+	base := strings.TrimRight(filepath.Base(path), ". ")
+	switch strings.ToLower(filepath.Ext(base)) {
 	case ".exe", ".com", ".msi", ".bat", ".cmd":
 		r.IsExecutable = true
 	}

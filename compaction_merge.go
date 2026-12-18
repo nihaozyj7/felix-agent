@@ -31,7 +31,7 @@ const summaryAppendReserve = 600
 
 // summaryText 取出摘要块消息的正文(去掉固定前缀标记)。
 func summaryText(m map[string]any) string {
-	c, _ := m["content"].(string)
+	c := messageContentText(m)
 	return strings.TrimSpace(strings.TrimPrefix(c, agent.SummaryMsgPrefix))
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -196,9 +197,11 @@ var destructiveCommands = map[string]bool{
 }
 
 // dangerousTargets 危险删除目标(小写、比较前会去掉尾部通配与分隔符)。
+// dangerousTargets 危险删除目标(小写、已归一化为 / 分隔、去尾斜杠);盘符根
+// (任意 X:\)由 isDriveRoot 另外判定,不在这里逐个枚举。
 var dangerousTargets = []string{
-	`c:`, `c:\windows`, `c:\program files`, `c:\program files (x86)`,
-	`c:\programdata`, `c:\users`, `c:\`,
+	`c:/windows`, `c:/program files`, `c:/program files (x86)`,
+	`c:/programdata`, `c:/users`, `c:`,
 	`/`, `/etc`, `/usr`, `/bin`, `/sbin`, `/var`, `/boot`, `/home`, `/root`, `/opt`,
 }
 
@@ -254,31 +257,96 @@ func dangerousDeleteHit(args []string, outerPaths []string) bool {
 	return false
 }
 
+// normalizeDangerTarget 把删除目标归一化成可比较的形式(小写、正斜杠、无尾斜杠):
+//   - 反斜杠统一成 /,按 path.Clean 消掉 . 与 ..(C:\foo\.. 与 C:\ 视为同一目标)
+//   - Windows 每段尾部会被系统忽略的点/空格先去掉(C:\Windows. 等同 C:\Windows)
+//   - 展开常见的环境变量简写(SystemDrive/USERPROFILE/HOME)
+func normalizeDangerTarget(raw string) string {
+	t := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"'`))
+	home, _ := os.UserHomeDir()
+	sysDrive := strings.TrimRight(os.Getenv("SystemDrive"), `\/`)
+	if sysDrive == "" {
+		sysDrive = "c:"
+	}
+	homeDrive := ""
+	if home != "" {
+		homeDrive = filepath.VolumeName(home)
+	}
+	t = strings.ReplaceAll(t, `${env:systemdrive}`, strings.ToLower(sysDrive))
+	t = strings.ReplaceAll(t, `$env:systemdrive`, strings.ToLower(sysDrive))
+	t = strings.ReplaceAll(t, `%systemdrive%`, strings.ToLower(sysDrive))
+	if home != "" {
+		lh := strings.ToLower(home)
+		t = strings.ReplaceAll(t, `${env:userprofile}`, lh)
+		t = strings.ReplaceAll(t, `$env:userprofile`, lh)
+		t = strings.ReplaceAll(t, `%userprofile%`, lh)
+		t = strings.ReplaceAll(t, `${home}`, lh)
+		t = strings.ReplaceAll(t, `$home`, lh)
+	}
+	if homeDrive != "" {
+		t = strings.ReplaceAll(t, `${env:homedrive}`, strings.ToLower(homeDrive))
+		t = strings.ReplaceAll(t, `$env:homedrive`, strings.ToLower(homeDrive))
+		t = strings.ReplaceAll(t, `%homedrive%`, strings.ToLower(homeDrive))
+	}
+	if t == "" {
+		return ""
+	}
+	t = strings.ReplaceAll(t, `\`, `/`)
+	segs := strings.Split(t, "/")
+	for i, s := range segs {
+		if s == "." || s == ".." {
+			continue
+		}
+		segs[i] = strings.TrimRight(s, " .")
+	}
+	t = path.Clean(strings.Join(segs, "/"))
+	return t
+}
+
+// isDriveRoot 判断归一化后的目标是否是任意盘符根(如 d:、e:)。
+func isDriveRoot(t string) bool {
+	if len(t) != 2 || t[1] != ':' {
+		return false
+	}
+	return t[0] >= 'a' && t[0] <= 'z'
+}
+
 // dangerousDeleteTarget 判断一个删除目标是否是「不可挽回」的位置:
 // 盘根、系统目录、用户主目录(及其上级)、当前目录/上级目录、裸通配符。
+// 先归一化(消 ..、尾部点/空格/通配符、展开常见环境变量)再比较,避免
+// C:\foo\.. 或 C:\Windows\System32\..\.. 这类写法绕过黑名单。
 func dangerousDeleteTarget(tok string) bool {
 	t := strings.ToLower(strings.Trim(strings.TrimSpace(tok), `"'`))
 	if t == "" {
 		return false
 	}
-	t = strings.TrimRight(t, `*?.`)
-	t = strings.TrimRight(t, `\/`)
-	if t == "" {
-		return true // 原本就是 / 、*、. 之类
+	// 原本就是 / 、*、. 之类(纯通配/点/分隔符)
+	if strings.Trim(t, "*?. \t/\\") == "" {
+		return true
 	}
 	switch t {
-	case "..", "~", "$home", "${home}", "$env:userprofile", "%userprofile%", "%homedrive%":
+	case "..", "~", "$home", "${home}", "$env:userprofile", "%userprofile%",
+		"$env:systemdrive", "%systemdrive%", "$env:homedrive", "%homedrive%":
+		return true
+	}
+	// 尾部通配符不影响目标(rm -rf C:\Windows\* 仍是删系统目录)
+	t = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(t), "*?"))
+	n := normalizeDangerTarget(t)
+	if n == "" {
+		return false
+	}
+	if n == "." || n == ".." || n == "/" || isDriveRoot(n) {
 		return true
 	}
 	for _, d := range dangerousTargets {
-		if t == d || t == strings.TrimRight(d, `\/`) {
+		if n == d {
 			return true
 		}
 	}
 	// 用户主目录本身、以及它上一级(C:\Users):删掉即丢光个人数据
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		h := strings.ToLower(filepath.Clean(home))
-		if t == h || t == strings.ToLower(filepath.Dir(h)) {
+		h := normalizeDangerTarget(home)
+		if n == h || n == path.Dir(h) {
 			return true
 		}
 	}

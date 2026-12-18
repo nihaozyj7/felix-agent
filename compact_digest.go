@@ -69,9 +69,46 @@ func digestCompactSegments(msgs []map[string]any, segs []compactSegment) string 
 }
 
 // digestMessage 把一条消息渲染成瘦身形式。
+// messageContentText 取一条消息的文本内容:普通消息 content 是 string;
+// 带图消息(agent.userMessageWithMedia)是 OpenAI vision 的 content 数组,
+// 这里把其中的 text part 拼起来返回——压缩/摘要/原话保留都靠它,不能再裸做 .(string)。
+func messageContentText(m map[string]any) string {
+	switch c := m["content"].(type) {
+	case string:
+		return c
+	case []map[string]any:
+		parts := make([]string, 0, len(c))
+		for _, p := range c {
+			if t, _ := p["type"].(string); t != "text" {
+				continue
+			}
+			if s, _ := p["text"].(string); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	case []any:
+		parts := make([]string, 0, len(c))
+		for _, raw := range c {
+			p, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if t, _ := p["type"].(string); t != "text" {
+				continue
+			}
+			if s, _ := p["text"].(string); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
+
 func digestMessage(m map[string]any, segID string) string {
 	role, _ := m["role"].(string)
-	content, _ := m["content"].(string)
+	content := messageContentText(m)
 	switch role {
 	case "user":
 		if agent.IsSummaryBlock(m) {

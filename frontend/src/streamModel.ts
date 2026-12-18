@@ -405,9 +405,11 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
 
 /* ---------- 按 seq 排序重放(乱序到达时由上层调用) ---------- */
 
-export function replayEvents(events: WailsStreamEvent[]): ReplyStreamModel {
+export function replayEvents(events: WailsStreamEvent[], initialSegments: Seg[] = []): ReplyStreamModel {
   const sorted = [...events].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-  return sorted.reduce(applyStreamEvent, emptyStreamModel());
+  // 「继续」等续写场景已有前序段落:重放只能在它们之上追加,不能从空模型重建
+  const base: ReplyStreamModel = { segments: initialSegments.map((s) => ({ ...s })), done: false };
+  return sorted.reduce(applyStreamEvent, base);
 }
 
 /* ---------- 段序列 → 文本(历史/持久化兼容) ---------- */

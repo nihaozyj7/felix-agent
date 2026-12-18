@@ -117,6 +117,10 @@ func (r *inlineResolver) resolve(rel string) (string, bool) {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return "", false // 拒绝符号链接,防指向工作区外的读取
 	}
+	// junction/其他 reparse point 在 Windows 上不置 ModeSymlink,用 Readlink 兜底
+	if _, lerr := os.Readlink(full); lerr == nil {
+		return "", false
+	}
 	return full, true
 }
 
@@ -127,8 +131,14 @@ func (r *inlineResolver) dirAllowedReal(dir string) bool {
 		return ok
 	}
 	ok := true
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		ok = pathInWorkspace(r.ws, real)
+	if r.ws != "" {
+		// EvalSymlinks 不解析 Windows junction,必须复用 resolveRealPath
+		// (EvalSymlinks + 逐级 Readlink 展开),否则 junction 目录会被当成工作区内。
+		if real, err := resolveRealPath(dir); err == nil {
+			ok = realPathInWorkspace(r.ws, real)
+		} else {
+			ok = false // fail-closed:真实路径解析失败不放行
+		}
 	}
 	r.dirAllowed[dir] = ok
 	return ok

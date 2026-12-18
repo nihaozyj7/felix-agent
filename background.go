@@ -44,6 +44,9 @@ const (
 type bgOutput struct {
 	mu  sync.Mutex
 	buf []rune
+	// dropped 已从头部丢弃的字符总数:offset 对外按「绝对字符偏移」计,
+	// 缓冲回绕后旧 offset 仍能落到现有 buf 的正确位置(而不是越界返回空)。
+	dropped int
 }
 
 func newBGOutput() *bgOutput { return &bgOutput{} }
@@ -60,6 +63,7 @@ func (o *bgOutput) Write(p []byte) (int, error) {
 		if oldDrop > len(o.buf) {
 			oldDrop = len(o.buf)
 		}
+		o.dropped += drop
 		rest := append([]rune(nil), o.buf[oldDrop:]...)
 		rest = append(rest, rs[drop-oldDrop:]...)
 		o.buf = rest
@@ -67,6 +71,25 @@ func (o *bgOutput) Write(p []byte) (int, error) {
 		o.buf = append(o.buf, rs...)
 	}
 	return len(p), nil
+}
+
+// ReadFrom 在**一次加锁**内取从 offset 到末尾的文本与新的绝对偏移。
+// offset 是绝对字符偏移(上次返回的 newOffset);若指向的旧内容已被环形缓冲
+// 挤掉,则从当前最早保留处开始返回(不丢后续新内容)。
+func (o *bgOutput) ReadFrom(offset int) (string, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if offset < 0 {
+		offset = 0
+	}
+	end := o.dropped + len(o.buf)
+	if offset < o.dropped {
+		offset = o.dropped
+	}
+	if offset > end {
+		offset = end
+	}
+	return string(o.buf[offset-o.dropped:]), end
 }
 
 // Len 当前缓冲字符数(也是"最新 offset")
@@ -170,7 +193,7 @@ func (t *bgTask) Command() string { return t.command }
 func (t *bgTask) StatusText() string { return t.statusText() }
 
 // ReadOutput 读取输出(offset 续读),返回文本与最新 offset。
-func (t *bgTask) ReadOutput(offset int) (string, int) { return t.output.Slice(offset), t.output.Len() }
+func (t *bgTask) ReadOutput(offset int) (string, int) { return t.output.ReadFrom(offset) }
 
 // ExitInfo 是否已退出与退出码。
 func (t *bgTask) ExitInfo() (bool, int) {

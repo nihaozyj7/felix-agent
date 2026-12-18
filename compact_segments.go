@@ -136,7 +136,7 @@ func renderCompactSegment(msgs []map[string]any, from, to int) string {
 	for i := from; i <= to && i < len(msgs); i++ {
 		m := msgs[i]
 		role, _ := m["role"].(string)
-		content, _ := m["content"].(string)
+		content := messageContentText(m)
 		switch role {
 		case "tool":
 			fmt.Fprintf(&b, "### 工具结果(call %v)\n%s\n\n", m["tool_call_id"], content)
@@ -188,7 +188,7 @@ func renderToolCallsForSegment(v any) string {
 // firstMeaningfulLine 取区间内第一条有实质内容的正文首行(摘要展示用)。
 func firstMeaningfulLine(msgs []map[string]any, from, to int) string {
 	for i := from; i <= to && i < len(msgs); i++ {
-		content, _ := msgs[i]["content"].(string)
+		content := messageContentText(msgs[i])
 		for _, line := range strings.Split(content, "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" {

@@ -95,6 +95,15 @@ var _ agent.Host = (*collabHost)(nil)
 // 面板要的是「在做什么 + 写了什么」——正文走节流后的 live 尾部,全文由 done 取回。
 func (h *collabHost) Emit(ev agent.StreamEvent) {
 	m := h.app.CollabManager()
+	/* 终态事件(done/error)上的 LostGuidance 是已经「标已读」却没被模型消费的引导:
+	 * 不在这里退回未读,收尾后的 hasUnread 就看不到它,消息会永久丢失。 */
+	if len(ev.LostGuidance) > 0 {
+		if n := m.markGuidanceUndelivered(h.mainConv, h.agentId, ev.LostGuidance); n > 0 {
+			for _, g := range ev.LostGuidance {
+				h.log(collabLogMsg, "引导未进入本轮(本轮已收尾),已放回信箱等下一轮处理:"+collabClip(g, 120), ev.Round)
+			}
+		}
+	}
 	switch ev.Kind {
 	case "start":
 		// 引擎不发 start(那是宿主 App 自己发给前端的),留一个兜底:有就记一行
@@ -443,9 +452,12 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	// 运行态先落,再由状态宣告「正在跑」:反过来的话中间有一个
 	// 「status=running 但 runStart=0」的窗口,等待方会把它当成「收尾丢了」
 	// (见 collab_wait.go 的 collabAgentStalled)。
-	m.beginRun(mainConv, agentId)
-	m.setStatus(mainConv, agentId, collabStatusRunning, "开始分析")
-	m.addRound(mainConv, agentId)
+	if !m.beginRunGuarded(mainConv, agentId, "开始分析") {
+		if cur, ok := m.get(mainConv, agentId); ok && cur.Status == collabStatusStopped {
+			return false, fmt.Errorf("协同 agent %s 已销毁", cur.Name)
+		}
+		return false, nil
+	}
 	m.setModelName(mainConv, agentId, model)
 	// 「每次请求都要留下痕迹」:面板的过程页从这里开始一条
 	m.logLine(mainConv, agentId, collabLogStart,
@@ -488,11 +500,19 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 		}
 		m.endRun(mainConv, v.ID, "")
 		if cur, ok := m.get(mainConv, v.ID); ok && cur.Status == collabStatusRunning {
-			m.setStatus(mainConv, v.ID, collabStatusError, "运行中断:内部错误(可用 agent_retry 让它从中断处继续)")
-			a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status",
-				Status: collabStatusError, Text: "运行中断:内部错误"})
+			if m.setStatus(mainConv, v.ID, collabStatusError, "运行中断:内部错误(可用 agent_retry 让它从中断处继续)") {
+				a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status",
+					Status: collabStatusError, Text: "运行中断:内部错误"})
+			}
 		}
 	}()
+
+	/* 启动与销毁赛跑:bindRun 之前就被 stop 的话,cancel 可能指向未注册的请求
+	 * (引擎侧有 Stop 闩锁兜底),这里在调引擎前再按状态确认一次,已销毁直接收手。 */
+	if cur, ok := m.get(mainConv, v.ID); !ok || cur.Status == collabStatusStopped {
+		closed = true
+		return
+	}
 
 	req := agent.StreamRequest{
 		ConvId:    v.ID,
@@ -515,6 +535,11 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 	if !ok || cur.Status == collabStatusStopped {
 		return // 用户已销毁:状态不再改写
 	}
+	// 轮次计数在「正常跑完一轮」时 +1(事件 agent_wait event=round = 跑完一轮):
+	// 之前放在 collabStart 起点,导致等待方在轮次刚开始时就命中、真正跑完时反而不命中。
+	if strings.TrimSpace(errText) == "" {
+		m.addRound(mainConv, v.ID)
+	}
 	if strings.TrimSpace(answer) != "" {
 		m.addTurn(mainConv, v.ID, "assistant", answer)
 	}
@@ -523,14 +548,15 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 		if errText != "" {
 			status, line = collabStatusError, "运行失败:"+collabClip(errText, 160)
 		}
-		m.setStatus(mainConv, v.ID, status, line)
-		m.logLine(mainConv, v.ID, collabLogStatus,
-			fmt.Sprintf("收尾 · 用时 %.1fs · 累计 %.1fs · 状态:%s", float64(elapsed)/1000,
-				float64(cur.ElapsedMs)/1000, collabStatusText(status)))
-		a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status", Status: status, Text: line})
+		if m.setStatus(mainConv, v.ID, status, line) {
+			m.logLine(mainConv, v.ID, collabLogStatus,
+				fmt.Sprintf("收尾 · 用时 %.1fs · 累计 %.1fs · 状态:%s", float64(elapsed)/1000,
+					float64(cur.ElapsedMs)/1000, collabStatusText(status)))
+			a.emitCollab(CollabEvent{ConvId: mainConv, AgentId: v.ID, Kind: "status", Status: status, Text: line})
+		}
 	}
-	// 收尾时又有新来信(await 期间主对话发的)→ 立刻再跑一轮
-	if m.hasUnread(mainConv, v.ID) {
+	// 收尾时又有新来信(await 期间主对话发的,或本轮未消费的引导)→ 立刻再跑一轮
+	if cur2, ok := m.get(mainConv, v.ID); ok && cur2.Status != collabStatusStopped && m.hasUnread(mainConv, v.ID) {
 		_, _ = a.collabStart(mainConv, v.ID)
 	}
 }

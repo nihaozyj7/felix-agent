@@ -462,6 +462,57 @@ func (m *collabManager) send(mainConv, from, to, kind, text string) (collabMsg, 
 	return msg, nil
 }
 
+// markGuidanceUndelivered 把「已标已读、却随终态事件 LostGuidance 退回」的引导
+// 消息重新标为未读:它们没能进入模型,不重新排回信箱就会永久丢失。
+// 返回重新标未读的条数。匹配按 send 注入时使用的同一渲染文本(collabIncomingText)。
+func (m *collabManager) markGuidanceUndelivered(mainConv, to string, texts []string) int {
+	if len(texts) == 0 {
+		return 0
+	}
+	// 先拷出候选(不在持锁时调 collabIncomingText:它会经 nameOf 再取锁)
+	m.mu.Lock()
+	st := m.load(mainConv)
+	cands := make([]collabMsg, 0, len(texts)+2)
+	for _, msg := range st.Mail {
+		if msg.To == to && msg.Read {
+			cands = append(cands, msg)
+		}
+	}
+	m.mu.Unlock()
+	want := make(map[string]int, len(texts))
+	for _, t := range texts {
+		want[t]++
+	}
+	mark := make(map[string]bool)
+	// 从最新往回找:同样文字的旧消息可能早已被消费过,要退的是最近被注入的那条
+	for i := len(cands) - 1; i >= 0; i-- {
+		c := cands[i]
+		txt := collabIncomingText(m, mainConv, c)
+		if want[txt] > 0 {
+			want[txt]--
+			mark[c.ID] = true
+		}
+	}
+	if len(mark) == 0 {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st = m.load(mainConv)
+	n := 0
+	for i := range st.Mail {
+		if mark[st.Mail[i].ID] && st.Mail[i].Read {
+			st.Mail[i].Read = false
+			n++
+		}
+	}
+	if n > 0 {
+		m.saveLocked(mainConv, st)
+		m.signalWaitersLocked()
+	}
+	return n
+}
+
 // markRead 把一条消息标记为已读(按 id)。
 func (m *collabManager) markRead(mainConv, msgId string) {
 	m.mu.Lock()
@@ -530,15 +581,23 @@ func (m *collabManager) hasUnread(mainConv, to string) bool {
 }
 
 // setStatus 更新状态/活动行(运行过程中由事件驱动)。
-func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) {
+func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.load(mainConv)
 	ag := findCollabAgent(st, agentId)
 	if ag == nil {
-		return
+		return false
 	}
 	prev := ag.Status
+	// stopped 是终态:后台收尾/重试等迟到的写入不能把已销毁的 agent 改回活跃态
+	if prev == collabStatusStopped && status != collabStatusStopped {
+		return false
+	}
+	// done 也是终态:模型已上报完成,收尾不能把它覆盖成 idle/error
+	if prev == collabStatusDone && status != collabStatusDone {
+		return false
+	}
 	ag.Status = status
 	if collabTerminal(status) && !collabTerminal(prev) {
 		ag.EndSeq++
@@ -549,6 +608,35 @@ func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) {
 	ag.UpdatedAt = time.Now().UnixMilli()
 	m.saveLocked(mainConv, st)
 	m.signalWaitersLocked()
+	return true
+}
+
+// beginRunGuarded 原子地检查状态并进入 running:已销毁/已完成/已在跑时返回 false,
+// 避免 collabStart 读状态 → 磁盘 I/O → 写 running 期间被并发 stop 覆盖。
+func (m *collabManager) beginRunGuarded(mainConv, agentId, lastLine string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.load(mainConv)
+	ag := findCollabAgent(st, agentId)
+	if ag == nil {
+		return false
+	}
+	switch ag.Status {
+	case collabStatusStopped, collabStatusDone, collabStatusRunning:
+		return false
+	}
+	now := time.Now()
+	ag.runStart = now.UnixMilli()
+	ag.liveText = ""
+	ag.RecentTools = nil
+	ag.Status = collabStatusRunning
+	if lastLine != "" {
+		ag.LastLine = lastLine
+	}
+	ag.UpdatedAt = now.UnixMilli()
+	m.saveLocked(mainConv, st)
+	m.signalWaitersLocked()
+	return true
 }
 
 // noteActivity 只更新活动行(不落盘:日志行更新频繁,落盘交给状态变更)。

@@ -380,15 +380,23 @@ func dropTrackedIgnored(repo *git.Repository) {
 	_ = repo.Storer.SetIndex(idx)
 }
 
-// snapshotMemoryFiles 暂存工作区里记忆文件的当前内容(不存在的文件不记录,表示「原本就没有」)
-func snapshotMemoryFiles(ws string) map[string][]byte {
+// snapshotMemoryFiles 备份工作区记忆文件的当前内容(仅当文件确实不存在时跳过;
+// 其他读取错误必须上报,否则 restoreMemoryFiles 会把「读取失败」误当成
+// 「原本不存在」而删掉用户的 AGENTS.md / MEMORY.md)。
+func snapshotMemoryFiles(ws string) (map[string][]byte, error) {
 	saved := make(map[string][]byte, len(memoryVCSExcluded))
 	for _, name := range memoryVCSExcluded {
-		if data, err := os.ReadFile(filepath.Join(ws, name)); err == nil {
+		data, err := os.ReadFile(filepath.Join(ws, name))
+		if err == nil {
 			saved[name] = data
+			continue
 		}
+		if os.IsNotExist(err) {
+			continue
+		}
+		return nil, fmt.Errorf("读取 %s 失败: %w", name, err)
 	}
-	return saved
+	return saved, nil
 }
 
 // restoreMemoryFiles 把暂存的记忆文件写回工作区:
@@ -940,6 +948,11 @@ func revertSafePath(rel string) bool {
 // 权限沿用磁盘上的现有权限位,目标不存在时才用提交里的 mode。
 func revertWriteBlob(ws string, rel string, blob object.Blob, mode filemode.FileMode) error {
 	dst := filepath.Join(ws, filepath.FromSlash(rel))
+	/* 回退写回同样要过真实路径校验:中间目录被换成 junction 指向工作区外时,
+	 * CreateTemp/Rename 会直接改写外部文件。 */
+	if err := secureWriteTarget(ws, dst); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -1030,8 +1043,13 @@ func revertSyncPaths(repo *git.Repository, ws string, wt *git.Worktree, headComm
 			if revertPathProtected(rel) || !revertSafePath(rel) {
 				continue
 			}
+			dst := filepath.Join(ws, filepath.FromSlash(rel))
+			/* 目标路径经符号链接/junction 指向工作区外时不删:回退只该动工作区内的文件 */
+			if serr := secureWriteTarget(ws, dst); serr != nil {
+				continue
+			}
 			_, _ = addWT.Remove(rel)
-			if rerr := os.Remove(filepath.Join(ws, filepath.FromSlash(rel))); rerr == nil {
+			if rerr := os.Remove(dst); rerr == nil {
 				deleted++
 				revertPruneDirs(ws, rel)
 			}
@@ -1178,7 +1196,10 @@ func (a *App) RevertWorkspaceCode(convId, hash string) RevertResult {
 	if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.ReferenceName(safeRef), headRef.Hash())); err != nil {
 		safeRef = "" // 记不下就继续:安全引用是兜底,不是回退的前置条件
 	}
-	saved := snapshotMemoryFiles(ws)
+	saved, snapErr := snapshotMemoryFiles(ws)
+	if snapErr != nil {
+		return RevertResult{Error: "回退未执行:无法备份记忆文件(" + snapErr.Error() + ")"}
+	}
 	savedPastes := snapshotPasteFiles(ws)
 	restored, deleted, err := revertSyncPaths(repo, ws, wt, headCommit, targetCommit)
 	restoreMemoryFiles(ws, saved)

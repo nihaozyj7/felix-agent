@@ -1427,6 +1427,9 @@ const sendPrompt = (
     }
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐批播放 */
     player.fastFinish();
+    /* fastFinish 按设计不走 onIdle,而停止前恢复的未消费引导已入队:
+     * 这里补一次 flushQueue,否则它们会永远留在队列里(或被下一条消息插队)。 */
+    nextTick(() => flushQueue(convId));
   };
   streamStops.set(convId, doStop);
   markConvStreaming(convId, true);

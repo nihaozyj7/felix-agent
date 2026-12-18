@@ -19,15 +19,19 @@ export function usePlanTasks(convId: () => string) {
   const plan = ref<WailsPlanSnapshot | null>(null);
 
   /** 拉一次快照(浏览器预览模式无 window.go,静默跳过) */
+  let reqSeq = 0;
+
   const refresh = async (): Promise<void> => {
     const api = window.go?.main?.App;
     const id = convId();
+    const seq = ++reqSeq;
     if (!api?.ReadPlanTasks || !id) {
       plan.value = null;
       return;
     }
     try {
       const snap = await api.ReadPlanTasks(id);
+      if (seq !== reqSeq || id !== convId()) return;
       plan.value = snap?.exists ? snap : null;
     } catch {
       /* 轮询失败不打扰用户:下一轮自愈 */
