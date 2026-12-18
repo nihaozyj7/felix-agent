@@ -343,11 +343,84 @@ const maxRequestPayloadBytes = 20 << 20
 // PayloadBytes 返回消息序列化后的字节数。
 // token 估算对图片按固定值计,看不出 base64 到底占了多大请求体,只能真的序列化一次。
 func PayloadBytes(messages []map[string]any) int {
-	b, err := json.Marshal(messages)
-	if err != nil {
-		return 0
+	return estimateJSONSize(messages)
+}
+
+func jsonStringSize(s string) int {
+	n := 2 // 两侧引号
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		switch b {
+		case '"', '\\', '\n', '\r', '\t', '\b', '\f':
+			n += 2
+		default:
+			if b < 0x20 {
+				n += 6 // \u00XX
+			} else {
+				n++
+			}
+		}
 	}
-	return len(b)
+	return n
+}
+
+// estimateJSONSize 递归估算 v 序列化为 JSON 的字节数(不分配大字符串)。
+func estimateJSONSize(v any) int {
+	switch t := v.(type) {
+	case nil:
+		return 4
+	case string:
+		return jsonStringSize(t)
+	case bool:
+		if t {
+			return 4
+		}
+		return 5
+	case map[string]any:
+		n := 2 // {}
+		first := true
+		for k, vv := range t {
+			if !first {
+				n++
+			}
+			first = false
+			n += jsonStringSize(k) + 1 + estimateJSONSize(vv)
+		}
+		return n
+	case []map[string]any:
+		n := 2
+		for i, vv := range t {
+			if i > 0 {
+				n++
+			}
+			n += estimateJSONSize(vv)
+		}
+		return n
+	case []any:
+		n := 2
+		for i, vv := range t {
+			if i > 0 {
+				n++
+			}
+			n += estimateJSONSize(vv)
+		}
+		return n
+	case []string:
+		n := 2
+		for i, s := range t {
+			if i > 0 {
+				n++
+			}
+			n += jsonStringSize(s)
+		}
+		return n
+	default:
+		b, err := json.Marshal(t)
+		if err != nil {
+			return 0
+		}
+		return len(b)
+	}
 }
 
 // hasMediaPart 判断 content parts 里是否含图片(纯 text part 不算)。
@@ -390,11 +463,14 @@ const EstimateImageTokens = 1024
 // 非 ASCII(中文等,1 字≈1 token)每字计 1;ASCII(约 4 字符≈1 token)按 ÷4 截断。
 func estimateTextTokens(s string) int {
 	cjk, ascii := 0, 0
-	for _, r := range s {
-		if r > 0x7f {
-			cjk++
-		} else {
+	// 按字节扫描:ASCII 字节直接计数;非 ASCII 只数 UTF-8 起始字节(续字节跳过),
+	// 等价于逐 rune 判断 >0x7f,但省掉解码与分支,长历史下少几次全量扫描的开销。
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x80 {
 			ascii++
+		} else if b&0xC0 != 0x80 {
+			cjk++
 		}
 	}
 	return cjk + ascii/4

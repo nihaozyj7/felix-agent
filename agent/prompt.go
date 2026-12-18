@@ -3,6 +3,7 @@ package agent
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"text/template"
 )
 
@@ -52,13 +53,24 @@ var promptVarPattern = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_]*)`)
 // text/template 对 map 缺失键(元素类型 any)会打印 <no value>,补齐后
 // 用户写错变量名只会得到空内容,不会污染注入给模型的文本。
 func fillMissingPromptVars(tpl string, vars map[string]any) map[string]any {
-	out := make(map[string]any, len(vars)+8)
+	names := make([]string, 0, 8)
+	for _, m := range promptVarPattern.FindAllStringSubmatch(tpl, -1) {
+		if len(m) > 1 {
+			names = append(names, m[1])
+		}
+	}
+	return fillMissingPromptVarsFrom(names, vars)
+}
+
+// fillMissingPromptVarsFrom 按已解析的变量名补齐空串(避免每次重跑正则)。
+func fillMissingPromptVarsFrom(names []string, vars map[string]any) map[string]any {
+	out := make(map[string]any, len(vars)+len(names))
 	for k, v := range vars {
 		out[k] = v
 	}
-	for _, m := range promptVarPattern.FindAllStringSubmatch(tpl, -1) {
-		if _, ok := out[m[1]]; !ok {
-			out[m[1]] = ""
+	for _, n := range names {
+		if _, ok := out[n]; !ok {
+			out[n] = ""
 		}
 	}
 	return out
@@ -67,16 +79,60 @@ func fillMissingPromptVars(tpl string, vars map[string]any) map[string]any {
 // RenderPromptTemplate 用 vars 渲染提示词模板。
 // 语法错误或执行失败返回 (空串, false),由调用方回落默认文本,
 // 避免用户写坏模板导致对话直接不可用。
-func RenderPromptTemplate(tpl string, vars map[string]any) (string, bool) {
+// compiledPrompt 解析后的提示词模板与模板里引用到的变量名。
+type compiledPrompt struct {
+	tpl  *template.Template
+	vars []string
+}
+
+var (
+	promptTplMu      sync.Mutex
+	promptTplCache   = map[string]*compiledPrompt{}
+	promptTplCacheSz = 256
+)
+
+// compilePrompt 按模板原文缓存 text/template 解析结果:提示词渲染在每轮会为每个
+// 工具/片段调用多次,之前每次都重新 Parse + 正则找变量,是每轮固定开销的大头。
+func compilePrompt(tpl string) (*compiledPrompt, bool) {
 	if strings.TrimSpace(tpl) == "" {
-		return "", false
+		return nil, false
 	}
+	promptTplMu.Lock()
+	if c, ok := promptTplCache[tpl]; ok {
+		promptTplMu.Unlock()
+		return c, true
+	}
+	promptTplMu.Unlock()
 	t, err := template.New("prompt").Option("missingkey=zero").Parse(tpl)
 	if err != nil {
+		return nil, false
+	}
+	matches := promptVarPattern.FindAllStringSubmatch(tpl, -1)
+	names := make([]string, 0, len(matches))
+	seen := make(map[string]bool, len(matches))
+	for _, m := range matches {
+		if len(m) > 1 && !seen[m[1]] {
+			seen[m[1]] = true
+			names = append(names, m[1])
+		}
+	}
+	c := &compiledPrompt{tpl: t, vars: names}
+	promptTplMu.Lock()
+	if len(promptTplCache) >= promptTplCacheSz {
+		promptTplCache = map[string]*compiledPrompt{}
+	}
+	promptTplCache[tpl] = c
+	promptTplMu.Unlock()
+	return c, true
+}
+
+func RenderPromptTemplate(tpl string, vars map[string]any) (string, bool) {
+	c, ok := compilePrompt(tpl)
+	if !ok {
 		return "", false
 	}
 	var sb strings.Builder
-	if err := t.Execute(&sb, fillMissingPromptVars(tpl, vars)); err != nil {
+	if err := c.tpl.Execute(&sb, fillMissingPromptVarsFrom(c.vars, vars)); err != nil {
 		return "", false
 	}
 	return strings.TrimSpace(sb.String()), true

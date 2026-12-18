@@ -112,12 +112,47 @@ func decodeWorkspaceIndex(data []byte) (map[string]string, error) {
 	return out, nil
 }
 
+// workspaceIndex 磁盘缓存:loadWorkspaceIndex 被高频调用(每次 workspaceFor /
+// workspaceIfRegistered,前端两个轮询每 3 秒各一次),之前每次都读盘+JSON 解析。
+// 按 index.json 的 mtime+size 失效;返回给调用方的是克隆 Map,避免调用方修改污染缓存。
+var (
+	wsIndexCacheMu sync.Mutex
+	wsIndexCache   struct {
+		valid      bool
+		path       string
+		sig        settingsFileSig
+		workspaces map[string]string
+	}
+)
+
+func cloneWorkspaceMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func invalidateWorkspaceIndexCache() {
+	wsIndexCacheMu.Lock()
+	wsIndexCache.valid = false
+	wsIndexCacheMu.Unlock()
+}
+
 func loadWorkspaceIndex() (*workspaceIndex, error) {
 	root, err := workspaceRoot()
 	if err != nil {
 		return nil, err
 	}
 	idx := &workspaceIndex{Workspaces: map[string]string{}, path: filepath.Join(root, workspaceIndexFile)}
+	sig := settingsSigOf(idx.path)
+	wsIndexCacheMu.Lock()
+	if wsIndexCache.valid && wsIndexCache.path == idx.path && wsIndexCache.sig.equal(sig) {
+		idx.Workspaces = cloneWorkspaceMap(wsIndexCache.workspaces)
+		wsIndexCacheMu.Unlock()
+		return idx, nil
+	}
+	wsIndexCacheMu.Unlock()
 	data, err := os.ReadFile(idx.path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -130,6 +165,12 @@ func loadWorkspaceIndex() (*workspaceIndex, error) {
 	workspaces, derr := decodeWorkspaceIndex(data)
 	if derr == nil {
 		idx.Workspaces = workspaces
+		wsIndexCacheMu.Lock()
+		wsIndexCache.valid = true
+		wsIndexCache.path = idx.path
+		wsIndexCache.sig = sig
+		wsIndexCache.workspaces = cloneWorkspaceMap(workspaces)
+		wsIndexCacheMu.Unlock()
 		return idx, nil
 	}
 	// 主文件损坏(截断/写坏):先记日志,再回读备份,绝不静默按空表处理
@@ -159,7 +200,11 @@ func (idx *workspaceIndex) save() error {
 	if old, rerr := os.ReadFile(idx.path); rerr == nil && len(old) > 0 && json.Valid(old) {
 		_ = atomicWriteFile(idx.path+".bak", old, 0o644)
 	}
-	return atomicWriteFile(idx.path, data, 0o644)
+	if err := atomicWriteFile(idx.path, data, 0o644); err != nil {
+		return err
+	}
+	invalidateWorkspaceIndexCache()
+	return nil
 }
 
 func (idx *workspaceIndex) get(convId string) (string, bool) {

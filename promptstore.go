@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"felix/agent"
 )
@@ -458,23 +460,81 @@ func promptOverridePath() (string, error) {
 
 // readPromptOverrideDocs 读并解析用户自定义文件;文件不存在返回空集合。
 // 解析失败返回错误(调用方回落默认,面板上则提示用户文件写坏了)。
+type promptOverrideCacheEntry struct {
+	path   string
+	exists bool
+	mod    time.Time
+	size   int64
+	docs   map[string]string
+}
+
+var (
+	promptVersion          atomic.Int64
+	promptOverrideCacheMu  sync.Mutex
+	promptOverrideCacheVal bool
+	promptOverrideCache    promptOverrideCacheEntry
+)
+
+// promptCacheVersion 提示词内容版本号:覆盖文件重载/写入时递增,供按 schema/模板的缓存失效。
+func promptCacheVersion() int64 { return promptVersion.Load() }
+
+func invalidatePromptOverrideCache() {
+	promptOverrideCacheMu.Lock()
+	promptOverrideCacheVal = false
+	promptOverrideCacheMu.Unlock()
+	promptVersion.Add(1)
+}
+
+func clonePromptDocs(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+// readPromptOverrideDocs 读取用户自定义文件;文件不存在返回空集合。
+// 读取/解析失败返回错误(调用方回退默认,并提示用户文件写坏了)。
+// 结果按 path + mtime + size 缓存:之前每次 promptText 都重新读盘并解析整份文档,
+// 每轮为几十个工具渲染描述会重复几十次。
 func readPromptOverrideDocs() (map[string]string, error) {
 	path, err := promptOverridePath()
 	if err != nil {
 		return map[string]string{}, err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
+	sig := settingsSigOf(path)
+	promptOverrideCacheMu.Lock()
+	if promptOverrideCacheVal && promptOverrideCache.path == path && promptOverrideCache.exists == sig.exists &&
+		(!sig.exists || (promptOverrideCache.size == sig.size && promptOverrideCache.mod.Equal(sig.mod))) {
+		docs := clonePromptDocs(promptOverrideCache.docs)
+		promptOverrideCacheMu.Unlock()
+		return docs, nil
+	}
+	promptOverrideCacheMu.Unlock()
+
+	data, rerr := os.ReadFile(path)
+	if rerr != nil {
+		if os.IsNotExist(rerr) {
+			empty := map[string]string{}
+			promptOverrideCacheMu.Lock()
+			promptOverrideCache = promptOverrideCacheEntry{path: path, exists: false, docs: empty}
+			promptOverrideCacheVal = true
+			promptOverrideCacheMu.Unlock()
+			promptVersion.Add(1)
 			return map[string]string{}, nil
 		}
-		return map[string]string{}, err
+		return map[string]string{}, rerr
 	}
-	docs, err := parsePromptDoc(string(data))
-	if err != nil {
-		return map[string]string{}, fmt.Errorf("自定义提示词文件格式有误: %v", err)
+	docs, perr := parsePromptDoc(string(data))
+	if perr != nil {
+		return map[string]string{}, fmt.Errorf("自定义提示词文件格式有误: %v", perr)
 	}
-	return docs, nil
+	promptOverrideCacheMu.Lock()
+	promptOverrideCache = promptOverrideCacheEntry{path: path, exists: true, mod: sig.mod, size: sig.size, docs: docs}
+	promptOverrideCacheVal = true
+	promptOverrideCacheMu.Unlock()
+	promptVersion.Add(1)
+	return clonePromptDocs(docs), nil
 }
 
 // writePromptOverrideDocs 把片段集合写回用户自定义文件(空集合视为删除文件)。
@@ -487,11 +547,13 @@ func writePromptOverrideDocs(docs map[string]string) error {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		invalidatePromptOverrideCache()
 		return nil
 	}
 	if err := os.WriteFile(path, []byte(serializePromptDoc(docs)), 0o644); err != nil {
 		return fmt.Errorf("写入自定义提示词文件失败: %v", err)
 	}
+	invalidatePromptOverrideCache()
 	return nil
 }
 

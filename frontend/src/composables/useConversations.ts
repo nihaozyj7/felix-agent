@@ -192,14 +192,20 @@ export function useConversations(opts: UseConversationsOptions) {
   };
 
   const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
-    opts.setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? { ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, ...patch } : m)) }
-          : c
-      ),
-    }));
+    opts.setChat((s) => {
+      /* 流式播放期间每帧都会调用这里:用下标定位 + slice 原地替换目标项,
+       * 避免每次 map 生成全部消息/对话的闭包与临时对象;未命中直接返回原状态。 */
+      const ci = s.conversations.findIndex((c) => c.id === convId);
+      if (ci < 0) return s;
+      const c = s.conversations[ci];
+      const mi = c.messages.findIndex((m) => m.id === msgId);
+      if (mi < 0) return s;
+      const messages = c.messages.slice();
+      messages[mi] = { ...messages[mi], ...patch };
+      const conversations = s.conversations.slice();
+      conversations[ci] = { ...c, messages };
+      return { ...s, conversations };
+    });
   };
 
   /** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */

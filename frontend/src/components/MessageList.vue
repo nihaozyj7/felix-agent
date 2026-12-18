@@ -107,8 +107,15 @@ const gapPx = ref(16);
  *  天然不准,只能靠多帧收敛去追;锚定尾部后窗口与底部位置解耦,首帧直接就是最终形态。 */
 const tailAnchored = ref(true);
 
-/** 实测高度(msgId → px);未测到的消息按正文量估算(见 estimateH) */
-const heights = reactive(new Map<string, number>());
+/** 实测高度(msgId → px);未测到的消息按正文量估算(见 estimateH)。
+ *  用普通 Map + Fenwick 树维护前缀和:流式时高度每帧只变末尾一条,
+ *  增删改与查询都是 O(log n),不再每帧重建 O(n) 的 itemH/offsets 数组。 */
+const heights = new Map<string, number>();
+let orderIds: string[] = [];
+let idPos = new Map<string, number>();
+let bit: number[] = [];
+let bitN = 0;
+const layoutVer = ref(0);
 const viewTop = ref(0);
 const viewH = ref(0);
 const virtual = computed(() => props.messages.length > THRESHOLD);
@@ -142,62 +149,128 @@ function estimateH(m: ChatMessage): number {
   return Math.min(EST_MAX, Math.max(EST_MIN, EST_BASE + lines * EST_LINE_H));
 }
 
-/** 每条消息占位高度(含间距) */
-const itemH = computed(() =>
-  props.messages.map((m) => (heights.get(m.id) ?? estimateH(m)) + gapPx.value)
-);
-/** 前缀偏移(offsets[i] = 第 i 条消息顶部相对内容顶部的距离) */
-const offsets = computed(() => {
-  const hs = itemH.value;
-  const o = new Array<number>(hs.length);
-  let acc = 0;
-  for (let i = 0; i < hs.length; i++) {
-    o[i] = acc;
-    acc += hs[i];
+/* ---------- 高度布局:Fenwick 树维护前缀和 ---------- */
+
+function itemBaseH(i: number): number {
+  const m = props.messages[i];
+  if (!m) return gapPx.value;
+  return (heights.get(m.id) ?? estimateH(m)) + gapPx.value;
+}
+
+function bitBuild() {
+  const msgs = props.messages;
+  const n = msgs.length;
+  orderIds = msgs.map((m) => m.id);
+  idPos = new Map(orderIds.map((id, i) => [id, i]));
+  bit = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    bit[i] += itemBaseH(i - 1);
+    const p = i + (i & -i);
+    if (p <= n) bit[p] += bit[i];
   }
-  return o;
-});
+  bitN = n;
+}
+
+function rebuildLayout() {
+  bitBuild();
+  layoutVer.value++;
+}
+
+// 消息条数/首尾 id 变化(追加、删除、切对话/恢复历史)时重建前缀树
+watch(
+  [() => props.messages.length, () => props.messages[0]?.id ?? '', () => props.messages[props.messages.length - 1]?.id ?? ''],
+  () => rebuildLayout(),
+  { immediate: true }
+);
+
+function ensureLayout() {
+  const n = props.messages.length;
+  if (bitN !== n) {
+    bitBuild();
+    return;
+  }
+  if (n > 0 && (orderIds[0] !== props.messages[0].id || orderIds[n - 1] !== props.messages[n - 1].id)) {
+    bitBuild();
+  }
+}
+
+function bitAdd(i0: number, delta: number) {
+  for (let i = i0 + 1; i <= bitN; i += i & -i) bit[i] += delta;
+}
+
+/** 前 count 条消息的总高度(prefix(count) 即第 count 条消息的顶部偏移) */
+function prefix(count: number): number {
+  let s = 0;
+  for (let i = Math.min(Math.max(count, 0), bitN); i > 0; i -= i & -i) s += bit[i];
+  return s;
+}
+
+function offsetAt(i: number): number {
+  return prefix(i);
+}
+
+/** 最大的 idx(count 语义,0..bitN)使 prefix(idx) <= target */
+function bitLargestLE(target: number): number {
+  let idx = 0;
+  let rem = target;
+  let step = 1;
+  while (step << 1 <= bitN) step <<= 1;
+  for (; step > 0; step >>= 1) {
+    const next = idx + step;
+    if (next <= bitN && bit[next] <= rem) {
+      idx = next;
+      rem -= bit[next];
+    }
+  }
+  return idx;
+}
+
 /** 内容总高度 */
 const totalH = computed(() => {
-  const o = offsets.value;
-  const hs = itemH.value;
-  return o.length ? o[o.length - 1] + hs[hs.length - 1] : 0;
+  layoutVer.value;
+  ensureLayout();
+  return prefix(bitN);
 });
 /** 当前渲染窗口 [start, end) */
 const range = computed(() => {
   const n = props.messages.length;
+  layoutVer.value;
+  gapPx.value;
+  tailAnchored.value;
+  viewTop.value;
+  viewH.value;
   if (!virtual.value || n === 0) return { start: 0, end: n };
-  /* 尾部锚定:从末尾往前累加高度,凑够「一屏 + OVERSCAN」为止——
-   * 打开对话即渲染最新消息(用户要看的就是结尾),不依赖尚未实测的高度估出「底部在哪」 */
+  ensureLayout();
+  /* 尾部锚定:按前缀和找到「末尾往前凑够一屏 + OVERSCAN」的起点(等价旧版从后累加) */
   if (tailAnchored.value) {
-    const hs = itemH.value;
     const need = Math.max(viewH.value, 0) + OVERSCAN;
-    let acc = 0;
-    let start = n;
-    while (start > 0 && acc < need) {
-      start--;
-      acc += hs[start];
-    }
+    let start = bitLargestLE(prefix(n) - need);
+    if (start > n - 1) start = n - 1;
     return { start, end: n };
   }
-  const off = offsets.value;
   const top = viewTop.value - OVERSCAN;
   const bottom = viewTop.value + viewH.value + OVERSCAN;
-  let start = 0;
-  while (start < n - 1 && off[start + 1] < top) start++;
-  let end = start;
-  while (end < n && off[end] < bottom) end++;
+  let start = bitLargestLE(top - 0.001);
+  if (start > n - 1) start = n - 1;
+  let end = bitLargestLE(bottom - 0.001);
+  if (end < start) end = start;
+  if (end > n) end = n;
   return { start, end };
 });
 const rendered = computed(() => props.messages.slice(range.value.start, range.value.end));
 /** 上方占位(减去一个间距:占位块自身也会分到一个间距) */
-const padTop = computed(() =>
-  virtual.value ? Math.max(0, (offsets.value[range.value.start] ?? 0) - gapPx.value) : 0
-);
+const padTop = computed(() => {
+  if (!virtual.value) return 0;
+  const st = range.value.start;
+  return Math.max(0, (st >= props.messages.length ? 0 : offsetAt(st)) - gapPx.value);
+});
 /** 下方占位 */
-const padBottom = computed(() =>
-  virtual.value ? Math.max(0, totalH.value - (offsets.value[range.value.end] ?? totalH.value)) : 0
-);
+const padBottom = computed(() => {
+  if (!virtual.value) return 0;
+  const end = range.value.end;
+  const total = totalH.value;
+  return Math.max(0, total - (end >= props.messages.length ? total : offsetAt(end)));
+});
 
 /** 当前阅读位置的消息下标(右侧位置指示器据此画「已读/当前」刻度,抽屉据此高亮)。
  *
@@ -211,7 +284,8 @@ const padBottom = computed(() =>
 const activeIndex = computed(() => {
   const n = props.messages.length;
   if (n === 0) return -1;
-  const off = offsets.value;
+  layoutVer.value;
+  ensureLayout();
   const total = totalH.value;
   const maxScroll = total - viewH.value;
   /* 内容不足一屏(含恰好一屏):没有可滚动的范围,整段都在视野里 → 位置就是最后一条 */
@@ -223,7 +297,7 @@ const activeIndex = computed(() => {
   let hi = n - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if ((off[mid] ?? Number.POSITIVE_INFINITY) <= probe) lo = mid;
+    if (prefix(mid) <= probe) lo = mid;
     else hi = mid - 1;
   }
   return lo;
@@ -240,8 +314,8 @@ const syncViewport = () => {
 
 /** 消息 id 的内容顶部偏移 */
 const offsetOf = (id: string): number => {
-  const i = props.messages.findIndex((m) => m.id === id);
-  return i < 0 ? 0 : offsets.value[i] ?? 0;
+  const i = idPos.get(id) ?? props.messages.findIndex((m) => m.id === id);
+  return i < 0 ? 0 : offsetAt(i);
 };
 
 /** 测量已渲染消息的真实高度(估算 → 实测),并校正滚动位置避免跳动 */
@@ -251,18 +325,28 @@ const measure = () => {
   const nodes = el.querySelectorAll<HTMLElement>('[data-mid]');
   if (nodes.length === 0) return;
   const anchorId = nodes[0].dataset.mid || '';
+  ensureLayout();
   const before = offsetOf(anchorId);
   let changed = false;
+  /* 先读完所有节点的 offsetHeight(避免边写边读的布局抖动),再统一更新 Fenwick */
+  const updates: { idx: number; delta: number }[] = [];
   nodes.forEach((nd) => {
     const id = nd.dataset.mid;
     if (!id) return;
     const h = nd.offsetHeight;
     if (h > 0 && Math.abs((heights.get(id) ?? -1) - h) > 1) {
+      const idx = idPos.get(id);
+      const m = idx === undefined ? undefined : props.messages[idx];
+      if (idx === undefined || !m) return;
+      const oldH = heights.get(id) ?? estimateH(m);
+      updates.push({ idx, delta: h - oldH });
       heights.set(id, h);
       changed = true;
     }
   });
   if (!changed) return;
+  for (const u of updates) bitAdd(u.idx, u.delta);
+  layoutVer.value++; // 一次批量更新,只触发一次下游重算(O(log n) 即可重算范围/占位)
   const after = offsetOf(anchorId);
   /* 锁定滚动位置期间不做校正(展开/收起详情导致的高度变化不该移动视口) */
   if (holdTop === null && !follow && !settling && after !== before) el.scrollTop += after - before;
@@ -485,7 +569,8 @@ const scrollToMessage = async (id: string) => {
   if (virtual.value) {
     /* 跳转目标是中间位置:先解除尾部锚定,再按偏移量把窗口挪过去 */
     tailAnchored.value = false;
-    viewTop.value = Math.max(0, (offsets.value[idx] ?? 0) - OVERSCAN / 2);
+    ensureLayout();
+    viewTop.value = Math.max(0, offsetAt(idx) - OVERSCAN / 2);
     await nextTick();
   }
   smoothScrollTo(() => msgTop(id));
@@ -497,6 +582,7 @@ watch(
   () => props.convId,
   () => {
     heights.clear();
+    rebuildLayout();
     enterIds.clear();
     measuredWindowKey = ''; // 新对话的渲染窗口要重新量一次
     /* 切对话先把「尾部锚定」打开:渲染窗口直接从末尾往前推,

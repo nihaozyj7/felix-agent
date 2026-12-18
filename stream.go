@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -16,9 +18,91 @@ type StreamRequest = agent.StreamRequest
 type Usage = agent.Usage
 type StreamEvent = agent.StreamEvent
 
-const streamEventTopic = "chat:stream"
+const (
+	streamEventTopic       = "chat:stream"
+	streamDeltaBatchWindow = 16 * time.Millisecond
+)
+
+type streamDeltaBatch struct {
+	items []StreamEvent
+	timer *time.Timer
+}
+
+/* 文本/思考增量合批:上游每个 SSE chunk 都回调一次,快模型每秒几十上百个 delta,
+ * 每个都经 Wails EventsEmit(JSON 序列化 + IPC),而前端播放器本来就按 rAF 批量重绘。
+ * 这里在真实运行时(emitHook == nil)把同一 segment 的 text_delta/think_delta 在
+ * 16ms 窗口内合并成一条;遇到任何非 delta 事件(think_end/text_end/done/error/tool_*)
+ * 先把待发增量按顺序冲出去,保证与其它事件的前后顺序不变。
+ * 测试走 emitHook 注入,保持逐条即时派发不变。 */
+var (
+	streamBatchMu sync.Mutex // 同时串行化缓冲与发射顺序(定时器与主循环并发)
+	streamBatches = map[string]*streamDeltaBatch{}
+)
+
+func (a *App) bufferStreamDelta(ev StreamEvent) {
+	streamBatchMu.Lock()
+	b := streamBatches[ev.RequestId]
+	if b == nil {
+		b = &streamDeltaBatch{}
+		streamBatches[ev.RequestId] = b
+	}
+	if n := len(b.items); n > 0 && b.items[n-1].Kind == ev.Kind && b.items[n-1].SegId == ev.SegId &&
+		b.items[n-1].ConvId == ev.ConvId && b.items[n-1].Round == ev.Round && b.items[n-1].Model == ev.Model {
+		b.items[n-1].Delta += ev.Delta
+	} else {
+		b.items = append(b.items, ev)
+	}
+	if b.timer == nil {
+		reqId := ev.RequestId
+		b.timer = time.AfterFunc(streamDeltaBatchWindow, func() { a.flushStreamDeltas(reqId) })
+	}
+	streamBatchMu.Unlock()
+}
+
+// flushStreamDeltas 把某请求待发的合并增量立即按顺序发出(调用方负责 streamBatchMu 之外/之内均可)。
+func (a *App) flushStreamDeltas(reqId string) {
+	streamBatchMu.Lock()
+	b := streamBatches[reqId]
+	if b == nil {
+		streamBatchMu.Unlock()
+		return
+	}
+	delete(streamBatches, reqId)
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	for i := range b.items {
+		a.emitStreamNow(b.items[i])
+	}
+	streamBatchMu.Unlock()
+}
 
 func (a *App) emitStream(ev StreamEvent) {
+	if a.emitHook != nil {
+		a.emitStreamNow(ev)
+		return
+	}
+	if (ev.Kind == "text_delta" || ev.Kind == "think_delta") && ev.RequestId != "" && ev.Delta != "" {
+		a.bufferStreamDelta(ev)
+		return
+	}
+	// 非增量事件:先冲出同一请求的待发增量,再发本事件,顺序与不合并时一致
+	streamBatchMu.Lock()
+	if b := streamBatches[ev.RequestId]; b != nil {
+		delete(streamBatches, ev.RequestId)
+		if b.timer != nil {
+			b.timer.Stop()
+		}
+		for i := range b.items {
+			a.emitStreamNow(b.items[i])
+		}
+	}
+	a.emitStreamNow(ev)
+	streamBatchMu.Unlock()
+}
+
+// emitStreamNow 立即派发单个事件(分配全局递增 seq)。
+func (a *App) emitStreamNow(ev StreamEvent) {
 	// 统一分配全局序号:任何 emit(含测试 emitHook 路径)都保证单调递增,
 	// 前端据此对事件日志排序/重放,乱序到达也能重建正确顺序
 	a.seqMu.Lock()

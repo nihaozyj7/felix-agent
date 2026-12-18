@@ -123,6 +123,8 @@ export function useChatStore() {
           const savedAt = typeof snap?.time === 'string' ? Date.parse(snap.time.replace(' ', 'T')) : NaN;
           if (cancelled) return;
           const prev = chat.value;
+          let loadedConv: Conversation | null = null;
+          let pureLoad = false;
           chat.value = {
             ...prev,
             conversations: prev.conversations.map((c) => {
@@ -134,7 +136,11 @@ export function useChatStore() {
                * 抢先给该对话发了消息时,内存里已是新时刻,旧快照不该把它盖回去。 */
               const freshSnap = !Number.isFinite(savedAt) || savedAt >= (c.updatedAt ?? 0);
               const timePatch = freshSnap && /^\d{2}:\d{2}$/.test(hhmm) ? { time: hhmm } : {};
-              if (c.messages.length === 0) return { ...c, messages: msgs, ...timePatch, ...updatedPatch };
+              if (c.messages.length === 0) {
+                pureLoad = true;
+                loadedConv = { ...c, messages: msgs, ...timePatch, ...updatedPatch };
+                return loadedConv;
+              }
               /* 用户已抢先写入:合并,内存消息按 id 优先 */
               const memIds = new Set(c.messages.map((m) => m.id));
               return {
@@ -145,6 +151,10 @@ export function useChatStore() {
               };
             }),
           };
+          /* 纯读盘恢复且内容与磁盘一致:登记为已保存,避免 restored 后的首轮
+           * persist 把每个对话全量重写一遍(启动时的 IPC/序列化/写盘大头)。
+           * 有内存合并的对话不登记,让它按需落盘。 */
+          if (pureLoad && loadedConv) lastSavedRef.set(id, loadedConv);
         } catch {
           /* ignore */
         } finally {
@@ -156,10 +166,13 @@ export function useChatStore() {
         await loadOne(ordered[0]); // 当前会话:立即
         if (cancelled) return;
       }
-      for (const id of ordered.slice(1)) {
+      /* 其余对话按小批恢复:每个空闲回调最多加载 BATCH 个(之前一次只加载 1 个,
+       * 对话多时要等几十秒才恢复完),同时避免一次性占用整帧。 */
+      const RESTORE_BATCH = 6;
+      for (let i = 1; i < ordered.length; i += RESTORE_BATCH) {
         await nextIdle();
         if (cancelled) return;
-        await loadOne(id);
+        await Promise.all(ordered.slice(i, i + RESTORE_BATCH).map((id) => loadOne(id)));
       }
       if (cancelled) return;
       restored.value = true;
@@ -202,6 +215,10 @@ export function useChatStore() {
     }
     for (const c of state.conversations) {
       if (pending.has(c.id)) continue; // 消息还没从磁盘读回:写盘会把历史覆盖成空对话
+      /* 流式输出期间不自动写盘:每帧 patch 会重置 400ms 防抖,但模型思考/等工具的
+       * 停顿超过 400ms 就会把整份大对话序列化 + 跨 IPC 写盘,造成卡顿。
+       * 收尾(streaming=false)、停止/出错都会触发新变更并显式 flush,不会丢数据。 */
+      if (c.messages?.some((m) => m.streaming)) continue;
       const prev = lastSavedRef.get(c.id);
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;

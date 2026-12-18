@@ -38,19 +38,6 @@ const props = defineProps<{
 /** 该对话是不是临时对话(工作区位于临时工作区根目录下,或还没有工作区) */
 const isTempConv = (c: Conversation): boolean => isTempWorkspace(c.workspace || '', props.workspaceRoot);
 
-/** 列表模式:按时间分组顺序预分组,只保留有内容的组(避免模板里重复 filter)。
- *  置顶的对话不进时间分组 —— 它们在顶部单独一个「置顶」分区里。 */
-const timeGroups = computed(() =>
-  GROUP_ORDER.map((g) => ({ name: g, items: props.conversations.filter((c) => !c.pinned && c.group === g) })).filter(
-    (x) => x.items.length > 0
-  )
-);
-
-/** 置顶的对话(两种展示模式都在列表顶部单独成区,不再出现在时间/项目分组里) */
-const pinnedConvs = computed(() => props.conversations.filter((c) => c.pinned));
-/** 未置顶的对话(时间分组与项目分组的输入) */
-const unpinnedConvs = computed(() => props.conversations.filter((c) => !c.pinned));
-
 /** 分组模式下每组最多直接展示的对话条数,超出的折叠成一行「展开剩下的 N 个对话」 */
 const GROUP_FOLD_LIMIT = 5;
 
@@ -76,37 +63,102 @@ interface ProjectGroup {
   items: Conversation[];
 }
 
-/** 分组模式:按对话的工作区归类成「项目」。
- *  - 工作区为空或落在临时工作区根目录下的 → 合并为一组「临时对话」;
- *  - 其余(用户在「打开文件夹」里选的真实文件夹)→ 一个文件夹一组,组名为文件夹名。
- *  组内对话按最后活动时刻倒序(最近活动的在最上),组之间按各自最新那条对话的时刻倒序排
- *  (临时组固定置顶)。 */
-const projectGroups = computed<ProjectGroup[]>(() => {
-  const list = unpinnedConvs.value;
-  const map = new Map<string, ProjectGroup>();
-  for (const c of list) {
+interface ProjectGroupBase {
+  key: string;
+  title: string;
+  path: string;
+  temp: boolean;
+  ids: string[];
+}
+
+interface SidebarLayout {
+  pinned: string[];
+  timeGroups: { name: string; ids: string[] }[];
+  groups: ProjectGroupBase[];
+}
+
+/* 流式输出时 App 每帧都替换 conversations 数组引用,但影响侧栏「分组/排序」的只有
+ * 少数几个字段。结构计算按这些字段做缓存,每帧只做一次 O(C) 的 id→最新对象映射,
+ * 不再每帧对全部对话反复 filter + 分组 + sort。 */
+const convById = computed(() => new Map(props.conversations.map((c) => [c.id, c])));
+const layoutKey = computed(
+  () =>
+    props.workspaceRoot +
+    '\u0000' +
+    props.conversations
+      .map((c) => [c.id, c.updatedAt ?? 0, c.pinned ? 1 : 0, c.group || '', (c.workspace || '').trim()].join('\u0001'))
+      .join('\u0002')
+);
+let layoutCacheKey = '';
+let layoutCache: SidebarLayout = { pinned: [], timeGroups: [], groups: [] };
+
+const layoutStructure = computed<SidebarLayout>(() => {
+  const key = layoutKey.value;
+  if (key === layoutCacheKey) return layoutCache;
+  layoutCacheKey = key;
+  const convs = props.conversations;
+  const pinned = convs.filter((c) => c.pinned).map((c) => c.id);
+  const timeGroups = GROUP_ORDER.map((g) => ({
+    name: g,
+    ids: convs.filter((c) => !c.pinned && c.group === g).map((c) => c.id),
+  })).filter((x) => x.ids.length > 0);
+
+  /* 分组模式:按工作区归类成「项目」,组内/组间都按最新活动时刻倒序 */
+  const byId = new Map(convs.map((c) => [c.id, c]));
+  const map = new Map<string, ProjectGroupBase>();
+  for (const c of convs) {
+    if (c.pinned) continue;
     const ws = (c.workspace || '').trim();
-    const key = normPath(ws);
+    const normKey = normPath(ws);
     const temp = isTempConv(c);
-    const groupKey = temp ? '' : key;
+    const groupKey = temp ? '' : normKey;
     let g = map.get(groupKey);
     if (!g) {
-      g = { key: groupKey, title: temp ? '临时对话' : baseNameOf(ws), path: temp ? '' : ws, temp, items: [] };
+      g = { key: groupKey, title: temp ? '临时对话' : baseNameOf(ws), path: temp ? '' : ws, temp, ids: [] };
       map.set(groupKey, g);
     }
-    g.items.push(c);
+    g.ids.push(c.id);
   }
-  /* 组内排序:时间新的在前,同一时刻按创建时刻兜底(避免相对顺序随渲染抖动) */
   for (const g of map.values()) {
-    g.items = [...g.items].sort((a, b) => convSortKey(b) - convSortKey(a) || idCreatedAt(b.id) - idCreatedAt(a.id));
+    g.ids.sort((ia, ib) => {
+      const a = byId.get(ia)!;
+      const b = byId.get(ib)!;
+      return convSortKey(b) - convSortKey(a) || idCreatedAt(ib) - idCreatedAt(ia);
+    });
   }
-  /* 组间排序:临时组置顶,其余按组内最新一条对话的时刻倒序 */
-  const newestOf = (g: ProjectGroup) => (g.items.length ? convSortKey(g.items[0]) : 0);
-  return [...map.values()].sort((a, b) => {
+  const newestOf = (g: ProjectGroupBase) => {
+    if (!g.ids.length) return 0;
+    const c = byId.get(g.ids[0]);
+    return c ? convSortKey(c) : 0;
+  };
+  const groups = [...map.values()].sort((a, b) => {
     if (a.temp !== b.temp) return a.temp ? -1 : 1;
     return newestOf(b) - newestOf(a);
   });
+  layoutCache = { pinned, timeGroups, groups };
+  return layoutCache;
 });
+
+const timeGroups = computed(() =>
+  layoutStructure.value.timeGroups.map((g) => ({
+    name: g.name,
+    items: g.ids.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c),
+  }))
+);
+
+const pinnedConvs = computed(() =>
+  layoutStructure.value.pinned.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c)
+);
+
+const projectGroups = computed<ProjectGroup[]>(() =>
+  layoutStructure.value.groups.map((g) => ({
+    key: g.key,
+    title: g.title,
+    path: g.path,
+    temp: g.temp,
+    items: g.ids.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c),
+  }))
+);
 
 /** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */
 const [collapsedGroups, setCollapsedGroups] = useLocalStorage<string[]>('wrc-collapsed-projects', []);

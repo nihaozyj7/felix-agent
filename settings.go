@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"felix/ctxlog"
@@ -338,10 +339,131 @@ func loadSettingsFromDir(dir string, defaults Settings) Settings {
 	return defaults
 }
 
+type settingsFileSig struct {
+	exists bool
+	mod    time.Time
+	size   int64
+}
+
+func settingsSigOf(path string) settingsFileSig {
+	st, err := os.Stat(path)
+	if err != nil {
+		return settingsFileSig{}
+	}
+	return settingsFileSig{exists: true, mod: st.ModTime(), size: st.Size()}
+}
+
+func (s settingsFileSig) equal(o settingsFileSig) bool {
+	if s.exists != o.exists {
+		return false
+	}
+	if !s.exists {
+		return true
+	}
+	return s.size == o.size && s.mod.Equal(o.mod)
+}
+
+// settingsCache loadSettings 的内存缓存:settings.json / .bak 的 mtime+size 变化即失效。
+// 之前每次调用都读盘 + 重新 JSON 解析 + 两次 DPAPI 解密(每轮模型请求会调用多次)。
+type settingsCacheEntry struct {
+	valid bool
+	dir   string
+	main  settingsFileSig
+	bak   settingsFileSig
+	cfg   Settings
+}
+
+var (
+	settingsCacheMu sync.Mutex
+	settingsCache   settingsCacheEntry
+)
+
+// cloneSettings 返回 Settings 的深拷贝:缓存对象会被多个调用方共享,切片/Map/指针
+// 字段若共用引用,调用方一改就污染缓存。
+func cloneSettings(s Settings) Settings {
+	c := s
+	c.Models = append([]string(nil), s.Models...)
+	c.VisionModels = append([]string(nil), s.VisionModels...)
+	c.DisabledTools = append([]string(nil), s.DisabledTools...)
+	c.DisabledSkills = append([]string(nil), s.DisabledSkills...)
+	c.SkillDirs = append([]string(nil), s.SkillDirs...)
+	if s.SettingsShortcut != nil {
+		sc := *s.SettingsShortcut
+		c.SettingsShortcut = &sc
+	}
+	if s.ModelContexts != nil {
+		m := make(map[string]ModelContext, len(s.ModelContexts))
+		for k, v := range s.ModelContexts {
+			m[k] = v
+		}
+		c.ModelContexts = m
+	}
+	if s.ToolPermissions != nil {
+		m := make(map[string]string, len(s.ToolPermissions))
+		for k, v := range s.ToolPermissions {
+			m[k] = v
+		}
+		c.ToolPermissions = m
+	}
+	if s.MCPServers != nil {
+		servers := make([]MCPServerConfig, len(s.MCPServers))
+		for i, sv := range s.MCPServers {
+			servers[i] = sv
+			servers[i].Args = append([]string(nil), sv.Args...)
+			if sv.Env != nil {
+				m := make(map[string]string, len(sv.Env))
+				for k, v := range sv.Env {
+					m[k] = v
+				}
+				servers[i].Env = m
+			}
+			if sv.Headers != nil {
+				m := make(map[string]string, len(sv.Headers))
+				for k, v := range sv.Headers {
+					m[k] = v
+				}
+				servers[i].Headers = m
+			}
+		}
+		c.MCPServers = servers
+	}
+	return c
+}
+
+// invalidateSettingsCache 在写入设置后调用,确保下一次读取拿到最新值。
+func invalidateSettingsCache() {
+	settingsCacheMu.Lock()
+	settingsCache = settingsCacheEntry{}
+	settingsCacheMu.Unlock()
+}
+
 func (a *App) loadSettings() Settings {
+	dir, derr := settingsDir()
+	if derr == nil {
+		mainSig := settingsSigOf(filepath.Join(dir, settingsFile))
+		bakSig := settingsSigOf(filepath.Join(dir, settingsBackupFile))
+		settingsCacheMu.Lock()
+		if settingsCache.valid && settingsCache.dir == dir &&
+			settingsCache.main.equal(mainSig) && settingsCache.bak.equal(bakSig) {
+			cfg := cloneSettings(settingsCache.cfg)
+			settingsCacheMu.Unlock()
+			return cfg
+		}
+		settingsCacheMu.Unlock()
+		cfg := computeSettingsFromDir(dir)
+		settingsCacheMu.Lock()
+		settingsCache = settingsCacheEntry{valid: true, dir: dir, main: mainSig, bak: bakSig, cfg: cloneSettings(cfg)}
+		settingsCacheMu.Unlock()
+		return cfg
+	}
+	return computeSettingsFromDir("")
+}
+
+// computeSettingsFromDir 真正读盘 + 解密 + 归一化(缓存未命中时走这里)。
+// dir 为空表示拿不到应用数据目录,直接按默认设置处理。
+func computeSettingsFromDir(dir string) Settings {
 	cfg := defaultSettings()
-	dir, err := settingsDir()
-	if err == nil {
+	if dir != "" {
 		cfg = loadSettingsFromDir(dir, cfg)
 	}
 	// 密钥:DPAPI 密文解密供内存使用(解密失败说明密文损坏/跨用户读取,置空密钥,
@@ -517,6 +639,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	if err := atomicWriteFile(path, data, 0o644); err != nil {
 		return err
 	}
+	invalidateSettingsCache()
 	// 落盘成功后再清理:本次保存的模型列表已不含的模型,不能再留在「运行中切换」
 	// 记录里(见 pruneConvModels 注释:残留会让工具循环切回已删除的模型)。
 	a.pruneConvModels(cfg.Models)

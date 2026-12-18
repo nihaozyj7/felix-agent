@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"felix/agent"
@@ -45,6 +46,43 @@ func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]a
 	return a.toolSchemasFor(disabled, model, false)
 }
 
+// builtinTool schemas 缓存:每轮 ToolSchemas 都会为全部内置工具渲染描述 + 反序列化
+// Schema;同 view/提示词版本下结果不变,缓存后每轮只做过滤/克隆。
+type builtinSchemaCacheKey struct {
+	vision  bool
+	helper  string
+	shell   string
+	version int64
+}
+
+var (
+	builtinSchemaCacheMu sync.Mutex
+	builtinSchemaCache   = map[builtinSchemaCacheKey][]map[string]any{}
+)
+
+func builtinSchemasCached(view agent.ToolView) []map[string]any {
+	key := builtinSchemaCacheKey{
+		vision:  view.VisionCapable,
+		helper:  view.HelperModel,
+		shell:   shellToolName(),
+		version: promptCacheVersion(),
+	}
+	builtinSchemaCacheMu.Lock()
+	if cached, ok := builtinSchemaCache[key]; ok {
+		builtinSchemaCacheMu.Unlock()
+		return cached
+	}
+	builtinSchemaCacheMu.Unlock()
+	schemas := builtinToolSchemasFor(view)
+	builtinSchemaCacheMu.Lock()
+	if len(builtinSchemaCache) > 32 {
+		builtinSchemaCache = map[builtinSchemaCacheKey][]map[string]any{}
+	}
+	builtinSchemaCache[key] = schemas
+	builtinSchemaCacheMu.Unlock()
+	return schemas
+}
+
 // toolSchemasFor 组装工具 schema。forCollab 表示调用方是协同 agent:
 // 两侧能看到的协同工具不同(主对话不该看到 agent_ask/agent_report,
 // 协同 agent 不该看到派单类),两张表见 collab_run.go。
@@ -56,7 +94,7 @@ func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab b
 		HelperModel:   cfg.VisionHelperModel,
 	}
 	tools := make([]map[string]any, 0)
-	for _, t := range builtinToolSchemasFor(view) {
+	for _, t := range builtinSchemasCached(view) {
 		name, _ := t["function"].(map[string]any)["name"].(string)
 		if disabled[name] {
 			continue
