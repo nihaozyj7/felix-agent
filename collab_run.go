@@ -40,6 +40,8 @@ var collabMainOnlyTools = map[string]bool{
 	"agent_retry": true,
 	// 等待也只给主对话:两个协同 agent 互相等会一起卡死,协同之间一律走异步信箱
 	"agent_wait": true,
+	// 任务清单属于主对话:协同 agent 共享工作区但不能改主对话的 plan.md
+	"plan": true,
 }
 
 // collabAgentOnlyTools 只有协同 agent 能用的工具:向主对话提问与上报。

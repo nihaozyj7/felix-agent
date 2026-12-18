@@ -72,8 +72,9 @@ var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。
 // 目录结构约定为 assets/skills/<技能名>/<文件名>:SKILL.md 是正文,其余是附属资源。
-// 支持一层子技能:assets/skills/<技能名>/<子技能名>/SKILL.md,落地后子技能是父技能
-// 目录下的子目录(见 scanSkills),表里的 key 统一用相对路径(如 coding/new-project)。
+// 扫描机制仍支持一层子技能(assets/skills/<技能名>/<子技能名>/SKILL.md),
+// 但内置技能已拆成两个独立一级技能(new-project / existing-project),不再使用嵌套。
+// 表里的 key 统一用相对路径。
 func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 	skills := map[string]string{}
 	extras := map[string]map[string][]byte{}
@@ -112,23 +113,29 @@ func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 	return skills, extras
 }
 
-// retiredBuiltinSkills 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文。
+// retiredBuiltinSkills 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文列表。
 //
-// 退役不等于「用户手里的文件凭空消失」:清理规则是仅当文件内容与该历史正文完全一致
+// 退役不等于「用户手里的文件凭空消失」:清理规则是仅当文件内容与某个历史正文完全一致
 // (即用户从未编辑)时才删除该技能目录;用户改动过的一律保留,并可在设置界面手动停用。
 //
-// explore 的退役理由见 builtinSkills 上方注释与 docs/promptlab/README.md:
-// 纪律已常驻 system prompt,再用 use_skill 加载属于重复计费。
-var retiredBuiltinSkills = map[string]string{
-	"explore": `---
-name: explore
-description: 代码库探索与信息压缩协议。当问题需要先读多个文件才能回答(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」「这个配置项怎么生效」),或需要摸清陌生项目/模块结构时,务必先用 use_skill 加载本技能。
----
-# 探索纪律
+// 退役记录:
+//   - explore 的退役理由见 builtinSkills 上方注释与 docs/promptlab/README.md:
+//     纪律已常驻 system prompt,再用 use_skill 加载属于重复计费。
+//   - coding 已拆分为 new-project / existing-project 两个独立技能,plan.md 约定迁入
+//     plan 工具;历史版本全部登记在此,未编辑过的旧 coding 目录(含旧子技能与 ANALYSIS.md)
+//     会被整体清理。
+const exploreSkillLegacy = "---\n" +
+	"name: explore\n" +
+	"description: 代码库探索与信息压缩协议。当问题需要先读多个文件才能回答(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」「这个配置项怎么生效」),或需要摸清陌生项目/模块结构时,务必先用 use_skill 加载本技能。\n" +
+	"---\n" +
+	"# 探索纪律\n" +
+	"\n" +
+	"- 先用 grep / glob 定位,再 read 传 start_line/end_line 只读命中区间;不要整读文件。\n" +
+	"- 回复只写结论(尽量 ≤10 行),每条带「文件:行号」;不复述代码原文,不列举读过的文件。\n"
 
-- 先用 grep / glob 定位,再 read 传 start_line/end_line 只读命中区间;不要整读文件。
-- 回复只写结论(尽量 ≤10 行),每条带「文件:行号」;不复述代码原文,不列举读过的文件。
-`,
+var retiredBuiltinSkills = map[string][]string{
+	"explore": []string{exploreSkillLegacy},
+	"coding":  []string{codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6, codingSkillV7, codingSkillV8},
 }
 
 // ensureBuiltinSkills 确保内置技能已落地到默认 skill 目录(仅文件不存在时创建)。
@@ -207,14 +214,21 @@ func retireBuiltinSkillsIn(root string) {
 		if err != nil {
 			continue // 不存在:无需清理
 		}
-		if normalizeEOL(string(data)) != normalizeEOL(legacy) {
+		edited := true
+		for _, old := range legacy {
+			if sameSkillText(string(data)) == sameSkillText(old) {
+				edited = false
+				break
+			}
+		}
+		if edited {
 			continue // 用户编辑过,保留
 		}
 		if err := os.RemoveAll(dir); err != nil {
 			log.Printf("清理已退役技能失败 %s: %v", dir, err)
 			continue
 		}
-		log.Printf("已退役内置技能 %s(其纪律已改为常驻 system prompt)", name)
+		log.Printf("已退役内置技能 %s", name)
 	}
 }
 

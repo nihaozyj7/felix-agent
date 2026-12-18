@@ -19,6 +19,7 @@ var builtinToolLabels = map[string]string{
 	"glob":       "搜索文件",
 	"grep":       "搜索文本",
 	"memory":     "记忆",
+	"plan":       "任务清单",
 	"use_skill":  "加载技能",
 	"ask_user":   "向你提问",
 	"show_files": "展示文件",

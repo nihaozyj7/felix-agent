@@ -8,9 +8,9 @@ package main
 // 维护约定:每次修改 assets/skills/<名称>/SKILL.md 时,把被替换掉的旧正文
 // 追加到对应切片(旧的在前),否则老用户本机那份会永远停在旧版。
 var builtinSkillLegacy = map[string][]string{
-	"coding": {codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6, codingSkillV7},
-	// 子技能是新拆出来的:首次落地即当前版本,暂无历史快照。
-	// 以后修改 assets/skills/coding/<子技能>/SKILL.md 时,在此按 key 追加旧正文。
+	// coding 已退役并拆成 new-project / existing-project 两个独立技能:
+	// 旧 coding 的清理登记在 skill.go 的 retiredBuiltinSkills["coding"] 里。
+	// 两个新技能首次以一级技能落地,暂无历史版本;以后修改其正文时把被替换的旧版追加到这里。
 }
 
 // builtinSkillExtraLegacy 内置技能附属文件(如 ANALYSIS.md)的历史版本:
@@ -22,8 +22,11 @@ var builtinSkillLegacy = map[string][]string{
 // 维护约定同 builtinSkillLegacy:修改 assets/skills/<名称>/<附属文件> 时,
 // 把被替换掉的旧正文追加到对应切片(旧的在前)。
 var builtinSkillExtraLegacy = map[string]map[string][]string{
-	"coding": {"ANALYSIS.md": {codingAnalysisV1, codingAnalysisV2, codingAnalysisV3, codingAnalysisV4}},
+	// coding 及其 ANALYSIS.md 已整体退役;历史旧版字样仍保留在 skill_builtin_legacy*.go 中。
 }
+
+// 旧 coding 技能的 ANALYSIS.md 历史正文:随 coding 退役不再参与升级/清理,仅作存档保留。
+var _ = []string{codingAnalysisV1, codingAnalysisV2, codingAnalysisV3, codingAnalysisV4}
 
 // codingSkillV2 需求登记循环的初版正文(占位符引用附属文件)。
 // 被用户手改版本取代:精简了冗余段落,第 0 节补上 ANALYSIS.md 的完整路径
