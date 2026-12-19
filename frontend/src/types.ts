@@ -597,6 +597,8 @@ export interface Settings {
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   /** 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包) */
   ocrEnabled: boolean;
+  /** 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5) */
+  collabMaxAgents: number;
   disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录

@@ -90,8 +90,11 @@ type Settings struct {
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
 	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
-	OCREnabled      bool              `json:"ocrEnabled"`      // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
-	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
+	OCREnabled bool `json:"ocrEnabled"` // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
+	// 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5)。
+	// 只限制「未销毁且未完成」的 agent;超出时 agent_spawn 报错并带回该上限。
+	CollabMaxAgents int              `json:"collabMaxAgents"`
+	DisabledSkills  []string         `json:"disabledSkills"` // 禁用的技能名列表(不再注入 system prompt / 索引)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
 	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */
@@ -146,6 +149,7 @@ func defaultSettings() Settings {
 		ToolPermissions:   map[string]string{},
 		DisabledTools:     []string{},
 		OCREnabled:        false, // OCR 默认关闭,且需另行下载引擎与模型
+		CollabMaxAgents:   collabDefaultMaxAgents,
 		DisabledSkills:    []string{},
 		MCPServers:        []MCPServerConfig{},
 		SkillDirs:         []string{},
@@ -209,6 +213,11 @@ func normalizeAgentSettings(cfg *Settings) {
 	}
 	if cfg.DisabledSkills == nil {
 		cfg.DisabledSkills = []string{}
+	}
+	// 协同 agent 数上限:0 = 关闭(合法);负数视为脏数据回退默认 5。
+	// 旧配置缺该字段时由 loadSettingsFromDir「先拷 defaults 再 unmarshal」保留默认 5。
+	if cfg.CollabMaxAgents < 0 {
+		cfg.CollabMaxAgents = collabDefaultMaxAgents
 	}
 	if cfg.MCPServers == nil {
 		cfg.MCPServers = []MCPServerConfig{}

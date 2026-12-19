@@ -1666,6 +1666,30 @@ const sendHint = computed(
               </label>
             </div>
             </div>
+
+            <!-- 03 协同 agent 数量上限 -->
+            <div class="section">
+              <div class="section-head">
+                <span class="section-no">03</span>
+                <span class="section-title">协同 agent</span>
+              </div>
+              <div class="approval-row">
+                <div class="approval-main">
+                  <span class="approval-name">最大协同 agent 数</span>
+                  <span class="approval-desc">同一对话最多允许同时存在多少个未完成且未销毁的协同 agent(含出错待重试的);0 = 关闭派单,默认 5。超出时 agent_spawn 会返回当前实际上限。</span>
+                </div>
+                <input
+                  class="qs-input"
+                  style="width: 90px"
+                  type="number"
+                  min="0"
+                  step="1"
+                  :value="draft.collabMaxAgents"
+                  @change="set('collabMaxAgents', Math.max(0, Math.floor(Number(($event.target as HTMLInputElement).value) || 0)))"
+                  aria-label="最大协同 agent 数"
+                />
+              </div>
+            </div>
           </section>
           </div>
 

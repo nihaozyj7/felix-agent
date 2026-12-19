@@ -54,19 +54,74 @@ func TestCollabSpawnValidatesTask(t *testing.T) {
 
 func TestCollabMaxAgents(t *testing.T) {
 	m, conv := newTestCollab(t)
-	for i := 0; i < collabMaxAgents; i++ {
+	for i := 0; i < collabDefaultMaxAgents; i++ {
 		if _, err := m.spawn(conv, "", "任务"); err != nil {
 			t.Fatalf("第 %d 个 spawn 失败: %v", i+1, err)
 		}
 	}
-	if _, err := m.spawn(conv, "", "任务"); err == nil {
-		t.Fatal("超出上限应报错")
+	if _, err := m.spawn(conv, "", "任务"); err == nil ||
+		!strings.Contains(err.Error(), "最大允许 5 个协同 agent") {
+		t.Fatalf("超出上限应报错并带出实际上限,得到 %v", err)
 	}
 	// 销毁一个后名额释放
 	list := m.list(conv)
 	m.stop(conv, list[0].ID, "")
 	if _, err := m.spawn(conv, "", "任务"); err != nil {
 		t.Fatalf("销毁后应能再派: %v", err)
+	}
+}
+
+// 上限来自用户设置(0 = 关闭派单);报错要带出当前实际配置值,让模型不再重复尝试。
+func TestCollabMaxAgentsSetting(t *testing.T) {
+	a := newCollabTestApp(t)
+	cfg := defaultSettings()
+	cfg.CollabMaxAgents = 2
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	m := a.CollabManager()
+	conv := "main-max-setting"
+	for i := 0; i < 2; i++ {
+		if _, err := m.spawn(conv, "", "任务"); err != nil {
+			t.Fatalf("第 %d 个 spawn 失败: %v", i+1, err)
+		}
+	}
+	if _, err := m.spawn(conv, "", "任务"); err == nil ||
+		!strings.Contains(err.Error(), "最大允许 2 个协同 agent") ||
+		!strings.Contains(err.Error(), "不要再重复尝试") {
+		t.Fatalf("超限报错应带出设置上限与停止提示,得到 %v", err)
+	}
+
+	cfg.CollabMaxAgents = 0
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.spawn("main-max-off", "写手", "任务"); err == nil ||
+		!strings.Contains(err.Error(), "已关闭") ||
+		!strings.Contains(err.Error(), "最大允许 0 个协同 agent") {
+		t.Fatalf("0 应关闭派单并明确报错,得到 %v", err)
+	}
+}
+
+// done 是终态:发消息/重试都必须直接拒绝,不能把消息留在永远不会消费的信箱里。
+func TestCollabDoneRejectsSendAndRetry(t *testing.T) {
+	m, conv := newTestCollab(t)
+	ag, err := m.spawn(conv, "写手", "任务")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.unreadFor(conv, ag.ID)
+	m.setStatus(conv, ag.ID, collabStatusDone, "已上报完成")
+	if _, err := m.send(conv, collabMain, ag.ID, collabKindGuide, "再做一点"); err == nil ||
+		!strings.Contains(err.Error(), "已上报完成") {
+		t.Fatalf("给已完成 agent 发消息应被拒绝,得到 %v", err)
+	}
+	if _, err := m.retry(conv, ag.ID); err == nil ||
+		!strings.Contains(err.Error(), "已上报完成") {
+		t.Fatalf("重试已完成 agent 应被拒绝,得到 %v", err)
+	}
+	if m.hasUnread(conv, ag.ID) {
+		t.Fatal("被拒绝的引导不应留在信箱里")
 	}
 }
 

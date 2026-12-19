@@ -32,8 +32,9 @@ import (
  */
 
 const (
-	// collabMaxAgents 同一主对话同时存活的协同 agent 上限(防止一句话开一堆烧钱)。
-	collabMaxAgents = 5
+	// collabDefaultMaxAgents 同一主对话允许的协同 agent 数默认上限(防止一句话开一堆烧钱)。
+	// 实际上限由设置 CollabMaxAgents 决定(0 = 关闭派单),见 collabManager.maxAgentsLimit。
+	collabDefaultMaxAgents = 5
 	// collabTranscriptDefault 「读对方最近若干条消息」的默认条数。
 	collabTranscriptDefault = 20
 	// collabMsgKeep 每个主对话信箱保留的消息条数(超出丢最旧的)。
@@ -225,6 +226,17 @@ type collabManager struct {
 	// injectHook 往「正在运行的对话」即时投递一条 user 消息(引擎的引导机制)。
 	// 返回 false 表示该对话当前没在跑,消息只能留在信箱里等下次运行(见 send)。
 	injectHook func(convId, text string) bool
+	// maxAgents 返回当前用户设置的最大协同 agent 数(0 = 关闭派单)。
+	// 为空时回退默认值 5(单测/直接 newCollabManager 的调用方)。
+	maxAgents func() int
+}
+
+// maxAgentsLimit 取当前生效的协同 agent 数上限;0 表示关闭派单。
+func (m *collabManager) maxAgentsLimit() int {
+	if m != nil && m.maxAgents != nil {
+		return m.maxAgents()
+	}
+	return collabDefaultMaxAgents
 }
 
 func newCollabManager() *collabManager {
@@ -338,11 +350,16 @@ func (m *collabManager) spawn(mainConv, name, task string) (collabAgentView, err
 	if name = strings.TrimSpace(name); name == "" {
 		name = "协同"
 	}
+	// 上限从设置实时读取(在读锁外取,避免持 m.mu 时读盘/解析设置)。
+	maxAgents := m.maxAgentsLimit()
+	if maxAgents <= 0 {
+		return collabAgentView{}, fmt.Errorf("协同 agent 功能已关闭:当前用户最大允许 0 个协同 agent;请不要再重复尝试派单,由你直接完成任务")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.load(mainConv)
-	if n := collabLiveCount(st); n >= collabMaxAgents {
-		return collabAgentView{}, fmt.Errorf("同时最多 %d 个协同 agent(当前 %d 个未结束,先 agent_stop 掉不用的)", collabMaxAgents, n)
+	if n := collabLiveCount(st); n >= maxAgents {
+		return collabAgentView{}, fmt.Errorf("已达到数量上限:当前用户最大允许 %d 个协同 agent,现有 %d 个未销毁且未完成(含出错待重试的);请不要再重复尝试派单,先完成手头工作,或在确实需要时用 agent_stop 销毁不用的 agent", maxAgents, n)
 	}
 	now := time.Now()
 	st.Seq++
@@ -381,7 +398,9 @@ func uniqueCollabName(st *collabState, name string) string {
 	}
 }
 
-// collabLiveCount 统计未结束的 agent 数。
+// collabLiveCount 统计占名额的 agent 数:未销毁且未完成。
+// 出错但可重试(error)也占名额——它仍是「同一份上下文还活着」,重试会重新跑起来;
+// 只有 stopped/done 释放名额。
 func collabLiveCount(st *collabState) int {
 	n := 0
 	for _, ag := range st.Agents {
@@ -443,6 +462,10 @@ func (m *collabManager) send(mainConv, from, to, kind, text string) (collabMsg, 
 		if ag.Status == collabStatusStopped {
 			m.mu.Unlock()
 			return collabMsg{}, fmt.Errorf("协同 agent %s 已被销毁,无法再收消息", ag.Name)
+		}
+		if ag.Status == collabStatusDone {
+			m.mu.Unlock()
+			return collabMsg{}, fmt.Errorf("协同 agent %s 已上报完成,不能再收消息(确实还要它做事就重新派一个)", ag.Name)
 		}
 	}
 	msg := m.deliverLocked(mainConv, st, collabMsg{From: from, To: to, Kind: kind, Text: text})
@@ -855,6 +878,10 @@ func (m *collabManager) retry(mainConv, ref string) (collabMsg, error) {
 		m.mu.Unlock()
 		return collabMsg{}, fmt.Errorf("协同 agent %s 已被销毁,不能重试(确实还要做就重新派一个)", name)
 	}
+	if status == collabStatusDone {
+		m.mu.Unlock()
+		return collabMsg{}, fmt.Errorf("协同 agent %s 已上报完成,不能重试(确实还要做就重新派一个)", name)
+	}
 	if status == collabStatusRunning {
 		m.mu.Unlock()
 		return collabMsg{}, fmt.Errorf("协同 agent %s 正在运行,不用重试(要改方向用 agent_send)", name)
@@ -1170,6 +1197,11 @@ func (a *App) CollabManager() *collabManager {
 		// 销毁后入口会一直挂着(徽标停在旧数字),面板往来也要等下次轮询才更新。
 		a.collab.logHook = func(mainConv string, ev CollabEvent) {
 			a.emitCollab(ev)
+		}
+		// 协同 agent 数量上限走用户设置(0 = 关闭派单,默认 5):
+		// 不在工具 schema 里写死数字,超限时由 spawn 返回带实际上限的错误让模型停手。
+		a.collab.maxAgents = func() int {
+			return a.loadSettings().CollabMaxAgents
 		}
 	})
 	return a.collab
