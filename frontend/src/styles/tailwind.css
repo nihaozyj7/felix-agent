@@ -1233,8 +1233,13 @@
     column-gap: 16px;
     mask-image: linear-gradient(to right, transparent, black var(--edge));
   }
+  .round-tool-chip,
+  .round-tool-strip + .round-tools-live {
+    position: relative;
+    right: var(--tool-slack, 0px);
+  }
   .round-tool-chip {
-    @apply relative flex-none;
+    @apply flex-none;
     max-width: min(12em, 100%);
   }
   .chip-label {

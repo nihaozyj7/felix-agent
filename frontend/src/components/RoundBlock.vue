@@ -474,13 +474,19 @@ function layoutStrip() {
   let available = strip.getBoundingClientRect().width;
   const hidden = new Set<string>();
   const items = stripItems.value;
+  const gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
   for (let i = items.length - 1; i >= 0; i--) {
     const el = chipEls.get(items[i].key);
     if (!el) continue;
-    if (i < items.length - 1) available -= 16; // 与中点槽宽一致
-    available -= el.getBoundingClientRect().width;
-    if (available < 0 && i !== items.length - 1) hidden.add(items[i].key);
+    const width = el.getBoundingClientRect().width + (i < items.length - 1 ? gap : 0);
+    if (width > available && i !== items.length - 1) {
+      for (; i >= 0; i--) hidden.add(items[i].key);
+      break;
+    }
+    available -= width;
   }
+  // 保留隐藏项的自然宽度，将整项取舍后的余量移到统计前。
+  rowRef.value?.style.setProperty('--tool-slack', `${Math.max(0, available)}px`);
   if (hidden.size !== hiddenKeys.value.size || [...hidden].some(k => !hiddenKeys.value.has(k))) {
     hiddenKeys.value = hidden;
   }
