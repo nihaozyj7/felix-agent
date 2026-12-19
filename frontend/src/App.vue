@@ -179,6 +179,7 @@ const cancelCompact = async (): Promise<void> => {
 /* 瞬态 UI 状态(toast/预览层/两个确认框):业务无关、随时可丢弃,集中在一处 */
 const {
   toast,
+  toastSeq,
   textPreview,
   exeConfirmPath,
   closeConfirm,
@@ -2209,7 +2210,7 @@ const onGlobalKey = (e: KeyboardEvent) => {
   }
 };
 
-/** 自定义快捷键(打开/关闭设置,可在设置面板录制) */
+/** 自定义快捷键(打开/关闭设置;默认 Ctrl+Alt+K) */
 const onCustomKey = (e: KeyboardEvent) => {
   const sc = settings.value.settingsShortcut;
   if (!sc?.code) return;
@@ -2228,6 +2229,29 @@ const onCustomKey = (e: KeyboardEvent) => {
   settingsOpen.value = !settingsOpen.value;
 };
 
+/** 顶层确认弹层的 Esc 关闭(这些弹层不是独立组件,只有遮罩上的 v-dismiss):
+ *  Esc 等价于点「取消」,与其余 16 个组件的弹层口径一致。按显示层级从高到低取第一个开着的。
+ *  promoteTarget 的关闭走 closePromote(正在搬目录时不允许关)。 */
+const onConfirmEsc = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') return;
+  if (closeConfirm.value) {
+    e.preventDefault();
+    closeCloseConfirm();
+  } else if (exeConfirmPath.value) {
+    e.preventDefault();
+    closeExeConfirm();
+  } else if (promoteTarget.value) {
+    e.preventDefault();
+    closePromote();
+  } else if (pendingDelete.value) {
+    e.preventDefault();
+    pendingDelete.value = null;
+  } else if (pendingRevert.value) {
+    e.preventDefault();
+    pendingRevert.value = null;
+  }
+};
+
 /* 拖入文件时阻止 WebView 默认导航(其余默认行为不受影响) */
 const preventFileNav = (e: DragEvent) => {
   const types = e.dataTransfer?.types;
@@ -2239,6 +2263,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyB);
   window.addEventListener('keydown', onGlobalKey);
   window.addEventListener('keydown', onCustomKey);
+  window.addEventListener('keydown', onConfirmEsc);
   /* 整窗兜底:阻止 WebView 把拖入的文件当成导航目标(否则拖到输入区以外的地方
    * 会直接跳去打开该文件、界面变空白)。只 preventDefault,不阻断事件传播,
    * 宿主 wails:file-drop 与输入区的高亮/分流都不受影响。 */
@@ -2249,6 +2274,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyB);
   window.removeEventListener('keydown', onGlobalKey);
   window.removeEventListener('keydown', onCustomKey);
+  window.removeEventListener('keydown', onConfirmEsc);
   window.removeEventListener('dragover', preventFileNav);
   window.removeEventListener('drop', preventFileNav);
   /* 应用卸载:清掉表单自动跳过倒计时(避免离开后的定时器泄漏) */
@@ -2509,7 +2535,7 @@ const toggleTheme = () =>
     :collab-usage="collabUsage"
     :on-open-workspace="openWorkspaceInExplorer"
   />
-  <Toast :message="toast" />
+  <Toast :message="toast" :seq="toastSeq" />
 
   <!-- 设置(懒加载:外层 v-if 控制,仅在打开时创建并拉取 chunk) -->
   <SettingsModal

@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 /* ---------------- 旧工具结果常态化微压缩 ---------------- */
@@ -86,7 +87,7 @@ func pruneOldToolResults(msgs []map[string]any, upto, minBatch int) (pruned, sav
 		if strings.HasPrefix(content, microCompactMark) {
 			continue // 已清理过
 		}
-		if len([]rune(content)) <= microCompactMinRunes {
+		if utf8.RuneCountInString(content) <= microCompactMinRunes {
 			continue
 		}
 		id, _ := msgs[i]["tool_call_id"].(string)
@@ -96,7 +97,7 @@ func pruneOldToolResults(msgs []map[string]any, upto, minBatch int) (pruned, sav
 		}
 		ph := oldResultPlaceholder(label, content)
 		cands = append(cands, cand{idx: i, text: ph})
-		total += len([]rune(content)) - len([]rune(ph))
+		total += utf8.RuneCountInString(content) - utf8.RuneCountInString(ph)
 	}
 	if len(cands) < minBatch {
 		return 0, 0
@@ -126,7 +127,7 @@ func pruneOldToolResults(msgs []map[string]any, upto, minBatch int) (pruned, sav
 				if _, hit := prunedIDs[next[k].ID]; !hit {
 					continue
 				}
-				n := len([]rune(next[k].Function.Arguments))
+				n := utf8.RuneCountInString(next[k].Function.Arguments)
 				if n > microCompactArgsMinRunes {
 					next[k].Function.Arguments = microCompactArgsEmpty
 					total += n - len(microCompactArgsEmpty)

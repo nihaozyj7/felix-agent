@@ -201,6 +201,11 @@ func prepareViewImageWithGrid(path string, grid viewGridSpec) (preparedImage, er
 	if sw <= 0 || sh <= 0 {
 		return preparedImage{}, fmt.Errorf("图片尺寸无效")
 	}
+	// 像素总数上限:下面的 image.Decode 会按声明尺寸分配内存(见 maxImagePixels)。
+	// 这里在 DecodeConfig 之后统一判定,透传分支也一起拦,行为不随「有没有加 grid」变化。
+	if err := checkImagePixels(sw, sh); err != nil {
+		return preparedImage{}, err
+	}
 
 	// GIF 一律转 PNG(上游只接受 PNG/JPEG/WebP,且只取第一帧);有网格时其他格式也需解码绘制。
 	if mt == "image/gif" || grid.Enabled {

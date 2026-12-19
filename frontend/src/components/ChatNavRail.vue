@@ -77,7 +77,35 @@ const step = computed(() => {
 
 interface Tick {
   i: number;
+  /** 该条消息的 id(点击跳转用,模板不必再回查 messages) */
+  id: string;
+  /** 悬浮说明与无障碍标签**共用这一份** */
+  title: string;
+  isUser: boolean;
+  isLast: boolean;
 }
+
+/** 每条消息的「正文摘要」缓存(最多 60 字)。
+ *
+ * 为什么要缓存:摘要要拼整条正文 + 全文正则折叠空白,而流式每帧 messages 都是**新数组**
+ * (见 useConversations 的 patchMsg:数组、对话对象都是新的,但**只有被 patch 的那条
+ * 消息对象是新的**,其余消息对象保持同一引用),于是 ticks 每帧重算、摘要每帧重算一遍。
+ * 按**消息对象**做键就只剩正在流式的那一条命中不了,每帧成本从「所有刻度 × 整条正文」
+ * 降到「1 条正文 + N 次 WeakMap 查表」。
+ *
+ * 前提:消息对象一旦创建就不再被原地修改(所有改动都走 patchMsg 新建对象),所以
+ * 同一个对象对应的正文永远不变;若哪天出现原地改 m.text 的写法,这里的缓存会返回旧摘要。 */
+const summaryCache = new WeakMap<ChatMessage, string>();
+
+/** 消息正文压成一行(折叠空白 + 截断 60 字) */
+const msgSummary = (m: ChatMessage): string => {
+  const hit = summaryCache.get(m);
+  if (hit !== undefined) return hit;
+  const raw = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
+  const body = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+  summaryCache.set(m, body);
+  return body;
+};
 
 const ticks = computed<Tick[]>(() => {
   const n = props.messages.length;
@@ -87,21 +115,21 @@ const ticks = computed<Tick[]>(() => {
   idx.add(n - 1);
   // 当前阅读位置一定画出来(它可能被抽样跳过了)
   if (props.activeIndex >= 0 && props.activeIndex < n) idx.add(props.activeIndex);
-  return [...idx].sort((a, b) => a - b).map((i) => ({ i }));
+  return [...idx].sort((a, b) => a - b).map((i) => {
+    const m = props.messages[i];
+    const head = m.role === 'user' ? '我' : 'AI';
+    const body = msgSummary(m);
+    return {
+      i,
+      id: m.id,
+      /* 「第 i+1/n 条」里含总数,所以标题不能在摘要缓存里算死:前缀每次现拼(纯字符串拼接) */
+      title: `${head} · 第 ${i + 1}/${n} 条${body ? `:${body}` : ''}`,
+      isUser: m.role === 'user',
+      /* 最后一条(最新)的刻度:用户往往想一键到底 */
+      isLast: i === n - 1,
+    };
+  });
 });
-
-/** 刻度悬浮说明:谁的、大致内容 */
-const tickTitle = (i: number): string => {
-  const m = props.messages[i];
-  if (!m) return '';
-  const head = m.role === 'user' ? '我' : 'AI';
-  const raw = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
-  const body = raw.replace(/\s+/g, ' ').trim();
-  return `${head} · 第 ${i + 1}/${props.messages.length} 条${body ? `:${body.slice(0, 60)}` : ''}`;
-};
-
-/** 最后一条(最新)的刻度:用户往往想一键到底 */
-const isLast = (i: number): boolean => i === props.messages.length - 1;
 </script>
 
 <template>
@@ -125,12 +153,12 @@ const isLast = (i: number): boolean => i === props.messages.length - 1;
           :class="{
             'is-passed': t.i <= activeIndex,
             'is-active': t.i === activeIndex,
-            'is-user': messages[t.i]?.role === 'user',
-            'is-last': isLast(t.i),
+            'is-user': t.isUser,
+            'is-last': t.isLast,
           }"
-          :title="tickTitle(t.i)"
-          :aria-label="tickTitle(t.i)"
-          @click="onJump(messages[t.i].id)"
+          :title="t.title"
+          :aria-label="t.title"
+          @click="onJump(t.id)"
         />
       </div>
     </div>

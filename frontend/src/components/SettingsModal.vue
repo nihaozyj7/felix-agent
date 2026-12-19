@@ -125,6 +125,82 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 
+/* ---------- 落盘:输入类字段去抖,离散控件立即(共用一条串行通道) ----------
+ * 每次 props.onSave 都要让 Go 走一遍完整 SaveConfig:2 次 DPAPI(设置里含密钥)+
+ * MarshalIndent + 2 次 fsync 的原子写 + `.bak` 轮转。文本输入与滑块是**逐字符/逐像素**
+ * 事件 —— 粘贴一段 30 字符的密钥就是 30 次落盘、60 次 fsync,`.bak` 也退化成
+ * 「上一个字符的版本」。所以输入类字段(见 setInput)改成去抖,并在
+ * **切页 / 关弹窗 / 卸载**时立刻 flush,保证最后一次编辑一定落盘(不会「停手后没保存」)。
+ *
+ * 所有写点共用一条通道:props.onSave 会 await 后端,两次并发调用可能乱序覆盖
+ * (先发起的后返回 → 旧设置盖掉新设置)。所以同一时刻只跑一次写,期间来的新值只留
+ * 最新一份,等当前这次写完后接着写它。 */
+const SAVE_DEBOUNCE_MS = 350;
+/** 待落盘的最新设置(去抖窗口内只保留最后一次编辑) */
+let pendingSave: Settings | null = null;
+let saveTimer: number | null = null;
+/** 正在进行中的写盘任务(串行:同一时刻只有一条) */
+let saveTask: Promise<void> | null = null;
+
+/** 把待落盘的设置写完(返回的 Promise 在「队列写空」时才 resolve,
+ *  所以 await 它之后紧接着让后端按新设置动作(如 MCP 重连)是安全的) */
+const drainSave = (): Promise<void> => {
+  if (saveTask) return saveTask;
+  if (!pendingSave) return Promise.resolve();
+  saveTask = (async () => {
+    try {
+      while (pendingSave) {
+        const data = pendingSave;
+        pendingSave = null;
+        await props.onSave(data);
+      }
+    } finally {
+      saveTask = null;
+    }
+  })();
+  return saveTask;
+};
+
+/** 立刻 flush 掉去抖窗口里还没落盘的修改(切页 / 关弹窗 / 卸载) */
+const flushSave = async (): Promise<void> => {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  await drainSave();
+};
+
+/** 去抖落盘:输入类字段(文本逐键输入、滑块拖动)走这里 */
+const queueSave = (data: Settings): void => {
+  pendingSave = data;
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    void drainSave();
+  }, SAVE_DEBOUNCE_MS);
+};
+
+/** 立即落盘:下拉/开关/按钮这类「一次交互」的修改。仍走同一条串行通道,
+ *  不会与去抖窗口里的那一笔互相覆盖 */
+const saveNow = async (data: Settings): Promise<void> => {
+  pendingSave = data;
+  await flushSave();
+};
+
+/** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
+const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
+  const next = { ...draft.value, [k]: v };
+  draft.value = next;
+  void saveNow(next);
+};
+
+/** 输入类字段:更新草稿 + 去抖落盘(文本逐键输入、滑块拖动;落盘时机见上方注释) */
+const setInput = <K extends keyof Settings>(k: K, v: Settings[K]) => {
+  const next = { ...draft.value, [k]: v };
+  draft.value = next;
+  queueSave(next);
+};
+
 /** 当前标签页:标签页之间互斥显示(不再是一页内锚点滚动) */
 const activeTab = ref<SetTabKey>('basic');
 /** 已挂载的标签页:首次激活才渲染正文,之后保留 DOM —— 打开设置时不必一次性渲染
@@ -136,8 +212,13 @@ const contentEl = ref<HTMLElement | null>(null);
 /** 切换标签页:首次进入才挂载该页,并把共用的滚动容器回到顶部 */
 const selectTab = (key: SetTabKey) => {
   if (activeTab.value === key) return;
+  /* 切页即 flush:去抖窗口里没落盘的输入不留到切页之后再写(它在原页已经改完了) */
+  void flushSave();
   activeTab.value = key;
   loadedTabs.value[key] = true;
+  /* 切到 MCP/SKILLS 页时补一次技能扫描:定时比对已不再无条件扫盘(见 useSettingsScan
+   * 的 skillsActive),不留「技能页打开着却看到旧列表」 */
+  if (key === 'mcpskills') void scan.scanSkillsQuiet();
   void nextTick(() => {
     if (contentEl.value) contentEl.value.scrollTop = 0;
   });
@@ -173,6 +254,7 @@ const scan = useSettingsScan({
   onRefreshMCP: () => props.onRefreshMCP(),
   onListSkills: () => props.onListSkills(),
   onDefaultSkillDir: () => props.onDefaultSkillDir(),
+  skillsActive: () => activeTab.value === 'mcpskills',
 });
 const { mcpStatus, mcpError, skills, defaultSkillDir, skillError, startAutoScan, stopAutoScan } = scan;
 
@@ -216,7 +298,7 @@ const startOcrDownload = async (): Promise<void> => {
 const toggleOcr = (on: boolean): void => {
   const next = { ...draft.value, ocrEnabled: on };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
   if (on) {
     void refreshOcrStatus().then(() => {
       if (!ocrStatus.value?.installed && !ocrStatus.value?.downloading) void startOcrDownload();
@@ -241,6 +323,8 @@ watch(
   () => props.open,
   (open) => {
     if (!open) {
+      /* 关弹窗:先把手头还没落盘的修改(去抖窗口里的输入)立刻写掉,再停掉后台扫描 */
+      void flushSave();
       stopAutoScan();
       stopOcrPoll();
       return;
@@ -298,21 +382,14 @@ watch(
   { immediate: true }
 );
 
-/* 卸载时清理浮层定时器与自动扫描 */
+/* 卸载时清理浮层定时器与自动扫描;顺手把去抖窗口里还没落盘的修改立刻写掉
+ * (设置弹窗由外层 v-if 控制,关闭即卸载 —— 这是「最后一次编辑一定保存」的兜底) */
 onBeforeUnmount(() => {
   if (setToastTimer !== null) window.clearTimeout(setToastTimer);
   stopAutoScan();
   stopOcrPoll();
+  void flushSave();
 });
-
-/** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
-const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
-  const next = { ...draft.value, [k]: v };
-  draft.value = next;
-  props.onSave(next);
-};
-
-
 
 /** 打开性能日志目录(%AppData%\\Felix\\logs):卡顿发生后直接翻 perf-*.jsonl */
 const openPerfLogDir = async () => {
@@ -416,7 +493,7 @@ const saveModelEdit = () => {
   if (compact && !models.includes(compact)) compact = '';
   next = { ...next, compactModel: compact };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
   closeEditModel();
 };
 
@@ -457,7 +534,7 @@ const addModel = (m: string) => {
     };
   }
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
 };
 
 const removeModel = (m: string) => {
@@ -470,7 +547,7 @@ const removeModel = (m: string) => {
   if (draft.value.compactModel === m) next = { ...next, compactModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
 };
 
 const setDefault = (m: string) => {
@@ -596,7 +673,7 @@ const saveMCPServer = async () => {
   }
   const next = { ...draft.value, mcpServers: servers };
   draft.value = next;
-  await props.onSave(next);
+  await saveNow(next);
   mcpDraft.value = emptyServerDraft();
   editingServer.value = null;
   mcpError.value = null;
@@ -608,7 +685,7 @@ const saveMCPServer = async () => {
 const removeMCPServer = async (name: string) => {
   const next = { ...draft.value, mcpServers: draft.value.mcpServers.filter((s) => s.name !== name) };
   draft.value = next;
-  await props.onSave(next);
+  await saveNow(next);
   /* 删除后重连:后端会摘掉该 server 的旧连接与工具 */
   await reconnectMCP();
 };
@@ -634,7 +711,7 @@ const toggleMCPServer = async (name: string, enabled: boolean) => {
   const next = { ...draft.value, mcpServers: draft.value.mcpServers.map((s) => (s.name === name ? { ...s, enabled } : s)) };
   draft.value = next;
   /* 先等落盘再重连:后端 RefreshMCP 读的是磁盘上的设置 */
-  await props.onSave(next);
+  await saveNow(next);
   await reconnectMCP();
 };
 
@@ -673,7 +750,7 @@ const builtinStatusText = computed(() => {
 const toggleBuiltinSearch = async (on: boolean) => {
   const next = { ...draft.value, disableBuiltinSearch: !on };
   draft.value = next;
-  await props.onSave(next);
+  await saveNow(next);
   await reconnectMCP();
 };
 
@@ -683,7 +760,9 @@ const updateBuiltinSearchField = (value: string) => {
   if (draft.value.searchAPIKey === v) return;
   const next = { ...draft.value, searchAPIKey: v };
   draft.value = next;
-  props.onSave(next);
+  /* 去抖落盘:密钥输入框是输入类字段(连续改会连打十几次 SaveConfig);
+   * 关弹窗/切页时 flush 会把最后一次改动写下去 */
+  queueSave(next);
 };
 
 const editMCPServer = (s: MCPServer) => {
@@ -726,7 +805,7 @@ const addSkillDir = async (dir: string) => {
   if (draft.value.skillDirs.includes(d)) return;
   const next = { ...draft.value, skillDirs: [...draft.value.skillDirs, d] };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
   newSkillDir.value = '';
   await loadSkills();
 };
@@ -734,7 +813,7 @@ const addSkillDir = async (dir: string) => {
 const removeSkillDir = async (d: string) => {
   const next = { ...draft.value, skillDirs: draft.value.skillDirs.filter((x) => x !== d) };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
   await loadSkills();
 };
 
@@ -752,7 +831,7 @@ const toggleSkill = (name: string, on: boolean) => {
       : [...draft.value.disabledSkills, name];
   const next = { ...draft.value, disabledSkills: disabled };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
 };
 
 /* ================= 工具 tab ================= */
@@ -765,7 +844,7 @@ const toggleTool = (name: string, on: boolean) => {
       : [...draft.value.disabledTools, name];
   const next = { ...draft.value, disabledTools: disabled };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
 };
 
 /** 单工具权限覆盖(auto/ask;清除时回退全局) */
@@ -773,7 +852,7 @@ const setToolPerm = (name: string, v: 'auto' | 'ask') => {
   const perms = { ...draft.value.toolPermissions, [name]: v };
   const next = { ...draft.value, toolPermissions: perms };
   draft.value = next;
-  props.onSave(next);
+  void saveNow(next);
 };
 
 /* MCP 连接统计(服务器启停/连接的唯一入口是「MCP」分区) */
@@ -928,7 +1007,7 @@ const sendHint = computed(
                     class="qs-input"
                     style="width: 140px"
                     :value="draft.language ?? '中文'"
-                    @input="set('language', ($event.target as HTMLInputElement).value.trim() || '中文')"
+                    @input="setInput('language', ($event.target as HTMLInputElement).value.trim() || '中文')"
                     placeholder="中文"
                     aria-label="回复语言"
                   />
@@ -1039,7 +1118,7 @@ const sendHint = computed(
                   <input
                     type="range" min="20" max="150" step="5"
                     :value="Math.round(draft.notifyVolume)"
-                    @input="set('notifyVolume', Number(($event.target as HTMLInputElement).value))"
+                    @input="setInput('notifyVolume', Number(($event.target as HTMLInputElement).value))"
                     aria-label="提示音响度"
                   />
                   <span class="slider-val">{{ Math.round(draft.notifyVolume) }}%</span>
@@ -1070,6 +1149,22 @@ const sendHint = computed(
                   <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">,</span>
                 </div>
               </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  打开 / 关闭设置<small>备用键(设置项 settingsShortcut 可改,界面暂无录制入口)</small>
+                </div>
+                <div class="setting-ctrl">
+                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">Alt</span
+                  ><span class="hint">+</span><span class="kbd">K</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">抓性能现场<small>记录前端状态并转储 goroutine(用于卡顿诊断)</small></div>
+                <div class="setting-ctrl">
+                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">Alt</span
+                  ><span class="hint">+</span><span class="kbd">P</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1089,7 +1184,7 @@ const sendHint = computed(
                     class="qs-input"
                     placeholder="https://api.deepseek.com/v1"
                     :value="draft.apiServer"
-                    @input="set('apiServer', ($event.target as HTMLInputElement).value)"
+                    @input="setInput('apiServer', ($event.target as HTMLInputElement).value)"
                     spellcheck="false"
                   />
                 </div>
@@ -1106,7 +1201,7 @@ const sendHint = computed(
                       :type="showKey ? 'text' : 'password'"
                       placeholder="sk-…"
                       :value="draft.apiKey"
-                      @input="set('apiKey', ($event.target as HTMLInputElement).value)"
+                      @input="setInput('apiKey', ($event.target as HTMLInputElement).value)"
                       spellcheck="false"
                     />
                     <button
@@ -1334,7 +1429,7 @@ const sendHint = computed(
                   <input
                     type="range" min="0" max="100"
                     :value="Math.round(draft.compressThreshold)"
-                    @input="set('compressThreshold', Number(($event.target as HTMLInputElement).value))"
+                    @input="setInput('compressThreshold', Number(($event.target as HTMLInputElement).value))"
                     aria-label="压缩阈值"
                   />
                   <span class="slider-val">{{ Math.round(draft.compressThreshold) }}%</span>

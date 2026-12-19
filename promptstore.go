@@ -537,20 +537,53 @@ func readPromptOverrideDocs() (map[string]string, error) {
 	return clonePromptDocs(docs), nil
 }
 
+// promptOverrideBakSuffix 用户自定义提示词的上一版留存后缀:主文件 + 该后缀即备份文件
+// (与 settings.json / 工作区索引的「主文件 + .bak」同一口径)。用户手写的片段没有
+// 第二份副本,覆写前留一份上一版有效内容,写坏了还能人工恢复。
+const promptOverrideBakSuffix = ".bak"
+
+// promptDocUsable 判断一份用户自定义文件是不是「可用的上一版」(值得留成 .bak):
+// 解析不出任何片段、或有片段的模板语法错误,都算坏文件 —— 坏文件不去覆盖好备份
+// (与 SaveConfig 存 settings.json.bak 同口径:只留有效内容)。
+func promptDocUsable(text string) bool {
+	docs, err := parsePromptDoc(text)
+	if err != nil || len(docs) == 0 {
+		return false
+	}
+	for _, body := range docs {
+		if _, ok := renderPrompt(body, nil); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // writePromptOverrideDocs 把片段集合写回用户自定义文件(空集合视为删除文件)。
+//
+// 写盘走 atomicWriteFile(tmp + fsync + rename),不再裸 os.WriteFile:后者先截断再写,
+// 进程被杀/磁盘满会留下半截文件,而用户的自定义片段是唯一副本(丢了只能回落内置默认)。
 func writePromptOverrideDocs(docs map[string]string) error {
 	path, err := promptOverridePath()
 	if err != nil {
 		return err
 	}
+	backup := path + promptOverrideBakSuffix
 	if len(docs) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
+		// 整份自定义被清空:主文件与备份一并删掉,不留孤儿的旧提示词
+		for _, p := range []string{path, backup} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 		}
 		invalidatePromptOverrideCache()
 		return nil
 	}
-	if err := os.WriteFile(path, []byte(serializePromptDoc(docs)), 0o644); err != nil {
+	// 覆写前留存上一版有效内容;旧文件本身已损坏(解析不过/模板语法错)时不备份,
+	// 避免把唯一的好备份覆盖成坏数据
+	if old, rerr := os.ReadFile(path); rerr == nil && len(old) > 0 && promptDocUsable(string(old)) {
+		_ = atomicWriteFile(backup, old, 0o644)
+	}
+	if err := atomicWriteFile(path, []byte(serializePromptDoc(docs)), 0o644); err != nil {
 		return fmt.Errorf("写入自定义提示词文件失败: %v", err)
 	}
 	invalidatePromptOverrideCache()

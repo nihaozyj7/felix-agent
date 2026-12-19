@@ -84,7 +84,11 @@ func rangeLabel(start, end int) string {
 // forgetReads 写操作成功后清掉该对话的全部读取记录:文件内容已变,
 // 旧的 size/mtime 不再是「内容未变」的证据。
 func forgetReads(ctx context.Context) {
-	conv := agent.ConvId(ctx)
+	forgetReadsByConv(agent.ConvId(ctx))
+}
+
+// forgetReadsByConv 按对话 id 清掉读取记录(删除对话时也走这里,否则表只增不减)。
+func forgetReadsByConv(conv string) {
 	if conv == "" {
 		return
 	}

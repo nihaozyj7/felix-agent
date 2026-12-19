@@ -382,12 +382,13 @@ const collabTitle = computed(() => {
           class="sb-btn cursor-default"
           :class="ctxState === 'over' ? 'text-error' : ctxState === 'warn' ? 'text-warning' : ''"
           :title="
-            ctxState === 'over'
+            (ctxState === 'over'
               ? `上下文占用已达压缩阈值 ${Math.round(compressThreshold)}%,继续对话将自动压缩旧消息`
               : ctxState === 'warn'
                 ? `上下文占用接近压缩阈值(当前 ${Math.round(pct)}% / 阈值 ${Math.round(compressThreshold)}%)`
-                : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)` +
-                  (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') + budgetDetail
+                : `上下文占用 ${fmtTokens(lastIn)} / ${fmtTokens(limit)}(${Math.round(pct)}%)`) +
+            (estimated ? `\n模型未收录于内置上下文表,窗口按默认 128K 估算——可在设置「模型」→ 模型列表里为该模型填写输入上下文` : '') +
+            budgetDetail
           "
         >
           <ContextGaugeIcon />
@@ -479,10 +480,12 @@ const collabTitle = computed(() => {
         />
       </div>
 
-      <!-- 已达阈值但没在压缩:只提示会触发自动压缩 -->
+      <!-- 已达阈值但没在压缩:只提示会触发自动压缩。
+           做成非按钮外观的胶囊:实心主色块在这条状态栏上的含义是「点得开」,
+           同款实心但点不动会让人以为程序没反应。 -->
       <span
         v-if="!showRun && ctxState === 'over'"
-        class="h-[17px] px-2.5 rounded-full bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
+        class="h-[17px] px-2.5 rounded-full border border-warning/60 text-warning text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums"
         title="上下文占用已达阈值,继续对话将自动压缩旧消息"
       >
         <CompressIcon />

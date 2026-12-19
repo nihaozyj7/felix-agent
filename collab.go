@@ -634,19 +634,63 @@ func (m *collabManager) setStatus(mainConv, agentId, status, lastLine string) bo
 	return true
 }
 
-// beginRunGuarded 原子地检查状态并进入 running:已销毁/已完成/已在跑时返回 false,
-// 避免 collabStart 读状态 → 磁盘 I/O → 写 running 期间被并发 stop 覆盖。
-func (m *collabManager) beginRunGuarded(mainConv, agentId, lastLine string) bool {
+// collabRunClaim 「检查状态 → 抢运行权 → 取走未读来信」这一原子步骤的结果。
+type collabRunClaim int
+
+const (
+	// collabClaimOK 抢到了:可以开跑(运行权已落,返回的来信已标已读)。
+	collabClaimOK collabRunClaim = iota
+	// collabClaimRunning 已在跑:不重复启动,来信由正在跑的那一轮负责。
+	collabClaimRunning
+	// collabClaimNoContent 没未读来信、历史也已完整:这次没有任何可跑的内容。
+	collabClaimNoContent
+	// collabClaimStopped 已被销毁。
+	collabClaimStopped
+	// collabClaimDone 已上报完成。
+	collabClaimDone
+	// collabClaimMissing 没有这个协同 agent。
+	collabClaimMissing
+)
+
+// claimRunWithInbox 原子地完成三件事:检查状态 → 抢运行权(置 running) →
+// 取走未读来信(标已读)并落盘。
+//
+// 这三步必须在同一把锁里:从前 collabStart 先 unreadFor(把来信标已读并落盘)、
+// 后 beginRunGuarded 抢运行权,并发唤醒(用户连点 agent_send、上一轮收尾再唤醒、
+// 工具层 start)时输掉竞争的那一次已经把来信销账,内容却既没进 Turns 也没进
+// 模型输入 —— 静默丢信。现在只有确认能跑之后才销账,且销账与置 running 是同一次落盘。
+//
+// 返回 collabClaimNoContent 表示「没内容可跑」:此时既没抢运行权也没动信箱
+// (未读条数为 0,本就没标过任何已读),调用方按原语义返回 (false, nil)。
+func (m *collabManager) claimRunWithInbox(mainConv, agentId, lastLine string) ([]collabMsg, collabRunClaim) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.load(mainConv)
 	ag := findCollabAgent(st, agentId)
 	if ag == nil {
-		return false
+		return nil, collabClaimMissing
 	}
 	switch ag.Status {
-	case collabStatusStopped, collabStatusDone, collabStatusRunning:
-		return false
+	case collabStatusStopped:
+		return nil, collabClaimStopped
+	case collabStatusDone:
+		return nil, collabClaimDone
+	case collabStatusRunning:
+		return nil, collabClaimRunning
+	}
+	// 未读来信先在内存里取出来;只有确认能跑下去才会随运行权一起落盘
+	var msgs []collabMsg
+	for i := range st.Mail {
+		msg := &st.Mail[i]
+		if msg.To == agentId && !msg.Read {
+			msg.Read = true
+			msgs = append(msgs, *msg)
+		}
+	}
+	// 没有来信、历史也已完整(至少跑过一轮)→ 这次没内容可做:
+	// 不置 running、不落盘,免得把状态改成运行中再回滚
+	if len(msgs) == 0 && len(ag.Turns) > 0 {
+		return nil, collabClaimNoContent
 	}
 	now := time.Now()
 	ag.runStart = now.UnixMilli()
@@ -659,7 +703,20 @@ func (m *collabManager) beginRunGuarded(mainConv, agentId, lastLine string) bool
 	ag.UpdatedAt = now.UnixMilli()
 	m.saveLocked(mainConv, st)
 	m.signalWaitersLocked()
-	return true
+	return msgs, collabClaimOK
+}
+
+// releaseRunClaim 撤销一次「抢到了但没跑起来」的运行权:先按收尾路径清掉运行态
+// (endRun),再把状态与活动行还原成抢占前的样子。
+//
+// 只有「抢到运行权却没有可用的输入」这一种情形会用到(正常路径在锁内就已判定
+// 没内容可跑、直接不抢),留着是为了让那条兜底不至于把 agent 卡在 running 上。
+func (m *collabManager) releaseRunClaim(mainConv, agentId, prevStatus, prevLine string) {
+	m.endRun(mainConv, agentId, "")
+	if strings.TrimSpace(prevStatus) == "" {
+		prevStatus = collabStatusIdle
+	}
+	m.setStatus(mainConv, agentId, prevStatus, prevLine)
 }
 
 // noteActivity 只更新活动行(不落盘:日志行更新频繁,落盘交给状态变更)。

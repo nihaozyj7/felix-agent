@@ -166,6 +166,8 @@ func ensureBuiltinSkillsIn(root string) {
 //   - 存在且内容等于某个历史内置版本(用户从未编辑)→ 升级为新版;
 //   - 其余 → 保留用户内容,不覆盖。
 //
+// 落盘走 atomicWriteFile:半截 SKILL.md 会被技能索引当成用户改过的正文原样读走。
+//
 // 第三个分支是「内置正文改了但对老用户不生效」的解法:历史正文记在
 // builtinSkillLegacy 里,只要有旧版快照就能识别「未编辑」并完成升级。
 func writeBuiltinFile(path string, data []byte, legacy []string) {
@@ -189,7 +191,7 @@ func writeBuiltinFile(path string, data []byte, legacy []string) {
 		log.Printf("创建内置技能目录失败 %s: %v", filepath.Dir(path), err)
 		return
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := atomicWriteFile(path, data, 0o644); err != nil {
 		log.Printf("写入内置技能失败 %s: %v", path, err)
 	}
 }

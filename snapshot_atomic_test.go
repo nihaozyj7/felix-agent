@@ -108,6 +108,8 @@ func TestSaveConfigKeepsGoodBackupWhenCurrentCorrupt(t *testing.T) {
 }
 
 // TestLoadConversationCorruptFallsBackToBak 截断的快照不再静默当空:回读 .bak。
+// 关键:.bak 必须由生产写盘路径(writeConvSnapshot)自己产生 —— 手工造一个 .bak
+// 会把「生产路径从不写备份」的缺陷盖成绿的。
 func TestLoadConversationCorruptFallsBackToBak(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
@@ -116,14 +118,20 @@ func TestLoadConversationCorruptFallsBackToBak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(snapPath), 0o755); err != nil {
-		t.Fatal(err)
+	if r := a.SaveConversation(conv, "备份标题", "", "", json.RawMessage(`[{"role":"user","content":"hi"}]`)); !r.Ok {
+		t.Fatalf("首次保存失败: %+v", r)
 	}
-	valid := `{"convId":"conv-snap-corrupt","title":"备份标题","messages":[{"role":"user","content":"hi"}]}`
-	if err := os.WriteFile(snapPath+".bak", []byte(valid), 0o644); err != nil {
-		t.Fatal(err)
+	// 第二次保存:主文件换成新版,上一版应被留成 .bak
+	if r := a.SaveConversation(conv, "新标题", "", "", json.RawMessage(`[{"role":"assistant","content":"v2"}]`)); !r.Ok {
+		t.Fatalf("二次保存失败: %+v", r)
 	}
-	// 主快照半截(模拟旧实现 truncate 后被中断)
+	if got := a.LoadConversation(conv); got.Title != "新标题" {
+		t.Fatalf("主快照未更新: title = %q", got.Title)
+	}
+	if _, err := os.Stat(snapPath + ".bak"); err != nil {
+		t.Fatalf("生产写盘路径没有留下 .bak: %v", err)
+	}
+	// 主快照半截(模拟磁盘/杀软损坏)
 	if err := os.WriteFile(snapPath, []byte(`{"convId":"conv-snap-corrupt","messages":[{"role":"us`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +142,70 @@ func TestLoadConversationCorruptFallsBackToBak(t *testing.T) {
 	}
 	if len(got.Messages) == 0 || !json.Valid(got.Messages) {
 		t.Fatalf("回读的消息不合法: %s", got.Messages)
+	}
+}
+
+// TestSaveConversationKeepsGoodBackupWhenSnapshotCorrupt 主快照已损坏时再保存,
+// 不得用坏内容覆盖已有的好 .bak(那是唯一的恢复来源)。
+func TestSaveConversationKeepsGoodBackupWhenSnapshotCorrupt(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	conv := "conv-snap-keep-bak"
+	snapPath, err := convSnapshotPath(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := a.SaveConversation(conv, "好版本", "", "", json.RawMessage(`[{"role":"user","content":"keep"}]`)); !r.Ok {
+		t.Fatalf("保存失败: %+v", r)
+	}
+	if r := a.SaveConversation(conv, "新版本", "", "", json.RawMessage(`[{"role":"user","content":"v2"}]`)); !r.Ok {
+		t.Fatalf("保存失败: %+v", r)
+	}
+	good, err := os.ReadFile(snapPath + ".bak")
+	if err != nil {
+		t.Fatalf("没有 .bak: %v", err)
+	}
+	// 主文件损坏后再保存一次
+	if err := os.WriteFile(snapPath, []byte(`{"convId":`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.SaveConversation(conv, "又新版本", "", "", json.RawMessage(`[{"role":"user","content":"v3"}]`)); !r.Ok {
+		t.Fatalf("保存失败: %+v", r)
+	}
+	bak, err := os.ReadFile(snapPath + ".bak")
+	if err != nil {
+		t.Fatalf("读 .bak 失败: %v", err)
+	}
+	if string(bak) != string(good) {
+		t.Fatalf("好 .bak 被损坏的主文件覆盖:\n%s", bak)
+	}
+}
+
+// TestDeleteWorkspaceDataRemovesSnapshotBackup 删除对话时 .bak 必须一并清掉
+// (里面是整份对话正文,留着就是孤儿 + 隐私残留)。
+func TestDeleteWorkspaceDataRemovesSnapshotBackup(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	conv := "conv-del-bak"
+	if r := a.SaveConversation(conv, "t1", "", "", json.RawMessage(`[{"role":"user","content":"a"}]`)); !r.Ok {
+		t.Fatalf("保存失败: %+v", r)
+	}
+	if r := a.SaveConversation(conv, "t2", "", "", json.RawMessage(`[{"role":"user","content":"b"}]`)); !r.Ok {
+		t.Fatalf("保存失败: %+v", r)
+	}
+	snapPath, err := convSnapshotPath(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(snapPath + ".bak"); err != nil {
+		t.Fatalf("准备阶段没有 .bak: %v", err)
+	}
+	deleteWorkspaceNow(conv)
+	if _, err := os.Stat(snapPath + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("删除对话后 .bak 仍在: %v", err)
+	}
+	if _, err := os.Stat(snapPath); !os.IsNotExist(err) {
+		t.Fatalf("删除对话后快照仍在: %v", err)
 	}
 }
 

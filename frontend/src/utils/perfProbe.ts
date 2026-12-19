@@ -15,8 +15,8 @@
  * 明显卡顿判成正常。
  *
  * 归因(为什么需要 perfMark):longtask 只能事后观察——主线程被占满时任何 JS
- * 都跑不起来,拿不到堆栈。所以只能在「可能引发大量 DOM 更新的入口」先打一个
- * performance.mark 并留名,长任务结束时取「任务开始前最近的那个 mark」作为
+ * 都跑不起来,拿不到堆栈。所以只能在「可能引发大量 DOM 更新的入口」先记一条
+ * mark(内存环形数组)并留名,长任务结束时取「任务开始前最近的那条 mark」作为
  * nearMark,日志里才回答得了「卡的时候正在做什么」。attribution
  * (containerType/containerSrc)在主文档里常常是空值,不能只依赖它。
  *
@@ -99,14 +99,11 @@ const MAX_GAPS = 320;
 const MARK_KEEP = 24;
 const marks: { name: string; ts: number }[] = [];
 export function perfMark(name: string): void {
-  const now = performance.now();
-  marks.push({ name, ts: now });
+  /* 只记在内存环形数组里,**不调 performance.mark()**:归因走 markBefore 读的就是这个数组,
+   * 原生 mark 条目没有任何读点(全仓无 getEntries 查询),而 performance.mark 会在浏览器
+   * Performance Timeline 里留下不回收的条目 —— 流式期间它是每帧调用,纯白开销 + 常驻增长。 */
+  marks.push({ name, ts: performance.now() });
   if (marks.length > MARK_KEEP) marks.shift();
-  try {
-    performance.mark(`felix:${name}`);
-  } catch {
-    /* 不支持 performance.mark 时只留内存副本 */
-  }
 }
 
 /** 取 t(performance.now 口径)之前最近的 mark */

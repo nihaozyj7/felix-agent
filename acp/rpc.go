@@ -18,6 +18,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -82,8 +83,12 @@ type conn struct {
 	// handler 处理对端发来的请求(在独立 goroutine 里跑,可长时间阻塞),
 	// 返回结果或错误;rpcErr 非 nil 时回错误响应。
 	handler func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
-	// notify 处理对端发来的通知(无 id,不回包)。
+	// notify 处理对端发来的通知(无 id,不回包)。只在连接开始 serve 之前赋值。
 	notify func(method string, params json.RawMessage)
+	// notifyOff 置位后不再派发对端通知(回包失败说明对端已断开)。
+	// 用 atomic 标志而不是把 notify 字段置 nil:置 nil 会与读循环里的读构成
+	// 无同步的跨 goroutine 读写(数据竞争)。
+	notifyOff atomic.Bool
 
 	// wg 在跑的对端请求数:读循环结束后要等它们收尾,否则对端刚发出请求就关闭
 	// stdin 时,回包会被进程退出吞掉(实测 initialize 就这样丢过响应)。
@@ -154,13 +159,14 @@ func (c *conn) dispatch(ctx context.Context, line []byte) {
 				result, rpcErr = c.handler(ctx, f.Method, f.Params)
 			}
 			if err := c.reply(f.ID, result, rpcErr); err != nil {
-				// 回包失败通常意味着对端已断开,读循环随后也会退出
-				c.notify = nil
+				// 回包失败通常意味着对端已断开,读循环随后也会退出:
+				// 关掉通知入口(只置原子标志,不写 notify 字段)
+				c.notifyOff.Store(true)
 			}
 		}()
 	case f.Method != "":
-		if c.notify != nil {
-			go c.notify(f.Method, f.Params)
+		if fn := c.notify; fn != nil && !c.notifyOff.Load() {
+			go fn(f.Method, f.Params)
 		}
 	case len(f.ID) > 0:
 		c.pmu.Lock()

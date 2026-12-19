@@ -569,24 +569,52 @@ const handleCopy = () => {
 const ctxOpen = ref(false);
 const ctxX = ref(0);
 const ctxY = ref(0);
+/** 右键时气泡内是否有选中的文本:有的话菜单多一项「复制选中文本」
+ *  (原生菜单被接管后,选中一段再右键只能复制整条了) */
+const ctxSel = ref('');
 
 const onBubbleContextMenu = (e: MouseEvent) => {
   e.preventDefault();
+  const sel = window.getSelection();
+  let text = '';
+  if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+    const node = sel.anchorNode;
+    const host = e.currentTarget instanceof Node ? e.currentTarget : null;
+    if (node && host && (host === node || host.contains(node))) text = sel.toString();
+  }
+  ctxSel.value = text.trim() ? text : '';
   ctxX.value = e.clientX;
   ctxY.value = e.clientY;
   ctxOpen.value = true;
 };
 
+const handleCopySelection = () => {
+  const text = ctxSel.value;
+  if (!text) return;
+  copyText(text)
+    .then(() => {
+      copied.value = true;
+      window.setTimeout(() => (copied.value = false), 1500);
+    })
+    .catch(() => undefined);
+};
+
 const ctxItems = computed<ContextMenuItem[]>(() => {
   const copy: ContextMenuItem = { key: 'copy', label: copied.value ? '已复制' : '复制', onSelect: handleCopy };
+  /* 有选区时置顶一项「复制选中文本」,「复制」退第二项(整条消息) */
+  const head: ContextMenuItem[] = ctxSel.value
+    ? [{ key: 'copy-sel', label: '复制选中文本', onSelect: handleCopySelection }]
+    : [];
   if (props.msg.role === 'user') {
     return [
+      ...head,
       copy,
       { key: 'delete', label: '删除', danger: true, onSelect: () => props.onDeleteMsg(props.convId, props.msg.id) },
       { key: 'reanswer', label: '重新回答', onSelect: () => props.onReanswer(props.convId, props.msg.id) },
     ];
   }
   return [
+    ...head,
     copy,
     { key: 'regenerate', label: '重新生成', onSelect: () => props.onRegenerate(props.convId, props.msg.id) },
     {

@@ -74,7 +74,7 @@ const statusClass = (s: string): string => {
     case 'running':
       return 'text-status border-status/40 bg-status/10';
     case 'error':
-      return 'text-danger border-danger/40 bg-danger/10';
+      return 'text-error border-error/40 bg-error/10';
     case 'done':
       return 'text-success border-success/40 bg-success/10';
     default:
@@ -220,7 +220,7 @@ const toolNames = (a: WailsCollabAgent): string => {
 };
 
 /** 活动行的着色:出错红、其余次要(运行中用转圈点提示) */
-const activityClass = (s: string): string => (s === 'error' ? 'text-danger' : 'text-text');
+const activityClass = (s: string): string => (s === 'error' ? 'text-error' : 'text-text');
 
 /** 过程日志:新的在最上边(与压缩过程日志同一口径) */
 const logRows = (a: WailsCollabAgent): WailsCollabLogLine[] => [...(a.log || [])].reverse();
@@ -235,7 +235,7 @@ const logClass = (kind: string): string => {
     case 'msg':
       return 'text-success';
     case 'err':
-      return 'text-danger';
+      return 'text-error';
     case 'done':
     case 'start':
       return 'text-text';
@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="notice" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)] break-words">
+    <div v-if="notice" class="flex-none px-3 py-1.5 text-[11px] text-error bg-error/10 break-words">
       {{ notice }}
     </div>
 
@@ -388,7 +388,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             v-if="a.status !== 'stopped'"
-            class="flex-none w-6 h-6 rounded-ctrl flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-danger"
+            class="flex-none w-6 h-6 rounded-ctrl flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-error"
             title="销毁该协同 agent"
             aria-label="销毁该协同 agent"
             @click.stop="void stopAgent(a)"
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
         <div v-if="a.status !== 'stopped' && a.status !== 'done'" class="px-2 pb-2 flex items-center gap-1.5">
           <input
             v-model="drafts[a.id]"
-            class="flex-1 min-w-0 h-7 px-2 text-[11px] bg-input border border-border rounded-ctrl text-text outline-none focus:border-status"
+            class="flex-1 min-w-0 h-7 px-2 text-[11px] bg-default border border-border rounded-ctrl text-text outline-none focus:border-status"
             :placeholder="a.status === 'running' ? '插话(它下一轮就会看到)' : '发消息并唤起它'"
             @keydown.enter.prevent="void send(a)"
           />

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -21,6 +22,31 @@ import (
 // maxImageBytes 单张图片大小上限(约 20MB),超过则降级为普通文件附件,避免模型
 // 拿到一个读不动的大文件后反复调用 view_image 失败。
 const maxImageBytes = 20 << 20
+
+// maxImagePixels 单张图片的像素总数上限(约 1 亿像素,可覆盖手机亿像素照片与 8K 屏摄)。
+//
+// 为什么必须有这一道门:标准库解码器按**文件头里声明的尺寸**直接分配内存
+// (image/png 读完 IHDR 就 image.NewRGBA(w×h)、image/gif 按帧描述符 NewPaletted),
+// 所以几百字节、IHDR 写着 65535×65535 的「PNG」足以让进程尝试分配十几 GB →
+// `fatal error: runtime: out of memory`,整进程退出(recover 兜不住,不是 panic)。
+// 字节数上限(maxImageBytes)拦不住这种文件,必须在 image.Decode 之前用
+// DecodeConfig 判一次像素总数(见 checkImagePixels)。
+//
+// 超限一律报错,不做自动缩放/压缩:让工具失败得可见,由用户自己缩小后再来。
+const maxImagePixels = 100 << 20
+
+// checkImagePixels 在真正解码之前按 image.DecodeConfig 给出的宽高判定像素总数。
+// 所有解码点(OCR、view_image 的 GIF/网格分支、气泡缩略图)都必须在 Decode 前调它。
+func checkImagePixels(w, h int) error {
+	if w <= 0 || h <= 0 {
+		return fmt.Errorf("图片尺寸无效")
+	}
+	if px := int64(w) * int64(h); px > maxImagePixels {
+		return fmt.Errorf("图片尺寸 %d×%d(约 %d 百万像素)超过 %d 百万像素上限,请先缩小图片后再试",
+			w, h, px/1_000_000, maxImagePixels/1_000_000)
+	}
+	return nil
+}
 
 // imageExtensions 文件选择框允许的图片扩展名。
 const imageExtensions = "*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp"

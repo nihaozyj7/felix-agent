@@ -475,9 +475,27 @@ func writeConvSnapshot(convId, title, summary, savedAt string, messages json.Raw
 	if snap.Time == "" {
 		snap.Time = time.Now().Format(convSnapshotTimeLayout)
 	}
-	data, err := json.MarshalIndent(snap, "", "  ")
+	// 用 json.Marshal 而不是 MarshalIndent:快照是程序自身数据(不给用户看),
+	// MarshalIndent 会把 JSON 里的 messages 重新缩进一遍,落盘体积被放大约 30~60%,
+	// 每次收尾还多花一趟扫描。
+	data, err := json.Marshal(snap)
 	if err != nil {
 		return err
+	}
+	// 读旧文件:既用于「内容没变就跳过」,也用于覆写前留存上一版有效快照。
+	// 收尾瞬间会先后有 CommitWorkspace 与前端 400ms 防抖的 SaveConversation 两次调用
+	// (P2-9),两次内容常常一模一样;内容一致时整次写盘跳过(省掉 fsync 与 .bak 轮转),
+	// 比较的是最终字节,所以只有「真的完全相同」才跳过,不改任何语义。
+	old, oldErr := os.ReadFile(snapPath)
+	if oldErr == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	// 覆写前留存上一版有效快照:主文件损坏时 LoadConversation 会回读同名 .bak,
+	// 所以这里必须真的把上一版写出去(否则那段回读是不可达代码)。
+	// 旧文件本身已损坏(半截 JSON)时不备份,避免把唯一的好备份覆盖成坏数据
+	// —— 与 SaveConfig 存 settings.json.bak 的口径一致。
+	if oldErr == nil && len(old) > 0 && json.Valid(old) {
+		_ = atomicWriteFile(snapPath+".bak", old, 0o644)
 	}
 	return atomicWriteFile(snapPath, data, 0o644)
 }

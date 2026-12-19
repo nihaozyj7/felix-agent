@@ -135,6 +135,20 @@ const hoverModel = (name: string, e: MouseEvent): void => {
   hoverState.show = true;
 };
 
+/** 键盘聚焦某模型行:与 hoverModel 一样切换分支并展开档位浮层。
+ *  定位取行元素矩形(KeyboardEvent 没有坐标)——否则键盘用户永远到不了「具体档位」这一层
+ *  (只切高亮、浮层不出现,就没有可聚焦的 menuitemradio)。 */
+const focusModel = (name: string, e: FocusEvent): void => {
+  branch.value = name;
+  const row = e.currentTarget instanceof HTMLElement ? e.currentTarget.getBoundingClientRect() : null;
+  hoverState.x = row ? row.left : hoverState.x;
+  hoverState.y = row ? row.top + row.height / 2 : hoverState.y;
+  hoverState.rowTop = row ? row.top : 0;
+  hoverState.rowH = row ? row.height : 0;
+  hoverState.rowMid = row ? row.top + row.height / 2 : 0;
+  hoverState.show = true;
+};
+
 /** 已取到的各模型能力(模型名 → caps) */
 const capsMap = reactive(new Map<string, ThinkingCaps>());
 
@@ -367,7 +381,7 @@ watch(open, (v) => {
           role="menuitem"
           :title="`切换到 ${m}(思考程度取默认档:第二档)`"
           @mouseenter="hoverModel(m, $event)"
-          @focus="branch = m"
+          @focus="focusModel(m, $event)"
           @click="pickModel(m)"
         >
           <span class="flex-1 min-w-0 truncate">{{ m }}</span>

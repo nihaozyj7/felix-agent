@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { copyText } from '../utils/clipboard';
 import { CloseIcon, RunIcon } from './icons';
 import HtmlPreview from './HtmlPreview.vue';
@@ -66,6 +66,18 @@ const codeLineViews = computed(() =>
     }
   ))
 );
+
+/* 全屏查看器 / HTML 预览的 Esc 关闭(两处遮罩都只挂 v-dismiss,缺键盘入口)。
+ * 从查看器里点「运行」打开的 HTML 预览在最上层:此时 Esc 交给 HtmlPreview 自己处理,
+ * 不能一次把两层一起关掉。 */
+const onKey = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape') return;
+  if (previewOpen.value || !viewerOpen.value) return;
+  e.preventDefault();
+  viewerOpen.value = false;
+};
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>

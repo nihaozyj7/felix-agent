@@ -13,6 +13,9 @@ type PreviewView = { title: string; content: string; truncated: boolean };
 export function useUiDialogs() {
   /** 全局提示条文案(null 表示不显示;下一次 toast 直接覆盖) */
   const toast = ref<string | null>(null);
+  /** toast 的自增序号:同文案再弹一次(如连点两次「已移出排队」)时文案没变,
+   * 单看 toast 的 watch 不会触发 —— 递增这个序号当「又弹了一次」的信号 */
+  const toastSeq = ref(0);
   /** 气泡路径点击的文本预览层 */
   const textPreview = ref<PreviewView | null>(null);
   /** 待确认执行的 exe 路径(exe 打开前必须二次确认) */
@@ -20,8 +23,11 @@ export function useUiDialogs() {
   /** 宿主拦下关闭时的确认框载荷(streams = 正在生成回复的对话数,bgTasks = 运行中的后台任务数) */
   const closeConfirm = ref<{ streams: number; bgTasks: number } | null>(null);
 
+  /** 弹一条提示:先写文案再递增序号(两者在同一 tick 内更新,
+   *  Toast 监听序号,读到的一定是这次的新文案) */
   const toastMsg = (msg: string): void => {
     toast.value = msg;
+    toastSeq.value += 1;
   };
 
   const showTextPreview = (title: string, content: string, truncated: boolean): void => {
@@ -53,6 +59,7 @@ export function useUiDialogs() {
 
   return {
     toast,
+    toastSeq,
     textPreview,
     exeConfirmPath,
     closeConfirm,

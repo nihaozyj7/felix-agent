@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -99,6 +100,21 @@ func runOCRTool(ctx context.Context, args json.RawMessage) (string, error) {
 	}
 	f, err := os.Open(full)
 	if err != nil {
+		return "", err
+	}
+	// 解码前先按文件头声明的尺寸判像素上限:image.Decode 会按声明尺寸直接分配内存,
+	// 伪造的巨型头能让整进程 OOM 退出(见 checkImagePixels)。
+	cfg, _, cfgErr := image.DecodeConfig(f)
+	if cfgErr != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("%s 无法解码为图片(支持 PNG/JPEG/GIF):%v", p.Path, cfgErr)
+	}
+	if err := checkImagePixels(cfg.Width, cfg.Height); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
 		return "", err
 	}
 	img, _, decErr := image.Decode(f)

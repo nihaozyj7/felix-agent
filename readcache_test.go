@@ -106,6 +106,31 @@ func TestForgetReads(t *testing.T) {
 	}
 }
 
+// TestForgetReadsByConv 删除对话时按对话 id 清记录:表不再只增不减。
+func TestForgetReadsByConv(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "f.go")
+	if err := os.WriteFile(f, []byte("z"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("z", 600)
+	dedupRead(convCtx("conv-del"), f, 0, 0, body)
+	dedupRead(convCtx("conv-keep"), f, 0, 0, body)
+
+	forgetReadsByConv("conv-del")
+	readSeenCache.Lock()
+	for k := range readSeenCache.m {
+		if k.conv == "conv-del" {
+			readSeenCache.Unlock()
+			t.Fatal("forgetReadsByConv 应清掉该对话的全部记录")
+		}
+	}
+	readSeenCache.Unlock()
+	if got := dedupRead(convCtx("conv-keep"), f, 0, 0, body); !strings.Contains(got, "读取结果未变化") {
+		t.Fatalf("其它对话的记录不应被清掉, got %q", got)
+	}
+}
+
 // TestDedupReadNoConv 无对话 id 时不去重(工具手工调用/测试场景)。
 func TestDedupReadNoConv(t *testing.T) {
 	dir := t.TempDir()

@@ -441,23 +441,33 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	if err != nil {
 		return false, markStartFailed(m, mainConv, agentId, err)
 	}
-	// 取走未读来信作为本轮的输入;没有来信时首轮用派单原话,之后的轮次无事可做
-	msgs := m.unreadFor(mainConv, agentId)
+	/* 抢运行权与取未读来信必须是同一步(见 claimRunWithInbox):先销账后抢权的话,
+	 * 并发唤醒时输掉竞争的那次已把来信标为已读,内容却不会再进模型输入 → 静默丢信。
+	 * 运行态先落,再由状态宣告「正在跑」:反过来的话中间有一个「status=running 但
+	 * runStart=0」的窗口,等待方会把它当成「收尾丢了」(见 collab_wait.go 的 collabAgentStalled)。 */
+	msgs, claim := m.claimRunWithInbox(mainConv, agentId, "开始分析")
+	switch claim {
+	case collabClaimOK:
+	case collabClaimRunning:
+		return true, nil // 别人已经把它唤起来了:本轮来信归那一轮
+	case collabClaimStopped:
+		return false, fmt.Errorf("协同 agent %s 已销毁", v.Name)
+	case collabClaimDone:
+		return false, fmt.Errorf("协同 agent %s 已上报完成", v.Name)
+	case collabClaimMissing:
+		return false, fmt.Errorf("没有这个协同 agent")
+	default: // collabClaimNoContent:没有可跑的内容,状态与信箱都没动
+		return false, nil
+	}
+	// 本轮输入:取走的来信优先;没有来信说明这是首轮(Turns 为空),用派单原话
 	prompt := renderCollabInbox(m, mainConv, msgs)
 	if prompt == "" {
-		if len(v.Turns) == 0 {
-			prompt = v.Task
-		} else {
-			return false, nil
-		}
+		prompt = v.Task
 	}
-	// 运行态先落,再由状态宣告「正在跑」:反过来的话中间有一个
-	// 「status=running 但 runStart=0」的窗口,等待方会把它当成「收尾丢了」
-	// (见 collab_wait.go 的 collabAgentStalled)。
-	if !m.beginRunGuarded(mainConv, agentId, "开始分析") {
-		if cur, ok := m.get(mainConv, agentId); ok && cur.Status == collabStatusStopped {
-			return false, fmt.Errorf("协同 agent %s 已销毁", cur.Name)
-		}
+	// 兜底:信箱与派单原话都空(正常路径到不了)→ 撤销这次抢占,按收尾路径把
+	// 运行态还回去,返回原语义的 (false, nil),不让它卡在 running 上
+	if strings.TrimSpace(prompt) == "" {
+		m.releaseRunClaim(mainConv, agentId, v.Status, v.LastLine)
 		return false, nil
 	}
 	m.setModelName(mainConv, agentId, model)

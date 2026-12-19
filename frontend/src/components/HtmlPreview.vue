@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { CloseIcon } from './icons';
 import Portal from './Portal.vue';
 
@@ -75,6 +75,14 @@ function injectStorageShim(html: string): string {
  *    localStorage/sessionStorage 会抛 SecurityError 中断脚本,垫片用内存
  *    实现替换,保证保存等流程走完(数据仅保留在本次预览会话内)。 */
 const doc = computed(() => (props.html !== undefined ? injectStorageShim(props.html) : undefined));
+
+/* Esc 关闭本预览层(遮罩只有 v-dismiss;焦点在 iframe 里时事件不会冒到 window,
+ * 那条路径仍靠遮罩点击或右上角关闭按钮) */
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') props.onClose();
+};
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>

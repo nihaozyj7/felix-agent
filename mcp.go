@@ -69,9 +69,22 @@ type mcpConn struct {
 
 // mcpManager 管理全部已连接 server(单例挂在 App 上)
 type mcpManager struct {
-	mu        sync.Mutex
-	refreshMu sync.Mutex // 序列化 RefreshMCP / ensureConnections,防并发重连互相覆盖/重复连接
+	mu sync.Mutex
+	// refreshMu 只序列化**并发的手动刷新**(RefreshMCP):两次刷新同时改连接表
+	// 会互相摘除/覆盖对方的连接。后台心跳不占这把锁 —— 它曾经整段(逐个 Ping
+	// 10s + 逐个 connect 30s)持锁,只要有一个 server 不可达,前端在心跳窗口里
+	// 打开设置页就被挂住几十秒到两分钟。现在心跳与刷新只按 server 名互斥
+	// (见 connecting),真正的网络 IO 一律在锁外。
+	refreshMu sync.Mutex
 	conns     map[string]*mcpConn
+	// connecting 正在连接中的 server 名(由 mu 保护)。心跳与手动刷新可能同时想连
+	// 同一个 server:两个 connectServer 并发会拉起两个 stdio 子进程、互相覆盖连接表。
+	// 后到者直接跳过这次连接(心跳下个 60s 再来,手动刷新则按「未连接」报状态)。
+	connecting map[string]bool
+	// refreshGen 「手动刷新代次」:RefreshMCP 每次改连接表前 +1(由 mu 保护)。
+	// 心跳在锁外连出来的连接若跨过了这个代次,说明期间有手动刷新动过配置,
+	// 它的结果可能已不符合当前配置(server 被删/改了)→ 丢弃,不能装回连接表。
+	refreshGen int64
 	// client 是 ACP 客户端经 session/new 随会话下发的 server(按名索引,生命周期跟随进程)。
 	// 它们不写进 settings.json,但与用户配置的 server 走完全相同的连接/心跳/工具暴露链路,
 	// 因此并发读写一律在 mu 下进行,取并集的入口是 App.mcpServers。
@@ -87,7 +100,32 @@ type mcpManager struct {
 }
 
 func newMCPManager() *mcpManager {
-	return &mcpManager{conns: map[string]*mcpConn{}, client: map[string]MCPServerConfig{}}
+	return &mcpManager{
+		conns:      map[string]*mcpConn{},
+		connecting: map[string]bool{},
+		client:     map[string]MCPServerConfig{},
+	}
+}
+
+// claimConnect 抢占某个 server 的连接权。false = 别人正在连它,本次跳过。
+func (m *mcpManager) claimConnect(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.connecting == nil {
+		m.connecting = map[string]bool{}
+	}
+	if m.connecting[name] {
+		return false
+	}
+	m.connecting[name] = true
+	return true
+}
+
+// releaseConnect 释放某 server 的连接权(连完/放弃都要调)。
+func (m *mcpManager) releaseConnect(name string) {
+	m.mu.Lock()
+	delete(m.connecting, name)
+	m.mu.Unlock()
 }
 
 /* ---------------- 连接 / 重连 ---------------- */
@@ -176,11 +214,19 @@ func (a *App) AttachClientMCPServers(servers []MCPServerConfig) {
 	}
 }
 
+// mcpRefreshBudget 一次 RefreshMCP 的总时限。单台 server 的连接上限 30s 只是单次,
+// 多台 server(尤其都不可达)不能让这个 RPC 无限挂住:超时后还没连的按未连接报,
+// 下一次刷新/心跳会接着连。
+const mcpRefreshBudget = 60 * time.Second
+
 // RefreshMCP 按当前设置连接/断开全部 MCP server,返回最新状态列表。
-// 连接过程在锁外执行(每 server 最长 30s),不阻塞 agent 工具循环。
+// 连接过程在锁外执行(每 server 最长 30s),不阻塞 agent 工具循环;
+// 整次刷新受 mcpRefreshBudget 约束,且不再被后台心跳挂住(见 ensureConnections)。
 func (a *App) RefreshMCP() []MCPStatus {
 	a.mcp.refreshMu.Lock()
 	defer a.mcp.refreshMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), mcpRefreshBudget)
+	defer cancel()
 	servers := a.mcpServers()
 
 	// 第一步:短锁对比配置,确定需要(重新)连接的 server,并摘除旧连接
@@ -218,6 +264,9 @@ func (a *App) RefreshMCP() []MCPStatus {
 			closing = append(closing, a.mcp.detachLocked(name))
 		}
 	}
+	// 告知在飞的心跳:连接表被手动刷新改过了(它的结果可能已不符合当前配置)
+	a.mcp.refreshGen++
+	gen := a.mcp.refreshGen
 	a.mcp.mu.Unlock()
 	// 锁外关闭:stdio 的 Close 会等子进程退出(数秒),绝不能占着锁
 	for _, c := range closing {
@@ -225,17 +274,13 @@ func (a *App) RefreshMCP() []MCPStatus {
 	}
 
 	// 第二步:锁外逐个连接(手动刷新/进设置页不受退避限制,但仍累计失败次数)
+	// 后台心跳正在连某一台时不去等它(等一次最长 30s 的连接正是要消灭的卡顿):
+	// 那台 server 会由心跳连完自己装上,本次状态先按「未连接」报。
 	for _, sc := range toConnect {
-		name := strings.TrimSpace(sc.Name)
-		conn := a.mcp.connectServer(context.Background(), sc)
-		if conn.status == "connected" {
-			conn.failCount = 0
-		} else {
-			conn.failCount = prevFails[name] + 1
+		if ctx.Err() != nil {
+			break // 本次刷新已超时:剩下的按未连接报,下次刷新/心跳再连
 		}
-		a.mcp.mu.Lock()
-		a.mcp.conns[name] = conn
-		a.mcp.mu.Unlock()
+		a.connectAndInstall(ctx, sc, prevFails[strings.TrimSpace(sc.Name)], gen)
 	}
 
 	// 第三步:汇总状态(启用但未连上统一报 error,与 MCPStatusList 口径一致)
@@ -254,6 +299,52 @@ func (a *App) RefreshMCP() []MCPStatus {
 		statuses = append(statuses, a.mcp.connStatusLockedOrError(name, sc))
 	}
 	return statuses
+}
+
+// connectAndInstall 连一个 server 并装进连接表(网络 IO 全在锁外,只有短锁做簿记):
+// 抢占该 server 的连接权 → 连接 → 装表 → 释放连接权。
+//
+// gen 是发起本次连接时的「手动刷新代次」:代次变了说明期间有手动刷新动过连接表,
+// 此时装表前先复核这台 server 现在是否仍按同一配置启用 —— 仍然需要就照装
+// (刚连成功的连接不该白丢),已被删除/改了配置就丢弃并关掉它。
+// 返回装进表里的连接;返回 nil 表示这次没抢到连接权或结果已作废(调用方按「没连上」处理)。
+func (a *App) connectAndInstall(ctx context.Context, sc MCPServerConfig, prevFails int, gen int64) *mcpConn {
+	name := strings.TrimSpace(sc.Name)
+	if !a.mcp.claimConnect(name) {
+		return nil // 别人(手动刷新/心跳)正在连它:本次跳过,不并发拉第二个子进程
+	}
+	defer a.mcp.releaseConnect(name)
+	conn := a.mcp.connectServer(ctx, sc)
+	if conn.status == "connected" {
+		conn.failCount = 0
+	} else {
+		conn.failCount = prevFails + 1
+	}
+	a.mcp.mu.Lock()
+	genChanged := a.mcp.refreshGen != gen
+	a.mcp.mu.Unlock()
+	if genChanged && !a.serverStillWanted(sc) {
+		closeMCPConn(conn) // 锁外关:stdio 的 Close 会等子进程退出数秒
+		return nil
+	}
+	a.mcp.mu.Lock()
+	displaced := a.mcp.conns[name]
+	a.mcp.conns[name] = conn
+	a.mcp.mu.Unlock()
+	closeMCPConn(displaced) // 被顶替的旧连接同样在锁外关
+	return conn
+}
+
+// serverStillWanted 复核某台 server 现在是否仍按同一配置启用(用于锁外连出来的
+// 连接在装表前确认:期间可能有手动刷新改过配置、删过这台 server)。
+func (a *App) serverStillWanted(sc MCPServerConfig) bool {
+	name := strings.TrimSpace(sc.Name)
+	for _, cur := range a.mcpServers() {
+		if strings.TrimSpace(cur.Name) == name {
+			return cur.Enabled && reflect.DeepEqual(cur, sc)
+		}
+	}
+	return false
 }
 
 // MCPStatusList 只读返回当前连接状态(不重连)
@@ -389,14 +480,16 @@ func mcpReconnectBackoff(fails int) time.Duration {
 // ensureConnections 后台保活探测:对每个已启用 server,
 // 已连接 → Ping 心跳(连续 mcpPingMissLimit 次失败才视为断线);
 // 未连接/失败 → 摘除并重连(失败过的 server 按指数退避重试)。
-// 与 RefreshMCP 共用 refreshMu 串行化,避免并发连接互相覆盖。
 //
 // 锁粒度:先在锁内快照待探测的连接,再在**锁外**逐个 Ping。
 // 原实现在持 mcp.mu 的情况下做最长 10s/server 的网络 IO,而每轮对话组装工具
 // schema 都要取同一把锁 → 心跳窗口内发消息会被卡住(多 server 时最坏 10s×N)。
+//
+// 这里**不再持 refreshMu**:从前整段心跳(Ping 10s + connect 30s 每台)都占着
+// 它,只要有一台 server 不可达,前端在心跳窗口里打开设置页(→ RefreshMCP)
+// 就被挂住几十秒到两分钟。现在心跳只在短锁里做簿记,网络 IO 全在锁外;
+// 与手动刷新之间按 server 名互斥(connectAndInstall 里抢连接权)。
 func (a *App) ensureConnections() {
-	a.mcp.refreshMu.Lock()
-	defer a.mcp.refreshMu.Unlock()
 	// 与 RefreshMCP 同口径:保活/重连也必须覆盖内置 server(它不在 mcpServers 里,
 	// 用原始配置遍历会让内置搜索断线后永不恢复)
 	servers := a.mcpServers()
@@ -415,6 +508,7 @@ func (a *App) ensureConnections() {
 	var toReconnect []reconnectTask
 	var closing []*mcpConn // 已摘除、待锁外关闭的连接
 	a.mcp.mu.Lock()
+	gen := a.mcp.refreshGen // 本次心跳的起点代次:期间有手动刷新则在装表前复核(见 connectAndInstall)
 	for _, sc := range servers {
 		name := strings.TrimSpace(sc.Name)
 		if name == "" || !sc.Enabled {
@@ -470,15 +564,17 @@ func (a *App) ensureConnections() {
 	}
 
 	for _, task := range toReconnect {
-		conn := a.mcp.connectServer(context.Background(), task.sc)
-		if conn.status == "connected" {
-			conn.failCount = 0
-		} else {
-			conn.failCount = task.fails + 1
-		}
+		name := strings.TrimSpace(task.sc.Name)
+		// 快照之后这台 server 可能已被手动刷新连上了 → 不再重复连一遍
 		a.mcp.mu.Lock()
-		a.mcp.conns[strings.TrimSpace(task.sc.Name)] = conn
+		cur, ok := a.mcp.conns[name]
 		a.mcp.mu.Unlock()
+		if ok && cur.status == "connected" && reflect.DeepEqual(cur.cfg, task.sc) {
+			continue
+		}
+		// 连接全程在锁外(不占 refreshMu / 不占 mcp.mu):与手动刷新按 server 名互斥,
+		// 抢不到连接权(刷新正在连它)就跳过,下个 60s 心跳再来
+		a.connectAndInstall(context.Background(), task.sc, task.fails, gen)
 	}
 }
 

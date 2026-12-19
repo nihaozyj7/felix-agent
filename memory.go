@@ -108,7 +108,10 @@ func appendMemoryFile(ws, name, content string) (string, error) {
 	if limit := memoryBudget(name); limit > 0 && len(out) > limit {
 		return prev, fmt.Errorf("记忆已达体积上限(%d/%d 字节,当前已用 %d 字节),拒绝写入:记忆每轮全量注入 system prompt,体积必须有界。请用 memory(action=replace) 把同类条目合并改写短,或 memory(action=remove) 删掉过时条目,再重新写入。当前条目清单(字节数 | 正文):\n%s", len(out), limit, len(prev), memoryEntryList(prev))
 	}
-	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+	/* 记忆写盘一律走 atomicWriteFile(tmp + fsync + rename):记忆是用户长期积累的
+	 * 事实,每轮全量注入 system prompt;裸 os.WriteFile 是先截断再写,进程被杀/
+	 * 磁盘满会留下半截文件,原内容也一起没了。 */
+	if err := atomicWriteFile(path, []byte(out), 0o644); err != nil {
 		return prev, err
 	}
 	return out, nil
@@ -122,7 +125,7 @@ func rewriteMemoryFile(ws, name, content string) error {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(ws, name), []byte(content), 0o644)
+	return atomicWriteFile(filepath.Join(ws, name), []byte(content), 0o644)
 }
 
 // globalMemoryText 读全局记忆文本(%AppData%\Felix\global_memory.md;所有对话共享)
@@ -155,7 +158,7 @@ func removeMemoryLines(dir, name, keyword string) (removed int, remaining string
 		return 0, "", nil
 	}
 	newContent := strings.Join(kept, "\n")
-	if err := os.WriteFile(path, []byte(newContent), 0o644); err != nil {
+	if err := atomicWriteFile(path, []byte(newContent), 0o644); err != nil {
 		return 0, "", err
 	}
 	return removed, newContent, nil
@@ -232,7 +235,7 @@ func replaceMemoryLine(dir, name, keyword, note string) (string, error) {
 	if limit := memoryBudget(name); limit > 0 && len(out) > limit {
 		return "", fmt.Errorf("改写后仍超体积上限(%d/%d 字节),拒绝写入:请先用 action=remove 删掉过时条目,或把新正文写短。当前条目清单(字节数 | 正文):\n%s", len(out), limit, memoryEntryList(out))
 	}
-	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+	if err := atomicWriteFile(path, []byte(out), 0o644); err != nil {
 		return "", err
 	}
 	return out, nil

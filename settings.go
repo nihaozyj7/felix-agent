@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -90,13 +91,13 @@ type Settings struct {
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
 	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
-	OCREnabled bool `json:"ocrEnabled"` // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
+	OCREnabled      bool              `json:"ocrEnabled"`      // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
 	// 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5)。
 	// 只限制「未销毁且未完成」的 agent;超出时 agent_spawn 报错并带回该上限。
-	CollabMaxAgents int              `json:"collabMaxAgents"`
-	DisabledSkills  []string         `json:"disabledSkills"` // 禁用的技能名列表(不再注入 system prompt / 索引)
-	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
-	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
+	CollabMaxAgents int               `json:"collabMaxAgents"`
+	DisabledSkills  []string          `json:"disabledSkills"` // 禁用的技能名列表(不再注入 system prompt / 索引)
+	MCPServers      []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
+	SkillDirs       []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
 	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */
 	SearchBaseURL        string `json:"searchBaseURL"`        // 搜索服务地址(空 = 官方默认)
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
@@ -626,6 +627,16 @@ func (a *App) SaveConfig(cfg Settings) error {
 	}
 	normalizeDisplaySettings(&cfg)
 	normalizeAgentSettings(&cfg)
+	// 内容与盘上当前设置完全一致时跳过落盘:设置页输入是防抖保存,仍可能重复提交同一份
+	// (重试、多路触发、「取消」后再保存),每次都要 2 次 DPAPI + MarshalIndent +
+	// 两份文件 fsync,还会把 .bak 轮转成「上一份相同内容」。
+	// 主文件不存在时必须照常写(首次保存要真的把文件建出来);比较不上(内容确有变化、
+	// 或归一化口径不同)也同样照常写,所以这条只是省重复 IO,不影响正确性。
+	if _, statErr := os.Stat(filepath.Join(dir, settingsFile)); statErr == nil {
+		if cur := a.loadSettings(); reflect.DeepEqual(cur, cfg) {
+			return nil
+		}
+	}
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
 	// 已是密文(防御性)则跳过。DPAPI 加密失败时拒绝保存(返回错误),
 	// 避免明文密钥落盘(密钥始终以 DPAPI 密文形式写入磁盘)

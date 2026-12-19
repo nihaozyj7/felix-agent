@@ -602,9 +602,11 @@ func deleteWorkspaceData(convId, path string, registered bool) {
 	if gitDir, err := gitDirFor(convId); err == nil {
 		_ = os.RemoveAll(gitDir)
 	}
-	// 清理该对话的消息快照(工作区外 conversations 目录)
+	// 清理该对话的消息快照与备份(工作区外 conversations 目录)
 	if snapPath, err := convSnapshotPath(convId); err == nil {
 		_ = os.Remove(snapPath)
+		// 备份里是整份对话正文,删除对话时必须一并清掉(否则成了孤儿,还残留隐私数据)
+		_ = os.Remove(snapPath + ".bak")
 	}
 	// 清理该对话的工具结果缓存(工作区外 toolcache 目录)
 	clearToolCache(convId)
@@ -612,6 +614,8 @@ func deleteWorkspaceData(convId, path string, registered bool) {
 	clearAttachments(convId)
 	// 清理该对话的压缩工作区(存档段、复用笔记、运行目录)
 	clearCompactDir(convId)
+	// 清掉该对话的「重复读取去重」记录:对话都没了,记录不该继续留在进程里
+	forgetReadsByConv(convId)
 }
 
 // workspacePathShared 判断工作区路径是否仍被其它对话映射(用于删除对话时决定是否删文件夹)。

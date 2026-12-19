@@ -44,6 +44,14 @@ onBeforeUnmount(() => {
   if (timer !== null) window.clearInterval(timer);
 });
 
+/* 浮层形态下 Esc 关闭(与另外三个状态栏浮层一致)。注意只关面板、不取消压缩:
+ * 取消要按「停止压缩」按钮。inline 形态嵌在上下文面板里,不接管 Esc。 */
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && !props.inline) props.onClose?.();
+};
+onMounted(() => window.addEventListener('keydown', onKey));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+
 const running = computed(() => !props.run.finished);
 const seconds = computed(() => {
   const r = props.run;

@@ -5,7 +5,14 @@
 
 /* 双主题设计令牌:通过 @theme inline 直接引用 theme.css 中的 CSS 变量,
  * 生成的原子类(bg-bg / text-text / border-border 等)会随 data-theme 切换自动变色;
- * VSCode Tailwind CSS IntelliSense 插件可识别这些令牌并提供补全/悬停 */
+ * VSCode Tailwind CSS IntelliSense 插件可识别这些令牌并提供补全/悬停。
+ *
+ * 组件里只能用**这里定义过的**颜色令牌(或 Tailwind 自带色板 white/black/transparent,
+ * 以及本仓自有的 status/success/warning/error 家族)。Tailwind v4 对不存在的令牌
+ * **静默不生成 CSS**,vue-tsc 与 vite build 都不报错 —— 曾经出现过 text-danger /
+ * border-danger/40 / bg-input / bg-app 一整批失效(协同面板「出错」与「待命」同色、
+ * 错误条文字不变红、输入框没有底色),且构建产物里查不到任何痕迹。
+ * 新写类名前先在下面这张表里确认令牌存在;别造 danger/input/app 这类同义新名字。 */
 @theme inline {
   --color-bg: var(--bg);
   --color-sidebar: var(--sidebar);
@@ -416,13 +423,21 @@
     transition: opacity 0.18s var(--ease-out-soft);
   }
   .nav-rail.is-visible { opacity: 1; }
+  /* 键盘可达性:与 MessageItem / SidebarConvItem 的悬停行同一写法(focus-within:opacity-100)。
+   * 整列平时 opacity:0、内部 pointer-events:none,但里面的按钮/刻度是真实 <button>、
+   * 也没有 tabindex=-1:pointer-events 只挡鼠标,**不挡键盘**。少了这条规则,键盘用户
+   * Tab 进消息区会把焦点连续送进几十个看不见的控件(:focus-visible 的轮廓画在
+   * opacity:0 的父级里同样不可见),等于焦点丢进黑洞。 */
+  .nav-rail:focus-within { opacity: 1; }
   /* 刻度串垂直居中:用 flex 的自动外边距占住上下余量(纯 justify-center 会被按钮高度带偏)。
    * 按钮以刻度串为锚点绝对定位在其上方,所以要给这里建定位上下文。 */
   .nav-rail-inner {
     @apply relative flex flex-col items-end pointer-events-none;
     margin: auto 0;
   }
-  .nav-rail.is-visible .nav-rail-inner { pointer-events: auto; }
+  /* 可点:鼠标靠近(is-visible)或键盘焦点落在列内(focus-within)都要放开指针事件 */
+  .nav-rail.is-visible .nav-rail-inner,
+  .nav-rail:focus-within .nav-rail-inner { pointer-events: auto; }
   /* 容器宽度固定为最长刻度(18px):基线位置才不随「当前刻度是否在场」左右跳 */
   .nav-rail-ticks { @apply relative w-[18px] flex flex-col items-end gap-[12px] my-1.5; }
 

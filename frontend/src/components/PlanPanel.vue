@@ -65,7 +65,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       </button>
     </div>
 
-    <div v-if="plan.error" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)]">{{ plan.error }}</div>
+    <div v-if="plan.error" class="flex-none px-3 py-1.5 text-[11px] text-error bg-error/10">{{ plan.error }}</div>
 
     <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll">
       <!-- 目标/假设/未验证项:头部三行摘要,缺哪个就不显示哪行 -->

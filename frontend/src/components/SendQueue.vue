@@ -64,7 +64,7 @@ const cancelEdit = () => {
             <textarea
               v-model="draft"
               rows="2"
-              class="flex-1 min-w-0 resize-none rounded border border-border bg-app px-1.5 py-1 text-[11.5px] leading-normal text-text outline-none focus:border-status"
+              class="flex-1 min-w-0 resize-none rounded border border-border bg-default px-1.5 py-1 text-[11.5px] leading-normal text-text outline-none focus:border-status"
               placeholder="修改这条排队消息(Enter 保存,Esc 取消)"
               @keydown.enter.exact.prevent="saveEdit"
               @keydown.esc.prevent="cancelEdit"

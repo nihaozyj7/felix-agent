@@ -221,6 +221,9 @@ func compactRootDir(convId string) (string, error) {
 
 // writeCompactArchive 把段原文写入 archive/(按内容哈希命名,天然去重),
 // 并返回 archive 目录路径。已存在且内容一致的段不再重写。
+//
+// 段正文与 manifest 都走 atomicWriteFile:压缩存档是「被删原消息」的唯一副本,
+// 半截文件等于永久丢原文(段名按内容哈希,半截内容还会让下次比较不相等而重写)。
 func writeCompactArchive(root string, segs []compactSegment) (string, error) {
 	dir := filepath.Join(root, "archive")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -230,7 +233,7 @@ func writeCompactArchive(root string, segs []compactSegment) (string, error) {
 	for _, s := range segs {
 		path := filepath.Join(dir, s.ID+".md")
 		if old, rerr := os.ReadFile(path); rerr != nil || string(old) != s.body {
-			if err := os.WriteFile(path, []byte(s.body), 0o600); err != nil {
+			if err := atomicWriteFile(path, []byte(s.body), 0o600); err != nil {
 				return "", fmt.Errorf("写入压缩素材失败: %w", err)
 			}
 		}
@@ -247,7 +250,7 @@ func writeCompactArchive(root string, segs []compactSegment) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "segments.json"), data, 0o644); err != nil {
+	if err := atomicWriteFile(filepath.Join(dir, "segments.json"), data, 0o644); err != nil {
 		return "", err
 	}
 	return dir, nil

@@ -49,19 +49,6 @@ func PromptDefault(key string) string {
 // promptVarPattern 匹配模板里的变量引用 {{.Name}},用于补齐未提供的变量。
 var promptVarPattern = regexp.MustCompile(`\.([A-Za-z_][A-Za-z0-9_]*)`)
 
-// fillMissingPromptVars 把模板引用了但调用点未提供的变量补成空串。
-// text/template 对 map 缺失键(元素类型 any)会打印 <no value>,补齐后
-// 用户写错变量名只会得到空内容,不会污染注入给模型的文本。
-func fillMissingPromptVars(tpl string, vars map[string]any) map[string]any {
-	names := make([]string, 0, 8)
-	for _, m := range promptVarPattern.FindAllStringSubmatch(tpl, -1) {
-		if len(m) > 1 {
-			names = append(names, m[1])
-		}
-	}
-	return fillMissingPromptVarsFrom(names, vars)
-}
-
 // fillMissingPromptVarsFrom 按已解析的变量名补齐空串(避免每次重跑正则)。
 func fillMissingPromptVarsFrom(names []string, vars map[string]any) map[string]any {
 	out := make(map[string]any, len(vars)+len(names))

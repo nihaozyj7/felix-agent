@@ -354,6 +354,11 @@ func (h *acpHost) Prompt(ctx context.Context, p acp.PromptRequest, c acp.Client)
 
 	stopReason := ""
 	canceled := false
+	/* 连接断开的信号:ctx.Done() 关闭后该 case 每轮都就绪,若不禁用它,select 会
+	 * 反复命中这里空转(退出前占满一核,靠 serve 的 wg 10s 上限兜住)。第一次命中后
+	 * 把局部 channel 置 nil(select 里的 nil channel 永不就绪),既保留排空语义又
+	 * 消除忙等。 */
+	ctxDone := ctx.Done()
 loop:
 	for {
 		select {
@@ -362,10 +367,11 @@ loop:
 				stopReason = reason
 				break loop
 			}
-		case <-ctx.Done():
+		case <-ctxDone:
 			// 连接断开:停掉这一轮,继续把事件排空,否则引擎会卡在发事件上
 			h.app.StopStream(reqId)
 			canceled = true
+			ctxDone = nil
 		case <-done:
 			// StartStream 已返回:把缓冲里剩下的事件读完再收尾
 			for {

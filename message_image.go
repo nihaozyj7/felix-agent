@@ -83,6 +83,10 @@ func thumbDataURI(path string, maxSide, quality int) (string, error) {
 		}
 		return encodeImageDataURI(mt, data), nil
 	}
+	// 像素总数上限:下面的 image.Decode 会按声明尺寸分配内存(见 maxImagePixels)。
+	if err := checkImagePixels(cfg.Width, cfg.Height); err != nil {
+		return "", err
+	}
 	longSide := cfg.Width
 	if cfg.Height > longSide {
 		longSide = cfg.Height

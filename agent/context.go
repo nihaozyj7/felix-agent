@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 /* ---------------- 上下文构建(消息组装 + system prompt) ---------------- */
@@ -346,20 +347,37 @@ func PayloadBytes(messages []map[string]any) int {
 	return estimateJSONSize(messages)
 }
 
+// jsonStringSize 估算 s 经 json.Marshal 序列化后的字节数(不真的分配字符串)。
+// 转义口径与 encoding/json 的默认行为对齐(json.Marshal 默认 SetEscapeHTML(true)):
+// `<` `>` `&` 写成 \u003c / \u003e / \u0026(各 6 字节)、非法 UTF-8 字节被替换成 U+FFFD(3 字节)。
+// 漏算它们会让 maxRequestPayloadBytes 护栏对 HTML/JSX/含 `&&` 的代码低估到 1/6。
 func jsonStringSize(s string) int {
 	n := 2 // 两侧引号
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
 		b := s[i]
-		switch b {
-		case '"', '\\', '\n', '\r', '\t', '\b', '\f':
-			n += 2
-		default:
-			if b < 0x20 {
-				n += 6 // \u00XX
-			} else {
-				n++
+		if b < utf8.RuneSelf {
+			switch b {
+			case '"', '\\', '\n', '\r', '\t', '\b', '\f':
+				n += 2
+			case '<', '>', '&':
+				n += 6 // \u003c / \u003e / \u0026
+			default:
+				if b < 0x20 {
+					n += 6 // \u00XX
+				} else {
+					n++
+				}
 			}
+			i++
+			continue
 		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			n += 3 // 非法 UTF-8 字节 → U+FFFD 的 UTF-8 编码(3 字节,json.Marshal 不转义它)
+		} else {
+			n += size
+		}
+		i += size
 	}
 	return n
 }

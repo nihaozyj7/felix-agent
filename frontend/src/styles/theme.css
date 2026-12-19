@@ -483,6 +483,24 @@ body {
   border-radius: 0 var(--xs-radius) var(--xs-radius) 0;
 }
 
+/* ============ 减少动效:全局兜底 ============
+ * 基线(设计说明 §2.4):prefers-reduced-motion 下关闭动效。逐个 @media 补块容易再漏
+ * (曾经漏掉流式光标呼吸点、等待圆点、运行中工具点、各处 spinner、13 处 Tailwind
+ * animate-pulse/spin),这里统一兜底:把动画压到「一帧就结束且不重复」,过渡压到瞬时。
+ * 用 0.001ms 而不是 animation:none —— 靠 animationend 收尾的元素(工具名入场)仍能收到事件,
+ * 不会停在带动画类的中间状态。放在 theme.css 末尾:它晚于 tailwind.css 引入,
+ * 且带 !important,能压过 Tailwind 的 animate-* 工具类。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* 设置面板:模型列表添加行(布局在 tailwind.css 的 .model-add-row,此处不再重复定义) */
 /* ============ 玻璃拟态增强(弹窗磨砂) ============ */
 /* 弹窗磨砂面板 + 更柔和投影;遮罩调浅(深浅主题通用) */

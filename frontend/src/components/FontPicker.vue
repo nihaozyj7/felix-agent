@@ -162,7 +162,7 @@ onBeforeUnmount(unbind);
     </button>
     <Portal v-if="open">
       <!-- 透明遮罩:点击面板外任意位置只关闭面板 -->
-      <div class="fp-mask" @mousedown="closePanel"></div>
+      <div class="fp-mask" v-dismiss="closePanel"></div>
       <div
         ref="panelRef"
         class="fp-panel"

@@ -24,6 +24,10 @@ export interface UseSettingsScanOptions {
   onListSkills: () => Promise<Skill[]>;
   /** 技能:默认目录(始终扫描) */
   onDefaultSkillDir: () => Promise<string>;
+  /** 技能页当前是否正在看:定时比对只在它为真时才重扫技能目录。
+   *  ListSkills 是「枚举技能目录全树 + 逐技能读 SKILL.md」的同步磁盘 IO,
+   *  设置常开时每 5s 扫一次纯属白花;切到技能页时会主动补一次刷新,列表不会过期。 */
+  skillsActive?: () => boolean;
 }
 
 export function useSettingsScan(opts: UseSettingsScanOptions) {
@@ -75,7 +79,9 @@ export function useSettingsScan(opts: UseSettingsScanOptions) {
     } else {
       await scanMCPQuiet();
     }
-    await scanSkillsQuiet();
+    /* 非首次扫描只在技能页可见时重扫(全树读盘不进 5s 定时器);首次扫描照旧全做,
+     * 保证第一次点开技能页时列表已就绪 */
+    if (full || !opts.skillsActive || opts.skillsActive()) await scanSkillsQuiet();
   };
 
   /** 设置页打开期间自动扫描(进入即扫 + 定时比对) */

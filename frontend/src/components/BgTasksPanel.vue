@@ -78,7 +78,7 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
         ✕
       </button>
     </div>
-    <div v-if="error" class="flex-none px-3 py-1.5 text-[11px] text-danger bg-[rgba(255,0,0,0.08)]">{{ error }}</div>
+    <div v-if="error" class="flex-none px-3 py-1.5 text-[11px] text-error bg-error/10">{{ error }}</div>
     <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll max-h-[360px]">
       <div v-if="tasks.length === 0" class="px-3 py-8 text-center text-[13px] text-text-secondary">
         当前对话没有后台任务<br />
@@ -104,7 +104,7 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
         </div>
         <button
           v-if="t.running"
-          class="flex-none px-2 h-6 rounded text-[11px] border border-border text-text-secondary hover:bg-hover-overlay hover:text-danger disabled:opacity-45 disabled:cursor-default"
+          class="flex-none px-2 h-6 rounded text-[11px] border border-border text-text-secondary hover:bg-hover-overlay hover:text-error disabled:opacity-45 disabled:cursor-default"
           :disabled="!!busyId"
           :title="`结束任务 ${t.id}`"
           @click="onKill(t.id)"
