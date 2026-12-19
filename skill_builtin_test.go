@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// 验证内置技能首次落地:空目录下创建 new-project/SKILL.md 与 existing-project/SKILL.md
-// 两个独立一级技能,不再有 coding 父技能/子技能/ANALYSIS.md,也不再把 plan.md 约定写进技能。
+// 验证内置技能首次落地:空目录下创建各技能的 SKILL.md
+// 独立一级技能,不再有 coding 父技能/子技能/ANALYSIS.md,也不再把 plan.md 约定写进技能。
 func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	root := t.TempDir()
 	ensureBuiltinSkillsIn(root)
@@ -19,6 +19,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 		front string
 		keys  []string
 	}{
+		{"video", "name: video", nil},
 		{"new-project", "name: new-project", []string{"决策顺序", "骨架", "plan 工具"}},
 		{"existing-project", "name: existing-project", []string{"探索顺序", "影响面", "plan 工具"}},
 	} {
@@ -39,7 +40,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 				t.Errorf("%s 正文缺少 %q", tc.dir, key)
 			}
 		}
-		// 两个技能是独立的一级技能,不能再提「coding 子技能」或旧专属文件。
+		// 各技能是独立的一级技能,不能再提「coding 子技能」或旧专属文件。
 		for _, banned := range []string{"coding 的子技能", "ANALYSIS.md", "plan.md", "{{SKILL_DIR}}"} {
 			if strings.Contains(content, banned) {
 				t.Errorf("%s 不应再出现 %q", tc.dir, banned)
@@ -59,7 +60,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if _, ok := builtinSkills["coding"]; ok {
 		t.Error("builtinSkills 不应再包含 coding")
 	}
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "video"} {
 		if _, ok := builtinSkills[name]; !ok {
 			t.Errorf("builtinSkills 缺少 %s", name)
 		}
@@ -202,7 +203,7 @@ func TestRetireBuiltinSkill(t *testing.T) {
 // 验证内置技能不覆盖用户已编辑的内容
 func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "video"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -213,7 +214,7 @@ func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 		}
 	}
 	ensureBuiltinSkillsIn(root)
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "video"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		data, _ := os.ReadFile(path)
 		want := "name: " + name + "\n用户自定义内容"
