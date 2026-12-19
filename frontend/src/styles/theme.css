@@ -402,6 +402,15 @@ body {
   border-top: none;
 }
 
+/* `---` 分割线后紧跟 h2:标题自带的 border-top 会紧贴在分割线下方,
+ * 一条 `---` 看起来被渲染成两条分割线。此时去掉标题上边框与上内边距,
+ * 让分割线只由 hr 自己那一条承担。 */
+.bubble.ai hr + h2 {
+  margin-top: 13px;
+  padding-top: 0;
+  border-top: none;
+}
+
 .bubble.ai h3 {
   font-size: 14px;
   font-weight: 600;
