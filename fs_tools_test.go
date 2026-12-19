@@ -144,7 +144,7 @@ func TestLsFilterOffsetAndMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "共 2 项") || !strings.Contains(out, "本次列出第 2~2 项") || strings.Contains(out, "src/a.go") {
+	if !strings.Contains(out, "共 2 项") || !strings.Contains(out, "本次列出第 2~2 项") || strings.Contains(out, "offset=") || strings.Contains(out, "src/a.go") {
 		t.Fatalf("offset 翻页结果不对: %s", out)
 	}
 

@@ -122,10 +122,11 @@ func TestViewImageSchemaByModel(t *testing.T) {
 		t.Fatalf("不支持读图时 required 应为 path+prompt,实际 %v", params["required"])
 	}
 
-	// 既不支持也没配读图模型:换成第三档(劝阻调用)
-	descNone, _ := find(agent.ToolView{Model: "text-only"})
-	if strings.TrimSpace(descNone) == "" || descNone == desc || descNone == descHelper {
-		t.Fatalf("未配置读图模型时应换成第三档文案:%s", descNone)
+	// 无可用读图路径时不暴露工具。
+	for _, item := range builtinToolSchemasFor(agent.ToolView{Model: "text-only"}) {
+		if item["function"].(map[string]any)["name"] == "view_image" {
+			t.Fatal("不应暴露不可用的读图工具")
+		}
 	}
 }
 

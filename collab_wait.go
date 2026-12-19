@@ -37,7 +37,7 @@ const (
 )
 
 // 等待时长(秒):默认给两分钟 —— 一次模型请求加若干工具调用大约就是这个量级;
-// 上限十分钟,再长说明该去做别的事而不是在这里堵着。
+// 最多等待十五分钟。
 const (
 	collabWaitDefaultSec = 120
 	collabWaitMaxSec     = 900
@@ -668,18 +668,17 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"agent": { "type": "string", "description": "等谁:协同 agent 的名字或 id;多个用逗号分隔;留空或写 * = 任意一个(与 agents 同义,二选一即可)" },
+				"agent": { "type": "string", "description": "目标名字或 id,多个用逗号分隔;与 agents 合并,未指定目标或仅传 * 表示不限目标" },
 				"agents": {
 					"type": "array",
 					"items": { "type": "string" },
-					"description": "同时等待的目标列表(名字或 id):传一个元素就是等单个,传多个就是「其中任意一个先发生」。留空 = 任意协同 agent"
+					"description": "目标名字或 id 列表;任一目标命中即返回"
 				},
 				"event": {
 					"type": "string",
-					"enum": ["any", "message", "report", "done", "round", "status", "report,done", "report,message"],
-					"description": "等什么:report = 它上报结论或提问(最常用);done = 它收工(完成/出错/销毁);message = 任何来信;round = 跑完一轮;status = 状态变化;any = 以上任一(默认)。要同时等几件事用逗号分隔,如 report,done"
+					"description": "新事件:message 来信;report 上报或提问;done 完成/出错/销毁;round 跑完一轮;status 状态或轮次变化;any(默认)来信、终结或跑完一轮。多个事件用逗号分隔(如 report,done),命中任一即返回"
 				},
-				"timeout_sec": { "type": "number", "description": "最多等多少秒(默认 120,上限 900;传 0 或 -1 = 只查一次当前状态,立即返回)" }
+				"timeout_sec": { "type": "number", "description": "等待秒数(默认 120,上限 900);非正数只查一次,不阻塞" }
 			},
 			"required": []
 		}`),

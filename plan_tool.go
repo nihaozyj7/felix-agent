@@ -73,25 +73,26 @@ func init() {
 			"type": "object",
 			"properties": {
 				"action": { "type": "string", "enum": ["set", "check", "get", "clear"], "description": "操作:set 整份写入/替换清单;check 勾选或取消某一条;get 读回当前清单;clear 清除清单" },
-				"goal": { "type": "string", "description": "set 用:一句话任务目标(首次创建必填;后续 set 省略则沿用原值)" },
-				"assume": { "type": "string", "description": "set 用:歧义处采用的理解/假设,无则写「无」(省略则沿用原值)" },
-				"unverified": { "type": "string", "description": "set 用:自动化测不到、需人工确认的点,无则写「无」(省略则沿用原值)" },
+				"goal": { "type": "string", "description": "set 用:任务目标;省略沿用原值,首次默认「未填写」" },
+				"assume": { "type": "string", "description": "set 用:采用的假设;省略沿用原值,首次默认「无」" },
+				"unverified": { "type": "string", "description": "set 用:需人工确认的点;省略沿用原值,首次默认「无」" },
 				"tasks": {
 					"type": "array",
-					"description": "set 用:完整任务列表(整份替换)。一条 = 一个可观察的行为变化,按依赖顺序排列",
+					"minItems": 1,
+					"description": "set 必填:完整任务列表,整份替换",
 					"items": {
 						"type": "object",
 						"properties": {
-							"id": { "type": "string", "description": "条目编号(如 R1);省略则自动按序号生成" },
-							"text": { "type": "string", "description": "行为变化,压成一句话" },
-							"verify": { "type": "string", "description": "怎么验证这一条(如 go test ./plan、页面实测);没有则写 -" },
-							"dep": { "type": "string", "description": "依赖的条目编号(如 R1);没有则写 -" },
+							"id": { "type": "string", "description": "唯一编号:1~3 个字母加 1~3 位数字;省略按顺序生成 R1、R2 等" },
+							"text": { "type": "string", "description": "任务内容" },
+							"verify": { "type": "string", "description": "验证方法,默认 -" },
+							"dep": { "type": "string", "description": "依赖的条目编号,默认 -" },
 							"done": { "type": "boolean", "description": "是否已完成,默认 false" }
 						},
 						"required": ["text"]
 					}
 				},
-				"id": { "type": "string", "description": "check 用:要勾选/取消的条目编号" },
+				"id": { "type": "string", "description": "check 必填:要勾选/取消的条目编号" },
 				"done": { "type": "boolean", "description": "check 用:true(默认)标记完成,false 取消完成" }
 			},
 			"required": ["action"]

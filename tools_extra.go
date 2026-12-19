@@ -375,24 +375,27 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区)或绝对路径(工作区外需用户确认一次)" },
-				"old": { "type": "string", "description": "要被替换的原文(必须精确匹配,含换行用 \\n)" },
-				"new": { "type": "string", "description": "替换成的新内容;留空表示删除该片段" },
-				"replace_all": { "type": "boolean", "description": "可选:true = 替换所有匹配处;默认 false 时多处匹配只替换第一处" }
+				"old": { "type": "string", "minLength": 1, "description": "要替换的原文(精确匹配,换行用 \\n)" },
+				"new": { "type": "string", "description": "替换后的内容;删除该片段须显式传空字符串 \"\"" },
+				"replace_all": { "type": "boolean", "description": "true 替换全部匹配处;默认只替换第一处" }
 			},
-			"required": ["path", "old"]
+			"required": ["path", "old", "new"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path       string `json:"path"`
-				Old        string `json:"old"`
-				New        string `json:"new"`
-				ReplaceAll bool   `json:"replace_all"`
+				Path       string  `json:"path"`
+				Old        string  `json:"old"`
+				New        *string `json:"new"`
+				ReplaceAll bool    `json:"replace_all"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(p.Path) == "" {
 				return "", fmt.Errorf("path 不能为空(edit 需要目标文件路径;不确定文件在哪就先用 glob 或 ls 看清目录结构)")
+			}
+			if p.New == nil {
+				return "", fmt.Errorf(`new 必须是字符串,不能省略或传 null;删除片段请显式传 "new":""`)
 			}
 			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
@@ -415,7 +418,7 @@ func init() {
 			if err := requireUTF8Text(full, data); err != nil {
 				return "", err
 			}
-			replaced, matched, count, loose, aerr := applyReplaceDetail(string(data), p.Old, p.New, p.ReplaceAll)
+			replaced, matched, count, loose, aerr := applyReplaceDetail(string(data), p.Old, *p.New, p.ReplaceAll)
 			if aerr != nil {
 				return "", aerr
 			}
@@ -454,16 +457,16 @@ func init() {
 							"id": { "type": "string", "description": "问题唯一标识(回传结果用)" },
 							"title": { "type": "string", "description": "问题标题" },
 							"type": { "type": "string", "enum": ["single", "multi", "text"], "description": "题型:single 单选 / multi 多选 / text 输入框" },
-							"options": { "type": "array", "items": { "type": "string" }, "description": "选项列表(single/multi 必填)。界面会在每道选择题末尾自动附一行「其他…」,用户可以直接写自己的答案,所以选项只是建议、不必穷举" },
+							"options": { "type": "array", "items": { "type": "string" }, "description": "single/multi 必填:至少一个选项,无需提供「其他…」" },
 							"required": { "type": "boolean", "description": "是否必填" },
 							"placeholder": { "type": "string", "description": "输入框提示(text 可选)" },
 							"default": { "type": "string", "description": "默认值:文本/单选取该值;多选可用逗号或顿号分隔多个选项(可选,用于预填减少用户输入)" },
 							"showIf": {
 								"type": "object",
-								"description": "条件显示:父题(必须是本表单中更前面的题)选中 values 中任一值时,本題才出现",
+								"description": "条件显示:父题选中 values 中任一值时显示本题;引用同一表单内的其他问题",
 								"properties": {
 									"id": { "type": "string", "description": "父题 id" },
-									"values": { "type": "array", "items": { "type": "string" }, "description": "触发显示的父题选项值" }
+									"values": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "触发显示的父题选项值" }
 								},
 								"required": ["id", "values"]
 							}
@@ -600,6 +603,7 @@ func init() {
 			"properties": {
 				"files": {
 					"type": "array",
+					"minItems": 1,
 					"items": { "type": "string" },
 					"description": "要交付给用户的文件路径列表(相对工作区或绝对路径;只能传文件,不能传目录)"
 				},

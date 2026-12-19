@@ -460,7 +460,7 @@ func init() {
 			"properties": {
 				"action": { "type": "string", "enum": ["read", "wait", "kill"], "description": "操作:read 读输出、wait 等待结束、kill 终止进程树" },
 				"task_id": { "type": "string", "description": "后台任务 id(启动时返回)" },
-				"offset": { "type": "number", "description": "read 用:从该字符偏移开始读取(取上次返回的最新 offset 续读)" },
+				"offset": { "type": "integer", "minimum": 0, "description": "read 用:绝对字符偏移,默认 0;传上次返回的最新 offset 续读" },
 				"filter": { "type": "string", "description": "read 用:正则,只返回匹配的行" },
 				"timeout": { "type": "number", "description": "wait 用:最多等待秒数,默认 60,上限 600" }
 			},

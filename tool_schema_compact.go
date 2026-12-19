@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"unicode"
 
 	"felix/agent"
 )
@@ -9,7 +10,7 @@ import (
 /* ---------------- 工具描述的精简 ----------------
  *
  * 上下文窗口紧张时(引擎经 agent.CompactToolSchemas 打开开关),把每个工具
- * description 截短到首句/首段,只保留「这个工具是干什么的」。
+ * description 在预算内尽量保留完整句子。
  * 名字与参数 schema 一律不动——模型仍能正常调用,只是少了冗长的使用说明
  * (那些说明在正常预算下仍会完整携带)。
  */
@@ -17,19 +18,25 @@ import (
 // compactToolDescChars 精简模式下工具描述保留的最大字符数
 const compactToolDescChars = 240
 
-// shortDescription 把工具描述截短:优先按首句(。.;;换行)切开,否则硬截断。
+// shortDescription 把工具描述截短:优先按预算内最后一个句界切开,否则硬截断。
 // 返回长度不超过 limit 个字符(硬截断时用 … 收尾)。
 func shortDescription(desc string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	r := []rune(desc)
 	if len(r) <= limit {
 		return desc
 	}
 	head := r[:limit]
-	for i, c := range head {
-		switch c {
+	for i := limit - 1; i > 0; i-- {
+		if head[i] == '.' && !unicode.IsSpace(r[i+1]) {
+			continue
+		}
+		switch head[i] {
 		case '。', '.', ';', '；', '\n':
-			if i > 0 {
-				return strings.TrimSpace(string(head[:i+1]))
+			if part := strings.TrimSpace(string(head[:i+1])); part != "" {
+				return part
 			}
 		}
 	}

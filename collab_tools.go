@@ -77,7 +77,7 @@ func init() {
 			"type": "object",
 			"properties": {
 				"name": { "type": "string", "description": "协同 agent 的名字(便于之后按名字指派人;重名会自动加序号)" },
-				"task": { "type": "string", "description": "交给它独立完成的任务。写清目标、边界、产出要求;它看不到你与用户的对话,需要背景就写进来" }
+				"task": { "type": "string", "description": "独立任务的目标、背景、边界和产出要求;不自动附带主对话历史" }
 			},
 			"required": ["task"]
 		}`),
@@ -228,8 +228,8 @@ func init() {
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"agent": { "type": "string", "description": "可选:只看某个协同 agent 的状态与该 agent 相关的往来" },
-				"limit": { "type": "number", "description": "可选:最多返回多少条来信(默认 20)" }
+				"agent": { "type": "string", "description": "按名字或 id 筛选显示的状态与来信" },
+				"limit": { "type": "integer", "description": "最多显示最近多少条来信(默认 20)" }
 			},
 			"required": []
 		}`),
@@ -305,7 +305,7 @@ func init() {
 			"type": "object",
 			"properties": {
 				"agent": { "type": "string", "description": "要读谁:协同 agent 的名字或 id;留空或写 main 表示读主对话(协同 agent 读主对话时用 main)" },
-				"limit": { "type": "number", "description": "可选:最近多少条消息(默认 20)" }
+				"limit": { "type": "integer", "description": "可选:最近多少条消息(默认 20)" }
 			},
 			"required": []
 		}`),

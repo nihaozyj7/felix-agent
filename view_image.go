@@ -131,7 +131,7 @@ func init() {
 		ReadOnly: true,
 		Schema:   viewImageSchema(false),
 		// 按当前模型能力切换参数:支持读图的模型只需 path;
-		// 不支持的模型必须带 prompt(交给读图模型),未配置读图模型时明确劝阻调用。
+		// 不支持的模型必须带 prompt(交给读图模型),未配置读图模型时不暴露。
 		DynamicSchema: func(v agent.ToolView) json.RawMessage {
 			return viewImageSchema(!v.VisionCapable)
 		},

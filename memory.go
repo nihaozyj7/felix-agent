@@ -251,9 +251,9 @@ func init() {
 			"type": "object",
 			"properties": {
 				"action": { "type": "string", "enum": ["add", "replace", "remove"], "description": "操作:add 追加事实、replace 按关键字定位单条改写成 note、remove 按关键字删除" },
-				"scope": { "type": "string", "enum": ["project", "global"], "description": "project = 当前工作区记忆;global = 全局记忆(所有对话共享)" },
-				"note": { "type": "string", "description": "add/replace 用:要记住的事实(replace 时是整条新正文,会替换掉旧行)" },
-				"keyword": { "type": "string", "description": "replace/remove 用:定位条目的关键字;replace 要求恰好命中 1 条" }
+				"scope": { "type": "string", "enum": ["project", "global"], "description": "project 当前工作区;global 所有对话共享" },
+				"note": { "type": "string", "description": "add/replace 必填:整条新正文" },
+				"keyword": { "type": "string", "description": "replace/remove 必填:区分大小写的子串;replace 须恰好命中一行,remove 删除所有命中行" }
 			},
 			"required": ["action", "scope"]
 		}`),

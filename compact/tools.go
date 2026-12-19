@@ -142,7 +142,7 @@ func lsTool(sb *Sandbox) *Tool {
 			"type": "object",
 			"properties": map[string]any{
 				"path":  map[string]any{"type": "string", "description": "目录路径,如 input/ 或 input/(留空=input/)"},
-				"depth": map[string]any{"type": "number", "description": "可选:递归层级,0=仅当前层"},
+				"depth": map[string]any{"type": "integer", "description": "可选:递归层级,0=仅当前层"},
 			},
 			"required": []string{},
 		},
@@ -252,8 +252,8 @@ func readTool(sb *Sandbox, cov *Coverage) *Tool {
 			"type": "object",
 			"properties": map[string]any{
 				"path":       map[string]any{"type": "string", "description": "文件路径,如 input/0001.md"},
-				"start_line": map[string]any{"type": "number", "description": "可选:起始行号(从 1 开始,默认 1)"},
-				"end_line":   map[string]any{"type": "number", "description": "可选:结束行号(含);缺省读到预算上限或文件末尾"},
+				"start_line": map[string]any{"type": "integer", "description": "可选:起始行号(从 1 开始,默认 1)"},
+				"end_line":   map[string]any{"type": "integer", "description": "可选:结束行号(含);缺省读到预算上限或文件末尾"},
 			},
 			"required": []string{"path"},
 		},
@@ -444,11 +444,14 @@ func writeTool(sb *Sandbox) *Tool {
 		},
 		Handler: func(_ context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path    string `json:"path"`
-				Content string `json:"content"`
+				Path    string  `json:"path"`
+				Content *string `json:"content"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
+			}
+			if p.Content == nil {
+				return "", fmt.Errorf("缺少字符串参数 content")
 			}
 			full, err := sb.Resolve(p.Path, true)
 			if err != nil {
@@ -457,10 +460,10 @@ func writeTool(sb *Sandbox) *Tool {
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 				return "", fmt.Errorf("创建目录失败: %w", err)
 			}
-			if err := os.WriteFile(full, []byte(p.Content), 0o644); err != nil {
+			if err := os.WriteFile(full, []byte(*p.Content), 0o644); err != nil {
 				return "", fmt.Errorf("写入失败: %w", err)
 			}
-			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
+			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(*p.Content))), nil
 		},
 	}
 }
@@ -470,26 +473,29 @@ func writeTool(sb *Sandbox) *Tool {
 func editTool(sb *Sandbox) *Tool {
 	return &Tool{
 		Name:        "edit",
-		Description: "对压缩工作区内的文件做精确文本替换(old → new)。old 必须与原文精确匹配;默认只替换第一处,replace_all=true 替换全部;new 留空表示删除。",
+		Description: "对压缩工作区内的文件做精确文本替换(old → new)。old 必须与原文精确匹配;默认只替换第一处,replace_all=true 替换全部;new 传空字符串表示删除。",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path":        map[string]any{"type": "string", "description": "要修改的文件路径"},
 				"old":         map[string]any{"type": "string", "description": "要被替换的原文(需精确匹配)"},
-				"new":         map[string]any{"type": "string", "description": "替换成的内容;留空表示删除"},
+				"new":         map[string]any{"type": "string", "description": "替换成的内容;传空字符串表示删除"},
 				"replace_all": map[string]any{"type": "boolean", "description": "可选:true 替换全部匹配"},
 			},
-			"required": []string{"path", "old"},
+			"required": []string{"path", "old", "new"},
 		},
 		Handler: func(_ context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path       string `json:"path"`
-				Old        string `json:"old"`
-				New        string `json:"new"`
-				ReplaceAll bool   `json:"replace_all"`
+				Path       string  `json:"path"`
+				Old        string  `json:"old"`
+				New        *string `json:"new"`
+				ReplaceAll bool    `json:"replace_all"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
+			}
+			if p.New == nil {
+				return "", fmt.Errorf("缺少字符串参数 new")
 			}
 			if p.Old == "" {
 				return "", fmt.Errorf("old 不能为空")
@@ -509,9 +515,9 @@ func editTool(sb *Sandbox) *Tool {
 			}
 			var next string
 			if p.ReplaceAll {
-				next = strings.ReplaceAll(text, p.Old, p.New)
+				next = strings.ReplaceAll(text, p.Old, *p.New)
 			} else {
-				next = strings.Replace(text, p.Old, p.New, 1)
+				next = strings.Replace(text, p.Old, *p.New, 1)
 			}
 			if err := os.WriteFile(full, []byte(next), 0o644); err != nil {
 				return "", fmt.Errorf("写入失败: %w", err)

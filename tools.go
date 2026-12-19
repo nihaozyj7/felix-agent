@@ -57,9 +57,9 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" },
-				"depth": { "type": "number", "description": "可选:递归层级。0/缺省=仅当前目录;1=含一层子目录内容;N=含 N 层;负数=无限递归" },
+				"depth": { "type": "integer", "description": "递归层级:默认 0 仅当前目录;正数含相应层数的子目录内容;负数无限递归" },
 				"filter": { "type": "string", "description": "可选:只看名称匹配的条目。含通配符(* ? [)时按 glob 匹配文件名(如 \"*.go\"),否则按大小写不敏感子串匹配" },
-				"offset": { "type": "number", "description": "可选:跳过前 N 条(配合 filter 翻页看被截断的剩余条目,通常等于上次结果的「本次列出 M 项」)" },
+				"offset": { "type": "integer", "minimum": 0, "description": "跳过过滤后的前 N 项;翻页时在上次 offset 上加上次列出的项数" },
 				"size": { "type": "boolean", "description": "可选:每项附带字节数(默认不带,以留出更多条目名额)" },
 				"time": { "type": "boolean", "description": "可选:每项附带最后修改时间(判断构建产物/缓存是否比源码新时用)" }
 			},
@@ -224,7 +224,11 @@ func init() {
 				note += fmt.Sprintf("…(共 %s 项,offset=%d 已越过末条,没有可列出的条目)", totalText, p.Offset)
 			} else if shown < total || overflow {
 				to := p.Offset + shown
-				note += fmt.Sprintf("…(共 %s 项,本次列出第 %d~%d 项:继续翻页用 offset=%d,或用 filter/path/depth 收窄)", totalText, p.Offset+1, to, to+1)
+				note += fmt.Sprintf("…(共 %s 项,本次列出第 %d~%d 项", totalText, p.Offset+1, to)
+				if to < total {
+					note += fmt.Sprintf(":继续翻页用 offset=%d,或用 filter/path/depth 收窄", to)
+				}
+				note += ")"
 			}
 			if hidden > 0 {
 				if note != "" {
@@ -246,8 +250,8 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径(相对工作区或绝对路径)" },
-				"start_line": { "type": "number", "description": "可选:起始行号(从 1 开始)。与 end_line 任传一个即启用按行读取,输出每行带「行号: 内容」前缀(与 grep 一致)" },
-				"end_line": { "type": "number", "description": "可选:结束行号(从 1 开始,含);缺省读到文件末尾" }
+				"start_line": { "type": "integer", "minimum": 1, "description": "起始行号(从 1 开始);与 end_line 任传一个即按行读取并显示行号" },
+				"end_line": { "type": "integer", "minimum": 1, "description": "结束行号(含);省略读到文件末尾" }
 			},
 			"required": ["path"]
 		}`),
@@ -329,20 +333,23 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "文件路径;支持相对路径(相对当前对话工作区,如 \"notes/plan.md\")或绝对路径(工作区外需用户确认一次)" },
-				"content": { "type": "string", "description": "要写入的完整内容" }
+				"content": { "type": "string", "description": "要写入的完整内容;显式传空字符串 \"\" 会写入空文件" }
 			},
 			"required": ["path", "content"]
 		}`),
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path    string `json:"path"`
-				Content string `json:"content"`
+				Path    string  `json:"path"`
+				Content *string `json:"content"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(p.Path) == "" {
 				return "", fmt.Errorf("path 不能为空(write 需要目标文件路径;新建时相对工作区填写,如 \"notes/plan.md\")")
+			}
+			if p.Content == nil {
+				return "", fmt.Errorf(`content 必须是字符串,不能省略或传 null;写空文件请显式传 "content":""`)
 			}
 			full, err := resolveWritePath(ctx, p.Path)
 			if err != nil {
@@ -351,12 +358,12 @@ func init() {
 			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 				return "", fmt.Errorf("建目录失败: %v", err)
 			}
-			if err := atomicWriteFile(full, []byte(p.Content), 0o644); err != nil {
+			if err := atomicWriteFile(full, []byte(*p.Content), 0o644); err != nil {
 				return "", fmt.Errorf("写入失败: %v", err)
 			}
 			noteChangedFile(ctx, full)
 			forgetReads(ctx) // 文件内容已变,之前的「读取未变化」记录作废(见 readcache.go)
-			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(p.Content))), nil
+			return fmt.Sprintf("已写入 %s(%d 字符)", p.Path, len([]rune(*p.Content))), nil
 		},
 	})
 
@@ -573,8 +580,8 @@ func init() {
 			"type": "object",
 			"properties": {
 				"command": { "type": "string", "description": "要执行的命令(%s 语法)" },
-				"workdir": { "type": "string", "description": "可选:执行目录(相对工作区,如 \"frontend\";不传 = 工作区根目录)" },
-				"timeout": { "type": "number", "description": "可选:超时秒数,默认 30、上限 1800" },
+				"workdir": { "type": "string", "description": "执行目录(相对工作区或绝对路径),默认工作区根目录" },
+				"timeout": { "type": "number", "description": "仅前台命令生效:超时秒数,默认 30,限 0.2~1800" },
 				"background": { "type": "boolean", "description": "可选:true = 后台启动长驻进程,立即返回任务 id" }
 			},
 			"required": ["command"]
@@ -856,6 +863,9 @@ func builtinToolSchemas() []map[string]any {
 func builtinToolSchemasFor(view agent.ToolView) []map[string]any {
 	out := make([]map[string]any, 0, len(builtinTools))
 	for _, t := range builtinTools {
+		if t.Name == "view_image" && !view.VisionCapable && view.HelperModel == "" {
+			continue
+		}
 		desc := toolDescription(t.Name, view)
 		schemaRaw := t.Schema
 		if t.DynamicSchema != nil {

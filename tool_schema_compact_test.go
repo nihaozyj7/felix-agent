@@ -7,15 +7,14 @@ import (
 	"felix/agent"
 )
 
-// TestShortDescription 截短优先按首句切开。
 func TestShortDescription(t *testing.T) {
-	long := "第一句说明用途。" + strings.Repeat("后续的冗长说明。", 50)
-	got := shortDescription(long, compactToolDescChars)
-	if len([]rune(got)) > compactToolDescChars {
-		t.Fatalf("截短后仍超限: %d 字符", len([]rune(got)))
+	for _, prefix := range []string{"首句。plan.md 支持 3.14。", "One. Two."} {
+		if got := shortDescription(prefix+" more data", len([]rune(prefix))+3); got != prefix {
+			t.Errorf("got %q, want %q", got, prefix)
+		}
 	}
-	if got != "第一句说明用途。" {
-		t.Fatalf("应按首句切开, got %q", got)
+	if got := shortDescription("plan.md 3.14 abc", 13); got != "plan.md 3.14…" {
+		t.Fatal(got)
 	}
 }
 
