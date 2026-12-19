@@ -19,7 +19,6 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 		front string
 		keys  []string
 	}{
-		{"video", "name: video", nil},
 		{"new-project", "name: new-project", []string{"决策顺序", "骨架", "plan 工具"}},
 		{"existing-project", "name: existing-project", []string{"探索顺序", "影响面", "plan 工具"}},
 	} {
@@ -60,10 +59,13 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if _, ok := builtinSkills["coding"]; ok {
 		t.Error("builtinSkills 不应再包含 coding")
 	}
-	for _, name := range []string{"new-project", "existing-project", "video"} {
+	for _, name := range []string{"new-project", "existing-project"} {
 		if _, ok := builtinSkills[name]; !ok {
 			t.Errorf("builtinSkills 缺少 %s", name)
 		}
+	}
+	if _, ok := builtinSkills["video"]; ok {
+		t.Error("builtinSkills 不应再包含 video(已退役,视频交给第三方技能)")
 	}
 }
 
@@ -158,6 +160,51 @@ func TestExploreSkillRetired(t *testing.T) {
 	}
 }
 
+// 验证 video 技能已退役:用户认为视频能力交给第三方技能更灵活,不再内置。
+// 三份曾自动落地的正文都要登记,否则老用户本机那份会残留成幽灵技能。
+func TestVideoSkillRetired(t *testing.T) {
+	legacy := retiredBuiltinSkills["video"]
+	if len(legacy) != 3 {
+		t.Fatalf("retiredBuiltinSkills 应登记 video 的全部 3 份历史正文,实际 %d 份", len(legacy))
+	}
+	for i, old := range legacy {
+		if !strings.Contains(old, "name: video") {
+			t.Fatalf("第 %d 份历史正文不是 video 技能", i+1)
+		}
+		root := t.TempDir()
+		dir := filepath.Join(root, "video")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ensureBuiltinSkillsIn(root)
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("未编辑过的第 %d 版 video 技能应被清理", i+1)
+		}
+	}
+
+	// 用户编辑过 → 保留原样
+	root := t.TempDir()
+	dir := filepath.Join(root, "video")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	custom := "---\nname: video\ndescription: 我自己找的第三方视频技能\n---\n自定义正文\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ensureBuiltinSkillsIn(root)
+	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		t.Fatalf("用户编辑过的技能不应被删除: %v", err)
+	}
+	if string(data) != custom {
+		t.Errorf("用户编辑过的技能被改动:got %q want %q", string(data), custom)
+	}
+}
+
 // 退役清理:未编辑过的旧技能文件被删除;用户编辑过的保留。
 func TestRetireBuiltinSkill(t *testing.T) {
 	root := t.TempDir()
@@ -203,7 +250,7 @@ func TestRetireBuiltinSkill(t *testing.T) {
 // 验证内置技能不覆盖用户已编辑的内容
 func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"new-project", "existing-project", "video"} {
+	for _, name := range []string{"new-project", "existing-project"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -214,7 +261,7 @@ func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 		}
 	}
 	ensureBuiltinSkillsIn(root)
-	for _, name := range []string{"new-project", "existing-project", "video"} {
+	for _, name := range []string{"new-project", "existing-project"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		data, _ := os.ReadFile(path)
 		want := "name: " + name + "\n用户自定义内容"

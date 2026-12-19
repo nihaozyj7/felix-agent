@@ -124,6 +124,8 @@ func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 //   - coding 已拆分为 new-project / existing-project 两个独立技能,plan.md 约定迁入
 //     plan 工具;历史版本全部登记在此,未编辑过的旧 coding 目录(含旧子技能与 ANALYSIS.md)
 //     会被整体清理。
+//   - video 已退役(用户要求):视频制作交给第三方技能更灵活,不再内置;三份历史正文
+//     见 skill_builtin_legacy_video.go。
 const exploreSkillLegacy = "---\n" +
 	"name: explore\n" +
 	"description: 代码库探索与信息压缩协议。当问题需要先读多个文件才能回答(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」「这个配置项怎么生效」),或需要摸清陌生项目/模块结构时,务必先用 use_skill 加载本技能。\n" +
@@ -136,6 +138,7 @@ const exploreSkillLegacy = "---\n" +
 var retiredBuiltinSkills = map[string][]string{
 	"explore": []string{exploreSkillLegacy},
 	"coding":  []string{codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6, codingSkillV7, codingSkillV8},
+	"video":   []string{videoSkillV1, videoSkillV2, videoSkillV3},
 }
 
 // ensureBuiltinSkills 确保内置技能已落地到默认 skill 目录(仅文件不存在时创建)。
