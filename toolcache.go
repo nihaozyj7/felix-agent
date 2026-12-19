@@ -41,13 +41,18 @@ func toolCacheDir(convId string) (string, error) {
 // args 参与命名:同一工具同一参数的重复调用命中同一文件(幂等覆盖)。
 // 内容与已落盘完全一致时跳过写盘(高频重复调用避免反复全量写盘)。
 func writeToolCache(convId, toolName string, args json.RawMessage, content string) (string, error) {
+	return writeToolCacheExt(convId, toolName, args, content, ".txt")
+}
+
+// writeToolCacheExt 同 writeToolCache,可指定扩展名(如 web_fetch 用 ".md" 存正文)。
+func writeToolCacheExt(convId, toolName string, args json.RawMessage, content, ext string) (string, error) {
 	dir, err := toolCacheDir(convId)
 	if err != nil {
 		return "", err
 	}
 	h := fnv.New32a()
 	_, _ = h.Write(args)
-	name := fmt.Sprintf("%s-%x.txt", sanitizeCacheName(toolName), h.Sum32())
+	name := fmt.Sprintf("%s-%x%s", sanitizeCacheName(toolName), h.Sum32(), ext)
 	path := filepath.Join(dir, name)
 	if old, rerr := os.ReadFile(path); rerr == nil && string(old) == content {
 		return path, nil

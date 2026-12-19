@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// writePNG 生成 w×h 的 PNG 测试图(渐变着色,避免纯色压缩得过于极端)。
+// writePNG 生成 w×h 的 PNQ 渐变图(非纯色,避免纯色压缩过于极端)。
 func writePNG(t *testing.T, path string, w, h int) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -25,7 +25,7 @@ func writePNG(t *testing.T, path string, w, h int) {
 	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
 }
 
-// writeFlatPNG 生成 w×h 的纯色(半透明可选) PNG:压缩后极小,用于验证「大图缩放后仍保留 PNG」。
+// writeFlatPNG 生成 w×h 的大色块(不透/透明可选) PNG:压缩很小,便于验证原图不被缩放。
 func writeFlatPNG(t *testing.T, path string, w, h int, alpha uint8) {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -37,7 +37,7 @@ func writeFlatPNG(t *testing.T, path string, w, h int, alpha uint8) {
 	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
 }
 
-// writeNoisePNG 生成 w×h 的高噪点 PNG(几乎不可压缩),用于验证体积限额的兜底路径。
+// writeNoisePNG 生成 w×h 的高熵 PNG(几乎不可压缩),验证原图体积/尺寸都不再被处理。
 func writeNoisePNG(t *testing.T, path string, w, h int) {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -56,7 +56,7 @@ func writeNoisePNG(t *testing.T, path string, w, h int) {
 	writeEncodedImage(t, path, func(f *os.File) error { return png.Encode(f, img) })
 }
 
-// writeJPEG 生成 w×h 的 JPEG 测试图。
+// writeJPEG 生成 w×h 的 JPEG 渐变图。
 func writeJPEG(t *testing.T, path string, w, h int) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -82,7 +82,7 @@ func writeEncodedImage(t *testing.T, path string, encode func(*os.File) error) {
 	}
 }
 
-// uriPayload 从 data URI 里解出 MIME 与原始字节。
+// uriPayload 从 data URI 解析 MIME 与原始字节。
 func uriPayload(t *testing.T, uri string) (string, []byte) {
 	t.Helper()
 	rest, ok := strings.CutPrefix(uri, "data:")
@@ -100,7 +100,8 @@ func uriPayload(t *testing.T, uri string) (string, []byte) {
 	return strings.TrimSuffix(meta, ";base64"), data
 }
 
-// TestPrepareViewImage 校验限额处理的各条分支:原样 / 缩放(保持原格式) / 无法解码的格式。
+// TestPrepareViewImage 验证新口径:原图原尺寸/原格式透传(不做缩放/裁剪/体积压缩),
+// GIF 转 PNG 首帧,BMP 等上游不认的格式报错,超过读取保护上限的文件拒绝。
 func TestPrepareViewImage(t *testing.T) {
 	dir := t.TempDir()
 
@@ -116,51 +117,51 @@ func TestPrepareViewImage(t *testing.T) {
 	bigJPEGPath := filepath.Join(dir, "big.jpg")
 	writeJPEG(t, bigJPEGPath, 2600, 1800)
 
-	// 伪造一个无标准库解码器的格式(webp 文件头 + 少量数据)
+	// 无法用标准库解码的格式(webp 文件头 + 64 字节占位)
 	webpPath := filepath.Join(dir, "tiny.webp")
 	if err := os.WriteFile(webpPath, append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), bytes.Repeat([]byte{0x01}, 64)...), 0o644); err != nil {
-		t.Fatalf("写入 webp 失败:%v", err)
+		t.Fatalf("写 webp 失败:%v", err)
 	}
 
-	t.Run("小图原样", func(t *testing.T) {
+	t.Run("小图原样透传", func(t *testing.T) {
 		got, err := prepareViewImage(smallPath)
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
 		}
-		if got.Scaled {
-			t.Fatalf("小图不应缩放:%+v", got)
+		if got.Scaled || got.Note() != "" {
+			t.Fatalf("小图不应被处理/加说明:%+v", got)
 		}
 		if got.Width != 120 || got.Height != 80 {
 			t.Fatalf("尺寸 = %dx%d,期望 120x80", got.Width, got.Height)
 		}
-		if mt, _ := uriPayload(t, got.DataURI); mt != "image/png" {
+		mt, data := uriPayload(t, got.DataURI)
+		if mt != "image/png" {
 			t.Fatalf("MIME = %s,期望 image/png", mt)
+		}
+		want, _ := os.ReadFile(smallPath)
+		if !bytes.Equal(data, want) {
+			t.Fatal("小图应原样透传原始字节")
 		}
 	})
 
-	t.Run("大PNG缩放后仍为PNG", func(t *testing.T) {
+	t.Run("大PNG不再缩放", func(t *testing.T) {
 		got, err := prepareViewImage(bigPath)
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
 		}
-		if !got.Scaled {
-			t.Fatalf("大图应缩放:%+v", got)
+		if got.Scaled || got.Note() != "" {
+			t.Fatalf("大图不应再自动缩放:%+v", got)
 		}
-		if got.Width != maxViewImageSide {
-			t.Fatalf("长边 = %d,期望 %d", got.Width, maxViewImageSide)
-		}
-		if got.Height != 1800*maxViewImageSide/2600 {
-			t.Fatalf("短边 = %d,期望等比 %d", got.Height, 1800*maxViewImageSide/2600)
+		if got.Width != 2600 || got.Height != 1800 {
+			t.Fatalf("尺寸 = %dx%d,期望保持 2600x1800", got.Width, got.Height)
 		}
 		mt, data := uriPayload(t, got.DataURI)
 		if mt != "image/png" {
-			t.Fatalf("MIME = %s,期望 image/png(不应对 PNG 强转 JPEG)", mt)
+			t.Fatalf("MIME = %s,期望 image/png", mt)
 		}
-		if len(data) > maxViewImageBytes {
-			t.Fatalf("处理后体积 %d 超过上限 %d", len(data), maxViewImageBytes)
-		}
-		if note := got.Note(); !strings.Contains(note, "PNG 原格式保留") {
-			t.Fatalf("说明应提到保留 PNG,实际 %q", note)
+		want, _ := os.ReadFile(bigPath)
+		if !bytes.Equal(data, want) {
+			t.Fatal("大 PNG 应原样透传原始字节(不重编码/不缩小)")
 		}
 	})
 
@@ -171,54 +172,45 @@ func TestPrepareViewImage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
 		}
-		_, data := uriPayload(t, got.DataURI)
-		img, err := png.Decode(bytes.NewReader(data))
-		if err != nil {
-			t.Fatalf("结果不是 PNG:%v", err)
-		}
-		if _, _, _, a := img.At(got.Width/2, got.Height/2).RGBA(); a >= 0xffff {
-			t.Fatalf("半透明区域被合成成不透明(alpha=%d),应保留透明通道", a)
+		want, _ := os.ReadFile(alphaPath)
+		if _, data := uriPayload(t, got.DataURI); !bytes.Equal(data, want) {
+			t.Fatal("带透明通道 PNG 原样透传")
 		}
 	})
 
-	t.Run("高噪点大PNG仍在限额内", func(t *testing.T) {
+	t.Run("大噪声PNG不再压缩", func(t *testing.T) {
 		got, err := prepareViewImage(hugeNoisePath)
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
 		}
-		mt, data := uriPayload(t, got.DataURI)
-		if len(data) > maxViewImageBytes {
-			t.Fatalf("处理后体积 %d 超过上限 %d", len(data), maxViewImageBytes)
+		if got.Width != 2600 || got.Height != 1800 {
+			t.Fatalf("尺寸 = %dx%d,期望保持 2600x1800", got.Width, got.Height)
 		}
-		if mt != "image/png" && mt != "image/jpeg" {
-			t.Fatalf("MIME = %s,期望 PNG 或 JPEG", mt)
-		}
-		if got.Width > maxViewImageSide || got.Height > maxViewImageSide {
-			t.Fatalf("处理后尺寸 %dx%d 超过长边上限 %d", got.Width, got.Height, maxViewImageSide)
-		}
-		if got.Note() == "" {
-			t.Fatalf("缩放后应给出处理说明")
+		want, _ := os.ReadFile(hugeNoisePath)
+		if _, data := uriPayload(t, got.DataURI); !bytes.Equal(data, want) {
+			t.Fatal("高噪点大 PNG 应原样透传(不再压体积/转 JPEG)")
 		}
 	})
 
-	t.Run("JPEG源保持JPEG", func(t *testing.T) {
+	t.Run("大JPEG原样透传", func(t *testing.T) {
 		got, err := prepareViewImage(bigJPEGPath)
 		if err != nil {
 			t.Fatalf("不应报错:%v", err)
 		}
-		mt, _ := uriPayload(t, got.DataURI)
+		mt, data := uriPayload(t, got.DataURI)
 		if mt != "image/jpeg" {
-			t.Fatalf("MIME = %s,期望 image/jpeg(原格式即 JPEG)", mt)
+			t.Fatalf("MIME = %s,期望 image/jpeg", mt)
 		}
-		if got.Note() == "" {
-			t.Fatalf("缩放后应给出处理说明")
+		want, _ := os.ReadFile(bigJPEGPath)
+		if !bytes.Equal(data, want) {
+			t.Fatal("JPEG 应原样透传原始字节")
 		}
 	})
 
 	t.Run("无法解码格式原样透传", func(t *testing.T) {
 		got, err := prepareViewImage(webpPath)
 		if err != nil {
-			t.Fatalf("小体积 webp 不应报错:%v", err)
+			t.Fatalf("webp 应原样透传:%v", err)
 		}
 		if got.SrcW != 0 || got.Scaled {
 			t.Fatalf("无法解码时应原样透传:%+v", got)
@@ -228,13 +220,12 @@ func TestPrepareViewImage(t *testing.T) {
 		}
 	})
 
-	t.Run("超过原始体积上限", func(t *testing.T) {
+	t.Run("超过读取保护上限拒绝", func(t *testing.T) {
 		huge := filepath.Join(dir, "huge.png")
 		f, err := os.Create(huge)
 		if err != nil {
 			t.Fatalf("创建失败:%v", err)
 		}
-		// 稀疏文件:只撑大 Stat 尺寸,不实际占用磁盘
 		if err := f.Truncate(maxImageBytes + 1); err != nil {
 			f.Close()
 			t.Fatalf("截断失败:%v", err)
@@ -246,21 +237,7 @@ func TestPrepareViewImage(t *testing.T) {
 	})
 }
 
-// TestPreferLossless 校验哪些格式缩放后优先保持原格式。
-func TestPreferLossless(t *testing.T) {
-	cases := map[string]bool{
-		"image/png":  true,
-		"image/gif":  true,
-		"image/jpeg": false,
-	}
-	for mt, want := range cases {
-		if got := preferLossless(mt); got != want {
-			t.Fatalf("preferLossless(%s) = %v,期望 %v", mt, got, want)
-		}
-	}
-}
-
-// TestFitWithin 校验等比缩放尺寸计算(含小于上限时原样返回、极端窄图至少 1 像素)。
+// TestFitWithin 缩略图仍用的等比计算。
 func TestFitWithin(t *testing.T) {
 	cases := []struct {
 		w, h, limit  int
@@ -279,9 +256,9 @@ func TestFitWithin(t *testing.T) {
 	}
 }
 
-// TestResizeImageFlatten 校验 flatten 开关:转 JPEG 时透明合成白底,保留 PNG 时 alpha 不丢。
+// TestResizeImageFlatten 缩略图仍用:flatten 透明合成白底 / 保留 alpha。
 func TestResizeImageFlatten(t *testing.T) {
-	src := image.NewNRGBA(image.Rect(0, 0, 2, 2)) // 全透明(默认零值)
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 2)) // 全透明(零值)
 
 	flat := resizeImage(src, 1, 1, true)
 	if got := flat.NRGBAAt(0, 0); got.R != 255 || got.G != 255 || got.B != 255 || got.A != 255 {
@@ -290,6 +267,6 @@ func TestResizeImageFlatten(t *testing.T) {
 
 	keep := resizeImage(src, 1, 1, false)
 	if got := keep.NRGBAAt(0, 0); got.A != 0 {
-		t.Fatalf("不 flatten 时应保留 alpha=0,实际 = %+v", got)
+		t.Fatalf("非 flatten 时应保留 alpha=0,实际 = %+v", got)
 	}
 }

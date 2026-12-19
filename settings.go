@@ -90,6 +90,7 @@ type Settings struct {
 	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
 	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
 	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
+	OCREnabled      bool              `json:"ocrEnabled"`      // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
 	DisabledSkills  []string          `json:"disabledSkills"`  // 禁用的技能名列表(不再注入 system prompt / 索引)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`      // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`       // skill 目录列表(扫描 */SKILL.md)
@@ -144,6 +145,7 @@ func defaultSettings() Settings {
 		PermissionMode:    "auto", // 默认工具自动执行(仅限工作区内写入)
 		ToolPermissions:   map[string]string{},
 		DisabledTools:     []string{},
+		OCREnabled:        false, // OCR 默认关闭,且需另行下载引擎与模型
 		DisabledSkills:    []string{},
 		MCPServers:        []MCPServerConfig{},
 		SkillDirs:         []string{},

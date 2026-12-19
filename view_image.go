@@ -20,8 +20,9 @@ import (
  *   - 当前模型支持图片输入 → 图片作为 vision part 附加进本轮上下文,看完即降级为一行占位;
  *   - 当前模型不支持 → 传 prompt,转调设置里的「读图模型」,把它的文字结论回填给当前模型。
  *
- * 限额(见 vision_budget.go):单张读入后长边缩到 maxViewImageSide、体积压到
- * maxViewImageBytes;单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
+ * 图片不再自动裁切/缩放/压缩,原图直接送视觉通道;可选 grid 参数会在图上叠加
+ * 带坐标刻度的网格参考线,便于模型按坐标定位目标。
+ * 单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
  */
 
 // view_image 的参数随能力变化:支持读图的模型只要 path;不支持的模型必须带 prompt
@@ -29,11 +30,13 @@ import (
 
 // viewImageSchema 返回 view_image 的参数 schema:需要 prompt 时(读图模型代看)列为必填。
 func viewImageSchema(needPrompt bool) json.RawMessage {
+	gridField := `"grid": { "type": "number", "description": "可选:网格间距(像素,如 100)。提供后在图片上叠加带坐标刻度的网格参考线再发送给模型,便于按坐标定位目标;不传则不加(也兼容 {step, labels} 与 true)" }`
 	if !needPrompt {
 		return json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" }
+				"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" },
+				` + gridField + `
 			},
 			"required": ["path"]
 		}`)
@@ -42,7 +45,8 @@ func viewImageSchema(needPrompt bool) json.RawMessage {
 		"type": "object",
 		"properties": {
 			"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" },
-			"prompt": { "type": "string", "description": "你想从图中获取的信息(必填,如「描述画面内容」「读出图中的报错文字」)" }
+			"prompt": { "type": "string", "description": "你想从图中获取的信息(必填,如「描述画面内容」「读出图中的报错文字」)" },
+			` + gridField + `
 		},
 		"required": ["path", "prompt"]
 	}`)
@@ -60,11 +64,16 @@ func init() {
 		},
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path   string `json:"path"`
-				Prompt string `json:"prompt"`
+				Path   string          `json:"path"`
+				Prompt string          `json:"prompt"`
+				Grid   json.RawMessage `json:"grid"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
+			}
+			grid, gerr := parseViewGridArgument(p.Grid)
+			if gerr != nil {
+				return "", gerr
 			}
 			full, err := resolveInWorkspace(ctx, p.Path)
 			if err != nil {
@@ -85,8 +94,8 @@ func init() {
 				gifNote = fmt.Sprintf("(注意:%s 是多帧 GIF 动图,共 %d 帧;只能看到第一帧,后续帧与动画过程读取不到) ",
 					name, gifFrameCount(full))
 			}
-			// 限额处理:缩放到长边上限、压到体积上限(超限直接给模型可读的失败原因)
-			img, err := prepareViewImage(full)
+			// 原图透传(不缩放/不裁剪);按需叠加网格参考线。
+			img, err := prepareViewImageWithGrid(full, grid)
 			if err != nil {
 				return "", fmt.Errorf("%s 无法作为图片读取:%v", name, err)
 			}

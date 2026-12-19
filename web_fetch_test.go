@@ -6,14 +6,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
 
+// webFetchTestCtx 带对话 id 的上下文(web_fetch 会把正文落到该对话的 toolcache)。
+func webFetchTestCtx(convId string) context.Context {
+	return context.WithValue(context.Background(), agentCtxKey("convId"), convId)
+}
+
 func TestWebFetchToolRegistered(t *testing.T) {
 	tool := findBuiltinTool("web_fetch")
 	if tool == nil {
-		t.Fatal("内置工具列表缺少 web_fetch")
+		t.Fatal("内置工具表缺少 web_fetch")
 	}
 	if !tool.ReadOnly {
 		t.Fatal("web_fetch 应为只读工具(默认放行)")
@@ -28,6 +34,9 @@ func TestWebFetchToolRegistered(t *testing.T) {
 	if _, ok := schema.Properties["url"]; !ok {
 		t.Fatal("schema 缺少 url 参数")
 	}
+	if _, ok := schema.Properties["maxChars"]; ok {
+		t.Fatal("web_fetch 不再提供 maxChars(正文全文落盘,不再按上限截断)")
+	}
 	found := false
 	for _, r := range schema.Required {
 		if r == "url" {
@@ -39,27 +48,55 @@ func TestWebFetchToolRegistered(t *testing.T) {
 	}
 }
 
+// web_fetch 抓取后全文落盘,只返回执行回执(不含正文),模型自行 read 文件。
 func TestRunWebFetchStaticPage(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	conv := "conv-web-fetch-static"
+	defer clearToolCache(conv)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<html><head><title>抓取测试页</title></head><body>
-			<article><h1>大标题</h1><p>正文第一段内容。</p></article>
-			<footer>页脚噪音</footer></body></html>`))
+		_, _ = w.Write([]byte(`<html><head><title>抓取的网页</title></head><body>
+			<article><h1>正文</h1><p>正文第一段内容。</p></article>
+			<footer>页脚垃圾内容</footer></body></html>`))
 	}))
 	defer srv.Close()
 
 	args, _ := json.Marshal(map[string]any{"url": srv.URL, "mode": "http"})
-	out, err := runWebFetch(context.Background(), args)
+	out, err := runWebFetch(webFetchTestCtx(conv), args)
 	if err != nil {
-		t.Fatalf("runWebFetch 报错: %v", err)
+		t.Fatalf("runWebFetch 失败: %v", err)
 	}
-	for _, want := range []string{"标题: 抓取测试页", "地址: " + srv.URL, "状态: HTTP 200", "# 大标题", "正文第一段内容"} {
+	for _, want := range []string{"标题: 抓取的网页", "地址: " + srv.URL, "状态: HTTP 200", "正文字符数:", "正文全文已保存:"} {
 		if !strings.Contains(out, want) {
-			t.Fatalf("输出缺少 %q:\n%s", want, out)
+			t.Fatalf("回执缺少 %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "页脚噪音") {
-		t.Fatalf("页脚噪音应被剪枝:\n%s", out)
+	if strings.Contains(out, "正文第一段内容") {
+		t.Fatalf("回执不应包含正文内容:\n%s", out)
+	}
+	path := ""
+	for _, ln := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(ln, "正文全文已保存: "); ok {
+			path = strings.TrimSpace(v)
+		}
+	}
+	if path == "" {
+		t.Fatalf("回执缺少保存路径:\n%s", out)
+	}
+	if !strings.HasSuffix(path, ".md") {
+		t.Fatalf("正文应落盘为 .md 文件,实际 %s", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取落盘文件失败: %v", err)
+	}
+	body := string(data)
+	if !strings.Contains(body, "# 正文") || !strings.Contains(body, "正文第一段内容") {
+		t.Fatalf("落盘文件缺少正文:\n%s", body)
+	}
+	if strings.Contains(body, "页脚垃圾内容") {
+		t.Fatalf("页脚垃圾内容应被正文提取剪掉:\n%s", body)
 	}
 }
 
@@ -72,29 +109,51 @@ func TestRunWebFetchErrors(t *testing.T) {
 	}
 }
 
-func TestRunWebFetchMaxChars(t *testing.T) {
+// 长页面不截断:全文写盘、回执不含正文,模型 read 文件能拿到完整内容。
+func TestRunWebFetchFullContentNoTruncate(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	conv := "conv-web-fetch-long"
+	defer clearToolCache(conv)
+
+	want := strings.Repeat("这是一段很长的正文内容。", 2500) // 3 万字符以上(旧实现上限 30000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte("<html><body><p>" + strings.Repeat("正文内容。", 2000) + "</p></body></html>"))
+		_, _ = w.Write([]byte("<html><body><article><p>" + want + "</p></article></body></html>"))
 	}))
 	defer srv.Close()
 
-	args, _ := json.Marshal(map[string]any{"url": srv.URL, "mode": "http", "maxChars": 200})
-	out, err := runWebFetch(context.Background(), args)
+	args, _ := json.Marshal(map[string]any{"url": srv.URL, "mode": "http"})
+	out, err := runWebFetch(webFetchTestCtx(conv), args)
 	if err != nil {
-		t.Fatalf("runWebFetch 报错: %v", err)
+		t.Fatalf("runWebFetch 失败: %v", err)
 	}
-	if !strings.Contains(out, "已截断") {
-		t.Fatalf("应提示正文被截断:\n%s", out)
+	if strings.Contains(out, "已截断") || len([]rune(out)) > 2000 {
+		t.Fatalf("回执不应再被截断/包含正文,长度 %d:\n%s", len([]rune(out)), out)
 	}
-	if n := len([]rune(out)); n > 600 {
-		t.Fatalf("输出未按 maxChars 收敛,长度 %d", n)
+	path := ""
+	for _, ln := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(ln, "正文全文已保存: "); ok {
+			path = strings.TrimSpace(v)
+		}
+	}
+	if path == "" {
+		t.Fatalf("缺少保存路径:\n%s", out)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	if !strings.Contains(body, want) {
+		t.Fatalf("落盘正文不完整:文件 %d 字符,期望包含 %d 字符的完整内容", len([]rune(body)), len([]rune(want)))
+	}
+	if !strings.Contains(out, "正文字符数: "+strconv.Itoa(len([]rune(body)))) {
+		t.Fatalf("回执正文字符数与落盘不一致:\n%s", out)
 	}
 }
 
-// web_fetch 结果超过阈值时落盘 + 头部预览(结果文件即「输出文件地址」);
-// 阈值内仍全文回填,避免小结果多一次 read 往返。
-func TestFeedResultWebFetchSpill(t *testing.T) {
+// feedResult 不再二次缓存/预览 web_fetch 回执(正文已由工具自己落盘,路径必须原样给模型)。
+func TestFeedResultWebFetchPassthrough(t *testing.T) {
 	old := os.Getenv("APPDATA")
 	os.Setenv("APPDATA", t.TempDir())
 	defer os.Setenv("APPDATA", old)
@@ -103,29 +162,20 @@ func TestFeedResultWebFetchSpill(t *testing.T) {
 	convId := "ct-web-fetch"
 	defer clearToolCache(convId)
 
-	small := strings.Repeat("短正文。", 10)
-	feed, path := app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), small, nil)
-	if path != "" || feed != small {
-		t.Fatalf("阈值内的 web_fetch 结果应全文回填,实际 path=%q feed=%q", path, feed)
+	meta := "标题: 示例\n地址: https://example.com\n状态: HTTP 200\n正文字符数: 100\n正文全文已保存: C:\\x\\web_fetch-1.md\n"
+	feed, path := app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), meta, nil)
+	if path != "" || feed != meta {
+		t.Fatalf("web_fetch 回执应原样回填,实际 path=%q feed=%q", path, feed)
 	}
-
-	big := strings.Repeat("抓取到的网页正文。", 900) // 远超 toolCacheThreshold
+	// 即便回执异常地很长,也不应被二次截断或改写成另一个缓存文件。
+	big := meta + strings.Repeat("x", toolCacheThreshold+500)
 	feed, path = app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), big, nil)
-	if path == "" {
-		t.Fatal("超阈值的 web_fetch 结果应落盘")
-	}
-	if !strings.Contains(feed, "[结果已保存]") || !strings.Contains(feed, path) {
-		t.Fatalf("回填应给出结果文件路径,实际:%s", feed)
-	}
-	if len([]rune(feed)) >= len([]rune(big)) {
-		t.Fatalf("回填应被压成预览,实际长度 %d", len([]rune(feed)))
-	}
-	if !strings.Contains(feed, "抓取到的网页正文") {
-		t.Fatalf("预览应保留正文头部,实际:%s", feed)
+	if path != "" || feed != big {
+		t.Fatalf("web_fetch 回执不应二次缓存/截断,长度 %d -> %d path=%q", len([]rune(big)), len([]rune(feed)), path)
 	}
 }
 
-// 确认 web_fetch 出现在发给模型的工具 schema 里。
+// 确保 web_fetch 出现在发给模型的工具 schema 里。
 func TestWebFetchInSchemas(t *testing.T) {
 	names := make([]string, 0, len(builtinToolSchemas()))
 	for _, s := range builtinToolSchemas() {

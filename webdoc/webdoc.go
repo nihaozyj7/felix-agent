@@ -48,8 +48,10 @@ const (
 type Options struct {
 	// URL 目标地址;缺少协议时自动补 https://。
 	URL string
-	// MaxChars 输出字符上限(<=0 用 DefaultMaxChars)。
+	// MaxChars 输出字符上限(<=0 用 DefaultMaxChars;NoTruncate 为 true 时忽略)。
 	MaxChars int
+	// NoTruncate 为 true 时不按 MaxChars 截断正文(整页落盘场景用)。
+	NoTruncate bool
 	// Timeout 总超时(<=0 用 DefaultTimeout)。
 	Timeout time.Duration
 	// Mode 抓取模式:auto(默认)/ http / browser。
@@ -99,6 +101,10 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	maxChars := opts.MaxChars
+	if opts.NoTruncate {
+		maxChars = int(^uint(0) >> 1) // 不截断:clipResult 的比较恒为假
+	}
 	mode := strings.ToLower(strings.TrimSpace(opts.Mode))
 	if mode == "" {
 		mode = ModeAuto
@@ -111,13 +117,13 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 
 	// 浏览器模式:直接渲染
 	if mode == ModeBrowser {
-		return fetchViaBrowser(ctx, target, opts.MaxChars)
+		return fetchViaBrowser(ctx, target, maxChars)
 	}
 
 	// HTTP 直取(单独更短的超时,给浏览器阶段留时间)
 	httpCtx, cancelHTTP := context.WithTimeout(ctx, minDuration(timeout, httpOnlyTimeout))
 	defer cancelHTTP()
-	res, rawHTML, httpErr := fetchViaHTTP(httpCtx, target, opts.MaxChars)
+	res, rawHTML, httpErr := fetchViaHTTP(httpCtx, target, maxChars)
 	if mode == ModeHTTP {
 		return res, httpErr
 	}
@@ -127,7 +133,7 @@ func Fetch(ctx context.Context, opts Options) (*Result, error) {
 	if !need {
 		return res, httpErr
 	}
-	browserRes, browserErr := fetchViaBrowser(ctx, target, opts.MaxChars)
+	browserRes, browserErr := fetchViaBrowser(ctx, target, maxChars)
 	if browserErr == nil {
 		if res != nil && res.Markdown != "" {
 			browserRes.Note = strings.TrimSpace(browserRes.Note + "(" + reason + ")")

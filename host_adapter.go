@@ -93,10 +93,15 @@ func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab b
 		VisionCapable: slices.Contains(cfg.VisionModels, model),
 		HelperModel:   cfg.VisionHelperModel,
 	}
+	// OCR 工具默认关闭且要求引擎/模型已下载;未满足时对模型完全不可见。
+	ocrReady := cfg.OCREnabled && ocrAvailable()
 	tools := make([]map[string]any, 0)
 	for _, t := range builtinSchemasCached(view) {
 		name, _ := t["function"].(map[string]any)["name"].(string)
 		if disabled[name] {
+			continue
+		}
+		if name == "ocr" && !ocrReady {
 			continue
 		}
 		if forCollab && collabMainOnlyTools[name] {
@@ -129,6 +134,15 @@ func (a *App) FindTool(name string) (*agent.Tool, bool) {
 
 // ExecuteTool 执行一个工具(内置或 MCP)。
 func (a *App) ExecuteTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	if name == "ocr" {
+		cfg := a.loadSettings()
+		if !cfg.OCREnabled {
+			return "", fmt.Errorf("OCR 工具未启用:请在「设置 → 工具」中启用并下载 OCR 推理引擎与模型")
+		}
+		if !ocrAvailable() {
+			return "", fmt.Errorf("OCR 引擎与模型尚未下载:请在「设置 → 工具」中下载 OCR 推理引擎与模型")
+		}
+	}
 	return a.executeTool(ctx, name, args)
 }
 

@@ -59,6 +59,7 @@ func main() {
 			saveWindowState()             // 记录关闭时的窗口位置/尺寸
 			app.killAllBackground()       // 应用退出时终止全部运行中的后台任务,防止进程残留
 			app.mcp.stopAutoReconnect()   // 停止 MCP 后台保活
+			ocrEngineUnload()             // 卸载 OCR 动态库(若已加载)
 			ctxlog.Flush(2 * time.Second) // 把队列里的上下文埋点写完,避免退出丢最后几条
 			return false
 		},

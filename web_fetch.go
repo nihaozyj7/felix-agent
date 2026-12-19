@@ -1,9 +1,15 @@
 package main
 
-/* 内置工具 web_fetch:抓取网页并转成 Markdown 正文。
+/* 内置工具 web_fetch:抓取网页并转成 Markdown 全文直接落盘。
  *
  * 具体抓取与转换逻辑在 felix/webdoc 包(HTTP 直取 → 无头浏览器渲染回退 →
- * HTML 转 Markdown + 噪音剪枝),本文件只负责参数解析与结果排版。
+ * HTML 转 Markdown + 噪音剪枝),本文件只负责参数解析、落盘与回执排版。
+ *
+ * 为什么不把正文回填给模型:
+ *   - 旧实现按 maxChars(默认 8000/上限 30000)截断,再被回填预览(4000/动态)二次截断,
+ *     模型常把「预览截断」当成抓取失败而改用 pwsh 重新下载/解析;
+ *   - 现在抓取结果全文写入对话 toolcache 文件,工具只返回标题/地址/状态/长度/路径,
+ *     模型需要内容时自己用 read / grep 读该路径(可按 start_line/end_line 分页)。
  */
 
 import (
@@ -15,13 +21,6 @@ import (
 	"felix/webdoc"
 )
 
-const (
-	// webFetchDefaultChars 默认返回正文字符上限。
-	webFetchDefaultChars = 8000
-	// webFetchMaxChars 允许的最大正文字符上限。
-	webFetchMaxChars = 30000
-)
-
 func init() {
 	registerTool(&Tool{
 		Name:     "web_fetch",
@@ -30,7 +29,6 @@ func init() {
 			"type": "object",
 			"properties": {
 				"url": { "type": "string", "description": "目标网页地址,如 https://example.com/doc 或 example.com/doc(自动补 https://)" },
-				"maxChars": { "type": "number", "description": "可选:返回正文的字符上限,默认 8000,最大 30000" },
 				"mode": { "type": "string", "enum": ["auto", "http", "browser"], "description": "可选:auto=先 HTTP,内容不足时自动改用无头浏览器(默认);http=只用 HTTP;browser=强制无头浏览器渲染(可执行 JS)" }
 			},
 			"required": ["url"]
@@ -39,12 +37,11 @@ func init() {
 	})
 }
 
-// runWebFetch web_fetch 工具入口。
+// runWebFetch web_fetch 工具入口:抓取全文落盘,返回执行回执(不含正文)。
 func runWebFetch(ctx context.Context, args json.RawMessage) (string, error) {
 	var p struct {
-		URL      string `json:"url"`
-		MaxChars int    `json:"maxChars"`
-		Mode     string `json:"mode"`
+		URL  string `json:"url"`
+		Mode string `json:"mode"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return "", err
@@ -52,55 +49,34 @@ func runWebFetch(ctx context.Context, args json.RawMessage) (string, error) {
 	if strings.TrimSpace(p.URL) == "" {
 		return "", fmt.Errorf("缺少 url")
 	}
-	maxChars := p.MaxChars
-	if maxChars <= 0 {
-		maxChars = webFetchDefaultChars
-	}
-	if maxChars > webFetchMaxChars {
-		maxChars = webFetchMaxChars
-	}
 	res, err := webdoc.Fetch(ctx, webdoc.Options{
-		URL:      p.URL,
-		MaxChars: maxChars,
-		Mode:     p.Mode,
+		URL:        p.URL,
+		Mode:       p.Mode,
+		NoTruncate: true,
 	})
 	if err != nil {
 		return "", err
 	}
-	return formatWebFetchResult(res), nil
-}
-
-// formatWebFetchResult 拼装给模型阅读的结果文本(标题 + 地址 + 状态 + 正文)。
-func formatWebFetchResult(res *webdoc.Result) string {
-	var b strings.Builder
+	body := strings.TrimSpace(res.Markdown)
+	var sb strings.Builder
 	if res.Title != "" {
-		fmt.Fprintf(&b, "标题: %s\n", res.Title)
+		fmt.Fprintf(&sb, "标题: %s\n", res.Title)
 	}
-	fmt.Fprintf(&b, "地址: %s\n", res.URL)
-	fmt.Fprintf(&b, "状态: HTTP %d,正文 %d 字符%s\n", res.StatusCode, len([]rune(res.Markdown)), truncateSuffix(res.Truncated))
+	fmt.Fprintf(&sb, "地址: %s\n", res.URL)
+	fmt.Fprintf(&sb, "状态: HTTP %d\n", res.StatusCode)
 	if note := strings.TrimSpace(res.Note); note != "" {
-		fmt.Fprintf(&b, "说明: %s\n", note)
+		fmt.Fprintf(&sb, "说明: %s\n", note)
 	}
-	if strings.TrimSpace(res.Markdown) == "" {
-		b.WriteString("\n(页面没有可提取的正文;可尝试 mode=browser 重新抓取)\n")
-		return b.String()
+	if body == "" {
+		sb.WriteString("正文: 0 字符(页面没有可提取的正文;可尝试 mode=browser 重新抓取)\n")
+		return sb.String(), nil
 	}
-	b.WriteString("\n")
-	b.WriteString(strings.TrimSpace(res.Markdown))
-	b.WriteString("\n")
-	return b.String()
+	path, werr := writeToolCacheExt(ctxConvId(ctx), "web_fetch", args, res.Markdown, ".md")
+	if werr != nil {
+		return "", fmt.Errorf("正文已抓取(%d 字符)但写入缓存文件失败: %w", len([]rune(body)), werr)
+	}
+	fmt.Fprintf(&sb, "正文字符数: %d\n", len([]rune(body)))
+	fmt.Fprintf(&sb, "正文全文已保存: %s\n", path)
+	sb.WriteString("需要内容时请用 read 读取该路径(可按 start_line/end_line 分页),或用 grep 检索该文件;工具不再回填或截断正文。")
+	return sb.String(), nil
 }
-
-// truncateSuffix 正文被截断时返回提示后缀。
-func truncateSuffix(truncated bool) string {
-	if truncated {
-		return "(已截断)"
-	}
-	return ""
-}
-
-/* 设计说明:
- * - 网络抓取属于只读操作,与 grep/ls 同样默认放行(ReadOnly 为 true);
- * - 结果体积由工具自身 maxChars 兜底;feedResult 里与搜索类结果同等看待:
- *   阈值内全文回填,超过阈值落盘成结果文件并只回填头部预览(需要原文再 read)。
- */

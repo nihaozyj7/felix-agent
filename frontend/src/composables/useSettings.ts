@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   permissionMode: 'auto',
   toolPermissions: {},
   disabledTools: [],
+  ocrEnabled: false,
   disabledSkills: [],
   mcpServers: [],
   skillDirs: [],
@@ -119,6 +120,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
   if (!base.toolPermissions) base.toolPermissions = {};
   if (!base.disabledTools) base.disabledTools = [];
+  if (typeof base.ocrEnabled !== 'boolean') base.ocrEnabled = false;
   if (!base.disabledSkills) base.disabledSkills = [];
   if (!base.mcpServers) base.mcpServers = [];
   if (!base.skillDirs) base.skillDirs = [];

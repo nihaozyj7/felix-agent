@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-import type { MCPServer, MCPStatus, PromptInfo, Settings, Skill } from '../types';
+import type { MCPServer, MCPStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
 import { THINKING_LEVELS } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
@@ -176,6 +176,54 @@ const scan = useSettingsScan({
 });
 const { mcpStatus, mcpError, skills, defaultSkillDir, skillError, startAutoScan, stopAutoScan } = scan;
 
+/* OCR 工具状态(默认关闭;启用后按需下载推理引擎与模型,下载中轮询进度) */
+const ocrStatus = ref<OCRStatus | null>(null);
+let ocrPollTimer: number | null = null;
+
+const refreshOcrStatus = async (): Promise<void> => {
+  const app = window.go?.main?.App;
+  if (!app?.OCRStatus) return;
+  try {
+    ocrStatus.value = await app.OCRStatus();
+  } catch {
+    /* 状态查询失败不打断设置界面,下一次轮询再试 */
+  }
+};
+const startOcrPoll = (): void => {
+  if (ocrPollTimer !== null) return;
+  void refreshOcrStatus();
+  ocrPollTimer = window.setInterval(() => {
+    if (ocrStatus.value?.downloading) void refreshOcrStatus();
+  }, 500);
+};
+const stopOcrPoll = (): void => {
+  if (ocrPollTimer !== null) {
+    window.clearInterval(ocrPollTimer);
+    ocrPollTimer = null;
+  }
+};
+const startOcrDownload = async (): Promise<void> => {
+  const app = window.go?.main?.App;
+  if (!app?.OCRDownload) return;
+  try {
+    await app.OCRDownload();
+  } catch (e) {
+    /* 下载错误通过 OCRStatus.error 展示 */
+    void e;
+  }
+  await refreshOcrStatus();
+};
+const toggleOcr = (on: boolean): void => {
+  const next = { ...draft.value, ocrEnabled: on };
+  draft.value = next;
+  props.onSave(next);
+  if (on) {
+    void refreshOcrStatus().then(() => {
+      if (!ocrStatus.value?.installed && !ocrStatus.value?.downloading) void startOcrDownload();
+    });
+  }
+};
+
 /* MCP 编辑表单 */
 const mcpDraft = ref<MCPServerDraft>(emptyServerDraft());
 const editingServer = ref<string | null>(null);
@@ -194,6 +242,7 @@ watch(
   (open) => {
     if (!open) {
       stopAutoScan();
+      stopOcrPoll();
       return;
     }
     /* 浅拷贝 initial:后续所有修改均走不可变更新(见 set/各 toggle),不可原地改嵌套数组 */
@@ -225,6 +274,7 @@ watch(
       });
     /* 打开即自动扫描(重连/校验 MCP + 重扫技能),之后定时静默比对,有变化才刷新界面 */
     startAutoScan();
+    startOcrPoll();
   },
   { immediate: true }
 );
@@ -252,6 +302,7 @@ watch(
 onBeforeUnmount(() => {
   if (setToastTimer !== null) window.clearTimeout(setToastTimer);
   stopAutoScan();
+  stopOcrPoll();
 });
 
 /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
@@ -1584,6 +1635,33 @@ const sendHint = computed(
               </select>
               <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
                 <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
+                <span></span>
+              </label>
+            </div>
+            <!-- OCR 工具:默认关闭;启用需下载推理引擎与模型(软件默认不打包) -->
+            <div class="tool-row">
+              <span class="tool-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 8h8v8H8z" />
+                </svg>
+              </span>
+              <div class="tool-main">
+                <span class="tool-name">ocr <span class="group-tag builtin">默认关闭</span></span>
+                <span class="tool-desc">识别图片文字并返回文本与坐标(需下载 OCR 推理引擎与模型;软件默认不打包)</span>
+                <span v-if="ocrStatus?.downloading" class="tool-desc">正在下载 OCR 引擎与模型… {{ Math.round(ocrStatus.progress || 0) }}%</span>
+                <span v-else-if="ocrStatus?.error" class="tool-desc" style="color: var(--error)">{{ ocrStatus.error }}</span>
+                <span v-else-if="ocrStatus?.installed" class="tool-desc">推理引擎与模型已就绪</span>
+              </div>
+              <button
+                type="button"
+                class="btn-outline small"
+                :disabled="ocrStatus?.downloading"
+                @click="startOcrDownload"
+              >
+                {{ ocrStatus?.downloading ? '下载中…' : ocrStatus?.installed ? '重新下载' : '下载引擎与模型' }}
+              </button>
+              <label class="switch" :title="draft.ocrEnabled ? '点击关闭 OCR 工具' : '点击启用 OCR 工具'">
+                <input type="checkbox" :checked="draft.ocrEnabled" @change="toggleOcr(($event.target as HTMLInputElement).checked)" aria-label="启用 ocr" />
                 <span></span>
               </label>
             </div>

@@ -546,6 +546,17 @@ export interface Conversation {
 export const GROUP_ORDER: GroupName[] = ['今天', '昨天', '更早', '其他'];
 
 /** 应用设置(设置面板,持久化在 Go settings.json;主题另存 UI 状态镜像用于首帧防闪) */
+/** OCR 工具与推理引擎/模型状态(设置界面轮询) */
+export interface OCRStatus {
+  enabled: boolean;
+  installed: boolean;
+  downloading: boolean;
+  /** 0~100 */
+  progress: number;
+  error: string;
+  dir: string;
+}
+
 export interface Settings {
   apiServer: string;
   apiKey: string;
@@ -584,6 +595,8 @@ export interface Settings {
   permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
   toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
+  /** 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包) */
+  ocrEnabled: boolean;
   disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录

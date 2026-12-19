@@ -735,6 +735,9 @@ declare global {
           CollabStopAll: (convId: string, reason: string) => Promise<number>;
           /** 让它从上次中断处继续(保留上下文与已完成的产出);空串=成功 */
           CollabRetryAgent: (convId: string, agent: string) => Promise<string>;
+          /* OCR 工具:默认关闭,启用后按需下载推理引擎与模型 */
+          OCRStatus: () => Promise<import('./types').OCRStatus>;
+          OCRDownload: () => Promise<void>;
           /* MCP */
           RefreshMCP: () => Promise<WailsMCPStatus[]>;
           MCPStatusList: () => Promise<WailsMCPStatus[]>;

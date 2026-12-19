@@ -3,85 +3,67 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"os"
+	"strconv"
+	"strings"
 
 	// 注册常见格式的解码器(PNG/JPEG/GIF 首帧);webp/bmp 无标准库解码器:
 	// webp 上游直接接受,原样透传;bmp 上游不认,报错并提示转换
 	_ "image/gif"
 )
 
-/* ================= view_image 限额:缩放与体积控制 =================
+/* ================= view_image 图片准备:原图透传 + 可选网格参考线 =================
  *
- * 模型可能连续调用 view_image 看多张图(实测有过 ffmpeg 抽 21 帧的先例),
- * 原图直接 base64 塞进上下文会迅速撑爆预算或让服务端 400。这里统一在
- * 「图进上下文之前」做两道闸:
- *   1) 长边超过 maxViewImageSide 就等比缩小,编码时尽量保留原格式;
- *   2) 处理完仍超过 maxViewImageBytes 则拒绝,提示模型先裁剪/缩小。
- * 张数上限由引擎侧 agent.MaxAttachedImages 控制(见 agent/toolcontext.go)。
+ * 不做自动裁切/缩放/体积压缩:原图直接编码成 data URI 交给视觉通道,
+ * 模型看到的就是真实像素(需要缩小或裁剪时由调用方自己决定)。
+ * 仍保留两道与缩放无关的闸:
+ *   - 文件不是有效图片(魔数校验,防 UTF-16 文本冒充 png)→ 明确报错;
+ *   - 上游不认的格式(GIF 转 PNG 首帧;WebP 原样透传;BMP 无解码器 → 报错提示转换)。
  *
- * 关于格式:不对图片做无差别格式转换。用户传 PNG 往往就是要那点信息(截图、
- * 透明背景、精确像素、文字边缘),强转 JPEG 会丢 alpha 并产生色带,所以只在
- * 「原格式怎么压都进不了体积限额」时才降级为 JPEG。
+ * 可选网格:调用方传 grid 参数(像素间距,如 100;或 {step,labels} / true)时,
+ * 在发送前把带坐标刻度的参考线画到图上,便于模型按坐标定位目标。
+ * 张数上限仍由引擎侧 agent.MaxAttachedImages 控制(见 agent/toolcontext.go)。
  */
 
-const (
-	// maxViewImageSide 送入视觉通道的长边上限。主流多模态模型的高细节档位约
-	// 1568px,超过这个尺寸只是白烧 token(有些服务端还会直接拒绝)。
-	maxViewImageSide = 1568
-	// maxViewImageBytes 处理后的单张字节上限(约 4MB,base64 编码后约 5.4MB)。
-	maxViewImageBytes = 4 << 20
-	// maxViewImagePixels 解码前的像素数上限:防止超大尺寸图片在解码阶段吃掉几百 MB 内存。
-	// 32MP 解码后按 RGBA 约 128MB(最坏情况),既能接受常见手机高像素照片,
-	// 又不会因为一张 8000 万像素(约 320MB)的图让进程内存抖一下。
-	maxViewImagePixels = 32 << 20
-	// viewImageJPEGQuality 降级为 JPEG 时的质量(仍超限时降到 viewImageJPEGQualityLow)。
-	viewImageJPEGQuality    = 85
-	viewImageJPEGQualityLow = 70
-	// pngRetryScalePercent PNG 首次编码超体积限额后,再按此百分比缩小长边重试一次;
-	// 仍超限才降级 JPEG。高噪点大截图的体积通常随像素数平方级下降,这一步大多足够。
-	pngRetryScalePercent = 60
-)
+// defaultViewGridStep 网格开启但没给间距时的默认像素间距。
+const defaultViewGridStep = 100
 
-// preparedImage 读取并限额处理后的图片。
+// preparedImage 读取并准备好的图片。
 type preparedImage struct {
 	DataURI   string // data URI(base64),可直接作为 image_url part
-	Mime      string // 处理后实际使用的 MIME(可能与源文件不同,见 Converted)
-	Width     int    // 处理后的像素宽
-	Height    int    // 处理后的像素高
+	Mime      string // 实际使用的 MIME(可能与源文件不同,见 TranscodedFrom)
+	Width     int    // 图片像素宽
+	Height    int    // 图片像素高
 	SrcW      int    // 原图像素宽(0 表示无法解码、按原样透传)
 	SrcH      int    // 原图像素高
-	Scaled    bool   // 是否经过缩放/重编码
-	Converted bool   // 原格式压不进体积限额,已降级为 JPEG
-	// TranscodedFrom 原格式标签(GIF 等):非空表示上游不接受该格式、已转码,
+	Scaled    bool   // 保留字段:不再自动缩放,恒为 false
+	Converted bool   // 保留字段:不再因体积转码,恒为 false
+	// TranscodedFrom 原格式标签(GIF):非空表示上游不接受该格式、已转码,
 	// 用于在 Note() 里向模型说明「你看到的是转码后的图」。
 	TranscodedFrom string
+	// GridStep > 0 表示已叠加间距为 GridStep 像素的网格参考线。
+	GridStep   int
+	GridLabels bool
 }
 
 // Note 返回给模型看的处理说明(空字符串 = 原样读取)。
 func (p preparedImage) Note() string {
+	var parts []string
 	if p.TranscodedFrom != "" {
-		extra := ""
-		if p.Scaled {
-			extra = fmt.Sprintf(",并已从 %d×%d 缩小到 %d×%d", p.SrcW, p.SrcH, p.Width, p.Height)
-		}
-		return fmt.Sprintf("%s 已转为 %s(视觉通道只接受 PNG/JPEG/WebP,且 GIF 只取第一帧)%s",
-			p.TranscodedFrom, imageFormatLabel(p.Mime), extra)
+		parts = append(parts, fmt.Sprintf("%s 已转为 %s(视觉通道只接受 PNG/JPEG/WebP,且 GIF 只取第一帧)",
+			p.TranscodedFrom, imageFormatLabel(p.Mime)))
 	}
-	if !p.Scaled {
-		return ""
+	if p.GridStep > 0 {
+		parts = append(parts, fmt.Sprintf("已叠加网格参考线:间距 %dpx,坐标即原图像素", p.GridStep))
 	}
-	s := fmt.Sprintf("已从 %d×%d 缩小到 %d×%d", p.SrcW, p.SrcH, p.Width, p.Height)
-	if p.Converted {
-		s += "(原格式体积超出上限,已转为 JPEG,透明区域合成白底)"
-	} else {
-		s += "(" + imageFormatLabel(p.Mime) + " 原格式保留)"
-	}
-	return s
+	return strings.Join(parts, ";")
 }
 
 // imageFormatLabel 把 MIME 转成给模型看的短格式名。
@@ -101,16 +83,6 @@ func imageFormatLabel(mimeType string) string {
 	return mimeType
 }
 
-// preferLossless 该格式缩放后是否优先用 PNG 编码:PNG/GIF 常带透明或精确像素
-// (截图、图标、图表),转 JPEG 会丢 alpha 并引入色带,因此只有压不进限额时才降级。
-func preferLossless(mimeType string) bool {
-	switch mimeType {
-	case "image/png", "image/gif", "image/webp":
-		return true
-	}
-	return false
-}
-
 // describeNonImage 生成「这个文件为什么不能当图片用」的可读说明。
 //
 // 只取开头几个字节做判断,绝不把文件内容塞进上下文;文案要给出可执行的下一步,
@@ -128,14 +100,67 @@ func describeNonImage(data []byte) string {
 	return fmt.Sprintf("文件不是有效图片:开头字节 % X 不属于 PNG/JPEG/GIF/WebP/BMP 任何一种格式", head)
 }
 
-// prepareViewImage 读取图片并按限额处理:
-//   - 尺寸与体积都合规 → 原样透传,不重编码;
-//   - 尺寸超限或体积超限 → 等比缩小,优先保持原格式(PNG 仍为 PNG);
-//   - 原格式压不进体积上限 → 才降级为 JPEG;
-//   - GIF → 一律转 PNG(上游只接受 PNG/JPEG/WebP,且只取第一帧);
-//   - 没有标准库解码器只有 WebP(上游能直接接收)→ 体积合规则原样透传;
-//   - 魔数认不出(带 .png 后缀的文本等)、或上游不认的格式(BMP)→ 明确报错,不透传。
+// viewGridSpec 网格参考线参数。
+type viewGridSpec struct {
+	Enabled bool
+	Step    int  // 像素间距(>0)
+	Labels  bool // 是否在网格线上标注坐标刻度
+}
+
+// parseViewGridArgument 解析 view_image 的可选 grid 参数:
+//   - 缺省 / null / false → 不加网格
+//   - 数字(>0)          → 间距为 N 像素,带坐标标签
+//   - true               → 默认间距 100 像素,带坐标标签
+//   - {step, labels}     → 自定义间距与是否标注坐标
+func parseViewGridArgument(raw json.RawMessage) (viewGridSpec, error) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return viewGridSpec{}, nil
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		if !b {
+			return viewGridSpec{}, nil
+		}
+		return viewGridSpec{Enabled: true, Step: defaultViewGridStep, Labels: true}, nil
+	}
+	var n float64
+	if err := json.Unmarshal(raw, &n); err == nil {
+		step := int(n)
+		if step <= 0 {
+			return viewGridSpec{}, fmt.Errorf("grid 间距必须是大于 0 的像素数,收到 %v", n)
+		}
+		return viewGridSpec{Enabled: true, Step: step, Labels: true}, nil
+	}
+	var obj struct {
+		Step   *float64 `json:"step"`
+		Labels *bool    `json:"labels"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return viewGridSpec{}, fmt.Errorf("grid 参数应为像素间距数字,或 {step, labels} 对象")
+	}
+	step := defaultViewGridStep
+	if obj.Step != nil {
+		step = int(*obj.Step)
+		if step <= 0 {
+			return viewGridSpec{}, fmt.Errorf("grid.step 必须是大于 0 的像素数,收到 %v", *obj.Step)
+		}
+	}
+	labels := true
+	if obj.Labels != nil {
+		labels = *obj.Labels
+	}
+	return viewGridSpec{Enabled: true, Step: step, Labels: labels}, nil
+}
+
+// prepareViewImage 读取图片并按原样准备(不加网格)。
 func prepareViewImage(path string) (preparedImage, error) {
+	return prepareViewImageWithGrid(path, viewGridSpec{})
+}
+
+// prepareViewImageWithGrid 读取图片:原格式/原尺寸透传;GIF 转 PNG 首帧;
+// grid.Enabled 时先在图上叠加网格参考线再编码。不再自动缩放/裁剪/压缩体积。
+func prepareViewImageWithGrid(path string, grid viewGridSpec) (preparedImage, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return preparedImage{}, fmt.Errorf("无法读取文件:%v", err)
@@ -143,6 +168,7 @@ func prepareViewImage(path string) (preparedImage, error) {
 	if info.IsDir() {
 		return preparedImage{}, fmt.Errorf("不是文件")
 	}
+	// 读取保护:避免把超大文件整份读进内存(与模型侧缩放无关)。
 	if info.Size() > maxImageBytes {
 		return preparedImage{}, fmt.Errorf("图片超过 %d MB 上限", maxImageBytes>>20)
 	}
@@ -157,14 +183,13 @@ func prepareViewImage(path string) (preparedImage, error) {
 		return preparedImage{}, fmt.Errorf("%s", describeNonImage(data))
 	}
 
-	// 先用 DecodeConfig 拿尺寸(不全解码),据此决定是否值得解码大图
+	// 先用 DecodeConfig 拿尺寸(不全解码),仅用于回执与网格绘制。
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
-		// 认得出格式但没有标准库解码器:WebP 上游能直接接收,体积合规则原样透传
+		// 认得出格式但没有标准库解码器:WebP 上游能直接接收,原样透传
 		if mt == "image/webp" {
-			if len(data) > maxViewImageBytes {
-				return preparedImage{}, fmt.Errorf("WebP 图片体积 %d KB 超过单张 %d MB 上限,且本机无法自动缩放,请先转换为 PNG 或 JPEG",
-					len(data)>>10, maxViewImageBytes>>20)
+			if grid.Enabled {
+				return preparedImage{}, fmt.Errorf("WebP 图片无法解码叠加网格,请先转换为 PNG 或 JPEG 再查看")
 			}
 			return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt}, nil
 		}
@@ -172,115 +197,176 @@ func prepareViewImage(path string) (preparedImage, error) {
 		return preparedImage{}, fmt.Errorf("图片格式 %s 不被视觉通道接受(只支持 PNG/JPEG/WebP),请先转换为 PNG 或 JPEG",
 			imageFormatLabel(mt))
 	}
-	if cfg.Width*cfg.Height > maxViewImagePixels {
-		return preparedImage{}, fmt.Errorf("图片尺寸 %d×%d 过大(超过 %d 万像素),请先缩小后再查看",
-			cfg.Width, cfg.Height, maxViewImagePixels/10000)
-	}
-
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return preparedImage{}, fmt.Errorf("解码失败:%v", err)
-	}
-	b := img.Bounds()
-	sw, sh := b.Dx(), b.Dy()
+	sw, sh := cfg.Width, cfg.Height
 	if sw <= 0 || sh <= 0 {
 		return preparedImage{}, fmt.Errorf("图片尺寸无效")
 	}
 
-	longSide := sw
-	if sh > longSide {
-		longSide = sh
-	}
-	// GIF 一律转 PNG:上游视觉通道只接受 PNG/JPEG/WebP,GIF 原样透传只会换来
-	// "http 400 unsupported image"(历史 8 次)。GIF 有标准库解码器,而我们本来也只取
-	// 第一帧(多帧动图已在 view_image 入口按 isAnimatedGIF 拦截,并在结论里点明只能看到首帧),
-	// 所以转 PNG 不丢信息(无损、保留透明),与「不无差别转码」的原则不冲突。
-	if mt == "image/gif" {
-		dw, dh := sw, sh
-		if longSide > maxViewImageSide {
-			dw, dh = fitWithin(sw, sh, maxViewImageSide)
-		}
-		enc, err := encodeScaledImage(img, true, dw, dh)
+	// GIF 一律转 PNG(上游只接受 PNG/JPEG/WebP,且只取第一帧);有网格时其他格式也需解码绘制。
+	if mt == "image/gif" || grid.Enabled {
+		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
-			return preparedImage{}, err
+			return preparedImage{}, fmt.Errorf("解码失败:%v", err)
 		}
-		return preparedImage{
-			DataURI:        encodeImageDataURI(enc.Mime, enc.Data),
-			Mime:           enc.Mime,
-			Width:          enc.Width,
-			Height:         enc.Height,
-			SrcW:           sw,
-			SrcH:           sh,
-			Scaled:         dw != sw || dh != sh,
-			Converted:      enc.Converted,
-			TranscodedFrom: "GIF",
-		}, nil
-	}
-	if longSide <= maxViewImageSide && len(data) <= maxViewImageBytes {
-		return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt, Width: sw, Height: sh, SrcW: sw, SrcH: sh}, nil
+		out := img
+		if grid.Enabled {
+			out = applyViewGrid(img, grid)
+		}
+		var buf bytes.Buffer
+		mime := "image/png"
+		if mt == "image/jpeg" && grid.Enabled {
+			if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: 95}); err != nil {
+				return preparedImage{}, fmt.Errorf("编码失败:%v", err)
+			}
+			mime = "image/jpeg"
+		} else {
+			if err := png.Encode(&buf, out); err != nil {
+				return preparedImage{}, fmt.Errorf("编码失败:%v", err)
+			}
+		}
+		res := preparedImage{
+			DataURI: encodeImageDataURI(mime, buf.Bytes()),
+			Mime:    mime,
+			Width:   sw,
+			Height:  sh,
+			SrcW:    sw,
+			SrcH:    sh,
+		}
+		if mt == "image/gif" {
+			res.TranscodedFrom = "GIF"
+		}
+		if grid.Enabled {
+			res.GridStep = grid.Step
+			res.GridLabels = grid.Labels
+		}
+		return res, nil
 	}
 
-	// 尺寸或体积超限:等比缩小,并尽量沿用原格式
-	dw, dh := sw, sh
-	if longSide > maxViewImageSide {
-		dw, dh = fitWithin(sw, sh, maxViewImageSide)
-	}
-	enc, err := encodeScaledImage(img, preferLossless(mt), dw, dh)
-	if err != nil {
-		return preparedImage{}, err
-	}
+	// PNG / JPEG:原样透传原始字节,不重编码、不缩放。
 	return preparedImage{
-		DataURI:   encodeImageDataURI(enc.Mime, enc.Data),
-		Mime:      enc.Mime,
-		Width:     enc.Width,
-		Height:    enc.Height,
-		SrcW:      sw,
-		SrcH:      sh,
-		Scaled:    true,
-		Converted: enc.Converted,
+		DataURI: encodeImageDataURI(mt, data),
+		Mime:    mt,
+		Width:   sw,
+		Height:  sh,
+		SrcW:    sw,
+		SrcH:    sh,
 	}, nil
 }
 
-// encodedImage 缩放后的编码结果。
-type encodedImage struct {
-	Data      []byte
-	Mime      string
-	Width     int
-	Height    int
-	Converted bool // 原格式压不进限额,已降级为 JPEG
-}
+/* ---------------- 网格参考线绘制 ---------------- */
 
-// encodeScaledImage 把 img 缩放到 dw×dh 后编码,尽量保持原格式:
-//   - keepLossless → 先 PNG(保真且保留透明);PNG 超限则再按 60% 长边重试一次;
-//   - 仍超限(大尺寸照片类)→ 才降级 JPEG(质量 85,必要时 70,透明合成白底);
-//   - 非 keepLossless(JPEG 源)→ 直接按质量 85/70 编码。
-func encodeScaledImage(img image.Image, keepLossless bool, dw, dh int) (encodedImage, error) {
-	if keepLossless {
-		if data, ok := encodePNGWithin(resizeImage(img, dw, dh, false)); ok {
-			return encodedImage{Data: data, Mime: "image/png", Width: dw, Height: dh}, nil
+// viewGridLineColor 网格线颜色(半透明红:在亮/暗背景上都可见且不遮死底图)。
+var viewGridLineColor = color.NRGBA{R: 255, G: 32, B: 32, A: 255}
+
+// applyViewGrid 在图片上叠加间距为 spec.Step 像素的参考线;spec.Labels 时在
+// 上边/左边标注每条线的像素坐标(坐标为原图像素,原点在左上角)。
+func applyViewGrid(src image.Image, spec viewGridSpec) *image.NRGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
+	if !spec.Enabled || spec.Step <= 0 || w <= 0 || h <= 0 {
+		return dst
+	}
+	// 半透明混合:保留底图信息,又让网格线清晰可辨(透明度 0.45)。
+	const lineAlpha = 0.45
+	for x := 0; x < w; x += spec.Step {
+		for y := 0; y < h; y++ {
+			blendViewGridPixel(dst, x, y, lineAlpha)
 		}
-		longSide := dw
-		if dh > longSide {
-			longSide = dh
+	}
+	for y := 0; y < h; y += spec.Step {
+		for x := 0; x < w; x++ {
+			blendViewGridPixel(dst, x, y, lineAlpha)
 		}
-		lw, lh := fitWithin(dw, dh, longSide*pngRetryScalePercent/100)
-		if lw != dw || lh != dh {
-			if data, ok := encodePNGWithin(resizeImage(img, lw, lh, false)); ok {
-				return encodedImage{Data: data, Mime: "image/png", Width: lw, Height: lh}, nil
+	}
+	if spec.Labels {
+		// 间距太密时标签会糊成一片:小于 24px 间距只画线不标数字。
+		if spec.Step >= 24 {
+			scale := 1
+			if spec.Step >= 60 {
+				scale = 2
+			}
+			for x := spec.Step; x < w; x += spec.Step {
+				drawGridText(dst, x+3, 3, strconv.Itoa(x), scale)
+			}
+			for y := spec.Step; y < h; y += spec.Step {
+				drawGridText(dst, 3, y+3, strconv.Itoa(y), scale)
 			}
 		}
-		if data, ok := encodeJPEGWithin(resizeImage(img, dw, dh, true)); ok {
-			return encodedImage{Data: data, Mime: "image/jpeg", Width: dw, Height: dh, Converted: true}, nil
+	}
+	return dst
+}
+
+// blendViewGridPixel 把网格线颜色按 alpha 混合到目标像素(保持 alpha 通道)。
+func blendViewGridPixel(dst *image.NRGBA, x, y int, alpha float64) {
+	if !image.Pt(x, y).In(dst.Bounds()) {
+		return
+	}
+	c := dst.NRGBAAt(x, y)
+	c.R = clamp8(float64(c.R)*(1-alpha) + float64(viewGridLineColor.R)*alpha)
+	c.G = clamp8(float64(c.G)*(1-alpha) + float64(viewGridLineColor.G)*alpha)
+	c.B = clamp8(float64(c.B)*(1-alpha) + float64(viewGridLineColor.B)*alpha)
+	dst.SetNRGBA(x, y, c)
+}
+
+// gridGlyphs 5x7 点阵数字(只画坐标数字,避免引入字体依赖)。
+var gridGlyphs = map[byte][7]string{
+	'0': {"01110", "10001", "10011", "10101", "11001", "10001", "01110"},
+	'1': {"00100", "01100", "00100", "00100", "00100", "00100", "01110"},
+	'2': {"01110", "10001", "00001", "00010", "00100", "01000", "11111"},
+	'3': {"11110", "00001", "00001", "01110", "00001", "00001", "11110"},
+	'4': {"00010", "00110", "01010", "10010", "11111", "00010", "00010"},
+	'5': {"11111", "10000", "11110", "00001", "00001", "10001", "01110"},
+	'6': {"00110", "01000", "10000", "11110", "10001", "10001", "01110"},
+	'7': {"11111", "00001", "00010", "00100", "01000", "01000", "01000"},
+	'8': {"01110", "10001", "10001", "01110", "10001", "10001", "01110"},
+	'9': {"01110", "10001", "10001", "01111", "00001", "00010", "01100"},
+}
+
+// drawGridText 画一段坐标数字:先画黑色描边再画白字,任何底图上都清晰。
+func drawGridText(dst *image.NRGBA, x, y int, text string, scale int) {
+	if scale < 1 {
+		scale = 1
+	}
+	drawText := func(dx, dy int, c color.NRGBA) {
+		cx := x + dx
+		for i := 0; i < len(text); i++ {
+			g, ok := gridGlyphs[text[i]]
+			if !ok {
+				cx += 6 * scale
+				continue
+			}
+			for row := 0; row < 7; row++ {
+				for col := 0; col < 5; col++ {
+					if g[row][col] != '1' {
+						continue
+					}
+					for sy := 0; sy < scale; sy++ {
+						for sx := 0; sx < scale; sx++ {
+							px, py := cx+col*scale+sx, y+dy+row*scale+sy
+							if image.Pt(px, py).In(dst.Bounds()) {
+								dst.SetNRGBA(px, py, c)
+							}
+						}
+					}
+				}
+			}
+			cx += 6 * scale
 		}
-		return encodedImage{}, fmt.Errorf("图片压缩后仍超过 %d MB 上限,请先裁剪或缩小后再查看", maxViewImageBytes>>20)
 	}
-	if data, ok := encodeJPEGWithin(resizeImage(img, dw, dh, true)); ok {
-		return encodedImage{Data: data, Mime: "image/jpeg", Width: dw, Height: dh}, nil
-	}
-	return encodedImage{}, fmt.Errorf("图片压缩后仍超过 %d MB 上限,请先裁剪或缩小后再查看", maxViewImageBytes>>20)
+	black := color.NRGBA{R: 0, G: 0, B: 0, A: 255}
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	// 1px 黑色描边(四向),再覆盖白色本体。
+	drawText(1, 0, black)
+	drawText(-1, 0, black)
+	drawText(0, 1, black)
+	drawText(0, -1, black)
+	drawText(0, 0, white)
 }
 
 // fitWithin 等比计算长边不超过 limit 的目标尺寸(至少 1 像素)。
+// 缩略图(message_image.go)仍使用它;view_image 本身不再自动缩放。
 func fitWithin(w, h, limit int) (int, int) {
 	longSide := w
 	if h > longSide {
@@ -300,34 +386,9 @@ func fitWithin(w, h, limit int) (int, int) {
 	return dw, dh
 }
 
-// encodePNGWithin PNG 编码一次,结果不超过上限才返回 true(PNG 无法调质量,只能靠尺寸控制)。
-func encodePNGWithin(img image.Image) ([]byte, bool) {
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil, false
-	}
-	if buf.Len() <= maxViewImageBytes {
-		return buf.Bytes(), true
-	}
-	return nil, false
-}
-
-// encodeJPEGWithin 依次用质量 85 / 70 编码,返回第一个不超过上限的结果。
-func encodeJPEGWithin(img image.Image) ([]byte, bool) {
-	for _, q := range []int{viewImageJPEGQuality, viewImageJPEGQualityLow} {
-		var buf bytes.Buffer
-		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: q}); err != nil {
-			return nil, false
-		}
-		if buf.Len() <= maxViewImageBytes {
-			return buf.Bytes(), true
-		}
-	}
-	return nil, false
-}
-
 // resizeImage 把 src 双线性缩放到 dw×dh。flatten 为 true 时把透明像素合成到白底
 // (JPEG 无 alpha 通道,不做合成会变黑);为 false 时原样保留 alpha(PNG 用)。
+// 目前仅历史缩略图(message_image.go)使用。
 func resizeImage(src image.Image, dw, dh int, flatten bool) *image.NRGBA {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()

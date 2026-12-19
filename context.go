@@ -206,9 +206,14 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		}
 		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
 	}
-	// 网页抓取 / 搜索类结果以「一次性消费」为主(读完要点就不必再留正文):
-	// 超过阈值同样落盘 + 头部预览,模型需要原文时按路径 read 回来。
-	if toolName == "web_fetch" || isBuiltinMCPTool(toolName) {
+	// web_fetch 已在工具内部把正文全文落盘、只返回执行回执(标题/状态/长度/保存路径),
+	// 回执必须原样交给模型(保存路径不能被二次预览截断);这里不再缓存或截断它。
+	if toolName == "web_fetch" {
+		return result, ""
+	}
+	// 搜索类结果以「一次性消费」为主(读完要点就不必再留正文):超过阈值同样落盘 + 头部预览,
+	// 模型需要原文时按路径 read 回来。
+	if isBuiltinMCPTool(toolName) {
 		if len([]rune(result)) <= toolCacheThreshold {
 			return result, ""
 		}
