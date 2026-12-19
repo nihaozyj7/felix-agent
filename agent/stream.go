@@ -451,7 +451,13 @@ func postStream(ctx context.Context, client *http.Client, baseURL, apiKey string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	return client.Do(req)
+	resp, err := client.Do(req)
+	if resp != nil {
+		if log, ok := ctx.Value(modelTraceKey{}).(modelTrace); ok {
+			log("headers", resp.StatusCode, truncate(resp.Header.Get("X-Request-Id"), 128))
+		}
+	}
+	return resp, err
 }
 
 // pickCacheTokens 从各家网关五花八门的 usage 字段里挑出「缓存命中 / 未命中」

@@ -186,3 +186,43 @@ func TestCollabWorkspaceSharedWithMain(t *testing.T) {
 		t.Fatalf("协同 agent 工作区应与主对话相同: %q vs %q", got, mainWS)
 	}
 }
+
+func TestCollabInheritsStreamModel(t *testing.T) {
+	a := newCollabTestApp(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "selected" {
+			t.Errorf("请求模型=%q, err=%v", body.Model, err)
+		}
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.DefaultModel = "fallback"
+	cfg.Models = []string{"fallback", "selected"}
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	const conv = "parent"
+	a.StartStream(StreamRequest{Prompt: "测试", ConvId: conv, RequestId: "main-test", Model: "selected"})
+	m := a.CollabManager()
+	ag, err := m.spawn(conv, "助手", "测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := a.collabStart(conv, ag.ID); !ok || err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		v, _ := m.get(conv, ag.ID)
+		if v.Status != collabStatusRunning {
+			if v.Status != collabStatusIdle || v.Model != "selected" {
+				t.Fatalf("状态=%s 模型=%s", v.Status, v.Model)
+			}
+			return
+		}
+	}
+	t.Fatal("未结束")
+}

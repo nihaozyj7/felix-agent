@@ -69,7 +69,7 @@ func TestCtxLogFailureFields(t *testing.T) {
 	defer ctxlog.SetDir("")
 
 	req := StreamRequest{ConvId: "conv-t", RequestId: "req-t"}
-	ctxLogModelAttempt(req, 2, 1, 180_000, -1, 0, 0, 0, "", "idle_timeout", "模型响应空闲超时(180s 无数据到达)")
+	ctxLogModelAttempt(req, 2, 1, 180_000, -1, 0, 0, 0, "", "idle_timeout", "模型响应空闲超时(180s 无数据到达)", -1)
 	ctxLogRequestEnd(req, 2, Usage{}, nil, reqFailure{
 		Kind: "idle_timeout", Detail: "模型响应空闲超时(180s 无数据到达)", Round: 2, Attempt: 2,
 	}, 180_000)
@@ -129,4 +129,10 @@ func readCtxLog(t *testing.T, dir string) []map[string]any {
 		f.Close()
 	}
 	return out
+}
+
+func TestStopLongRetry(t *testing.T) {
+	if !stopLongRetry(360*time.Second, 0, 0) || stopLongRetry(time.Second, 0, 0) || stopLongRetry(360*time.Second, 1, 0) || stopLongRetry(360*time.Second, 0, 1) {
+		t.Fatal("只阻止长时间无正文、无工具的失败重试")
+	}
 }

@@ -35,7 +35,7 @@ func (a *App) SetConversationModel(convId, model string) {
 }
 
 // CurrentModel 返回该对话最近一次切换到的模型(agent.Host 实现)。
-// 未切换过返回空串,引擎据此沿用请求里的模型。
+// 未发起请求也未切换过返回空串,引擎据此沿用请求里的模型。
 func (a *App) CurrentModel(convId string) string {
 	a.convModelMu.Lock()
 	defer a.convModelMu.Unlock()

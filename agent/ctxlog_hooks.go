@@ -222,19 +222,20 @@ func ctxLogRequestEnd(req StreamRequest, rounds int, u Usage, msgs []map[string]
 // 吐了多少字才断」——「180s 空闲超时」与「秒失败」的排查方向完全不同。
 // firstMs 是「请求发出 → 首个增量」的耗时,负数表示整次尝试没有任何增量。
 func ctxLogModelAttempt(req StreamRequest, round, attempt int, ms, firstMs int64,
-	thinkChars, textChars, tools int, finish, errKind, errText string) {
+	thinkChars, textChars, tools int, finish, errKind, errText string, lastThinkMs int64) {
 	ctxlog.Emit(req.ConvId, "model_attempt", map[string]any{
-		"reqId":      req.RequestId,
-		"round":      round,
-		"attempt":    attempt,
-		"ms":         ms,
-		"firstMs":    firstMs,
-		"thinkChars": thinkChars,
-		"textChars":  textChars,
-		"tools":      tools,
-		"finish":     finish,
-		"errKind":    errKind,
-		"err":        truncateLog(errText, 600),
+		"reqId":       req.RequestId,
+		"round":       round,
+		"attempt":     attempt,
+		"ms":          ms,
+		"firstMs":     firstMs,
+		"lastThinkMs": lastThinkMs,
+		"thinkChars":  thinkChars,
+		"textChars":   textChars,
+		"tools":       tools,
+		"finish":      finish,
+		"errKind":     errKind,
+		"err":         truncateLog(errText, 600),
 	})
 }
 

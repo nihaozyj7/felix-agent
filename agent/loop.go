@@ -693,11 +693,14 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					attFirstMs = time.Since(attStart).Milliseconds()
 				}
 			}
-			resp, err = StreamLLM(ctx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, maxOutputTokens, round, attempt, StreamIdleTime,
+			traceCtx := withModelTrace(ctx, req, round, attempt, model, attStart)
+			lastThinkMs := int64(-1)
+			resp, err = StreamLLM(traceCtx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, maxOutputTokens, round, attempt, StreamIdleTime,
 				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 				func(segId, delta string) {
 					markFirstResp()
 					markAtt()
+					lastThinkMs = time.Since(attStart).Milliseconds()
 					attThink += utf8.RuneCountInString(delta)
 					if segId != lastThinkSeg {
 						host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
@@ -772,12 +775,16 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				}
 			}
 			ctxLogModelAttempt(req, round, attempt, time.Since(attStart).Milliseconds(), attFirstMs,
-				attThink, attText, attTools, finish, classifyLLMError(err), errText(err))
+				attThink, attText, attTools, finish, classifyLLMError(err), errText(err), lastThinkMs)
 			if err == nil {
 				break
 			}
 			// 上下文超限不是瞬时故障(重试必然同样失败),直接跳出交给自救逻辑
 			if IsContextOverflowError(err) {
+				break
+			}
+			if stopLongRetry(time.Since(attStart), attText, attTools) && ctx.Err() == nil {
+				err = fmt.Errorf("%w（本次耗时%d秒，思考字段累计%d字符，未收到正文或工具调用，已停止自动重试）", err, int(time.Since(attStart).Seconds()), attThink)
 				break
 			}
 			if attempt >= modelRetryMax {
