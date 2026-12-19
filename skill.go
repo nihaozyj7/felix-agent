@@ -276,13 +276,10 @@ func skillSourceOf(root, ws string) string {
 // 支持一层子技能:除 <root>/<技能名>/SKILL.md 外,还扫 <root>/<技能名>/<子技能名>/SKILL.md,
 // 子技能登记 Parent(父目录名),索引里缩进挂在父技能下——父技能是通用纪律、
 // 子技能是按情境细分的指引(如 coding → new-project / existing-project)。
-// 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的);
-// cfg.DisabledSkills 中的技能名被过滤(设置界面可停用,不再注入索引/可加载)。
+// 同名 skill 按优先级覆盖:工作区 > 用户目录 > 默认目录(后扫的覆盖先扫的)。
+// 停用的技能(cfg.DisabledSkills)照样返回:停用只表示「不注入 system prompt 索引、
+// 不让模型 use_skill 加载」,设置界面仍要能看到它并重新启用。
 func scanSkills(cfg Settings, ws string) []Skill {
-	disabled := map[string]bool{}
-	for _, n := range cfg.DisabledSkills {
-		disabled[strings.TrimSpace(n)] = true
-	}
 	byName := map[string]Skill{}
 	for _, root := range skillRoots(cfg, ws) {
 		src := skillSourceOf(root, ws)
@@ -309,9 +306,6 @@ func scanSkills(cfg Settings, ws string) []Skill {
 	}
 	out := make([]Skill, 0, len(byName))
 	for _, s := range byName {
-		if disabled[s.Name] {
-			continue
-		}
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return skillSortKey(out[i]) < skillSortKey(out[j]) })
@@ -399,10 +393,29 @@ func parseSkillFrontmatter(content, fallback string) (name, desc string) {
 // 参考 reasonix 的 IndexMaxChars=4000,防止 skill 过多时前缀膨胀伤害缓存预算
 const maxSkillIndexRunes = 4000
 
+// disabledSkillSet 把设置里的停用技能名列表转成集合(scanSkills 不按它过滤,
+// 只有「注入索引」与「use_skill 加载」两处消费它)。
+func disabledSkillSet(cfg Settings) map[string]bool {
+	set := make(map[string]bool, len(cfg.DisabledSkills))
+	for _, n := range cfg.DisabledSkills {
+		if n = strings.TrimSpace(n); n != "" {
+			set[n] = true
+		}
+	}
+	return set
+}
+
 // skillIndexText 生成注入 system prompt 的 skill 索引段(一行式:名 + 描述,
-// 正文永不进前缀,按需 use_skill 加载)。总长度超过 maxSkillIndexRunes 时截断。
+// 正文永不进前缀,按需 use_skill 加载)。停用的技能不进索引;总长度超过
+// maxSkillIndexRunes 时截断。
 func skillIndexText(cfg Settings, ws string) string {
-	skills := scanSkills(cfg, ws)
+	disabled := disabledSkillSet(cfg)
+	var skills []Skill
+	for _, s := range scanSkills(cfg, ws) {
+		if !disabled[s.Name] {
+			skills = append(skills, s)
+		}
+	}
 	if len(skills) == 0 {
 		return ""
 	}

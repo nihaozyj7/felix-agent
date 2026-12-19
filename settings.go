@@ -95,7 +95,7 @@ type Settings struct {
 	// 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5)。
 	// 只限制「未销毁且未完成」的 agent;超出时 agent_spawn 报错并带回该上限。
 	CollabMaxAgents int               `json:"collabMaxAgents"`
-	DisabledSkills  []string          `json:"disabledSkills"` // 禁用的技能名列表(不再注入 system prompt / 索引)
+	DisabledSkills  []string          `json:"disabledSkills"` // 停用的技能名列表(不进 system prompt 索引、use_skill 拒绝加载;技能列表照常显示)
 	MCPServers      []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
 	SkillDirs       []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
 	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */

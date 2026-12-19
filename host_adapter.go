@@ -340,8 +340,12 @@ func (a *App) LoadSkill(ctx context.Context, name, ws string) (string, error) {
 	if i := strings.LastIndexAny(want, "/\\"); i >= 0 {
 		short = want[i+1:]
 	}
+	disabled := disabledSkillSet(cfg)
 	for _, s := range scanSkills(cfg, ws) {
 		if s.Name == short || s.Dir == strings.ReplaceAll(want, "\\", "/") {
+			if disabled[s.Name] {
+				return "", fmt.Errorf("技能 %s 已被用户在设置里停用,请提示用户到 设置 → MCP/SKILLS 开启", s.Name)
+			}
 			body := loadSkillBody(s.Path)
 			if body == "" {
 				return "", fmt.Errorf("技能 %s 正文为空", name)

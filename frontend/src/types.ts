@@ -608,7 +608,7 @@ export interface Settings {
   ocrEnabled: boolean;
   /** 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5) */
   collabMaxAgents: number;
-  disabledSkills: string[]; // 禁用的技能名(不再注入索引/可加载)
+  disabledSkills: string[]; // 停用的技能名(不进索引、use_skill 拒绝加载;列表照常显示)
   mcpServers: MCPServer[]; // MCP server 配置
   skillDirs: string[]; // skill 目录
   /* ---- 内置 MCP:DeepSeek 网页搜索(进程内运行,按次计费) ---- */

@@ -823,7 +823,7 @@ const browseSkillDir = async () => {
   if (dir) await addSkillDir(dir);
 };
 
-/** 技能启用/停用:写入 disabledSkills 并重扫(Go 端按该列表过滤注入) */
+/** 技能启用/停用:写入 disabledSkills(Go 端只停掉索引注入与 use_skill 加载,技能列表照常显示该技能) */
 const toggleSkill = (name: string, on: boolean) => {
   const disabled = on
     ? draft.value.disabledSkills.filter((x) => x !== name)
@@ -1648,7 +1648,7 @@ const sendHint = computed(
               <div class="section-head">
                 <span class="section-no">04</span>
                 <span class="section-title">已扫描技能</span>
-                <span class="group-note">开关决定该技能是否对模型可见</span>
+                <span class="group-note">开关只决定是否提供给模型(关闭的技能仍在此列出)</span>
               </div>
               <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
               <div v-else>

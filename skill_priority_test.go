@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,6 +58,39 @@ func TestSkillPriorityOverride(t *testing.T) {
 	}
 	if s := got2["same"]; s.Source != "user" || s.Description != "user-version" {
 		t.Fatalf("无工作区时 same 应由用户目录覆盖, got %+v", s)
+	}
+}
+
+// 技能开关只控制「是否给模型用」,不是隐藏:停用的技能在设置界面(ListSkills)仍要列出,
+// 只是不进 system prompt 索引、use_skill 也加载不了;重新启用后恢复。
+func TestDisabledSkillStillListedButNotInjected(t *testing.T) {
+	isolateAppData(t)
+	p := filepath.Join(defaultSkillDir(), "offx", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("---\nname: offx\ndescription: 停用测试\n---\n正文 offx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(t)
+	writeAppConfig(t, a, "http://127.0.0.1:1", func(s *Settings) { s.DisabledSkills = []string{"offx"} })
+
+	if skills := a.ListSkills(); len(skills) != 1 || skills[0].Name != "offx" {
+		t.Fatalf("停用的技能仍应出现在技能列表, got %+v", skills)
+	}
+	if idx := skillIndexText(a.loadSettings(), ""); strings.Contains(idx, "offx") {
+		t.Fatalf("停用的技能不应进 system prompt 索引: %s", idx)
+	}
+	if _, err := a.LoadSkill(context.Background(), "offx", ""); err == nil {
+		t.Fatalf("停用的技能不应能被 use_skill 加载")
+	}
+
+	writeAppConfig(t, a, "http://127.0.0.1:1", nil) // 重新启用
+	if idx := skillIndexText(a.loadSettings(), ""); !strings.Contains(idx, "offx") {
+		t.Fatalf("重新启用后技能应回到索引: %s", idx)
+	}
+	if body, err := a.LoadSkill(context.Background(), "offx", ""); err != nil || !strings.Contains(body, "正文 offx") {
+		t.Fatalf("重新启用后应可加载, got %q err=%v", body, err)
 	}
 }
 
