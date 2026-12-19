@@ -252,7 +252,12 @@ const range = computed(() => {
   const bottom = viewTop.value + viewH.value + OVERSCAN;
   let start = bitLargestLE(top - 0.001);
   if (start > n - 1) start = n - 1;
-  let end = bitLargestLE(bottom - 0.001);
+  /* bitLargestLE(bottom) 返回的是「起始偏移 < bottom 的最后一条」本身,
+   * 而 end 是开区间上界,必须 +1 把这条也渲染进去:
+   * 它正是跨过下边界的那条 —— 低于 OVERSCAN(900px)的消息被漏掉看不出问题,
+   * 但长回复 / 展开的详情一条就有一两千 px,它的顶部落在视口底部附近、整条又被排除,
+   * 表现就是视口下半截一大片空白,还要再往下滚过它一条的高度它才被挂载出来。 */
+  let end = bitLargestLE(bottom - 0.001) + 1;
   if (end < start) end = start;
   if (end > n) end = n;
   return { start, end };

@@ -201,6 +201,16 @@ export function learnTokenRatio(model: string, tokens: number, units: number): n
   return next;
 }
 
+/** token 速率文本(全应用唯一口径,气泡右下角与状态行共用):整数 + t/s;<=0 返回空串 */
+export function fmtTokRate(r: number): string {
+  return Number.isFinite(r) && r > 0 ? `${Math.max(1, Math.round(r))} t/s` : '';
+}
+
+/** 整轮平均输出速率(token/秒)= completionTokens ÷ 耗时秒;缺数据返回 0 */
+export function avgTokRate(tokens: number, ms: number): number {
+  return tokens > 0 && ms > 0 && Number.isFinite(tokens) && Number.isFinite(ms) ? tokens / (ms / 1000) : 0;
+}
+
 /** 清掉旧版校准表(它与真实 usage 的配对是错的,留着只会让读数继续偏)。幂等。 */
 let legacyDropped = false;
 export function dropLegacyTokenCalibration(): void {

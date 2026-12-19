@@ -6,6 +6,7 @@ import ContextMenu from './ContextMenu.vue';
 import ModelPicker from './ModelPicker.vue';
 import ComposerHints from './ComposerHints.vue';
 import { middleEllipsis } from '../utils/attachName';
+import { formatBytes } from '../utils/format';
 import { filterSlashCommands } from '../utils/slashCommands';
 import { loadImageThumb } from '../composables/useImageThumbs';
 import type { ContextMenuItem } from '../types';
@@ -313,14 +314,6 @@ const previewCache = new Map<string, { text?: string; truncated?: boolean; info?
 let previewToken = 0;
 const PREVIEW_TEXT_MAX = 700;
 
-/** 人类可读的大小(预览里只给个量级) */
-const formatSize = (n: number): string => {
-  if (!n || n <= 0) return '0 B';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-};
-
 const showPreview = async (it: AttachItem, e: MouseEvent, anchor: 'top' | 'side' = 'top'): Promise<void> => {
   const el = e.currentTarget as HTMLElement | null;
   const rect = el?.getBoundingClientRect();
@@ -363,7 +356,7 @@ const showPreview = async (it: AttachItem, e: MouseEvent, anchor: 'top' | 'side'
         ? { info: tp.error }
         : { text: (tp.content || '').slice(0, PREVIEW_TEXT_MAX), truncated: tp.truncated || (tp.content || '').length > PREVIEW_TEXT_MAX };
     } else {
-      next = { info: `二进制/非文本文件 · ${formatSize(ins.size)}` };
+      next = { info: `二进制/非文本文件 · ${formatBytes(ins.size)}` };
     }
     previewCache.set(it.path, next);
     if (preview.value) preview.value = { ...base, ...next };

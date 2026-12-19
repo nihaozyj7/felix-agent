@@ -3,8 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-
-	"felix/agent"
 )
 
 // 记忆体积预算:MEMORY.md 8KB / 全局 4KB,超限拒绝写入并提示先 memory(action=remove) 精简。
@@ -27,16 +25,5 @@ func TestAppendMemoryFileBudget(t *testing.T) {
 	}
 	if memoryBudget(agentsFile) != 0 {
 		t.Fatal("AGENTS.md(指令文件)不应受记忆预算限制")
-	}
-}
-
-// 记忆约定必须显式排除流水账:代码与 git log 能读到的实现细节不算记忆,
-// 否则模型会把每次开发过程都写进 MEMORY.md,占满预算并稀释真正有用的约束。
-func TestMemoryConventionBansChangelog(t *testing.T) {
-	base := builtinPromptDefault(agent.PromptBase)
-	for _, want := range []string{"错误决策", "代码里读不到"} {
-		if !strings.Contains(base, want) {
-			t.Fatalf("记忆约定缺少 %q 约束", want)
-		}
 	}
 }

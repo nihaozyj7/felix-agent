@@ -15,6 +15,11 @@ import CompactLog from './CompactLog.vue';
 import { CloseIcon } from './icons';
 import type { CompactRunState } from '../types';
 import type { WailsCompactRecord, WailsContextInspect, WailsContextInspectDetail, WailsMemoryFile, WailsMemorySnapshot } from '../wails.d';
+// token 展示走全局唯一口径(K / M / B,与状态栏等处一致)
+import { fmtTokens } from '../utils/context';
+import { errText } from '../utils/format';
+import { COMPACT_PHASE_LABELS, compactRunSeconds } from '../utils/compact';
+import { formatDuration } from '../utils/duration';
 
 const props = defineProps<{
   convId: string;
@@ -151,7 +156,7 @@ const load = async () => {
     drafts.project = s.project.content;
     drafts.global = s.global.content;
   } catch (e) {
-    loadError.value = String((e as Error)?.message || e);
+    loadError.value = errText(e);
   } finally {
     loaded.value = true;
   }
@@ -174,14 +179,11 @@ const loadInspect = async () => {
     const res = await props.onInspect();
     inspect.value = { ...res, items: Array.isArray(res?.items) ? res.items : [] };
   } catch (e) {
-    inspectError.value = String((e as Error)?.message || e);
+    inspectError.value = errText(e);
   } finally {
     inspectBusy.value = false;
   }
 };
-
-/** token 展示:过千折成 k,清单里一列对齐才不会忽长忽短 */
-const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /* 最近压缩记录:回答「上一次压了多少、省了多少、花了多久」。
  * 拉取失败不报错(只是少一块信息),不打断面板其它部分。 */
@@ -197,8 +199,8 @@ const loadHistory = async () => {
   }
 };
 
-/** 耗时展示:不足 1 秒按毫秒(0 调用路径常在几十毫秒,显示 0.0s 会像没测到) */
-const fmtDur = (ms: number): string => (ms <= 0 ? '' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+/** 耗时展示:走全站统一 formatDuration(不足 1 秒显示毫秒,分钟级折成「分 秒」);0 值留空 */
+const fmtDur = (ms: number): string => (ms <= 0 ? '' : formatDuration(ms, true));
 
 /** 压缩方式的中文名(徽标文案) */
 const modeLabel = (m: string): string =>
@@ -259,7 +261,7 @@ const openDetail = async (item: WailsContextInspect['items'][number], index: num
     if (!props.onInspectDetail) throw new Error('桌面端没有上下文详情接口(前端与 exe 版本不一致)');
     detail.value = await props.onInspectDetail(index);
   } catch (e) {
-    detailError.value = String((e as Error)?.message || e);
+    detailError.value = errText(e);
   } finally {
     detailBusy.value = false;
   }
@@ -317,23 +319,14 @@ const nowMs = ref(Date.now());
 let tick: number | null = null;
 const elapsed = computed(() => {
   const r = props.compactRun;
-  if (!r) return 0;
-  const end = r.finished ? r.startedAt + (r.durationMs || 0) : nowMs.value;
-  return Math.max(0, Math.round((end - r.startedAt) / 1000));
+  return r ? compactRunSeconds(r, nowMs.value) : 0;
 });
 
-/** 阶段文案(与 CompactProgress 同一套词,两处不各叫各的) */
-const PHASE_LABELS: Record<string, string> = {
-  prepare: '准备',
-  round: '整理中',
-  read: '读取原文',
-  chapter: '校验产物',
-  finish: '完成',
-};
+/** 阶段文案(与 CompactProgress 共用同一套词,见 utils/compact.ts) */
 const phaseText = computed(() => {
   const r = props.compactRun;
   if (!r) return '';
-  const p = PHASE_LABELS[r.phase] || '进行中';
+  const p = COMPACT_PHASE_LABELS[r.phase] || '进行中';
   return r.total > 0 ? `${p} · ${r.done}/${r.total} 段` : p;
 });
 
@@ -348,7 +341,7 @@ const runCompress = async (quality: 'quality' | 'max') => {
     void loadInspect();
     void loadHistory();
   } catch (e) {
-    compressError.value = String((e as Error)?.message || e);
+    compressError.value = errText(e);
   } finally {
     compressBusyLocal.value = false;
   }
@@ -408,7 +401,7 @@ const save = async () => {
         : '已保存,下一轮对话即生效';
     closeArmed = false;
   } catch (e) {
-    error.value = String((e as Error)?.message || e);
+    error.value = errText(e);
   } finally {
     saving.value = false;
   }
@@ -552,9 +545,9 @@ onBeforeUnmount(() => {
             <div class="ctx-overview">
               <div class="ctx-head">
                 <span class="ctx-usage">
-                  <b>{{ fmtTok(inspect?.totalTokens ?? 0) }}</b>
+                  <b>{{ fmtTokens(inspect?.totalTokens ?? 0) }}</b>
                   <span class="ctx-usage-sub">
-                    / {{ fmtTok(inspect?.limit ?? 0) }} token · {{ usedPct }}%<template v-if="inspect?.model">
+                    / {{ fmtTokens(inspect?.limit ?? 0) }} token · {{ usedPct }}%<template v-if="inspect?.model">
                       · {{ inspect.model }}</template
                     >
                   </span>
@@ -606,7 +599,7 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </div>
-              <div class="ctx-bar" :title="`已用 ${fmtTok(inspect?.totalTokens ?? 0)} / ${fmtTok(inspect?.limit ?? 0)} token`">
+              <div class="ctx-bar" :title="`已用 ${fmtTokens(inspect?.totalTokens ?? 0)} / ${fmtTokens(inspect?.limit ?? 0)} token`">
                 <div class="ctx-bar-fill" :class="{ 'is-over': overThreshold }" :style="{ width: usedPct + '%' }"></div>
                 <div
                   v-if="inspect && inspect.thresholdPct > 0"
@@ -616,10 +609,10 @@ onBeforeUnmount(() => {
                 ></div>
               </div>
               <div v-if="inspect" class="ctx-meta">
-                <span>固定开销 {{ fmtTok(inspect.fixedTokens) }}(提示词 {{ fmtTok(inspect.systemTokens) }} · 工具 {{ fmtTok(inspect.schemaTokens) }})</span>
-                <span>消息 {{ fmtTok(inspect.messageTokens) }} · {{ inspect.messageCount }} 条</span>
+                <span>固定开销 {{ fmtTokens(inspect.fixedTokens) }}(提示词 {{ fmtTokens(inspect.systemTokens) }} · 工具 {{ fmtTokens(inspect.schemaTokens) }})</span>
+                <span>消息 {{ fmtTokens(inspect.messageTokens) }} · {{ inspect.messageCount }} 条</span>
                 <span>可压缩 {{ inspect.compactable }} 条 / 保留 {{ inspect.retained }} 条</span>
-                <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTok(inspect.triggerTokens) }}</span>
+                <span v-if="inspect.triggerTokens > 0">触发线 {{ fmtTokens(inspect.triggerTokens) }}</span>
               </div>
               <!-- 最近几次压缩:压前 → 压后、方式、耗时。用户要能回答「上次压了多少、省了多少」 -->
               <div v-if="history.length" class="ctx-meta ctx-history">
@@ -634,8 +627,8 @@ onBeforeUnmount(() => {
                       : `摘要 ${r.summaryRunes} 字 · 保留用户原话 ${r.keptUserMsgs} 条 · 覆盖 ${r.segments} 段`
                   "
                 >
-                  {{ fmtAt(r.at) }} · {{ modeLabel(r.mode) }} · {{ fmtTok(r.beforeTokens) }} →
-                  {{ fmtTok(r.afterTokens) }}
+                  {{ fmtAt(r.at) }} · {{ modeLabel(r.mode) }} · {{ fmtTokens(r.beforeTokens) }} →
+                  {{ fmtTokens(r.afterTokens) }}
                   <b class="ctx-history-saved">省 {{ savedPct(r) }}</b
                   ><template v-if="r.durationMs > 0"> · {{ fmtDur(r.durationMs) }}</template
                   ><template v-if="r.inflated"> · 已回滚</template>
@@ -699,7 +692,7 @@ onBeforeUnmount(() => {
                 <span class="ctx-kind" :class="'is-' + it.kind">{{ kindLabel(it.kind) }}</span>
                 <span v-if="it.label" class="ctx-label">{{ it.label }}</span>
                 <span class="ctx-preview" :title="it.preview">{{ it.preview }}</span>
-                <span class="ctx-tok">{{ fmtTok(it.tokens) }}</span>
+                <span class="ctx-tok">{{ fmtTokens(it.tokens) }}</span>
               </button>
             </div>
             <div v-else class="mem-note">
@@ -767,7 +760,7 @@ onBeforeUnmount(() => {
           </span>
           <div class="flex-1"></div>
           <span class="ctx-detail-meta">
-            {{ fmtTok(detail.tokens) }} token · {{ detail.chars }} 字<template v-if="detail.truncated">
+            {{ fmtTokens(detail.tokens) }} token · {{ detail.chars }} 字<template v-if="detail.truncated">
               · 已截断</template
             >
           </span>

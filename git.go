@@ -409,7 +409,8 @@ func restoreMemoryFiles(ws string, saved map[string][]byte) {
 				continue
 			}
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
-			_ = os.WriteFile(target, data, 0o644)
+			// 走 atomicWriteFile(与记忆保存同一落盘方式):回退中途断电不能留半截 MEMORY.md/AGENTS.md
+			_ = atomicWriteFile(target, data, 0o644)
 			continue
 		}
 		_ = os.Remove(target)

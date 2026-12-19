@@ -59,11 +59,8 @@ const dirty = computed(() => !!active.value && text.value !== active.value.curre
 const customizedCount = computed(() => items.value.filter((i) => i.customized).length);
 
 /** 统一取错误文案(Go 侧 error 经 Wails 以字符串 reject) */
-const errText = (e: unknown): string => {
-  if (typeof e === 'string') return e;
-  const m = (e as Error)?.message;
-  return m ? m : String(e);
-};
+import { copyText } from '../utils/clipboard';
+import { errText } from '../utils/format';
 
 /** 把程序侧文本写进 textarea(DOM 唯一被程序改动的时机;未挂载时下次渲染前生效) */
 const syncDom = async (v: string): Promise<void> => {
@@ -109,7 +106,7 @@ async function useVar(v: string, copyOnly = false): Promise<void> {
   const ta = taRef.value;
   if (!ta || copyOnly) {
     try {
-      await navigator.clipboard.writeText(token);
+      await copyText(token);
       msg.value = { ok: true, text: '已复制 ' + token };
     } catch {
       msg.value = { ok: false, text: '复制失败,可手动输入 ' + token };

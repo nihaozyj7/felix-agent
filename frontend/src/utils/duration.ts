@@ -72,6 +72,19 @@ export function formatClock(ms: number): string {
 }
 
 /**
+ * 压缩运行已用秒数(状态栏胶囊 / 压缩过程 / 上下文面板 / 工具卡片的压缩进度共用)。
+ * 终态用 startedAt + durationMs 定格,运行中用 now 实时算。
+ */
+export function compactRunSeconds(
+  run: { startedAt: number; finished?: boolean; durationMs?: number },
+  nowMs: number
+): number {
+  if (!run || !run.startedAt) return 0;
+  const end = run.finished ? run.startedAt + (run.durationMs || 0) : nowMs;
+  return Math.max(0, Math.round((end - run.startedAt) / 1000));
+}
+
+/**
  * 一条回复气泡的累计执行耗时(ms)。
  *
  * 口径:已定格的 elapsedMs + 本次请求已运行时间(仅流式中)。中断/继续多次的气泡

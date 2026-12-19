@@ -8,7 +8,8 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WailsBgTask } from '../wails.d';
-import { pollEvery } from '../utils/poller';
+import { POLL_MS, pollEvery } from '../utils/poller';
+import { errText } from '../utils/format';
 
 export function useBgTasks(convId: () => string) {
   const tasks = ref<WailsBgTask[]>([]);
@@ -50,7 +51,7 @@ export function useBgTasks(convId: () => string) {
     try {
       await api.KillBackgroundTask(id, taskId);
     } catch (e) {
-      error.value = String((e as Error)?.message || e);
+      error.value = errText(e);
     } finally {
       busyId.value = '';
       await refresh();
@@ -62,7 +63,7 @@ export function useBgTasks(convId: () => string) {
   let unsubscribe: (() => void) | undefined;
   onMounted(() => {
     void refresh();
-    unsubscribe = pollEvery(3000, () => void refresh());
+    unsubscribe = pollEvery(POLL_MS, () => void refresh());
   });
   onBeforeUnmount(() => unsubscribe?.());
   watch(convId, () => {

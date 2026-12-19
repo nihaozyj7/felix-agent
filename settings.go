@@ -106,6 +106,11 @@ type Settings struct {
 	// 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响)
 	AutoApproveDefault bool `json:"autoApproveDefault"`
 
+	// 保留空分组:开启后,分组模式下某项目组的最后一个对话被删除时该组不消失,
+	// 留成一个「空分组」占位(前端 uistate 记下工作区路径),方便直接在该项目下
+	// 新建对话;空分组上有「移除分组」按钮可手动移除。关闭时组随最后一个对话消失。
+	KeepEmptyGroups bool `json:"keepEmptyGroups"`
+
 	// 平滑流式输出:AI 正文逐字符连续播放(默认开启)。关闭后回到「按整句/短时分批
 	// 揭示」的旧节奏——每 300~500ms 跳出一批,长短不一。
 	SmoothStream bool `json:"smoothStream"`
@@ -127,7 +132,7 @@ func settingsDir() (string, error) {
 
 func defaultSettings() Settings {
 	return Settings{
-		APIServer:      "https://api.deepseek.com/v1",
+		APIServer:      defaultAPIServer,
 		Theme:          "dark",
 		StartMode:      "new", // 默认打开新对话(旧配置缺该字段时也走这里)
 		UIFontSize:     14,

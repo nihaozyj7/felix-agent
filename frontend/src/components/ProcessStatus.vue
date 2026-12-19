@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ProcessState } from '../types';
+import { fmtTokRate } from '../utils/speed';
 import { BodyIcon, StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
  * 只显示「现在在干嘛」——思考中 / 工具名序列 + 计数 + 时长 / 正文输出中 / 完成统计;
  * 详细内容(思考正文、工具参数与结果、中间正文)不在这里渲染。
- * 右侧 meta 统一展示「时长 + 最近一分钟平均 tok/s」;完成后仍保留(纯正文回复也能看到速率)。
+ * 右侧 meta 统一展示「时长 + 最近一分钟平均速率」(格式与气泡右下角共用 fmtTokRate);完成后仍保留(纯正文回复也能看到速率)。
  */
 const props = defineProps<{
   /** 当前动作:等待首个响应 / 思考中 / 工具执行中 / 正文输出中 / 已完成 */
@@ -64,10 +65,8 @@ const doneMeta = computed(() => {
   return parts.join(' · ');
 });
 
-/** 最近一分钟平均输出速率(每秒 token):>0 才显示 */
-const rateText = computed(() =>
-  props.tokRate && props.tokRate > 0 ? `${props.tokRate.toFixed(1)} tok/s` : ''
-);
+/** 最近一分钟平均输出速率:>0 才显示(格式与气泡右下角共用 fmtTokRate:整数 + t/s) */
+const rateText = computed(() => fmtTokRate(props.tokRate || 0));
 </script>
 
 <template>

@@ -16,7 +16,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ChatMessage } from '../types';
-import { segmentsToText } from '../streamModel';
+import { messageText } from '../utils/messageText';
 import { ListIcon } from './icons';
 
 const props = defineProps<{
@@ -101,7 +101,7 @@ const summaryCache = new WeakMap<ChatMessage, string>();
 const msgSummary = (m: ChatMessage): string => {
   const hit = summaryCache.get(m);
   if (hit !== undefined) return hit;
-  const raw = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
+  const raw = messageText(m);
   const body = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
   summaryCache.set(m, body);
   return body;

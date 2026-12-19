@@ -5,13 +5,12 @@
  * 与主对话共享工作区与模型,靠信箱互相收发消息(异步,不需要谁等谁)。
  *
  * 用户对这块的要求很明确:不能是黑箱,但也不要一堆要点开才知道的东西。所以每张卡片
- * 顶部就是五件事,一行一件(收起态全部可见):
+ * 顶部就是四件事,一行一件(收起态全部可见):
  *   1. 它是干什么的 —— 派单任务一句话(单行,溢出省略;全文在「任务」页);
  *   2. 此刻在干什么 —— 当前活动行(运行中转圈);
  *   3. 上一次输出的正文 —— 单行,溢出省略(运行中显示正在写的正文尾部);
- *   4. 工具调用 —— 只列最近几个工具的中文名 + 累计次数,不给详情、点了也没反应
- *      (要看参数与结果去「过程」页);
- *   5. 跑了多久 / 烧了多少 token / 最近一次活动时间(模型与主对话一致,不显示);
+ *   4. 跑了多久 / 烧了多少 token / 最近一次活动时间(模型与主对话一致,不显示)。
+ * 工具调用不单独占行(用户要求删掉):「过程」页里每次调用与结果都有。
  * 展开后才是四页明细:过程(完整日志,新的在最上) / 往来(信箱消息) / 输出(各轮正文) / 任务。
  * 还能以用户身份给它发消息(等于 agent_send)、让它重试、销毁它。
  *
@@ -24,7 +23,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { WailsCollabAgent, WailsCollabLogLine, WailsCollabWait } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { RefreshIcon, SendIcon, TrashIcon } from './icons';
-import { toolLabel } from '../utils/toolNames';
+// token 用量走全局唯一口径(K / M / B,与状态栏等处一致)
+import { fmtTokens } from '../utils/context';
+import { formatDuration } from '../utils/duration';
 
 const props = defineProps<{
   /** 主对话 id(协同 agent 都属于它) */
@@ -161,16 +162,7 @@ const toggle = (a: WailsCollabAgent, tab?: 'log' | 'mail' | 'out' | 'task') => {
 
 /* ---------------- 展示辅助 ---------------- */
 
-const fmtDur = (ms: number): string => {
-  if (!ms || ms <= 0) return '0s';
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
-  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
-};
-
-const fmtTokens = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const fmtDur = (ms: number): string => formatDuration(ms);
 
 const fmtTime = (ms: number): string => {
   if (!ms) return '';
@@ -207,17 +199,6 @@ const outputBrief = (a: WailsCollabAgent): string => {
 /** 输出的完整正文(给 title 用:鼠标悬停能看到全文,不必展开) */
 const outputTip = (a: WailsCollabAgent): string =>
   (a.runStartedAt > 0 && a.live ? a.live : a.lastReply || '').trim();
-
-/**
- * 本轮调过的工具名(最近 5 个,中文名,用顿号连):用户只想看「它在用什么工具」,
- * 参数与结果一律不给 —— 那一行的点击不做任何响应。
- */
-const toolNames = (a: WailsCollabAgent): string => {
-  const all = a.recentTools || [];
-  if (!all.length) return '';
-  const shown = all.slice(-5).map((t) => toolLabel(t));
-  return (all.length > shown.length ? '… ' : '') + shown.join('、');
-};
 
 /** 活动行的着色:出错红、其余次要(运行中用转圈点提示) */
 const activityClass = (s: string): string => (s === 'error' ? 'text-error' : 'text-text');
@@ -416,13 +397,6 @@ onBeforeUnmount(() => {
         <div class="px-2 pt-0.5 flex items-baseline gap-1.5 text-[11px]">
           <span class="flex-none text-text-secondary">输出</span>
           <span class="flex-1 min-w-0 truncate text-text" :title="outputTip(a)">{{ outputBrief(a) }}</span>
-        </div>
-
-        <!-- 工具调用:只给名字与次数,不给详情、点了也不响应(要细节去「过程」页) -->
-        <div class="px-2 pt-1 flex items-center gap-1.5 text-[10px] text-text-secondary select-none">
-          <span v-if="a.status === 'running'" class="flex-none proc-spin" aria-hidden="true"></span>
-          <span class="flex-1 min-w-0 truncate">{{ toolNames(a) || (a.status === 'running' ? '还没调用工具' : '没调用工具') }}</span>
-          <span class="flex-none num mono">{{ a.toolCalls }} 个工具调用</span>
         </div>
 
         <!-- 元信息:跑了多久 · 烧了多少 token · 最近一次活动(模型与主对话一致,不显示) -->

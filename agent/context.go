@@ -519,12 +519,26 @@ func EstimateMessagesTokens(messages []map[string]any) int {
 			switch arr := tcRaw.(type) {
 			case []ToolCall:
 				for _, tc := range arr {
-					total += estimateTextTokens(tc.Function.Arguments)
+					total += estimateTextTokens(tc.Function.Name) + estimateTextTokens(tc.Function.Arguments)
+				}
+			case []map[string]any: // compact 包产出的形态:别漏了这一种,否则参数 token 归零
+				for _, tc := range arr {
+					if fn, ok := tc["function"].(map[string]any); ok {
+						if name, ok := fn["name"].(string); ok {
+							total += estimateTextTokens(name)
+						}
+						if args, ok := fn["arguments"].(string); ok {
+							total += estimateTextTokens(args)
+						}
+					}
 				}
 			case []any: // 防御:其他来源([]any 构建的 tool_calls)回退通用解析,避免静默低估
 				for _, item := range arr {
 					if mm, ok3 := item.(map[string]any); ok3 {
 						if fn, ok4 := mm["function"].(map[string]any); ok4 {
+							if name, ok5 := fn["name"].(string); ok5 {
+								total += estimateTextTokens(name)
+							}
 							if args, ok5 := fn["arguments"].(string); ok5 {
 								total += estimateTextTokens(args)
 							}

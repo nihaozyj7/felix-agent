@@ -24,6 +24,15 @@ export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: strin
   { value: 'high', label: '高强度', short: '高' },
 ];
 
+/** 思考强度归一化(全应用唯一口径,值清单取自 THINKING_LEVELS):
+ *  兼容旧数据 boolean(true→medium, false→off);非法值 → undefined(调用方决定跟随默认还是强制 medium)。 */
+export function normalizeThinking(v: unknown): ThinkingLevel | undefined {
+  if (v === true) return 'medium';
+  if (v === false) return 'off';
+  const hit = THINKING_LEVELS.find((o) => o.value === v);
+  return hit ? hit.value : undefined;
+}
+
 /** 思考档位选项(后端按模型给出:标签随模型能力变化,desc 说明该档实际下发什么) */
 export interface ThinkingOption {
   value: ThinkingLevel;
@@ -615,4 +624,6 @@ export interface Settings {
   autoApproveDefault: boolean;
   /** 平滑流式输出:AI 正文逐字符连续播放;关闭后回到「按整句/短时分批揭示」的旧节奏 */
   smoothStream: boolean;
+  /** 保留空分组:开启后分组模式下某项目组的最后一个对话被删除时该组仍保留(可手动移除) */
+  keepEmptyGroups: boolean;
 }

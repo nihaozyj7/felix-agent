@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { AttachMode, PastedImage, PickedFile, PickedImage } from '../types';
+import { baseNameOf } from '../utils/workspace';
 
 /* 输入区附件管理(从 App.vue 外提)。
  *
@@ -149,7 +150,7 @@ export function useAttachments(opts: UseAttachmentsOptions) {
         const dir = await go.main.App.PickFolder();
         if (!dir) return [];
         /* 文件夹也作为附件(不再把路径插进输入框):发送时由模型自行决定要不要 ls */
-        appendPickedFiles([{ path: dir, name: dir.split(/[\\/]/).filter(Boolean).pop() || dir, isDir: true }]);
+        appendPickedFiles([{ path: dir, name: baseNameOf(dir), isDir: true }]);
         return [];
       }
       const res = await go.main.App.PickAttachments(ensureConv());

@@ -14,6 +14,7 @@
  */
 
 import { canonicalTool, toolArgLabel, toolLabel } from './toolNames';
+import { oneLine } from './format';
 
 /** 句子片段:code=true 的片段以行内代码样式渲染(路径、命令、正则等) */
 export interface DescPart {
@@ -39,10 +40,6 @@ export interface ToolCallDesc {
   used: string[];
 }
 
-function squeeze(s: string): string {
-  return s.replace(/\s+/g, ' ').trim();
-}
-
 /** 任意 JSON 值 → 单行文本 */
 function text(v: unknown): string {
   if (v === null || v === undefined) return '';
@@ -54,7 +51,7 @@ function text(v: unknown): string {
 
 /** 单行文本 + 截断 */
 function clip(v: unknown, max = 120): string {
-  const s = squeeze(text(v));
+  const s = oneLine(text(v));
   return [...s].length > max ? `${[...s].slice(0, max).join('')}…` : s;
 }
 

@@ -17,6 +17,7 @@
 import type { Attachment, Seg } from './types';
 import type { WailsStreamEvent } from './wails.d';
 import { hidePendingMarks } from './utils/pendingInline';
+import { nowTime } from './utils/ids';
 
 /** 一条回复的流式模型(done 后不可再变) */
 export interface ReplyStreamModel {
@@ -198,6 +199,8 @@ function toolSegIdOf(ev: WailsStreamEvent): string {
 /** 虚拟工具名(不是模型发起的工具调用,只是过程展示):压缩上下文。
  *  与 Go 端 compactToolName 一致;改动必须两处同步。 */
 export const COMPACT_TOOL = 'compact_context';
+/** 交付类工具(show_files):它的附件由气泡尾部统一平铺,不算「过程性工具」 */
+export const SHOW_FILES_TOOL = 'show_files';
 
 function isVirtualTool(tool: string | undefined): boolean {
   return tool === COMPACT_TOOL;
@@ -478,10 +481,10 @@ export function legacyToSegments(msg: {
   }
   // 普通工具按 offset 升序;show_files 展示类最后
   const anchored = steps
-    .filter((s) => s.tool !== 'show_files' && typeof s.offset === 'number' && s.offset >= 0)
+    .filter((s) => s.tool !== SHOW_FILES_TOOL && typeof s.offset === 'number' && s.offset >= 0)
     .sort((a, b) => (a.offset as number) - (b.offset as number));
   const tail = steps.filter(
-    (s) => s.tool === 'show_files' || typeof s.offset !== 'number' || !(s.offset >= 0)
+    (s) => s.tool === SHOW_FILES_TOOL || typeof s.offset !== 'number' || !(s.offset >= 0)
   );
   let last = 0;
   for (const st of anchored) {
@@ -535,12 +538,6 @@ function toToolSeg(st: {
 }
 
 /* ---------- 工具 ---------- */
-
-function nowTime(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
 
 /** 工具结果在气泡里保留的字符数(超出部分按 resultPath 查看完整输出) */
 const RESULT_KEEP_CHARS = 3000;

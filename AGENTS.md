@@ -30,6 +30,7 @@ pwsh scripts/check.ps1     # 交付前门禁:gofmt + vet + golangci-lint + 全�
 - **工作区登记唯一真相是 `workspace\index.json`**:`workspaceFor` 懒创建(只给写路径用),只读接口一律用 `workspaceIfRegistered`——读路径懒创建会跟前端并发的 `ReuseWorkspace` 抢写,把项目工作区覆盖成临时目录。前端 UI 索引里的 `workspace` 只是镜像,启动时按后端 `RegisteredWorkspaces()` 无条件回填
 - **回退到此回复不用 go-git `HardReset`**(它不过忽略规则,会删掉 `node_modules/`、`.env`、`.gitignore` 等未跟踪文件):按 DiffTree 逐路径写回 + 安全引用;细节见宿主文档
 - **全部提示词只有一个文件 `prompts/default.md`**:改提示词必须同步测试断言——断言只测行为与不变式(设置值出现在 prompt、MEMORY.md 在 base 之后、模板分支生效、路径在代码块里),不能测措辞或标题
+- **工具只提供,不教「何时用」**(用户明确):是否/何时用某个工具、何时派单由模型自己判断,不要往 `prompts/default.md` 的 base 或工具段里补「什么情况下该用 X」这类工作指导;参数的使用场景一句话写在 schema 描述里即可。模型的判断力只会越来越强,人不需要教它怎么用工具
 - **记忆预算**:`MEMORY.md` 8KB / `global_memory.md` 4KB,超限拒绝写入而不是截断;`AGENTS.md` 不设上限,但每轮注入,只写读不到的信息
 - **压缩**:路径与子 agent 有一长串必踩约束(虚拟工具段绝不能进模型上下文、沙箱子 agent 路径只能走 `Sandbox.Resolve`、段 ID 用内容哈希、产物不设长度上限、子 agent 不设轮数/token 上限、校验要求每段真被读到结尾)→ `docs/架构-引擎与上下文.md`
 - **协同 agent**:`collab:progress` 独立 topic、等事件走 `agent_wait`(不要轮询)、出错用 `agent_retry`(别销毁重派)、删对话必须 `stopAll`、状态栏 token 与缓存命中率合并协同消耗而上下文占比/消息数不合并 → `docs/架构-协同agent.md`

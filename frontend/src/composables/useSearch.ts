@@ -1,7 +1,7 @@
 import { computed, nextTick, ref } from 'vue';
 import type { SearchHit } from '../components/SearchOverlay.vue';
 import type { Conversation } from '../types';
-import { segmentsToText } from '../streamModel';
+import { messageText } from '../utils/messageText';
 
 /**
  * 消息搜索(从 App.vue 抽出):悬浮层的开关、关键词、范围与命中列表、点击跳转。
@@ -36,7 +36,7 @@ export function useSearch(opts: UseSearchOptions) {
     const hits: SearchHit[] = [];
     for (const c of convs) {
       for (const m of c.messages) {
-        const text = m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
+        const text = messageText(m);
         if (!text) continue;
         const idx = text.toLowerCase().indexOf(q);
         if (idx < 0) continue;

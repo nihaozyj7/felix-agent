@@ -18,11 +18,15 @@ const query = new URLSearchParams(location.search);
 const n = Number(query.get('n') || '10');
 /** ?fit=1:每条只有一行(整段对话不足一屏)——复现「滚不动、指示器却停在第二条」那个场景 */
 const fit = query.get('fit') === '1';
+/** ?tall=1:每 5 条插一条 60 行的长消息(远高于 OVERSCAN)——
+ *  验证虚拟渲染窗口始终盖住视口(跨过下边界的长消息被漏掉时视口里会出现整段空白) */
+const tall = query.get('tall') === '1';
 
 /** 造 n 条长度不等的消息:长短交错,才能看出「估算高度 vs 实测高度」的偏差 */
 const messages: ChatMessage[] = [];
 for (let i = 0; i < n; i++) {
-  const lines = fit ? 1 : 1 + (i % 4) * 3;
+  let lines = fit ? 1 : 1 + (i % 4) * 3;
+  if (tall && i % 5 === 4) lines = 60;
   const body = Array.from({ length: lines }, (_, k) => `第 ${i} 条消息的第 ${k + 1} 行正文,用来撑出真实高度。`).join('\n');
   if (i % 2 === 0) {
     messages.push({ id: `m${i}`, role: 'user', time: '12:00', text: body });
@@ -124,6 +128,32 @@ interface Snapshot {
     if (!scroller) return Promise.resolve();
     scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) * ratio;
     return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  },
+  /** 滚到指定像素位置,等两帧让渲染窗口按新视口重算完 */
+  scrollToPx(px: number): Promise<void> {
+    const scroller = findScroller();
+    if (!scroller) return Promise.resolve();
+    scroller.scrollTop = px;
+    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  },
+  /** 视口内最长的「没有气泡覆盖」竖直空白带高度(px):
+   *  虚拟渲染窗口没盖住视口时,那段空白只有一个占位块,量出来就是几百 px。 */
+  maxBlank(): number {
+    const scroller = findScroller();
+    if (!scroller) return 99999;
+    const box = scroller.getBoundingClientRect();
+    const segs = [...scroller.querySelectorAll<HTMLElement>('[id^="msg-"]')]
+      .map((el) => el.getBoundingClientRect())
+      .map((r): [number, number] => [Math.max(box.top, r.top), Math.min(box.bottom, r.bottom)])
+      .filter(([a, b]) => b > a)
+      .sort((x, y) => x[0] - y[0]);
+    let cur = box.top;
+    let maxGap = 0;
+    for (const [a, b] of segs) {
+      if (a > cur) maxGap = Math.max(maxGap, a - cur);
+      if (b > cur) cur = b;
+    }
+    return Math.max(maxGap, box.bottom - cur);
   },
   /** 高亮刻度的「第几根」(-1 = 没有) */
   activeTick(): number {

@@ -86,18 +86,22 @@ func TestShellToolDescKey(t *testing.T) {
 	}
 }
 
-// 动态工具的描述按能力分档渲染(view_image 三档)
+// 动态工具的描述按能力分档渲染(view_image 三档)。
+// 断言渲染行为(三档文案各不相同、模板已求值、读图模型名被带入),不锁措辞。
 func TestViewImageDescriptionByView(t *testing.T) {
 	self := toolDescription("view_image", agent.ToolView{VisionCapable: true})
-	if !strings.Contains(self, "直接附加到本轮上下文") {
+	if strings.TrimSpace(self) == "" || strings.Contains(self, "{{") {
 		t.Fatalf("支持读图时的描述异常: %s", self)
 	}
 	helper := toolDescription("view_image", agent.ToolView{HelperModel: "vision-helper"})
-	if !strings.Contains(helper, "vision-helper") || !strings.Contains(helper, "代看") {
-		t.Fatalf("配置读图模型时的描述异常: %s", helper)
+	if !strings.Contains(helper, "vision-helper") {
+		t.Fatalf("配置读图模型时应点名读图模型: %s", helper)
 	}
 	none := toolDescription("view_image", agent.ToolView{})
-	if !strings.Contains(none, "尚未配置读图模型") {
-		t.Fatalf("都不可用时的描述异常: %s", none)
+	if strings.TrimSpace(none) == "" {
+		t.Fatalf("都不可用时的描述为空")
+	}
+	if self == helper || self == none || helper == none {
+		t.Fatalf("三档描述应有区分,实际 self=%q helper=%q none=%q", self, helper, none)
 	}
 }

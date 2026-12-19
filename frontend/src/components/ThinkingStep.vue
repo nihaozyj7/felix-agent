@@ -39,10 +39,10 @@ const props = defineProps<{
   preview?: boolean;
 }>();
 
-/** 字数(展开态 meta 展示,长文本折成 1.2k 字) */
+/** 字数(展开态 meta 展示,长文本折成 1.2K 字) */
 const charText = computed(() => {
   const n = props.text.length;
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k 字` : `${n} 字`;
+  return n >= 1000 ? `${+(n / 1000).toFixed(1)}K 字` : `${n} 字`;
 });
 
 /** 折叠态预览行文本:思考正文压成单行(空白折叠),截断交给 CSS。

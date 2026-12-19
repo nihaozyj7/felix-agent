@@ -48,8 +48,8 @@ const (
 	collabLogViewMax = 200
 	// collabLiveTail 面板上「它此刻在写什么」保留的字符数(正文尾部)。
 	collabLiveTail = 1200
-	// collabRecentToolsKeep 面板「工具调用」一行保留的最近工具名个数(只给名字,
-	// 不给详情;更早的用省略号概括)。
+	// collabRecentToolsKeep 最近工具名的记录个数(前端面板已按用户要求删掉「工具调用」行,
+	// 字段仍随快照下发;更早的截掉)。
 	collabRecentToolsKeep = 6
 	// collabAgentPrefix 协同 agent 的 convId 前缀。
 	collabAgentPrefix = "cl-"
@@ -180,8 +180,8 @@ type collabAgent struct {
 	LastReply string          `json:"lastReply"` // 最近一轮的正文(面板「输出」页)
 	ElapsedMs int64           `json:"elapsedMs"` // 累计运行耗时(各轮相加)
 	// RecentTools 本轮调用过的工具名(按调用顺序,只留最近 collabRecentToolsKeep 个)。
-	// 面板上一行「读取文件、列出目录 …  8 个工具调用」就是它 —— 用户只想知道
-	// 「它在用什么工具」,不需要点进去看参数与结果(要细节去「过程」页)。
+	// 前端面板已按用户要求删掉「工具调用」行,字段保留随快照下发;
+	// 工具调用的明细在「过程」页(工具/结果逐行)。
 	RecentTools []string `json:"recentTools,omitempty"`
 
 	// 运行时字段(不落盘):取消函数与正在跑的请求 id

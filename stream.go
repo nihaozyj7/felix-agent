@@ -131,6 +131,19 @@ func thinkingParamFor(model, level string) map[string]any {
 
 // StartStream 发起流式对话:SSE 增量(正文 + 思考内容)通过 "chat:stream" 事件推送。
 // 可被 StopStream 取消;取消时前端已处理消息状态,Go 端不再补发 error。
+// defaultAPIServer 未配置 API 地址时的兜底(settings 默认值与各处请求共用,只此一处字面量)
+const defaultAPIServer = "https://api.deepseek.com/v1"
+
+// apiBaseURL 取请求用的 API 根地址:去空白与尾斜杠,空则回落默认地址。
+// 主对话 / 协同 agent / 标题生成 / 手动压缩一律走这里,别各自 TrimRight + 兜底。
+func apiBaseURL(cfg Settings) string {
+	base := strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/")
+	if base == "" {
+		return defaultAPIServer
+	}
+	return base
+}
+
 func (a *App) StartStream(req StreamRequest) {
 	cfg := a.loadSettings()
 	apiKey := strings.TrimSpace(cfg.APIKey)
@@ -139,10 +152,7 @@ func (a *App) StartStream(req StreamRequest) {
 		return
 	}
 
-	baseURL := strings.TrimRight(cfg.APIServer, "/")
-	if baseURL == "" {
-		baseURL = "https://api.deepseek.com/v1"
-	}
+	baseURL := apiBaseURL(cfg)
 	model := resolveModel(req.Model, cfg)
 	if model == "" {
 		a.emitStream(StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "未配置模型,请先在设置中添加"})
@@ -191,10 +201,7 @@ func (a *App) GenerateMeta(text string) MetaResult {
 	if apiKey == "" {
 		return MetaResult{Error: "未配置 API 密钥"}
 	}
-	baseURL := strings.TrimRight(cfg.APIServer, "/")
-	if baseURL == "" {
-		baseURL = "https://api.deepseek.com/v1"
-	}
+	baseURL := apiBaseURL(cfg)
 
 	prompt := promptText("meta", map[string]any{"Text": text})
 

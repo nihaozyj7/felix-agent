@@ -2,8 +2,7 @@ import { computed, ref, type ShallowRef } from 'vue';
 import type { ChatState } from './useChatStore';
 import type { ChatMessage, Conversation, Seg } from '../types';
 import type { WailsChatMessage, WailsUsage, WailsWorkspaceDeleteImpact } from '../wails.d';
-import { segmentsToText } from '../streamModel';
-import { blocksToText } from '../utils/markdown';
+import { messageText } from '../utils/messageText';
 import { condenseConclusion } from '../utils/historyCondense';
 import { nowTime, uid } from '../utils/ids';
 import { perfMark } from '../utils/perfProbe';
@@ -74,17 +73,28 @@ export function useConversations(opts: UseConversationsOptions) {
     opts.onAfterNew();
   };
 
-  /** 在指定对话所在的工作区新建对话:复用该工作区的文件夹,但创建全新空对话。
-   *  srcConvId 缺省(或不是字符串,如按钮事件对象)时用当前激活对话;
-   *  历史栏分组模式的「项目组 +」按钮会传入组内任一对话 id。 */
-  const newConvInWorkspace = (srcConvId?: string) => {
-    const cur =
-      (typeof srcConvId === 'string' ? conversations.value.find((c) => c.id === srcConvId) : null) || active.value;
+  /* 在指定工作区新建对话:创建全新空对话(不复用旧对话内容)。
+   * src 可以是:
+   *   - 组内任一对话 id(历史栏项目组头的「新建对话」按钮):复用该对话所在的工作区;
+   *   - 工作区路径(历史栏的「空分组」:组里已没有对话可当来源):按路径登记;
+   *   - 缺省(或不是字符串,如按钮事件对象):用当前激活对话的工作区。 */
+  const newConvInWorkspace = (src?: string) => {
+    const arg = typeof src === 'string' ? src.trim() : '';
+    const byId = arg ? conversations.value.find((c) => c.id === arg) : null;
+    /* 不是已知对话 id → 当作工作区路径(空分组下新建) */
+    const wsPath = arg && !byId ? arg : '';
+    const cur = byId || (wsPath ? null : active.value);
     const id = uid();
-    const conv = makeConv(id, { workspace: cur?.workspace || '' });
+    const conv = makeConv(id, { workspace: cur?.workspace || wsPath || '' });
     opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
     const go = window.go;
-    if (cur?.id && go?.main?.App?.ReuseWorkspace) {
+    if (wsPath && go?.main?.App?.ReuseWorkspacePath) {
+      go.main.App.ReuseWorkspacePath(id, wsPath)
+        .then((path: string) => {
+          if (path) patchConv(id, { workspace: path });
+        })
+        .catch(() => undefined);
+    } else if (cur?.id && go?.main?.App?.ReuseWorkspace) {
       /* 后端把新对话登记到当前对话的同一工作区路径(懒创建/复用) */
       go.main.App.ReuseWorkspace(id, cur.id)
         .then((path: string) => {
@@ -95,7 +105,7 @@ export function useConversations(opts: UseConversationsOptions) {
       /* 无当前对话(或预览模式)时退化为新建默认工作区 */
       ensureConvWorkspace(id);
     }
-    opts.onNotify(cur?.id ? '已在当前工作区新建对话' : '已新建对话');
+    opts.onNotify(wsPath ? '已在该项目下新建对话' : cur?.id ? '已在当前工作区新建对话' : '已新建对话');
     opts.onAfterNew();
   };
 
@@ -232,10 +242,7 @@ export function useConversations(opts: UseConversationsOptions) {
   /** 消息转模型对话记录(段模型优先:只取正文 text 段,思考/工具不发给模型) */
   const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
     role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-    content:
-      m.role === 'user'
-        ? m.text || ''
-        : segmentsToText(m.segments) || blocksToText(m.blocks || []) || m.text || '',
+    content: messageText(m),
   });
 
   /** 兜底条数:数据异常找不到用户提问时,原样发送最近这么多条消息 */
@@ -261,9 +268,7 @@ export function useConversations(opts: UseConversationsOptions) {
    *  内容层面:上一轮(最后一条用户提问起)原样,更早的 AI 气泡只留结论
    *  (见 utils/historyCondense 的 condenseConclusion)。过滤与条数口径不变,只改 content。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] => {
-    const kept = msgs.filter(
-      (m) => m.inContext !== false && Boolean(segmentsToText(m.segments) || m.text || (m.blocks && m.blocks.length))
-    );
+    const kept = msgs.filter((m) => m.inContext !== false && Boolean(messageText(m)));
     const keepFrom = recentKeepFrom(kept);
     return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
   };

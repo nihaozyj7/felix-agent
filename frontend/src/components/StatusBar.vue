@@ -9,6 +9,7 @@ import CompactProgress from './CompactProgress.vue';
 import type { WailsBgTask, WailsPlanSnapshot } from '../wails.d';
 import type { CollabUsage, CompactRunState, ConversationUsage } from '../types';
 import { contextLimitFor, resolveContextLimit, fmtTokens } from '../utils/context';
+import { compactRunSeconds } from '../utils/compact';
 import type { ModelContexts } from '../utils/context';
 
 const props = defineProps<{
@@ -160,9 +161,7 @@ const showRun = computed(() => {
 });
 const runSeconds = computed(() => {
   const r = run.value;
-  if (!r) return 0;
-  const end = r.finished ? r.startedAt + (r.durationMs || 0) : nowMs.value;
-  return Math.max(0, Math.round((end - r.startedAt) / 1000));
+  return r ? compactRunSeconds(r, nowMs.value) : 0;
 });
 const runLabel = computed(() => {
   const r = run.value;

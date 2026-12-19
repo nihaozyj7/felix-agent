@@ -7,6 +7,9 @@ import { toolArgsSummary } from '../utils/toolArgs';
 import { describeToolCall } from '../utils/toolDesc';
 import { isImageFile } from '../utils/textFiles';
 import { COMPACT_TOOL } from '../streamModel';
+import { formatBytes as fmtSize } from '../utils/format';
+import { compactRunSeconds } from '../utils/compact';
+import { baseNameOf } from '../utils/workspace';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
 import TextPreview from './TextPreview.vue';
@@ -27,12 +30,6 @@ const props = defineProps<{
 function fmtDur(s: ToolSeg): string {
   if (typeof s.durMs !== 'number') return '—';
   return formatDuration(s.durMs, true);
-}
-
-function fmtSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 const name = computed(() => props.seg.label || toolLabel(props.seg.tool));
@@ -57,7 +54,9 @@ watchEffect(() => {
 });
 onUnmounted(stopTick);
 const compactSeconds = computed(() =>
-  typeof props.seg.ts === 'number' ? Math.max(0, Math.round((nowTick.value - props.seg.ts) / 1000)) : 0
+  typeof props.seg.ts === 'number'
+    ? compactRunSeconds({ startedAt: props.seg.ts, finished: false }, nowTick.value)
+    : 0
 );
 const compactProgressText = computed(() => {
   const p = props.seg.progress;
@@ -136,7 +135,7 @@ async function openFullResult() {
     const res = await go.main.App.ReadTextPreview(path);
     if (res.error || typeof res.content !== 'string') return;
     fullPreview.value = {
-      title: path.split(/[\\/]/).pop() || path,
+      title: baseNameOf(path),
       content: res.content,
       truncated: res.truncated,
     };

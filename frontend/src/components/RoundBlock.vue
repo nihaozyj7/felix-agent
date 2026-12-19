@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
-import { pickLiveThink } from '../streamModel';
+import { SHOW_FILES_TOOL, pickLiveThink } from '../streamModel';
 import { toolLabel } from '../utils/toolNames';
 import {
   animateSizeFrom,
@@ -110,7 +110,7 @@ const previewThinkText = computed(() => {
 });
 /** 工具段(不含 show_files:展示附件由气泡尾部统一渲染) */
 const toolSegs = computed(() =>
-  props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== 'show_files')
+  props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== SHOW_FILES_TOOL)
 );
 /** 是否有可展开的过程内容(详情区 = 思考段 + 工具调用;入口是工具条,所以仍按工具段判断) */
 const hasDetail = computed(() => toolSegs.value.length > 0);
@@ -389,7 +389,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
     }
     /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
     if (s.type === 'text') continue;
-    if (s.tool === 'show_files') continue;
+    if (s.tool === SHOW_FILES_TOOL) continue;
     /* 工具逐条展示(与上方工具条一一对应,顺序一致):点开某条看它的参数与结果 */
     out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true, convId: props.convId } });
   }

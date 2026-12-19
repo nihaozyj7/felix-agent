@@ -101,28 +101,31 @@ func TestViewImageSchemaByModel(t *testing.T) {
 		return "", nil
 	}
 
-	// 当前模型支持图片:说明自称可直接看图,只要求 path
+	// 当前模型支持图片:说明已渲染(无模板残片),只要求 path
 	desc, params := find(agent.ToolView{Model: "vision-helper", VisionCapable: true})
-	if !strings.Contains(desc, "直接附加") {
-		t.Fatalf("支持读图的描述应说明可直接看图:%s", desc)
+	if strings.TrimSpace(desc) == "" || strings.Contains(desc, "{{") {
+		t.Fatalf("支持读图时的描述应已渲染:%s", desc)
 	}
 	if req, _ := params["required"].([]any); len(req) != 1 || req[0] != "path" {
 		t.Fatalf("支持读图时 required 应只有 path,实际 %v", params["required"])
 	}
 
 	// 不支持但配了读图模型:说明点名读图模型,要求 prompt
-	desc, params = find(agent.ToolView{Model: "text-only", VisionCapable: false, HelperModel: "vision-helper"})
-	if !strings.Contains(desc, "vision-helper") {
-		t.Fatalf("应点名读图模型:%s", desc)
+	descHelper, params := find(agent.ToolView{Model: "text-only", VisionCapable: false, HelperModel: "vision-helper"})
+	if !strings.Contains(descHelper, "vision-helper") {
+		t.Fatalf("应点名读图模型:%s", descHelper)
+	}
+	if descHelper == desc {
+		t.Fatalf("配了读图模型时应换成「代看」那一档文案:%s", descHelper)
 	}
 	if req, _ := params["required"].([]any); len(req) != 2 {
 		t.Fatalf("不支持读图时 required 应为 path+prompt,实际 %v", params["required"])
 	}
 
-	// 既不支持也没配读图模型:劝阻调用
-	desc, _ = find(agent.ToolView{Model: "text-only"})
-	if !strings.Contains(desc, "尚未配置读图模型") {
-		t.Fatalf("未配置读图模型时应劝阻调用:%s", desc)
+	// 既不支持也没配读图模型:换成第三档(劝阻调用)
+	descNone, _ := find(agent.ToolView{Model: "text-only"})
+	if strings.TrimSpace(descNone) == "" || descNone == desc || descNone == descHelper {
+		t.Fatalf("未配置读图模型时应换成第三档文案:%s", descNone)
 	}
 }
 

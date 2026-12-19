@@ -16,6 +16,7 @@ import type { CompactRunState } from '../types';
 import { useViewportPanel } from '../composables/useViewportPanel';
 import { CompressIcon } from './icons';
 import CompactLog from './CompactLog.vue';
+import { COMPACT_PHASE_LABELS, compactRunSeconds } from '../utils/compact';
 
 const props = defineProps<{
   run: CompactRunState;
@@ -53,22 +54,11 @@ onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 const running = computed(() => !props.run.finished);
-const seconds = computed(() => {
-  const r = props.run;
-  const end = r.finished ? r.startedAt + (r.durationMs || 0) : nowMs.value;
-  return Math.max(0, Math.round((end - r.startedAt) / 1000));
-});
+const seconds = computed(() => compactRunSeconds(props.run, nowMs.value));
 const pct = computed(() =>
   props.run.total > 0 ? Math.min(100, Math.round((props.run.done / props.run.total) * 100)) : 0
 );
-const PHASE_LABELS: Record<string, string> = {
-  prepare: '准备',
-  round: '整理中',
-  read: '读取原文',
-  chapter: '校验产物',
-  finish: '完成',
-};
-const phaseLabel = computed(() => PHASE_LABELS[props.run.phase] || '进行中');
+const phaseLabel = computed(() => COMPACT_PHASE_LABELS[props.run.phase] || '进行中');
 const title = computed(() => (props.run.source === 'auto' ? '自动压缩上下文' : '手动压缩上下文'));
 const stateBadge = computed(() => {
   const r = props.run;

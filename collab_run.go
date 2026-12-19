@@ -429,10 +429,7 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	if apiKey == "" {
 		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置 API 密钥,请先在设置中填写"))
 	}
-	baseURL := strings.TrimRight(cfg.APIServer, "/")
-	if baseURL == "" {
-		baseURL = "https://api.deepseek.com/v1"
-	}
+	baseURL := apiBaseURL(cfg)
 	model := resolveModel(a.CurrentModel(mainConv), cfg)
 	if model == "" {
 		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置模型,请先在设置中添加"))

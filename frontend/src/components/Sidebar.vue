@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
-import { useLocalStorage } from '../composables/useLocalStorage';
+import { flushPendingWrites, useLocalStorage } from '../composables/useLocalStorage';
 import { baseNameOf, isTempWorkspace, normPath } from '../utils/workspace';
-import { ChatBubbleIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, ListBoxIcon, PinIcon, SparkIcon, WorkspaceBoardIcon } from './icons';
+import {
+  ChatBubbleIcon,
+  ChevronDownIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  ListBoxIcon,
+  PinIcon,
+  SparkIcon,
+  TrashIcon,
+  WorkspaceBoardIcon,
+} from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
 
 const props = defineProps<{
@@ -19,6 +29,11 @@ const props = defineProps<{
   mode: HistoryMode;
   /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹;空 = 未知 */
   workspaceRoot?: string;
+  /** 保留空分组(设置项):开启后项目组的对话被删空时该组仍保留,可手动移除 */
+  keepEmptyGroups?: boolean;
+  /** 设置是否已从后端加载完成。加载完成前 keepEmptyGroups 只是默认值 false,
+   *  「关闭开关就清空空分组条目」的逻辑必须先等它(见下方 watch)。 */
+  settingsLoaded?: boolean;
   style?: CSSProperties;
   onOpenFolder: () => void;
   onSelect: (id: string) => void;
@@ -31,8 +46,8 @@ const props = defineProps<{
   /** 把临时对话转为永久对话(弹层由 App 层给出) */
   onPromote: (id: string) => void;
   onMode: (m: HistoryMode) => void;
-  /** 在指定对话所在的工作区里新建一个对话(传组内任一对话 id 即可) */
-  onNewInProject: (convId: string) => void;
+  /** 在指定工作区里新建一个对话:传组内任一对话 id(复用其工作区),或工作区路径(空分组用) */
+  onNewInProject: (src: string) => void;
 }>();
 
 /** 该对话是不是临时对话(工作区位于临时工作区根目录下,或还没有工作区) */
@@ -150,15 +165,105 @@ const pinnedConvs = computed(() =>
   layoutStructure.value.pinned.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c)
 );
 
-const projectGroups = computed<ProjectGroup[]>(() =>
-  layoutStructure.value.groups.map((g) => ({
+/** 有对话的项目组(临时对话组除外) */
+const liveProjectGroups = computed(() =>
+  layoutStructure.value.groups.filter((g) => !g.temp).map((g) => ({ key: g.key, title: g.title, path: g.path }))
+);
+
+/** 「保留的空分组」:项目组的最后一个对话被删除后留下的占位(设置项「保留空分组」开启时才显示)。
+ *  key = 规范化工作区路径;组内重新出现对话、或用户点「移除分组」时条目被删掉。
+ *  持久化走 uistate(与 collapsedGroups 同一通道),重启后空分组还在。 */
+interface KeptGroup {
+  key: string;
+  title: string;
+  path: string;
+}
+const [keptGroups, setKeptGroups] = useLocalStorage<KeptGroup[]>('wrc-kept-empty-groups', []);
+
+/* 组被删空 → 记成空分组。拿上一轮的组表比对:只关心「有→无」的项目组。
+ * 置顶对话不属于任何分组:它有同工作区的对话被置顶时,组的消失只是被钉到顶部,
+ * 取消置顶后组会自己回来,不该记成空分组(否则会出现一个和置顶对话同路径的空组)。
+ * 临时对话组(工作区在 %AppData%\Felix\workspace 下)不参与:它们没有稳定路径,不保留。
+ *
+ * 前提是 root(临时工作区根目录)已知:props.workspaceRoot 启动时是异步拉到的,在那之前
+ * isTempWorkspace 把空 root 当「未知」→ 临时对话会被当成项目组算进 liveProjectGroups,
+ * 等 root 一到它们又集体消失 → 被误判成「组被删空」反复记进空分组(重启后又冒出来的
+ * 幽灵空分组就是这么来的)。所以 root 未知时不比对、也不建立基线。 */
+let prevLiveGroups: KeptGroup[] | null = null;
+watch(liveProjectGroups, (now) => {
+  if (!props.workspaceRoot) {
+    prevLiveGroups = null;
+    return;
+  }
+  if (prevLiveGroups && props.keepEmptyGroups && props.settingsLoaded) {
+    const alive = new Set(now.map((g) => g.key));
+    const pinnedKeys = new Set(
+      props.conversations.filter((c) => c.pinned && !isTempConv(c)).map((c) => normPath(c.workspace || ''))
+    );
+    const gone = prevLiveGroups.filter(
+      (g) => !alive.has(g.key) && !pinnedKeys.has(g.key) && !isTempWorkspace(g.path, props.workspaceRoot)
+    );
+    if (gone.length) {
+      setKeptGroups((prev) => {
+        const have = new Set(prev.map((g) => g.key));
+        const add = gone.filter((g) => !have.has(g.key)).map((g) => ({ key: g.key, title: g.title, path: g.path }));
+        return add.length ? [...prev, ...add] : prev;
+      });
+    }
+  }
+  prevLiveGroups = now;
+});
+
+/* 组里又有对话了 → 作废对应的空分组条目;关闭开关时整份清掉(重新开启从零开始记)。
+ * 临时工作区的路径也一并清掉:它们本来就不该被保留(旧版本会误记进来,启动时顺手收拾)。
+ * immediate:启动时索引一恢复就清理掉已经过期的残留条目。
+ *
+ * 必须等 settingsLoaded:启动时 settings 先是默认值(keepEmptyGroups=false),后端
+ * GetConfig 异步回来才变成用户真正的设置。在那之前若照 false 清空,会把刚从 uistate
+ * 读回的空分组全抹掉并写盘 → 重启后空分组消失(用户报的:「对话删空后没点移除分组,
+ * 重启后该分组不见了」)。settingsLoaded / keepEmptyGroups 也在监视源里:设置加载完成
+ * 或切换开关时立刻重新判定,不用等下一次对话变动。 */
+watch(
+  [liveProjectGroups, keptGroups, () => props.settingsLoaded, () => props.keepEmptyGroups],
+  ([live, kept]) => {
+    if (!props.settingsLoaded) return;
+    if (!props.keepEmptyGroups) {
+      if (kept.length) setKeptGroups(() => []);
+      return;
+    }
+    const alive = new Set(live.map((g) => g.key));
+    const next = kept.filter((g) => !alive.has(g.key) && !isTempWorkspace(g.path, props.workspaceRoot));
+    if (next.length !== kept.length) setKeptGroups(() => next);
+  },
+  { immediate: true }
+);
+
+/* 移除空分组:立刻落盘(不等 useLocalStorage 的 400ms debounce 与 uiStore 的节流)——
+ * 用户点完可能马上关软件。Vue 的 watch 是异步的(useLocalStorage 里的待写标记要等一轮
+ * nextTick 才置上),所以先 nextTick 再冲刷。 */
+const removeEmptyGroup = (g: ProjectGroup) => {
+  setKeptGroups((prev) => prev.filter((x) => x.key !== g.key));
+  void nextTick(() => flushPendingWrites());
+};
+
+const projectGroups = computed<ProjectGroup[]>(() => {
+  const real = layoutStructure.value.groups.map((g) => ({
     key: g.key,
     title: g.title,
     path: g.path,
     temp: g.temp,
     items: g.ids.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c),
-  }))
-);
+  }));
+  if (!props.keepEmptyGroups || !keptGroups.value.length) return real;
+  const have = new Set(real.map((g) => g.key));
+  /* 空分组排在所有有对话的组之后:它们没有「最近活动时刻」可参与排序 */
+  return [
+    ...real,
+    ...keptGroups.value
+      .filter((g) => !have.has(g.key))
+      .map((g) => ({ key: g.key, title: g.title, path: g.path, temp: false, items: [] as Conversation[] })),
+  ];
+});
 
 /** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */
 const [collapsedGroups, setCollapsedGroups] = useLocalStorage<string[]>('wrc-collapsed-projects', []);
@@ -166,11 +271,27 @@ const [collapsedGroups, setCollapsedGroups] = useLocalStorage<string[]>('wrc-col
 /** 已被用户点过「展开剩下的 N 个对话」的组 key(不持久化:重启后回到折叠态) */
 const expandedGroups = ref<string[]>([]);
 
+/** 空分组(保留的空分组,组内还没有对话)默认折叠,用户点开组头才展开(不持久化:重启后回到折叠态) */
+const expandedEmptyGroups = ref<string[]>([]);
+
 /** 组的稳定标识:真实文件夹取规范化路径,临时组用固定串(所有临时对话合并成一组) */
 const groupKeyOf = (g: ProjectGroup) => g.key || '__temp';
-const isCollapsed = (g: ProjectGroup) => collapsedGroups.value.includes(groupKeyOf(g));
+/** 空分组:组内一条对话都没有(只可能是「保留的空分组」,真实组至少有一条对话) */
+const isEmptyGroup = (g: ProjectGroup) => g.items.length === 0;
+const isCollapsed = (g: ProjectGroup) =>
+  isEmptyGroup(g)
+    ? !expandedEmptyGroups.value.includes(groupKeyOf(g))
+    : collapsedGroups.value.includes(groupKeyOf(g));
 const toggleGroup = (g: ProjectGroup) => {
   const k = groupKeyOf(g);
+  /* 空分组的折叠态单独记(默认折叠,反向存「已展开」):与主列表 collapsedGroups 的
+   * 「默认展开」语义相反,混存会让同一份 uistate 里的 key 有两种含义 */
+  if (isEmptyGroup(g)) {
+    expandedEmptyGroups.value = expandedEmptyGroups.value.includes(k)
+      ? expandedEmptyGroups.value.filter((x) => x !== k)
+      : [...expandedEmptyGroups.value, k];
+    return;
+  }
   setCollapsedGroups((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
   /* 整组收起(或再次张开)时清掉「已展开全部」:折叠效果在这一组重新张开后重新生效。
    * 用户明确不要「收起」按钮 —— 展开是一次性的,靠收整组才复位。 */
@@ -178,6 +299,15 @@ const toggleGroup = (g: ProjectGroup) => {
 };
 
 const isExpanded = (g: ProjectGroup) => expandedGroups.value.includes(groupKeyOf(g));
+
+/* 空分组的「已展开」只对当前仍存在的空分组有效:条目被清掉(组里又有对话 / 移除 / 关开关)
+ * 就一并丢掉,否则这一组下次再被删空时会带着上回的展开态冒出来 */
+watch(keptGroups, (kept) => {
+  const keys = new Set(kept.map((g) => g.key));
+  if (expandedEmptyGroups.value.some((k) => !keys.has(k))) {
+    expandedEmptyGroups.value = expandedEmptyGroups.value.filter((k) => keys.has(k));
+  }
+});
 
 /** 该组当前实际渲染的对话:未展开且超过上限时只给前 GROUP_FOLD_LIMIT 条 */
 const foldedItems = (g: ProjectGroup): Conversation[] =>
@@ -309,7 +439,7 @@ const expandGroup = (g: ProjectGroup) => {
           <!-- 左右内边距 px-0.5:nav 自身 px-1.5(6px) + 2px = 8px,与上方「工作区」标题行的
                px-2 完全一致 —— 组标题的文件夹图标左沿与「工作区」文案左沿同一条竖线,
                右侧「新建对话」按钮右沿与模式切换按钮右沿同一条竖线 -->
-          <div class="flex items-center gap-1 px-0.5 pb-1">
+          <div class="proj-hdr flex items-center gap-1 px-0.5 pb-1">
             <button
               class="hdr-btn flex-1 min-w-0 flex items-center gap-1.5 py-0.5 rounded text-[12.5px] tracking-[0.02em] text-text-secondary transition-colors hover:text-text"
               :class="{ 'is-collapsed': isCollapsed(p) }"
@@ -327,20 +457,32 @@ const expandGroup = (g: ProjectGroup) => {
               </span>
               <span class="truncate">{{ p.title }}</span>
             </button>
-            <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
-                 项目组则在组内某对话的工作区里新建 -->
+            <!-- 移除分组:只有「保留的空分组」(组里已没有对话)才有,紧贴在「新建对话」左侧。
+                 平时不显示,鼠标悬浮在组头整行(或键盘聚焦)时才浮现,见 .proj-hdr .hdr-del -->
             <button
-              class="flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
+              v-if="!p.temp && p.items.length === 0"
+              class="hdr-del flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary transition-opacity hover:bg-hover-overlay"
+              :title="`移除空分组「${p.title}」`"
+              :aria-label="`移除空分组「${p.title}」`"
+              @click.stop="removeEmptyGroup(p)"
+            >
+              <TrashIcon />
+            </button>
+            <!-- 新建对话:临时对话组走顶部的「临时对话」同一逻辑(每个临时对话自带独立工作区);
+                 项目组则在组内某对话的工作区里新建;空分组没有对话可当来源,直接把组头路径传下去 -->
+            <button
+              class="hdr-new flex-none w-5 h-5 rounded-xs flex items-center justify-center text-text-secondary opacity-55 transition-opacity hover:opacity-100 hover:bg-hover-overlay focus-visible:opacity-100"
               :title="p.temp ? '新建临时对话(应用自建的临时工作区)' : `在「${p.title}」新建对话`"
               :aria-label="p.temp ? '新建临时对话' : `在「${p.title}」新建对话`"
-              @click.stop="p.temp ? onNew() : onNewInProject(p.items[0].id)"
+              @click.stop="p.temp ? onNew() : onNewInProject(p.items[0]?.id || p.path)"
             >
               <ChatBubbleIcon v-if="p.temp" />
               <FolderPlusIcon v-else />
             </button>
           </div>
           <!-- 折叠后只藏内容,标头仍在(再次点击即可展开)。
-               组内超过 GROUP_FOLD_LIMIT 条时只渲染前 5 条,其余交给下面那行「展开剩下的 N 个对话」 -->
+               组内超过 GROUP_FOLD_LIMIT 条时只渲染前 5 条,其余交给下面那行「展开剩下的 N 个对话」。
+               空分组展开后本来就是空的:不写任何占位文案(新建入口是组头的文件夹图标按钮) -->
           <div v-show="!isCollapsed(p)">
             <SidebarConvItem
               v-for="c in foldedItems(p)"
@@ -431,5 +573,15 @@ const expandGroup = (g: ProjectGroup) => {
 .conv-more:hover {
   background: var(--hover-overlay);
   color: var(--text);
+}
+
+/* 空分组的「移除分组」按钮:平时完全隐藏(留出位置不抖动),鼠标悬浮在组头整行
+ * (.proj-hdr)或键盘聚焦它时才浮现 */
+.proj-hdr .hdr-del {
+  opacity: 0;
+}
+.proj-hdr:hover .hdr-del,
+.proj-hdr .hdr-del:focus-visible {
+  opacity: 1;
 }
 </style>

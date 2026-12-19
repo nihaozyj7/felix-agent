@@ -318,6 +318,29 @@ func (a *App) ReuseWorkspace(toConvId, fromConvId string) string {
 	return ws
 }
 
+// ReuseWorkspacePath 把已有工作区路径 path 登记给 toConvId(不新建对话,只登记)。
+// 专供历史栏的「空分组」下新建对话:组里已经没有对话可以当复用来源(ReuseWorkspace
+// 需要一个 fromConvId),只能按组头记下的路径登记。目录已不存在(用户删了文件夹)时
+// 重建空目录,让新建的对话能直接在这个项目下干活。
+func (a *App) ReuseWorkspacePath(toConvId, path string) string {
+	toConvId = strings.TrimSpace(toConvId)
+	path = strings.TrimSpace(path)
+	if !isValidConvID(toConvId) || path == "" {
+		return ""
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return ""
+	}
+	idx, err := loadWorkspaceIndex()
+	if err != nil {
+		return ""
+	}
+	if err := idx.set(toConvId, path); err != nil {
+		return ""
+	}
+	return path
+}
+
 /* ---------------- 临时对话 → 永久对话 ---------------- */
 
 // WorkspacePromoteResult 「转为永久对话」的结果(Path = 改名/搬迁后的工作区路径)

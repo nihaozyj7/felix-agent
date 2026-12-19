@@ -126,11 +126,10 @@ func (h *acpHost) SetModel(_ context.Context, sessionID, modelID string) (acp.Se
 
 // modelDescription 给下拉用的补充说明(上下文窗口),没配窗口就留空。
 func modelDescription(cfg Settings, name string) string {
-	mc, ok := cfg.ModelContexts[name]
-	if !ok || mc.Input <= 0 {
-		return ""
+	if v := modelCtxInput(cfg, name); v > 0 {
+		return fmt.Sprintf("上下文 %d tokens", v)
 	}
-	return fmt.Sprintf("上下文 %d tokens", mc.Input)
+	return ""
 }
 
 /* ---------------- 会话 ---------------- */
@@ -416,13 +415,9 @@ func (h *acpHost) applyModelBudget(req *StreamRequest) {
 	cfg := h.app.loadSettings()
 	model := resolveModel(h.app.CurrentModel(req.ConvId), cfg)
 	req.Model = model
-	if mc, ok := cfg.ModelContexts[model]; ok {
-		if mc.Input >= 1024 {
-			req.MaxContextTokens = mc.Input
-		}
-		if mc.Output > 0 {
-			req.MaxOutputTokens = mc.Output
-		}
+	req.MaxContextTokens = modelCtxInput(cfg, model)
+	if mc, ok := cfg.ModelContexts[model]; ok && mc.Output > 0 {
+		req.MaxOutputTokens = mc.Output
 	}
 }
 

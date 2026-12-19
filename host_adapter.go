@@ -261,14 +261,10 @@ func (a *App) HTTPClient() *http.Client { return a.llmHTTPClient() }
 // 调整后立即生效。返回值 <= 0 表示未单独设置,引擎沿用请求解析值。
 func (a *App) ContextOverrides(model string) (int, int, float64) {
 	s := a.loadSettings()
-	var input, output int
-	if mc, ok := s.ModelContexts[model]; ok {
-		if mc.Input >= 1024 {
-			input = mc.Input
-		}
-		if mc.Output > 0 {
-			output = mc.Output
-		}
+	input := modelCtxInput(s, model)
+	var output int
+	if mc, ok := s.ModelContexts[model]; ok && mc.Output > 0 {
+		output = mc.Output
 	}
 	th := s.CompressThreshold
 	if th <= 0 || th > 100 {

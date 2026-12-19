@@ -5,6 +5,7 @@ import HtmlPreview from './HtmlPreview.vue';
 import TextPreview from './TextPreview.vue';
 import ImagePreview from './ImagePreview.vue';
 import { isImageFile, isTextFile } from '../utils/textFiles';
+import { formatBytes as fmtSize } from '../utils/format';
 
 const props = defineProps<{
   batches: AttachmentBatch[];
@@ -17,12 +18,6 @@ const props = defineProps<{
   onOpen: (path: string) => void;
   onSaveFolder: (group: string, paths: string[]) => void;
 }>();
-
-function fmtSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
 
 const isHtml = (name: string) => /\.html?$/i.test(name);
 

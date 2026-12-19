@@ -3,8 +3,9 @@ import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
+import { avgTokRate, fmtTokRate } from '../utils/speed';
 import { formatDuration, formatHms, replyElapsedMs } from '../utils/duration';
-import { legacyToSegments, segmentsToFullText } from '../streamModel';
+import { SHOW_FILES_TOOL, legacyToSegments, segmentsToFullText } from '../streamModel';
 import {
   AlertIcon,
   CheckIcon,
@@ -108,7 +109,7 @@ const dataSegs = computed<Seg[]>(() => {
 /* 展示附件段(show_files 带附件):平铺在卡片内容末尾 */
 const showSegs = computed(() =>
   segs.value.filter(
-    (s): s is ToolSeg => s.type === 'tool' && s.tool === 'show_files' && !!s.attachments?.length
+    (s): s is ToolSeg => s.type === 'tool' && s.tool === SHOW_FILES_TOOL && !!s.attachments?.length
   )
 );
 
@@ -179,13 +180,12 @@ watch(
   },
   { immediate: true }
 );
-const fmtTokRate = (r: number): string => (r > 0 ? String(Math.max(1, Math.round(r))) : '~');
 const rateText = computed(() => {
-  const show = (r: number): string => `${fmtTokRate(r)} t/s`;
+  const show = (r: number): string => fmtTokRate(r) || '~';
   if (props.msg.streaming) return lastLiveRate.value > 0 ? show(lastLiveRate.value) : '~';
   const st = props.msg.stats;
-  const avg = st && st.totalMs > 0 ? st.completionTokens / (st.totalMs / 1000) : 0;
-  if (avg > 0 && Number.isFinite(avg)) return show(avg);
+  const avg = st ? avgTokRate(st.completionTokens, st.totalMs) : 0;
+  if (avg > 0) return show(avg);
   return lastLiveRate.value > 0 ? show(lastLiveRate.value) : '~';
 });
 
@@ -324,7 +324,7 @@ const flowBlocks = computed<FlowRow[]>(() => {
     }
     cur.segs.push(s);
     if (s.type === 'text') cur.textIds.push(s.id);
-    if (s.type === 'tool' && s.tool !== 'show_files') curHasProcess = true;
+    if (s.type === 'tool' && s.tool !== SHOW_FILES_TOOL) curHasProcess = true;
   }
   return out;
 });
@@ -350,7 +350,7 @@ function thinkViewOf(blockSegs: Seg[]): Seg[] {
 }
 
 /** 块内是否有可展示的工具调用(show_files 的附件由气泡尾部渲染,不算) */
-const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== 'show_files');
+const blockHasTool = (segs: Seg[]) => segs.some((s) => s.type === 'tool' && s.tool !== SHOW_FILES_TOOL);
 
 /** 渲染项:round 块(正文 + 工具条)或一条引导行,按真实发生顺序混排 */
 type DisplayGroup =
@@ -415,7 +415,7 @@ const foldTools = computed(() => {
   for (const g of foldedGroups.value) {
     if (g.kind !== 'round') continue;
     for (const s of g.segs) {
-      if (s.type !== 'tool' || s.tool === 'show_files') continue;
+      if (s.type !== 'tool' || s.tool === SHOW_FILES_TOOL) continue;
       total += 1;
       if (s.status === 'error' || s.status === 'denied') failed += 1;
     }

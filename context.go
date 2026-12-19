@@ -245,7 +245,7 @@ func (a *App) previewResult(convId, toolName string, args json.RawMessage, resul
 	if err != nil {
 		return preview, ""
 	}
-	return fmt.Sprintf("[结果已保存] %s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read 读取该路径(start_line/end_line 行号翻页)。",
+	return fmt.Sprintf(agent.ToolCachePathPrefix+"%s (共 %d 字符)\n[预览] %s\n需要更多内容请用 read 读取该路径(start_line/end_line 行号翻页)。",
 		path, len([]rune(result)), preview), path
 }
 
@@ -550,23 +550,16 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 // 这些路径指向完整输出,是压缩后「按需取回细节」的唯一线索。
 // 索引本身也占上下文,故最多保留 toolCacheIndexMax 条。
 func collectToolCachePaths(msgs []map[string]any) []string {
-	const prefix = "[结果已保存] "
 	seen := make(map[string]bool, len(msgs))
 	out := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		content, _ := m["content"].(string)
-		if !strings.Contains(content, prefix) {
+		if !strings.Contains(content, agent.ToolCachePathPrefix) {
 			continue
 		}
 		for _, line := range strings.Split(content, "\n") {
-			if !strings.HasPrefix(line, prefix) {
-				continue
-			}
-			path := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-			if i := strings.Index(path, " (共"); i > 0 {
-				path = strings.TrimSpace(path[:i])
-			}
-			if path == "" || seen[path] {
+			path, ok := agent.CachePathFromLine(line)
+			if !ok || seen[path] {
 				continue
 			}
 			seen[path] = true
@@ -584,10 +577,20 @@ func collectToolCachePaths(msgs []map[string]any) []string {
 // 必须有这一个函数:引擎按内置表算压缩阈值、宿主按设置覆盖算预算,两处若各用一套
 // 口径,「压缩模型窗口 ≥ 主模型窗口」这个比较结论就不可信。
 func modelCtxLimit(cfg Settings, model string) int {
+	if v := modelCtxInput(cfg, model); v > 0 {
+		return v
+	}
+	return agent.ResolveContextLimit(model)
+}
+
+// modelCtxInput 模型中「按模型设置的输入上限」(只读设置,不落内置表兜底,未设置或 <1024 返回 0)。
+// 全项目所有读 ModelContexts[model].Input 的地方(ContextOverrides / ACP 预算与下拉)都走这里,
+// 1024 门槛只有这一处。
+func modelCtxInput(cfg Settings, model string) int {
 	if mc, ok := cfg.ModelContexts[model]; ok && mc.Input >= 1024 {
 		return mc.Input
 	}
-	return agent.ResolveContextLimit(model)
+	return 0
 }
 
 // resolveCompactionModel 选择上下文压缩用的模型,按优先级:

@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import type { Settings } from '../types';
+import { normalizeThinking, type Settings } from '../types';
 import { SOUND_STYLES } from '../utils/notification';
 import type { ModelContexts } from '../utils/context';
 import { readThemeMirror, writeThemeMirror } from '../utils/theme';
@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyVolume: 100,
   autoApproveDefault: false,
   smoothStream: true,
+  keepEmptyGroups: false,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */
@@ -82,6 +83,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.autoApproveDefault !== 'boolean') base.autoApproveDefault = false;
   /* 平滑流式输出:默认开启(缺字段即旧配置,按开启处理) */
   if (typeof base.smoothStream !== 'boolean') base.smoothStream = true;
+  /* 保留空分组:默认关闭(旧配置缺字段即关闭,组随最后一个对话消失) */
+  if (typeof base.keepEmptyGroups !== 'boolean') base.keepEmptyGroups = false;
   /* 外观:界面字号 12-20、气泡字号 12-24,越界回退默认 */
   if (typeof base.uiFontSize !== 'number' || base.uiFontSize < 12 || base.uiFontSize > 20) base.uiFontSize = 14;
   if (typeof base.bubbleFontSize !== 'number' || base.bubbleFontSize < 12 || base.bubbleFontSize > 24)
@@ -93,13 +96,8 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.settingsShortcut || !base.settingsShortcut.code) {
     base.settingsShortcut = { ctrl: true, alt: true, shift: false, meta: false, code: 'KeyK' };
   }
-  /* 生成参数:思考强度(兼容旧布尔值:true→medium, false→off) */
-  {
-    const dt = base.defaultThinking as unknown;
-    if (dt === true) base.defaultThinking = 'medium';
-    else if (dt === false) base.defaultThinking = 'off';
-    else if (!['off', 'low', 'medium', 'high'].includes(dt as string)) base.defaultThinking = 'medium';
-  }
+  /* 生成参数:思考强度(兼容旧布尔值:true→medium, false→off;非法值回退 medium) */
+  base.defaultThinking = normalizeThinking(base.defaultThinking as unknown) ?? 'medium';
   /* 按模型上下文:只保留 models 中存在的模型;输入 <1024、输出 <1 视为未设置 */
   {
     const src = (base.modelContexts || {}) as Record<string, { input?: number; output?: number }>;

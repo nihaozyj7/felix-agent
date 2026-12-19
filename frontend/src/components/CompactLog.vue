@@ -10,6 +10,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { CompactLogLine } from '../types';
+import { formatClock } from '../utils/duration';
 
 const props = defineProps<{
   logs: CompactLogLine[];
@@ -24,12 +25,7 @@ const props = defineProps<{
 /** 新的在最上边 */
 const rows = computed(() => [...props.logs].reverse());
 
-const stamp = (at: number): string => {
-  const d = Math.max(0, Math.round((at - props.startedAt) / 1000));
-  const m = Math.floor(d / 60);
-  const s = d % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-};
+const stamp = (at: number): string => formatClock(at - props.startedAt);
 </script>
 
 <template>

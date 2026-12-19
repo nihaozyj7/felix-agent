@@ -2,8 +2,8 @@
 
 let seq = 0;
 
-/** 生成唯一 id(`id-<毫秒>-<序号>`) */
-export const uid = () => `id-${Date.now()}-${seq++}`;
+/** 生成唯一 id(`<前缀>-<毫秒>-<序号>`);前缀区分用途(对话/消息默认 id,发送队列 queue) */
+export const uid = (prefix = 'id') => `${prefix}-${Date.now()}-${seq++}`;
 
 /** 当前时刻的 HH:MM(对话列表时间显示) */
 export function nowTime(): string {

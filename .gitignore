@@ -79,3 +79,6 @@ promo-slides/win.ps1
 
 # ---- 对话产生的临时粘贴落盘(超阈值粘贴文本),不入版本库 ----
 .felix/pastes/
+
+# ---- 本地临时桌面截图/调试目录 ----
+.tmp-desktop/

@@ -619,6 +619,8 @@ declare global {
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
           /** 复用 fromConvId 的工作区给 toConvId(新对话共享同一工作区) */
           ReuseWorkspace: (toConvId: string, fromConvId: string) => Promise<string>;
+  /** 把已有工作区路径登记给新对话(历史栏空分组下新建对话用;目录不存在时重建) */
+  ReuseWorkspacePath: (toConvId: string, path: string) => Promise<string>;
           /** 把临时对话转为永久对话:destParent 为空=原地重命名(搬进 %AppData%\Felix\projects),
            *  非空=移动并重命名(搬到 <destParent>\<name>);返回新工作区路径 */
           PromoteWorkspace: (convId: string, name: string, destParent: string) => Promise<WailsWorkspacePromoteResult>;

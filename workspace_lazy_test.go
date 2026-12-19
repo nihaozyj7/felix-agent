@@ -98,6 +98,31 @@ func TestLazyWorkspaceKeepsExplicitRegistration(t *testing.T) {
 	}
 }
 
+// ReuseWorkspacePath:空分组下新建对话(组里已没有对话可当复用来源),按路径登记。
+// 目录被用户删掉时重建空目录,而不是失败。
+func TestReuseWorkspacePathRegistersExistingFolder(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+
+	proj := filepath.Join(t.TempDir(), "projA")
+	const convID = "conv-path-1"
+	if got := a.ReuseWorkspacePath(convID, proj); got != proj {
+		t.Fatalf("ReuseWorkspacePath = %q, want %q", got, proj)
+	}
+	if p := testWorkspacePath(convID); p != proj {
+		t.Fatalf("登记为 %q, want %q", p, proj)
+	}
+	if st, err := os.Stat(proj); err != nil || !st.IsDir() {
+		t.Fatalf("目录应被创建: err=%v", err)
+	}
+	if got := a.ReuseWorkspacePath("", proj); got != "" {
+		t.Fatalf("空对话 id 应拒绝,实际 %q", got)
+	}
+	if got := a.ReuseWorkspacePath(convID, "  "); got != "" {
+		t.Fatalf("空路径应拒绝,实际 %q", got)
+	}
+}
+
 // 并发:懒创建与显式登记同时发生,最终登记必须是显式的项目文件夹(修复前会偶发被覆盖)
 func TestConcurrentLazyCreateDoesNotOverrideReuse(t *testing.T) {
 	isolateAppData(t)

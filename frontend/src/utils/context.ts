@@ -114,9 +114,11 @@ export function parseTokenCount(text: string): number {
   return Math.round(n);
 }
 
-/** token 数格式化:≥1M 显示 M,≥10000 显示 K,其余完整数字 */
+/** token 数格式化(全应用唯一口径,状态栏/设置/上下文面板/协同面板共用):
+ *  ≥1e9 用 B、≥1M 用 M、≥10000 用 K(字母单位,与各处一致),其余完整数字 */
 export function fmtTokens(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000_000) return `${+(n / 1_000_000_000).toFixed(1)}B`;
   if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
   if (n >= 10_000) return `${+(n / 1000).toFixed(1)}K`;
   return `${n}`;

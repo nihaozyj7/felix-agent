@@ -11,7 +11,7 @@ import type { ReplyStreamModel } from '../streamModel';
 import type { ChatMessage, ReplyStats, Seg } from '../types';
 import type { WailsStreamEvent, WailsUsage } from '../wails.d';
 import { nextStopAfter, scanBatchStops } from '../utils/sentences';
-import { argUnits, dropLegacyTokenCalibration, learnTokenRatio, outputUnits, recordSpeed, tokenRatio } from '../utils/speed';
+import { argUnits, avgTokRate, dropLegacyTokenCalibration, learnTokenRatio, outputUnits, recordSpeed, tokenRatio } from '../utils/speed';
 import { perfMark } from '../utils/perfProbe';
 
 /**
@@ -485,7 +485,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
      * 整轮完全结束后界面改用「真实 completionTokens ÷ 后端总耗时」的总平均速度,
      * 那份数据在消息的 stats 上,不再走这个 ref。 */
     if (lastUsage && lastTotalMs > 0 && lastUsage.completionTokens > 0) {
-      opts.tokRate.value = lastUsage.completionTokens / (lastTotalMs / 1000);
+      opts.tokRate.value = avgTokRate(lastUsage.completionTokens, lastTotalMs);
     }
     opts.onFinished(stats); /* 耗时落定 + 标题生成 + git 提交 */
     /* 本轮「全部结束」(接收完 + 播放完):若用户在此期间的发送已排队,自动发出队首 */

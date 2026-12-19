@@ -91,7 +91,9 @@ func (a *App) inspectInput(req ContextCompressRequest) (inspectInput, error) {
 	}
 	cfg := a.loadSettings()
 	in := inspectInput{
-		model:        firstNonEmpty(req.Model, cfg.DefaultModel),
+		// 模型取值必须与真实请求同一个入口 resolveModel:只认 DefaultModel 时,
+		// 默认模型为空 + 模型列表非空会得到空串 → 窗口按 128K 兜底,面板的窗口/触发线与实际差数倍。
+		model:        resolveModel(req.Model, cfg),
 		limit:        req.MaxContextTokens,
 		thresholdPct: cfg.CompressThreshold,
 	}

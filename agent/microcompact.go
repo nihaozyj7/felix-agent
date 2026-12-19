@@ -35,10 +35,11 @@ const (
 	// 取 400:除了工具名+参数摘要,还要塞得下落盘路径(见 toolCachePathPrefix),
 	// 那条路径是「不重跑工具就能取回原文」的唯一线索,不能被截掉。
 	microCompactMaxPlaceholderRunes = 400
-	// toolCachePathPrefix 工具结果落盘时写进正文的路径行前缀(根包 previewResult 写入)。
+	// ToolCachePathPrefix 工具结果落盘时写进正文的路径行前缀(根包 previewResult 写入)。
 	// 微压缩占位时把这条路径保留下来,模型才能一次 read 取回完整输出——
 	// 否则只能按参数重跑整个工具(实测单会话重复读同一文件 2037 次)。
-	toolCachePathPrefix = "[结果已保存] "
+	// 这是唯一常量:根包 context.go / prune.go 也引用它,不要在别处再写一份字面量。
+	ToolCachePathPrefix = "[结果已保存] "
 	// microCompactMark 占位文本前缀:用于识别「已清理」,避免重复处理
 	microCompactMark = "【旧工具结果已清理】"
 	// microCompactArgsMinRunes 调用参数超过该长度才瘦身成 "{}"。
@@ -154,6 +155,33 @@ func toolCallLabel(name, args string) string {
 	return name + " " + args
 }
 
+// IsMicrocompacted 判断 tool 正文是否已被微压缩占位过(以 microCompactMark 开头)。
+// 根包 prune.go 占位化前要据此跳过:已占位的文本再裁一次会丢掉行尾的缓存路径,
+// 原文就再也取不回了。
+func IsMicrocompacted(content string) bool {
+	return strings.HasPrefix(strings.TrimSpace(content), microCompactMark)
+}
+
+// CachePathFromLine 从一行文本里取出工具结果缓存路径:要求以 ToolCachePathPrefix
+// 开头,并剥掉 previewResult 写在路径后的「 (共 N 字符)」尺寸后缀。
+//
+// 根包 previewResult 是唯一写方,本函数是唯一读法——读取路径的地方(微压缩占位、
+// 压缩索引、裁剪占位)一律调用它,不要各自 TrimPrefix:漏剥后缀会把
+// 「C:\...\ab12.txt (共 9000 字符)」整串当路径交给模型,read 必然失败。
+func CachePathFromLine(line string) (string, bool) {
+	if !strings.HasPrefix(line, ToolCachePathPrefix) {
+		return "", false
+	}
+	path := strings.TrimSpace(strings.TrimPrefix(line, ToolCachePathPrefix))
+	if i := strings.Index(path, " (共"); i > 0 {
+		path = strings.TrimSpace(path[:i])
+	}
+	if path == "" {
+		return "", false
+	}
+	return path, true
+}
+
 // oldResultPlaceholder 生成一个旧工具结果的占位文本:说明工具与参数、原始大小、
 // 首行线索(通常已足够确认结果是否还相关),并提示需要时重新调用。
 func oldResultPlaceholder(label, content string) string {
@@ -167,8 +195,8 @@ func oldResultPlaceholder(label, content string) string {
 	// 完整输出若已落盘,路径比首行线索更有用:它能让模型 read 一次就取回原文。
 	cachePath := ""
 	for _, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(line, toolCachePathPrefix) {
-			cachePath = strings.TrimSpace(strings.TrimPrefix(line, toolCachePathPrefix))
+		if p, ok := CachePathFromLine(line); ok {
+			cachePath = p
 			break
 		}
 	}

@@ -53,22 +53,21 @@ const QUIET_KEYS = new Set([
   'end_line',
 ]);
 
-function squeeze(s: string): string {
-  return s.replace(/\s+/g, ' ').trim();
-}
+import { oneLine } from './format';
+import { short } from './ids';
 
 function fmtPair(k: string, v: unknown): string {
   if (Array.isArray(v)) return `${k}=[${v.length}]`;
   if (v === null || v === undefined) return `${k}=null`;
   if (typeof v === 'object') return `${k}={…}`;
-  return `${k}=${squeeze(String(v))}`;
+  return `${k}=${oneLine(String(v))}`;
 }
 
 function fmtValue(v: unknown): string {
   if (Array.isArray(v)) return `[${v.length} 项]`;
   if (v === null || v === undefined) return '';
   if (typeof v === 'object') return '{…}';
-  return squeeze(String(v));
+  return oneLine(String(v));
 }
 
 /** 参数摘要(默认最长 48 字符) */
@@ -101,5 +100,5 @@ export function toolArgsSummary(args?: string, max = 48): string {
     text = fail();
   }
   if (!text) text = fail();
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  return short(text, max);
 }

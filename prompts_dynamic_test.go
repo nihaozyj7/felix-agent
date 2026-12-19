@@ -1,8 +1,11 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"felix/agent"
 )
 
 // TestListPromptsViewImageDynamic 校验面板里 view_image 展示的是提示词文件里的
@@ -28,13 +31,20 @@ func TestListPromptsViewImageDynamic(t *testing.T) {
 	if info.Current != info.Default {
 		t.Errorf("未覆盖时当前文本应等于默认文本")
 	}
-	// 预览按默认模型能力(能看图)渲染出「直接附加」那一档
+	// 预览按默认模型能力(能看图)渲染出「直接附加」那一档:只断言渲染行为
+	// (模板已求值、带出单轮图片数上限、没落到未配置那一档),不锁具体措辞。
 	preview, err := a.PreviewPrompt("tool.view_image", info.Default)
 	if err != nil {
 		t.Fatalf("预览失败:%v", err)
 	}
-	if !strings.Contains(preview, "直接附加到本轮上下文") || strings.Contains(preview, "{{") {
+	if strings.Contains(preview, "{{") || strings.Contains(preview, "}}") {
 		t.Errorf("vision 模型的预览应为渲染后的动态文案,实际 %q", preview)
+	}
+	if !strings.Contains(preview, strconv.Itoa(agent.MaxAttachedImages)) {
+		t.Errorf("能读图那一档应带出单轮图片数上限 %d,实际 %q", agent.MaxAttachedImages, preview)
+	}
+	if strings.Contains(preview, "尚未配置读图模型") {
+		t.Errorf("能读图时不应落到「未配置读图模型」那一档,实际 %q", preview)
 	}
 }
 

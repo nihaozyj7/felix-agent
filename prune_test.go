@@ -51,7 +51,7 @@ func TestPruneToolResultsKeepsStructure(t *testing.T) {
 	if !strings.Contains(content, "旧工具结果已清理") {
 		t.Fatalf("缺占位标记: %q", content)
 	}
-	if !strings.Contains(content, cachePathPrefix) {
+	if !strings.Contains(content, agent.ToolCachePathPrefix) {
 		t.Fatalf("占位文本应保留缓存路径: %q", content)
 	}
 	if orig, _ := turn[2]["content"].(string); len([]rune(orig)) <= pruneMinChars {

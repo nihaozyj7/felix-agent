@@ -59,7 +59,7 @@ import type {
   ThinkingCaps,
   ThinkingLevel,
 } from './types';
-import { THINKING_LEVELS } from './types';
+import { THINKING_LEVELS, normalizeThinking } from './types';
 import type {
   WailsChatMessage,
   WailsCloseConfirmEvent,
@@ -81,14 +81,6 @@ const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
 const HISTORY_MODE_KEY = 'wrc-history-mode';
 const MIN_W = 220;
 const MAX_W = 400;
-
-/** 归一化对话思考强度:兼容旧数据(boolean:true→medium, false→off);非法值 → undefined(跟随设置默认) */
-function normalizeThinking(v: unknown): ThinkingLevel | undefined {
-  if (v === true) return 'medium';
-  if (v === false) return 'off';
-  if (v === 'off' || v === 'low' || v === 'medium' || v === 'high') return v;
-  return undefined;
-}
 
 /* ---------- 持久化状态 ---------- */
 const { chat, setChat, restored: chatRestored, lastActiveId, flushNow } = useChatStore();
@@ -738,7 +730,7 @@ const openPath = async (path: string) => {
       toastMsg(res.error);
       return;
     }
-    showTextPreview(path.split(/[\\/]/).pop() || path, res.content, res.truncated);
+    showTextPreview(baseNameOf(path), res.content, res.truncated);
     return;
   }
   const err = await go.main.App.OpenExternal(path);
@@ -891,7 +883,7 @@ const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = us
 const interruptHeadline = (err?: string): string => {
   const line =
     (err || '').split('\n').map((s) => s.trim()).find(Boolean) || '模型调用失败';
-  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+  return short(line, 160);
 };
 
 /** 提示条详情:错误原文 + 请求上下文(模型 / 请求 id / 时间),「查看详情」展开时显示 */
@@ -2417,6 +2409,8 @@ const toggleTheme = () =>
         :done-ids="doneConvIds"
         :mode="historyMode"
         :workspace-root="workspaceRoot"
+        :keep-empty-groups="settings.keepEmptyGroups"
+        :settings-loaded="settingsLoaded"
         :style="{ width: sidebarW + 'px' }"
         :on-open-folder="() => void openFolder()"
         :on-select="selectConv"

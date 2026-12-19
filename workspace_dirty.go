@@ -101,7 +101,9 @@ func (a *App) noteToolWorkspaceChange(ctx context.Context, name string, args jso
 		convId = main
 	}
 	// 命令执行:可能改动任意文件,提交时改用遍历兜底
-	if name == shellToolName() {
+	// 判定走 isShellTool(连同旧工具名 run_command),不要自己比 shellToolName:
+	// 历史重放旧名时漏判会让本轮命令改动不进脏路径,下次回退把它当遗留物整批丢掉。
+	if isShellTool(name) {
 		noteDirtyUnknown(convId)
 		return
 	}

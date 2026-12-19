@@ -6,7 +6,7 @@
  */
 import { onBeforeUnmount, onMounted } from 'vue';
 import type { ChatMessage } from '../types';
-import { segmentsToText } from '../streamModel';
+import { messageText } from '../utils/messageText';
 
 const props = defineProps<{
   messages: ChatMessage[];
@@ -24,8 +24,7 @@ onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 /** 列表项的正文预览(优先段模型:流式消息正文在 segments 里) */
-const previewOf = (m: ChatMessage): string =>
-  m.role === 'user' ? m.text || '' : segmentsToText(m.segments) || m.text || '';
+const previewOf = (m: ChatMessage): string => messageText(m);
 </script>
 
 <template>

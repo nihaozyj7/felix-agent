@@ -9,10 +9,7 @@
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WailsPlanSnapshot } from '../wails.d';
-import { pollEvery } from '../utils/poller';
-
-/** 轮询间隔:plan.md 由模型在工具循环里改,3 秒足够跟手,又不至于频繁读盘 */
-const POLL_MS = 3000;
+import { POLL_MS, pollEvery } from '../utils/poller';
 
 export function usePlanTasks(convId: () => string) {
   /** 当前对话的任务快照(null = 没有 plan.md,不显示任务面板) */

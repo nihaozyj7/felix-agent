@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { MCPStatus, Skill } from '../types';
+import { errText } from '../utils/format';
 
 /**
  * 设置页的「自动扫描」(从 SettingsModal.vue 抽出):
@@ -50,7 +51,7 @@ export function useSettingsScan(opts: UseSettingsScanOptions) {
       if (dir !== defaultSkillDir.value) defaultSkillDir.value = dir;
       skillError.value = null;
     } catch (e) {
-      skillError.value = e instanceof Error ? e.message : String(e);
+      skillError.value = errText(e);
     }
   };
 
@@ -74,7 +75,7 @@ export function useSettingsScan(opts: UseSettingsScanOptions) {
         if (!sameJSON(st, mcpStatus.value)) mcpStatus.value = asStatusList(st);
         mcpError.value = null;
       } catch (e) {
-        mcpError.value = e instanceof Error ? e.message : String(e);
+        mcpError.value = errText(e);
       }
     } else {
       await scanMCPQuiet();

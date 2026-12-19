@@ -1,6 +1,7 @@
 import type { Ref } from 'vue';
 import type { Conversation, PickedFile, PickedImage, QueuedSend } from '../types';
 import { useLocalStorage } from './useLocalStorage';
+import { uid } from '../utils/ids';
 
 /**
  * 排队发送(从 App.vue 抽出):
@@ -42,8 +43,7 @@ export interface UseSendQueueOptions {
   onGuide: (convId: string, text: string, images: PickedImage[], files: PickedFile[]) => Promise<string | null>;
 }
 
-let seq = 0;
-const queueId = () => `queue-${Date.now()}-${seq++}`;
+const queueId = () => uid('queue');
 
 export function useSendQueue(opts: UseSendQueueOptions) {
   /* 持久化:写节流 800ms,流式期间队列变化不频繁,停顿后落盘一次即可 */

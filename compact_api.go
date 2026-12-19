@@ -84,9 +84,9 @@ func (a *App) CompressContext(req ContextCompressRequest) (ContextCompressResult
 	opt := compactRunOptions{
 		ConvId:       convId,
 		Messages:     &msgs,
-		BaseURL:      cfg.APIServer,
+		BaseURL:      apiBaseURL(cfg),
 		APIKey:       cfg.APIKey,
-		CurrentModel: firstNonEmpty(req.Model, cfg.DefaultModel),
+		CurrentModel: resolveModel(req.Model, cfg),
 		ThresholdPct: cfg.CompressThreshold,
 		Quality:      quality,
 		OnProgress: func(p compactProgress) {

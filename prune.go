@@ -23,8 +23,6 @@ const (
 	pruneMinChars = 300
 	// pruneFirstLineChars 占位文本里保留的开头一行长度上限
 	pruneFirstLineChars = 200
-	// cachePathPrefix 工具结果落盘的路径行前缀(见 previewResult)
-	cachePathPrefix = "[结果已保存] "
 )
 
 // estMsg 估算单条消息的 token 数(工具函数)。
@@ -66,7 +64,7 @@ func toolResultPlaceholder(content string) string {
 	}
 	// 完整输出若已落盘,把路径带上:压缩后仍能按需 read 取回原文
 	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(line, cachePathPrefix) {
+		if strings.HasPrefix(line, agent.ToolCachePathPrefix) {
 			sb.WriteString("\n")
 			sb.WriteString(line)
 			break
@@ -89,7 +87,8 @@ func pruneToolResults(turn []map[string]any) (kept []map[string]any, saved int, 
 	for _, m := range turn {
 		role, _ := m["role"].(string)
 		content, _ := m["content"].(string)
-		if role != "tool" || len([]rune(content)) < pruneMinChars {
+		// 已被微压缩占位过的跳过:那类文本行尾带着缓存路径,再裁一次就把路径丢了
+		if role != "tool" || len([]rune(content)) < pruneMinChars || agent.IsMicrocompacted(content) {
 			kept = append(kept, m)
 			continue
 		}

@@ -9,6 +9,7 @@ import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
 import { shellToolName } from '../utils/toolNames';
+import { errText } from '../utils/format';
 import type { ModelContexts } from '../utils/context';
 import type { SoundStyle } from '../utils/notification';
 
@@ -612,7 +613,7 @@ const fetchModels = async (asTest = false) => {
     candidates.value = list;
     if (asTest) showToast(`连接成功 · ${list.length} 个模型`, true);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = errText(e);
     fetchError.value = msg;
     candidates.value = null;
     if (asTest) showToast(`连接失败:${msg}`, false);
@@ -795,7 +796,7 @@ const loadSkills = async () => {
     defaultSkillDir.value = await props.onDefaultSkillDir();
     skillError.value = null;
   } catch (e) {
-    skillError.value = e instanceof Error ? e.message : String(e);
+    skillError.value = errText(e);
   }
 };
 
@@ -1059,6 +1060,22 @@ const sendHint = computed(
                     <option value="new">打开新对话</option>
                     <option value="last">恢复上次的对话</option>
                   </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  保留空分组<small>分组模式下一个项目的对话被删空后仍保留该分组,方便继续在该项目下新建对话;空分组默认折叠,悬停组头时右侧出现垃圾桶可移除</small>
+                </div>
+                <div class="setting-ctrl">
+                  <label class="switch" :title="draft.keepEmptyGroups ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.keepEmptyGroups"
+                      @change="set('keepEmptyGroups', ($event.target as HTMLInputElement).checked)"
+                      aria-label="保留空分组"
+                    />
+                    <span></span>
+                  </label>
                 </div>
               </div>
               <div class="setting-row">
