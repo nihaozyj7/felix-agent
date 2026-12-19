@@ -1228,65 +1228,30 @@
     box-shadow: 0 5px 12px -7px rgba(0, 0, 0, 0.55);
   }
   .round-tools-icon { @apply w-3.5 h-3.5 flex-none opacity-80; stroke-width: 3.09; }
-  /* 工具调用条:一行逐条列出本轮(两段正文之间)的工具调用,时间序(最早在左、最新在右)。
-   * 宽度由 RoundBlock 的 layoutStrip 控制:放得下就全部显示,真放不下时更早的条目才整体收起
-   * (max-width 收到 0 + 淡出)。这里**不能再限 50% 宽**——限宽会让「隐藏旧工具 → 气泡变窄 →
-   * 可用宽度更小 → 又得隐藏更多」自激收缩,最后只剩一条(2026 年「只能显示一个工具」的根因)。
-   * overflow:hidden 只是首帧尚未测量时的兜底:向左溢出被裁掉的正是更早的调用。 */
   .round-tool-strip {
-    @apply flex items-center justify-end overflow-hidden whitespace-nowrap;
-    /* 允许收缩(min-width:0):右侧 meta 很长时也不会把整行撑破 */
-    flex: 0 1 auto;
-    min-width: 0;
-    margin-left: 0; /* 紧贴左侧图标左对齐(左侧不留空),行尾剩余空间由 .round-tools-meta 的 ml-auto 吃掉 */
+    @apply flex items-center justify-end overflow-hidden whitespace-nowrap min-w-0;
+    column-gap: 16px;
+    mask-image: linear-gradient(to right, transparent, black var(--edge));
   }
   .round-tool-chip {
-    @apply inline-flex items-center gap-1 flex-none whitespace-nowrap;
-    /* 被挤出左侧时做「宽度收到 0 + 淡出」的收起动画(而不是被 overflow 一刀裁出半个工具名)。
-     * max-width 过渡需要一个有限起点:取足够大的值,大于内容宽时元素仍是内容宽,不影响显示。 */
-    max-width: 12em;
-    overflow: hidden;
-    transition: max-width 240ms var(--ease-out-soft), opacity 160ms var(--ease-out-soft);
+    @apply relative flex-none;
+    max-width: min(12em, 100%);
   }
-  /* 放不下(被新调用挤出左侧)的那一条:收起 + 淡出,形成「被挤进去」的观感 */
-  .round-tool-chip.stripped {
-    max-width: 0;
-    opacity: 0;
+  .chip-label {
+    @apply block truncate;
+    transition: color 260ms ease;
   }
-  /* 新插入的调用:从右侧滑入 + 淡入 */
-  .round-tool-chip.entering {
-    animation: tool-chip-in 220ms var(--ease-out-soft) both;
+  .round-tool-chip.failed .chip-label { color: var(--error); }
+  .round-tool-chip.stripped { visibility: hidden; }
+  .round-tool-chip::before {
+    content: '·';
+    position: absolute;
+    right: 100%;
+    width: 16px;
+    text-align: center;
+    opacity: .4;
   }
-  /* 历史气泡(非流式)里的工具条不播动画:直接呈现最终形态。
-   * 打开历史对话时,首次布局会把放不下的旧调用收起——不加这条的话会看到它们"演一遍"
-   * 收起过程;插入动画同理,只在 AI 实时回复期间才有意义。 */
-  .round-tool-strip.no-anim .round-tool-chip {
-    transition: none;
-    animation: none;
-  }
-  /* 正在执行的那一条:名称用主色 + 加粗高亮,与已完成(灰)的一眼分开。
-   * 字色实际由下方的 shimmer 渐变承担(color:transparent),这里保留主色作为兜底 */
-  .round-tool-chip.running {
-    @apply font-semibold;
-    color: var(--status);
-  }
-  /* 相邻工具名之间的分隔(中文逗号,首项不带) */
-  .round-tool-chip + .round-tool-chip::before {
-    content: '，';
-    @apply opacity-60;
-  }
-  /* ---- 运行态动效的演进记录(改这里前先读)----
-   * 第 1 版:运行中的工具名左侧画一小段 10px 链轨,表达"推进到这一步";
-   *         横线夹在工具名之间像多余的连接线,还割断了中文逗号句读 → 去掉。
-   * 第 2 版:改成贴在这类文字下沿的一条主色扫光线(长满再回落)→ 像给文字加了条下划线动画,
-   *         和正文不是一套语言 → 也去掉。
-   * 第 3 版(当前):动画做在文字本体上,见下方 shimmer。 */
-  /* ---- 运行态文字 shimmer:正在执行的那一步 / 思考中 / 等待响应 ----
-   * 光带直接做在文字本体上:字色仍是主色,一道更亮的同色光带从左向右扫过文字本身。
-   * 实现是 background-clip:text —— 文字着色改由背景渐变承担,所以必须 color:transparent。
-   * 前提:光带只作用于文字本体,扫光之外的时间仍是实色主色,不改变可读性。
-   * 只动背景绘制,不碰 transform 与布局,工具条的宽度测量(layoutStrip)与收起逻辑不受影响。 */
-  .round-tool-chip.running,
+  .round-tool-chip.running .chip-label,
   .round-tools-live-text {
     background-image: linear-gradient(
       90deg,
@@ -1307,12 +1272,7 @@
     color: transparent;
     animation: tool-text-shimmer 1.6s linear infinite;
   }
-  /* 分隔逗号是后一个 chip 的 ::before,会继承到 color:transparent 而整体消失——
-   * 显式给它主色(与灰条目的逗号同样 60% 不透明度,视觉不变) */
-  .round-tool-chip.running::before {
-    color: var(--status);
-    opacity: 0.6;
-  }
+
   /* 减少动效时过程折叠 / 块内详情都直接切换(不淡入淡出;收起的高度过渡同时失效,
    * 脚本按固定时长收尾或直接跳过过渡) */
   @media (prefers-reduced-motion: reduce) {
@@ -1329,7 +1289,7 @@
   }
   /* 用户偏好减少动效时退回纯主色静态文字(不能只停动画:停在某一帧会留下半截渐变) */
   @media (prefers-reduced-motion: reduce) {
-    .round-tool-chip.running,
+    .round-tool-chip.running .chip-label,
     .round-tools-live-text {
       animation: none;
       background-image: none;
@@ -1338,8 +1298,7 @@
       color: var(--status);
     }
   }
-  /* 行首那个可见的调用不带前导逗号(左边那条已被收起,否则行首会孤零零一个「，」);
-   * 收起的条目自身的逗号也一并去掉。放在相邻选择器之后,靠顺序胜出(特异性相同)。 */
+  /* 可见的首项和已收起的条目都不带前导中点。 */
   .round-tool-chip.first-visible::before,
   .round-tool-chip.stripped::before {
     content: none;
@@ -1352,16 +1311,14 @@
     color: var(--status);
     /* 行盒高固定为字号:文字的垂直中心可预期(不受祖先 line-height 影响) */
     line-height: 1;
-    /* 抵消父级 .round-tools 的 6px gap:分隔逗号紧贴前一个工具名(与 chip 之间的「，」像素一致)。
-     * 去掉三球波浪后这段只剩文字,保留 gap 会读成「读取文件 ， 思考中」——逗号两侧各一大块空白。 */
     margin-left: -6px;
   }
   .round-tools-live.no-sep { margin-left: 0; }
-  /* 与工具名之间统一用逗号分隔(与 chip 之间的「，」同一视觉,于是「读取文件，思考中」
-   * 读起来是工具条的一部分,而不是另起一块)。没有任何可见工具名时(极端窄宽)不带逗号。 */
   .round-tools-live::before {
-    content: '，';
-    @apply opacity-60;
+    content: '·';
+    width: 16px;
+    text-align: center;
+    opacity: .4;
   }
   .round-tools-live.no-sep::before { content: none; }
   .round-tools-live-text { @apply flex-none; }
@@ -2341,12 +2298,7 @@
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(-4px); }
 }
-/* 工具调用条里新调用的滑入(由 .round-tool-chip.entering 引用)
- * 位移压到 6px:曲线本身末段极缓,位移再大就会显得"甩进来";小位移 + 长尾才像被放到位置上 */
-@keyframes tool-chip-in {
-  from { opacity: 0; transform: translateX(6px); }
-  to { opacity: 1; transform: none; }
-}
+@property --edge { syntax: "<length>"; inherits: false; initial-value: 0px; }
 /* 运行态文字的 shimmer 光带(由 .round-tool-chip.running / .round-tools-live-text 引用)
  * 背景宽 200%、亮带居中,背景位置从 120% 走到 -20%:两端亮带都停在文字盒之外,
  * 循环回转时不会闪一下;全程 linear,读作"持续在处理"。
