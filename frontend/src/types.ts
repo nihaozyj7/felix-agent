@@ -606,7 +606,7 @@ export interface Settings {
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   /** 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包) */
   ocrEnabled: boolean;
-  /** 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5) */
+  /** 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5;设置滑杆的满档见 COLLAB_MAX_AGENTS_CEILING) */
   collabMaxAgents: number;
   disabledSkills: string[]; // 停用的技能名(不进索引、use_skill 拒绝加载;列表照常显示)
   mcpServers: MCPServer[]; // MCP server 配置
@@ -627,3 +627,6 @@ export interface Settings {
   /** 保留空分组:开启后分组模式下某项目组的最后一个对话被删除时该组仍保留(可手动移除) */
   keepEmptyGroups: boolean;
 }
+
+/** 协同 agent 数上限的满档(设置里用 0~12 的滑杆,0 = 关闭派单) */
+export const COLLAB_MAX_AGENTS_CEILING = 12;

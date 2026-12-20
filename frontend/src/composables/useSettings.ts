@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { normalizeThinking, type Settings } from '../types';
+import { normalizeThinking, COLLAB_MAX_AGENTS_CEILING, type Settings } from '../types';
 import { SOUND_STYLES } from '../utils/notification';
 import type { ModelContexts } from '../utils/context';
 import { readThemeMirror, writeThemeMirror } from '../utils/theme';
@@ -120,11 +120,11 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.toolPermissions) base.toolPermissions = {};
   if (!base.disabledTools) base.disabledTools = [];
   if (typeof base.ocrEnabled !== 'boolean') base.ocrEnabled = false;
-  /* 协同 agent 数上限:0 = 关闭派单;负数/非数字回退默认 5(与 Go 侧同规则) */
+  /* 协同 agent 数上限:0 = 关闭派单;负数/非数字回退默认 5,超过满档收拢到满档(与设置滑杆一致) */
   if (typeof base.collabMaxAgents !== 'number' || !Number.isFinite(base.collabMaxAgents) || base.collabMaxAgents < 0) {
     base.collabMaxAgents = 5;
   } else {
-    base.collabMaxAgents = Math.floor(base.collabMaxAgents);
+    base.collabMaxAgents = Math.min(COLLAB_MAX_AGENTS_CEILING, Math.floor(base.collabMaxAgents));
   }
   if (!base.disabledSkills) base.disabledSkills = [];
   if (!base.mcpServers) base.mcpServers = [];

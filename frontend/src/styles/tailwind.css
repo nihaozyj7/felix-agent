@@ -1979,6 +1979,13 @@
   .setting-ctrl.wide .qs-input { @apply flex-1 min-w-0; }
   .setting-ctrl .field-err { border-color: var(--error) !important; }
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
+  .slider-val-wide { @apply w-auto min-w-[44px]; }
+  /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 7px = 半个滑块宽) */
+  .slider-scale { @apply flex-none flex flex-col gap-[3px] w-[240px]; }
+  .slider-scale input[type="range"] { @apply w-full; }
+  .slider-ticks { @apply relative h-4; font-size: 0.72em; line-height: 1rem; color: var(--text-secondary); }
+  .slider-ticks span { @apply absolute -translate-x-1/2 whitespace-nowrap; }
+  .slider-ticks span.on { color: var(--status); font-weight: 600; }
   .mono { font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
   .qs-input.w100 { @apply w-full; }
   /* 一次性反馈浮层(设置弹窗内,测试连接等):顶部居中悬浮,数秒后由脚本移除 */

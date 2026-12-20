@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
-import { THINKING_LEVELS } from '../types';
+import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
 import FontPicker from './FontPicker.vue';
@@ -43,6 +43,9 @@ const props = defineProps<{
   /** 提示词:文件所在目录(展示 + 打开) */
   promptDir: string;
 }>();
+
+/** 最大协同 agent 数的滑杆刻度:0(关闭)~满档,每档一个刻度 */
+const COLLAB_MAX_AGENT_TICKS = Array.from({ length: COLLAB_MAX_AGENTS_CEILING + 1 }, (_, i) => i);
 
 /** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
@@ -125,6 +128,12 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
+
+/** 滑杆回显值:夹在 0~满档之间,旧数据超档时滑杆与读数都不跑偏 */
+const collabMaxClamped = computed(() => {
+  const n = Math.floor(Number(draft.value.collabMaxAgents) || 0);
+  return Math.min(COLLAB_MAX_AGENTS_CEILING, Math.max(0, n));
+});
 
 /* ---------- 落盘:输入类字段去抖,离散控件立即(共用一条串行通道) ----------
  * 每次 props.onSave 都要让 Go 走一遍完整 SaveConfig:2 次 DPAPI(设置里含密钥)+
@@ -1788,18 +1797,31 @@ const sendHint = computed(
               <div class="approval-row">
                 <div class="approval-main">
                   <span class="approval-name">最大协同 agent 数</span>
-                  <span class="approval-desc">同一对话最多允许同时存在多少个未完成且未销毁的协同 agent(含出错待重试的);0 = 关闭派单,默认 5。超出时 agent_spawn 会返回当前实际上限。</span>
+                  <span class="approval-desc">同一对话最多允许同时存在多少个未完成且未销毁的协同 agent(含出错待重试的);最左端 0 为关闭派单,默认 5,右端最多 12。超出时 agent_spawn 会返回当前实际上限。</span>
                 </div>
-                <input
-                  class="qs-input"
-                  style="width: 90px"
-                  type="number"
-                  min="0"
-                  step="1"
-                  :value="draft.collabMaxAgents"
-                  @change="set('collabMaxAgents', Math.max(0, Math.floor(Number(($event.target as HTMLInputElement).value) || 0)))"
-                  aria-label="最大协同 agent 数"
-                />
+                <div class="setting-ctrl">
+                  <div class="slider-scale">
+                    <input
+                      type="range"
+                      min="0"
+                      :max="COLLAB_MAX_AGENTS_CEILING"
+                      step="1"
+                      :value="collabMaxClamped"
+                      :aria-valuetext="collabMaxClamped === 0 ? '关闭' : `${collabMaxClamped} 个`"
+                      aria-label="最大协同 agent 数"
+                      @input="setInput('collabMaxAgents', Number(($event.target as HTMLInputElement).value))"
+                    />
+                    <div class="slider-ticks" aria-hidden="true">
+                      <span
+                        v-for="n in COLLAB_MAX_AGENT_TICKS"
+                        :key="n"
+                        :style="{ left: `calc(7px + ${n / COLLAB_MAX_AGENTS_CEILING} * (100% - 14px))` }"
+                        :class="{ on: n <= collabMaxClamped }"
+                      >{{ n === 0 ? '关闭' : n }}</span>
+                    </div>
+                  </div>
+                  <span class="slider-val slider-val-wide">{{ collabMaxClamped === 0 ? '关闭' : `${collabMaxClamped} 个` }}</span>
+                </div>
               </div>
             </div>
           </section>
