@@ -1980,10 +1980,9 @@
   .setting-ctrl .field-err { border-color: var(--error) !important; }
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
   .slider-val-wide { @apply w-auto min-w-[44px]; }
-  /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 7px = 半个滑块宽) */
-  .slider-scale { @apply flex-none flex flex-col gap-[3px] w-[240px]; }
-  .slider-scale input[type="range"] { @apply w-full; }
-  .slider-ticks { @apply relative h-4; font-size: 0.72em; line-height: 1rem; color: var(--text-secondary); }
+  /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 9px = 半个滑块宽) */
+  .slider-scale { @apply flex-none flex flex-col gap-[3px] w-[320px]; }
+  .slider-ticks { @apply relative h-[1.05rem]; font-size: 0.8em; line-height: 1.05rem; color: var(--text-secondary); }
   .slider-ticks span { @apply absolute -translate-x-1/2 whitespace-nowrap; }
   .slider-ticks span.on { color: var(--status); font-weight: 600; }
   .mono { font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace; }
@@ -2398,6 +2397,16 @@ input[type="range"] {
   background: var(--progress-track);
   outline: none;
   cursor: pointer;
+}
+/* 协同上限滑杆:撑满刻度容器 + 略粗的轨道/更大的滑块。
+ * 必须留在层外 —— @layer components 里的声明永远输给下面这条未分层的 160px,轨道会比刻度短一截。 */
+.slider-scale input[type="range"] {
+  width: 100%;
+  height: 6px;
+}
+.slider-scale input[type="range"]::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;

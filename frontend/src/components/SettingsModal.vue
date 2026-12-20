@@ -1815,7 +1815,7 @@ const sendHint = computed(
                       <span
                         v-for="n in COLLAB_MAX_AGENT_TICKS"
                         :key="n"
-                        :style="{ left: `calc(7px + ${n / COLLAB_MAX_AGENTS_CEILING} * (100% - 14px))` }"
+                        :style="{ left: `calc(9px + ${n / COLLAB_MAX_AGENTS_CEILING} * (100% - 18px))` }"
                         :class="{ on: n <= collabMaxClamped }"
                       >{{ n === 0 ? '关闭' : n }}</span>
                     </div>
