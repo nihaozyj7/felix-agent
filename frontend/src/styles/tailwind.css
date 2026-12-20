@@ -571,15 +571,23 @@
   }
   .bubble pre:last-child { @apply mb-0; }
   /* 表格外层:宽表横向滚动,避免把气泡撑变形。
-   * 小圆角(与小按钮同档 xs 4px)由外层裁剪得到:border-collapse 的表自身圆角不生效,
-   * overflow-x-auto 已经建立裁剪,补上圆角即可把四角裁圆。 */
-  .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs; }
+   * 小圆角(与小按钮同档 xs 4px)作用在外层:外框那 1px 由外层自带,
+   * 单元格只画内部的右/下分隔线。若让单元格画满四条边再裁剪,
+   * 圆角处只会切掉直角的一块,看着像缺角而不是圆角。 */
+  .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs border border-border; }
   .md-table-wrap:last-child { @apply mb-0; }
   .md-table-wrap > .md-table { @apply my-0; }
   .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
   .md-table:last-child { @apply mb-0; }
   .md-table th,
-  .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
+  .md-table td {
+    @apply px-2.5 py-1.5 text-left align-top;
+    border: 0;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .md-table tbody tr:last-child td { border-bottom: 0; }
+  .md-table :is(th, td):last-child { border-right: 0; }
   .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
   .md-table tbody tr:nth-child(even) td { @apply bg-weak-card; }
   .bubble .md-table code.inline { @apply bg-weak-card; }
@@ -1840,12 +1848,19 @@
   .md-body code.inline {
     @apply font-mono text-xs px-1 py-px rounded-xs bg-default text-status;
   }
-  .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs; }
+  .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs border border-border; }
   .md-body .md-table-wrap:last-child { @apply mb-0; }
   .md-body .md-table-wrap > .md-table { @apply my-0; }
   .md-body .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
   .md-body .md-table th,
-  .md-body .md-table td { @apply border border-border px-2.5 py-1.5 text-left align-top; }
+  .md-body .md-table td {
+    @apply px-2.5 py-1.5 text-left align-top;
+    border: 0;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .md-body .md-table tbody tr:last-child td { border-bottom: 0; }
+  .md-body .md-table :is(th, td):last-child { border-right: 0; }
   .md-body .md-table th { @apply bg-sidebar font-semibold whitespace-nowrap; }
   /* 最终答案气泡容器(定位上下文) */
   .final-answer { @apply relative; }
