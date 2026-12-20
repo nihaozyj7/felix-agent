@@ -48,14 +48,14 @@
    *   小件  --xs-radius    4px   徽章/标签/行内代码/进度条/小图标块(≤24px 的碎件)
    *   控件  --ctrl-radius  8px   按钮/输入框/下拉/菜单项/行 hover 底
    *   卡片  --card-radius 12px   分组卡片/气泡/会话项/输入面板/浮层
-   *   弹窗  --modal-radius 16px  模态弹窗(整个 .dialog)
+   *   弹窗  --modal-radius 12px  模态弹窗(整个 .dialog;与右侧对话主区容器 .pane-card 同圆角)
    * 圆形(状态点/开关/头像)统一 50%;宽度 ≤2px 的细节(进度条端头、分隔竖线)
    * 用 999px 取圆头。新增组件一律用令牌或 rounded-xs/ctrl/card/modal,
    * 不要再出现 `rounded-[7px]`、`border-radius: 6px` 这类一次性数值。 */
   --xs-radius: 4px;
   --ctrl-radius: 8px;
   --card-radius: 12px;
-  --modal-radius: 16px;
+  --modal-radius: 12px;
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
   /* 右侧对话主区容器的底色:比外围 --bg 深一档(#111215),容器自带圆角,
    * 圆角外侧露出 --bg 即是自然分界线。不要配投影/缝隙/描边。 */

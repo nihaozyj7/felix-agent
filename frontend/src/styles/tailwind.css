@@ -46,7 +46,7 @@
   /* 气泡/会话列表字体:跟随设置面板所选字体(--font-family) */
   --font-bubble: var(--font-family, ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   /* 圆角四档:rounded-xs(小件 4px)/ rounded-ctrl(控件 8px)/ rounded-card(卡片 12px)/
-   * rounded-modal(弹窗 16px)。值来自 theme.css 的四条令牌,
+   * rounded-modal(弹窗 12px,与 .pane-card 同档)。值来自 theme.css 的四条令牌,
    * 不能在这里写 var(--radius-card)(@theme 自己就输出同名变量,会自引用成环形) */
   --radius-xs: var(--xs-radius);
   --radius-ctrl: var(--ctrl-radius);
@@ -570,8 +570,10 @@
     @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
   }
   .bubble pre:last-child { @apply mb-0; }
-  /* 表格外层:宽表横向滚动,避免把气泡撑变形 */
-  .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto; }
+  /* 表格外层:宽表横向滚动,避免把气泡撑变形。
+   * 小圆角(与小按钮同档 xs 4px)由外层裁剪得到:border-collapse 的表自身圆角不生效,
+   * overflow-x-auto 已经建立裁剪,补上圆角即可把四角裁圆。 */
+  .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs; }
   .md-table-wrap:last-child { @apply mb-0; }
   .md-table-wrap > .md-table { @apply my-0; }
   .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
@@ -1838,7 +1840,7 @@
   .md-body code.inline {
     @apply font-mono text-xs px-1 py-px rounded-xs bg-default text-status;
   }
-  .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto; }
+  .md-body .md-table-wrap { @apply w-full my-2 max-w-full overflow-x-auto rounded-xs; }
   .md-body .md-table-wrap:last-child { @apply mb-0; }
   .md-body .md-table-wrap > .md-table { @apply my-0; }
   .md-body .md-table { @apply w-full my-2 text-[13px] leading-normal border-collapse; }
