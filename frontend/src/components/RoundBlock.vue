@@ -46,6 +46,7 @@ const props = defineProps<{
   /** 本轮思考段的播放视图(平滑播放时文本按播放进度逐字截断;缺省/空数组时用
    *  数据层整段文本)。思考正文不渲染 markdown,截断只是纯文本切片。 */
   thinkView?: Seg[];
+  workHint?: string;
   /** 本轮仍在进行中(流式) */
   streaming: boolean;
   /** 流式已用时长文本(执行态行用) */
@@ -588,6 +589,10 @@ onBeforeUnmount(() => {
       class="round-body-row round-think-preview-row"
     >
       <ThinkingStep :text="previewThinkText" :streaming="false" preview />
+    </div>
+
+    <div v-else-if="workHint && showTools && !liveThink" class="round-work-hint" role="status">
+      {{ workHint }}
     </div>
 
     <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;

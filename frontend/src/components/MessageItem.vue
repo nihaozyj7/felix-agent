@@ -24,6 +24,7 @@ import {
   TrashIcon,
   UserIcon,
 } from './icons';
+import { workHint } from '../utils/workHint';
 import RoundBlock from './RoundBlock.vue';
 import GuideLine from './GuideLine.vue';
 import LogoMark from './LogoMark.vue';
@@ -402,6 +403,14 @@ const foldable = computed(() => foldCount.value > 0);
 const foldedGroups = computed(() => displayGroups.value.slice(0, -1));
 /** 收起态保留的那一组:最后一组即正在进行的过程 / 整轮的最终结论 */
 const lastGroup = computed(() => displayGroups.value[displayGroups.value.length - 1]);
+
+/* 只在首块直接调用工具时占位。看整条回复的数据段,不等播放游标追上。 */
+const showWorkHint = computed(() => {
+  if (!props.msg.streaming || displayGroups.value.length !== 1) return false;
+  const segs = dataSegs.value;
+  return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && s.text.trim());
+});
+const hintText = computed(() => workHint(props.msg.id));
 /** 折叠入口文案:展开/收起两态都用它。
  *  早先展开态改成「收起过程」,两段文案字数不同,入口宽度来回差几十 px、气泡也跟着收放,
  *  展开收起看起来一抖一抖;现在文案与下面的 meta 在两态完全一致,唯一的视觉变化只有箭头翻转
@@ -801,6 +810,7 @@ onBeforeUnmount(() => {
             />
             <RoundBlock
               v-else-if="lastGroup"
+              :work-hint="showWorkHint ? hintText : undefined"
               :body-segs="lastGroup.bodySegs"
               :segs="lastGroup.segs"
               :think-view="thinkViewOf(lastGroup.segs)"
