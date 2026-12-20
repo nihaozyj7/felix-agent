@@ -14,17 +14,50 @@ for (const tag of ['th', 'td']) {
   };
 }
 // 以顶层块为折叠单位，引用和脚注仍按整篇解析。只为已展示的块生成 DOM。
+export type Photo = { src: string; alt: string };
 export function chatBlocks(text: string) {
   const env = {};
   const tokens = md.parse(stripToolTokens(text), env);
-  const blocks = [];
+  const blocks: { chars: number; html: () => string; photos?: Photo[] }[] = [];
   for (let i = 0; i < tokens.length;) {
     const start = i++;
     let depth: number = tokens[start].nesting;
     while (i < tokens.length && depth > 0) depth += tokens[i++].nesting;
     const part = tokens.slice(start, i);
     const chars = part.reduce((sum, t) => sum + t.content.length, 0);
-    blocks.push({ chars, html: () => md.renderer.render(part, md.options, env) });
+    // 只拆顶层段落的独立图片行，跨行强调、链接、HTML 等保持原样。
+    const children = part[1]?.children;
+    if (part[0].type === 'paragraph_open' && children?.some(c => c.type === 'image') &&
+        !children.some(c => c.type === 'html_inline' || (c.level && c.type.endsWith('break')))) {
+      const lines: (typeof children)[] = [[]];
+      for (const c of children) {
+        lines[lines.length - 1].push(c);
+        if (c.type.endsWith('break')) lines.push([]);
+      }
+      const pending: typeof children = [];
+      function flush() {
+        if (!pending.length) return;
+        const run = pending.splice(0);
+        if (run[run.length - 1]?.type.endsWith('break')) run.pop();
+        blocks.push({ chars: run.reduce((n,c) => n+c.content.length, 0), html: () => `<p>${md.renderer.renderInline(run, md.options, env)}</p>` });
+      }
+      for (const line of lines) {
+        const images = line.filter(c => !c.type.endsWith('break') && !(c.type === 'text' && !c.content.trim()));
+        if (!images.length || !images.every(c => c.type === 'image' && c.attrGet('src') && !/^data:/i.test(String(c.attrGet('src'))))) {
+          pending.push(...line);
+          continue;
+        }
+        flush();
+        if (!blocks[blocks.length - 1]?.photos) blocks.push({ chars: 0, html: () => '', photos: [] });
+        const group = blocks[blocks.length - 1]!;
+        for (const image of images) {
+          const src = String(image.attrGet('src'));
+          group.photos!.push({ src, alt: image.content || String(image.attrGet('title') || '') });
+          group.chars += src.length + image.content.length;
+        }
+      }
+      flush();
+    } else blocks.push({ chars, html: () => md.renderer.render(part, md.options, env) });
   }
   return blocks;
 }

@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue';
 import type { Seg } from '../types';
 import { chatBlocks } from '../utils/chatMarkdown';
+import PhotoGroup from './PhotoGroup.vue';
+import PhotoViewer from './PhotoViewer.vue';
 import MdBlocks from './MdBlocks.vue';
 
 const props = defineProps<{
@@ -59,6 +61,11 @@ const hiddenChars = computed(() => {
   return Math.max(0, totalChars.value - n);
 });
 
+const active = ref<number | null>(null);
+const album = computed(() => blocks.value.flatMap(b => b.photos ?? []));
+function preview(block: number, index: number) {
+  active.value = blocks.value.slice(0, block).reduce((n,b) => n + (b.photos?.length ?? 0), index);
+}
 const rootRef = ref<HTMLElement | null>(null);
 
 /** 折叠/展开会一次性增删上千 px,先把外层滚动容器的视口锁住
@@ -81,15 +88,17 @@ function toggleFold(): void {
   <div class="final-answer" ref="rootRef">
     <!-- 复用 .bubble.ai 样式:weak-card 背景 + 宽松内边距与行高 -->
     <div class="bubble ai chat-md" :class="{ plain }">
-      <MdBlocks
-        v-for="(b, bi) in shown"
-        :key="bi"
+      <template v-for="(b, bi) in shown" :key="bi">
+        <PhotoGroup :key="convId" v-if="b.photos" :photos="b.photos" :conv-id="convId" :pending="streaming && bi === shown.length - 1" @open="preview(bi, $event)" @path="onOpenPath" />
+        <MdBlocks v-else
         :html="b.html()"
         :streaming="streaming"
         :cursor-at-end="streaming && bi === shown.length - 1"
         :conv-id="convId"
         :on-open-path="onOpenPath"
       />
+      </template>
+      <PhotoViewer v-if="active !== null && album[active]" :photos="album" :on-original="onOpenPath" :start="active" :conv-id="convId" @close="active = null" />
       <span v-if="streaming && blocks.length === 0" class="stream-cursor" />
       <!-- 超长正文的折叠条:说明还剩多少没展开,一键展开/收起(内容不删) -->
       <div v-if="foldable" class="fold-bar">

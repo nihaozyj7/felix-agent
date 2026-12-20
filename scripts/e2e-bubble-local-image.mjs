@@ -161,6 +161,18 @@ const injectJS = `(async () => {
   LOG('local-attrs ' + attrs.join(' | '));
   const btns = [...document.querySelectorAll('.chat-md button')].map((b) => String(b.innerText).trim()).filter((t) => t.includes('图片'));
   LOG('fallback-btns ' + btns.length + ' :: ' + btns.join(' | '));
+  const groups = [...document.querySelectorAll('.chat-md .album')];
+  const sizes = groups.map(g => g.querySelectorAll('img').length).join(',');
+  groups[1]?.querySelector('button')?.click();
+  await sleep(300);
+  const viewer = () => document.querySelector('[role="dialog"][aria-label="图片预览"]');
+  const opened = viewer()?.textContent.includes('2 / 4');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+  await sleep(100);
+  const moved = viewer()?.textContent.includes('3 / 4');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await sleep(100);
+  LOG('albums ' + sizes + ' ' + [opened,moved,!viewer()].join(','));
   LOG('finished');
 })();`;
 
@@ -236,6 +248,8 @@ try {
 
   const line = await waitFor((l) => l.startsWith('imgs '), '图片渲染结果');
   const count = Number(line.match(/imgs (\d+)/)?.[1] || 0);
+  const albums = await waitFor((l) => l.startsWith('albums '), '相册分组和导航');
+  if (!albums.includes('1,2,1 true,true,true')) failures.push(albums);
   if (count !== 4) failures.push(`应渲染 4 张图(绝对路径 1 + 工作区相对 2 + https 1),实际 ${count}: ${line}`);
   if ((line.match(/nw=0/g) || []).length) failures.push(`有图片没加载出来: ${line}`);
   if (!line.includes('/__felix/img/')) failures.push(`本地图片应走宿主登记的 URL: ${line}`);
