@@ -1,4 +1,5 @@
-const names = ['松石','书页','极客','鸢尾']
+const native = location.pathname.endsWith("native.html")
+const names = native ? ["简约","层次","紧凑"] : ['松石','书页','极客','鸢尾']
 const body = document.body
 body.innerHTML = `<header><b>Felix / Markdown</b><nav>${names.map(n=>`<button>${n}</button>`).join('')}</nav><button id="mode"></button><button id="raw">原文</button></header>
 <main><aside>想在日落前后沿江散步拍照，帮我规划一条路线吧。</aside>
@@ -6,6 +7,11 @@ body.innerHTML = `<header><b>Felix / Markdown</b><nav>${names.map(n=>`<button>${
 const buttons = [...document.querySelectorAll('nav button')]
 const article = document.querySelector('article')
 const original = article.nextElementSibling
+if(native){
+  article.className='bubble ai'
+  document.querySelector('aside').className='bubble user'
+  document.querySelector('.author').textContent='Felix'
+}
 original.textContent = source
 const modeBtn = document.querySelector('#mode')
 const rawBtn = document.querySelector('#raw')
@@ -20,6 +26,7 @@ buttons.forEach((btn,i)=>btn.onclick=()=>select(i))
 select(Number(body.dataset.style))
 function dark(on){
   body.dataset.theme = on?'dark':'light'
+  if(native) document.documentElement.dataset.theme = body.dataset.theme
   modeBtn.textContent = on?'☀ 浅色':'☾ 深色'
 }
 dark(matchMedia('(prefers-color-scheme: dark)').matches)
