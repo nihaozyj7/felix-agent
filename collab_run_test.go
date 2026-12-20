@@ -187,6 +187,61 @@ func TestCollabWorkspaceSharedWithMain(t *testing.T) {
 	}
 }
 
+// 协同关闭(CollabMaxAgents = 0)时,协同工具不应注入给模型的工具 schema;
+// 开启时(默认 5)两侧可见性仍按身份隔离。plan 不属于协同工具,关闭时照常可见。
+func TestCollabOffHidesCollabTools(t *testing.T) {
+	names := func(a *App, forCollab bool) map[string]bool {
+		var schemas []map[string]any
+		if forCollab {
+			h := &collabHost{app: a, mainConv: "main-off", agentId: "cl-off"}
+			schemas = h.ToolSchemas(nil, "m")
+		} else {
+			schemas = a.ToolSchemas(nil, "m")
+		}
+		out := map[string]bool{}
+		for _, s := range schemas {
+			fn, _ := s["function"].(map[string]any)
+			if n, _ := fn["name"].(string); n != "" {
+				out[n] = true
+			}
+		}
+		return out
+	}
+
+	a := newCollabTestApp(t)
+	// 默认开启:主对话看到派单类,协同侧看不到
+	on := names(a, false)
+	for n := range collabToolNames {
+		if n == "agent_ask" || n == "agent_report" {
+			if on[n] {
+				t.Errorf("协同开启时主对话不应看到 %s", n)
+			}
+			continue
+		}
+		if !on[n] {
+			t.Errorf("协同开启时主对话应看到 %s", n)
+		}
+	}
+
+	cfg := a.loadSettings()
+	cfg.CollabMaxAgents = 0
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, forCollab := range []bool{false, true} {
+		got := names(a, forCollab)
+		for n := range collabToolNames {
+			if got[n] {
+				t.Errorf("协同关闭时(forCollab=%v)不应注入 %s", forCollab, n)
+			}
+		}
+		// plan 本来就只给主对话(collabMainOnlyTools),协同侧看不到与协同开关无关
+		if !forCollab && !got["plan"] {
+			t.Error("协同关闭不应影响非协同工具 plan")
+		}
+	}
+}
+
 func TestCollabInheritsStreamModel(t *testing.T) {
 	a := newCollabTestApp(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

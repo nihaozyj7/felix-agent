@@ -86,6 +86,7 @@ func builtinSchemasCached(view agent.ToolView) []map[string]any {
 // toolSchemasFor 组装工具 schema。forCollab 表示调用方是协同 agent:
 // 两侧能看到的协同工具不同(主对话不该看到 agent_ask/agent_report,
 // 协同 agent 不该看到派单类),两张表见 collab_run.go。
+// 用户设置「最大协同 agent 数」为 0(关闭协同)时,协同工具一律不注入 schema。
 func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab bool) []map[string]any {
 	cfg := a.loadSettings()
 	view := agent.ToolView{
@@ -95,6 +96,8 @@ func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab b
 	}
 	// OCR 工具默认关闭且要求引擎/模型已下载;未满足时对模型完全不可见。
 	ocrReady := cfg.OCREnabled && ocrAvailable()
+	// 协同关闭(CollabMaxAgents 0,归一化后不会为负):协同工具对模型完全不可见。
+	collabOff := cfg.CollabMaxAgents <= 0
 	tools := make([]map[string]any, 0)
 	for _, t := range builtinSchemasCached(view) {
 		name, _ := t["function"].(map[string]any)["name"].(string)
@@ -102,6 +105,9 @@ func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab b
 			continue
 		}
 		if name == "ocr" && !ocrReady {
+			continue
+		}
+		if collabOff && collabToolNames[name] {
 			continue
 		}
 		if forCollab && collabMainOnlyTools[name] {

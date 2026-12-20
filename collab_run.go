@@ -49,6 +49,16 @@ var collabAgentOnlyTools = map[string]bool{
 	"agent_ask": true, "agent_report": true,
 }
 
+// collabToolNames 全部协同工具(两侧并集,含两侧共用的 agent_transcript;
+// 不含 plan —— 那是主对话本来就有的工具,只是协同侧不可用)。
+// 用户设置「最大协同 agent 数」为 0(关闭协同)时,这些工具对模型完全不可见:
+// 不把 schema 发给模型,免得每轮空耗固定 token 与描述。
+var collabToolNames = map[string]bool{
+	"agent_spawn": true, "agent_send": true, "agent_retry": true, "agent_inbox": true,
+	"agent_transcript": true, "agent_stop": true, "agent_wait": true,
+	"agent_ask": true, "agent_report": true,
+}
+
 /* ---------------- 宿主适配 ---------------- */
 
 // collabHost 协同 agent 的宿主:包一层 App,只改动它与主对话不该共享的部分。
