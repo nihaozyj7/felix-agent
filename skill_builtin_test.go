@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,39 +90,43 @@ func TestLoadSkillBodyExpandsSkillDir(t *testing.T) {
 	}
 }
 
-// 验证 coding 技能已退役:历史版本(含最后一份 V8)在未编辑时连同旧子技能/ANALYSIS.md
-// 一起清理;用户编辑过的保留。
+// 验证 coding 技能已退役:历史摘要表登记齐全,且未编辑过的旧目录连同旧子技能/
+// ANALYSIS.md 一起清理;用户编辑过的保留。
 func TestCodingSkillRetired(t *testing.T) {
-	legacy := retiredBuiltinSkills["coding"]
-	if len(legacy) == 0 {
-		t.Fatal("retiredBuiltinSkills 应记录 coding 的历史正文,否则老用户旧技能无法清理")
+	legacy := retiredBuiltinSkillHashes["coding"]
+	if len(legacy) != 9 {
+		t.Fatalf("retiredBuiltinSkillHashes 应登记 coding 的全部 9 份历史摘要,实际 %d 份", len(legacy))
 	}
-	for i, old := range legacy {
-		t.Run(fmt.Sprintf("v%d", i+1), func(t *testing.T) {
-			root := t.TempDir()
-			dir := filepath.Join(root, "coding")
-			if err := os.MkdirAll(filepath.Join(dir, "new-project"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "ANALYSIS.md"), []byte("old analysis"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "new-project", "SKILL.md"), []byte("old sub"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			ensureBuiltinSkillsIn(root)
-			if _, err := os.Stat(dir); err == nil {
-				t.Error("未编辑过的旧 coding 技能目录应被整体清理")
-			}
-		})
+	for i, h := range legacy {
+		if !isSkillHashHex(h) {
+			t.Fatalf("coding 第 %d 份历史摘要不是 64 位小写十六进制: %q", i+1, h)
+		}
 	}
 
-	// 用户编辑过 → 保留原样
+	// 机制验证:磁盘内容摘要命中历史表 → 整体清理(用合成正文,不依赖已删除的旧文本)
 	root := t.TempDir()
 	dir := filepath.Join(root, "coding")
+	if err := os.MkdirAll(filepath.Join(dir, "new-project"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "---\nname: coding\n---\n旧正文\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ANALYSIS.md"), []byte("old analysis"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new-project", "SKILL.md"), []byte("old sub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	retireBuiltinSkillsFrom(root, map[string][]string{"coding": {skillTextHash(old)}})
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("未编辑过的旧 coding 技能目录应被整体清理")
+	}
+
+	// 用户编辑过(摘要不命中历史表)→ 保留原样
+	root = t.TempDir()
+	dir = filepath.Join(root, "coding")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +134,7 @@ func TestCodingSkillRetired(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(custom), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ensureBuiltinSkillsIn(root)
+	retireBuiltinSkillsFrom(root, map[string][]string{"coding": {skillTextHash(old)}})
 	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		t.Fatalf("用户编辑过的技能不应被删除: %v", err)
@@ -155,39 +158,42 @@ func TestExploreSkillRetired(t *testing.T) {
 	if _, ok := builtinSkills["explore"]; ok {
 		t.Fatal("builtinSkills 不应再包含 explore")
 	}
-	if _, ok := retiredBuiltinSkills["explore"]; !ok {
-		t.Fatal("retiredBuiltinSkills 应记录 explore 的历史正文以便清理")
+	if _, ok := retiredBuiltinSkillHashes["explore"]; !ok {
+		t.Fatal("retiredBuiltinSkillHashes 应记录 explore 的历史摘要以便清理")
 	}
 }
 
 // 验证 video 技能已退役:用户认为视频能力交给第三方技能更灵活,不再内置。
-// 三份曾自动落地的正文都要登记,否则老用户本机那份会残留成幽灵技能。
+// 三份曾自动落地的正文摘要都要登记,否则老用户本机那份会残留成幽灵技能。
 func TestVideoSkillRetired(t *testing.T) {
-	legacy := retiredBuiltinSkills["video"]
+	legacy := retiredBuiltinSkillHashes["video"]
 	if len(legacy) != 3 {
-		t.Fatalf("retiredBuiltinSkills 应登记 video 的全部 3 份历史正文,实际 %d 份", len(legacy))
+		t.Fatalf("retiredBuiltinSkillHashes 应登记 video 的全部 3 份历史摘要,实际 %d 份", len(legacy))
 	}
-	for i, old := range legacy {
-		if !strings.Contains(old, "name: video") {
-			t.Fatalf("第 %d 份历史正文不是 video 技能", i+1)
-		}
-		root := t.TempDir()
-		dir := filepath.Join(root, "video")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		ensureBuiltinSkillsIn(root)
-		if _, err := os.Stat(dir); err == nil {
-			t.Errorf("未编辑过的第 %d 版 video 技能应被清理", i+1)
+	for i, h := range legacy {
+		if !isSkillHashHex(h) {
+			t.Fatalf("video 第 %d 份历史摘要不是 64 位小写十六进制: %q", i+1, h)
 		}
 	}
 
-	// 用户编辑过 → 保留原样
+	// 机制验证:未编辑过的旧 video 目录被整体清理
+	old := "---\nname: video\ndescription: 旧版\n---\n旧正文\n"
 	root := t.TempDir()
 	dir := filepath.Join(root, "video")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	retireBuiltinSkillsFrom(root, map[string][]string{"video": {skillTextHash(old)}})
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("未编辑过的旧 video 技能应被清理")
+	}
+
+	// 用户编辑过 → 保留原样
+	root = t.TempDir()
+	dir = filepath.Join(root, "video")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +201,7 @@ func TestVideoSkillRetired(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(custom), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ensureBuiltinSkillsIn(root)
+	retireBuiltinSkillsFrom(root, map[string][]string{"video": {skillTextHash(old)}})
 	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		t.Fatalf("用户编辑过的技能不应被删除: %v", err)
@@ -205,20 +211,21 @@ func TestVideoSkillRetired(t *testing.T) {
 	}
 }
 
-// 退役清理:未编辑过的旧技能文件被删除;用户编辑过的保留。
+// 退役清理:未编辑过的旧技能文件被删除;用户编辑过的保留;换行差异不误判。
 func TestRetireBuiltinSkill(t *testing.T) {
 	root := t.TempDir()
-	legacy := retiredBuiltinSkills["explore"][0]
+	legacy := "---\nname: explore\n---\n旧版正文\n"
+	table := map[string][]string{"explore": {skillTextHash(legacy)}}
 
-	// 1) 内容与历史内置版本一致 → 删除
+	// 1) 内容摘要命中历史版本(即使换行是 CRLF、首尾多空白)→ 删除
 	dir := filepath.Join(root, "explore")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(legacy), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("\r\n  "+strings.ReplaceAll(legacy, "\n", "\r\n")+"  \r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ensureBuiltinSkillsIn(root)
+	retireBuiltinSkillsFrom(root, table)
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatal("未编辑过的旧 explore 技能应被清理")
 	}
@@ -231,7 +238,7 @@ func TestRetireBuiltinSkill(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(custom), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ensureBuiltinSkillsIn(root)
+	retireBuiltinSkillsFrom(root, table)
 	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		t.Fatalf("用户编辑过的技能不应被删除: %v", err)
@@ -241,9 +248,34 @@ func TestRetireBuiltinSkill(t *testing.T) {
 	}
 
 	// 3) 幂等:再跑一次不出错、不误删
-	ensureBuiltinSkillsIn(root)
+	retireBuiltinSkillsFrom(root, table)
 	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
 		t.Fatalf("重复执行应保持用户技能: %v", err)
+	}
+}
+
+// 历史摘要表本身的自检:全部是规范的 64 位小写十六进制、同一技能内不重复
+// (写成大写或少一位会静默永不命中)。同时把当前内置正文的摘要打进日志,
+// 以后改正文时直接 `go test -run TestBuiltinSkillLegacyHashes -v` 抄走旧版的摘要追加进表。
+func TestBuiltinSkillLegacyHashes(t *testing.T) {
+	check := func(table string, m map[string][]string) {
+		for name, hashes := range m {
+			seen := map[string]bool{}
+			for _, h := range hashes {
+				if !isSkillHashHex(h) {
+					t.Errorf("%s[%s] 有非法摘要 %q", table, name, h)
+				}
+				if seen[h] {
+					t.Errorf("%s[%s] 摘要重复: %s", table, name, h)
+				}
+				seen[h] = true
+			}
+		}
+	}
+	check("builtinSkillLegacyHashes", builtinSkillLegacyHashes)
+	check("retiredBuiltinSkillHashes", retiredBuiltinSkillHashes)
+	for name, content := range builtinSkills {
+		t.Logf("当前内置正文摘要 %s = %s(以此为准;改正文前先把旧版摘要追加进 builtinSkillLegacyHashes)", name, skillTextHash(content))
 	}
 }
 

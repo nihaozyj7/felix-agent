@@ -237,7 +237,7 @@ npm run dev        # 浏览器打开 http://localhost:5173
 
 扫描优先级从低到高:默认目录(AppData,永远扫描)→ 用户添加目录 → 工作区 `skills/`(同名后者覆盖前者);`DisabledSkills` 过滤停用。扫描结果以「名称 + 描述」一行式索引注入 system prompt(≤4000 字符,正文永不进前缀),模型用 `use_skill` 按需加载正文到当前回合。
 
-内置技能(`builtinSkills`,内容来自 `assets/skills/<名称>/`(经 `//go:embed` 嵌入整个目录),启动时落地到默认目录)。落地规则:**未编辑才升级**——文件不存在则创建;内容等于某个历史内置版本(用户从未编辑)则覆盖为新版;用户改过的一律保留。历史正文记在 `skill_builtin_legacy.go`(`builtinSkillLegacy`),每次改内置正文都要把旧版追加进去,否则老用户本机那份永远停在旧版;附属文件同理,旧版记在同文件的 `builtinSkillExtraLegacy`(按「技能名 → 文件名」索引,漏记就只对全新安装生效)。
+内置技能(`builtinSkills`,内容来自 `assets/skills/<名称>/`(经 `//go:embed` 嵌入整个目录),启动时落地到默认目录)。落地规则:**未编辑才升级**——文件不存在则创建;内容摘要命中某个历史内置版本(用户从未编辑)则覆盖为新版;用户改过的一律保留。历史版本不存原文,只存 `skillTextHash` 摘要(`sameSkillText` 归一化换行与首尾空白后的 sha256):`skill.go` 的 `builtinSkillLegacyHashes` 记现役技能,`retiredBuiltinSkillHashes` 记已退役技能。**每次改 `assets/skills/` 下的正文前,把旧正文的摘要追加进对应切片**,否则老用户本机那份永远停在旧版(或退役后清理不掉)。附属文件同理,目前两名内置技能均无此需求(`builtinSkillExtras` 为空)。
 
 同目录下除 `SKILL.md` 外的文件是**附属资源**:不进技能索引、也不会被 `use_skill` 加载,只在正文里用占位符 `{{SKILL_DIR}}` 引用——`loadSkillBody` 加载正文时把它展开成该技能所在目录的绝对路径,源文件因此保持路径无关、可随二进制分发,模型拿到的则是可直接 `read` 的现成地址。
 
@@ -245,11 +245,11 @@ npm run dev        # 浏览器打开 http://localhost:5173
 - `existing-project`:现有项目的探索与就地遵守指引(读说明书/找命令真凭据/摸骨架/找同类实现/影响面/不顺手重构),验证口径收窄为“只跑与改动相关的验证,完整 e2e/全量门禁/发布构建仅在用户要求交付或项目规范明确要求时执行”;
 - **`plan` 工具**(非技能):动作 `set/check/get/clear`,宿主原子写工作区 `plan.md` 并校验;`prompts/default.md` 的 `tool.plan` 段承载何时建清单与拆分原则(歧义写 assume、原子条目、否定项/差异项单列、依赖排序、未验证项单列)。
 
-> **`coding` 已退役并拆分**(2026):原 `coding/SKILL.md`、`coding/ANALYSIS.md` 与嵌套子技能目录拆成上面的两个独立一级技能;`retiredBuiltinSkills["coding"]` 登记全部历史版本(含 V8),未编辑过的旧 `coding/` 目录(连同旧子技能与 ANALYSIS.md)会被整体清理,用户编辑过的保留。
+> **`coding` 已退役并拆分**(2026):原 `coding/SKILL.md`、`coding/ANALYSIS.md` 与嵌套子技能目录拆成上面的两个独立一级技能;`retiredBuiltinSkillHashes["coding"]` 登记 9 份历史摘要,未编辑过的旧 `coding/` 目录(连同旧子技能与 ANALYSIS.md)会被整体清理,用户编辑过的保留。
 
-> **`video` 已退役**(2026):用户认为视频制作交给第三方技能更灵活,不再内置。三份曾自动落地的正文登记在 `skill_builtin_legacy_video.go` 并接入 `retiredBuiltinSkills["video"]`,未编辑过的旧 `skills/video` 目录会被整体清理,用户改过的保留。
+> **`video` 已退役**(2026):用户认为视频制作交给第三方技能更灵活,不再内置。3 份曾自动落地的正文摘要登记在 `retiredBuiltinSkillHashes["video"]`,未编辑过的旧 `skills/video` 目录会被整体清理,用户改过的保留。
 
-> **`explore` 已退役**(2026):其纪律改为**常驻 system prompt**(见下方「记忆」段的探索纪律),技能本体移入 `retiredBuiltinSkills`。理由来自 promptlab 实测:纪律常驻后若仍保留技能,`prompt tokens +2.5%`、**首动作合规率从 100% 掉到 50%**(一半会话把首个动作花在 `use_skill` 上),等于重复计费。退役清理只删除「内容与历史内置正文完全一致」的文件(用户从未编辑),用户改过的一律保留、可在设置界面手动停用。
+> **`explore` 已退役**(2026):其纪律改为**常驻 system prompt**(见下方「记忆」段的探索纪律),技能本体移入 `retiredBuiltinSkillHashes`。理由来自 promptlab 实测:纪律常驻后若仍保留技能,`prompt tokens +2.5%`、**首动作合规率从 100% 掉到 50%**(一半会话把首个动作花在 `use_skill` 上),等于重复计费。退役清理只删除「摘要命中历史版本」的文件(用户从未编辑),用户改过的一律保留、可在设置界面手动停用。
 
 > 探索纪律是「子代理收益」的提示词实现:要解决的真实痛点是「回答一个问题需要读十几个文件,而答案只有几百字」。这些文件细节若留在主上下文里会持续占用后续每一轮的预算,子代理通过独立上下文隔离它们;而探索纪律用「工具调用留过程、回复只留结论」达到同样的**信息压缩**效果,不引入嵌套循环、独立用量口径与事件隔离等复杂度。
 >

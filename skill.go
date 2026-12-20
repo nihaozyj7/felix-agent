@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -67,7 +69,7 @@ var builtinSkillAssets embed.FS
 // 显示 use_skill 按需加载要多一次完整往返(约 4k token),而同样纪律常驻 system prompt
 // 只需正文 token × 轮数;常驻后若仍保留技能,实测 prompt tokens +2.5%、首动作合规率
 // 从 100% 掉到 50%(一半会话把首个动作花在 use_skill 上)。故纪律已并入提示词文件
-// 的 base 片段(常驻 system prompt),技能本体移到 retiredBuiltinSkills 做清理。
+// 的 base 片段(常驻 system prompt),技能本体按文本摘要做退役清理。
 var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。
@@ -113,32 +115,68 @@ func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 	return skills, extras
 }
 
-// retiredBuiltinSkills 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文列表。
+// skillTextHash 技能文本的内容摘要,是「这份文件还是不是应用当初写出的那一版」的唯一判据。
 //
-// 退役不等于「用户手里的文件凭空消失」:清理规则是仅当文件内容与某个历史正文完全一致
+// 为什么用摘要而不是存历史正文原文:改一次内置正文就要把被替换的旧正文整份留在代码里,
+// 越攒越大、还容易被人顺手改;摘要只有 64 个十六进制字符,历史版本可以无限追加。
+// 语义与旧的「和某份历史正文逐字相等」完全等价——同样先按 sameSkillText 归一化
+// (统一换行、去首尾空白),再取 sha256。
+func skillTextHash(s string) string {
+	sum := sha256.Sum256([]byte(sameSkillText(s)))
+	return hex.EncodeToString(sum[:])
+}
+
+// builtinSkillLegacyHashes 内置技能正文的历史版本摘要:技能名 → 曾由本应用自动写出的正文的
+// skillTextHash 列表。
+//
+// 用途:让「内置正文升级」能到达老用户。writeBuiltinFile 只在磁盘内容的摘要等于某个历史
+// 版本(即用户从未编辑)时才覆盖为新版;用户改过的一律保留原样。
+//
+// 维护约定:每次修改 assets/skills/<名称>/SKILL.md 时,把被替换掉的旧正文的
+// skillTextHash 追加到对应切片(旧的在前),否则老用户本机那份会永远停在旧版。
+// 取摘要的办法见内置技能相关测试(会打印当前正文摘要)。
+var builtinSkillLegacyHashes = map[string][]string{
+	// 两个技能各登记 1 份历史摘要:「精简内置技能，按任务影响面探索和验证」(59414f6) 之前那一版。
+	// 现在这两份是首次落地以来的第 2 版,之后再改正文就把当前版摘要追加在后面。
+	"new-project": {
+		"09999dc5cb6867f9d31440552c4e69b9eda190c07d962b687ce91502a5295888",
+	},
+	"existing-project": {
+		"faa681c1280d444be513468f533c1552c9f60bb8330536b8bd7109e10f71a75e",
+	},
+}
+
+// retiredBuiltinSkillHashes 已退役的内置技能:技能名 → 曾由应用自动写入的历史正文的摘要列表。
+//
+// 退役不等于「用户手里的文件凭空消失」:清理规则是仅当磁盘内容的摘要命中某个历史版本
 // (即用户从未编辑)时才删除该技能目录;用户改动过的一律保留,并可在设置界面手动停用。
 //
 // 退役记录:
 //   - explore 的退役理由见 builtinSkills 上方注释与 docs/promptlab/README.md:
 //     纪律已常驻 system prompt,再用 use_skill 加载属于重复计费。
 //   - coding 已拆分为 new-project / existing-project 两个独立技能,plan.md 约定迁入
-//     plan 工具;历史版本全部登记在此,未编辑过的旧 coding 目录(含旧子技能与 ANALYSIS.md)
-//     会被整体清理。
-//   - video 已退役(用户要求):视频制作交给第三方技能更灵活,不再内置;三份历史正文
-//     见 skill_builtin_legacy_video.go。
-const exploreSkillLegacy = "---\n" +
-	"name: explore\n" +
-	"description: 代码库探索与信息压缩协议。当问题需要先读多个文件才能回答(如「这个功能在哪实现」「这个函数被谁调用」「这个报错可能来自哪里」「这个配置项怎么生效」),或需要摸清陌生项目/模块结构时,务必先用 use_skill 加载本技能。\n" +
-	"---\n" +
-	"# 探索纪律\n" +
-	"\n" +
-	"- 先用 grep / glob 定位,再 read 传 start_line/end_line 只读命中区间;不要整读文件。\n" +
-	"- 回复只写结论(尽量 ≤10 行),每条带「文件:行号」;不复述代码原文,不列举读过的文件。\n"
-
-var retiredBuiltinSkills = map[string][]string{
-	"explore": []string{exploreSkillLegacy},
-	"coding":  []string{codingSkillV1, codingSkillV2, codingSkillV3, codingSkillV4, codingSkillV2Edited, codingSkillV5, codingSkillV6, codingSkillV7, codingSkillV8},
-	"video":   []string{videoSkillV1, videoSkillV2, videoSkillV3},
+//     plan 工具;历史上写出过的 9 份正文(含用户手改后仍被本应用收录的 V2Edited)全部登记在此,
+//     未编辑过的旧 coding 目录(含旧子技能与 ANALYSIS.md)会被整体清理。
+//   - video 已退役(用户要求):视频制作交给第三方技能更灵活,不再内置;3 份历史正文的
+//     摘要如下。
+var retiredBuiltinSkillHashes = map[string][]string{
+	"explore": {"827b2f528b1ed75d2b87ac7684544a1e4e82cf5239bdb0fa323d1db257515f88"},
+	"coding": {
+		"b2445df99a9061513c2d51ea36564267948f7d642cdad535150cf43b2fceb38a", // V1 初版
+		"b4cfff00edf9f49ef7987f900ea9dbd423cbb741ba9dcf04bc32044e3dc59942", // V2 需求登记循环
+		"09ac83c65c02a13d81eb637aae8a1b0ef62e455945f6283e106c0bc04b978be6", // V3 加最小实现阶梯
+		"3dcd1b595c54db94e33f9423c4a6c8f1831917f6c086050b4c7afd85927a9caa", // V4 分项目类型
+		"aff3ccc8ed1e06e3e101574300cde1752e764c33a2a900ad4ed74e0055b23c30", // V2Edited 用户手改版
+		"f24b059e0f36c5cb02d626265e37f11872e21f911556513398ba55d317f0fdb5", // V5 拆子技能
+		"dcdf7e8e4b2d1ca4246e45bd416ce89b769031f550b400ead763a5d03188388b", // V6 验证两档化
+		"4b60a7efd781558474412b4c47ff4b9c155f0fddf7f1d143a4ee60f2e7e52efa", // V7 收尾自动删 plan
+		"577c30d70cabdaed4328357b4f80e319eb2a766190b9c1e7d75f30accecdc613", // V8 退役前最后一份
+	},
+	"video": {
+		"f6978acda5869340cfcaf0a07eb8889656c53f378893b63edf19a248a0665562",
+		"0c7c3979df1b048cd78beb3239c9d13d5c76468e19486c11560c2da7d873841f",
+		"6ae09822527f13592b9b566889b6612e1c05b3334ceff78321f126198e47ec65",
+	},
 }
 
 // ensureBuiltinSkills 确保内置技能已落地到默认 skill 目录(仅文件不存在时创建)。
@@ -155,9 +193,9 @@ func ensureBuiltinSkillsIn(root string) {
 	}
 	for name, content := range builtinSkills {
 		dir := filepath.Join(root, filepath.FromSlash(name))
-		writeBuiltinFile(filepath.Join(dir, "SKILL.md"), []byte(content), builtinSkillLegacy[name])
+		writeBuiltinFile(filepath.Join(dir, "SKILL.md"), []byte(content), builtinSkillLegacyHashes[name])
 		for file, data := range builtinSkillExtras[name] {
-			writeBuiltinFile(filepath.Join(dir, file), data, builtinSkillExtraLegacy[name][file])
+			writeBuiltinFile(filepath.Join(dir, file), data, nil)
 		}
 	}
 	retireBuiltinSkillsIn(root)
@@ -166,27 +204,20 @@ func ensureBuiltinSkillsIn(root string) {
 // writeBuiltinFile 落地一个内置文件:
 //   - 不存在 → 创建;
 //   - 存在且内容与当前内置一致 → 跳过;
-//   - 存在且内容等于某个历史内置版本(用户从未编辑)→ 升级为新版;
+//   - 存在且内容摘要等于某个历史内置版本(用户从未编辑)→ 升级为新版;
 //   - 其余 → 保留用户内容,不覆盖。
 //
 // 落盘走 atomicWriteFile:半截 SKILL.md 会被技能索引当成用户改过的正文原样读走。
 //
-// 第三个分支是「内置正文改了但对老用户不生效」的解法:历史正文记在
-// builtinSkillLegacy 里,只要有旧版快照就能识别「未编辑」并完成升级。
-func writeBuiltinFile(path string, data []byte, legacy []string) {
+// 第三个分支是「内置正文改了但对老用户不生效」的解法:历史版本摘要记在
+// builtinSkillLegacyHashes 里,只要磁盘内容命中某个历史摘要就说明用户没动过,可以升级。
+func writeBuiltinFile(path string, data []byte, legacyHashes []string) {
 	if cur, err := os.ReadFile(path); err == nil {
-		current := sameSkillText(string(cur))
-		if current == sameSkillText(string(data)) {
+		current := skillTextHash(string(cur))
+		if current == skillTextHash(string(data)) {
 			return // 已是最新
 		}
-		upgradable := false
-		for _, old := range legacy {
-			if current == sameSkillText(old) {
-				upgradable = true
-				break
-			}
-		}
-		if !upgradable {
+		if !matchesSkillHash(current, legacyHashes) {
 			return // 用户编辑过,尊重原样
 		}
 	}
@@ -205,28 +236,27 @@ func sameSkillText(s string) string {
 	return strings.TrimSpace(normalizeEOL(s))
 }
 
-// retireBuiltinSkillsIn 清理已退役的内置技能:仅当文件内容与历史内置正文完全一致
+// retireBuiltinSkillsIn 清理已退役的内置技能:仅当磁盘内容的摘要命中某个历史版本
 // (用户从未编辑)时删除其目录,避免残留技能继续占用索引、诱导模型多跑一次 use_skill。
 // 用户编辑过的内容一律保留。
 func retireBuiltinSkillsIn(root string) {
+	retireBuiltinSkillsFrom(root, retiredBuiltinSkillHashes)
+}
+
+// retireBuiltinSkillsFrom 按给定的「技能名 → 历史摘要」表做退役清理
+// (带参以便测试用合成摘要验证机制)。
+func retireBuiltinSkillsFrom(root string, legacy map[string][]string) {
 	if root == "" {
 		return
 	}
-	for name, legacy := range retiredBuiltinSkills {
+	for name, hashes := range legacy {
 		dir := filepath.Join(root, name)
 		path := filepath.Join(dir, "SKILL.md")
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue // 不存在:无需清理
 		}
-		edited := true
-		for _, old := range legacy {
-			if sameSkillText(string(data)) == sameSkillText(old) {
-				edited = false
-				break
-			}
-		}
-		if edited {
+		if !matchesSkillHash(skillTextHash(string(data)), hashes) {
 			continue // 用户编辑过,保留
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -235,6 +265,30 @@ func retireBuiltinSkillsIn(root string) {
 		}
 		log.Printf("已退役内置技能 %s", name)
 	}
+}
+
+// matchesSkillHash 判断文本摘要是否命中某个历史版本摘要。
+func matchesSkillHash(hash string, legacyHashes []string) bool {
+	for _, old := range legacyHashes {
+		if hash == old {
+			return true
+		}
+	}
+	return false
+}
+
+// isSkillHashHex 校验一个摘要是不是 skillTextHash 的规范输出(64 位小写十六进制)。
+// 历史摘要表是手写维护的,写成大写/少一位就会静默永不命中,测试用这个先兜一层。
+func isSkillHashHex(h string) bool {
+	if len(h) != sha256.Size*2 {
+		return false
+	}
+	for _, c := range h {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
 }
 
 // skillRoots 返回全部 skill 扫描目录,按优先级从低到高排列:
