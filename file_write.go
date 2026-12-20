@@ -22,6 +22,12 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if info, err := os.Stat(path); err == nil {
 		perm = info.Mode().Perm()
 	}
+	return stageFile(path, data, perm, func(tmp string) error { return os.Rename(tmp, path) })
+}
+
+// stageFile 在同目录落盘并设置权限后再提交。普通写入直接改名;
+// write/edit 在提交点复核版本和路径,不把临时文件的写入时间算进检查后的窗口。
+func stageFile(path string, data []byte, perm os.FileMode, commit func(string) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".felix-tmp-*")
 	if err != nil {
@@ -50,9 +56,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmpName, perm); err != nil {
 		return err
 	}
-	// 覆盖式改名(POSIX 原子;Windows 由 Go 走 MOVEFILE_REPLACE_EXISTING,
-	// 目标被其他进程独占时会失败并保留原文件,同样不会损坏数据)
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := commit(tmpName); err != nil {
 		return err
 	}
 	tmpName = ""

@@ -15,6 +15,10 @@ func convCtx(conv string) context.Context {
 	return context.WithValue(context.Background(), agent.ConvIdKey, conv)
 }
 
+func dedupRead(ctx context.Context, full string, start, end int, body string) string {
+	return dedupReadPage(ctx, full, readRange{start: start, end: end, column: 1, numbered: start > 0 || end > 0}, false, textPage{body: body})
+}
+
 // TestDedupReadRepeat 同一文件同一区间第二次读取回一行提示,第三次恢复全文
 // (只提示一次,避免上文被清理后模型反复读到占位)。
 func TestDedupReadRepeat(t *testing.T) {
@@ -93,14 +97,21 @@ func TestForgetReads(t *testing.T) {
 	ctx := convCtx("conv-4")
 	body := strings.Repeat("x", 600)
 	dedupRead(ctx, f, 0, 0, body)
-	forgetReads(ctx)
+	forgetReadPath(ctx, f)
 	if got := dedupRead(ctx, f, 0, 0, body); got != body {
 		t.Fatalf("写操作后应返回全文, got %q", got)
+	}
+	// 同对话其它路径不受影响
+	otherPath := filepath.Join(dir, "e.go")
+	dedupRead(ctx, otherPath, 0, 0, body)
+	forgetReadPath(ctx, f)
+	if got := dedupRead(ctx, otherPath, 0, 0, body); !strings.Contains(got, "读取结果未变化") {
+		t.Fatalf("其它路径的记录不应被清掉, got %q", got)
 	}
 	// 其它对话的记录不受影响
 	other := convCtx("conv-5")
 	dedupRead(other, f, 0, 0, body)
-	forgetReads(ctx)
+	forgetReadPath(ctx, f)
 	if got := dedupRead(other, f, 0, 0, body); !strings.Contains(got, "读取结果未变化") {
 		t.Fatalf("别的对话的记录不应被清掉, got %q", got)
 	}

@@ -172,17 +172,13 @@ func TestEditTool(t *testing.T) {
 		t.Errorf("replace_all 应全部替换,got %q", got)
 	}
 
-	// 多处匹配且未指定 replace_all → 默认只替换第一处
+	// 同一行内多个匹配也不能默认选第一处。
 	write("notes.txt", "x x")
-	out, err = callTool(t, "edit", ws, map[string]any{"path": "notes.txt", "old": "x", "new": "y"})
-	if err != nil {
-		t.Fatalf("多处匹配默认替换第一处应成功,got %v", err)
+	if _, err := callTool(t, "edit", ws, map[string]any{"path": "notes.txt", "old": "x", "new": "y"}); err == nil {
+		t.Fatal("多处匹配未拒绝")
 	}
-	if !strings.Contains(out, "已替换 1 处") {
-		t.Errorf("应报告替换 1 处,got: %s", out)
-	}
-	if got := read("notes.txt"); got != "y x" {
-		t.Errorf("默认应只替换第一处,got %q", got)
+	if got := read("notes.txt"); got != "x x" {
+		t.Errorf("多处匹配不应改文件,got %q", got)
 	}
 
 	// old 未找到报错

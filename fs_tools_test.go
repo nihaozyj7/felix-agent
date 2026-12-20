@@ -257,7 +257,90 @@ func TestGlobCancelledReturnsQuickly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("取消不应报错: %v", err)
 	}
-	if !strings.Contains(out, "未找到匹配") {
-		t.Fatalf("已取消的请求应立即返回空结果: %s", out)
+	if !strings.Contains(out, "已取消") || strings.Contains(out, "a.go") {
+		t.Fatalf("已取消的请求不能当成完整零命中: %s", out)
+	}
+}
+
+func TestDiscoveryContracts(t *testing.T) {
+	ws := t.TempDir()
+	writeTestFile(t, filepath.Join(ws, ".gitignore"), []byte("ignored/\n"))
+	for _, f := range []string{"ignored/invisible.go", "src/a.go", "src/b.go"} {
+		writeTestFile(t, filepath.Join(ws, f), []byte("needle"))
+	}
+	for _, name := range []string{"ls", "glob", "grep"} {
+		root := "dir"
+		if name == "ls" {
+			root = "path"
+		}
+		for _, bad := range []string{"missing", "src/a.go"} {
+			pattern := "needle"
+			if name == "glob" {
+				pattern = "**"
+			}
+			if _, err := callTool(t, name, ws, map[string]any{root: bad, "pattern": pattern}); err == nil {
+				t.Errorf("%s 未拒绝 %s", name, bad)
+			}
+		}
+		args := map[string]any{"depth": -1}
+		switch name {
+		case "glob":
+			args["pattern"] = "**/*.go"
+		case "grep":
+			args["pattern"] = "needle"
+		}
+		out, err := callTool(t, name, ws, args)
+		if err != nil || strings.Contains(out, "invisible.go") || !strings.Contains(out, "src/a.go") {
+			t.Errorf("%s 忽略规则: %s %v", name, out, err)
+		}
+	}
+	for _, tc := range []struct{ name, key string }{{"ls", "filter"}, {"glob", "pattern"}, {"grep", "include"}, {"grep", "exclude"}} {
+		args := map[string]any{"pattern": "needle"}
+		args[tc.key] = "[abc"
+		if _, err := callTool(t, tc.name, ws, args); err == nil {
+			t.Errorf("%s.%s 接受非法模式", tc.name, tc.key)
+		}
+	}
+}
+
+func TestListingPagination(t *testing.T) {
+	ws := t.TempDir()
+	for _, f := range []string{"a/x.go", "b.go"} {
+		writeTestFile(t, filepath.Join(ws, f), []byte("x"))
+	}
+	for _, name := range []string{"ls", "glob"} {
+		args := map[string]any{"limit": 1}
+		if name == "ls" {
+			args["filter"] = "*.go"
+			args["depth"] = -1
+		} else {
+			args["pattern"] = "**"
+			args["type"] = "file"
+		}
+		first, err := callTool(t, name, ws, args)
+		if err != nil || !strings.Contains(first, "a/x.go") || !strings.Contains(first, "offset=1") {
+			t.Fatalf("%s 首页 %s %v", name, first, err)
+		}
+		args["offset"] = 1
+		second, err := callTool(t, name, ws, args)
+		if err != nil || !strings.Contains(second, "b.go") || strings.Contains(second, "a/x.go") {
+			t.Fatalf("%s 第二页 %s %v", name, second, err)
+		}
+	}
+	p := listingPage{offset: 20000, total: 20000}
+	if !p.count() || p.total != 20001 {
+		t.Fatal("计数上限阻止翻页")
+	}
+}
+
+func TestFileToolPromptContracts(t *testing.T) {
+	for _, name := range []string{"ls", "read", "grep", "glob", "edit", "write"} {
+		if strings.TrimSpace(builtinPromptDefault("tool."+name)) == "" {
+			t.Errorf("%s 没有默认工具描述", name)
+		}
+		params := registeredParams(t, name)
+		if len(params.Properties) == 0 {
+			t.Errorf("%s 没有有效参数", name)
+		}
 	}
 }

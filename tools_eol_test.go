@@ -79,13 +79,11 @@ func TestApplyReplaceEOL(t *testing.T) {
 			wantRepl:  1,
 		},
 		{
-			name:      "多处匹配默认只换第一处",
-			content:   "a\na\na\n",
-			old:       "a",
-			new:       "b",
-			wantOut:   "b\na\na\n",
-			wantMatch: 3,
-			wantRepl:  1,
+			name:    "多处匹配默认拒绝",
+			content: "a\na\na\n",
+			old:     "a",
+			new:     "b",
+			wantErr: true,
 		},
 		{
 			name:       "replace_all 全部替换(CRLF 保持)",

@@ -67,11 +67,16 @@ func TestEditToolLooseMatchHint(t *testing.T) {
 	if err := os.WriteFile(full, []byte(orig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := callTool(t, "edit", ws, map[string]any{
+	args := map[string]any{
 		"path": "a.go",
 		"old":  "func a() {\n\treturn\n}",
 		"new":  "func b() {}",
-	})
+	}
+	if _, err := callTool(t, "edit", ws, args); err == nil || !strings.Contains(err.Error(), "宽松") || readFileString(t, full) != orig {
+		t.Fatalf("不应默认宽松写入: %v", err)
+	}
+	args["allow_trailing_space"] = true
+	out, err := callTool(t, "edit", ws, args)
 	if err != nil {
 		t.Fatalf("编辑应成功: %v", err)
 	}

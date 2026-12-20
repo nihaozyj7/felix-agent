@@ -41,8 +41,15 @@ func TestToolMutationRequiresExplicitString(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			params := registeredParams(t, tc.tool)
-			if !slices.Contains(params.Required, tc.field) || params.Properties[tc.field].Type != "string" {
-				t.Fatalf("%s 必须声明为必填字符串", tc.field)
+			if params.Properties[tc.field].Type != "string" {
+				t.Fatalf("%s 必须声明为字符串", tc.field)
+			}
+			// edit 的 old/new 与 edits 二选一,不能全列为顶层必填。
+			if tc.tool == "write" && !slices.Contains(params.Required, tc.field) {
+				t.Fatalf("%s 必须声明为必填", tc.field)
+			}
+			if tc.tool == "edit" && (slices.Contains(params.Required, tc.field) || params.Properties["edits"].MinItems != 1) {
+				t.Fatal("edit 必须允许改传非空 edits 数组")
 			}
 			ws := t.TempDir()
 			path := filepath.Join(ws, "x.txt")

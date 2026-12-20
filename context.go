@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"felix/agent"
 	"felix/ctxlog"
@@ -182,13 +183,14 @@ func dynamicHeadTail(s string) string {
 // 注意:此函数只影响「回填给模型」的内容;前端 tool_result 事件仍传完整结果。
 func (a *App) feedResult(convId, toolName string, args json.RawMessage, result string, err error) (text, cachePath string) {
 	started := time.Now()
+	resultChars := utf8.RuneCountInString(result)
 	defer func() {
-		ctxLogToolResult(convId, toolName, len([]rune(result)), len([]rune(text)), cachePath, err, started)
+		ctxLogToolResult(convId, toolName, resultChars, utf8.RuneCountInString(text), cachePath, err, started)
 	}()
 	if err != nil {
 		// 关键结果:失败输出是调试线索,不裁成一行;超过阈值落盘 + 预览
 		// (命令失败时错误类型在头部、输出细节在尾部 → 头尾预览,避免结论被截掉)
-		if len([]rune(result)) <= toolCacheThreshold {
+		if resultChars <= toolCacheThreshold {
 			return result, ""
 		}
 		return a.previewResult(convId, toolName, args, result, dynamicHeadTail(result))
@@ -197,11 +199,10 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	if toolName == "grep" || toolName == "ls" {
 		return result, ""
 	}
-	// read 是模型主动索取的文件内容,体积已由 readMaxChars 限住:这里若再套
-	// toolCacheThreshold(4000 字符)只会让它拿到预览 + 缓存路径,「一次读全文」
-	// 的意图永远落空。超出 readMaxChars 才走落盘 + 预览。
+	// read 自己按 readMaxChars 分页(已含版本、行号及续读位置),不再套通用预览阈值。
+	// 仅异常越界时保留落盘兜底。
 	if toolName == "read" {
-		if len([]rune(result)) <= readMaxChars {
+		if resultChars <= readMaxChars {
 			return result, ""
 		}
 		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
@@ -214,20 +215,20 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	// 搜索类结果以「一次性消费」为主(读完要点就不必再留正文):超过阈值同样落盘 + 头部预览,
 	// 模型需要原文时按路径 read 回来。
 	if isBuiltinMCPTool(toolName) {
-		if len([]rune(result)) <= toolCacheThreshold {
+		if resultChars <= toolCacheThreshold {
 			return result, ""
 		}
 		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
-	if (isShellTool(toolName) && isNoiseCommand(args) && len([]rune(result)) > noiseOutputChars) || isRepeatLineNoise(result) {
+	if (isShellTool(toolName) && isNoiseCommand(args) && resultChars > noiseOutputChars) || isRepeatLineNoise(result) {
 		if path, werr := writeToolCache(convId, toolName, args, result); werr == nil {
 			return fmt.Sprintf("(输出共 %d 行 / %d 字符,已省略。完整输出已保存: %s,确需查看可用 read 读取。)",
-				countLines(result), len([]rune(result)), path), path
+				countLines(result), resultChars, path), path
 		}
 	}
 	// 常规结果
-	if len([]rune(result)) <= toolCacheThreshold {
+	if resultChars <= toolCacheThreshold {
 		return result, ""
 	}
 	var preview string
