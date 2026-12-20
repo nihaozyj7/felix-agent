@@ -34,9 +34,10 @@ function fmtDur(s: ToolSeg): string {
 
 const name = computed(() => props.seg.label || toolLabel(props.seg.tool));
 
-/* ---------- 压缩上下文(虚拟工具卡片) ----------
- * 压缩子 agent 可能跑几分钟,卡片要能看出「正在做什么、做到哪」:
- * 运行中显示「3/5 段 · 42s」并每秒刷新,终态显示结论。 */
+/* ---------- 运行中计时 ----------
+ * 工具跑起来后每秒刷新「运行中 · 12 秒」:长耗时工具(命令、抓网页、压缩)才分得清
+ * 是在正常等待还是卡死。终态仍由 durMs 定格「完成 · 1 分 20 秒」,口径一致。
+ * 压缩卡片的计时另有进度(「压缩中 3/5 段 · 42s」),共用同一个 nowTick。 */
 const isCompact = computed(() => props.seg.tool === COMPACT_TOOL);
 const nowTick = ref(Date.now());
 let tickTimer: number | null = null;
@@ -48,11 +49,21 @@ const stopTick = () => {
 };
 watchEffect(() => {
   stopTick();
-  if (!isCompact.value || props.seg.status !== 'running') return;
+  if (props.seg.status !== 'running') return;
   nowTick.value = Date.now();
   tickTimer = window.setInterval(() => (nowTick.value = Date.now()), 1000);
 });
 onUnmounted(stopTick);
+/** 运行中已用毫秒(起始时间戳缺失时 null,只能显示老文案「运行中…」) */
+const runningMs = computed(() =>
+  typeof props.seg.ts === 'number' ? Math.max(0, nowTick.value - props.seg.ts) : null
+);
+/** 运行中文案:按整秒向下取整,与终态的「完成 · 1 分 20 秒」同一格式 */
+const runningText = computed(() => {
+  const ms = runningMs.value;
+  if (ms === null) return '运行中…';
+  return `运行中 · ${formatDuration(Math.floor(ms / 1000) * 1000)}`;
+});
 const compactSeconds = computed(() =>
   typeof props.seg.ts === 'number'
     ? compactRunSeconds({ startedAt: props.seg.ts, finished: false }, nowTick.value)
@@ -81,7 +92,7 @@ const stateText = computed(() => {
     return `完成 · ${fmtDur(props.seg)}`;
   }
   return props.seg.status === 'running'
-    ? '运行中…'
+    ? runningText.value
     : props.seg.status === 'done'
       ? `完成 · ${fmtDur(props.seg)}`
       : props.seg.status === 'denied'

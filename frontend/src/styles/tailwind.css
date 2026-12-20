@@ -777,7 +777,7 @@
   .step-preview {
     @apply flex-1 min-w-0 text-xs text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis;
   }
-  .step-meta { @apply flex-none text-[11px] text-text-secondary inline-flex items-center gap-1.5 whitespace-nowrap; }
+  .step-meta { @apply flex-none text-[11px] text-text-secondary inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums; }
   .step-meta .dot { @apply w-[7px] h-[7px] rounded-full flex-none; }
   .step-meta .dot.running { background: var(--status); animation: tpulse 1s infinite ease-in-out; }
   .step-meta .dot.done { background: var(--success); }
