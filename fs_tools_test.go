@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-/* ================= 递归遍历工具(ls / grep / glob)的取消与边界 ================= */
+/* ================= 递归遍历工具(ls / grep)的取消与边界 ================= */
 
 func writeTestFile(t *testing.T, path string, data []byte) {
 	t.Helper()
@@ -176,21 +176,21 @@ func TestLsFilterOffsetAndMeta(t *testing.T) {
 }
 
 // 触顶后仍继续遍历计数:结果里给出真实总数,模型才能判断是否还漏了文件。
-func TestGlobReportsRealTotal(t *testing.T) {
+func TestLSPathReportsRealTotal(t *testing.T) {
 	ws := t.TempDir()
 	const n = 1005
 	for i := 0; i < n; i++ {
 		writeTestFile(t, filepath.Join(ws, "src", fmt.Sprintf("f%05d.go", i)), []byte("package x"))
 	}
-	out, err := callTool(t, "glob", ws, map[string]any{"pattern": "**/*.go"})
+	out, err := callTool(t, "ls", ws, map[string]any{"filter": "**/*.go"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, fmt.Sprintf("共 %d 条匹配,本次列出前 1000 条", n)) {
+	if !strings.Contains(out, fmt.Sprintf("共 %d 项,本次列出第 1~1000 项", n)) {
 		t.Fatalf("应给出真实总数与本次条数: %s", out[:min(200, len(out))])
 	}
-	if !strings.Contains(out, "其余 5 条未列出") {
-		t.Fatalf("应说明剩余条数: %s", out[:min(300, len(out))])
+	if !strings.Contains(out, "offset=1000") {
+		t.Fatalf("应提供翻页位置: %s", out[:min(300, len(out))])
 	}
 }
 
@@ -243,17 +243,17 @@ func TestGrepCancelledReturnsQuickly(t *testing.T) {
 	}
 }
 
-func TestGlobCancelledReturnsQuickly(t *testing.T) {
+func TestLSPathCancelledReturnsQuickly(t *testing.T) {
 	ws := t.TempDir()
 	writeTestFile(t, filepath.Join(ws, "a.go"), []byte("package main"))
 
-	tool := findBuiltinTool("glob")
+	tool := findBuiltinTool("ls")
 	if tool == nil {
-		t.Fatal("glob 未注册")
+		t.Fatal("ls 未注册")
 	}
 	ctx, cancel := context.WithCancel(toolWorkspaceCtx(ws))
 	cancel()
-	out, err := tool.Handler(ctx, marshalArgs(t, map[string]any{"pattern": "**/*.go"}))
+	out, err := tool.Handler(ctx, marshalArgs(t, map[string]any{"filter": "**/*.go"}))
 	if err != nil {
 		t.Fatalf("取消不应报错: %v", err)
 	}
@@ -268,24 +268,21 @@ func TestDiscoveryContracts(t *testing.T) {
 	for _, f := range []string{"ignored/invisible.go", "src/a.go", "src/b.go"} {
 		writeTestFile(t, filepath.Join(ws, f), []byte("needle"))
 	}
-	for _, name := range []string{"ls", "glob", "grep"} {
+	for _, name := range []string{"ls", "grep"} {
 		root := "dir"
 		if name == "ls" {
 			root = "path"
 		}
 		for _, bad := range []string{"missing", "src/a.go"} {
 			pattern := "needle"
-			if name == "glob" {
-				pattern = "**"
-			}
 			if _, err := callTool(t, name, ws, map[string]any{root: bad, "pattern": pattern}); err == nil {
 				t.Errorf("%s 未拒绝 %s", name, bad)
 			}
 		}
 		args := map[string]any{"depth": -1}
 		switch name {
-		case "glob":
-			args["pattern"] = "**/*.go"
+		case "ls":
+			args["filter"] = "**/*.go"
 		case "grep":
 			args["pattern"] = "needle"
 		}
@@ -294,7 +291,7 @@ func TestDiscoveryContracts(t *testing.T) {
 			t.Errorf("%s 忽略规则: %s %v", name, out, err)
 		}
 	}
-	for _, tc := range []struct{ name, key string }{{"ls", "filter"}, {"glob", "pattern"}, {"grep", "include"}, {"grep", "exclude"}} {
+	for _, tc := range []struct{ name, key string }{{"ls", "filter"}, {"grep", "include"}, {"grep", "exclude"}} {
 		args := map[string]any{"pattern": "needle"}
 		args[tc.key] = "[abc"
 		if _, err := callTool(t, tc.name, ws, args); err == nil {
@@ -308,15 +305,8 @@ func TestListingPagination(t *testing.T) {
 	for _, f := range []string{"a/x.go", "b.go"} {
 		writeTestFile(t, filepath.Join(ws, f), []byte("x"))
 	}
-	for _, name := range []string{"ls", "glob"} {
-		args := map[string]any{"limit": 1}
-		if name == "ls" {
-			args["filter"] = "*.go"
-			args["depth"] = -1
-		} else {
-			args["pattern"] = "**"
-			args["type"] = "file"
-		}
+	for _, args := range []map[string]any{{"limit": 1, "filter": "*.go", "depth": -1}, {"limit": 1, "filter": "**/*", "type": "file"}} {
+		name := "ls"
 		first, err := callTool(t, name, ws, args)
 		if err != nil || !strings.Contains(first, "a/x.go") || !strings.Contains(first, "offset=1") {
 			t.Fatalf("%s 首页 %s %v", name, first, err)
@@ -334,7 +324,7 @@ func TestListingPagination(t *testing.T) {
 }
 
 func TestFileToolPromptContracts(t *testing.T) {
-	for _, name := range []string{"ls", "read", "grep", "glob", "edit", "write"} {
+	for _, name := range []string{"ls", "read", "grep", "edit", "write"} {
 		if strings.TrimSpace(builtinPromptDefault("tool."+name)) == "" {
 			t.Errorf("%s 没有默认工具描述", name)
 		}

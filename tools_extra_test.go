@@ -70,9 +70,9 @@ func TestGlobMatch(t *testing.T) {
 	}
 }
 
-/* ---------------- glob 工具 ---------------- */
+/* ---------------- ls 路径过滤 ---------------- */
 
-func TestGlobTool(t *testing.T) {
+func TestLSPathFilter(t *testing.T) {
 	ws := t.TempDir()
 	files := []string{"a.txt", "b.md", "sub/c.txt", "sub/deep/d.go", "node_modules/skip.txt"}
 	for _, f := range files {
@@ -86,9 +86,9 @@ func TestGlobTool(t *testing.T) {
 	}
 
 	// ** 递归 + 跳过 node_modules
-	out, err := callTool(t, "glob", ws, map[string]any{"pattern": "**/*.txt"})
+	out, err := callTool(t, "ls", ws, map[string]any{"filter": "**/*.txt"})
 	if err != nil {
-		t.Fatalf("glob 执行失败: %v", err)
+		t.Fatalf("ls 执行失败: %v", err)
 	}
 	if !strings.Contains(out, "a.txt") || !strings.Contains(out, "sub/c.txt") {
 		t.Errorf("**/*.txt 应包含 a.txt 与 sub/c.txt,实际:\n%s", out)
@@ -98,37 +98,48 @@ func TestGlobTool(t *testing.T) {
 	}
 
 	// 不带 ** 不递归
-	out, err = callTool(t, "glob", ws, map[string]any{"pattern": "*.txt"})
+	out, err = callTool(t, "ls", ws, map[string]any{"filter": "*.txt"})
 	if err != nil {
-		t.Fatalf("glob 执行失败: %v", err)
+		t.Fatalf("ls 执行失败: %v", err)
 	}
 	if !strings.Contains(out, "a.txt") || strings.Contains(out, "sub/c.txt") {
 		t.Errorf("*.txt 应只匹配顶层 a.txt:\n%s", out)
 	}
 
 	// 目录带 / 后缀
-	out, err = callTool(t, "glob", ws, map[string]any{"pattern": "**/"})
+	out, err = callTool(t, "ls", ws, map[string]any{"filter": "**/"})
 	if err != nil {
-		t.Fatalf("glob 执行失败: %v", err)
+		t.Fatalf("ls 执行失败: %v", err)
 	}
 	if !strings.Contains(out, "sub/") || !strings.Contains(out, "sub/deep/") {
 		t.Errorf("** 应输出目录(带 / 后缀):\n%s", out)
 	}
 
 	// 未匹配
-	out, err = callTool(t, "glob", ws, map[string]any{"pattern": "*.xyz"})
-	if err != nil || !strings.Contains(out, "未找到匹配") {
-		t.Errorf("未匹配时应返回「未找到匹配」,got %q, err=%v", out, err)
+	out, err = callTool(t, "ls", ws, map[string]any{"filter": "*.xyz"})
+	if err != nil || !strings.Contains(out, "共 0 项") {
+		t.Errorf("未匹配时应返回「共 0 项」,got %q, err=%v", out, err)
 	}
 
-	// pattern 为空报错
-	if _, err := callTool(t, "glob", ws, map[string]any{"pattern": " "}); err == nil {
-		t.Error("空 pattern 应报错")
+	if findBuiltinTool("glob") != nil {
+		t.Fatal("glob 不应再注册")
 	}
-
-	// 无工作区且未传 dir 报错
-	if _, err := callTool(t, "glob", "", map[string]any{"pattern": "*.go"}); err == nil {
-		t.Error("无工作区且未传 dir 应报错")
+	for _, args := range []map[string]any{{"type": "bad"}, {"filter": "src/["}} {
+		if _, err := callTool(t, "ls", ws, args); err == nil {
+			t.Fatalf("应拒绝 %v", args)
+		}
+	}
+	out, err = callTool(t, "ls", ws, map[string]any{"filter": "**/*", "type": "dir", "depth": 0})
+	if err != nil || !strings.Contains(out, "sub/") || strings.Contains(out, "deep/") || strings.Contains(out, "a.txt") {
+		t.Fatalf("目录深度: %s %v", out, err)
+	}
+	out, err = callTool(t, "ls", ws, map[string]any{"filter": "sub/*.txt", "type": "file", "size": true, "time": true})
+	if err != nil || !strings.Contains(out, "sub/c.txt\t(") || !strings.Contains(out, " bytes)\t") || strings.Contains(out, "deep/") {
+		t.Fatalf("路径与元信息: %s %v", out, err)
+	}
+	// 无工作区且未传 path 报错
+	if _, err := callTool(t, "ls", "", map[string]any{"filter": "*.go"}); err == nil {
+		t.Error("无工作区且未传 path 应报错")
 	}
 }
 

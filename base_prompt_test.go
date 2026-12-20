@@ -27,7 +27,7 @@ func TestBasePromptLength(t *testing.T) {
 
 // 工具调用约定:模型 84% 的轮次只发一个工具调用,任务耗时 ≈ 轮数 × 单轮往返,
 // 所以 base 里要明确「互不依赖的调用合并到一次请求发出」这一不变式。引擎只对
-// read/grep/glob/ls 真并发,其余合并发出仍串行执行但只花一次模型往返,正文讲的
+// read/grep/ls 真并发,其余合并发出仍串行执行但只花一次模型往返,正文讲的
 // 是「合并发出」而非「并发执行」。
 //
 // 只断言不变式(工具调用节的指引存在 + 点名了可合并的只读工具 + 讲清了有无依赖
@@ -47,7 +47,7 @@ func TestBasePromptToolBatching(t *testing.T) {
 		t.Fatal("base 未说明有无依赖时的合并/串行判断标准")
 	}
 	// 点名可合并的只读操作(工具名或口语化说法都算),否则模型不知道哪些调用值得合并。
-	if !hasAny(base, "read", "grep", "glob", "ls") {
+	if !hasAny(base, "read", "grep", "ls") {
 		t.Fatal("base 未点名可合并的只读工具")
 	}
 }

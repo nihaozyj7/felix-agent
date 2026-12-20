@@ -660,7 +660,7 @@ func acpToolKind(name string) string {
 		return acp.ToolKindRead
 	case name == "write", name == "edit":
 		return acp.ToolKindEdit
-	case name == "grep", name == "glob":
+	case name == "grep":
 		return acp.ToolKindSearch
 	case name == "web_fetch":
 		return acp.ToolKindFetch

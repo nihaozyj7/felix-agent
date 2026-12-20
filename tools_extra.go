@@ -13,8 +13,6 @@ import (
 
 /* ================= 增强工具(参考 reasonix 工具面按轻量定位裁剪) =================
  *
- * 借鉴 reasonix 内置工具中性价比最高的两项,补充现有工具面的短板:
- *   - glob:按模式找文件(支持 ** 递归),补充 ls 不递归、摸结构要逐层翻的问题
  *   - edit:同一文件的单项或批量文本替换,默认要求匹配唯一
  *
  * 安全模型与现有工具一致:写入类目标一律经 secureWriteTarget 校验(工作区所有权)。
@@ -72,27 +70,6 @@ func editMissHint(content, old string) string {
 		}
 	}
 	return ""
-}
-
-/* ---------------- glob:按模式找文件 ---------------- */
-
-func init() {
-	registerTool(&Tool{
-		Name:     "glob",
-		ReadOnly: true,
-		Schema: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"type": {"type":"string","enum":["all","file","dir"],"description":"限定文件或目录,默认全部"},
-				"offset": {"type":"integer","minimum":0,"description":"跳过匹配的前 N 项"},
-				"limit": {"type":"integer","minimum":1,"maximum":1000,"description":"每页条数上限"},
-				"pattern": { "type": "string", "description": "glob 模式,** 匹配任意层目录,如 \"**/*.go\"" },
-				"dir": { "type": "string", "description": "搜索根目录;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" }
-			},
-			"required": ["pattern"]
-		}`),
-		Handler: listFiles(true),
-	})
 }
 
 // normalizeGlobPattern 归一化用户输入的 glob 模式:反斜杠转正斜杠,去首尾斜杠。

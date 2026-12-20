@@ -17,7 +17,6 @@ import (
 var parallelSafeTools = map[string]bool{
 	"read": true,
 	"grep": true,
-	"glob": true,
 	"ls":   true,
 }
 

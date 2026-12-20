@@ -99,12 +99,11 @@ const BUILTIN_TOOLS = computed<{ name: string; desc: string; readOnly?: boolean;
   // 命令执行工具的名字 = 本机 shell 名(后端下发),权限/禁用开关按名字存
   const shell = shellToolName();
   return [
-  { name: 'ls', desc: '列出目录内容，支持递归、文件名过滤和分页', readOnly: true },
+  { name: 'ls', desc: '列出目录内容，支持递归、文件名、路径和类型过滤和分页', readOnly: true },
   { name: 'read', desc: '分段读取文本文件，支持指定行号和超长行续读', readOnly: true },
   { name: 'view_image', desc: '查看图片真实内容(模型支持读图时直接附到上下文,否则交给设置中的读图模型代看)', readOnly: true },
   { name: 'write', desc: '创建或整体覆盖文件，工作区外写入需确认' },
   { name: 'edit', desc: '按原文精确替换，支持同文件批量编辑，工作区外修改需确认' },
-  { name: 'glob', desc: '按路径模式递归查找文件和目录，支持分页', readOnly: true },
   { name: 'grep', desc: '搜索纯文本或正则表达式，支持上下文、文件过滤和命中统计', readOnly: true },
   { name: 'memory', desc: '读写长期记忆(add 记住 / remove 删除;scope: project 工作区 / global 全局)' },
   { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },

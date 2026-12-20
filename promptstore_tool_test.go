@@ -14,7 +14,7 @@ func TestToolDescriptionOverride(t *testing.T) {
 	if ls == nil {
 		t.Fatal("缺少内置工具 ls")
 	}
-	if got := toolDescription("ls", agent.ToolView{}); !strings.Contains(got, "列出目录内容") {
+	if got := toolDescription("ls", agent.ToolView{}); got == "" || got != builtinPromptDefault("tool.ls") {
 		t.Fatalf("未自定义时应返回提示词文件里的描述,got %q", got)
 	}
 	want := "自定义 ls 描述:只列文件名"

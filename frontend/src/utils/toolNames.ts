@@ -122,7 +122,7 @@ const TOOL_ARG_LABELS: Record<string, Record<string, string>> = {
   edit: { path: '文件路径', old: '原文', new: '新内容', replace_all: '全部替换' },
   glob: { pattern: '模式', dir: '目录' },
   read: { path: '文件路径', start_line: '起始行号', end_line: '结束行号' },
-  ls: { path: '目录' },
+  ls: { path: '目录', filter: '过滤模式', type: '类型', depth: '深度' },
   grep: { pattern: '关键字', dir: '目录' },
   memory: { action: '操作(add/remove)', scope: '范围(project/global)', note: '记忆内容', keyword: '关键字' },
   use_skill: { skill: '技能名' },

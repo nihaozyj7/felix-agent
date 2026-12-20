@@ -151,7 +151,7 @@ func TestExportPrompts(t *testing.T) {
 		}
 	}
 	// 导出后生效内容不变(导出不改变当前行为)
-	if got := toolDescription("ls", agent.ToolView{}); !strings.Contains(got, "列出目录内容") {
+	if got := toolDescription("ls", agent.ToolView{}); got == "" || got != builtinPromptDefault("tool.ls") {
 		t.Fatalf("导出后工具描述异常: %q", got)
 	}
 }

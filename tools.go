@@ -51,8 +51,9 @@ func init() {
 			"type": "object",
 			"properties": {
 				"path": { "type": "string", "description": "目录路径;支持相对路径(相对当前对话工作区,如 \"docs\" 或 \"./docs\")或绝对路径;留空表示工作区根目录" },
-				"depth": { "type": "integer", "description": "递归层级:默认 0 仅当前目录;正数含相应层数的子目录内容;负数无限递归" },
-				"filter": { "type": "string", "description": "可选:只看名称匹配的条目。含通配符(* ? [)时按 glob 匹配文件名(如 \"*.go\"),否则按大小写不敏感子串匹配" },
+				"depth": { "type": "integer", "description": "递归层级:默认仅当前目录,路径模式自动推导(** 递归);显式 0 仅当前目录;正数含相应层数的子目录内容;负数无限递归" },
+				"filter": {"type":"string","description":"普通文本按文件名忽略大小写包含匹配,含 * ? [ 按文件名通配匹配;含 / 按相对路径匹配,如 src/*.ts、**/*.go"},
+                "type": {"type":"string","enum":["all","file","dir"],"description":"限定文件或目录,默认全部"},
 				"limit": {"type":"integer","minimum":1,"maximum":1000,"description":"每页条数上限"},
 				"offset": { "type": "integer", "minimum": 0, "description": "跳过过滤后的前 N 项;翻页时在上次 offset 上加上次列出的项数" },
 				"size": { "type": "boolean", "description": "可选:每项附带字节数(默认不带,以留出更多条目名额)" },
@@ -60,7 +61,7 @@ func init() {
 			},
 			"required": []
 		}`),
-		Handler: listFiles(false),
+		Handler: listFiles,
 	})
 	registerReadTool()
 	registerWriteTool()
@@ -290,7 +291,7 @@ func matchNameFilter(filter, name string) bool {
 }
 
 // walkCanceled 判断遍历是否应中止(用户停止 / 请求超时)。
-// 三个递归遍历工具(ls/grep/glob)在回调里定期检查,保证「停止」按钮真的能停下,
+// 递归遍历工具(ls/grep)在回调里定期检查,保证「停止」按钮真的能停下,
 // 而不是遍历完整棵树才返回。
 func walkCanceled(ctx context.Context) bool {
 	return ctx != nil && ctx.Err() != nil

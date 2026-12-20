@@ -2,7 +2,7 @@
 
 Wails v2 桌面端大模型聊天应用:Go 1.25.5 后端 + WebView2 无边框窗口,前端 Vue 3 + TypeScript + Vite + Tailwind CSS v4,单 exe 发布。**对话自身即 agent**——模型在工具循环里自主调用内置与 MCP 工具,直到给出最终回复;用户数据一律在 `%AppData%\Felix\`。
 
-当前主要能力:25 个内置工具(15 个宿主工具 `ls/read/write/grep/edit/glob/ask_user/show_files/background/memory/use_skill/web_fetch/view_image/plan/ocr` + 随本机 shell 命名的命令工具 + 9 个协同工具 `agent_*`);MCP 客户端(stdio / HTTP / SSE,另有进程内内置的 DeepSeek 搜索 server,工具名 `mcp__<server>__<tool>`);Skill 加载与工作区记忆(`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,与全局记忆一起拼进 system prompt 稳定前缀);上下文预算与摘要压缩;每对话专属工作区 + go-git 影子仓库(自动提交、可回退到某条 AI 回复);OCR(默认关闭);ACP 模式(`felix.exe --acp`,无窗口 stdio);上下文埋点 `ctxlog/` + `cmd/ctxreport`。
+当前主要能力:24 个内置工具(14 个宿主工具 `ls/read/write/grep/edit/ask_user/show_files/background/memory/use_skill/web_fetch/view_image/plan/ocr` + 随本机 shell 命名的命令工具 + 9 个协同工具 `agent_*`);MCP 客户端(stdio / HTTP / SSE,另有进程内内置的 DeepSeek 搜索 server,工具名 `mcp__<server>__<tool>`);Skill 加载与工作区记忆(`AGENTS.md` 常驻指令 + `MEMORY.md` 持久事实,与全局记忆一起拼进 system prompt 稳定前缀);上下文预算与摘要压缩;每对话专属工作区 + go-git 影子仓库(自动提交、可回退到某条 AI 回复);OCR(默认关闭);ACP 模式(`felix.exe --acp`,无窗口 stdio);上下文埋点 `ctxlog/` + `cmd/ctxreport`。
 
 ## 代码分布
 
