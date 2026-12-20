@@ -167,7 +167,7 @@ const injectJS = `(async () => {
   await closeOverlay();
 
   /* 7) 交付卡片(show_files)里的图片也要能预览 */
-  const cardBtn = [...document.querySelectorAll('.attach-file-ops button')].find((b) => norm(b.innerText).includes('预览'));
+  const cardBtn = [...document.querySelectorAll('.delivery-item.photo .delivery-main')].find((b) => norm(b.innerText).includes('预览'));
   LOG('attach-preview-btn ' + (cardBtn ? 'FOUND :: ' + norm(cardBtn.innerText) : 'MISSING'));
   if (cardBtn) {
     cardBtn.click();

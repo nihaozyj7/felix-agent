@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { provide, ref, watch } from 'vue';
 import type { AttachMode, ChatMessage, CompactRunState, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
   CheckIcon,
@@ -144,6 +144,7 @@ const props = defineProps<{
   /** 最近的压缩记录(新的在前) */
   onCompactHistory: () => Promise<WailsCompactRecord[]>;
 }>();
+provide('referenceDelivery', (path: string) => props.onDropPaths([path]));
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
  * 关闭由弹层自己处理(遮罩/✕/Esc),按钮只负责打开——弹层的遮罩会盖住本按钮 */

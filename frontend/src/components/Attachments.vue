@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { useImageThumbs } from '../composables/useImageThumbs';
+import { copyText } from '../utils/clipboard';
+import { computed, inject, nextTick, ref } from 'vue';
 import type { Attachment, AttachmentBatch } from '../types';
 import HtmlPreview from './HtmlPreview.vue';
 import TextPreview from './TextPreview.vue';
@@ -34,7 +36,7 @@ const isKnown = (name: string) => isHtml(name) || isTextFile(name) || isImage(na
 const isExternal = (a: Attachment) => !!a.external;
 
 /** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
-const DEFAULT_VISIBLE = 3;
+const DEFAULT_VISIBLE = 4;
 
 /** 已展开全部分组的批次索引集合(key = 批次下标) */
 const expandedBatches = ref<Set<number>>(new Set());
@@ -77,161 +79,85 @@ const openPreview = async (a: Attachment) => {
     busy.value = false;
   }
 };
+const reference = inject<(path: string) => Promise<string[]>>('referenceDelivery');
+const groups = computed(() => props.batches.map(visibleFiles));
+const thumbs = useImageThumbs(computed(() => groups.value.flat().filter(a => isImage(a.name))));
+const selected = ref<Attachment>();
+const menu = ref<HTMLElement>();
+const ext = (name: string) => name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() || 'FILE';
+function activate(a: Attachment) {
+  if (isImage(a.name)) imagePreview.value = a;
+  else if (isHtml(a.name)) void openPreview(a);
+  else if (isText(a.name)) textPreview.value = a;
+  else props.onReveal(a.path);
+}
+async function showActions(e: MouseEvent, a: Attachment) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  selected.value = a;
+  await nextTick();
+  const el = menu.value;
+  if (!el) return;
+  el.showPopover();
+  const mouse = e.type === 'contextmenu';
+  const x = mouse ? e.clientX : rect.right - el.offsetWidth;
+  const y = mouse ? e.clientY : rect.bottom;
+  el.style.left = `${Math.max(4, Math.min(x, innerWidth - el.offsetWidth - 4))}px`;
+  el.style.top = `${Math.max(4, Math.min(y, innerHeight - el.offsetHeight - 4))}px`;
+  el.querySelector('button')?.focus({ preventScroll: true });
+}
 </script>
 
 <template>
   <div class="msg-attachments">
-    <div v-for="(b, bi) in batches" :key="bi">
-      <!-- 单文件:只展示这一个文件本身,不提供文件夹形式的展示/整文件夹另存 -->
-      <div v-if="b.files.length === 1" class="attach-group-card attach-single">
-        <div v-if="b.intro" class="attach-single-intro">{{ b.intro }}</div>
-        <div class="attach-file-row" :title="b.files[0].path">
-          <span class="attach-file-name">📄 {{ b.files[0].name }}</span>
-          <span class="attach-file-size">{{ fmtSize(b.files[0].size) }}</span>
-          <div class="attach-file-ops">
-            <!-- 打开所在位置常驻:任何交付文件本来就在用户磁盘上,定位比另存更常用 -->
-            <button class="btn-outline small" @click="onReveal(b.files[0].path)">
-              📂 打开所在位置
-            </button>
-            <!-- 图片交付物:程序内直接看(宿主按路径取 1200px 大图) -->
-            <button
-              v-if="isImage(b.files[0].name)"
-              class="btn-outline small"
-              :disabled="busy"
-              @click="imagePreview = { name: b.files[0].name, path: b.files[0].path }"
-            >
-              🖼 预览
-            </button>
-            <!-- HTML 交付物:源码与预览并存,用户既能读代码也能看运行效果 -->
-            <button
-              v-if="isHtml(b.files[0].name)"
-              class="btn-outline small"
-              :disabled="busy"
-              @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
-            >
-              👁 查看源码
-            </button>
-            <button
-              v-if="isHtml(b.files[0].name)"
-              class="btn-outline small"
-              :disabled="busy"
-              @click="openPreview(b.files[0])"
-            >
-              ▶ 预览
-            </button>
-            <button
-              v-if="isText(b.files[0].name)"
-              class="btn-outline small"
-              :disabled="busy"
-              @click="textPreview = { name: b.files[0].name, path: b.files[0].path }"
-            >
-              👁 查看
-            </button>
-            <!-- 已识别类型(网页/文本/图片)才给「打开」:未知二进制不在程序里替用户启动 -->
-            <button
-              v-if="isKnown(b.files[0].name)"
-              class="btn-outline small"
-              @click="onOpen(b.files[0].path)"
-            >
-              ↗ 打开
-            </button>
-            <!-- 工作区外文件不在影子仓库里,后端拒绝另存:只给定位(见 SaveAttachment) -->
-            <button
-              v-if="!isExternal(b.files[0])"
-              class="btn-outline small"
-              @click="onSave(b.files[0].path)"
-            >
-              另存为
-            </button>
+    <section v-for="(b, bi) in batches" :key="bi" class="attach-group-card">
+      <div v-if="b.files.length > 1" class="attach-group-head">
+        <div class="attach-group-head-row">
+          <span class="attach-group-title">{{ b.group || '交付文件' }}</span>
+          <span class="attach-group-count">{{ b.files.length }} 个文件</span>
+          <button v-if="!b.files.some(isExternal)" class="btn-outline small" title="另存为整个文件夹"
+            @click="onSaveFolder(b.group, b.files.map(f => f.path))">全部另存</button>
+        </div>
+        <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
+      </div>
+      <div v-else-if="b.intro" class="attach-single-intro">{{ b.intro }}</div>
+      <div class="delivery-grid">
+        <div v-for="a in groups[bi]" :key="a.path" class="delivery-item" :class="{ photo: isImage(a.name) }"
+          @contextmenu.prevent.stop="showActions($event, a)">
+          <button class="delivery-main" :title="a.path" :disabled="busy && isHtml(a.name)" @click="activate(a)">
+            <span v-if="isImage(a.name)" class="delivery-art">
+              <img v-if="thumbs[a.path]" :src="thumbs[a.path]" alt="" />
+              <span v-else>{{ thumbs[a.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
+            </span>
+            <span class="delivery-meta">
+              <b v-if="!isImage(a.name)" :data-kind="ext(a.name)">{{ ext(a.name) }}</b>
+              <span class="min-w-0">
+                <span class="block truncate">{{ a.name }}</span>
+                <small>{{ fmtSize(a.size) }} · {{ isKnown(a.name) ? '预览' : '打开所在位置' }}</small>
+              </span>
+            </span>
+          </button>
+          <div class="delivery-tools">
+            <button v-if="reference" title="引用到输入框" @click="reference(a.path)">＋</button>
+            <button title="更多操作" @click.stop="showActions($event, a)">···</button>
           </div>
         </div>
       </div>
-      <!-- 多文件:以文件夹分组卡片展示,提供整体另存为文件夹 -->
-      <div v-else class="attach-group-card">
-        <div class="attach-group-head">
-          <div class="attach-group-head-row">
-            <span class="attach-group-title">📁 {{ b.group || '文件' }}</span>
-            <div class="attach-group-head-ops">
-              <span class="attach-group-count">{{ b.files.length }} 个文件</span>
-              <!-- 组内含工作区外文件时不提供整组另存:那些文件跳过了复制,只会得到残缺文件夹 -->
-              <button
-                v-if="!b.files.some(isExternal)"
-                class="btn-outline small"
-                @click="onSaveFolder(b.group, b.files.map((f) => f.path))"
-              >
-                💾 另存为整个文件夹
-              </button>
-            </div>
-          </div>
-          <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
-        </div>
-        <div class="attach-group-files">
-          <div v-for="a in visibleFiles(b, bi)" :key="a.path" class="attach-file-row" :title="a.path">
-            <span class="attach-file-name">📄 {{ a.name }}</span>
-            <span class="attach-file-size">{{ fmtSize(a.size) }}</span>
-            <div class="attach-file-ops">
-              <button class="btn-outline small" @click="onReveal(a.path)">
-                📂 打开所在位置
-              </button>
-              <button
-                v-if="isImage(a.name)"
-                class="btn-outline small"
-                :disabled="busy"
-                @click="imagePreview = { name: a.name, path: a.path }"
-              >
-                🖼 预览
-              </button>
-              <!-- HTML 交付物:源码与预览并存 -->
-              <button
-                v-if="isHtml(a.name)"
-                class="btn-outline small"
-                :disabled="busy"
-                @click="textPreview = { name: a.name, path: a.path }"
-              >
-                👁 查看源码
-              </button>
-              <button
-                v-if="isHtml(a.name)"
-                class="btn-outline small"
-                :disabled="busy"
-                @click="openPreview(a)"
-              >
-                ▶ 预览
-              </button>
-              <button
-                v-if="isText(a.name)"
-                class="btn-outline small"
-                :disabled="busy"
-                @click="textPreview = { name: a.name, path: a.path }"
-              >
-                👁 查看
-              </button>
-              <!-- 已识别类型(网页/文本/图片)才给「打开」 -->
-              <button
-                v-if="isKnown(a.name)"
-                class="btn-outline small"
-                @click="onOpen(a.path)"
-              >
-                ↗ 打开
-              </button>
-              <button v-if="!isExternal(a)" class="btn-outline small" @click="onSave(a.path)">另存为</button>
-            </div>
-          </div>
-        </div>
-        <!-- 文件数超过默认展示条数时,底部提供展开/收起(其余文件折叠) -->
-        <button
-          v-if="hiddenCount(b) > 0"
-          class="attach-more"
-          :title="isExpanded(bi) ? `收起,只显示前 ${DEFAULT_VISIBLE} 个文件` : '展开其余文件'"
-          @click="toggleExpand(bi)"
-        >
-          <span>{{ isExpanded(bi) ? '收起' : `展开其余 ${hiddenCount(b)} 个文件` }}</span>
-          <span class="attach-more-chevron" :class="{ open: isExpanded(bi) }">▸</span>
-        </button>
-      </div>
-    </div>
+      <button v-if="hiddenCount(b)" class="attach-more" @click="toggleExpand(bi)">
+        {{ isExpanded(bi) ? '收起' : `展开其余 ${hiddenCount(b)} 个文件` }}
+      </button>
+    </section>
   </div>
-
+  <div ref="menu" popover="auto" class="delivery-menu" @click="menu?.hidePopover()">
+    <template v-if="selected">
+      <button v-if="isKnown(selected.name)" @click="activate(selected)">预览</button>
+      <button v-if="isHtml(selected.name)" @click="textPreview = selected">查看源码</button>
+      <button v-if="reference" @click="reference(selected.path)">引用到输入框</button>
+      <button v-if="isKnown(selected.name)" @click="onOpen(selected.path)">用默认程序打开</button>
+      <button @click="onReveal(selected.path)">打开所在位置</button>
+      <button @click="copyText(selected.path)">复制路径</button>
+      <button v-if="!isExternal(selected)" @click="onSave(selected.path)">另存为</button>
+    </template>
+  </div>
   <HtmlPreview
     v-if="preview"
     :title="`HTML 预览 · ${preview.name}`"

@@ -1771,12 +1771,29 @@
   .attach-group-title { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13.5px] font-semibold text-text; }
   .attach-group-head-ops { @apply flex-none flex items-center gap-2; }
   .attach-group-intro { @apply text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
-  .attach-group-files { @apply flex flex-col; }
-  .attach-file-row { @apply flex items-center gap-2 px-3 py-2; border-bottom: 1px dashed var(--border); }
-  .attach-file-row:last-child { border-bottom: none; }
-  .attach-file-name { @apply flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] text-text; }
-  .attach-file-size { @apply flex-none text-[11px] text-text-secondary whitespace-nowrap; }
-  .attach-file-ops { @apply flex-none flex items-center gap-1.5; }
+  .delivery-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:6px; padding:6px; }
+  .delivery-item { @apply relative min-w-0 rounded-ctrl overflow-hidden; grid-column:1/-1; }
+  .delivery-item.photo { grid-column:auto; background:var(--bg); }
+  .delivery-item:hover, .delivery-item:focus-within { background:var(--hover-overlay); }
+  .delivery-main { @apply block text-left w-full cursor-pointer text-text; }
+  .delivery-art { @apply flex items-center justify-center w-full text-xs text-text-secondary; background:var(--sidebar); }
+  .delivery-art img { width:100%; height:auto; max-height:270px; object-fit:contain; }
+  .delivery-art span { padding:24px 0; }
+  .photo .delivery-main { display:flex; flex-direction:column; height:100%; }
+  .delivery-art { flex:1; }
+  .delivery-meta { @apply flex items-center gap-2 w-full px-2 text-[13px]; height:52px; padding-right:40px; }
+  .delivery-meta small { @apply block truncate text-[11px] text-text-secondary; }
+  .delivery-meta b { @apply flex items-center justify-center rounded-ctrl text-[10px]; width:38px; height:34px; color:var(--status); background:color-mix(in srgb,currentColor 10%,transparent); }
+  .delivery-meta b:is([data-kind=CSV],[data-kind=XLSX]) { color:var(--success); }
+  .delivery-meta b:is([data-kind=HTML],[data-kind=PPTX],[data-kind=ZIP]) { color:var(--warning); }
+  .delivery-meta b[data-kind=PDF] { color:var(--error); }
+  .delivery-tools { @apply absolute flex items-center text-text-secondary; bottom:12px; right:6px; }
+  .delivery-tools button { @apply cursor-pointer rounded-ctrl; width:28px; height:28px; }
+  .delivery-item:not(:hover):not(:focus-within) .delivery-tools button:first-child:not(:last-child) { display:none; }
+  .delivery-item:is(:hover,:focus-within) .delivery-meta { padding-right:68px; }
+  .delivery-menu { @apply fixed m-0 p-1 rounded-card border border-border text-text text-[13px]; background:var(--sidebar); max-height:95vh; overflow:auto; }
+  .delivery-menu button { @apply block w-full text-left rounded-ctrl px-3 py-1.5 cursor-pointer; }
+  .delivery-menu button:hover, .delivery-tools button:hover { background:var(--hover-overlay-strong); }
   .attach-group-count { @apply text-[11px] text-text-secondary whitespace-nowrap; }
   .attach-single-intro { @apply px-3 pt-2.5 pb-1 text-[11.5px] text-text-secondary whitespace-pre-wrap break-words; }
   /* 底部「展开其余 N 个文件 / 收起」按钮(文件数超过默认展示条数时出现) */
