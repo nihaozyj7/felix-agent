@@ -99,14 +99,20 @@ func (a *App) ImagePreviewURL(path string) string {
 // 成可直接显示的 URL。不是图片、读不到或路径解析失败时返回空串。
 // 只读:不登记、不创建工作区(未登记时相对路径直接失败)。
 func (a *App) ConversationImageURL(convId, path string) string {
+	return a.ConversationImageView(convId, path).URL
+}
+
+// ConversationImageView 同 ConversationImageURL,另带出图后的像素尺寸。
+// 前端拿宽度/高度先把版面占住,图片字节到了不再改变消息高度(会高度抖动与虚拟滚动重算)。
+func (a *App) ConversationImageView(convId, path string) localImageView {
 	full, err := previewFilePath(convId, path)
 	if err != nil {
-		return ""
+		return localImageView{}
 	}
 	if sniffFileImageMime(full) == "" {
-		return ""
+		return localImageView{}
 	}
-	return localImages.url(full, imagePreviewMaxSide, imagePreviewQuality)
+	return localImages.view(full, imagePreviewMaxSide, imagePreviewQuality)
 }
 
 // previewFilePath 把工具参数里的路径解析成绝对路径:绝对路径原样 clean,

@@ -647,6 +647,11 @@ declare global {
           PreviewConversationFile: (convId: string, path: string) => Promise<import('./types').ToolFilePreview>;
           /** 正文里的本地图片路径 → 可显示的本地图片 URL(读不到/不是图片返回空串) */
           ConversationImageURL: (convId: string, path: string) => Promise<string>;
+          /** 同上,另带出图后的像素尺寸(用于加载前预留版面,避免消息高度跳动) */
+          ConversationImageView: (
+            convId: string,
+            path: string
+          ) => Promise<{ url: string; width: number; height: number }>;
           /** 查看大图:长边 ≤1200 的本地图片 URL(读不到/非图片/超限返回空串) */
           ImagePreviewURL: (path: string) => Promise<string>;
           /** 在资源管理器中打开文件所在目录并选中它(交付卡片的工作区外文件) */

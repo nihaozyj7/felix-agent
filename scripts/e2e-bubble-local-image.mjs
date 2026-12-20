@@ -130,6 +130,11 @@ const injectJS = `(async () => {
     let st = '-';
     if (u) { try { st = (await fetch(u)).status; } catch (e) { st = 'fetch-err'; } }
     LOG('probe ' + p + ' :: url=' + u + ' status=' + st);
+    /* 带尺寸的接口:前端靠它先占版面(图片字节到达前不改变消息高度) */
+    try {
+      const v = await app().ConversationImageView(convId, p);
+      LOG('view ' + p.split('/').pop() + ' :: ' + v.width + 'x' + v.height + ' url=' + (v.url || '').slice(0, 20));
+    } catch (e) { LOG('view-err ' + p + ' :: ' + e); }
   }
 
   LOG('send2 ' + (await send('给我看图')));
@@ -148,6 +153,12 @@ const injectJS = `(async () => {
 
   const imgs = [...document.querySelectorAll('.chat-md img')];
   LOG('imgs ' + imgs.length + ' :: ' + imgs.map((i) => (i.getAttribute('src') || '').slice(0, 40) + ' nw=' + i.naturalWidth).join(' | '));
+  /* 本地图片必须带 width/height 属性(宿主回传的出图尺寸):图片字节到达前就把版面占住,
+   * 否则加载完成时消息高度跳一次,虚拟滚动会连带重算窗口与滚动位置(表现为闪一下)。 */
+  const attrs = imgs
+    .filter((i) => (i.getAttribute('src') || '').startsWith('/__felix/img/'))
+    .map((i) => (i.getAttribute('width') || '0') + 'x' + (i.getAttribute('height') || '0'));
+  LOG('local-attrs ' + attrs.join(' | '));
   const btns = [...document.querySelectorAll('.chat-md button')].map((b) => String(b.innerText).trim()).filter((t) => t.includes('图片'));
   LOG('fallback-btns ' + btns.length + ' :: ' + btns.join(' | '));
   LOG('finished');
@@ -231,6 +242,16 @@ try {
 
   const btns = await waitFor((l) => l.startsWith('fallback-btns'), '回落按钮计数');
   if (!btns.includes('fallback-btns 0')) failures.push(`不该出现「图片打不开」按钮: ${btns}`);
+
+  /* 宿主回的尺寸 + 图片上的 width/height 属性 —— 保证加载完成不改变消息高度 */
+  const viewLine = pageLog.find((l) => l.trim().startsWith('view 图01-中文.png'));
+  if (!viewLine || !/:: (\d+)x(\d+)/.test(viewLine)) failures.push(`ConversationImageView 应回宽高: ${viewLine || '(无)'}`);
+  else if (!viewLine.includes(':: 64x48')) failures.push(`64×48 图片应回 64x48: ${viewLine}`);
+  const attrs = await waitFor((l) => l.startsWith('local-attrs '), '本地图片的宽高属性');
+  const attrList = attrs.replace('local-attrs ', '').split(' | ');
+  if (attrList.length !== 3) failures.push(`应有 3 张本地图片带宽高属性,实际 ${attrList.length}: ${attrs}`);
+  if (attrList.some((a) => a === '0x0')) failures.push(`本地图片缺 width/height 属性: ${attrs}`);
+  if (!attrs.includes('64x48') || !attrs.includes('40x30')) failures.push(`属性应为宿主回传的出图尺寸: ${attrs}`);
 
   const mut = await waitFor((l) => l.startsWith('mutations '), '重挂载计数');
   if (!mut.includes('adds=0 removes=0')) failures.push(`图片节点在反复重挂载(闪烁): ${mut}`);

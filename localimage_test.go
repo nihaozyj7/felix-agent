@@ -45,6 +45,34 @@ func TestLocalImageRegistryServesBytes(t *testing.T) {
 	}
 }
 
+// TestLocalImageRegistryViewDims 校验登记结果带出出图后的像素尺寸(前端拿它先占版面)。
+func TestLocalImageRegistryViewDims(t *testing.T) {
+	r := newLocalImageRegistry()
+	dir := t.TempDir()
+	big := writeTestPNG(t, dir, "big.png", 800, 400)
+	v := r.view(big, thumbMaxSide, thumbJPEGQuality)
+	if v.URL == "" {
+		t.Fatal("应登记成功")
+	}
+	// 出了缩略图谱:长边 800 → 320,宽高比保持 2:1
+	if v.Width != thumbMaxSide || v.Height != thumbMaxSide/2 {
+		t.Fatalf("缩略图尺寸应为 %d×%d,实际 %d×%d", thumbMaxSide, thumbMaxSide/2, v.Width, v.Height)
+	}
+	// 与 URL 通道取回的字节尺寸一致、且与 url() 复用同一个 token
+	_, data := getLocalImage(t, r, v.URL)
+	if w, h := imageDims(t, data); w != v.Width || h != v.Height {
+		t.Fatalf("回传尺寸 %d×%d 与字节尺寸 %d×%d 不一致", v.Width, v.Height, w, h)
+	}
+	if got := r.url(big, thumbMaxSide, thumbJPEGQuality); got != v.URL {
+		t.Fatalf("view 与 url 应复用同一 token:%q vs %q", got, v.URL)
+	}
+	// 小图原样返回:尺寸不变
+	small := writeTestPNG(t, dir, "small.png", 40, 30)
+	if sv := r.view(small, thumbMaxSide, thumbJPEGQuality); sv.Width != 40 || sv.Height != 30 {
+		t.Fatalf("小图尺寸应为 40×30,实际 %d×%d", sv.Width, sv.Height)
+	}
+}
+
 // TestLocalImageRegistryRejectsUnknownToken 校验未登记的 token 一律 404。
 func TestLocalImageRegistryRejectsUnknownToken(t *testing.T) {
 	r := newLocalImageRegistry()

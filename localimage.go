@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"image"
 	"net/http"
 	"os"
 	"strconv"
@@ -34,12 +35,25 @@ const (
 	localImageCacheControl = "private, max-age=86400, immutable"
 )
 
-// localImageEntry 一次登记:哪个文件、按什么规格出图。
+// localImageEntry 一次登记:哪个文件、按什么规格出图,以及出图后的像素尺寸。
 type localImageEntry struct {
 	key     string // 登记 key(path|maxSide|quality|mtime|size),淘汰时回删 byKey
 	path    string
 	maxSide int
 	quality int
+	w, h    int // 出图后的像素尺寸(解不出时为 0,前端据此不预留版面)
+}
+
+// localImageView 前端拿到的登记结果:URL + 出图像素尺寸。
+//
+// 为什么要带尺寸:气泡里的图片在字节到达前没有固有尺寸,先渲染占位再换成 <img>
+// 会让消息高度跳一次;虚拟滚动按消息高度算渲染窗口,一次高度跳变就会连带改窗口、
+// 触发测量与重排 —— 表现就是「加载图片时消息区闪一下」。带上宽高后前端直接用
+// width/height 属性(配合 CSS max-width:100%)把最终版面先占住,加载完成不再改变布局。
+type localImageView struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // localImageRegistry 进程级登记表:token ↔ 图片规格。
@@ -68,38 +82,61 @@ func newLocalImageToken() string {
 }
 
 // url 为一个图片路径登记显示规格并返回可直接放进 <img src> 的 URL(失败返回空串)。
-// 同一文件同一规格只登记一次(命中时直接回既有 token,不重复解码);
-// 新登记前先验证一次缩略图真能生成(魔数/体积/像素上限),失败就不给 URL,
-// 让前端回落到文件名占位。
+// 走严格校验:先真的生成一次缩略图确认能出图(解码/缩放失败不给 URL)。
 func (r *localImageRegistry) url(path string, maxSide, quality int) string {
+	return r.register(path, maxSide, quality, true).URL
+}
+
+// view 与 url 同义,另带出图后的像素尺寸;用轻校验(只看文件头)换速度。
+//
+// 为什么气泡图不能跟 url 一样做实解码:解码+缩放一张大图要几十到几百毫秒,
+// 这段时间前端只能先显示占位文字,图一到位消息高度就从一行跳成几百 px——
+// 虚拟滚动按高度算渲染窗口,这一跳会连带改窗口与滚动位置,表现为加载图片时消息区跳/闪。
+// 这里只读文件头(微秒级)就把 URL 与宽高一起给前端,版面先占住;
+// 真正的解码/缩放留到 GET /__felix/img/<token> 时做(失败就 404,前端回落成按钮)。
+func (r *localImageRegistry) view(path string, maxSide, quality int) localImageView {
+	return r.register(path, maxSide, quality, false)
+}
+
+// register 登记一张图片(同等键只登记一次,命中直接复用 token)。
+// strict=true 时先做一次完整出图验证;否则只校验魔数/体积与图片头尺寸。
+func (r *localImageRegistry) register(path string, maxSide, quality int, strict bool) localImageView {
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return ""
+	if err != nil || info.IsDir() || info.Size() > maxImageBytes {
+		return localImageView{}
 	}
 	key := path + "|" + strconv.Itoa(maxSide) + "|" + strconv.Itoa(quality) + "|" +
 		strconv.FormatInt(info.ModTime().UnixNano(), 10) + "|" + strconv.FormatInt(info.Size(), 10)
 
 	r.mu.Lock()
 	if tok, ok := r.byKey[key]; ok {
+		e := r.byToken[tok]
 		r.mu.Unlock()
-		return localImagePrefix + tok
+		return localImageView{URL: localImagePrefix + tok, Width: e.w, Height: e.h}
 	}
 	r.mu.Unlock()
 
-	if _, _, err := thumbBytes(path, maxSide, quality); err != nil {
-		return ""
+	if sniffFileImageMime(path) == "" {
+		return localImageView{}
 	}
+	if strict {
+		if _, _, err := thumbBytes(path, maxSide, quality); err != nil {
+			return localImageView{}
+		}
+	}
+	w, h := imageFileDims(path, maxSide)
 	tok := newLocalImageToken()
 	if tok == "" {
-		return ""
+		return localImageView{}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if existing, ok := r.byKey[key]; ok { // 并发登记同一个 key:保留先到的 token
-		return localImagePrefix + existing
+		e := r.byToken[existing]
+		return localImageView{URL: localImagePrefix + existing, Width: e.w, Height: e.h}
 	}
 	r.byKey[key] = tok
-	r.byToken[tok] = localImageEntry{key: key, path: path, maxSide: maxSide, quality: quality}
+	r.byToken[tok] = localImageEntry{key: key, path: path, maxSide: maxSide, quality: quality, w: w, h: h}
 	r.order = append(r.order, tok)
 	for len(r.order) > localImageMaxEntries {
 		old := r.order[0]
@@ -109,7 +146,25 @@ func (r *localImageRegistry) url(path string, maxSide, quality int) string {
 			delete(r.byKey, e.key)
 		}
 	}
-	return localImagePrefix + tok
+	return localImageView{URL: localImagePrefix + tok, Width: w, Height: h}
+}
+
+// imageFileDims 只读图片头,返回出图后(长边 ≤ maxSide)的像素尺寸。
+// 读不到头或无标准库解码器(webp/bmp)时返回 0,0(前端不预留版面)。
+func imageFileDims(path string, maxSide int) (int, int) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0
+	}
+	defer f.Close()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return 0, 0
+	}
+	if maxSide > 0 {
+		return fitWithin(cfg.Width, cfg.Height, maxSide)
+	}
+	return cfg.Width, cfg.Height
 }
 
 // lookup 按 token 取登记条目。

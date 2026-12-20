@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -32,21 +31,6 @@ func writeTestPNG(t *testing.T, dir, name string, w, h int) string {
 		t.Fatalf("写文件失败:%v", err)
 	}
 	return path
-}
-
-// decodeDataURI 解出 data URI 的 MIME 与原始字节。
-func decodeDataURI(t *testing.T, uri string) (string, []byte) {
-	t.Helper()
-	meta, payload, ok := strings.Cut(strings.TrimPrefix(uri, "data:"), ",")
-	if !ok {
-		t.Fatalf("data URI 格式不正确:%s", uri)
-	}
-	mt := strings.TrimSuffix(meta, ";base64")
-	data, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		t.Fatalf("base64 解码失败:%v", err)
-	}
-	return mt, data
 }
 
 // TestPrepareImagesLinksOnly 校验图片一律只发路径:不填 VisionImages(不把 base64 塞进
