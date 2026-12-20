@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import { CloseIcon } from './icons';
+import { CloseIcon, ExpandIcon, CollapseIcon } from './icons';
 import Portal from './Portal.vue';
 
 /**
@@ -67,10 +67,17 @@ function reveal(): void {
 }
 
 const canOpen = computed(() => !!props.path);
+/* 全屏预览:仅切弹层尺寸(见 .dialog.preview-dialog.is-full),图片随弹层放大 */
+const full = ref(false);
 
-/* Esc 关闭 */
+/* Esc:全屏时先退出全屏,再按一次才关闭 */
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') props.onClose();
+  if (e.key !== 'Escape') return;
+  if (full.value) {
+    full.value = false;
+    return;
+  }
+  props.onClose();
 };
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
@@ -79,7 +86,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 <template>
   <Portal>
     <div class="overlay" v-dismiss="onClose">
-      <div class="dialog" style="width: min(960px, 94vw); max-height: 88vh" @click.stop>
+      <div class="dialog preview-dialog" :class="{ 'is-full': full }" @click.stop>
         <div class="dialog-head">
           <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">🖼 {{ title }}</span>
           <div class="flex-none flex items-center gap-1.5">
@@ -88,6 +95,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             </button>
             <button v-if="canOpen" class="btn-outline small" title="在资源管理器中定位该文件" @click="reveal">
               📂 所在位置
+            </button>
+            <button
+              class="icon-btn"
+              :title="full ? '退出全屏' : '全屏预览'"
+              :aria-label="full ? '退出全屏' : '全屏预览'"
+              @click="full = !full"
+            >
+              <CollapseIcon v-if="full" />
+              <ExpandIcon v-else />
             </button>
             <button class="icon-btn" aria-label="关闭预览" @click="onClose">
               <CloseIcon />

@@ -88,7 +88,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 <template>
   <Portal>
     <div class="overlay z-[100]" v-dismiss="onClose">
-      <div class="fixed flex flex-col bg-white border border-border rounded-lg shadow-[0_8px_32px_rgba(0,0,0,0.45)] overflow-hidden" style="top: calc(var(--titlebar-h, 42px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
+      <div class="fixed flex flex-col bg-white rounded-modal shadow-[0_8px_32px_rgba(0,0,0,0.45)] overflow-hidden" style="top: calc(var(--titlebar-h, 42px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
         <div class="flex-none flex items-center justify-between gap-2 h-11 px-2 pl-3.5 bg-bg border-b border-border text-sm font-semibold">
           <span>{{ title }}</span>
           <div class="flex-1"></div>

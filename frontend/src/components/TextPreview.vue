@@ -4,7 +4,7 @@ import type { Block } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { InlineText } from '../utils/inline';
 import { isMarkdownFile } from '../utils/textFiles';
-import { CloseIcon } from './icons';
+import { CloseIcon, ExpandIcon, CollapseIcon } from './icons';
 import CodeBlock from './CodeBlock.vue';
 import Portal from './Portal.vue';
 
@@ -50,14 +50,21 @@ onBeforeUnmount(() => {
   cancelled = true;
 });
 
-/* Esc 关闭 */
+/* Esc:全屏时先退出全屏,再按一次才关闭 */
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') props.onClose();
+  if (e.key !== 'Escape') return;
+  if (full.value) {
+    full.value = false;
+    return;
+  }
+  props.onClose();
 };
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 const isMd = computed(() => isMarkdownFile(props.title));
+/* 全屏预览:仅切弹层尺寸(见 .dialog.preview-dialog.is-full),内容不动 */
+const full = ref(false);
 const blocks = computed(() =>
   state.value.status === 'ok' && isMd.value ? markdownToBlocks(state.value.content) : null
 );
@@ -71,10 +78,19 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
 <template>
   <Portal>
     <div class="overlay" v-dismiss="onClose">
-      <div class="dialog" style="width: min(860px, 92vw); max-height: 84vh" @click.stop>
+      <div class="dialog preview-dialog" :class="{ 'is-full': full }" @click.stop>
         <div class="dialog-head">
           <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">📄 {{ title }}</span>
           <div class="flex-1"></div>
+          <button
+            class="icon-btn"
+            :title="full ? '退出全屏' : '全屏预览'"
+            :aria-label="full ? '退出全屏' : '全屏预览'"
+            @click="full = !full"
+          >
+            <CollapseIcon v-if="full" />
+            <ExpandIcon v-else />
+          </button>
           <button class="icon-btn" aria-label="关闭预览" @click="onClose">
             <CloseIcon />
           </button>

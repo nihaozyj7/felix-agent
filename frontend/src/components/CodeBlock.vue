@@ -14,7 +14,7 @@ for (const [name, grammar] of Object.entries({ javascript, typescript, python, g
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { copyText } from '../utils/clipboard';
-import { CloseIcon, RunIcon } from './icons';
+import { CloseIcon, RunIcon, ExpandIcon, CollapseIcon } from './icons';
 import HtmlPreview from './HtmlPreview.vue';
 import Portal from './Portal.vue';
 
@@ -45,6 +45,12 @@ const linesArr = computed(() => props.code.split('\n'));
 const lines = computed(() => linesArr.value.length);
 const chars = computed(() => props.code.length);
 const viewerOpen = ref(false);
+/* 代码查看器全屏(仅切弹层尺寸,见 .dialog.preview-dialog.is-full) */
+const full = ref(false);
+const closeViewer = () => {
+  viewerOpen.value = false;
+  full.value = false;
+};
 const previewOpen = ref(false);
 const copied = ref(false);
 
@@ -89,7 +95,12 @@ const onKey = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') return;
   if (previewOpen.value || !viewerOpen.value) return;
   e.preventDefault();
-  viewerOpen.value = false;
+  /* 全屏时 Esc 先退出全屏,再按一次才关查看器 */
+  if (full.value) {
+    full.value = false;
+    return;
+  }
+  closeViewer();
 };
 onMounted(() => window.addEventListener('keydown', onKey));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
@@ -144,8 +155,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   </figure>
 
   <Portal v-if="viewerOpen">
-    <div class="overlay" v-dismiss="() => (viewerOpen = false)">
-      <div class="dialog code-viewer" @click.stop>
+    <div class="overlay" v-dismiss="closeViewer">
+      <div class="dialog code-viewer preview-dialog" :class="{ 'is-full': full }" @click.stop>
         <div class="dialog-head">
           <span>{{ lang || 'code' }} · {{ lines }} 行 · {{ chars }} 字</span>
           <div style="display: flex; align-items: center; gap: 4px">
@@ -168,7 +179,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             >
               {{ copied ? '已复制' : '复制' }}
             </button>
-            <button class="icon-btn" aria-label="关闭" @click="viewerOpen = false">
+            <button
+              class="icon-btn"
+              :title="full ? '退出全屏' : '全屏预览'"
+              :aria-label="full ? '退出全屏' : '全屏预览'"
+              @click="full = !full"
+            >
+              <CollapseIcon v-if="full" />
+              <ExpandIcon v-else />
+            </button>
+            <button class="icon-btn" aria-label="关闭" @click="closeViewer">
               <CloseIcon />
             </button>
           </div>

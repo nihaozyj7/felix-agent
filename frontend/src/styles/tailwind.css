@@ -213,6 +213,24 @@
   }
   /* 标题左内边距与正文(.confirm-body / .dlg-body 用 16px)对齐:标题与正文左边缘
    * 差 2px 在深色弹窗里看得出来,像「标题缩进了一点」 */
+  /* 预览弹层(文本/代码/图片):与设置弹层同一语言 —— 不画描边、只留投影。
+   * .dialog 默认那圈 1px border 用的是 --border(深色下是 9% 半透明白),
+   * 预览页背景是满幅内容区,这圈白线在遮罩上非常扎眼,看着像内容外多包了一层框。
+   * 默认尺寸比普通弹窗收敛(内容满幅,开太大只会留出大片空底色);
+   * .is-full 铺满遮罩区(四周留 16px),由顶栏的全屏按钮切换。 */
+  .dialog.preview-dialog {
+    width: min(720px, 86vw);
+    max-height: 70vh;
+    border: 0;
+    /* 顶栏/正文的字色块不裁剪会以方角盖住弹窗四角 */
+    overflow: hidden;
+  }
+  .dialog.preview-dialog.is-full {
+    width: calc(100vw - 32px);
+    height: calc(100% - 32px);
+    max-width: none;
+    max-height: none;
+  }
   .dialog-head {
     @apply flex-none h-11 flex items-center justify-between px-2 pl-4 border-b border-border font-semibold tracking-[0.01em];
     font-size: 14px;
@@ -226,7 +244,9 @@
     @apply flex-1 min-h-0 overflow-auto p-3 items-center justify-center;
     background: color-mix(in srgb, var(--text) 4%, transparent);
   }
-  .img-preview { @apply max-w-full max-h-[74vh] object-contain rounded-ctrl; }
+  .img-preview { @apply max-w-full object-contain rounded-ctrl; max-height: calc(70vh - 68px); }
+  /* 全屏时让图用满弹层高度(100vh - 标题栏 - 上下留白32 - 顶栏44 - 正文内边距24 - 余量) */
+  .preview-dialog.is-full .img-preview { max-height: calc(100vh - var(--titlebar-h, 42px) - 108px); }
   /* 编辑回复弹层的输入区:占满弹层正文,focus 时不要额外轮廓(外层弹窗已足够醒目) */
   .edit-msg-input {
     @apply flex-1 min-h-0 w-full resize-none bg-transparent px-4 py-3 text-[13px] leading-relaxed text-text outline-none border-0;
@@ -1738,7 +1758,8 @@
     transition: color 0.15s;
   }
   .code-body.folded:hover .code-collapsed { color: var(--status); }
-  .code-viewer { @apply w-[800px] max-w-[92vw]; }
+  /* 尺寸交给 .dialog.preview-dialog(默认 720px / 全屏铺满遮罩区) */
+  .code-viewer { @apply max-w-[92vw]; }
   .code-viewer-body .code-line .lc { @apply whitespace-pre-wrap break-all overflow-x-visible; }
   .code-viewer-body {
     @apply flex-1 min-h-0 overflow-auto bg-default px-0 py-2.5 text-xs leading-[1.6];

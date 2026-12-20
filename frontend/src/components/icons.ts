@@ -93,6 +93,22 @@ export const MaxIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width': 
   h('rect', { x: 4, y: 4, width: 16, height: 16, rx: 1 }),
 ]);
 
+/** 全屏预览(四角向外箭头,预览弹层顶栏) */
+export const ExpandIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 3.09 }, [
+  h('path', { d: 'M15 3h6v6' }),
+  h('path', { d: 'M9 21H3v-6' }),
+  h('path', { d: 'M21 3l-7 7' }),
+  h('path', { d: 'M3 21l7-7' }),
+]);
+
+/** 退出全屏预览(四角向内箭头,与 ExpandIcon 成对) */
+export const CollapseIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 3.09 }, [
+  h('path', { d: 'M4 14h6v6' }),
+  h('path', { d: 'M20 10h-6V4' }),
+  h('path', { d: 'M14 10l7-7' }),
+  h('path', { d: 'M3 21l7-7' }),
+]);
+
 /** 关闭 */
 export const CloseIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width': 2.7 }, [
   h('path', { d: 'M5 5l14 14M19 5L5 19' }),
