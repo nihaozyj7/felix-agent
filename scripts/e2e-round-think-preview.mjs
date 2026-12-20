@@ -81,6 +81,24 @@ const injectJS = `(async () => {
   const preview = previewRows.map((r) => norm(r.innerText));
   LOG('preview ' + JSON.stringify({ count: previewRows.length, text: preview }));
 
+  /* 图标墨迹左缘对齐:预览行的灯泡图标与下方工具调用条前的 >_ 图标,墨迹左缘必须落在同一条竖线上。
+     两个 svg 都是 14px / 24 格 viewBox,墨迹左缘(含描边一半)分别是 5.8 与 5 格。
+     只量几何(round-tools-icon 的内层 svg 必须是 14px,不能按 width 属性的 16px 画)。 */
+  const inkLeft = (svg, minX) => {
+    if (!svg) return null;
+    const b = svg.getBoundingClientRect();
+    const sw = parseFloat(getComputedStyle(svg).strokeWidth) || 0;
+    return +(b.left + (minX - sw / 2) * (b.width / 24)).toFixed(2);
+  };
+  const bulbSvg = document.querySelector('.round-think-preview-row .think-bulb-icon svg');
+  const toolSvg = document.querySelector('.round-tools:not(.process-fold) .round-tools-icon svg');
+  LOG('align ' + JSON.stringify({
+    bulb: inkLeft(bulbSvg, 5.8),
+    tool: inkLeft(toolSvg, 5),
+    bulbW: bulbSvg ? bulbSvg.getBoundingClientRect().width : null,
+    toolW: toolSvg ? toolSvg.getBoundingClientRect().width : null,
+  }));
+
   /* 展开工具条 → 详情区里的思考条数(每段思考一条,不是合并成一条) */
   [...document.querySelectorAll('.round-tools:not(.process-fold)')].forEach((r) => r.click());
   await sleep(700);
@@ -225,6 +243,20 @@ try {
   }
   if (previewText.includes(SECOND_MARK)) {
     failures.push(`预览行把工具调用栏里的第二段思考也拼进来了: ${previewLine}`);
+  }
+
+  /* 工具条前的 >_ 与预览行灯泡的墨迹左缘同一条竖线(±1px) */
+  const alignLine = await waitFor((l) => l.startsWith('align '), '图标墨迹对齐');
+  const align = JSON.parse(alignLine.slice('align '.length));
+  if (align.bulb === null || align.tool === null) {
+    failures.push(`没量到两个图标的墨迹左缘: ${alignLine}`);
+  } else if (Math.abs(align.bulb - align.tool) > 1) {
+    failures.push(
+      `工具条 >_ 的墨迹左缘与思考灯泡没对齐(差 ${(align.tool - align.bulb).toFixed(2)}px): ${alignLine}`
+    );
+  }
+  if (align.toolW === null || Math.abs(align.toolW - 14) > 0.01) {
+    failures.push(`工具条图标的内层 svg 应为 14px(与图标槽同宽),实际 ${align.toolW}: ${alignLine}`);
   }
 
   const detailLine = await waitFor((l) => l.startsWith('detail '), '详情区思考条');

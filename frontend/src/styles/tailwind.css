@@ -1155,11 +1155,20 @@
   /* 工具调用条所在的整行:整行可点开/收起本块的思考与工具详情。
    * 不再横向出血(旧版 -mx-1.5 + px-1.5 相抵、hover 底色外扩到卡片内边距):三层折叠条
    * 要有严格的尺寸层级,这条比最外层的段落折叠条矮一档、也窄一档(盒边落在内容宽上),
-   * 图标/工具名仍与正文左缘严格对齐(净缩进 0,与旧版一致)。 */
+   * 工具名仍与正文左缘严格对齐(净缩进 0,与旧版一致);盒子的左侧内边距见下面
+   * 「块内工具条图标与思考灯泡对齐」那条。 */
   .round-tools {
     @apply flex items-center gap-1.5 min-w-0 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
     transition: background 150ms var(--ease-out-soft), color 150ms var(--ease-out-soft);
   }
+  /* 块内工具条(不含最外层过程折叠入口)左侧补 4px 内边距,让图标墨迹的左缘落在
+   * 「内容左缘 + 6px」上——与上方思考摘要行的灯泡墨迹同一条竖线。
+   * 灯泡:按钮 21px、图标 14px 居中(左右各 3.5px),整体左移 3.5px 贴住内容左缘,
+   * 而 14px 的灯泡 svg 墨迹离 svg 左缘还有 2.5px → 墨迹在 +6px。
+   * 工具图标(14px,墨迹离 svg 左缘 2px)原先盒子直接落在内容左缘 → 墨迹只有 +2px,
+   * 看上去比灯泡靠左 4px(用户反馈「没对齐」)。内边距只推图标,盒子宽度不变,
+   * 仅内容宽少 4px(工具条右对齐,少显示哪一枚由 layoutStrip 现算)。 */
+  .round-block > .round-tools { padding-left: 4px; }
   .round-tools:hover {
     @apply bg-hover-overlay;
     color: var(--text);
@@ -1227,7 +1236,11 @@
     border-bottom-color: color-mix(in srgb, var(--accent) 75%, var(--border));
     box-shadow: 0 5px 12px -7px rgba(0, 0, 0, 0.55);
   }
+  /* 图标槽 14px。内层 svg 的 width/height 属性是 16px,必须在这里覆盖成 14px 并同步
+   * stroke-width(见 icons.ts 的描边口径):否则 svg 按 16px 画进 14px 的槽,既高出槽 2px
+   * (垂直中心比工具名低 1px),墨迹也比 14px 时更靠右不对称。 */
   .round-tools-icon { @apply w-3.5 h-3.5 flex-none opacity-80; stroke-width: 3.09; }
+  .round-tools-icon svg { width: 14px; height: 14px; stroke-width: 3.09; }
   .round-tool-strip {
     @apply flex items-center justify-end overflow-hidden whitespace-nowrap min-w-0;
     column-gap: 16px;
