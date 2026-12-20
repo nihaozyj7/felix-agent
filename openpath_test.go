@@ -55,6 +55,30 @@ func TestInspectPath(t *testing.T) {
 	}
 }
 
+// 交付卡片渲染时探测附件是否还在磁盘上:存在的 true,不存在/空路径 false
+func TestPathsExist(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{}
+
+	file := filepath.Join(dir, "out.md")
+	_ = os.WriteFile(file, []byte("hi"), 0o644)
+	sub := filepath.Join(dir, "sub")
+	_ = os.MkdirAll(sub, 0o755)
+	gone := filepath.Join(dir, "gone.md")
+
+	in := []string{file, gone, sub, "", `"` + file + `"`}
+	want := []bool{true, false, true, false, true}
+	got := a.PathsExist(in)
+	if len(got) != len(want) {
+		t.Fatalf("返回长度应与入参一致: got=%v want=%v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("第 %d 项(%q) = %v, want %v", i, in[i], got[i], want[i])
+		}
+	}
+}
+
 // 交付卡片上工作区外文件的「打开所在位置」:路径无效时必须报错
 // (有效路径会真的拉起资源管理器,故不在此断言,避免测试弹窗)。
 func TestRevealInExplorer(t *testing.T) {

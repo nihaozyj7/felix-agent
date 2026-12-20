@@ -8,6 +8,7 @@ import TextPreview from './TextPreview.vue';
 import ImagePreview from './ImagePreview.vue';
 import { isImageFile, isTextFile } from '../utils/textFiles';
 import { formatBytes as fmtSize } from '../utils/format';
+import { useFileExists } from '../composables/useFileExists';
 
 const props = defineProps<{
   batches: AttachmentBatch[];
@@ -34,6 +35,13 @@ const isKnown = (name: string) => isHtml(name) || isTextFile(name) || isImage(na
 
 /** 该文件在工作区外:后端拒绝另存(不在影子仓库里),此时只隐藏「另存为」 */
 const isExternal = (a: Attachment) => !!a.external;
+
+/** 渲染时探测附件是否还在磁盘上(历史附件可能已被用户删掉/挪走),已删除的打删除线 */
+const attachPaths = computed(() => props.batches.flatMap((b) => b.files.map((f) => f.path)));
+const { isMissing } = useFileExists(attachPaths);
+
+/** 条目悬停提示:已删除的文件在路径后补一句说明 */
+const fileTitle = (a: Attachment) => (isMissing(a.path) ? `${a.path}(文件已删除)` : a.path);
 
 /** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
 const DEFAULT_VISIBLE = 4;
@@ -121,9 +129,10 @@ async function showActions(e: MouseEvent, a: Attachment) {
       </div>
       <div v-else-if="b.intro" class="attach-single-intro">{{ b.intro }}</div>
       <div class="delivery-grid">
-        <div v-for="a in groups[bi]" :key="a.path" class="delivery-item" :class="{ photo: isImage(a.name) }"
+        <div v-for="a in groups[bi]" :key="a.path" class="delivery-item"
+          :class="{ photo: isImage(a.name), missing: isMissing(a.path) }"
           @contextmenu.prevent.stop="showActions($event, a)">
-          <button class="delivery-main" :title="a.path" :disabled="busy && isHtml(a.name)" @click="activate(a)">
+          <button class="delivery-main" :title="fileTitle(a)" :disabled="busy && isHtml(a.name)" @click="activate(a)">
             <span v-if="isImage(a.name)" class="delivery-art">
               <img v-if="thumbs[a.path]" :src="thumbs[a.path]" alt="" />
               <span v-else>{{ thumbs[a.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
@@ -132,7 +141,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
               <b v-if="!isImage(a.name)" :data-kind="ext(a.name)">{{ ext(a.name) }}</b>
               <span class="min-w-0">
                 <span class="block truncate">{{ a.name }}</span>
-                <small>{{ fmtSize(a.size) }} · {{ isKnown(a.name) ? '预览' : '打开所在位置' }}</small>
+                <small>{{ isMissing(a.path) ? '文件已删除' : `${fmtSize(a.size)} · ${isKnown(a.name) ? '预览' : '打开所在位置'}` }}</small>
               </span>
             </span>
           </button>

@@ -69,6 +69,23 @@ func (a *App) InspectPath(path string) PathInspect {
 	return r
 }
 
+// PathsExist 批量探测路径是否存在(交付附件卡片渲染时给已删除的文件打删除线)。
+// 只做 os.Stat、不读内容:一批展示附件可能有几十个,逐个走 InspectPath 会连带读文本头。
+// 返回值与入参一一对应;空路径/探测失败一律按「不存在」。
+func (a *App) PathsExist(paths []string) []bool {
+	out := make([]bool, len(paths))
+	for i, p := range paths {
+		p = strings.Trim(strings.TrimSpace(p), `"`)
+		if p == "" {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			out[i] = true
+		}
+	}
+	return out
+}
+
 // OpenExternal 用系统默认程序打开文件或目录:
 // Windows 用 explorer(文件走关联默认程序,目录开资源管理器);其余平台 xdg-open。
 func (a *App) OpenExternal(path string) string {

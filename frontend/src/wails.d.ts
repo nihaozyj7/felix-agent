@@ -636,6 +636,8 @@ declare global {
           OpenDirInExplorer: (path: string) => Promise<boolean>;
           /** 气泡路径点击:探测路径类型 */
           InspectPath: (path: string) => Promise<PathInspect>;
+          /** 批量探测路径是否存在(交付附件卡片给已删除的文件打删除线;只 stat 不读内容) */
+          PathsExist: (paths: string[]) => Promise<boolean[]>;
           /** 用系统默认程序打开文件/目录(前端确认后调用) */
           OpenExternal: (path: string) => Promise<string>;
           /** 读取文本文件内容供自带预览层展示 */

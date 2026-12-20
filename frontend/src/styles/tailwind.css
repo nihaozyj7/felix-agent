@@ -1822,6 +1822,10 @@
   .delivery-tools button { @apply cursor-pointer rounded-ctrl; width:28px; height:28px; }
   .delivery-item:not(:hover):not(:focus-within) .delivery-tools button:first-child:not(:last-child) { display:none; }
   .delivery-item:is(:hover,:focus-within) .delivery-meta { padding-right:68px; }
+  /* 展示附件渲染时被探测到已不存在(用户删掉或挪走了):文件名加删除线、整体降透明度 */
+  .delivery-item.missing .delivery-meta { opacity: 0.62; }
+  .delivery-item.missing .delivery-meta .block { text-decoration: line-through; }
+  .delivery-item.missing .delivery-art { opacity: 0.45; }
   .delivery-menu { @apply fixed m-0 p-1 rounded-card border border-border text-text text-[13px]; background:var(--sidebar); max-height:95vh; overflow:auto; }
   .delivery-menu button { @apply block w-full text-left rounded-ctrl px-3 py-1.5 cursor-pointer; }
   .delivery-menu button:hover, .delivery-tools button:hover { background:var(--hover-overlay-strong); }
