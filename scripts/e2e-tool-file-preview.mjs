@@ -157,13 +157,13 @@ const injectJS = `(async () => {
   LOG('text-preview ' + (tpText.includes('${NOTE_MARKER}') ? 'OK' : 'MISSING ' + tpText.slice(0, 120)));
   await closeOverlay();
 
-  /* 6) 图片:点 pic.png 那一行,期待图片预览层的 <img> 是 data:image/png */
+  /* 6) 图片:点 pic.png 那一行,期待图片预览层的 <img> 是本地图片 URL(见 localimage.go) */
   const imgRow = rows.find((r) => norm(r.innerText).includes('pic.png'));
   if (!imgRow) { LOG('FAIL 没找到 pic.png 那一行'); return; }
   imgRow.click();
   await sleep(1500);
   let img = document.querySelector('.img-preview');
-  LOG('image-preview ' + (img && String(img.getAttribute('src')).startsWith('data:image/png') ? 'OK' : 'MISSING'));
+  LOG('image-preview ' + (img && String(img.getAttribute('src')).startsWith('/__felix/img/') ? 'OK' : 'MISSING'));
   await closeOverlay();
 
   /* 7) 交付卡片(show_files)里的图片也要能预览 */
@@ -173,7 +173,7 @@ const injectJS = `(async () => {
     cardBtn.click();
     await sleep(1500);
     img = document.querySelector('.img-preview');
-    LOG('attach-preview ' + (img && String(img.getAttribute('src')).startsWith('data:image/png') ? 'OK' : 'MISSING'));
+    LOG('attach-preview ' + (img && String(img.getAttribute('src')).startsWith('/__felix/img/') ? 'OK' : 'MISSING'));
     await closeOverlay();
   }
   LOG('finished');

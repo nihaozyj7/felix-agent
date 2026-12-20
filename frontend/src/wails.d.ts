@@ -582,8 +582,8 @@ declare global {
           PickAttachments: (convId: string) => Promise<DroppedPaths>;
           /** 弹出目录选择框,返回所选目录绝对路径(取消返回空串) */
           PickFolder: () => Promise<string>;
-          /** 历史消息附图缩略图 data URI(长边 ≤320px;失败返回空串,前端显示文件名占位) */
-          ImageThumb: (path: string) => Promise<string>;
+          /** 历史消息附图缩略图 URL(长边 ≤320px;失败返回空串,前端显示文件名占位) */
+          ImageThumbURL: (path: string) => Promise<string>;
           /** 分流一次拖放的路径(图片转附件、其它文件与文件夹转路径) */
           HandleDroppedPaths: (convId: string, paths: string[]) => Promise<DroppedPaths>;
           /** 读剪贴板里的文件/文件夹(CF_HDROP)与图片对象(CF_DIB/PNG)并按同一规则分流;
@@ -643,10 +643,12 @@ declare global {
           /** 读取文本文件内容供自带预览层展示 */
           ReadTextPreview: (path: string) => Promise<TextPreview>;
           /** 工具读过的文件(read/view_image):按对话工作区解析路径并回可预览形态
-           *  (文本内容 / 图片 data URI / other + 绝对路径) */
+           *  (文本内容 / 图片 URL / other + 绝对路径) */
           PreviewConversationFile: (convId: string, path: string) => Promise<import('./types').ToolFilePreview>;
-          /** 查看大图:长边 ≤1200 的 data URI(读不到/非图片/超限返回空串) */
-          ImagePreview: (path: string) => Promise<string>;
+          /** 正文里的本地图片路径 → 可显示的本地图片 URL(读不到/不是图片返回空串) */
+          ConversationImageURL: (convId: string, path: string) => Promise<string>;
+          /** 查看大图:长边 ≤1200 的本地图片 URL(读不到/非图片/超限返回空串) */
+          ImagePreviewURL: (path: string) => Promise<string>;
           /** 在资源管理器中打开文件所在目录并选中它(交付卡片的工作区外文件) */
           RevealInExplorer: (path: string) => Promise<string>;
           /** 保存附件到用户选择的位置,返回保存路径(取消返回空) */

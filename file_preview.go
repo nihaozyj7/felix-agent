@@ -15,7 +15,7 @@ import (
  * 前端拿到那句原始参数后没法自己打开文件:它不知道工作区在哪,也不该去猜。
  * 所以由宿主解析路径 + 判定类型,一次回传前端能直接渲染的形态:
  *   - kind=text  → 内容(读到 1MB 为止,超出标记 Truncated)
- *   - kind=image → data URI(长边 ≤ imagePreviewMaxSide,够看清细节又不至于把几十 MB 塞进 webview)
+ *   - kind=image → 本地图片 URL(长边 ≤ imagePreviewMaxSide,见 localimage.go;不用 data URI)
  *   - kind=other → 只回解析后的绝对路径,前端改用系统默认程序打开
  *
  * 图片判定一律以文件头魔数为准(扩展名不可信,见 sniffImageMime)。
@@ -28,7 +28,7 @@ type ToolFilePreview struct {
 	Title     string `json:"title"`   // 文件名
 	Content   string `json:"content"` // kind=text:正文
 	Truncated bool   `json:"truncated"`
-	DataURI   string `json:"dataURI"` // kind=image:data URI
+	URL       string `json:"url"` // kind=image:可直接放进 <img src> 的本地图片 URL(见 localimage.go)
 	Error     string `json:"error"`
 }
 
@@ -61,9 +61,9 @@ func (a *App) PreviewConversationFile(convId, path string) ToolFilePreview {
 
 	// 图片:魔数认得出就走图片预览(体积超限等失败时降级成 other,由前端用默认程序打开)
 	if sniffFileImageMime(full) != "" {
-		if uri, ierr := thumbDataURI(full, imagePreviewMaxSide, imagePreviewQuality); ierr == nil {
+		if u := localImages.url(full, imagePreviewMaxSide, imagePreviewQuality); u != "" {
 			r.Kind = "image"
-			r.DataURI = uri
+			r.URL = u
 			return r
 		}
 		r.Kind = "other"
@@ -88,14 +88,24 @@ func (a *App) PreviewConversationFile(convId, path string) ToolFilePreview {
 	return r
 }
 
-// ImagePreview 读一张大图供查看层展示(长边 ≤ imagePreviewMaxSide 的 data URI)。
+// ImagePreviewURL 给一张大图的本地图片 URL(长边 ≤ imagePreviewMaxSide),供查看层展示。
 // 读不到/不是图片/体积超限时返回空串,前端据此提示改用系统默认程序打开。
-func (a *App) ImagePreview(path string) string {
-	uri, err := thumbDataURI(strings.Trim(strings.TrimSpace(path), `"`), imagePreviewMaxSide, imagePreviewQuality)
+func (a *App) ImagePreviewURL(path string) string {
+	return localImages.url(strings.Trim(strings.TrimSpace(path), `"`), imagePreviewMaxSide, imagePreviewQuality)
+}
+
+// ConversationImageURL 把正文里写的本地图片路径(相对对话工作区或绝对路径)解析并登记
+// 成可直接显示的 URL。不是图片、读不到或路径解析失败时返回空串。
+// 只读:不登记、不创建工作区(未登记时相对路径直接失败)。
+func (a *App) ConversationImageURL(convId, path string) string {
+	full, err := previewFilePath(convId, path)
 	if err != nil {
 		return ""
 	}
-	return uri
+	if sniffFileImageMime(full) == "" {
+		return ""
+	}
+	return localImages.url(full, imagePreviewMaxSide, imagePreviewQuality)
 }
 
 // previewFilePath 把工具参数里的路径解析成绝对路径:绝对路径原样 clean,

@@ -152,7 +152,7 @@ interface AttachItem {
   /** 托盘里显示的短名:名字过长时中间省略、保留扩展名(见 utils/attachName.ts)。
    *  浮层(宽)里仍用完整 name,title 也始终是完整路径。 */
   shortName: string;
-  /** 图片的缩略图 data URI(按路径向宿主取小图) */
+  /** 图片的缩略图 URL(按路径向宿主取小图) */
   thumb?: string;
 }
 

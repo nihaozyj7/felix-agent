@@ -46,7 +46,7 @@ func (a *App) SavePastedImage(convId, dataURI, name string) PickedImage {
 	}
 	out.Path = dst
 	out.Name = filepath.Base(dst)
-	// 不回传 dataURI:前端缩略图改为按路径调 App.ImageThumb 出小图,不必把截图
+	// 不回传 dataURI:前端缩略图改为按路径调 App.ImageThumbURL 取小图,不必把截图
 	// 再 base64 传回前端一次(内容已经落盘,路径就是唯一凭据)。
 	return out
 }

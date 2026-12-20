@@ -80,11 +80,11 @@ func TestHugePNGDeclaredSizeRejected(t *testing.T) {
 		!strings.Contains(err.Error(), "像素") {
 		t.Fatalf("view_image(带网格)应因像素上限拒绝, got err=%v", err)
 	}
-	if _, err := thumbDataURI(path, thumbMaxSide, thumbJPEGQuality); err == nil || !strings.Contains(err.Error(), "像素") {
+	if _, _, err := thumbBytes(path, thumbMaxSide, thumbJPEGQuality); err == nil || !strings.Contains(err.Error(), "像素") {
 		t.Fatalf("气泡缩略图应因像素上限拒绝, got err=%v", err)
 	}
-	if uri := (&App{}).ImageThumb(path); uri != "" {
-		t.Fatalf("ImageThumb 超限应返回空串(前端占位), got %d 字节", len(uri))
+	if uri := (&App{}).ImageThumbURL(path); uri != "" {
+		t.Fatalf("ImageThumbURL 超限应返回空串(前端占位), got %q", uri)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestNormalImageStillAccepted(t *testing.T) {
 	if _, err := prepareViewImage(path); err != nil {
 		t.Fatalf("正常图片被拒: %v", err)
 	}
-	if uri, err := thumbDataURI(path, thumbMaxSide, thumbJPEGQuality); err != nil || uri == "" {
-		t.Fatalf("正常图片缩略图失败: err=%v", err)
+	if mt, data, err := thumbBytes(path, thumbMaxSide, thumbJPEGQuality); err != nil || len(data) == 0 {
+		t.Fatalf("正常图片缩略图失败: mime=%q err=%v", mt, err)
 	}
 }

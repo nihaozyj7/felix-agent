@@ -111,7 +111,7 @@ func (a *App) classifyPaths(convId string, paths []string) DroppedPaths {
 		}
 		// 同图片附件:不复制,直接用原路径。
 		// DataURI 留空:发送时只发路径(见 attach_prefix.go),前端缩略图改为按路径
-		// 调 App.ImageThumb 出小图,不再把整个文件读成 base64 过一遍 IPC。
+		// 调 App.ImageThumbURL 取小图,不再把整个文件读成 base64 过一遍 IPC。
 		out.Images = append(out.Images, PickedImage{Path: abs, Name: filepath.Base(abs)})
 	}
 	return out

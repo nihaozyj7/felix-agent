@@ -189,8 +189,8 @@ async function openReadFile() {
       readError.value = res.error;
       return;
     }
-    if (res.kind === 'image' && res.dataURI) {
-      fileImage.value = { title: res.title || readPath.value, src: res.dataURI, path: res.path };
+    if (res.kind === 'image' && res.url) {
+      fileImage.value = { title: res.title || readPath.value, src: res.url, path: res.path };
       return;
     }
     if (res.kind === 'text') {

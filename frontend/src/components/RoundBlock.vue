@@ -575,6 +575,7 @@ onBeforeUnmount(() => {
           :seg="b"
           :pk="`rb-${b.id}`"
           plain
+          :conv-id="convId"
           :on-open-path="onOpenPath"
         />
       </div>

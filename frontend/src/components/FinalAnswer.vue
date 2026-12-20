@@ -8,6 +8,8 @@ const props = defineProps<{
   seg: Extract<Seg, { type: 'text' }>;
   pk: string;
   onOpenPath: (path: string) => void;
+  /** 对话 id:正文里写的本地图片路径要按它解析工作区(见 MdBlocks 的 LocalImage) */
+  convId?: string;
   /** 嵌在「回复卡片」内:不要自带气泡外壳(背景/边框/内边距由卡片提供) */
   plain?: boolean;
 }>();
@@ -85,6 +87,7 @@ function toggleFold(): void {
         :html="b.html()"
         :streaming="streaming"
         :cursor-at-end="streaming && bi === shown.length - 1"
+        :conv-id="convId"
         :on-open-path="onOpenPath"
       />
       <span v-if="streaming && blocks.length === 0" class="stream-cursor" />

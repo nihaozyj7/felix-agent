@@ -27,7 +27,7 @@ const isHtml = (name: string) => /\.html?$/i.test(name);
 /** 文本类文件:可在站内预览(👁 查看) */
 const isText = (name: string) => !isHtml(name) && isTextFile(name);
 
-/** 图片:给「🖼 预览」入口(宿主按路径读成大图 data URI,见 App.ImagePreview) */
+/** 图片:给「🖼 预览」入口(宿主按路径登记成大图 URL,见 App.ImagePreviewURL) */
 const isImage = (name: string) => isImageFile(name);
 
 /** 已识别类型(网页/文本/图片):才给「↗ 打开」;未知二进制不在程序里替用户启动 */
@@ -69,7 +69,7 @@ const toggleExpand = (bi: number) => {
 
 const preview = ref<{ name: string; html: string; file: Attachment } | null>(null);
 const textPreview = ref<{ name: string; path: string } | null>(null);
-/** 图片预览层(经 App.ImagePreview 取大图 data URI) */
+/** 图片预览层(经 App.ImagePreviewURL 取大图 URL) */
 const imagePreview = ref<{ name: string; path: string } | null>(null);
 const busy = ref(false);
 

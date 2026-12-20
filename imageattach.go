@@ -15,7 +15,7 @@ import (
  * 不复制文件、不预读内容:发送时把路径以文本插入消息(attach_prefix.go),由模型自行决定
  * 是否调用 view_image。
  *
- * 前端画缩略图也不再要整份 base64,改成按路径调 App.ImageThumb 出 ≤320px 的小图
+ * 前端画缩略图也不再要整份 base64,改成按路径调 App.ImageThumbURL 取 ≤320px 的小图
  * (见 message_image.go),所以这里不再有「读整个文件转 data URI」的函数。
  */
 

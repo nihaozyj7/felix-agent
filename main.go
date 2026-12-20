@@ -36,6 +36,9 @@ func main() {
 		Frameless: true,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
+			// 兜底 Handler:本地图片 URL(/__felix/img/<token>,见 localimage.go)。
+			// Assets 里没有的 GET 请求才会落到这里,其余路径仍按原来的 404 处理。
+			Handler: localImageHandler(),
 		},
 		// 窗口底色跟随上次使用的主题:WebView2 画出第一帧之前,窗口里显示的就是这块颜色。
 		// 固定用深色底会让浅色主题的用户每次启动先闪一下黑窗口。

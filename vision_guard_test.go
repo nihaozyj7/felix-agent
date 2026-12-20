@@ -85,7 +85,7 @@ func TestImageThumbRejectsFakePNG(t *testing.T) {
 	path := filepath.Join(dir, "app3.png")
 	writeUTF16FakePNG(t, path)
 
-	if uri, err := imageThumbDataURI(path); err == nil || uri != "" {
-		t.Fatalf("伪 png 不应生成缩略图,实际 uri=%q err=%v", uri, err)
+	if mt, data, err := thumbBytes(path, thumbMaxSide, thumbJPEGQuality); err == nil || mt != "" || len(data) != 0 {
+		t.Fatalf("伪 png 不应生成缩略图,实际 mime=%q len=%d err=%v", mt, len(data), err)
 	}
 }

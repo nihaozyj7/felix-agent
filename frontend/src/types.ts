@@ -216,7 +216,7 @@ export interface ChatMessage {
   view?: Seg[];
   /** 用户消息纯文本 / AI 流式累积全文(旧数据兼容) */
   text?: string;
-  /** 用户消息附带的图片(只存路径与文件名;缩略图渲染时经 App.ImageThumb 懒加载,
+  /** 用户消息附带的图片(只存路径与文件名;缩略图渲染时经 App.ImageThumbURL 懒加载为 URL,
    *  不把 base64 写进对话数据,否则 uistate 会膨胀到几十 MB) */
   images?: MessageImage[];
   /** 用户消息附带的文件与文件夹(只存路径/名称/是否目录;气泡里渲染成文件卡片) */
@@ -335,12 +335,13 @@ export interface ToolFilePreview {
   title: string;
   content: string;
   truncated: boolean;
-  dataURI: string;
+  /** kind=image:可直接放进 <img src> 的本地图片 URL(见 localimage.go;不再是 data URI) */
+  url: string;
   error: string;
 }
 
 /** 输入区附件(Go PickAttachments / 拖放 / 粘贴返回)。
- *  只带 path:预览缩略图由 App.ImageThumb 按路径取,不再整份 base64 过 IPC。 */
+ *  只带 path:预览缩略图由 App.ImageThumbURL 按路径取 URL,不再整份 base64 过 IPC。 */
 export interface PickedImage {
   path: string;
   name: string;
