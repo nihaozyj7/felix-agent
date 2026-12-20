@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,12 +110,33 @@ func (a *App) ConversationImageURL(convId, path string) string {
 }
 
 // previewFilePath 把工具参数里的路径解析成绝对路径:绝对路径原样 clean,
-// 相对路径按对话工作区解析(工作区未登记时报错,不做懒创建)。
+// 相对路径按对话工作区解析(未登记时报错,不做懒创建)。
+// 正文 Markdown 渲染会把路径里的非 ASCII 做 percent 编码(中文目录/文件名 → %E6%88%AA…),
+// 前端传进来的可能就是编码后的样子:原样找不到文件时再 URL 解码试一次,仍找不到回原样路径(报错口径不变)。
 func previewFilePath(convId, raw string) (string, error) {
 	p := strings.Trim(strings.TrimSpace(raw), `"`)
 	if p == "" {
 		return "", errors.New("路径为空")
 	}
+	full, err := previewResolve(convId, p)
+	if err != nil {
+		return "", err
+	}
+	if _, sErr := os.Stat(full); sErr == nil {
+		return full, nil
+	}
+	if unescaped, uErr := url.PathUnescape(p); uErr == nil && unescaped != p {
+		if alt, aErr := previewResolve(convId, unescaped); aErr == nil {
+			if _, sErr := os.Stat(alt); sErr == nil {
+				return alt, nil
+			}
+		}
+	}
+	return full, nil
+}
+
+// previewResolve 把路径按绝对/相对工作区两种口径解析成绝对路径,不查存在性。
+func previewResolve(convId, p string) (string, error) {
 	if filepath.IsAbs(p) {
 		return filepath.Clean(p), nil
 	}

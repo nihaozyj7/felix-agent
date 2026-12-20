@@ -1,39 +1,49 @@
 <script lang="ts">
-import { defineComponent, h, ref, type VNodeChild } from 'vue';
+import { defineComponent, h, ref, watch, type VNodeChild } from 'vue';
 import { cleanBlock } from '../utils/chatMarkdown';
 import CodeBlock from './CodeBlock.vue';
 
+/** 网络图片(http/https):挂载即加载(referrerpolicy=no-referrer,不给对方带来源);
+ *  加载失败才退成按钮,点一下用系统浏览器打开原图。 */
 const Picture = defineComponent({
   props: { src: String, alt: String, title: String },
   setup(p) {
-    const loaded = ref('');
-    return () => loaded.value === p.src && p.src
-      ? h('img', { ...p, referrerpolicy: 'no-referrer' })
-      : h('button', { type: 'button', title: p.src, onClick: () => loaded.value = p.src || '' }, `加载图片：${p.alt || p.src}`);
+    const failed = ref(false);
+    watch(() => p.src, () => { failed.value = false; });
+    return () => (failed.value || !p.src)
+      ? h('button', { type: 'button', title: p.src, onClick: () => window.runtime?.BrowserOpenURL?.(p.src || '') }, `图片加载失败：${p.alt || p.src}`)
+      : h('img', { src: p.src, alt: p.alt, title: p.title, referrerpolicy: 'no-referrer', onError: () => { failed.value = true; } });
   },
 });
 
-/** 正文里写的本地图片路径(相对对话工作区或绝对路径):
- *  点按钮后向宿主换一个本地图片 URL(App.ConversationImageURL,见 localimage.go)再显示。
+/** 正文里写的本地图片路径(相对对话工作区或绝对路径):挂载即向宿主换一个本地图片 URL
+ *  (App.ConversationImageURL,见 localimage.go)并显示,不等点击;换不到(不是图片/读不到)才退成
+ *  按钮,点击按原来的「用默认程序打开」。
  *  src 不能直接当 <img src>:页面源是 http://wails.localhost,WebView2 拒绝 file://,
- *  相对路径也没有基准;data URI 同样不走(会把 base64 撑进前端状态与上下文)。
- *  换不到 URL(不是图片/读不到)就回落到原来的「用默认程序打开」。 */
+ *  相对路径也没有基准;data URI 同样不走(会把 base64 撑进前端状态与上下文)。 */
 const LocalImage = defineComponent({
   props: { convId: String, path: String, alt: String, title: String, onOpenPath: Function },
   setup(p) {
     const url = ref('');
+    const failed = ref(false);
+    let seq = 0;
     async function load() {
+      const my = ++seq;
       const api = window.go?.main?.App?.ConversationImageURL;
       let got = '';
       if (api) {
         try { got = (await api(p.convId || '', p.path || '')) || ''; } catch { /* 回落默认程序 */ }
       }
-      if (got) url.value = got;
-      else p.onOpenPath?.(p.path || '');
+      if (my !== seq) return; // 期间 path 又变了,丢弃过期结果
+      url.value = got;
+      failed.value = !got;
     }
+    watch(() => [p.convId, p.path], () => { url.value = ''; failed.value = false; void load(); }, { immediate: true });
     return () => url.value
-      ? h('img', { src: url.value, alt: p.alt, title: p.title, referrerpolicy: 'no-referrer' })
-      : h('button', { type: 'button', title: p.path, onClick: load }, `加载图片：${p.alt || p.path}`);
+      ? h('img', { src: url.value, alt: p.alt, title: p.title, referrerpolicy: 'no-referrer', onError: () => { url.value = ''; failed.value = true; } })
+      : failed.value
+        ? h('button', { type: 'button', title: p.path, onClick: () => p.onOpenPath?.(p.path || '') }, `图片打不开：${p.alt || p.path}`)
+        : h('span', { title: p.path }, `图片加载中：${p.alt || p.path}`);
   },
 });
 
@@ -56,10 +66,13 @@ export default defineComponent({
       if (tag === 'img') {
         const src = node.getAttribute('src') || '';
         const alt = node.getAttribute('alt') || '图片';
-        if (/^https?:\/\//i.test(src)) return h(Picture, { src, alt, title: node.title });
+        if (/^https?:\/\//i.test(src)) return h(Picture, { key: 'pic:' + src, src, alt, title: node.title });
         // data URI 一律不渲染:气泡内容会被回灌进上下文,base64 无意义且膨胀(见 localimage.go)
         if (/^data:/i.test(src)) return h('span', { title: '不支持内嵌 data URI 图片' }, alt);
-        return h(LocalImage, { convId: props.convId, path: src, alt, title: node.title, onOpenPath: props.onOpenPath });
+        // Markdown 渲染会把路径里的非 ASCII 做 percent 编码(中文目录/文件名),宿主拿编码后的路径找不到文件
+        let localPath = src;
+        try { localPath = decodeURI(src); } catch { /* 保留原路径 */ }
+        return h(LocalImage, { key: 'img:' + localPath, convId: props.convId, path: localPath, alt, title: node.title, onOpenPath: props.onOpenPath });
       }
       if (tag === 'a') {
         const url = node.getAttribute('href') || '';

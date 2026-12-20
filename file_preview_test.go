@@ -11,6 +11,7 @@ package main
  */
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,6 +192,23 @@ func TestConversationImageURL(t *testing.T) {
 	abs := writeTestPNG(t, t.TempDir(), "abs.png", 16, 16)
 	if got := a.ConversationImageURL("conv-1", abs); !strings.HasPrefix(got, localImagePrefix) {
 		t.Fatalf("绝对路径应可用,实际 %q", got)
+	}
+
+	// 中文目录:Markdown 渲染会把非 ASCII 做 percent 编码(markdown-it 的 normalizeLink),
+	// 宿主拿编码后的路径也要能找到文件(见 previewFilePath 的解码回退)
+	cnDir := filepath.Join(ws, "截图", "2024-06")
+	if err := os.MkdirAll(cnDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cnAbs := writeTestPNG(t, cnDir, "21_210753.png", 20, 10)
+	encodedRel := "%E6%88%AA%E5%9B%BE/2024-06/21_210753.png"
+	if un, err := url.PathUnescape(encodedRel); err != nil || un != "截图/2024-06/21_210753.png" {
+		t.Fatalf("测试构造有误:%q %v", un, err)
+	}
+	for _, p := range []string{encodedRel, strings.ReplaceAll(cnAbs, "截图", "%E6%88%AA%E5%9B%BE")} {
+		if got := a.ConversationImageURL("conv-1", p); !strings.HasPrefix(got, localImagePrefix) {
+			t.Fatalf("percent 编码的中文路径应可用(%s),实际 %q", p, got)
+		}
 	}
 
 	// 失败路径一律空串:不是图片 / 不存在 / 无工作区的相对路径
