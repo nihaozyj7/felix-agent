@@ -53,7 +53,7 @@ export default defineComponent({
     convId: String,
     onOpenPath: Function },
   setup(props) {
-    function visit(node: Node): VNodeChild {
+    function visit(node: Node, seq: { n: number }): VNodeChild {
       if (!(node instanceof HTMLElement)) return node.textContent;
       const tag = node.localName;
       const attrs: Record<string, unknown> = {};
@@ -66,13 +66,15 @@ export default defineComponent({
       if (tag === 'img') {
         const src = node.getAttribute('src') || '';
         const alt = node.getAttribute('alt') || '图片';
-        if (/^https?:\/\//i.test(src)) return h(Picture, { key: 'pic:' + src, src, alt, title: node.title });
+        if (/^https?:\/\//i.test(src)) return h(Picture, { key: 'pic:' + seq.n++ + ':' + src, src, alt, title: node.title });
         // data URI 一律不渲染:气泡内容会被回灌进上下文,base64 无意义且膨胀(见 localimage.go)
         if (/^data:/i.test(src)) return h('span', { title: '不支持内嵌 data URI 图片' }, alt);
         // Markdown 渲染会把路径里的非 ASCII 做 percent 编码(中文目录/文件名),宿主拿编码后的路径找不到文件
         let localPath = src;
         try { localPath = decodeURI(src); } catch { /* 保留原路径 */ }
-        return h(LocalImage, { key: 'img:' + localPath, convId: props.convId, path: localPath, alt, title: node.title, onOpenPath: props.onOpenPath });
+        // key 里带上是第几个图片节点:路径相同(或宿主删掉 src 后变成空串)时不能撞 key,
+        // 撞了 Vue 会把几个 LocalImage 互相 patch/重挂,表现为整块气泡反复闪烁。
+        return h(LocalImage, { key: 'img:' + seq.n++ + ':' + localPath, convId: props.convId, path: localPath, alt, title: node.title, onOpenPath: props.onOpenPath });
       }
       if (tag === 'a') {
         const url = node.getAttribute('href') || '';
@@ -104,13 +106,14 @@ export default defineComponent({
           first.firstChild!.nodeValue = first.firstChild!.nodeValue!.slice(3);
         }
       }
-      const children = Array.from(node.childNodes, visit);
+      const children = Array.from(node.childNodes, (c) => visit(c, seq));
       if (task !== undefined) children.unshift(h('input', { type: 'checkbox', disabled: true, checked: task }));
       if (tag === 'table') return h('div', { class: 'md-table-wrap' }, [h('table', { class: 'md-table' }, children)]);
       return h(tag, attrs, children);
     }
     return () => {
-      const nodes = Array.from(cleanBlock(props.html)!.childNodes, visit);
+      const seq = { n: 0 };
+      const nodes = Array.from(cleanBlock(props.html)!.childNodes, (c) => visit(c, seq));
       if (props.cursorAtEnd) nodes.push(h('span', { class: 'stream-cursor' }));
       return nodes;
     };
