@@ -128,7 +128,7 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:中断/异常的回复丢弃半截内容、复用完整上下文重跑本轮 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, external?: boolean) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
   /** 手动压缩当前对话上下文(上下文面板的「上下文」tab):返回摘要与覆盖条数 */

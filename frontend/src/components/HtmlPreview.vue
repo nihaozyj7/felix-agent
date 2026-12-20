@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
 import { CloseIcon } from './icons';
 import Portal from './Portal.vue';
 
@@ -9,6 +9,7 @@ const props = defineProps<{
   html?: string;
   /** 地址模式:通过本地 HTTP 服务加载文件地址(相对 css/js 资源可生效) */
   src?: string;
+  reload?: () => Promise<string | null>;
   onClose: () => void;
 }>();
 
@@ -22,42 +23,88 @@ const props = defineProps<{
 const STORAGE_SHIM = `(function(){
   if (window.__felixPreviewShim) return;
   window.__felixPreviewShim = true;
-  var m = {};
-  var store = {
-    getItem: function(k){ return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
-    setItem: function(k, v){ m[String(k)] = String(v); },
-    removeItem: function(k){ delete m[String(k)]; },
-    clear: function(){ m = {}; },
-    key: function(i){ var ks = Object.keys(m); return (i >= 0 && i < ks.length) ? ks[i] : null; },
-    get length(){ return Object.keys(m).length; }
-  };
+  function send(kind, text){ parent.postMessage({kind, text}, '*'); }
+  function format(v){
+    try {
+      if (v instanceof Error) return v.stack || v.message;
+      return typeof v === 'object' ? JSON.stringify(v) : String(v);
+    } catch { return '[无法序列化]'; }
+  }
+  function log(level, args){
+    send('preview-log', ('[' + level + '] ' + args.map(format).join(' ')).slice(0, 8192));
+  }
+  for (const level of ['log','info','debug','warn','error','table']) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => { original(...args); log(level, args); };
+  }
+  window.addEventListener('error', e => log('error', [e.error || e.message, e.lineno]));
+  window.addEventListener('unhandledrejection', e => log('error', [e.reason]));
+  const data = {};
+  let pending = false;
+  function changed(){
+    if (pending) return;
+    pending = true;
+    setTimeout(() => {
+      pending = false;
+      send('preview-data', JSON.stringify(data, null, 2).slice(0, 262144));
+    }, 0);
+  }
   function install(name){
-    try { Object.defineProperty(window, name, { value: store, configurable: true, writable: true }); }
-    catch(e){ try { window[name] = store; } catch(e2){} }
+    let m = data[name] = Object.create(null);
+    const store = {
+      getItem(k){ return m[String(k)] ?? null; },
+      setItem(k,v){ m[String(k)] = String(v); changed(); },
+      removeItem(k){ delete m[String(k)]; changed(); },
+      clear(){ m = data[name] = Object.create(null); changed(); },
+      key(i){ return Object.keys(m)[i] ?? null; },
+      get length(){ return Object.keys(m).length; }
+    };
+    Object.defineProperty(window, name, { value: store, configurable: true });
   }
   install('localStorage');
   install('sessionStorage');
-  try { console.info('[预览] localStorage/sessionStorage 为内存垫片,数据仅保留在本次预览内'); } catch(e){}
+  changed();
 })();`;
 
-/** 把存储垫片注入 HTML(须在页面业务脚本之前执行)。
- *  1) 完整文档:插到 </head> 前;2) 有 <head> 未闭合:插到 <head> 标签后;
- *  3) 只有 <body>:插到 <body> 标签后;4) 兜底片段:前缀注入。 */
+// 保留 doctype,在首个业务脚本之前安装监听和存储。
 function injectStorageShim(html: string): string {
   const shim = '<script>' + STORAGE_SHIM + '</' + 'script>';
-  const headEnd = html.search(/<\/head>/i);
-  if (headEnd >= 0) return html.slice(0, headEnd) + shim + html.slice(headEnd);
-  const headOpen = html.match(/<head[^>]*>/i);
-  if (headOpen && headOpen.index !== undefined) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + shim + html.slice(at);
+  const at = html.match(/^(?:\s|<!--[^]*?-->|<!doctype\b[^>]*>|<html\b[^>]*>|<head\b[^>]*>)*/i)?.[0].length ?? 0;
+  return html.slice(0, at) + shim + html.slice(at);
+}
+
+const frame = ref<HTMLIFrameElement>();
+const revision = ref(0);
+const refreshed = ref<string>();
+const busy = ref(false);
+const panel = ref<'data' | 'console' | null>(null);
+const data = ref('');
+const logs = ref<string[]>([]);
+function receive(e: MessageEvent) {
+  if (!frame.value || e.source !== frame.value.contentWindow || typeof e.data?.text !== 'string') return;
+  if (e.data.kind === 'preview-data') data.value = e.data.text.slice(0, 262144);
+  if (e.data.kind === 'preview-log') {
+    logs.value.push(e.data.text.slice(0, 8192));
+    if (logs.value.length > 300) logs.value.shift();
   }
-  const bodyOpen = html.match(/<body[^>]*>/i);
-  if (bodyOpen && bodyOpen.index !== undefined) {
-    const at = bodyOpen.index + bodyOpen[0].length;
-    return html.slice(0, at) + shim + html.slice(at);
+}
+onMounted(() => window.addEventListener('message', receive));
+onBeforeUnmount(() => window.removeEventListener('message', receive));
+
+async function refresh() {
+  busy.value = true;
+  try {
+    if (props.reload) {
+      const html = await props.reload();
+      if (html === null) return;
+      refreshed.value = html;
+    }
+    logs.value = [];
+    data.value = '';
+    revision.value++;
+  } finally {
+    busy.value = false;
   }
-  return shim + html;
 }
 
 /** HTML 预览弹窗(iframe):HTML 代码块运行、HTML 附件预览共用。
@@ -74,7 +121,7 @@ function injectStorageShim(html: string): string {
  *  - html 模式注入内存存储垫片:沙箱(无 allow-same-origin)下访问
  *    localStorage/sessionStorage 会抛 SecurityError 中断脚本,垫片用内存
  *    实现替换,保证保存等流程走完(数据仅保留在本次预览会话内)。 */
-const doc = computed(() => (props.html !== undefined ? injectStorageShim(props.html) : undefined));
+const doc = computed(() => (props.html !== undefined ? injectStorageShim(refreshed.value ?? props.html) : undefined));
 
 /* Esc 关闭本预览层(遮罩只有 v-dismiss;焦点在 iframe 里时事件不会冒到 window,
  * 那条路径仍靠遮罩点击或右上角关闭按钮) */
@@ -88,22 +135,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 <template>
   <Portal>
     <div class="overlay z-[100]" v-dismiss="onClose">
-      <div class="fixed flex flex-col bg-white rounded-modal shadow-[0_8px_32px_rgba(0,0,0,0.45)] overflow-hidden" style="top: calc(var(--titlebar-h, 42px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
+      <div class="fixed flex flex-col bg-white rounded-modal preview-shell shadow-xl overflow-hidden" style="top: calc(var(--titlebar-h, 42px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
         <div class="flex-none flex items-center justify-between gap-2 h-11 px-2 pl-3.5 bg-bg border-b border-border text-sm font-semibold">
-          <span>{{ title }}</span>
+          <span class="truncate">{{ title }}</span>
           <div class="flex-1"></div>
+          <button class="btn-outline shrink-0" :disabled="busy" title="重新加载并清空内存数据和日志" @click="refresh">刷新</button>
+          <button class="btn-outline" :aria-pressed="panel === 'data'" @click="panel = panel === 'data' ? null : 'data'">Data</button>
+          <button class="btn-outline shrink-0" :aria-pressed="panel === 'console'" @click="panel = panel === 'console' ? null : 'console'">控制台</button>
           <button class="icon-btn" aria-label="关闭预览" @click="onClose">
             <CloseIcon />
           </button>
         </div>
         <iframe
-          class="flex-1 w-full border-none bg-white"
+          ref="frame" :key="revision"
+          class="flex-1 min-h-0 w-full border-none bg-white"
           sandbox="allow-scripts allow-modals allow-downloads allow-forms"
           :src="src"
           :srcdoc="src ? undefined : doc"
           title="HTML 预览"
         />
+        <section v-if="panel" class="h-1/3 flex flex-col bg-bg text-text border-t border-border text-xs">
+          <header class="flex items-center justify-between px-4 py-2 border-b border-border">
+            <span>{{ panel === 'data' ? '内存存储 · 刷新或关闭后清空（最多显示 256K 字符）' : '控制台 · 最近 300 条' }}</span>
+            <button v-if="panel === 'console'" @click="logs = []">清空日志</button>
+          </header>
+          <pre :key="panel" class="flex-1 overflow-auto whitespace-pre-wrap break-all p-4 select-text">{{ panel === 'data' ? data : logs.join('\n') || '暂无输出' }}</pre>
+        </section>
       </div>
     </div>
   </Portal>
 </template>
+
+<style scoped>
+.preview-shell {
+  outline: 1px solid color-mix(in srgb, var(--accent) 65%, var(--border));
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 38%, transparent));
+}
+.preview-shell button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+</style>

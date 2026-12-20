@@ -76,7 +76,7 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:本轮回复被中断/停止后,接着已有的内容继续生成 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, external?: boolean) => void;
   /** 是否为最新一条消息:只有最新一轮的中断才提供「继续」按钮(历史中断视为已过期) */
   canResume?: boolean;
   /** 是否播放入场动画:只有「真正新到达」的消息才播。
@@ -553,7 +553,7 @@ const attachSteps = computed<ProcessStep[]>(() =>
       onReveal: props.onRevealAttachment,
       onRead: props.onReadAttachment,
       onReadInlineHtml: props.onReadInlineHtml,
-      onOpen: props.onOpenPath,
+      onOpen: (path: string) => props.onOpenPath(path, true),
       onSaveFolder: props.onSaveFolder,
     },
   }))

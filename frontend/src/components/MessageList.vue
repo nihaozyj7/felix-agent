@@ -41,7 +41,7 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:中断/异常的回复丢弃半截内容、复用完整上下文重跑本轮 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string) => void;
+  onOpenPath: (path: string, external?: boolean) => void;
 }>();
 
 const containerRef = ref<HTMLDivElement | null>(null);

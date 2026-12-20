@@ -17,7 +17,7 @@ const props = defineProps<{
   onReveal: (path: string) => void;
   onRead: (path: string) => Promise<string | null>;
   onReadInlineHtml: (path: string) => Promise<string | null>;
-  /** 用系统默认程序打开(非文本、非网页的交付物:pptx/xlsx/pdf/图片等) */
+  /** 用系统默认程序打开(保留可执行文件确认) */
   onOpen: (path: string) => void;
   onSaveFolder: (group: string, paths: string[]) => void;
 }>();
@@ -67,7 +67,7 @@ const toggleExpand = (bi: number) => {
   expandedBatches.value = next;
 };
 
-const preview = ref<{ name: string; html?: string; url?: string } | null>(null);
+const preview = ref<{ name: string; html: string; file: Attachment } | null>(null);
 const textPreview = ref<{ name: string; path: string } | null>(null);
 /** 图片预览层(经 App.ImagePreview 取大图 data URI) */
 const imagePreview = ref<{ name: string; path: string } | null>(null);
@@ -81,7 +81,7 @@ const openPreview = async (a: Attachment) => {
     // 失败时不再回退 ReadAttachment(避免两条读取链路并存,保留最优一条)
     const html = await props.onReadInlineHtml(a.path);
     if (html !== null) {
-      preview.value = { name: a.name, html };
+      preview.value = { name: a.name, html, file: a };
     }
   } finally {
     busy.value = false;
@@ -171,6 +171,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
     v-if="preview"
     :title="`HTML 预览 · ${preview.name}`"
     :html="preview.html"
+    :reload="() => props.onReadInlineHtml(preview!.file.path)"
     :on-close="() => (preview = null)"
   />
   <TextPreview
