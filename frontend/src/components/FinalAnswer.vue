@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { Block, Seg } from '../types';
-import { markdownToBlocksIncremental, type MarkdownParseCache } from '../utils/markdown';
+import type { Seg } from '../types';
+import { chatBlocks } from '../utils/chatMarkdown';
 import MdBlocks from './MdBlocks.vue';
 
 const props = defineProps<{
@@ -16,14 +16,7 @@ const props = defineProps<{
  * 外层「回复卡片」提供背景与内边距时传 plain(去掉自带气泡外壳);
  * 过程弹层里仍用自带外壳的气泡。 */
 const streaming = computed(() => props.seg.open);
-/* 增量解析缓存:流式播放时文本前缀单调增长,复用前面已稳定的块,
- * 避免每帧对完整文本重新 split + 正则解析(见 markdownToBlocksIncremental) */
-let mdCache: MarkdownParseCache | null = null;
-const blocks = computed(() => {
-  const res = markdownToBlocksIncremental(props.seg.text, mdCache);
-  mdCache = res.cache;
-  return res.blocks;
-});
+const blocks = computed(() => chatBlocks(props.seg.text));
 
 /* ---------- 超长正文折叠 ----------
  * 单条正文超过 2 万字时,一次挂载实测 13530 DOM / 136ms(1854 个块),而长任务
@@ -43,32 +36,16 @@ const foldable = computed(
 );
 const expanded = ref(false);
 
-/** 单个块的字符量(估算「还剩多少没展示」;hr 之类没有正文记 0) */
-function blockChars(b: Block): number {
-  switch (b.type) {
-    case 'ul':
-      return b.items.reduce((n, it) => n + it.length, 0);
-    case 'table':
-      return (
-        b.headers.join('').length + b.rows.reduce((n, r) => n + r.join('').length, 0)
-      );
-    case 'hr':
-      return 0;
-    default:
-      /* p / h1-h4 / quote / code 都有 text */
-      return b.text.length;
-  }
-}
 
 /** 实际挂载的块:折叠时累计到 HEAD_CHARS(至少 HEAD_BLOCKS 块)为止 */
-const shown = computed<Block[]>(() => {
+const shown = computed(() => {
   const all = blocks.value;
   if (!foldable.value || expanded.value) return all;
   let chars = 0;
   let i = 0;
   for (; i < all.length; i++) {
     if (i >= HEAD_BLOCKS && chars >= HEAD_CHARS) break;
-    chars += blockChars(all[i]);
+    chars += all[i].chars;
   }
   return all.slice(0, Math.max(1, i));
 });
@@ -76,7 +53,7 @@ const shown = computed<Block[]>(() => {
 const hiddenBlocks = computed(() => blocks.value.length - shown.value.length);
 const hiddenChars = computed(() => {
   let n = 0;
-  for (const b of shown.value) n += blockChars(b);
+  for (const b of shown.value) n += b.chars;
   return Math.max(0, totalChars.value - n);
 });
 
@@ -101,12 +78,11 @@ function toggleFold(): void {
 <template>
   <div class="final-answer" ref="rootRef">
     <!-- 复用 .bubble.ai 样式:weak-card 背景 + 宽松内边距与行高 -->
-    <div class="bubble ai" :class="{ plain }">
+    <div class="bubble ai chat-md" :class="{ plain }">
       <MdBlocks
         v-for="(b, bi) in shown"
         :key="bi"
-        :block="b"
-        :pk="`${pk}-${bi}`"
+        :html="b.html()"
         :streaming="streaming"
         :cursor-at-end="streaming && bi === shown.length - 1"
         :on-open-path="onOpenPath"

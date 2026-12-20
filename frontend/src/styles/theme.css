@@ -517,3 +517,22 @@ body {
   backdrop-filter: blur(26px) saturate(180%);
   -webkit-backdrop-filter: blur(26px) saturate(180%);
 }
+/* 回复正文：紧凑版，跟随气泡字号和主题。 */
+.bubble.ai.chat-md { line-height:1.55; overflow-wrap:anywhere; white-space:normal; }
+.bubble.ai.chat-md :is(h1,h2,h3,h4,h5,h6) { font-size:1.05em; margin:.8em 0 .25em; font-weight:600; line-height:1.45; }
+.bubble.ai.chat-md :is(p,ul,ol,li) { margin-block:.24em; }
+.chat-md ul { list-style:disc; }
+.chat-md ol { list-style:decimal; }
+.chat-md li.task { list-style:none; }
+.chat-md .task input { margin-left:-1.25em; accent-color:var(--status); }
+.bubble.ai.chat-md blockquote { margin:.5em 0; padding:0 0 0 12px; border-left:3px solid var(--scrollbar-thumb); background:none; }
+.chat-md hr { margin:1em 0; border-color:var(--border); }
+.chat-md .md-table :is(td,th) { padding:3px 6px; border:1px solid var(--border); }
+.chat-md .md-table { font-variant-numeric:tabular-nums; font-size:.94em; }
+.chat-md img { max-width:100%; border-radius:var(--ctrl-radius); }
+.chat-md :is(a,p>button,.hljs-keyword,.hljs-tag) { color:var(--link); }
+.chat-md :is(.hljs-string,.hljs-number) { color:var(--success); }
+.chat-md .hljs-comment { color:var(--text-secondary); }
+.bubble.ai.chat-md :is(code.inline,kbd) { font-size:.9em; background:var(--hover-overlay); padding:2px 5px; border-radius:var(--xs-radius); }
+.bubble.ai.chat-md > :first-child { margin-top:0; }
+.bubble.ai.chat-md > :last-child { margin-bottom:0; }

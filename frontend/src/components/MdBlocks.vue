@@ -1,83 +1,79 @@
-<script setup lang="ts">
-import type { Block } from '../types';
-import { InlineText } from '../utils/inline';
-import { stripToolTokens } from '../utils/toolTokens';
+<script lang="ts">
+import { defineComponent, h, ref, type VNodeChild } from 'vue';
+import { cleanBlock } from '../utils/chatMarkdown';
 import CodeBlock from './CodeBlock.vue';
 
-/** 内容块渲染(React BlockView 的 Vue 版):md 解析块 + 行内样式 + 代码块。
- * cursorAtEnd 时在最后一行文本末尾追加流式光标;代码块内不插光标。 */
-defineProps<{
-  block: Block;
-  /** key 前缀 */
-  pk: string;
-  streaming?: boolean;
-  /** 是否为最后一个块:流式时在其最后一行文本末尾追加光标 */
-  cursorAtEnd?: boolean;
-  /** 点击路径/本地链接时打开(气泡路径点击) */
-  onOpenPath?: (path: string) => void;
-}>();
+const Picture = defineComponent({
+  props: { src: String, alt: String, title: String },
+  setup(p) {
+    const loaded = ref('');
+    return () => loaded.value === p.src && p.src
+      ? h('img', { ...p, referrerpolicy: 'no-referrer' })
+      : h('button', { type: 'button', title: p.src, onClick: () => loaded.value = p.src || '' }, `加载图片：${p.alt || p.src}`);
+  },
+});
 
-const isLastQuoteLine = (lines: string[], i: number) => i < lines.length - 1;
+export default defineComponent({
+  props: { html: { type: String, required: true }, streaming: Boolean, cursorAtEnd: Boolean,
+    onOpenPath: Function },
+  setup(props) {
+    function visit(node: Node): VNodeChild {
+      if (!(node instanceof HTMLElement)) return node.textContent;
+      const tag = node.localName;
+      const attrs: Record<string, unknown> = {};
+      if (node.id) attrs['data-anchor'] = node.id;
+      if (node.title) attrs.title = node.title;
+      if (tag === 'pre') {
+        const lang = node.querySelector('code')?.className.match(/^language-(\S+)/)?.[1];
+        return h(CodeBlock, { code: node.textContent?.replace(/\n$/, '') || '', lang, streaming: props.streaming });
+      }
+      if (tag === 'img') {
+        const src = node.getAttribute('src') || '';
+        const alt = node.getAttribute('alt') || '图片';
+        if (/^https?:\/\//i.test(src)) return h(Picture, { src, alt, title: node.title });
+        if (/^data:image\/(png|gif|jpeg|webp);base64,/i.test(src)) return h('img', { src, alt });
+        return h('button', { type: 'button', onClick: () => src && props.onOpenPath?.(src) }, alt);
+      }
+      if (tag === 'a') {
+        const url = node.getAttribute('href') || '';
+        attrs.href = '#';
+        attrs.title ||= url;
+        attrs.onClick = (e: MouseEvent) => {
+          e.preventDefault();
+          let path = url;
+          try { path = decodeURI(url); } catch { /* 保留原路径 */ }
+          if (url.startsWith('#')) {
+            const root = (e.currentTarget as Element).closest('.chat-md');
+            root?.querySelector(`[data-anchor="${CSS.escape(path.slice(1))}"]`)?.scrollIntoView({ block: 'nearest' });
+          } else if (/^(https?:\/\/|mailto:)/i.test(url)) window.runtime?.BrowserOpenURL?.(url);
+          else if ((path && !/^[a-z][\w+.-]+:/i.test(path)) || /^[a-z]:[\\/]/i.test(path)) props.onOpenPath?.(path);
+        };
+      }
+      if (tag === 'code') attrs.class = 'inline';
+      if (tag === 'ol') attrs.start = (node as HTMLOListElement).start;
+      if (tag === 'details') attrs.open = node.hasAttribute('open');
+      const align = node.getAttribute('align');
+      if (align && /^(left|right|center)$/.test(align)) attrs.style = { textAlign: align };
+      let task: boolean | undefined;
+      if (tag === 'li') {
+        const first = node.firstElementChild?.localName === 'p' ? node.firstElementChild : node;
+        const match = first.firstChild?.nodeValue?.match(/^\[([ xX])\]\s/);
+        if (match) {
+          attrs.class = 'task';
+          task = match[1] !== ' ';
+          first.firstChild!.nodeValue = first.firstChild!.nodeValue!.slice(3);
+        }
+      }
+      const children = Array.from(node.childNodes, visit);
+      if (task !== undefined) children.unshift(h('input', { type: 'checkbox', disabled: true, checked: task }));
+      if (tag === 'table') return h('div', { class: 'md-table-wrap' }, [h('table', { class: 'md-table' }, children)]);
+      return h(tag, attrs, children);
+    }
+    return () => {
+      const nodes = Array.from(cleanBlock(props.html)!.childNodes, visit);
+      if (props.cursorAtEnd) nodes.push(h('span', { class: 'stream-cursor' }));
+      return nodes;
+    };
+  },
+});
 </script>
-
-<template>
-  <p v-if="block.type === 'p'" class="md-block">
-    <InlineText :text="block.text" :key-prefix="pk" :on-open-path="onOpenPath" />
-    <span v-if="cursorAtEnd" class="stream-cursor" />
-  </p>
-  <h1 v-else-if="block.type === 'h1'" class="md-block">
-    <InlineText :text="block.text" :key-prefix="pk" :on-open-path="onOpenPath" />
-    <span v-if="cursorAtEnd" class="stream-cursor" />
-  </h1>
-  <h2 v-else-if="block.type === 'h2'" class="md-block">
-    <InlineText :text="block.text" :key-prefix="pk" :on-open-path="onOpenPath" />
-    <span v-if="cursorAtEnd" class="stream-cursor" />
-  </h2>
-  <h3 v-else-if="block.type === 'h3'" class="md-block">
-    <InlineText :text="block.text" :key-prefix="pk" :on-open-path="onOpenPath" />
-    <span v-if="cursorAtEnd" class="stream-cursor" />
-  </h3>
-  <h4 v-else-if="block.type === 'h4'" class="md-block">
-    <InlineText :text="block.text" :key-prefix="pk" :on-open-path="onOpenPath" />
-    <span v-if="cursorAtEnd" class="stream-cursor" />
-  </h4>
-  <hr v-else-if="block.type === 'hr'" class="md-block" />
-  <ul v-else-if="block.type === 'ul'" class="md-block">
-    <li v-for="(it, li) in block.items" :key="li">
-      <InlineText :text="it" :key-prefix="`${pk}-li${li}`" :on-open-path="onOpenPath" />
-      <span v-if="cursorAtEnd && li === block.items.length - 1" class="stream-cursor" />
-    </li>
-  </ul>
-  <blockquote v-else-if="block.type === 'quote'" class="md-block">
-    <template v-for="(line, qi) in block.text.split('\n')" :key="qi">
-      <InlineText :text="line" :key-prefix="`${pk}-q${qi}`" :on-open-path="onOpenPath" />
-      <span v-if="cursorAtEnd && qi === block.text.split('\n').length - 1" class="stream-cursor" />
-      <br v-if="isLastQuoteLine(block.text.split('\n'), qi)" />
-    </template>
-  </blockquote>
-  <div v-else-if="block.type === 'code'" class="md-block">
-    <!-- 代码块内不内联插入工具条(会破坏代码),占位符清理为空白 -->
-    <CodeBlock :code="stripToolTokens(block.text)" :lang="block.lang" :streaming="streaming" />
-  </div>
-  <div v-else-if="block.type === 'table'" class="md-block">
-    <!-- 宽表横向滚动:不允许把气泡撑变形(表格最小宽度由单元格内容决定) -->
-    <div class="md-table-wrap">
-      <table class="md-table">
-        <thead>
-          <tr>
-            <th v-for="(h, hi) in block.headers" :key="hi">
-              <InlineText :text="h" :key-prefix="`${pk}-th${hi}`" :on-open-path="onOpenPath" />
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(r, ri) in block.rows" :key="ri">
-            <td v-for="(c, ci) in r" :key="ci">
-              <InlineText :text="c" :key-prefix="`${pk}-td${ri}-${ci}`" :on-open-path="onOpenPath" />
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</template>

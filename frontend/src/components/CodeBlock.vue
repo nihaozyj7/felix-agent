@@ -1,3 +1,16 @@
+<script lang="ts">
+import hljs from 'highlight.js/lib/core';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import go from 'highlight.js/lib/languages/go';
+import json from 'highlight.js/lib/languages/json';
+import xml from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import bash from 'highlight.js/lib/languages/bash';
+import sql from 'highlight.js/lib/languages/sql';
+for (const [name, grammar] of Object.entries({ javascript, typescript, python, go, json, xml, css, bash, sql })) hljs.registerLanguage(name, grammar);
+</script>
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { copyText } from '../utils/clipboard';
@@ -63,6 +76,8 @@ const codeLineViews = computed(() =>
     {
       no: i + 1,
       text: ln || ' ',
+      html: !props.streaming && props.lang && chars.value < 50000 && ln.length < 2000 && hljs.getLanguage(props.lang)
+        ? hljs.highlight(ln, { language: props.lang }).value : '',
     }
   ))
 );
@@ -122,7 +137,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       <div v-else class="code-scroll">
         <div v-for="ln in codeLineViews" :key="ln.no" class="code-line">
           <span class="ln">{{ ln.no }}</span>
-          <span class="lc">{{ ln.text }}</span>
+          <span v-if="ln.html" class="lc" v-html="ln.html" /><span v-else class="lc">{{ ln.text }}</span>
         </div>
       </div>
     </div>
@@ -161,7 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
         <div class="code-viewer-body scroll">
           <div v-for="ln in codeLineViews" :key="ln.no" class="code-line">
             <span class="ln">{{ ln.no }}</span>
-            <span class="lc">{{ ln.text }}</span>
+            <span v-if="ln.html" class="lc" v-html="ln.html" /><span v-else class="lc">{{ ln.text }}</span>
           </div>
         </div>
       </div>
