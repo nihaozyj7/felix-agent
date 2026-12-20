@@ -54,6 +54,21 @@ const injectJS = `(async () => {
   };
   await sleep(2500);
   for (const m of ${JSON.stringify(EXPECT.map((e) => e.model))}) await clickModel(m);
+  /* 待建新会话(启动默认新会话、activeId 为空)里点模型不该建出对话 —— 首条消息发出时才建,
+   * 且要把这期间选好的模型/档位带上(见 App.vue 的 pendingConv) */
+  LOG('convs-before-send=' + document.querySelectorAll('.conv-item').length);
+  const ta = document.querySelector('textarea');
+  if (ta) {
+    const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    d.set.call(ta, 'picker case');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(250);
+    const sb = document.querySelector('button[aria-label="发送消息"]');
+    if (!sb) LOG('no send button');
+    else sb.click();
+    await sleep(1500);
+  }
+  LOG('convs-after-send=' + document.querySelectorAll('.conv-item').length);
   LOG('done');
 })();`;
 
@@ -140,7 +155,14 @@ try {
       failures.push(`第 ${i + 1} 次点 ${e.model}:按钮应显示「· ${e.short}」,实际「${got.btnText}」`);
     }
   });
-  if (!conv) failures.push('没有读到对话索引(未创建会话?)');
+  /* 待建新会话里点模型不建对话;首条消息发出建出的对话要带上选好的模型与档位 */
+  if (!pageLog.some((l) => /^convs-before-send=0$/.test(l.trim()))) {
+    failures.push('待建新会话里点模型不该建出对话(应仍是 0 条)');
+  }
+  if (!pageLog.some((l) => /^convs-after-send=1$/.test(l.trim()))) {
+    failures.push('首条消息发出后才应建出 1 条对话');
+  }
+  if (!conv) failures.push('没有读到对话索引(发送后未创建会话?)');
   else if (conv.thinking !== EXPECT[EXPECT.length - 1].level) {
     failures.push(`落盘 thinking 应为 ${EXPECT[EXPECT.length - 1].level},实际 ${conv.thinking}`);
   } else if (conv.model !== EXPECT[EXPECT.length - 1].model) {

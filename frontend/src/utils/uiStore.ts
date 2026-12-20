@@ -45,10 +45,12 @@ function api() {
   return window.go?.main?.App;
 }
 
-/** 把待写键同步落盘:后端可用走 Go,否则回退 localStorage */
-function flush(): void {
+/** 把待写键同步落盘(后端可用走 Go,否则回退 localStorage)。
+ *  返回后端写入 Promise 的聚合:退出前要等索引真的写完再放行(宿主一退进程就没了),
+ *  其它调用点不关心返回值。 */
+function flush(): Promise<void> {
   timer = undefined;
-  if (dirty.size === 0) return;
+  if (dirty.size === 0) return Promise.resolve();
   if (!backend) {
     const store = ls();
     for (const key of dirty) {
@@ -62,10 +64,11 @@ function flush(): void {
       }
     }
     dirty.clear();
-    return;
+    return Promise.resolve();
   }
   const a = api();
-  if (!a?.UIStateSave) return;
+  if (!a?.UIStateSave) return Promise.resolve();
+  const jobs: Promise<void>[] = [];
   for (const key of Array.from(dirty)) {
     const value = mem.get(key);
     if (value == null) {
@@ -73,10 +76,15 @@ function flush(): void {
       continue;
     }
     dirty.delete(key);
-    void Promise.resolve(a.UIStateSave(key, value))
-      .then(() => undefined)
-      .catch(() => dirty.add(key)); // 失败下次 flush 重试
+    jobs.push(
+      Promise.resolve(a.UIStateSave(key, value))
+        .then(() => undefined)
+        .catch(() => {
+          dirty.add(key); // 失败下次 flush 重试
+        })
+    );
   }
+  return Promise.all(jobs).then(() => undefined);
 }
 
 function schedule(): void {
@@ -179,13 +187,13 @@ export function removeItem(key: string): void {
   if (a?.UIStateDelete) void Promise.resolve(a.UIStateDelete(key)).catch(() => undefined);
 }
 
-/** 立即落盘(测试/退出前调用) */
-export function flushUIStore(): void {
+/** 立即落盘(测试/退出前调用);返回写后端 Promise 的聚合可 await */
+export function flushUIStore(): Promise<void> {
   if (timer != null) {
     window.clearTimeout(timer);
     timer = undefined;
   }
-  flush();
+  return flush();
 }
 
 /** 后端存储是否生效(调试/测试用) */

@@ -10,7 +10,12 @@ import { ref } from 'vue';
 /** 预览层内容:标题(文件名)+ 正文 + 是否被截断 */
 type PreviewView = { title: string; content: string; truncated: boolean };
 
-export function useUiDialogs() {
+export interface UseUiDialogsOptions {
+  /** 用户确认「仍然关闭」后、通知宿主退出前调用(宿主一退出进程就没了,写入必须在这之前完成) */
+  beforeQuit?: () => Promise<void> | void;
+}
+
+export function useUiDialogs(opts: UseUiDialogsOptions = {}) {
   /** 全局提示条文案(null 表示不显示;下一次 toast 直接覆盖) */
   const toast = ref<string | null>(null);
   /** toast 的自增序号:同文案再弹一次(如连点两次「已移出排队」)时文案没变,
@@ -51,9 +56,15 @@ export function useUiDialogs() {
   const closeCloseConfirm = (): void => {
     closeConfirm.value = null;
   };
-  /** 确认「仍然关闭」:通知宿主放行(宿主随即退出应用) */
-  const confirmCloseAnyway = (): void => {
+  /** 确认「仍然关闭」:先跑宿主的退出前落盘,再通知宿主放行(宿主随即退出应用)。
+   *  落盘失败也必须放行——用户已经明确要关,不能因为写盘出错就关不掉。 */
+  const confirmCloseAnyway = async (): Promise<void> => {
     closeConfirm.value = null;
+    try {
+      await opts.beforeQuit?.();
+    } catch {
+      /* ignore */
+    }
     void window.go?.main?.App?.ConfirmQuit?.();
   };
 

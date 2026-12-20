@@ -41,6 +41,9 @@ const props = defineProps<{
   liveTokRate: number;
   /** 发送消息快捷键模式(透传给输入区) */
   sendShortcut: 'enter' | 'ctrl' | 'shift';
+  /** 承接「待建新会话」槽('')草稿的对话 id:输入区据此把半句话搬到新对话的草稿槽
+   *  (见 App.vue 的 pendingDraftTakeover;透传给输入区) */
+  draftTakeover: string;
   /** 左侧历史记录面板是否折叠 */
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
@@ -364,6 +367,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :streaming="streaming"
       :send-shortcut="sendShortcut"
       :draft-key="convId"
+      :draft-takeover="draftTakeover"
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
       :on-load-caps="onLoadCaps"

@@ -187,10 +187,13 @@ export function useChatStore() {
     persistTimer = window.setTimeout(() => persist(chat.value), 400);
   });
 
-  const persist = (state: ChatState) => {
+  /** 落盘:索引写 UI 状态存储,消息正文按「引用变化」逐个对话写盘。
+   *  force=false 时跳过仍在流式输出的对话(见下方说明);force=true 时连它们也写,
+   *  用于关窗/退出(此后不会再有「流式收尾」的变更,不写就整段丢)。返回写盘 Promise 的聚合。 */
+  const persist = (state: ChatState, force = false): Promise<void> => {
     const go = window.go;
     /* 无 Go(纯浏览器预览):消息无从读写,跳过持久化 */
-    if (!go?.main?.App?.SaveConversation) return;
+    if (!go?.main?.App?.SaveConversation) return Promise.resolve();
 
     /* 索引(剥离消息)写 UI 状态存储(后端 %AppData%\Felix\uistate\)——
      * 轻量,供启动恢复侧栏;与 exe 名无关,改名/换 exe 不会丢。 */
@@ -213,43 +216,54 @@ export function useChatStore() {
     for (const id of Array.from(lastSavedRef.keys())) {
       if (!alive.has(id)) lastSavedRef.delete(id);
     }
+    const jobs: Promise<unknown>[] = [];
     for (const c of state.conversations) {
       if (pending.has(c.id)) continue; // 消息还没从磁盘读回:写盘会把历史覆盖成空对话
       /* 流式输出期间不自动写盘:每帧 patch 会重置 400ms 防抖,但模型思考/等工具的
        * 停顿超过 400ms 就会把整份大对话序列化 + 跨 IPC 写盘,造成卡顿。
-       * 收尾(streaming=false)、停止/出错都会触发新变更并显式 flush,不会丢数据。 */
-      if (c.messages?.some((m) => m.streaming)) continue;
+       * 收尾(streaming=false)、停止/出错都会触发新变更并显式 flush,不会丢数据。
+       * force(关窗/退出)时照写:那一刻之后不会再有收尾变更,不写就整段丢。 */
+      if (!force && c.messages?.some((m) => m.streaming)) continue;
       const prev = lastSavedRef.get(c.id);
       if (prev === c) continue; // 引用未变 → 跳过
       const empty = !c.messages || c.messages.length === 0;
       if (!prev && empty) continue; // 全新空对话不落盘
-      go.main.App.SaveConversation(
-        c.id,
-        c.title,
-        c.summary,
-        /* 快照时刻用该对话自己的最后活动时刻(不是写盘瞬间):启动时会给每个对话都补写一次,
-         * 传 now 会把所有对话的时间刷成同一个开机时刻(历史栏时间全一样)。 */
-        snapshotStamp(c.updatedAt),
-        messagesForDisk(c.messages || []) as unknown
-      )
-        .then((res) => {
-          /* 成功才记录:失败(工作区未就绪等)不标记,下次变更重试 */
-          if (res && res.ok) lastSavedRef.set(c.id, c);
-        })
-        .catch(() => undefined);
+      jobs.push(
+        go.main.App.SaveConversation(
+          c.id,
+          c.title,
+          c.summary,
+          /* 快照时刻用该对话自己的最后活动时刻(不是写盘瞬间):启动时会给每个对话都补写一次,
+           * 传 now 会把所有对话的时间刷成同一个开机时刻(历史栏时间全一样)。 */
+          snapshotStamp(c.updatedAt),
+          messagesForDisk(c.messages || []) as unknown
+        )
+          .then((res) => {
+            /* 成功才记录:失败(工作区未就绪等)不标记,下次变更重试 */
+            if (res && res.ok) lastSavedRef.set(c.id, c);
+          })
+          .catch(() => undefined)
+      );
     }
+    return Promise.all(jobs).then(() => undefined);
   };
 
   /* 关闭窗口/切后台:跳过 400ms debounce 立即写一次,避免「刚改完标题/新建对话
-   * 就关窗口」丢掉最后一次变更;中断/出错时 App 也会主动调用同一个 flushNow。 */
-  const flushNow = () => {
-    if (!restored.value) return;
+   * 就关窗口」丢掉最后一次变更;中断/出错时 App 也会主动调用同一个 flushNow。
+   * force 用于关窗/退出:此刻连正在流式输出、平时不自动写盘的对话也要写下去
+   * (否则重启后索引里只剩一条空对话,用户消息和已生成的半截回复一起消失)。
+   * 返回写盘聚合 Promise:退出前需要等写完再放行(宿主一退出进程就没了)。 */
+  const flushNow = (opts?: { force?: boolean }): Promise<void> => {
+    if (!restored.value) return Promise.resolve();
     window.clearTimeout(persistTimer);
-    persist(chat.value);
-    flushUIStore();
+    const p = persist(chat.value, !!opts?.force);
+    const ui = flushUIStore();
+    return Promise.all([p, ui]).then(() => undefined);
   };
 
-  window.addEventListener('pagehide', flushNow);
+  /* 关窗/刷新/切后台:强制写一次(含流式中的对话);WebView 销毁前 IPC 未必来得及
+   * 回来,真正可靠的退出前落盘走 App 的「仍然关闭」→ beforeQuit */
+  window.addEventListener('pagehide', () => void flushNow({ force: true }));
 
   /** setChat 与 useState 的 setter 签名一致(可传函数或值),仅替换持久化层 */
   const setChat = (updater: ChatState | ((prev: ChatState) => ChatState)) => {

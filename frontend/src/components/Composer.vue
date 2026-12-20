@@ -23,6 +23,9 @@ const props = defineProps<{
   /** 草稿归属的对话 id(空串 = 尚未创建对话):输入框正文按它保存/恢复,
    *  切换对话时半句话留在原对话,切回不丢,也不会被 Enter 发到新对话 */
   draftKey: string;
+  /** 承接「待建新会话」槽(空串)草稿的对话 id:旧键是空串、新键正好等于它时,
+   *  输入框正文跟着搬进新对话的槽(打了半句话再添加附件会顺手建出对话,正文不该消失) */
+  draftTakeover?: string;
   /** 已附加的图片(缩略图 + 可移除) */
   attachments: PickedImage[];
   /** 已附加的文件与文件夹(只带路径与名称,可移除) */
@@ -65,7 +68,15 @@ watch(
   () => props.draftKey,
   (key, oldKey) => {
     if (oldKey !== undefined) drafts.set(oldKey, text.value);
-    text.value = drafts.get(key) ?? '';
+    /* 旧键是「待建新会话」槽(空串)、新键正是由它落地出的对话(draftTakeover):
+     * 正文跟着搬过去。「待建」状态下添加附件会顺手建出对话(draftKey 空串 → 新 id),
+     * 不搬的话用户打了半句话再附件就凭空消失了 */
+    if (oldKey === '' && props.draftTakeover && props.draftTakeover === key) {
+      text.value = drafts.get('') ?? '';
+      drafts.delete('');
+    } else {
+      text.value = drafts.get(key) ?? '';
+    }
     // 切对话:@ 的工作区清单与候选浮层都属于上一个对话,不能带过来
     wsFiles.value = null;
     closeHint();

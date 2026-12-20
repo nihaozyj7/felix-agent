@@ -110,8 +110,30 @@ const modelForConv = (convId: string | null | undefined): string => {
   if (own && (modelOptions.value.length === 0 || modelOptions.value.includes(own))) return own;
   return def;
 };
-/** 当前对话实际使用的模型(模型下拉显示用) */
-const model = computed<string>(() => modelForConv(chat.value.activeId));
+/** 当前是否处于「新会话还没真正建出对话」(启动默认新会话:activeId 为空或已失效)。
+ *  这种状态下用户改模型/思考强度/自动批准只记在 pendingConv 里,等首条消息发出、
+ *  对话真正创建时一并带上:不能为了记住一次下拉选择就凭空造出一条空对话
+ *  (那还会让输入区的 draftKey 从 '' 变成新 id,把用户刚打进去的半句话清空)。 */
+const pendingNewConv = (): boolean => {
+  const id = chat.value.activeId;
+  return !id || !chat.value.conversations.some((c) => c.id === id);
+};
+/** 待建新会话上已选好的属性(model/thinking/autoApprove;仅 pendingNewConv() 时有效) */
+const pendingConv = ref<Partial<Conversation>>({});
+/** 建出对话时取走 pendingConv 并清空(并进 makeConv 的 extra) */
+const takePendingConv = (): Partial<Conversation> => {
+  const p = pendingConv.value;
+  pendingConv.value = {};
+  return p;
+};
+/** 当前对话实际使用的模型(模型下拉显示用):待建新会话读 pendingConv 里的选择 */
+const model = computed<string>(() => {
+  if (pendingNewConv()) {
+    const own = pendingConv.value.model;
+    if (own && (modelOptions.value.length === 0 || modelOptions.value.includes(own))) return own;
+  }
+  return modelForConv(chat.value.activeId);
+});
 
 /* ---------- 瞬态状态 ---------- */
 /* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
@@ -183,7 +205,12 @@ const {
   showCloseConfirm,
   closeCloseConfirm,
   confirmCloseAnyway,
-} = useUiDialogs();
+} = useUiDialogs({
+  /* 用户点「仍然关闭」后、放行退出前:把还在流式回复的对话强制落盘一次。
+   * 流式期间不自动写盘(见 useChatStore),不写这一次,重启后只剩索引里的空对话 ——
+   * 用户刚发的消息与已生成的部分回复会一起消失。 */
+  beforeQuit: () => flushNow({ force: true }),
+});
 
 /* 附件草稿按对话隔离(正文草稿在 Composer 内按同样的 convId 各自保存):切对话时把当前附件
  * 存进旧对话的槽,切回时恢复,避免 A 的附件被发到 B、A 的草稿丢失。实现见 useAttachments。 */
@@ -298,7 +325,8 @@ window.addEventListener('pagehide', () => {
       };
     }),
   }));
-  if (dirty) flushNow();
+  /* 强制写盘:流式中的对话平时不落盘(见 useChatStore),关窗这一刻不写就整段丢 */
+  if (dirty) void flushNow({ force: true });
 });
 
 /** 工作区名(顶栏品牌区与任务栏共用):
@@ -370,6 +398,9 @@ const pruneThumbsForActiveConv = (): void => {
  * 压缩运行态不清:压缩按对话隔离保存在 compactRuns 里,切走也继续在跑(状态栏照常显示)。 */
 watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
+  /* 激活的是真实对话了:待建新会话期间攒下的选择(model/thinking/autoApprove)作废,
+   * 不带去别的对话(真对话有它自己的字段) */
+  if (!pendingNewConv() && Object.keys(pendingConv.value).length) pendingConv.value = {};
   /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
    * 旧对话已经被删除(不在 conversations 里)就不必再存,避免草稿表残留。 */
   if (oldId && conversations.value.some((c) => c.id === oldId)) saveAttachDraft(oldId);
@@ -449,10 +480,12 @@ window.runtime?.EventsOn?.(
 );
 watch(activeId, () => void refreshCollabCount(), { immediate: true });
 
-/** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」 */
-const convThinking = computed<ThinkingLevel>(() =>
-  active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking
-);
+/** 当前对话的思考强度:对话未手动设置过时,跟随设置中的「新对话默认思考强度」。
+ *  待建新会话(pendingNewConv)读 pendingConv 里选好的档位。 */
+const convThinking = computed<ThinkingLevel>(() => {
+  if (pendingNewConv()) return normalizeThinking(pendingConv.value.thinking) ?? settings.value.defaultThinking;
+  return active.value ? normalizeThinking(active.value.thinking) ?? settings.value.defaultThinking : settings.value.defaultThinking;
+});
 
 /* ---------- 思考能力(按当前模型自适应) ---------- */
 /* 可选档位由后端按模型给出:能关掉的模型才有「关闭思考」,只有开关的模型折叠成
@@ -488,8 +521,13 @@ async function loadThinkingCaps(name: string): Promise<void> {
 }
 watch(model, (m) => void loadThinkingCaps(m), { immediate: true });
 
-/** 当前对话是否开启「自动批准」(仅当前对话生效,切换对话各自独立) */
-const activeAutoApprove = computed(() => !!active.value?.autoApprove);
+/** 当前对话是否开启「自动批准」(仅当前对话生效,切换对话各自独立)。
+ *  待建新会话读 pendingConv;没选过时与 makeConv 一致,取设置里的「自动批准模式」默认值 */
+const activeAutoApprove = computed(() =>
+  pendingNewConv()
+    ? pendingConv.value.autoApprove ?? settings.value.autoApproveDefault === true
+    : !!active.value?.autoApprove
+);
 
 /** 查询指定对话的「自动批准」开关(流式事件按事件所属对话判断,可能与当前激活对话不同) */
 const convAutoApprove = (convId: string): boolean =>
@@ -1644,10 +1682,12 @@ const sendMessage = (raw: string) => {
   const text = raw.trim();
   if (!text) return;
 
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
+  /* 待建新会话(pendingNewConv)→ 首条消息这一刻才真正建出对话,并带上期间改好的
+   * 模型/思考强度/自动批准(见 pendingConv) */
+  let convId = pendingNewConv() ? '' : (activeId.value as string);
+  if (!convId) {
     const id = uid();
-    const conv = makeConv(id);
+    const conv = makeConv(id, takePendingConv());
     convId = id;
     setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
     ensureConvWorkspace(id);
@@ -1911,16 +1951,14 @@ const deleteMsg = (convId: string, msgId: string) => {
 
 /* ---------- 模型 / 思考 ---------- */
 /** 切换当前对话使用的模型:与思考强度一致,只写入当前对话(其他对话各自保持自己的模型)。
- *  启动默认新会话尚未真正创建(activeId=null)时先创建会话再写入,
- *  否则新会话的模型下拉框点了没反应。 */
+ *  启动默认新会话尚未真正创建(pendingNewConv)时只把选择记进 pendingConv,不建对话。 */
 const changeModel = (name: string) => {
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
-    const id = uid();
-    convId = id;
-    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
+  if (pendingNewConv()) {
+    pendingConv.value = { ...pendingConv.value, model: name || undefined };
+    toastMsg(name ? `新对话模型已切换为 ${name}` : '新对话已改用默认模型');
+    return;
   }
+  const convId = activeId.value as string;
   patchConv(convId, { model: name || undefined });
   /* 通知 Go 端:工具调用循环可能还在跑,引擎会在下一次模型请求前改用新模型
    * (只改前端状态的话,这条回复剩余的轮次仍会继续打旧模型)。空模型名表示恢复
@@ -1932,16 +1970,12 @@ const changeModel = (name: string) => {
 
 const changeThinking = (level: ThinkingLevel) => {
   /* 只对当前对话生效:写入对话自身的思考强度,不影响其他对话与「新对话默认」。
-   * 启动默认新会话尚未真正创建(activeId=null)时,先创建会话再写入,
-   * 保证新会话的思考强度下拉框可正常切换。 */
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
-    const id = uid();
-    convId = id;
-    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
+   * 启动默认新会话尚未真正创建(pendingNewConv)时只把选择记进 pendingConv,不建对话。 */
+  if (pendingNewConv()) {
+    pendingConv.value = { ...pendingConv.value, thinking: level };
+  } else {
+    patchConv(activeId.value as string, { thinking: level });
   }
-  patchConv(convId, { thinking: level });
   /* 提示文案用当前模型的档位说法(例如「开启思考」「跟随默认」),取不到时用通用标签 */
   const label =
     thinkingCaps.value?.options.find((o) => o.value === level)?.label ||
@@ -1953,15 +1987,14 @@ const changeThinking = (level: ThinkingLevel) => {
 /* ---------- 自动批准(仅当前对话) ---------- */
 /** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
  *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
- *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时先创建。 */
+ *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
 const changeAutoApprove = (on: boolean) => {
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
-    const id = uid();
-    convId = id;
-    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
+  if (pendingNewConv()) {
+    pendingConv.value = { ...pendingConv.value, autoApprove: on };
+    toastMsg(on ? '新对话已开启自动批准:审批项自动同意,AI 提问 5 分钟后自动跳过' : '新对话已关闭自动批准');
+    return;
   }
+  const convId = activeId.value as string;
   patchConv(convId, { autoApprove: on });
   /* 关闭时终止所有进行中的表单自动跳过倒计时(恢复手动填写);
    * 开启时若当前已有待填写表单,立即开始 5 分钟倒计时 */
@@ -1993,17 +2026,20 @@ const cancelForm = (callId: string, answers: string) => {
 
 /* ---------- 附件 ---------- */
 
-/** 取当前对话 id;会话尚未真正创建时先创建一条(附件要落到该对话的附件目录下,
- *  与切换思考强度 / 自动批准同一套「未创建则先建」处理)。 */
+/** 由「待建新会话」槽('')落地出来的对话 id:输入区据此把半句话草稿搬到新对话的槽位上
+ *  (对话真的建出来了,draftKey 会从 '' 变成这个 id;不搬的话用户刚打的正文就没了) */
+const pendingDraftTakeover = ref('');
+
+/** 取当前对话 id;会话尚未真正创建时先创建一条(附件要落到该对话的附件目录下)。 */
 const ensureActiveConv = (): string => {
-  let convId = activeId.value;
-  if (!convId || !conversations.value.some((c) => c.id === convId)) {
+  if (pendingNewConv()) {
     const id = uid();
-    convId = id;
-    setChat((s) => ({ conversations: [makeConv(id), ...s.conversations], activeId: id }));
+    setChat((s) => ({ conversations: [makeConv(id, takePendingConv()), ...s.conversations], activeId: id }));
     ensureConvWorkspace(id);
+    pendingDraftTakeover.value = id;
+    return id;
   }
-  return convId;
+  return activeId.value as string;
 };
 
 
@@ -2448,6 +2484,7 @@ const toggleTheme = () =>
       :live-tok-rate="activeLiveTokRate"
       :sidebar-collapsed="sidebarCollapsed"
       :send-shortcut="settings.sendShortcut"
+      :draft-takeover="pendingDraftTakeover"
       :on-toggle-sidebar="() => setSidebarCollapsed((v) => !v)"
       :on-new-in-workspace="newConvInWorkspace"
       :workspace="active ? active.workspace || '' : ''"
