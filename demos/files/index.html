@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Felix · 文件交付交互样张</title>
+<link rel="stylesheet" href="../../frontend/src/styles/theme.css">
+<link rel="stylesheet" href="demo.css">
+<body data-mode="1">
+<header><b>felix</b><nav><button>原生紧凑</button><button>推荐组合</button><button>内容预览</button></nav><button id="theme">切到浅色</button><button id="library">对话文件 · 10</button></header>
+<main><section><article>
+<div class="user">整理一下春季发布会的报名数据，给我一份复盘和两张趋势图。</div>
+<div class="bubble ai chat-md">本次共收到 <strong>1,280</strong> 份报名，实际到场 <strong>960</strong> 人，到场率为 <strong>75%</strong>。建议下次把第二轮提醒提前到活动前两天。
+<div id="report"></div>
+<h2>活动趋势</h2><div id="charts"></div>
+<h2>配套资料</h2><div class="group"><div class="bar">发布会归档 <small>6 项</small><button id="all">查看全部</button></div><div id="items"></div><button id="expand">展开其余 2 项 ↓</button></div>
+</div></article>
+<footer><div id="refs"></div><input placeholder="试试悬停文件，点 ＋ 引用到这里…"><small>交互样张 · 示例数据，不会发送消息或操作磁盘</small></footer>
+</section><aside hidden><div class="bar"><button id="back">全部文件</button><button id="closePanel">关闭 ×</button></div><div id="content"></div></aside></main>
+<div id="menu" popover></div><script src="demo.js"></script></body></html>
