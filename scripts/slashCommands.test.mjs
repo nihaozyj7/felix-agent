@@ -20,7 +20,9 @@ test('两条命令插入同一份完整的 system 前缀编写约束，保留各
   const init = filterSlashCommands('init')[0].prompt;
   const update = filterSlashCommands('update')[0].prompt;
   const shared = init.split(/\n\n/).find(block => block.includes('system'));
-  assert.ok(shared && update.includes(shared));
+  assert.ok(shared);
+  assert.deepEqual(update.split(/\n\n/).filter(block => block.includes('system')), [shared]);
+  assert.ok(shared.split('\n').filter(line => line.startsWith('- ')).length > 1);
   for (const prompt of [init, update]) assert.doesNotMatch(prompt, /\$\{[^}]+\}/);
   assert.match(init, /\/update\b/);
   assert.match(update, /\/init\b/);
