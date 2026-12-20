@@ -19,7 +19,7 @@ import (
 	_ "image/gif"
 )
 
-/* ================= view_image 图片准备:原图透传 + 可选裁剪/网格参考线 =================
+/* ================= view_image 图片准备:原图透传 + 可选裁剪/缩小/网格参考线 =================
  *
  * 不做自动裁切/缩放/体积压缩:原图直接编码成 data URI 交给视觉通道,
  * 模型看到的就是真实像素(需要缩小或裁剪时由调用方自己决定)。
@@ -27,10 +27,11 @@ import (
  *   - 文件不是有效图片(魔数校验,防 UTF-16 文本冒充 png)→ 明确报错;
  *   - 上游不认的格式(GIF 转 PNG 首帧;WebP 原样透传;BMP 无解码器 → 报错提示转换)。
  *
- * 两个显式的查看参数(都由模型自己传,工具不替它猜):
+ * 按顺序应用显式的查看参数:
  *   - crop:{x,y,w,h} 只发送原图的一块区域(放大细节用);重编码为 PNG/JPEG;
+ *   - max_size 限制裁剪后长边,只等比缩小,不放大;
  *   - grid 在发送前叠加带坐标刻度的参考线,便于模型按坐标定位目标。
- *   两者共存时网格线仍按**原图坐标**的整数倍对齐、刻度也标原图坐标(带裁剪原点偏移),
+ *   裁剪、缩小后网格线仍按**原图坐标**的整数倍对齐、刻度也标原图坐标(带裁剪原点偏移),
  *   这样模型从图上读到的数字可以直接用于点击/拖拽屏幕坐标,不用再自己加偏移。
  * 张数上限仍由引擎侧 agent.MaxAttachedImages 控制(见 agent/toolcontext.go)。
  */
@@ -42,11 +43,11 @@ const defaultViewGridStep = 100
 type preparedImage struct {
 	DataURI   string // data URI(base64),可直接作为 image_url part
 	Mime      string // 实际使用的 MIME(可能与源文件不同,见 TranscodedFrom)
-	Width     int    // 实际发送的图片像素宽(裁剪后即裁剪区宽)
+	Width     int    // 实际发送的图片像素宽
 	Height    int    // 实际发送的图片像素高
 	SrcW      int    // 原图像素宽(0 表示无法解码、按原样透传)
 	SrcH      int    // 原图像素高
-	Scaled    bool   // 保留字段:不再自动缩放,恒为 false
+	Scaled    bool   // 按 max_size 实际缩小过
 	Converted bool   // 保留字段:不再因体积转码,恒为 false
 	// TranscodedFrom 原格式标签(GIF):非空表示上游不接受该格式、已转码,
 	// 用于在 Note() 里向模型说明「你看到的是转码后的图」。
@@ -67,7 +68,7 @@ func (p preparedImage) Note() string {
 			p.TranscodedFrom, imageFormatLabel(p.Mime)))
 	}
 	if p.GridStep > 0 {
-		parts = append(parts, fmt.Sprintf("已叠加网格参考线:间距 %dpx,刻度为原图像素", p.GridStep))
+		parts = append(parts, fmt.Sprintf("已叠加网格参考线:原图间距 %dpx,刻度为原图像素", p.GridStep))
 	}
 	return strings.Join(parts, ";")
 }
@@ -81,6 +82,9 @@ func (p preparedImage) DimsNote() string {
 	s := fmt.Sprintf("原图 %dx%d", p.SrcW, p.SrcH)
 	if p.CropW > 0 && p.CropH > 0 {
 		s += fmt.Sprintf(",只发送区域 x=%d,y=%d,%dx%d(区域在原图中的位置,坐标为原图像素)", p.CropX, p.CropY, p.CropW, p.CropH)
+	}
+	if p.Scaled {
+		s += fmt.Sprintf(",已等比缩小,发送尺寸 %dx%d", p.Width, p.Height)
 	}
 	return s
 }
@@ -125,9 +129,10 @@ type viewGridSpec struct {
 	Step    int  // 像素间距(>0)
 	Labels  bool // 是否在网格线上标注坐标刻度
 	// OriginX/OriginY 是发送图左上角对应的原图像素坐标(裁剪查看时 = 裁剪区原点)。
-	// 网格线按 (原图坐标 % Step == 0) 对齐、刻度标 Origin+X/Y,裁剪后读到的数字仍是原图坐标。
-	OriginX int
-	OriginY int
+	// 网格线按 (原图坐标 % Step == 0) 对齐,裁剪、缩小后读到的数字仍是原图坐标。
+	OriginX    int
+	OriginY    int
+	RegionSize image.Point // 缩小前的区域尺寸;零值表示未缩小
 }
 
 // viewCropSpec 只看原图的一块区域(原图像素坐标,原点左上角)。
@@ -137,10 +142,11 @@ type viewCropSpec struct {
 	W, H    int // >0 才生效;0 表示到右/下边界
 }
 
-// viewImageOptions 是 view_image 的图片处理选项(裁剪 + 网格)。
+// viewImageOptions 是 view_image 的图片处理选项(裁剪 + 等比缩小 + 网格)。
 type viewImageOptions struct {
-	Grid viewGridSpec
-	Crop viewCropSpec
+	Grid    viewGridSpec
+	Crop    viewCropSpec
+	MaxSize int // 发送图的长边上限,0 表示不缩小
 }
 
 // parseViewCropArgument 解析 view_image 的可选 crop 参数(原图像素坐标):
@@ -241,9 +247,8 @@ func prepareViewImageWithGrid(path string, grid viewGridSpec) (preparedImage, er
 	return prepareViewImageWithOptions(path, viewImageOptions{Grid: grid})
 }
 
-// prepareViewImageWithOptions 读取图片:无裁剪无网格时原格式/原尺寸透传;GIF 转 PNG 首帧;
-// opt.Crop 只发送一块区域(重编码),opt.Grid 叠加网格参考线(刻度按原图坐标)。
-// 不再自动缩放/压缩体积。
+// prepareViewImageWithOptions 默认原格式/原尺寸透传(GIF 转 PNG 首帧)。
+// 显式处理时先裁剪,再按 max_size 等比缩小,最后按原图坐标叠加网格。
 func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedImage, error) {
 	grid := opt.Grid
 	info, err := os.Stat(path)
@@ -268,13 +273,13 @@ func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedIma
 		return preparedImage{}, fmt.Errorf("%s", describeNonImage(data))
 	}
 
-	// 先用 DecodeConfig 拿尺寸(不全解码),仅用于回执与网格绘制。
+	// 先用 DecodeConfig 拿尺寸(不全解码),判断是否需要缩小。
 	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 	if cfgErr != nil {
 		// 认得出格式但没有标准库解码器:WebP 上游能直接接收,原样透传
 		if mt == "image/webp" {
-			if grid.Enabled || opt.Crop.Enabled {
-				return preparedImage{}, fmt.Errorf("WebP 图片无法解码,不能裁剪或叠加网格,请先转换为 PNG 或 JPEG 再查看")
+			if grid.Enabled || opt.Crop.Enabled || opt.MaxSize > 0 {
+				return preparedImage{}, fmt.Errorf("WebP 图片无法解码,不能裁剪、缩放(max_size)或叠加网格,请先转换为 PNG 或 JPEG 再查看")
 			}
 			return preparedImage{DataURI: encodeImageDataURI(mt, data), Mime: mt}, nil
 		}
@@ -292,14 +297,14 @@ func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedIma
 		return preparedImage{}, err
 	}
 
-	// GIF 一律转 PNG(上游只接受 PNG/JPEG/WebP,且只取第一帧);裁剪或加网格时其他格式也需解码绘制。
-	if mt == "image/gif" || grid.Enabled || opt.Crop.Enabled {
+	// 单传 max_size 且原图已符合上限时仍透传,避免 JPEG 重编码损失。
+	needsResize := opt.MaxSize > 0 && max(sw, sh) > opt.MaxSize
+	if mt == "image/gif" || grid.Enabled || opt.Crop.Enabled || needsResize {
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			return preparedImage{}, fmt.Errorf("解码失败:%v", err)
 		}
 		out := img
-		outW, outH := sw, sh
 		cropX, cropY, cropW, cropH := 0, 0, 0, 0
 		if opt.Crop.Enabled {
 			r, cerr := cropViewRect(img.Bounds(), opt.Crop)
@@ -309,22 +314,27 @@ func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedIma
 			out = cropViewImage(img, r)
 			cropX, cropY = opt.Crop.X, opt.Crop.Y
 			cropW, cropH = r.Dx(), r.Dy()
-			outW, outH = cropW, cropH
 			// 区域就是整张图时不记裁剪,回执里也不必提「只发送区域」
 			if cropX == 0 && cropY == 0 && cropW == sw && cropH == sh {
 				cropW, cropH = 0, 0
 			}
 		}
+		region := out.Bounds().Size()
+		scaled := opt.MaxSize > 0 && max(region.X, region.Y) > opt.MaxSize
+		if scaled {
+			w, h := fitWithin(region.X, region.Y, opt.MaxSize)
+			out = resizeImage(out, w, h, false)
+			grid.RegionSize = region
+		}
 		if grid.Enabled {
-			g := grid
 			if cropW > 0 && cropH > 0 {
-				g.OriginX, g.OriginY = cropX, cropY
+				grid.OriginX, grid.OriginY = cropX, cropY
 			}
-			out = applyViewGrid(out, g)
+			out = applyViewGrid(out, grid)
 		}
 		var buf bytes.Buffer
 		mime := "image/png"
-		if mt == "image/jpeg" && (grid.Enabled || opt.Crop.Enabled) {
+		if mt == "image/jpeg" {
 			if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: 95}); err != nil {
 				return preparedImage{}, fmt.Errorf("编码失败:%v", err)
 			}
@@ -337,8 +347,9 @@ func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedIma
 		res := preparedImage{
 			DataURI: encodeImageDataURI(mime, buf.Bytes()),
 			Mime:    mime,
-			Width:   outW,
-			Height:  outH,
+			Width:   out.Bounds().Dx(),
+			Height:  out.Bounds().Dy(),
+			Scaled:  scaled,
 			SrcW:    sw,
 			SrcH:    sh,
 			CropX:   cropX,
@@ -372,8 +383,7 @@ func prepareViewImageWithOptions(path string, opt viewImageOptions) (preparedIma
 // viewGridLineColor 网格线颜色(半透明红:在亮/暗背景上都可见且不遮死底图)。
 var viewGridLineColor = color.NRGBA{R: 255, G: 32, B: 32, A: 255}
 
-// applyViewGrid 在图片上叠加间距为 spec.Step 像素的参考线;spec.Labels 时在
-// 上边/左边标注每条线的像素坐标(坐标为原图像素,原点在左上角)。
+// applyViewGrid 在发送尺寸上画网格,避免缩小后线条、数字模糊或消失。
 func applyViewGrid(src image.Image, spec viewGridSpec) *image.NRGBA {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -382,42 +392,45 @@ func applyViewGrid(src image.Image, spec viewGridSpec) *image.NRGBA {
 	if !spec.Enabled || spec.Step <= 0 || w <= 0 || h <= 0 {
 		return dst
 	}
-	// 半透明混合:保留底图信息,又让网格线清晰可辨(透明度 0.45)。
+	region := spec.RegionSize
+	if region.X <= 0 || region.Y <= 0 {
+		region = b.Size()
+	}
+	// 按原图整数刻度逐条映射,不累加已取整的间距。重叠的线只混合一次。
+	each := func(origin, span, size int, mark func(pos, value int)) {
+		last := -1
+		for d := (spec.Step - origin%spec.Step) % spec.Step; d < span; d += spec.Step {
+			pos := min(size-1, int((int64(d)*int64(size)+int64(span)/2)/int64(span)))
+			if pos != last {
+				mark(pos, origin+d)
+				last = pos
+			}
+		}
+	}
 	const lineAlpha = 0.45
-	// 网格线按「原图坐标 % Step == 0」对齐:裁剪查看时输出图 (0,0) 对应原图 (OriginX,OriginY)。
-	startX := (spec.Step - spec.OriginX%spec.Step) % spec.Step
-	if startX < 0 {
-		startX = 0
-	}
-	startY := (spec.Step - spec.OriginY%spec.Step) % spec.Step
-	if startY < 0 {
-		startY = 0
-	}
-	for x := startX; x < w; x += spec.Step {
+	each(spec.OriginX, region.X, w, func(x, _ int) {
 		for y := 0; y < h; y++ {
 			blendViewGridPixel(dst, x, y, lineAlpha)
 		}
-	}
-	for y := startY; y < h; y += spec.Step {
+	})
+	each(spec.OriginY, region.Y, h, func(y, _ int) {
 		for x := 0; x < w; x++ {
 			blendViewGridPixel(dst, x, y, lineAlpha)
 		}
-	}
-	if spec.Labels {
-		// 间距太密时标签会糊成一片:小于 24px 间距只画线不标数字。
-		if spec.Step >= 24 {
-			scale := 1
-			if spec.Step >= 60 {
-				scale = 2
-			}
-			// 刻度写原图坐标(Origin + 输出图坐标),裁剪后读数不用再加偏移。
-			for x := startX; x < w; x += spec.Step {
-				drawGridText(dst, x+3, 3, strconv.Itoa(spec.OriginX+x), scale)
-			}
-			for y := startY; y < h; y += spec.Step {
-				drawGridText(dst, 3, y+3, strconv.Itoa(spec.OriginY+y), scale)
-			}
+	})
+	// 沿用小于 24px 不标数字的规则,间距按发送图计算。
+	spacing := float64(spec.Step) * min(float64(w)/float64(region.X), float64(h)/float64(region.Y))
+	if spec.Labels && spacing >= 24 {
+		scale := 1
+		if spacing >= 60 {
+			scale = 2
 		}
+		each(spec.OriginX, region.X, w, func(x, value int) {
+			drawGridText(dst, x+3, 3, strconv.Itoa(value), scale)
+		})
+		each(spec.OriginY, region.Y, h, func(y, value int) {
+			drawGridText(dst, 3, y+3, strconv.Itoa(value), scale)
+		})
 	}
 	return dst
 }
@@ -520,7 +533,7 @@ func drawGridText(dst *image.NRGBA, x, y int, text string, scale int) {
 }
 
 // fitWithin 等比计算长边不超过 limit 的目标尺寸(至少 1 像素)。
-// 缩略图(message_image.go)仍使用它;view_image 本身不再自动缩放。
+// 缩略图(message_image.go)与 view_image 显式传入 max_size 时共用。
 func fitWithin(w, h, limit int) (int, int) {
 	longSide := w
 	if h > longSide {
@@ -542,7 +555,6 @@ func fitWithin(w, h, limit int) (int, int) {
 
 // resizeImage 把 src 双线性缩放到 dw×dh。flatten 为 true 时把透明像素合成到白底
 // (JPEG 无 alpha 通道,不做合成会变黑);为 false 时原样保留 alpha(PNG 用)。
-// 目前仅历史缩略图(message_image.go)使用。
 func resizeImage(src image.Image, dw, dh int, flatten bool) *image.NRGBA {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()

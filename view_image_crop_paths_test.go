@@ -13,8 +13,8 @@ import (
 	"felix/agent"
 )
 
-// schema 要带上 crop/paths 参数且是合法 JSON(两档都查:能力不同只是说明与 required 不同)。
-func TestViewImageSchemaHasCropAndPaths(t *testing.T) {
+// schema 要带上 crop/max_size 参数且是合法 JSON(两档都查:能力不同只是说明与 required 不同)。
+func TestViewImageSchemaHasCropAndMaxSize(t *testing.T) {
 	for _, needPrompt := range []bool{false, true} {
 		raw := viewImageSchema(needPrompt)
 		if !json.Valid(raw) {
@@ -27,7 +27,10 @@ func TestViewImageSchemaHasCropAndPaths(t *testing.T) {
 		if err := json.Unmarshal(raw, &s); err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"path", "paths", "crop", "grid"} {
+		if _, ok := s.Properties["paths"]; ok {
+			t.Fatal("旧 paths 只能兼容解析")
+		}
+		for _, k := range []string{"path", "max_size", "crop", "grid"} {
 			if _, ok := s.Properties[k]; !ok {
 				t.Fatalf("needPrompt=%v 缺参数 %s", needPrompt, k)
 			}
@@ -357,5 +360,30 @@ func TestViewImageHandlerPathsHelperModel(t *testing.T) {
 	if _, err := tool.Handler(viewImageCtx(ws, false, &sink), json.RawMessage(`{"paths":["a.png","b.png"]}`)); err == nil ||
 		!strings.Contains(err.Error(), "prompt") {
 		t.Fatalf("不支持读图且没传 prompt 应报错,实际 err=%v", err)
+	}
+}
+
+func TestViewImagePreviewAndLimit(t *testing.T) {
+	ws := t.TempDir()
+	writePNG(t, filepath.Join(ws, "a.png"), 120, 80)
+	sink := make([]agent.VisionImage, agent.MaxAttachedImages-2)
+	ctx := viewImageCtx(ws, true, &sink)
+	call := findBuiltinTool("view_image").Handler
+	for _, arg := range []string{`{"path":"a.png","max_size":0}`, `{"path":"a.png","max_size":-1}`, `{"path":"a.png","max_size":1.5}`} {
+		if _, err := call(ctx, json.RawMessage(arg)); err == nil {
+			t.Fatalf("应拒绝 %s", arg)
+		}
+	}
+	res, err := call(ctx, json.RawMessage(`{"path":"a.png","max_size":60}`))
+	if err != nil || !strings.Contains(res, "60x40") || !strings.Contains(res, "[3]") {
+		t.Fatalf("预览: %s %v", res, err)
+	}
+	res, err = call(ctx, json.RawMessage(`{"paths":["gone.png","a.png","."]}`))
+	if err != nil || len(sink) != agent.MaxAttachedImages || !strings.Contains(res, "[4]") || !strings.Contains(res, "gone.png") || strings.Contains(res, "是目录") || !strings.Contains(res, "未附加") {
+		t.Fatalf("余量: %s %v", res, err)
+	}
+	res, err = call(ctx, json.RawMessage(`{"path":"."}`))
+	if err != nil || !strings.Contains(res, "未附加") {
+		t.Fatalf("满额不应读文件: %s %v", res, err)
 	}
 }

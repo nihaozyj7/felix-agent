@@ -18,12 +18,12 @@ import (
  *
  * 双模(说明与参数按当前模型能力动态渲染,见 Tool.Dynamic):
  *   - 当前模型支持图片输入 → 图片作为 vision part 附加进本轮上下文,看完即降级为一行占位;
- *   - 当前模型不支持 → 传 prompt,转调设置里的「读图模型」,把它的文字结论回填给当前模型。
- *
- * 默认原图直接送视觉通道(不缩放/不压缩);两个可选参数由模型自己决定:
+ *   - 当前模型不支持 → 传 prompt,由读图模型代看。
+ * 默认原图直接发送;可选处理顺序为裁剪、缩小、叠加网格。
+ *   - max_size 限制发送图最长边,不放大小图。
  *   - crop:{x,y,w,h} 只发原图的一块区域(放大细节、定位小目标;坐标原图像素);
  *   - grid 在图上叠加带坐标刻度的网格参考线,刻度恒为原图像素(裁剪后也按原图标注)。
- *   - paths 一次看多张(共用 grid;crop 只配合单张)。
+ *   - 旧版 paths 仅供兼容,新调用每张图分别传 path。
  * 回执一律写明原图尺寸与本次实际发送的区域——模型按坐标操作时得知道自己看的是哪一块。
  * 单轮最多附图 agent.MaxAttachedImages 张,超出即拒绝并提示分批。
  */
@@ -36,7 +36,6 @@ import (
 func viewImageSchema(needPrompt bool) json.RawMessage {
 	props := []string{
 		`"path": { "type": "string", "description": "图片路径(相对工作区或绝对路径)" }`,
-		`"paths": { "type": "array", "items": { "type": "string" }, "description": "可选:一次再看多张图片(与 path 一起构成本次查看的图片列表);每张都会附图/代看;crop 只能配合单张使用" }`,
 	}
 	req := []string{`"path"`}
 	if needPrompt {
@@ -44,8 +43,9 @@ func viewImageSchema(needPrompt bool) json.RawMessage {
 		req = append(req, `"prompt"`)
 	}
 	props = append(props,
-		`"grid": { "type": "number", "description": "可选:网格间距(像素,如 100)。需要从图中读出像素坐标时传(如按坐标点击/拖拽/裁剪、定位界面元素);叠加带坐标刻度的网格参考线后再发给模型,刻度是该图片的原图像素坐标(裁剪后仍按原图标注);不传则不加(也兼容 {step, labels} 与 true)" }`,
-		`"crop": { "type": "object", "description": "可选:只查看原图的一块区域(原图像素坐标,原点左上角),用于放大细节、定位小目标。x/y/w/h 均可省(缺省 x=0、y=0,w/h 到右/下边界),越界自动夹到图内;回执会写明实际查看区域;传了 crop 的图会重编码为 PNG/JPEG", "properties": { "x": { "type": "number", "description": "区域左上角 x(原图像素)" }, "y": { "type": "number", "description": "区域左上角 y(原图像素)" }, "w": { "type": "number", "description": "区域宽(像素)" }, "h": { "type": "number", "description": "区域高(像素)" } } }`,
+		`"grid": {"type":"integer","minimum":1,"description":"网格间距(px)，刻度始终为原图坐标。"}`,
+		`"max_size": {"type":"integer","minimum":1,"description":"裁剪后最长边上限(px)，等比缩小，不放大。"}`,
+		`"crop": {"type":"object","description":"原图像素区域，左上角为原点。默认从 (0,0) 到右下角，越界自动裁切。","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"w":{"type":"integer"},"h":{"type":"integer"}}}`,
 	)
 	return json.RawMessage(`{ "type": "object", "properties": { ` + strings.Join(props, ", ") + ` }, "required": [` + strings.Join(req, ", ") + `] }`)
 }
@@ -92,8 +92,12 @@ func collectViewPaths(path string, paths []string) []string {
 }
 
 // prepareViewTargets 逐张准备图片:个别失败不影响其余,失败项以文字记在 errs 里。
-func prepareViewTargets(ctx context.Context, paths []string, opt viewImageOptions) (targets []viewImageTarget, errs []string) {
-	for _, p := range paths {
+func prepareViewTargets(ctx context.Context, paths []string, opt viewImageOptions, limit int) (targets []viewImageTarget, errs, blocked []string) {
+	for i, p := range paths {
+		// 只按成功数扣额度:坏图不占名额,满额后不再访问文件。
+		if len(targets) >= limit {
+			return targets, errs, paths[i:]
+		}
 		full, err := resolveInWorkspace(ctx, p)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("%s:%v", p, err))
@@ -122,7 +126,7 @@ func prepareViewTargets(ctx context.Context, paths []string, opt viewImageOption
 		}
 		targets = append(targets, t)
 	}
-	return targets, errs
+	return targets, errs, nil
 }
 
 func init() {
@@ -137,11 +141,12 @@ func init() {
 		},
 		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var p struct {
-				Path   string          `json:"path"`
-				Paths  []string        `json:"paths"`
-				Prompt string          `json:"prompt"`
-				Grid   json.RawMessage `json:"grid"`
-				Crop   json.RawMessage `json:"crop"`
+				Path    string          `json:"path"`
+				Paths   []string        `json:"paths"`
+				Prompt  string          `json:"prompt"`
+				Grid    json.RawMessage `json:"grid"`
+				MaxSize *int            `json:"max_size"`
+				Crop    json.RawMessage `json:"crop"`
 			}
 			if err := json.Unmarshal(args, &p); err != nil {
 				return "", err
@@ -156,50 +161,46 @@ func init() {
 			}
 			paths := collectViewPaths(p.Path, p.Paths)
 			if len(paths) == 0 {
-				return "", fmt.Errorf("缺少 path:要查看的图片路径(一次看多张用 paths)")
+				return "", fmt.Errorf("缺少 path:要查看的图片路径")
 			}
 			if len(paths) > 1 && crop.Enabled {
 				return "", fmt.Errorf("crop 只能配合单张图片使用:要裁剪查看就只传一张,多张请去掉 crop 分开调用")
 			}
 			opts := viewImageOptions{Grid: grid, Crop: crop}
-			targets, errs := prepareViewTargets(ctx, paths, opts)
-			if len(targets) == 0 {
+			if p.MaxSize != nil {
+				if *p.MaxSize <= 0 {
+					return "", fmt.Errorf("max_size 必须是正整数")
+				}
+				opts.MaxSize = *p.MaxSize
+			}
+			direct := agent.VisionCapable(ctx)
+			limit := len(paths)
+			prompt := strings.TrimSpace(p.Prompt)
+			if direct {
+				limit = agent.RemainingImageSlots(ctx)
+			} else if prompt == "" {
+				return "", fmt.Errorf("当前模型不支持图片输入,必须传 prompt 说明想从图中获取什么信息")
+			}
+			targets, errs, blocked := prepareViewTargets(ctx, paths, opts, limit)
+			if len(targets) == 0 && len(blocked) == 0 {
 				return "", fmt.Errorf("%s", strings.Join(errs, "; "))
 			}
 			failedNote := ""
 			if len(errs) > 0 {
 				failedNote = "\n未查看(读取失败):\n- " + strings.Join(errs, "\n- ")
 			}
-
-			// 当前模型能直接看图:把图片附带进本轮上下文,由模型自己看
-			if agent.VisionCapable(ctx) {
-				var attached, blocked []string
-				for _, t := range targets {
-					if !agent.AttachImage(ctx, agent.VisionImage{DataURI: t.img.DataURI, Name: t.name}) {
-						blocked = append(blocked, viewImageDesc(t))
-						continue
-					}
-					attached = append(attached, viewImageDesc(t))
-				}
+			if direct {
 				var b strings.Builder
-				if len(attached) == 1 && len(paths) == 1 {
-					fmt.Fprintf(&b, "已把图片 %s 附加到你的上下文(本轮可见),请直接查看图片内容。", attached[0])
-				} else {
-					fmt.Fprintf(&b, "已把 %d 张图片附加到你的上下文(本轮可见),请直接查看图片内容:\n- %s",
-						len(attached), strings.Join(attached, "\n- "))
+				for i, t := range targets {
+					if !agent.AttachImage(ctx, agent.VisionImage{DataURI: t.img.DataURI, Name: t.name}) {
+						return "", fmt.Errorf("无法附加图片:收集器未就绪")
+					}
+					fmt.Fprintf(&b, "[%d] %s\n", agent.MaxAttachedImages-limit+i+1, viewImageDesc(t))
 				}
 				if len(blocked) > 0 {
-					fmt.Fprintf(&b, "\n未附加 %d 张(本轮已附加 %d 张图片,达到单轮上限 %d):\n- %s\n"+
-						"请先分析已经看到的图片;若确实还要看这些图,请在后续轮次重新调用 view_image。",
-						len(blocked), agent.MaxAttachedImages, agent.MaxAttachedImages, strings.Join(blocked, "\n- "))
+					fmt.Fprintf(&b, "未附加(单轮上限 %d 张):%s\n", agent.MaxAttachedImages, strings.Join(blocked, ", "))
 				}
-				b.WriteString(failedNote)
-				return b.String(), nil
-			}
-			// 不能看图:交给读图模型,要求模型说明想知道什么
-			prompt := strings.TrimSpace(p.Prompt)
-			if prompt == "" {
-				return "", fmt.Errorf("当前模型不支持图片输入,必须传 prompt 说明想从图中获取什么信息(如「描述画面内容」),由读图模型代看")
+				return strings.TrimSuffix(b.String(), "\n") + failedNote, nil
 			}
 			host := agent.HostFrom(ctx)
 			if host == nil {
@@ -207,17 +208,13 @@ func init() {
 			}
 			var b strings.Builder
 			var descErrs []string
-			for _, t := range targets {
+			for i, t := range targets {
 				desc, derr := host.VisionDescribe(ctx, t.img.DataURI, prompt)
 				if derr != nil {
 					descErrs = append(descErrs, fmt.Sprintf("%s:%v", t.name, derr))
 					continue
 				}
-				if len(targets) == 1 {
-					fmt.Fprintf(&b, "图片 %s 已由读图模型查看,结论如下:\n%s", viewImageDesc(t), desc)
-				} else {
-					fmt.Fprintf(&b, "图片 %s 已由读图模型查看,结论如下:\n%s\n\n", viewImageDesc(t), desc)
-				}
+				fmt.Fprintf(&b, "[%d] %s | 代看结论:\n%s\n\n", i+1, viewImageDesc(t), desc)
 			}
 			if b.Len() == 0 {
 				return "", fmt.Errorf("%s", strings.Join(descErrs, "; "))

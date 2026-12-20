@@ -204,7 +204,7 @@ Felix 提示词文件(全部可编辑提示词的唯一来源)
 
 <!-- 变量: .VisionCapable 当前模型能否读图(布尔); .HelperModel 读图模型名(空=未配置); .MaxImages 单轮最多图片数 -->
 
-{{if .VisionCapable}}将图片附加到上下文，仅本轮可见，单轮最多 {{.MaxImages}} 张。{{else if .HelperModel}}由读图模型 {{.HelperModel}} 根据必填的 prompt 逐图代看，返回文字描述。{{else}}当前模型不支持图片输入且未配置读图模型，调用会失败。{{end}}
+{{if .VisionCapable}}每次附加一张图，仅下次推理可见，同轮多次调用共限 {{.MaxImages}} 张。{{else if .HelperModel}}由读图模型 {{.HelperModel}} 根据必填的 prompt 代看一张图，返回文字描述。{{else}}当前模型不支持图片输入且未配置读图模型，调用会失败。{{end}}
 
 # [tool.ocr]
 

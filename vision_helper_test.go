@@ -115,6 +115,9 @@ func TestViewImageSchemaByModel(t *testing.T) {
 	if !strings.Contains(descHelper, "vision-helper") {
 		t.Fatalf("应点名读图模型:%s", descHelper)
 	}
+	if _, ok := params["properties"].(map[string]any)["prompt"]; !ok {
+		t.Fatal("代看分支必须提供 prompt 参数")
+	}
 	if descHelper == desc {
 		t.Fatalf("配了读图模型时应换成「代看」那一档文案:%s", descHelper)
 	}

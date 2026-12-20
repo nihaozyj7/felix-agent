@@ -163,3 +163,12 @@ func AttachImage(ctx context.Context, img VisionImage) bool {
 	*lst = append(*lst, img)
 	return true
 }
+
+// RemainingImageSlots 供串行附图工具在解码前检查本轮余量,不预占名额。
+func RemainingImageSlots(ctx context.Context) int {
+	lst, _ := ctx.Value(AttachImagesKey).(*[]VisionImage)
+	if lst == nil {
+		return 0
+	}
+	return max(0, MaxAttachedImages-len(*lst))
+}
