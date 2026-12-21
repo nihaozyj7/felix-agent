@@ -247,6 +247,49 @@
   .img-preview { @apply max-w-full object-contain rounded-ctrl; max-height: calc(70vh - 68px); }
   /* 全屏时让图用满弹层高度(100vh - 标题栏 - 上下留白32 - 顶栏44 - 正文内边距24 - 余量) */
   .preview-dialog.is-full .img-preview { max-height: calc(100vh - var(--titlebar-h, 42px) - 108px); }
+
+  /* ---- 图片查看层(PhotoViewer,气泡里点开的大图) ----
+   * 顶栏沿用 .dialog-head + 全局控件(缩放组复用 .seg、动作走 .btn-outline.small、
+   * 关闭走 .icon-btn);底栏与设置弹层标题栏同一语言:bg-sidebar 色块 + border-t 分层。 */
+  /* 缩放组复用 .seg 的底色块与圆角,只把内边距收窄到能塞进 44px 标题栏;
+   * 百分比按等宽数字预留宽度,缩放时不左右抖 */
+  .seg.pv-zoom button { @apply min-h-6 px-2; font-variant-numeric: tabular-nums; }
+  .seg.pv-zoom .pv-zoom-val { min-width: 3.4em; }
+  /* 图片区左右翻页:压在图片上的浮起按钮(底色块 + 描边 + 投影,与弹层同一套) */
+  .pv-nav {
+    @apply absolute top-1/2 inline-flex items-center justify-center size-9 rounded-ctrl bg-bg border border-border text-text text-[18px] leading-none;
+    box-shadow: var(--shadow-pop);
+    transform: translateY(-50%);
+    transition: background-color 0.15s, border-color 0.15s, transform 0.12s;
+  }
+  .pv-nav:hover {
+    @apply bg-hover-overlay;
+    border-color: color-mix(in srgb, var(--status) 40%, var(--border));
+  }
+  .pv-nav:active { transform: translateY(-50%) scale(0.94); }
+  .pv-nav-prev { left: 12px; }
+  .pv-nav-next { right: 12px; }
+  /* 图片区底部提示(已复制 / 加载失败):小圆角浮条,与 .dialog 同一投影 */
+  .pv-toast {
+    @apply absolute bottom-4 left-1/2 -translate-x-1/2 rounded-ctrl bg-bg border border-border px-3 py-1.5 text-xs text-text;
+    box-shadow: var(--shadow-pop);
+  }
+  .pv-foot {
+    @apply flex-none flex items-center gap-3 h-12 px-4 border-t border-border bg-sidebar text-xs text-text-secondary;
+  }
+  .pv-caption { @apply flex-1 min-w-0 truncate; }
+  .pv-thumbs {
+    @apply flex-none flex items-center gap-1.5 max-w-[60%] overflow-x-auto;
+    scrollbar-width: none;
+  }
+  .pv-thumbs::-webkit-scrollbar { display: none; }
+  .pv-thumb {
+    @apply flex-none size-9 rounded-ctrl overflow-hidden border border-border bg-default opacity-60;
+    transition: opacity 0.15s, border-color 0.15s;
+  }
+  .pv-thumb:hover { @apply opacity-100; }
+  .pv-thumb.is-active { @apply opacity-100; border-color: var(--status); }
+  .pv-thumb img { @apply size-full object-cover; }
   /* 编辑回复弹层的输入区:占满弹层正文,focus 时不要额外轮廓(外层弹窗已足够醒目) */
   .edit-msg-input {
     @apply flex-1 min-h-0 w-full resize-none bg-transparent px-4 py-3 text-[13px] leading-relaxed text-text outline-none border-0;

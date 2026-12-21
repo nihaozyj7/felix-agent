@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Photo } from '../utils/chatMarkdown';
 import { resolvePhoto, photoPath } from '../utils/imageView';
+import { CloseIcon } from './icons';
 const props = defineProps<{
   photos: Photo[];
   start: number;
@@ -122,23 +123,43 @@ function open() {
       @wheel.prevent="zoom($event.deltaY < 0 ? 1.2 : 1 / 1.2)"
     >
       <section class="dialog preview-dialog is-full flex flex-col" role="dialog" aria-label="图片预览">
+        <!-- 顶栏与文本/图片预览弹层同一套骨架:左标题、右操作组;按钮一律走全局控件
+             (缩放组用 .seg、动作按钮 .btn-outline.small、关闭 .icon-btn 32×32),不留裸 <button> -->
         <div class="dialog-head">
-          <span>{{ index + 1 }} / {{ photos.length }}　{{ size }}</span>
-          <div class="flex items-center gap-3">
-            <button @click="zoom(0.8)">−</button><button @click="reset">{{ Math.round(scale * 100) }}%</button
-            ><button @click="zoom(1.25)">＋</button> <button @click="actual">原尺寸</button
-            ><button @click="copy">复制</button>
-            <a v-if="url.startsWith('/__felix/img/')" :href="url" download referrerpolicy="no-referrer"
+          <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">
+            {{ index + 1 }} / {{ photos.length }}
+            <span v-if="size" class="ml-1.5 font-normal text-text-secondary">{{ size }}</span>
+          </span>
+          <div class="flex-none flex items-center gap-1.5">
+            <div class="seg pv-zoom">
+              <button type="button" title="缩小" aria-label="缩小" @click="zoom(0.8)">−</button>
+              <button type="button" class="pv-zoom-val" title="重置缩放" @click="reset">
+                {{ Math.round(scale * 100) }}%
+              </button>
+              <button type="button" title="放大" aria-label="放大" @click="zoom(1.25)">＋</button>
+            </div>
+            <button type="button" class="btn-outline small" title="按原始像素显示" @click="actual">原尺寸</button>
+            <button type="button" class="btn-outline small" @click="copy">复制</button>
+            <a
+              v-if="url.startsWith('/__felix/img/')"
+              class="btn-outline small"
+              :href="url"
+              download
+              referrerpolicy="no-referrer"
               >保存</a
             >
-            <button @click="open">打开原图</button><button aria-label="关闭" @click="emit('close')">✕</button>
+            <button type="button" class="btn-outline small" @click="open">打开原图</button>
+            <button type="button" class="icon-btn" aria-label="关闭预览" title="关闭预览" @click="emit('close')">
+              <CloseIcon />
+            </button>
           </div>
         </div>
         <div
           class="relative flex flex-1 min-h-0 overflow-hidden items-center justify-center bg-hover-overlay"
         >
+          <div v-if="!url" class="text-[13px] text-text-secondary">{{ message || '加载中…' }}</div>
           <img
-            v-if="url"
+            v-else
             ref="image"
             class="max-w-full max-h-full cursor-grab"
             :src="url"
@@ -152,28 +173,42 @@ function open() {
             @pointerdown="image?.setPointerCapture($event.pointerId)"
             @pointermove="drag"
           />
-          <button v-if="index" class="absolute left-3 btn-ghost" @click="move(-1)">‹</button>
-          <button v-if="index + 1 < photos.length" class="absolute right-3 btn-ghost" @click="move(1)">
+          <button v-if="index" type="button" class="pv-nav pv-nav-prev" aria-label="上一张" @click="move(-1)">
+            ‹
+          </button>
+          <button
+            v-if="index + 1 < photos.length"
+            type="button"
+            class="pv-nav pv-nav-next"
+            aria-label="下一张"
+            @click="move(1)"
+          >
             ›
           </button>
-          <span v-if="message" class="absolute bottom-3 bg-bg p-2 rounded-ctrl">{{ message }}</span>
+          <span v-if="message && url" class="pv-toast">{{ message }}</span>
         </div>
-        <div class="text-center truncate">{{ photo.alt }}</div>
-        <div v-if="photos.length > 1" class="flex justify-center gap-2 p-2">
-          <button
-            v-for="p in nearby"
-            :key="p.i"
-            :class="{ 'opacity-50': p.i !== index }"
-            @click="index = p.i"
-          >
-            <img
-              v-if="thumbs[p.src]"
-              class="size-12 object-cover rounded-xs"
-              :src="thumbs[p.src]"
-              referrerpolicy="no-referrer"
-              :alt="String(p.i + 1)"
-            />
-          </button>
+        <!-- 底栏与设置弹层标题栏同一语言:bg-sidebar 色块 + border-t 分层 -->
+        <div class="pv-foot">
+          <span class="pv-caption" :title="photo.alt">{{ photo.alt || '未命名图片' }}</span>
+          <div v-if="photos.length > 1" class="pv-thumbs">
+            <button
+              v-for="p in nearby"
+              :key="p.i"
+              type="button"
+              class="pv-thumb"
+              :class="{ 'is-active': p.i === index }"
+              :title="p.alt"
+              :aria-label="`第 ${p.i + 1} 张`"
+              @click="index = p.i"
+            >
+              <img
+                v-if="thumbs[p.src]"
+                :src="thumbs[p.src]"
+                referrerpolicy="no-referrer"
+                :alt="String(p.i + 1)"
+              />
+            </button>
+          </div>
         </div>
       </section>
     </div>
