@@ -613,6 +613,9 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		idleTimer.Reset(idleTimeout)
 	}
 	feedIdleTimer()
+	// 首个数据帧与首个可用增量分开计时，避免把字段不兼容误判成上游延迟。
+	trace, _ := ctx.Value(modelTraceKey{}).(modelTrace)
+	seenFrame, seenInvalid := false, false
 	for scanner.Scan() {
 		feedIdleTimer() // 收到一行后重置,超时从这一刻重新计算
 		line := strings.TrimSpace(scanner.Text())
@@ -620,6 +623,10 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if trace != nil && !seenFrame && data != "" && data != "[DONE]" {
+			trace("first_sse", 0, "")
+			seenFrame = true
+		}
 		if data == "[DONE]" {
 			streamDone = true
 			break
@@ -667,6 +674,10 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if trace != nil && !seenInvalid {
+				trace("sse_decode_error", 0, "")
+				seenInvalid = true
+			}
 			continue
 		}
 		if chunk.Usage != nil {
