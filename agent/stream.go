@@ -17,36 +17,50 @@ import (
 
 /* ---------------- 思考模式参数 ---------------- */
 
-// 思考强度档位(前端下拉选择):off 关闭 / low / medium / high
+// 思考强度档位(前端下拉选择):off 关闭 / low / medium / high / xhigh / max。
+// 各家开放的档位不一样(OpenAI GPT-6 五档、DeepSeek / Kimi / GLM 三档、
+// 小米 MiMo 与旧版 Kimi 只有开关),某个模型能选哪些由 thinkingCapsRules 决定,
+// 前端只展示 options 里有的那些。
 const (
 	ThinkingOff    = "off"
 	ThinkingLow    = "low"
 	ThinkingMedium = "medium"
 	ThinkingHigh   = "high"
+	ThinkingXHigh  = "xhigh"
+	ThinkingMax    = "max"
 )
 
 // thinkingStrengthRules 按模型家族匹配「思考强度 → 请求参数」注入规则。
-// 只登记当前在售的主流模型(2026-12 逐家核对官方文档):
-//   - OpenAI GPT-6 Astra / 6.1 Sol:reasoning_effort(low/medium/high/xhigh/max,
-//     无 none → 关闭思考只能不注入);GPT-6 Luna / 6.1 Terra:支持 none 关闭
-//   - OpenAI 上一代推理系列 o3/o4/gpt-5/codex:reasoning_effort(none 关闭思考)
-//   - DeepSeek V4.1-Flash / V4-Pro:thinking.type 开关 + reasoning_effort 强度
-//     (官方取值 low/high/max,无 medium,medium 映射 high;默认开启、默认 effort=high)
-//   - 通义千问 qwen 混合思考:enable_thinking 开关 + thinking_budget 思考预算(数字,token)。
-//     注意 qwen3.8 起 reasoning_effort 与 thinking_budget 不能同传(同时给会 400),
-//     故这里只用 budget,不叠加 effort
+// 2026-12 逐家核对官方文档(OpenAI / DeepSeek / 阿里百炼 / Kimi / 智谱 / 火山方舟 /
+// Google / xAI / 小米 / Anthropic):只登记在售的主流模型。
+//   - OpenAI(chat/completions 的 reasoning_effort):
+//     GPT-6 Astra / 6.1 Sol / 6.2 Astra / 6.2 Sol / 6.3 Astra:不可关闭(none 会被拒 400),
+//     强度 low/medium/high/xhigh/max;GPT-6.1 Terra / 6 Luna / 6 Sol:可用 none 关闭,强度同上;
+//     GPT-5.6 / 5.5 / 5.4 / 5.1-codex-max:可用 none,强度到 xhigh;
+//     GPT-5.3-codex / 5.2 / 5.1:可用 none,强度到 high;GPT-5 pro:只有 high;
+//     初代 GPT-5 / o3 / o4 / codex:不支持 none(不可关闭),强度到 high;
+//     max 只有 Responses API 接受(Chat Completions 会 400)→ 这里统一降到 xhigh
+//   - DeepSeek V4:thinking.type 开关 + reasoning_effort(low/high/max,无 medium,medium 映射 high)
+//   - 通义千问:qwen4-max / qwen4-35b-a3b 是 enable_thinking 开关 + reasoning_effort(low/high/xhigh);
+//     qwen3.8 系(除 omni-flash)始终开启思考,reasoning_effort 只接受 low/medium/xhigh;
+//     qwen3.8-omni-flash 的 reasoning_effort 可 none 关闭、可到 max;
+//     其余 qwen 仍是 enable_thinking 开关 + thinking_budget 预算(两个参数互斥,只用其一)
 //   - 小米 MiMo v2.x:thinking.type 开关(官方 chat/completions 示例即
-//     {"thinking":{"type":"disabled"}});现阶段不分推理强度(none 关、其余开)
-//   - Kimi K3.1 / K3:始终开启思考,顶层 reasoning_effort(low/high/max),
-//     无法关闭;且 K3 系列传 thinking 字段会报错 → off 时不注入参数
-//   - Kimi K2.6 / K2.7 及更早:thinking.type 开关(无强度档)
-//   - GLM-5.3+ / GLM-5.4 / FLASH:强制思考,传 disabled 会报错 → off 时不注入;
-//     GLM-5.2:thinking 开关 + reasoning_effort(该版本才支持强度档)
-//   - 豆包 doubao:thinking.type 开关(enabled/disabled/auto,无强度档)
-//   - Google Gemini 3.x/4:reasoning_effort(low/medium/high);不支持 minimal,
-//     无法真正关闭思考 → off 时只不注入
-//   - xAI Grok 4.x:reasoning_effort(低/中/高),Grok 4.5+ 无法关闭 → off 时只不注入
-//   - Anthropic Claude:官方无 OpenAI 兼容端点,不注入,交由服务端/网关默认
+//     {"thinking":{"type":"disabled"}});chat 协议不分推理强度(none 关、其余开)
+//   - Kimi K3 / K3.1:始终开启思考,顶层 reasoning_effort(low/high/max,默认 max),
+//     传 thinking 字段会报错 → off 时不注入参数;
+//     Kimi K2.7 Code:始终开启思考,不支持 reasoning_effort;
+//     Kimi K2.6 及更早:thinking.type 开关(无强度档)
+//   - 智谱 GLM-5.4 / 5.3 / 5.3-FLASH / 5.3-FLASHX / 5-flash:强制思考,reasoning_effort
+//     只接受 low/high/max,传 disabled 会报错 → off 时不注入;
+//     GLM-5.2:thinking 开关 + reasoning_effort(六值全收,官方自行映射);
+//     其余 GLM 只有 thinking.type 开关
+//   - 豆包:thinking.type 开关 + reasoning_effort(Seed 2.2 / evolving 到 max;2.1 / 2.0 到 high)
+//   - Google Gemini 3.x / 4:reasoning_effort(low/medium/high),无法真正关闭 → off 只不注入
+//     (Gemini 4 Neon/Hydrogen 原生 thinking_level 还有 xhigh,OpenAI 兼容端点没开该档)
+//   - xAI Grok:4.7 / 4.6 / 4.20 为 low/medium/high/xhigh(不可关);4.5 到 high;
+//     4.3 可 none 关闭且最高 medium;其余 low/medium/high
+//   - Anthropic Claude:官方 OpenAI 兼容层会忽略 reasoning_effort → 不下发参数,由服务端默认
 //   - 纯推理模型(模型名含 reasoner/thinking):无法关闭/调强度,不注入(见 ThinkingParamFor)
 //
 // ThinkingOption 思考档位选择器(前端为分段按钮组)里的一项。
@@ -87,76 +101,126 @@ var (
 	optOffNoop = ThinkingOption{Value: ThinkingOff, Label: "跟随默认", Short: "默认", Desc: "该模型无法关闭思考:此档不下发参数,由服务端默认"}
 	optLow     = ThinkingOption{Value: ThinkingLow, Label: "低强度", Short: "低", Desc: "低思考强度:更快更省"}
 	optMedium  = ThinkingOption{Value: ThinkingMedium, Label: "中强度", Short: "中"}
-	optHigh    = ThinkingOption{Value: ThinkingHigh, Label: "高强度", Short: "高", Desc: "最高思考强度:更慢更贵"}
+	optHigh    = ThinkingOption{Value: ThinkingHigh, Label: "高强度", Short: "高", Desc: "高思考强度:更慢更贵"}
+	optXHigh   = ThinkingOption{Value: ThinkingXHigh, Label: "超高强度", Short: "超高", Desc: "超高思考强度:适合深度研究与长时程任务"}
+	optMax     = ThinkingOption{Value: ThinkingMax, Label: "最高强度", Short: "最高", Desc: "最高思考强度:模型能给出的极限档,更慢更贵"}
 	optOn      = ThinkingOption{Value: ThinkingMedium, Label: "开启思考", Short: "开", Desc: "该模型只有开/关:开启即按最高强度思考"}
 	optFixed   = ThinkingOption{Value: ThinkingMedium, Label: "固定开启", Short: "固定", Desc: "纯推理模型:思考始终开启,不能关闭或调强度"}
 )
 
-// levelsWithOff 全档:可关闭 + 三档强度(关闭是真下发关闭参数)
-func levelsWithOff() []ThinkingOption {
-	return []ThinkingOption{optOff, optLow, optMedium, optHigh}
+// levels 组装档位列表:off 档(optOff = 能真关闭;optOffNoop = 关不掉,只写作「跟随默认」)在前,
+// 后面跟该模型支持的强度档(从低到高)。
+func levels(off ThinkingOption, strengths ...ThinkingOption) []ThinkingOption {
+	return append([]ThinkingOption{off}, strengths...)
 }
 
-// levelsNoOff 只能调强度:off 档退化为「跟随默认」(不下发参数)
-func levelsNoOff() []ThinkingOption {
-	return []ThinkingOption{optOffNoop, optLow, optMedium, optHigh}
-}
+// only 只有强度档的模型(思考始终开启,不能关闭)
+func only(strengths ...ThinkingOption) []ThinkingOption { return strengths }
 
 // levelsSwitch 只有开/关:强度档折叠为一项「开启思考」
-func levelsSwitch() []ThinkingOption {
-	return []ThinkingOption{optOff, optOn}
+func levelsSwitch() []ThinkingOption { return []ThinkingOption{optOff, optOn} }
+
+// effortRank 思考档位的强弱次序(off 最低):用于把超出模型上限的档位压回上限。
+var effortRank = map[string]int{
+	ThinkingOff: 0, ThinkingLow: 1, ThinkingMedium: 2, ThinkingHigh: 3, ThinkingXHigh: 4, ThinkingMax: 5,
 }
 
-// levelsStrength 不可关闭且只能调强度(始终开启)
-func levelsStrength() []ThinkingOption {
-	return []ThinkingOption{optLow, optMedium, optHigh}
+// openAIEffort 生成 OpenAI 风格(reasoning_effort)的注入函数。
+// canDisable:该模型是否接受 reasoning_effort=none(不接受时 off 档只能不注入);
+// ceiling:该模型在 Chat Completions 下支持的最高强度档(官方只到 xhigh 的型号选 max 时降为 xhigh)。
+func openAIEffort(canDisable bool, ceiling string) func(level string) map[string]any {
+	return func(level string) map[string]any {
+		if level == ThinkingOff {
+			if canDisable {
+				return map[string]any{"reasoning_effort": "none"}
+			}
+			return nil
+		}
+		effort := level
+		if effortRank[effort] > effortRank[ceiling] {
+			effort = ceiling
+		}
+		return map[string]any{"reasoning_effort": effort}
+	}
 }
 
 var thinkingStrengthRules = []struct {
 	Keys   []string
 	Params func(level string) map[string]any
 }{
-	// GPT-6 Astra / 6.1 Sol:无 none 档,关闭只能不注入(返回 nil)
-	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol"}, Params: func(level string) map[string]any {
-		effort := "high"
-		switch level {
-		case ThinkingOff:
-			return nil
-		case ThinkingLow:
-			effort = "low"
-		case ThinkingMedium:
-			effort = "medium"
-		}
-		return map[string]any{"reasoning_effort": effort}
-	}},
-	// OpenAI 推理系列:reasoning_effort(none 关闭思考)
-	{Keys: []string{"gpt-6", "gpt-5", "o3", "o4", "codex"}, Params: func(level string) map[string]any {
-		effort := "high"
-		switch level {
-		case ThinkingOff:
-			effort = "none"
-		case ThinkingLow:
-			effort = "low"
-		case ThinkingMedium:
-			effort = "medium"
-		}
-		return map[string]any{"reasoning_effort": effort}
-	}},
-	// DeepSeek v4:thinking.type + reasoning_effort(medium → high,v4 无 medium 档)
+	// ============ OpenAI ============
+	// GPT-6 Astra / 6.1 Sol / 6.2 Astra / 6.2 Sol / 6.3 Astra:none 会被拒 400 → off 不注入
+	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"},
+		Params: openAIEffort(false, ThinkingXHigh)},
+	// GPT-6.1 Terra / 6 Luna / 6 Sol:支持 none 关闭思考
+	{Keys: []string{"gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol"},
+		Params: openAIEffort(true, ThinkingXHigh)},
+	// 其余 gpt-6 型号:未逐一列出的按不可关闭处理
+	{Keys: []string{"gpt-6"}, Params: openAIEffort(false, ThinkingXHigh)},
+	// GPT-5.6:支持 none 与 xhigh(max 只有 Responses API 接受)
+	{Keys: []string{"gpt-5.6"}, Params: openAIEffort(true, ThinkingXHigh)},
+	// GPT-5.5 / 5.4:支持 none 与 xhigh
+	{Keys: []string{"gpt-5.5", "gpt-5.4"}, Params: openAIEffort(true, ThinkingXHigh)},
+	// gpt-5.1-codex-max:第一个支持 xhigh 的型号
+	{Keys: []string{"gpt-5.1-codex-max"}, Params: openAIEffort(true, ThinkingXHigh)},
+	// GPT-5.3-codex / 5.2 / 5.1:支持 none,最高 high(minimal 从 5.1 起不再支持)
+	{Keys: []string{"gpt-5.3-codex", "gpt-5.2", "gpt-5.1"}, Params: openAIEffort(true, ThinkingHigh)},
+	// GPT-5 pro:只支持(且默认)high
+	{Keys: []string{"gpt-5-pro"}, Params: openAIEffort(false, ThinkingHigh)},
+	// 初代 GPT-5 / o3 / o4 / codex:不支持 none(不可关闭),最高 high
+	{Keys: []string{"gpt-5", "o3", "o4", "codex"}, Params: openAIEffort(false, ThinkingHigh)},
+	// ============ DeepSeek ============
+	// DeepSeek V4:thinking.type 开关 + reasoning_effort(low/high/max;medium/xhigh 按 high 下发)
 	{Keys: []string{"deepseek"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
 		}
 		effort := "high"
-		if level == ThinkingLow {
+		switch level {
+		case ThinkingLow:
 			effort = "low"
+		case ThinkingMax:
+			effort = "max"
 		}
-		return map[string]any{
-			"thinking":         map[string]any{"type": "enabled"},
-			"reasoning_effort": effort,
-		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": effort}
 	}},
-	// 通义千问混合思考:enable_thinking + thinking_budget(思考预算,越强预算越高)
+	// ============ 通义千问 ============
+	// qwen4-max / qwen4-35b-a3b:enable_thinking 开关 + reasoning_effort(low/high/xhigh)
+	{Keys: []string{"qwen4-max", "qwen4-35b-a3b"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"enable_thinking": false}
+		}
+		effort := "high"
+		switch level {
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingXHigh, ThinkingMax:
+			effort = "xhigh"
+		}
+		return map[string]any{"enable_thinking": true, "reasoning_effort": effort}
+	}},
+	// qwen3.8-omni-flash:reasoning_effort 可 none 关闭、可到 max
+	{Keys: []string{"qwen3.8-omni"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"reasoning_effort": "none"}
+		}
+		return map[string]any{"reasoning_effort": level}
+	}},
+	// qwen3.8 系:始终开启思考,reasoning_effort 只接受 low/medium/xhigh → off 不注入
+	{Keys: []string{"qwen3.8"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return nil
+		}
+		effort := "xhigh"
+		switch level {
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingMedium:
+			effort = "medium"
+		}
+		return map[string]any{"reasoning_effort": effort}
+	}},
+	// 其余 qwen(3.x 及更早的混合思考):enable_thinking 开关 + thinking_budget(不能与 effort 同传)
 	{Keys: []string{"qwen"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"enable_thinking": false}
@@ -168,58 +232,39 @@ var thinkingStrengthRules = []struct {
 		}
 		return map[string]any{"enable_thinking": true, "thinking_budget": b}
 	}},
-	// Kimi K3.1:始终开启思考,仅强度可调(low/high/max,无 medium)→ off 不注入
-	{Keys: []string{"kimi-k3.1", "moonshot-k3.1"}, Params: func(level string) map[string]any {
+	// ============ Kimi ============
+	// Kimi K3 / K3.1:始终开启思考,顶层 reasoning_effort(low/high/max),thinking 字段会报错
+	{Keys: []string{"kimi-k3.1", "moonshot-k3.1", "kimi-k3", "moonshot-k3"}, Params: func(level string) map[string]any {
 		switch level {
 		case ThinkingOff:
 			return nil
 		case ThinkingLow:
 			return map[string]any{"reasoning_effort": "low"}
-		case ThinkingMedium:
-			return map[string]any{"reasoning_effort": "high"}
+		case ThinkingMax:
+			return map[string]any{"reasoning_effort": "max"}
 		}
-		return map[string]any{"reasoning_effort": "max"}
+		return map[string]any{"reasoning_effort": "high"}
 	}},
-	// Kimi K3:顶层 reasoning_effort(off 无法确认 none 支持,不注入仍由模型决定)
-	{Keys: []string{"kimi-k3", "moonshot-k3"}, Params: func(level string) map[string]any {
-		if level == ThinkingOff {
-			return nil
-		}
-		effort := "medium"
-		switch level {
-		case ThinkingLow:
-			effort = "low"
-		case ThinkingHigh:
-			effort = "high"
-		}
-		return map[string]any{"reasoning_effort": effort}
-	}},
-	// Kimi K2 及旧版:thinking 开关(无强度档)
+	// Kimi K2.7 Code:始终开启思考,不支持 reasoning_effort
+	{Keys: []string{"kimi-k2.7", "moonshot-k2.7"}, Params: func(level string) map[string]any { return nil }},
+	// Kimi K2.6 及更早:thinking 开关(无强度档)
 	{Keys: []string{"kimi", "moonshot"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": false}
 		}
 		return map[string]any{"thinking": true}
 	}},
-	// 小米 MiMo v2.x:thinking.type 开关(无强度档;官方现阶段不分推理强度)
+	// ============ 小米 MiMo ============
+	// MiMo v2.x:thinking.type 开关(chat 协议不分推理强度)
 	{Keys: []string{"mimo"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
 		}
 		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
 	}},
-	// GLM-5.2:thinking 开关 + reasoning_effort(仅 5.2 支持强度档)
-	{Keys: []string{"glm-5.2"}, Params: func(level string) map[string]any {
-		switch level {
-		case ThinkingOff:
-			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
-		case ThinkingLow, ThinkingMedium:
-			return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "high"}
-		}
-		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "max"}
-	}},
-	// GLM-5.3+ / 5.4 / FLASHX:强制思考,传 disabled 会报错 → 关闭档不注入
-	{Keys: []string{"glm-5.3", "glm-5.4", "glm-5-flash"}, Params: func(level string) map[string]any {
+	// ============ 智谱 GLM ============
+	// GLM-5.4 / 5.3 / 5.3-FLASH / 5.3-FLASHX / 5-flash:强制思考,reasoning_effort 只接受 low/high/max
+	{Keys: []string{"glm-5.4", "glm-5.3", "glm-5-flash"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return nil
 		}
@@ -227,50 +272,68 @@ var thinkingStrengthRules = []struct {
 		switch level {
 		case ThinkingLow:
 			effort = "low"
-		case ThinkingMedium, ThinkingHigh:
+		case ThinkingHigh:
 			effort = "high"
 		}
 		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": effort}
 	}},
-	// GLM / 智谱其余版本:thinking.type 开关(无强度档)
+	// GLM-5.2:thinking 开关 + reasoning_effort(六值全收,官方自行映射 none/minimal→关、low/medium→high、xhigh→max)
+	{Keys: []string{"glm-5.2"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": level}
+	}},
+	// 智谱其余版本:thinking.type 开关(无强度档)
 	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
 		}
 		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
 	}},
-	// 豆包 doubao:thinking.type 开关(无强度档;auto 档暂不暴露)
+	// ============ 豆包 ============
+	// 豆包 Seed 2.2 / evolving:thinking 开关 + reasoning_effort(low/high/max)
+	{Keys: []string{"doubao-seed-2-2", "coze-2-2", "doubao-seed-evolving"}, Params: func(level string) map[string]any {
+		if level == ThinkingOff {
+			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
+		}
+		effort := "high"
+		switch level {
+		case ThinkingLow:
+			effort = "low"
+		case ThinkingMax:
+			effort = "max"
+		}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": effort}
+	}},
+	// 豆包 Seed 2.1 / 2.0 及更早:thinking 开关 + reasoning_effort(最高 high)
 	{Keys: []string{"doubao", "byteplus", "seed"}, Params: func(level string) map[string]any {
 		if level == ThinkingOff {
 			return map[string]any{"thinking": map[string]any{"type": "disabled"}}
 		}
-		return map[string]any{"thinking": map[string]any{"type": "enabled"}}
-	}},
-	// Gemini 3.x / 4:reasoning_effort(无 minimal → off 只不注入)
-	{Keys: []string{"gemini"}, Params: func(level string) map[string]any {
+		effort := "medium"
 		switch level {
-		case ThinkingOff:
-			return nil
 		case ThinkingLow:
-			return map[string]any{"reasoning_effort": "low"}
-		case ThinkingMedium:
-			return map[string]any{"reasoning_effort": "medium"}
+			effort = "low"
+		case ThinkingHigh, ThinkingXHigh, ThinkingMax:
+			effort = "high"
 		}
-		return map[string]any{"reasoning_effort": "high"}
+		return map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": effort}
 	}},
-	// Grok 4.x:reasoning_effort(off 关闭不可靠 → 只不注入)
-	{Keys: []string{"grok"}, Params: func(level string) map[string]any {
-		switch level {
-		case ThinkingOff:
-			return nil
-		case ThinkingLow:
-			return map[string]any{"reasoning_effort": "low"}
-		case ThinkingMedium:
-			return map[string]any{"reasoning_effort": "medium"}
-		}
-		return map[string]any{"reasoning_effort": "high"}
-	}},
-	// Anthropic Claude:官方无 OpenAI 兼容端点,不下发思考参数(交由网关默认)
+	// ============ Google Gemini ============
+	// Gemini 3.x / 4:reasoning_effort(low/medium/high),无法关闭 → off 只不注入
+	{Keys: []string{"gemini"}, Params: openAIEffort(false, ThinkingHigh)},
+	// ============ xAI Grok ============
+	// Grok 4.7 / 4.6 / 4.20:low/medium/high/xhigh,不能关闭
+	{Keys: []string{"grok-4.7", "grok-4.6", "grok-4.20"}, Params: openAIEffort(false, ThinkingXHigh)},
+	// Grok 4.5:最高 high
+	{Keys: []string{"grok-4.5"}, Params: openAIEffort(false, ThinkingHigh)},
+	// Grok 4.3:none 可关闭,最高 medium
+	{Keys: []string{"grok-4.3"}, Params: openAIEffort(true, ThinkingMedium)},
+	// Grok 其余:low/medium/high
+	{Keys: []string{"grok"}, Params: openAIEffort(false, ThinkingHigh)},
+	// ============ Anthropic Claude ============
+	// 官方 OpenAI 兼容层忽略 reasoning_effort → 不下发,由网关/服务端默认
 	{Keys: []string{"claude", "anthropic"}, Params: func(level string) map[string]any {
 		return nil
 	}},
@@ -283,95 +346,160 @@ var thinkingCapsRules = []struct {
 	Keys []string
 	Caps ThinkingCaps
 }{
-	// GPT-6 Astra / 6.1 Sol:不可关闭思考,只能调强度
-	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol"}, Caps: ThinkingCaps{
+	// ============ OpenAI ============
+	{Keys: []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsNoOff(),
-		Note:    "GPT-6 Astra / Sol 不可关闭思考,只能调推理强度(关闭档不下发参数,即服务端默认)",
+		Options: levels(optOffNoop, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "GPT-6 Astra / Sol 系不可关闭思考,推理强度五档:低/中/高/超高/最高(Chat Completions 上限 xhigh,选最高按 xhigh 下发)",
 	}},
-	// OpenAI 推理系列:effort 可到 none,真关闭
-	{Keys: []string{"gpt-6", "gpt-5", "o3", "o4", "codex"}, Caps: ThinkingCaps{
+	{Keys: []string{"gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsWithOff(),
-		Note:    "OpenAI 推理系列:reasoning_effort 可调到 none 真正关闭思考",
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "GPT-6.1 Terra / 6 Luna / 6 Sol:可用 reasoning_effort=none 关闭思考,强度五档(Chat Completions 上限 xhigh)",
 	}},
-	// DeepSeek V4:开关 + 强度(无中档,中强度按高强度下发)
+	{Keys: []string{"gpt-6"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOffNoop, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "GPT-6 系列(未逐一列出的型号)按不可关闭处理,推理强度五档",
+	}},
+	{Keys: []string{"gpt-5.6"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "GPT-5.6:可关闭,强度到超高(max 只有 Responses API 接受,选最高按 xhigh 下发)",
+	}},
+	{Keys: []string{"gpt-5.5", "gpt-5.4"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh),
+		Note:    "GPT-5.5 / 5.4:可关闭,强度低/中/高/超高",
+	}},
+	{Keys: []string{"gpt-5.1-codex-max"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh),
+		Note:    "gpt-5.1-codex-max:可关闭,第一个支持超高强度的型号",
+	}},
+	{Keys: []string{"gpt-5.3-codex", "gpt-5.2", "gpt-5.1"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh),
+		Note:    "GPT-5.1 ~ 5.3:可关闭,强度低/中/高(不支持 xhigh)",
+	}},
+	{Keys: []string{"gpt-5-pro"}, Caps: ThinkingCaps{
+		Mode:    CapsModeAlways,
+		Options: only(optHigh),
+		Note:    "GPT-5 pro 只支持 high 一档",
+	}},
+	{Keys: []string{"gpt-5", "o3", "o4", "codex"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
+		Note:    "初代 GPT-5 / o3 / o4 / codex:不支持 none(关不掉),强度低/中/高",
+	}},
+	// ============ DeepSeek ============
 	{Keys: []string{"deepseek"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsWithOff(),
-		Note:    "DeepSeek V4:thinking 开关 + reasoning_effort 强度(没有中档,中强度按高强度下发)",
+		Options: levels(optOff, optLow, optHigh, optMax),
+		Note:    "DeepSeek V4:thinking 开关 + reasoning_effort(只有低/高/最高三档,没有中档)",
 	}},
-	// 通义千问混合思考:开关 + 思考预算
+	// ============ 通义千问 ============
+	{Keys: []string{"qwen4-max", "qwen4-35b-a3b"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optHigh, optXHigh),
+		Note:    "Qwen4:enable_thinking 开关 + reasoning_effort(低/高/超高)",
+	}},
+	{Keys: []string{"qwen3.8-omni"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "Qwen3.8 Omni Flash:可关闭,推理强度五档",
+	}},
+	{Keys: []string{"qwen3.8"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOffNoop, optLow, optMedium, optXHigh),
+		Note:    "Qwen3.8 系始终开启思考,reasoning_effort 只接受低/中/超高(默认超高)",
+	}},
 	{Keys: []string{"qwen"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsWithOff(),
+		Options: levels(optOff, optLow, optMedium, optHigh),
 		Note:    "通义千问混合思考:开关 + 思考预算(低 1K / 中 4K / 高 8K token)",
 	}},
-	// Kimi K3.1:始终开启,只能调强度
-	{Keys: []string{"kimi-k3.1", "moonshot-k3.1"}, Caps: ThinkingCaps{
+	// ============ Kimi ============
+	{Keys: []string{"kimi-k3.1", "moonshot-k3.1", "kimi-k3", "moonshot-k3"}, Caps: ThinkingCaps{
 		Mode:    CapsModeAlways,
-		Options: levelsStrength(),
-		Note:    "Kimi K3.1 始终开启思考,只能调强度(中→high、高→max)",
+		Options: only(optLow, optHigh, optMax),
+		Note:    "Kimi K3 / K3.1 始终开启思考,只能调强度(低/高/最高,默认最高)",
 	}},
-	// Kimi K3:只能调强度,关闭不可确认
-	{Keys: []string{"kimi-k3", "moonshot-k3"}, Caps: ThinkingCaps{
-		Mode:    CapsModeLevel,
-		Options: levelsNoOff(),
-		Note:    "Kimi K3 只能调强度,无法确认可关闭(关闭档不下发参数)",
+	{Keys: []string{"kimi-k2.7", "moonshot-k2.7"}, Caps: ThinkingCaps{
+		Mode:    CapsModeAlways,
+		Options: []ThinkingOption{optFixed},
+		Note:    "Kimi K2.7 Code 始终开启思考,且不支持推理强度档",
 	}},
-	// Kimi K2 及更早:只有开关
 	{Keys: []string{"kimi", "moonshot"}, Caps: ThinkingCaps{
 		Mode:    CapsModeSwitch,
 		Options: levelsSwitch(),
 		Note:    "Kimi 旧版只有思考开关,没有强度档",
 	}},
-	// 小米 MiMo v2.x:只有思考开关(现阶段官方不分推理强度)
+	// ============ 小米 MiMo ============
 	{Keys: []string{"mimo"}, Caps: ThinkingCaps{
 		Mode:    CapsModeSwitch,
 		Options: levelsSwitch(),
 		Note:    "小米 MiMo 只有思考开关(thinking.type),现阶段不分推理强度",
 	}},
-	// GLM-5.2:开关 + 强度档
+	// ============ 智谱 GLM ============
+	{Keys: []string{"glm-5.4", "glm-5.3", "glm-5-flash"}, Caps: ThinkingCaps{
+		Mode:    CapsModeAlways,
+		Options: only(optLow, optHigh, optMax),
+		Note:    "GLM-5.3 及以上强制思考(传 disabled 会报错),只能调强度(低/高/最高,默认最高)",
+	}},
 	{Keys: []string{"glm-5.2"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsWithOff(),
-		Note:    "GLM-5.2:thinking 开关 + reasoning_effort(高/中超档按 high、低按 high 下发)",
+		Options: levels(optOff, optLow, optMedium, optHigh, optXHigh, optMax),
+		Note:    "GLM-5.2:thinking 开关 + reasoning_effort(官方自行映射:低/中→高,超高→最高)",
 	}},
-	// GLM-5.3+ / 5.4:强制思考,关闭会报错
-	{Keys: []string{"glm-5.3", "glm-5.4", "glm-5-flash"}, Caps: ThinkingCaps{
-		Mode:    CapsModeLevel,
-		Options: levelsNoOff(),
-		Note:    "GLM-5.3 及以上版本强制思考(传 disabled 会报错),关闭档不下发参数",
-	}},
-	// GLM / 智谱其余版本:只有开关
 	{Keys: []string{"glm", "chatglm", "zhipu", "bigmodel"}, Caps: ThinkingCaps{
 		Mode:    CapsModeSwitch,
 		Options: levelsSwitch(),
 		Note:    "智谱 GLM 只有思考开关(thinking.type),没有强度档",
 	}},
-	// 豆包:只有开关
-	{Keys: []string{"doubao", "byteplus", "seed"}, Caps: ThinkingCaps{
-		Mode:    CapsModeSwitch,
-		Options: levelsSwitch(),
-		Note:    "豆包只有思考开关(thinking.type),没有强度档",
+	// ============ 豆包 ============
+	{Keys: []string{"doubao-seed-2-2", "coze-2-2", "doubao-seed-evolving"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optHigh, optMax),
+		Note:    "豆包 Seed 2.2 / evolving:thinking 开关 + reasoning_effort(低/高/最高)",
 	}},
-	// Gemini 3.x / 4:只能调强度
+	{Keys: []string{"doubao", "byteplus", "seed"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium, optHigh),
+		Note:    "豆包 Seed 2.x:thinking 开关 + reasoning_effort(低/中/高)",
+	}},
+	// ============ Google Gemini ============
 	{Keys: []string{"gemini"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsNoOff(),
-		Note:    "Gemini 3.x / 4 只能调推理强度(不支持 minimal),关闭档不下发参数",
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
+		Note:    "Gemini 3.x / 4 只能调推理强度(低/中/高,不支持 minimal),关闭档不下发参数",
 	}},
-	// Grok 4.x:只能调强度
+	// ============ xAI Grok ============
+	{Keys: []string{"grok-4.7", "grok-4.6", "grok-4.20"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOffNoop, optLow, optMedium, optHigh, optXHigh),
+		Note:    "Grok 4.6 / 4.7 / 4.20 不能关闭思考,强度低/中/高/超高(默认高)",
+	}},
+	{Keys: []string{"grok-4.5"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
+		Note:    "Grok 4.5 不能关闭思考,强度低/中/高",
+	}},
+	{Keys: []string{"grok-4.3"}, Caps: ThinkingCaps{
+		Mode:    CapsModeLevel,
+		Options: levels(optOff, optLow, optMedium),
+		Note:    "Grok 4.3:none 可关闭思考,强度低/中",
+	}},
 	{Keys: []string{"grok"}, Caps: ThinkingCaps{
 		Mode:    CapsModeLevel,
-		Options: levelsNoOff(),
-		Note:    "Grok 4.x 只能调推理强度,关闭不可靠(关闭档不下发参数)",
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
+		Note:    "Grok:只能调推理强度(低/中/高),关闭档不下发参数",
 	}},
-	// Claude:不下发思考参数(off 档只能是「跟随默认」,不能承诺关闭)
+	// ============ Anthropic Claude ============
 	{Keys: []string{"claude", "anthropic"}, Caps: ThinkingCaps{
 		Mode:    CapsModeNone,
-		Options: levelsNoOff(),
-		Note:    "Claude 无 OpenAI 兼容的思考参数:选择不生效,由网关/服务端默认",
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
+		Note:    "Claude 的 OpenAI 兼容层会忽略 reasoning_effort:选择不生效,由服务端默认",
 	}},
 }
 
@@ -381,7 +509,7 @@ var thinkingCapsRules = []struct {
 func ThinkingCapabilities(model string) ThinkingCaps {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if m == "" {
-		return ThinkingCaps{Model: model, Mode: CapsModeNone, Options: levelsNoOff(), Note: "尚未选择模型"}
+		return ThinkingCaps{Model: model, Mode: CapsModeNone, Options: levels(optOffNoop, optLow, optMedium, optHigh), Note: "尚未选择模型"}
 	}
 	if strings.Contains(m, "reasoner") || strings.Contains(m, "thinking") {
 		return ThinkingCaps{
@@ -403,7 +531,7 @@ func ThinkingCapabilities(model string) ThinkingCaps {
 	return ThinkingCaps{
 		Model:   model,
 		Mode:    CapsModeNone,
-		Options: levelsNoOff(),
+		Options: levels(optOffNoop, optLow, optMedium, optHigh),
 		Note:    "未收录该模型的思考参数:选择不生效,由服务端默认",
 	}
 }

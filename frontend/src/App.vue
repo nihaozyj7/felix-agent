@@ -499,7 +499,7 @@ async function fetchThinkingCaps(name: string): Promise<ThinkingCaps | null> {
   const hit = thinkingCapsCache.get(name);
   if (hit) return hit;
   const fn = window.go?.main?.App?.ThinkingCaps;
-  if (!fn) return null; // 纯浏览器预览:回退前端通用四档
+  if (!fn) return null; // 纯浏览器预览:回退前端通用档位
   const res = await fn(name).catch(() => null);
   if (res) thinkingCapsCache.set(name, res);
   return res ?? null;

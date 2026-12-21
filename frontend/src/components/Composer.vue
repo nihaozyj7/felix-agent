@@ -15,7 +15,7 @@ const props = defineProps<{
   model: string;
   modelOptions: string[];
   thinking: ThinkingLevel;
-  /** 当前模型的思考能力(后端按模型给出:可选档位、每档标签与说明;null/未传时回退通用四档) */
+  /** 当前模型的思考能力(后端按模型给出:可选档位、每档标签与说明;null/未传时回退通用档位) */
   thinkingCaps?: ThinkingCaps | null;
   streaming: boolean;
   /** 发送消息快捷键模式:enter=回车 / ctrl=Ctrl+回车 / shift=Shift+回车 */

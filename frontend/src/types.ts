@@ -12,8 +12,8 @@ export interface ProcessStep {
   props: Record<string, unknown>;
 }
 
-/** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高(与 Go 端 thinkingParamFor 档位一致) */
-export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+/** 思考强度档位:off 关闭 / low 低 / medium 中 / high 高 / xhigh 超高 / max 最高(与 Go 端 ThinkingParamFor 档位一致) */
+export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** 思考强度档位选项(顺序即展示顺序;label 供提示使用,short 是按钮组上的极短标签。
  *  注意:各模型实际可选项由后端 ThinkingCaps 按模型给出,这里只是兜底全档) */
@@ -22,6 +22,8 @@ export const THINKING_LEVELS: ReadonlyArray<{ value: ThinkingLevel; label: strin
   { value: 'low', label: '低强度', short: '低' },
   { value: 'medium', label: '中强度', short: '中' },
   { value: 'high', label: '高强度', short: '高' },
+  { value: 'xhigh', label: '超高强度', short: '超高' },
+  { value: 'max', label: '最高强度', short: '最高' },
 ];
 
 /** 思考强度归一化(全应用唯一口径,值清单取自 THINKING_LEVELS):

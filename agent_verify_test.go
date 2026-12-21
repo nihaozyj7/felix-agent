@@ -506,20 +506,25 @@ func TestToolPermissionOverride(t *testing.T) {
 
 // 验证思考强度按模型名注入:各档位对应不同请求体参数;纯推理/未知/Claude 不注入
 func TestThinkingParamFor(t *testing.T) {
-	// qwen:enable_thinking 开关 + thinking_budget 强度(预算随档位递增)
-	if tp := thinkingParamFor("qwen3.8-max", thinkingMedium); tp["enable_thinking"] != true {
-		t.Fatalf("qwen medium = %v", tp)
-	} else if b, ok := tp["thinking_budget"].(int); !ok || b <= 0 {
-		t.Fatalf("qwen medium budget = %v", tp)
+	// qwen3.8:始终开启思考,reasoning_effort 只接受 low/medium/xhigh → off 不注入
+	if tp := thinkingParamFor("qwen3.8-max", thinkingMedium); tp["reasoning_effort"] != "medium" {
+		t.Fatalf("qwen3.8 medium = %v", tp)
 	}
-	if tp := thinkingParamFor("qwen3.8-max", thinkingOff); tp["enable_thinking"] != false {
-		t.Fatalf("qwen off = %v", tp)
+	if tp := thinkingParamFor("qwen3.8-max", thinkingOff); tp != nil {
+		t.Fatalf("qwen3.8 off should be nil, got %v", tp)
 	}
-	// qwen 高强度预算应高于低强度
+	// qwen4:enable_thinking 开关 + reasoning_effort(low/high/xhigh)
+	if tp := thinkingParamFor("qwen4-max", thinkingXHigh); tp["reasoning_effort"] != "xhigh" {
+		t.Fatalf("qwen4 xhigh = %v", tp)
+	}
+	// qwen3.7 及更早:enable_thinking 开关 + thinking_budget(预算随档位递增)
 	lowB := thinkingParamFor("qwen3.7-plus", thinkingLow)["thinking_budget"].(int)
 	highB := thinkingParamFor("qwen3.7-plus", thinkingHigh)["thinking_budget"].(int)
 	if highB <= lowB {
 		t.Fatalf("qwen budget low=%d high=%d should increase", lowB, highB)
+	}
+	if tp := thinkingParamFor("qwen3.7-plus", thinkingOff); tp["enable_thinking"] != false {
+		t.Fatalf("qwen3.7 off = %v", tp)
 	}
 	// deepseek v4:off → thinking.type disabled;medium → enabled + reasoning_effort high
 	if tp := thinkingParamFor("deepseek-flash", thinkingOff); tp == nil {
@@ -550,9 +555,19 @@ func TestThinkingParamFor(t *testing.T) {
 	if tp := thinkingParamFor("gpt-6.1-terra", thinkingLow); tp["reasoning_effort"] != "low" {
 		t.Fatalf("gpt-6.1-terra low = %v", tp)
 	}
-	// 上一代推理系列仍在服务:reasoning_effort 随档位
-	if tp := thinkingParamFor("gpt-5", thinkingOff); tp["reasoning_effort"] != "none" {
-		t.Fatalf("gpt-5 off = %v", tp)
+	// 初代 GPT-5 不支持 none → off 不注入;GPT-5.1 起可用 none 关闭
+	if tp := thinkingParamFor("gpt-5", thinkingOff); tp != nil {
+		t.Fatalf("gpt-5 off should be nil, got %v", tp)
+	}
+	if tp := thinkingParamFor("gpt-5.1", thinkingOff); tp["reasoning_effort"] != "none" {
+		t.Fatalf("gpt-5.1 off = %v", tp)
+	}
+	// GPT-6 五档:max 在 Chat Completions 被拒,按 xhigh 下发
+	if tp := thinkingParamFor("gpt-6.1-sol", thinkingXHigh); tp["reasoning_effort"] != "xhigh" {
+		t.Fatalf("gpt-6.1-sol xhigh = %v", tp)
+	}
+	if tp := thinkingParamFor("gpt-6.1-sol", thinkingMax); tp["reasoning_effort"] != "xhigh" {
+		t.Fatalf("gpt-6.1-sol max = %v", tp)
 	}
 	// Kimi K3.1 始终开启思考:off 不注入,三档映射到 low/high/max
 	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingOff); tp != nil {
@@ -561,8 +576,11 @@ func TestThinkingParamFor(t *testing.T) {
 	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingMedium); tp["reasoning_effort"] != "high" {
 		t.Fatalf("kimi-k3.1 medium = %v", tp)
 	}
-	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingHigh); tp["reasoning_effort"] != "max" {
+	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingHigh); tp["reasoning_effort"] != "high" {
 		t.Fatalf("kimi-k3.1 high = %v", tp)
+	}
+	if tp := thinkingParamFor("kimi-k3.1-pro", thinkingMax); tp["reasoning_effort"] != "max" {
+		t.Fatalf("kimi-k3.1 max = %v", tp)
 	}
 	// Kimi K3:顶层 reasoning_effort(low/medium/high)
 	if tp := thinkingParamFor("kimi-k3", thinkingHigh); tp["reasoning_effort"] != "high" {

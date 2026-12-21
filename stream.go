@@ -122,6 +122,8 @@ const (
 	thinkingLow    = agent.ThinkingLow
 	thinkingMedium = agent.ThinkingMedium
 	thinkingHigh   = agent.ThinkingHigh
+	thinkingXHigh  = agent.ThinkingXHigh
+	thinkingMax    = agent.ThinkingMax
 )
 
 // thinkingParamFor 委托 agent.ThinkingParamFor(定义已迁移至 felix/agent 包)。

@@ -35,7 +35,7 @@ type StreamRequest struct {
 	Model     string    `json:"model"`
 	ConvId    string    `json:"convId"`
 	RequestId string    `json:"requestId"`
-	Thinking  string    `json:"thinking"` // 思考强度档位 off/low/medium/high(注入 thinking 参数;纯推理模型自动忽略)
+	Thinking  string    `json:"thinking"` // 思考强度档位 off/low/medium/high/xhigh/max(注入 thinking 参数;纯推理模型自动忽略)
 	// 模型上下文窗口上限(前端按模型表解析 auto 后传入;0 = 宿主兜底默认)
 	// 用于上下文预算检查与摘要压缩触发
 	MaxContextTokens int `json:"maxContextTokens"`

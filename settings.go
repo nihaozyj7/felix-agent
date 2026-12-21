@@ -78,7 +78,7 @@ type Settings struct {
 	// 提示音响度(百分比 20~150,100 = 标准):混在音乐/视频里听不清时可调大
 	NotifyVolume int `json:"notifyVolume"`
 	/* ---- 生成参数 ---- */
-	DefaultThinking string `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
+	DefaultThinking string `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high/xhigh/max(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
@@ -280,9 +280,9 @@ func normalizeDisplaySettings(cfg *Settings) {
 	if cfg.SettingsShortcut == nil || strings.TrimSpace(cfg.SettingsShortcut.Code) == "" {
 		cfg.SettingsShortcut = &ShortcutConfig{Ctrl: true, Alt: true, Code: "KeyK"}
 	}
-	// 默认思考强度:仅接受 off/low/medium/high 四档,其余(含旧 bool 值残留)回退 medium
+	// 默认思考强度:仅接受 off/low/medium/high/xhigh/max,其余(含旧 bool 值残留)回退 medium
 	switch cfg.DefaultThinking {
-	case "off", "low", "medium", "high":
+	case "off", "low", "medium", "high", "xhigh", "max":
 	default:
 		cfg.DefaultThinking = "medium"
 	}

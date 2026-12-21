@@ -30,27 +30,34 @@ func TestThinkingCapabilities(t *testing.T) {
 		values   []string // 期望的可选档位(按展示顺序)
 		offLabel string   // 期望的 off 档标签(空 = 该模型没有 off 档)
 	}{
-		// 可真正关闭:OpenAI Luna/Terra、DeepSeek、Qwen
-		{model: "gpt-6.1-terra", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
-		{model: "deepseek-flash", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
-		{model: "qwen3.8-max", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
+		// 可真正关闭
+		{model: "gpt-6.1-terra", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}, offLabel: "关闭思考"},
+		{model: "deepseek-flash", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}, offLabel: "关闭思考"},
+		{model: "qwen3.7-plus", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
+		{model: "qwen4-max", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingXHigh}, offLabel: "关闭思考"},
+		{model: "glm-5.2", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}, offLabel: "关闭思考"},
+		{model: "doubao-seed-2-1-pro-260915", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
+		{model: "doubao-seed-2-2-turbo-261215", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingHigh, ThinkingMax}, offLabel: "关闭思考"},
+		{model: "grok-4.3", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium}, offLabel: "关闭思考"},
 		// 无法关闭:off 档退化为「跟随默认」
-		{model: "gpt-6-astra", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
+		{model: "gpt-6-astra", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}, offLabel: "跟随默认"},
+		{model: "gpt-6.1-sol", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}, offLabel: "跟随默认"},
+		{model: "qwen3.8-max", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingXHigh}, offLabel: "跟随默认"},
 		{model: "gemini-4-argon", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
-		{model: "grok-4.7", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
+		{model: "grok-4.7", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}, offLabel: "跟随默认"},
 		// 始终开启,只能调强度
-		{model: "kimi-k3.1-pro", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingMedium, ThinkingHigh}},
+		{model: "kimi-k3.1-pro", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingHigh, ThinkingMax}},
+		{model: "kimi-k3", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingHigh, ThinkingMax}},
+		{model: "glm-5.3", mode: CapsModeAlways, values: []string{ThinkingLow, ThinkingHigh, ThinkingMax}},
+		{model: "gpt-5-pro", mode: CapsModeAlways, values: []string{ThinkingHigh}},
+		{model: "kimi-k2.7-code", mode: CapsModeAlways, values: []string{ThinkingMedium}},
 		{model: "deepseek-reasoner", mode: CapsModeAlways, values: []string{ThinkingMedium}}, // 只有开关,强度档折叠
-		{model: "glm-5.3", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
-		{model: "doubao-seed-2-1-pro-260915", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		{model: "kimi-k2", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		// 小米 MiMo:只有开关,官方示例即 thinking.type=disabled 关闭
 		{model: "mimo-v2.6-pro-ultraspeed", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		{model: "mimo-v2.6-flash", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
 		// 智谱旧版:只有开关
 		{model: "glm-4.6", mode: CapsModeSwitch, values: []string{ThinkingOff, ThinkingMedium}, offLabel: "关闭思考"},
-		// GLM-5.2:开关 + 强度档
-		{model: "glm-5.2", mode: CapsModeLevel, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "关闭思考"},
 		// 未收录:off 档写作「跟随默认」(不承诺关闭),选择不生效但下拉仍可用
 		{model: "claude-opus-5-5", mode: CapsModeNone, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
 		{model: "custom-model-x", mode: CapsModeNone, values: []string{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh}, offLabel: "跟随默认"},
@@ -104,7 +111,7 @@ func TestThinkingCapsMatchesParams(t *testing.T) {
 		}
 		for _, opt := range rule.Caps.Options {
 			switch opt.Value {
-			case ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh:
+			case ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax:
 			default:
 				t.Fatalf("%v: 非法档位 %q", rule.Keys, opt.Value)
 			}

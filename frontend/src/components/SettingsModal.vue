@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
-import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING } from '../types';
+import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING, normalizeThinking } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
 import FontPicker from './FontPicker.vue';
@@ -1434,16 +1434,15 @@ const sendHint = computed(
                   思考强度<small>新建对话默认的思考强度;对话界面的档位按钮会按所选模型自动适配可选档位,且只对当前对话生效(关不掉思考的模型会退化为「跟随默认」)</small>
                 </div>
                 <div class="setting-ctrl">
-                  <div class="seg" role="radiogroup" aria-label="默认思考强度">
-                    <button
-                      v-for="o in THINKING_LEVELS"
-                      :key="o.value"
-                      type="button"
-                      :class="{ on: draft.defaultThinking === o.value }"
-                      :title="o.label"
-                      @click="set('defaultThinking', o.value)"
-                    >{{ o.label }}</button>
-                  </div>
+                  <select
+                    class="qs-input"
+                    style="width: 140px"
+                    :value="draft.defaultThinking"
+                    aria-label="默认思考强度"
+                    @change="set('defaultThinking', normalizeThinking(($event.target as HTMLSelectElement).value) ?? 'medium')"
+                  >
+                    <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
+                  </select>
                 </div>
               </div>
               <div class="setting-row">

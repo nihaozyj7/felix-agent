@@ -6,10 +6,10 @@
  * 拆成两个并排下拉时右排按钮拥挤,且「思考档位随模型能力变化」这层从属关系在外观上看不出来。
  * 交互:点按钮 → 面板上方弹出模型列表;鼠标划过某个模型时,在其外侧显示该模型的思考档位。
  *   - 直接点左列的模型 = 切到该模型并取其第二档思考程度(需求约定的默认行为:
- *     「关闭 / 低强度 / 中强度 / 高强度」四档里默认取低强度这一档,而不是关闭);
+ *     通用档位里默认取第二档(通常是低强度),而不是关闭);
  *   - 在档位浮层里点选 = 先切模型(若不同)再应用该档位。
  * 非当前模型的档位由父组件按模型向后端取(与当前模型的 ThinkingCaps 同源同缓存),
- * 取不到时回退通用四档(THINKING_LEVELS)。
+ * 取不到时回退通用档位(THINKING_LEVELS)。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { THINKING_LEVELS, type ThinkingCaps, type ThinkingLevel, type ThinkingOption } from '../types';
@@ -19,11 +19,11 @@ const props = defineProps<{
   model: string;
   modelOptions: string[];
   thinking: ThinkingLevel;
-  /** 当前模型的思考能力(后端按模型给出;null = 尚未取到,回退通用四档) */
+  /** 当前模型的思考能力(后端按模型给出;null = 尚未取到,回退通用档位) */
   thinkingCaps?: ThinkingCaps | null;
   onModelChange: (name: string) => void;
   onThinkingChange: (level: ThinkingLevel) => void;
-  /** 取某个模型的思考能力(与当前模型同源缓存;浏览器预览模式下没有,回退通用四档) */
+  /** 取某个模型的思考能力(与当前模型同源缓存;浏览器预览模式下没有,回退通用档位) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
 }>();
 
@@ -239,7 +239,7 @@ const cancelHideFlyout = (): void => {
   window.clearTimeout(hideTimer);
 };
 
-/** 某个模型可选的思考档位:有 caps 用 caps,否则回退通用四档。
+/** 某个模型可选的思考档位:有 caps 用 caps,否则回退通用档位。
  *  当前模型的当前档位不在可选项里时(从能关思考的模型切到关不掉的模型)追加一项
  *  「默认」只用于显示,避免右列没有任何选中项;请求仍按原档位下发,后端会降级处理。 */
 const levelsFor = (name: string): ThinkingOption[] => {
@@ -274,7 +274,7 @@ const defaultLevel = (name: string): ThinkingLevel => {
 };
 
 /** 点击左列模型:切模型 + 取其默认(第二档)思考程度。
- *  先确保该模型的档位已取到再决定默认值:只按通用四档算会在「只有开/关两档」的模型
+ *  先确保该模型的档位已取到再决定默认值:只按通用档位算会在「只有开/关两档」的模型
  *  (小米、豆包等)上得到 low,下发等价于开启、但按钮上会显示「默认」而不是「开」。
  *  本地 RPC 很快,且展开面板时已预取,通常无需等待。 */
 const pickModel = async (name: string): Promise<void> => {
