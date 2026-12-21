@@ -181,15 +181,45 @@ export function useChatStore() {
 
   /* ---------- 变更 → debounce 持久化(索引→后端 UI 状态,消息→Go 磁盘) ---------- */
   let persistTimer: number | undefined;
+  /** 流式期间的周期检查点定时器(见 STREAM_CHECKPOINT_MS) */
+  let checkpointTimer: number | undefined;
   watch(chat, () => {
     if (!restored.value) return;
     window.clearTimeout(persistTimer);
     persistTimer = window.setTimeout(() => persist(chat.value), 400);
+    scheduleStreamCheckpoint(STREAM_CHECKPOINT_FIRST_MS);
   });
+
+  /* ---------- 流式期间的周期落盘检查点 ----------
+   * 流式中的对话平时不自动落盘(见 persist 里的跳过规则:每帧序列化 + 跨 IPC 写盘会卡)。
+   * 正常收尾有「streaming=false」的变更兜底,但进程被强杀/崩溃/OOM 时没有任何收尾事件,
+   * pagehide 也不会触发 —— 磁盘上留着的还是这一轮开始前的快照:用户刚发的消息与整段
+   * 回复(可能已经跑了几十分钟工具循环)凭空消失,重开就像这轮对话没发生过。
+   * 这里按固定间隔把流式中的对话也存一份:落盘的 streaming 气泡会被启动修复标成
+   * 「本轮回复已中断」并给出「继续」(App.vue 的 chatRestored 修复),已完成的工具
+   * 轮次原样保留。间隔不能太小(一次几 MB 的序列化 + 写盘),丢最后几秒的增量可接受。 */
+  const STREAM_CHECKPOINT_MS = 5000;
+  /** 流刚开始的那一次检查点要快:用户消息刚落盘前被杀,整条消息就没了 */
+  const STREAM_CHECKPOINT_FIRST_MS = 1000;
+
+  const anyStreaming = (s: ChatState): boolean => s.conversations.some((c) => c.messages?.some((m) => m.streaming));
+
+  /** 安排一个周期检查点(已挂起 / 没有流式对话时不安排;收尾后不再续期) */
+  const scheduleStreamCheckpoint = (delayMs: number) => {
+    if (checkpointTimer != null || cancelled) return;
+    if (!anyStreaming(chat.value)) return;
+    checkpointTimer = window.setTimeout(() => {
+      checkpointTimer = undefined;
+      if (cancelled || !restored.value) return;
+      if (!anyStreaming(chat.value)) return; // 已收尾:交给收尾那次普通落盘
+      void persist(chat.value, true);
+      scheduleStreamCheckpoint(STREAM_CHECKPOINT_MS);
+    }, delayMs);
+  };
 
   /** 落盘:索引写 UI 状态存储,消息正文按「引用变化」逐个对话写盘。
    *  force=false 时跳过仍在流式输出的对话(见下方说明);force=true 时连它们也写,
-   *  用于关窗/退出(此后不会再有「流式收尾」的变更,不写就整段丢)。返回写盘 Promise 的聚合。 */
+   *  用于关窗/退出与流式期间的周期检查点(见 STREAM_CHECKPOINT_MS)。返回写盘 Promise 的聚合。 */
   const persist = (state: ChatState, force = false): Promise<void> => {
     const go = window.go;
     /* 无 Go(纯浏览器预览):消息无从读写,跳过持久化 */
@@ -222,7 +252,8 @@ export function useChatStore() {
       /* 流式输出期间不自动写盘:每帧 patch 会重置 400ms 防抖,但模型思考/等工具的
        * 停顿超过 400ms 就会把整份大对话序列化 + 跨 IPC 写盘,造成卡顿。
        * 收尾(streaming=false)、停止/出错都会触发新变更并显式 flush,不会丢数据。
-       * force(关窗/退出)时照写:那一刻之后不会再有收尾变更,不写就整段丢。 */
+       * force 时照写:关窗/退出(那一刻之后不会再有收尾变更)与流式期间的周期检查点
+       * (STREAM_CHECKPOINT_MS,进程被强杀时靠它保住这一轮),不写就整段丢。 */
       if (!force && c.messages?.some((m) => m.streaming)) continue;
       const prev = lastSavedRef.get(c.id);
       if (prev === c) continue; // 引用未变 → 跳过
