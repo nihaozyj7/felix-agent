@@ -1869,9 +1869,16 @@
   @container delivery (width >= 490px) {
     .delivery-gallery[data-count="3"] { grid-template-columns:repeat(3,minmax(0,1fr)); }
   }
-  @container delivery (width >= 560px) {
-    .delivery-layout.split { grid-template-columns:38% minmax(0,1fr); align-items:center; gap:14px; }
-    .split .delivery-section + .delivery-section { border:0; padding:0; }
+  .delivery-cover.delivery-art { @apply relative cursor-pointer; max-width:320px; justify-self:center; }
+  .delivery-cover img { position:absolute; inset:0; }
+  .delivery-cover.missing { opacity:0.45; }
+  .split .delivery-meta { padding-right:68px; }
+  @container delivery (width >= 520px) {
+    /* 高度由文件行撑开，不让预览图反过来拉高卡片。 */
+    .delivery-layout.split { --cover-width:224px; grid-template-columns:min(36%,var(--cover-width)) minmax(0,1fr); gap:12px; }
+    .split[data-total="2"] { --cover-width:156px; }
+    .split[data-total="4"] { --cover-width:288px; }
+    .split .delivery-cover { aspect-ratio:auto; align-self:stretch; }
   }
   @container delivery (width >= 660px) {
     .delivery-gallery:not([data-count="1"],[data-count="2"],[data-count="3"]) { grid-template-columns:repeat(4,minmax(0,1fr)); }
@@ -1897,6 +1904,7 @@
   .delivery-meta b { @apply flex items-center justify-center rounded-ctrl text-[10px]; flex:none; width:40px; height:32px; color:var(--status); background:color-mix(in srgb,currentColor 10%,transparent); }
   .delivery-meta b:is([data-kind=CSV],[data-kind=XLSX]) { color:var(--success); }
   .delivery-meta b:is([data-kind=HTML],[data-kind=PPTX]) { color:var(--warning); }
+  .delivery-meta b:is([data-kind=PNG],[data-kind=JPG],[data-kind=WEBP],[data-kind=JPEG]) { color:var(--success); }
   .delivery-meta b[data-kind=PDF] { color:var(--error); }
   .delivery-tools { @apply absolute flex items-center text-text-secondary; bottom:calc((var(--meta-height) - 28px) / 2); right:6px; }
   .delivery-tools button { @apply cursor-pointer rounded-ctrl; width:28px; height:28px; }

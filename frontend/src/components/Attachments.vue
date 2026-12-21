@@ -78,15 +78,17 @@ const groups = computed(() => props.batches.map((batch, i) => {
   const photos: Attachment[] = [];
   const files: Attachment[] = [];
   for (const file of batch.files) (isImage(file.name) ? photos : files).push(file);
+  // 小批混排：图片只额外展示缩略图，所有文件按交付顺序共用一份清单。
+  const cover = photos.length === 1 && files.length > 0 && files.length <= 3 ? photos[0] : undefined;
   return {
-    batch,
-    split: photos.length === 1 && files.length > 0 && files.length <= 3,
-    sections: [section(`photos-${i}`, true, photos), section(`files-${i}`, false, files)]
+    batch, cover,
+    sections: cover ? [section(`files-${i}`, false, batch.files)] :
+      [section(`photos-${i}`, true, photos), section(`files-${i}`, false, files)]
       .filter(part => part.items.length),
   };
 }));
 const thumbs = useImageThumbs(computed(() => groups.value.flatMap(g =>
-  g.sections.flatMap(part => part.photos ? part.items : []))));
+  g.cover ? [g.cover] : g.sections.flatMap(part => part.photos ? part.items : []))));
 const selected = ref<Attachment>();
 const menu = ref<HTMLElement>();
 const ext = (name: string) => name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() || 'FILE';
@@ -114,7 +116,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
 
 <template>
   <div class="msg-attachments">
-    <section v-for="({ batch: b, split, sections }, bi) in groups" :key="bi" class="attach-group-card">
+    <section v-for="({ batch: b, cover, sections }, bi) in groups" :key="bi" class="attach-group-card">
       <div v-if="b.files.length > 1" class="attach-group-head">
         <div class="attach-group-head-row">
           <span class="attach-group-title">{{ b.group || '交付文件' }}</span>
@@ -125,7 +127,13 @@ async function showActions(e: MouseEvent, a: Attachment) {
         <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
       </div>
       <div v-else-if="b.intro" class="attach-single-intro">{{ b.intro }}</div>
-      <div class="delivery-layout" :class="{ split }">
+      <div class="delivery-layout" :class="{ split: cover }" :data-total="b.files.length">
+        <button v-if="cover" class="delivery-cover delivery-art" :class="{ missing: isMissing(cover.path) }"
+          :title="fileTitle(cover)" :aria-label="`预览 ${cover.name}`" @click="activate(cover)"
+          @contextmenu.prevent.stop="showActions($event, cover)">
+          <img v-if="thumbs[cover.path]" :src="thumbs[cover.path]" alt="" />
+          <span v-else>{{ thumbs[cover.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
+        </button>
         <div v-for="part in sections" :key="part.key" class="delivery-section">
           <div :class="part.photos ? 'delivery-gallery' : 'delivery-list'" :data-count="part.items.length">
             <div v-for="(a, index) in part.items" :key="a.path" class="delivery-item"
