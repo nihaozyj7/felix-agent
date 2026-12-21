@@ -43,30 +43,6 @@ const { isMissing } = useFileExists(attachPaths);
 /** 条目悬停提示:已删除的文件在路径后补一句说明 */
 const fileTitle = (a: Attachment) => (isMissing(a.path) ? `${a.path}(文件已删除)` : a.path);
 
-/** 多文件分组默认展示的文件条数,超出部分折叠在「展开其余 N 个文件」里 */
-const DEFAULT_VISIBLE = 4;
-
-/** 已展开全部分组的批次索引集合(key = 批次下标) */
-const expandedBatches = ref<Set<number>>(new Set());
-
-/** 该批次当前是否展开全部文件 */
-const isExpanded = (bi: number) => expandedBatches.value.has(bi);
-
-/** 被折叠的文件数量(为 0 时不显示底部按钮) */
-const hiddenCount = (b: AttachmentBatch) => Math.max(0, b.files.length - DEFAULT_VISIBLE);
-
-/** 当前实际渲染的文件列表(默认只显示前 DEFAULT_VISIBLE 个) */
-const visibleFiles = (b: AttachmentBatch, bi: number) =>
-  isExpanded(bi) ? b.files : b.files.slice(0, DEFAULT_VISIBLE);
-
-/** 切换该批次的展开/收起 */
-const toggleExpand = (bi: number) => {
-  const next = new Set(expandedBatches.value);
-  if (next.has(bi)) next.delete(bi);
-  else next.add(bi);
-  expandedBatches.value = next;
-};
-
 const preview = ref<{ name: string; html: string; file: Attachment } | null>(null);
 const textPreview = ref<{ name: string; path: string } | null>(null);
 /** 图片预览层(经 App.ImagePreviewURL 取大图 URL) */
@@ -88,8 +64,29 @@ const openPreview = async (a: Attachment) => {
   }
 };
 const reference = inject<(path: string) => Promise<string[]>>('referenceDelivery');
-const groups = computed(() => props.batches.map(visibleFiles));
-const thumbs = useImageThumbs(computed(() => groups.value.flat().filter(a => isImage(a.name))));
+// 每批分区保留各自的原始顺序，展开画廊不影响普通文件列表。
+const expanded = ref(new Set<string>());
+function toggleExpand(key: string) {
+  if (!expanded.value.delete(key)) expanded.value.add(key);
+}
+function section(key: string, photos: boolean, files: Attachment[]) {
+  const limit = photos ? 4 : 5;
+  const open = expanded.value.has(key);
+  return { key, photos, open, extra: files.length - limit, items: open ? files : files.slice(0, limit) };
+}
+const groups = computed(() => props.batches.map((batch, i) => {
+  const photos: Attachment[] = [];
+  const files: Attachment[] = [];
+  for (const file of batch.files) (isImage(file.name) ? photos : files).push(file);
+  return {
+    batch,
+    split: photos.length === 1 && files.length > 0 && files.length <= 3,
+    sections: [section(`photos-${i}`, true, photos), section(`files-${i}`, false, files)]
+      .filter(part => part.items.length),
+  };
+}));
+const thumbs = useImageThumbs(computed(() => groups.value.flatMap(g =>
+  g.sections.flatMap(part => part.photos ? part.items : []))));
 const selected = ref<Attachment>();
 const menu = ref<HTMLElement>();
 const ext = (name: string) => name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() || 'FILE';
@@ -117,7 +114,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
 
 <template>
   <div class="msg-attachments">
-    <section v-for="(b, bi) in batches" :key="bi" class="attach-group-card">
+    <section v-for="({ batch: b, split, sections }, bi) in groups" :key="bi" class="attach-group-card">
       <div v-if="b.files.length > 1" class="attach-group-head">
         <div class="attach-group-head-row">
           <span class="attach-group-title">{{ b.group || '交付文件' }}</span>
@@ -128,32 +125,41 @@ async function showActions(e: MouseEvent, a: Attachment) {
         <span v-if="b.intro" class="attach-group-intro">{{ b.intro }}</span>
       </div>
       <div v-else-if="b.intro" class="attach-single-intro">{{ b.intro }}</div>
-      <div class="delivery-grid">
-        <div v-for="a in groups[bi]" :key="a.path" class="delivery-item"
-          :class="{ photo: isImage(a.name), missing: isMissing(a.path) }"
-          @contextmenu.prevent.stop="showActions($event, a)">
-          <button class="delivery-main" :title="fileTitle(a)" :disabled="busy && isHtml(a.name)" @click="activate(a)">
-            <span v-if="isImage(a.name)" class="delivery-art">
-              <img v-if="thumbs[a.path]" :src="thumbs[a.path]" alt="" />
-              <span v-else>{{ thumbs[a.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
-            </span>
-            <span class="delivery-meta">
-              <b v-if="!isImage(a.name)" :data-kind="ext(a.name)">{{ ext(a.name) }}</b>
-              <span class="min-w-0">
-                <span class="block truncate">{{ a.name }}</span>
-                <small>{{ isMissing(a.path) ? '文件已删除' : `${fmtSize(a.size)} · ${isKnown(a.name) ? '预览' : '打开所在位置'}` }}</small>
-              </span>
-            </span>
-          </button>
-          <div class="delivery-tools">
-            <button v-if="reference" title="引用到输入框" @click="reference(a.path)">＋</button>
-            <button title="更多操作" @click.stop="showActions($event, a)">···</button>
+      <div class="delivery-layout" :class="{ split }">
+        <div v-for="part in sections" :key="part.key" class="delivery-section">
+          <div :class="part.photos ? 'delivery-gallery' : 'delivery-list'" :data-count="part.items.length">
+            <div v-for="(a, index) in part.items" :key="a.path" class="delivery-item"
+              :class="{ photo: part.photos, missing: isMissing(a.path) }"
+              @contextmenu.prevent.stop="showActions($event, a)">
+              <button class="delivery-main" :title="fileTitle(a)" :disabled="busy && isHtml(a.name)" @click="activate(a)">
+                <span v-if="part.photos" class="delivery-art">
+                  <img v-if="thumbs[a.path]" :src="thumbs[a.path]" alt="" />
+                  <span v-else>{{ thumbs[a.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
+                </span>
+                <span class="delivery-meta">
+                  <b v-if="!part.photos" :data-kind="ext(a.name)">{{ ext(a.name) }}</b>
+                  <span class="delivery-info">
+                    <span class="block truncate">{{ a.name }}</span>
+                    <small>{{ isMissing(a.path) ? '文件已删除' : `${fmtSize(a.size)} · ${isKnown(a.name) ? '预览' : '打开所在位置'}` }}</small>
+                  </span>
+                </span>
+              </button>
+              <button v-if="part.photos && !part.open && part.extra > 0 && index === part.items.length - 1"
+                class="delivery-more-photos" :aria-label="`展开剩余 ${part.extra} 张图片`" @click="toggleExpand(part.key)">
+                +{{ part.extra }}
+              </button>
+              <div class="delivery-tools">
+                <button v-if="reference" title="引用到输入框" @click="reference(a.path)">＋</button>
+                <button title="更多操作" @click.stop="showActions($event, a)">···</button>
+              </div>
+            </div>
           </div>
+          <button v-if="part.extra > 0 && (!part.photos || part.open)" class="attach-more"
+            :aria-expanded="part.open" @click="toggleExpand(part.key)">
+            {{ part.photos ? '收起图片' : part.open ? '收起文件' : `展开其余 ${part.extra} 个文件` }}
+          </button>
         </div>
       </div>
-      <button v-if="hiddenCount(b)" class="attach-more" @click="toggleExpand(bi)">
-        {{ isExpanded(bi) ? '收起' : `展开其余 ${hiddenCount(b)} 个文件` }}
-      </button>
     </section>
   </div>
   <div ref="menu" popover="auto" class="delivery-menu" @click="menu?.hidePopover()">
