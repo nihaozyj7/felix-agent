@@ -757,7 +757,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				 * 只在这一轮没有任何正文/工具调用时重试,已有内容的截断不在这里处理。
 				 * 要求 finish_reason 为空:个别兼容实现不吐 [DONE] 但会正常给
 				 * finish_reason,那种不该被当成失败反复重试。 */
-				if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
+				// 部分上游超时后只补 [DONE],同样不能视为有效回答。
+				if resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "" && resp.Reasoning == "" {
+					err = fmt.Errorf("模型返回空响应(仅收到结束标记)")
+				} else if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
 					strings.TrimSpace(resp.Content) == "" {
 					err = fmt.Errorf("响应流提前断开(未收到结束标记,且本轮没有任何正文)")
 				}

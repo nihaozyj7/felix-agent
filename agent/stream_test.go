@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // noopStreamCBs 返回一组空回调,供 StreamLLM 测试使用。
@@ -114,5 +115,24 @@ func TestStreamLLMIntegrityFlags(t *testing.T) {
 				t.Fatalf("FinishReason = %q, want %q", resp.FinishReason, c.wantFinish)
 			}
 		})
+	}
+}
+func TestIdleDespiteHeartbeat(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i := 0; i < 60; i++ {
+			fmt.Fprint(w, ": ping\n\ndata: {\"choices\":[{\"delta\":{}}]}\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}))
+	defer srv.Close()
+	a, b, c, d := noopStreamCBs()
+	_, err := StreamLLM(context.Background(), srv.Client(), srv.URL, "k", "m", "", nil, nil, "", 0, 0, 0, 120*time.Millisecond, a, b, c, d, nil)
+	if err == nil || !strings.Contains(err.Error(), "空闲超时") {
+		t.Fatalf("err=%v", err)
 	}
 }

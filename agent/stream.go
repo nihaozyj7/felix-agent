@@ -617,7 +617,6 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	trace, _ := ctx.Value(modelTraceKey{}).(modelTrace)
 	seenFrame, seenInvalid := false, false
 	for scanner.Scan() {
-		feedIdleTimer() // 收到一行后重置,超时从这一刻重新计算
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -707,6 +706,10 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 		}
 		for _, ch := range chunk.Choices {
 			d := ch.Delta
+			// 心跳、角色占位和空增量不是模型进展。
+			if d.Content != "" || d.Reasoning != "" || len(d.ToolCalls) > 0 {
+				feedIdleTimer()
+			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				finishReason = *ch.FinishReason
 			}
