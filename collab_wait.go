@@ -690,7 +690,7 @@ func init() {
 				// 指针:区分「没传」(默认 120s)与「传了 0」(只查一次)
 				TimeoutSec *float64 `json:"timeout_sec"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)

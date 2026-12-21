@@ -151,7 +151,7 @@ func lsTool(sb *Sandbox) *Tool {
 				Path  string `json:"path"`
 				Depth int    `json:"depth"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			rel := strings.TrimSpace(p.Path)
@@ -263,7 +263,7 @@ func readTool(sb *Sandbox, cov *Coverage) *Tool {
 				StartLine int    `json:"start_line"`
 				EndLine   int    `json:"end_line"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			full, err := sb.Resolve(p.Path, false)
@@ -343,7 +343,7 @@ func grepTool(sb *Sandbox) *Tool {
 				Pattern string `json:"pattern"`
 				Path    string `json:"path"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(p.Pattern) == "" {
@@ -447,7 +447,7 @@ func writeTool(sb *Sandbox) *Tool {
 				Path    string  `json:"path"`
 				Content *string `json:"content"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			if p.Content == nil {
@@ -491,7 +491,7 @@ func editTool(sb *Sandbox) *Tool {
 				New        *string `json:"new"`
 				ReplaceAll bool    `json:"replace_all"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			if p.New == nil {

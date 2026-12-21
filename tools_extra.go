@@ -168,7 +168,7 @@ func parseAskForm(args json.RawMessage) (string, error) {
 		Title     string            `json:"title"`
 		Questions []askFormQuestion `json:"questions"`
 	}
-	if err := json.Unmarshal(args, &form); err != nil {
+	if err := decodeToolArgs(args, &form); err != nil {
 		return "", fmt.Errorf("表单参数解析失败: %v", err)
 	}
 	if len(form.Questions) == 0 {
@@ -270,7 +270,7 @@ func init() {
 				Intro string   `json:"intro"`
 				Group string   `json:"group"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", fmt.Errorf("参数解析失败: %v", err)
 			}
 			if len(p.Files) == 0 {

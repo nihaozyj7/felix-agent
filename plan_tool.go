@@ -104,7 +104,7 @@ func init() {
 // handlePlanTool plan 工具入口:按 action 分发。
 func handlePlanTool(ctx context.Context, args json.RawMessage) (string, error) {
 	var p planToolArgs
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	action := strings.ToLower(strings.TrimSpace(p.Action))

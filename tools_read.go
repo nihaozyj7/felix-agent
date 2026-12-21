@@ -51,7 +51,7 @@ func handleRead(ctx context.Context, args json.RawMessage) (string, error) {
 		Column *int   `json:"start_column"`
 		Force  bool   `json:"force"`
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	r := readRange{start: 1, column: 1, numbered: p.Start != nil || p.End != nil || p.Column != nil}

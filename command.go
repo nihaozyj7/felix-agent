@@ -438,7 +438,7 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		Timeout    float64 `json:"timeout"`    // 可选:超时秒数
 		Background bool    `json:"background"` // 可选:true = 后台启动
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	command := strings.TrimSpace(p.Command)

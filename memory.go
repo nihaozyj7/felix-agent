@@ -264,7 +264,7 @@ func init() {
 				Note    string `json:"note"`
 				Keyword string `json:"keyword"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			switch strings.TrimSpace(p.Action) {

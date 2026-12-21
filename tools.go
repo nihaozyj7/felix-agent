@@ -84,18 +84,8 @@ func init() {
 			},
 			"required": ["command"]
 		}`, shellToolName())),
-		Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var p struct {
-				Command string `json:"command"`
-			}
-			if err := json.Unmarshal(args, &p); err != nil {
-				return "", err
-			}
-			if strings.TrimSpace(p.Command) == "" {
-				return "", fmt.Errorf("command 不能为空")
-			}
-			return runCommand(ctx, args)
-		},
+		// 参数解析与 command 非空校验都在 runCommand 里,避免两处解析口径不一。
+		Handler: runCommand,
 	})
 }
 

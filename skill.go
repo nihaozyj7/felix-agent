@@ -528,7 +528,7 @@ func init() {
 			var p struct {
 				Skill string `json:"skill"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			name := strings.TrimSpace(p.Skill)

@@ -20,7 +20,7 @@ Wails v2 桌面端大模型聊天应用:Go 1.25.5 后端 + WebView2 无边框窗
 - **命令工具名随本机 shell 变化**(Windows `pwsh`/`powershell`/`cmd`,其余 `sh`):判定走 `isShellTool` / `shellToolName()`,不要写死 `pwsh`;提示词段固定叫 `tool.shell`。
 - **写入逃出工作区不直接拒绝**:引擎强制弹一次确认(`agent/loop.go` 的 `OutsideWriteTarget` / `OutsideWriteKey`),任何权限模式下都问。
 - **设置项必须落到 `settings.go` 的 `Settings` 结构体字段**:缺字段时 JSON 往返会静默丢键,前端改动看似生效、保存一次即回退;同步维护 `frontend/src/types.ts` 与 `composables/useSettings.ts` 的镜像。
-- **新增内置工具要补 `prompts/default.md` 的 `tool.<名称>` 段**:描述来自那里直接进发给模型的 schema,缺段模型看不到任何说明。
+- **新增内置工具要补 `prompts/default.md` 的 `tool.<名称>` 段**:描述来自那里直接进发给模型的 schema,缺段模型看不到任何说明;参数解析一律用 `decodeToolArgs`(拒绝未知字段并报出可用参数),裸 `json.Unmarshal` 会把拼错的参数名静默忽略、退回默认值。
 - **改内置技能正文(`assets/skills/` 下)必须把被替换正文的摘要登记到 `skill.go` 的 `builtinSkillLegacyHashes`**(退役技能登记到 `retiredBuiltinSkillHashes`):老用户本机的旧文件只有命中历史摘要才会被升级或清理。
 - **提示词只提供能力,不教「何时用」**(用户明确要求):「什么情况下用 X」的决策指导不写进 `base` 或工具段,参数使用场景一句话留在 schema 描述里。改提示词时同步检查测试——断言只测行为与不变式,别断言旧文案。
 - **记忆有体积硬上限**:`MEMORY.md` 8KB、`global_memory.md` 4KB,超限拒绝写入而非截断;`AGENTS.md` 无代码上限,但每轮全量注入。三者只写「代码里读不到、能阻止未来一次错误决策」的长期结论(外部约束、非显然的设计取舍、用户明确要求),不写实现细节、文件清单与临时进度。`MEMORY.md` 是本地状态、已在 `.gitignore`;`AGENTS.md` 正常入库。

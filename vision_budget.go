@@ -163,8 +163,8 @@ func parseViewCropArgument(raw json.RawMessage) (viewCropSpec, error) {
 		W *float64 `json:"w"`
 		H *float64 `json:"h"`
 	}
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return viewCropSpec{}, fmt.Errorf("crop 参数应为 {x,y,w,h} 对象(原图像素坐标,原点左上角)")
+	if err := decodeToolArgs(raw, &obj); err != nil {
+		return viewCropSpec{}, fmt.Errorf("crop 参数应为 {x,y,w,h} 对象(原图像素坐标,原点左上角):%v", err)
 	}
 	c := viewCropSpec{Enabled: true}
 	if obj.X != nil {
@@ -220,8 +220,8 @@ func parseViewGridArgument(raw json.RawMessage) (viewGridSpec, error) {
 		Step   *float64 `json:"step"`
 		Labels *bool    `json:"labels"`
 	}
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return viewGridSpec{}, fmt.Errorf("grid 参数应为像素间距数字,或 {step, labels} 对象")
+	if err := decodeToolArgs(raw, &obj); err != nil {
+		return viewGridSpec{}, fmt.Errorf("grid 参数应为像素间距数字,或 {step, labels} 对象:%v", err)
 	}
 	step := defaultViewGridStep
 	if obj.Step != nil {

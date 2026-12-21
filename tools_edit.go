@@ -48,7 +48,7 @@ func handleEdit(ctx context.Context, args json.RawMessage) (string, error) {
 		ExpectedVersion    *string    `json:"expected_version"`
 		Edits              []editItem `json:"edits"`
 	}
-	if err := decodeMutation(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	if p.Edits == nil {

@@ -148,7 +148,7 @@ func init() {
 				MaxSize *int            `json:"max_size"`
 				Crop    json.RawMessage `json:"crop"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			grid, err := parseViewGridArgument(p.Grid)

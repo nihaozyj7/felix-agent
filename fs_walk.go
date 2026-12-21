@@ -135,7 +135,7 @@ func listFiles(ctx context.Context, args json.RawMessage) (string, error) {
 		Offset             int
 		Size, Time         bool
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	page := listingPage{offset: p.Offset, limit: 1000}

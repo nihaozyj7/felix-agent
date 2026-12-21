@@ -32,16 +32,6 @@ func registerWriteTool() {
 	})
 }
 
-// 误拼 mode、expected_version 等保护参数不能退化为无条件覆盖。
-func decodeMutation(args json.RawMessage, dst any) error {
-	if !json.Valid(args) {
-		return fmt.Errorf("写入参数不是有效 JSON")
-	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
-}
-
 func handleWrite(ctx context.Context, args json.RawMessage) (string, error) {
 	var p struct {
 		Path            string  `json:"path"`
@@ -49,7 +39,7 @@ func handleWrite(ctx context.Context, args json.RawMessage) (string, error) {
 		Mode            string  `json:"mode"`
 		ExpectedVersion *string `json:"expected_version"`
 	}
-	if err := decodeMutation(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	if p.Content == nil {

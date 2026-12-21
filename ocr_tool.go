@@ -77,7 +77,7 @@ func runOCRTool(ctx context.Context, args json.RawMessage) (string, error) {
 	var p struct {
 		Path string `json:"path"`
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	dir, derr := ocrDir()

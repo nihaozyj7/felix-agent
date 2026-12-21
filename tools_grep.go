@@ -63,7 +63,7 @@ type grepSearch struct {
 
 func runGrep(ctx context.Context, args json.RawMessage) (string, error) {
 	p := grepOptions{Limit: grepHitLimit}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(p.Pattern) == "" {

@@ -513,7 +513,7 @@ func init() {
 				Filter  string  `json:"filter"`
 				Timeout float64 `json:"timeout"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(p.TaskID) == "" {

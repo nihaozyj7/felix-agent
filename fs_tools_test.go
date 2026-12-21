@@ -279,9 +279,10 @@ func TestDiscoveryContracts(t *testing.T) {
 				t.Errorf("%s 未拒绝 %s", name, bad)
 			}
 		}
-		args := map[string]any{"depth": -1}
+		args := map[string]any{}
 		switch name {
 		case "ls":
+			args["depth"] = -1
 			args["filter"] = "**/*.go"
 		case "grep":
 			args["pattern"] = "needle"

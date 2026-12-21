@@ -43,7 +43,7 @@ func runWebFetch(ctx context.Context, args json.RawMessage) (string, error) {
 		URL  string `json:"url"`
 		Mode string `json:"mode"`
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if err := decodeToolArgs(args, &p); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(p.URL) == "" {

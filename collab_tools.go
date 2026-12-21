@@ -86,7 +86,7 @@ func init() {
 				Name string `json:"name"`
 				Task string `json:"task"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -134,7 +134,7 @@ func init() {
 				Text  string `json:"text"`
 				Kind  string `json:"kind"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -183,7 +183,7 @@ func init() {
 			var p struct {
 				Agent string `json:"agent"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -238,7 +238,7 @@ func init() {
 				Agent string `json:"agent"`
 				Limit int    `json:"limit"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -314,7 +314,7 @@ func init() {
 				Agent string `json:"agent"`
 				Limit int    `json:"limit"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -367,7 +367,7 @@ func init() {
 				Agent  string `json:"agent"`
 				Reason string `json:"reason"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -412,7 +412,7 @@ func init() {
 				To   string `json:"to"`
 				Text string `json:"text"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
@@ -470,7 +470,7 @@ func init() {
 				Text string `json:"text"`
 				Done bool   `json:"done"`
 			}
-			if err := json.Unmarshal(args, &p); err != nil {
+			if err := decodeToolArgs(args, &p); err != nil {
 				return "", err
 			}
 			m, err := collabMgr(ctx)
