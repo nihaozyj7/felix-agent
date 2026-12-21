@@ -729,16 +729,24 @@ watch(
   }
 );
 
-/* 历史保留:超限自动清理最旧会话(新的在前,裁掉尾部;被裁的是当前激活会话则回退到第一条) */
+/* 历史保留:超限自动清理最旧会话(新的在前,裁掉尾部;被裁的是当前激活会话则回退到第一条)。
+ * 被裁的对话立即通知宿主回收它的进程资源(协同 agent、后台任务):不通知的话,
+ * 它们的进程还在跑,但对话已从界面消失 → 后台任务面板看不到、关不掉,关闭应用时
+ * 还被关闭保护数进去。不删磁盘数据(与显式删除不同)。 */
 watch([() => settings.value.historyLimit, () => conversations.value.length], () => {
   const limit = settings.value.historyLimit;
   if (!limit || limit <= 0) return;
+  const dropped: string[] = [];
   setChat((s) => {
     if (s.conversations.length <= limit) return s;
     const keep = s.conversations.slice(0, limit);
     const nextActive = keep.some((c) => c.id === s.activeId) ? s.activeId : keep.length ? keep[0].id : null;
+    for (const c of s.conversations.slice(limit)) dropped.push(c.id);
     return { conversations: keep, activeId: nextActive };
   });
+  for (const id of dropped) {
+    void window.go?.main?.App?.ForgetConvRuntime?.(id)?.catch(() => undefined);
+  }
 });
 
 /* ---------- 气泡路径点击打开 ----------

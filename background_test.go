@@ -283,6 +283,125 @@ func TestBgRegisterLimit(t *testing.T) {
 	}
 }
 
+/* ---------------- 后台任务的归属与生命周期回收 ---------------- */
+
+// 协同 agent(cl-*)名下的后台任务归到它的主对话:主对话面板看得到、杀得掉,
+// background(action=*) 也能读写;其它对话仍然隔离。
+func TestBgTaskCollabOwnership(t *testing.T) {
+	app := NewApp()
+	const mainConv, agentConv = "conv-main-own", "cl-own-test-1"
+	collabOwners.Store(agentConv, mainConv)
+	t.Cleanup(func() { collabOwners.Delete(agentConv) })
+
+	ctxAgent := bgCtx(t.TempDir(), agentConv, app)
+	out, err := bgCall(t, shellToolName(), ctxAgent, map[string]any{
+		"command": slowCmd(), "background": true,
+	})
+	if err != nil {
+		t.Fatalf("后台启动失败: %v", err)
+	}
+	id := extractBgID(t, out)
+	time.Sleep(300 * time.Millisecond)
+
+	// 主对话的「后台」面板应列得到它
+	list := app.ListBackgroundTasks(mainConv)
+	if len(list) != 1 || list[0].Id != id || !list[0].Running {
+		t.Fatalf("主对话应看到协同 agent 名下的运行中任务,got %+v", list)
+	}
+	// 主对话的 background(action=read) 也能读
+	ctxMain := bgCtx(t.TempDir(), mainConv, app)
+	if _, err := bgReadCall(t, ctxMain, map[string]any{"task_id": id}); err != nil {
+		t.Fatalf("主对话应能读取协同 agent 的后台任务: %v", err)
+	}
+	// 其它对话仍然隔离
+	if other := app.ListBackgroundTasks("conv-other-own"); len(other) != 0 {
+		t.Fatalf("无关对话不应看到该任务,got %+v", other)
+	}
+	// 主对话能结束它
+	if msg, kerr := app.KillBackgroundTask(mainConv, id); kerr != nil {
+		t.Fatalf("主对话应能结束协同 agent 的后台任务: %v", kerr)
+	} else if !strings.Contains(msg, "已结束") {
+		t.Errorf("返回应报告已结束,got %s", msg)
+	}
+}
+
+// 删除对话必须终止并移除它名下的后台任务:否则对话已从界面消失,任务却还在跑,
+// 关闭保护会数出一个「在任何界面都找不到出处」的后台任务。
+func TestDeleteConvReleasesBgTasks(t *testing.T) {
+	isolateAppData(t)
+	app := NewApp()
+	const conv = "conv-bgdel"
+	out, err := bgCall(t, shellToolName(), bgCtx(t.TempDir(), conv, app), map[string]any{
+		"command": slowCmd(), "background": true,
+	})
+	if err != nil {
+		t.Fatalf("后台启动失败: %v", err)
+	}
+	id := extractBgID(t, out)
+	time.Sleep(300 * time.Millisecond)
+
+	app.bgMu.Lock()
+	bt := app.bgTasks[id]
+	app.bgMu.Unlock()
+	if bt == nil {
+		t.Fatalf("任务 %s 未注册", id)
+	}
+	if _, bg := app.runningTaskCounts(); bg != 1 {
+		t.Fatalf("删除前应计入 1 个运行中的后台任务,got %d", bg)
+	}
+
+	app.DeleteWorkspace(conv)
+
+	if _, bg := app.runningTaskCounts(); bg != 0 {
+		t.Fatalf("删除对话后不应再计入它的后台任务,got %d", bg)
+	}
+	app.bgMu.Lock()
+	_, still := app.bgTasks[id]
+	app.bgMu.Unlock()
+	if still {
+		t.Fatal("删除对话后任务仍留在注册表")
+	}
+	// 进程本身应被终止
+	select {
+	case <-bt.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("删除对话后后台进程未被终止")
+	}
+}
+
+// 对话被「历史保留条数」自动裁剪(ForgetConvRuntime)时同样回收它名下的后台任务,
+// 但不删磁盘数据。
+func TestForgetConvRuntimeReleasesBgTasks(t *testing.T) {
+	isolateAppData(t)
+	app := NewApp()
+	const conv = "conv-bgprune"
+	out, err := bgCall(t, shellToolName(), bgCtx(t.TempDir(), conv, app), map[string]any{
+		"command": slowCmd(), "background": true,
+	})
+	if err != nil {
+		t.Fatalf("后台启动失败: %v", err)
+	}
+	id := extractBgID(t, out)
+	time.Sleep(300 * time.Millisecond)
+	app.bgMu.Lock()
+	bt := app.bgTasks[id]
+	app.bgMu.Unlock()
+
+	app.ForgetConvRuntime(conv)
+
+	if _, bg := app.runningTaskCounts(); bg != 0 {
+		t.Fatalf("裁剪出历史后不应再计入它的后台任务,got %d", bg)
+	}
+	if bt == nil {
+		t.Fatalf("任务 %s 未注册", id)
+	}
+	select {
+	case <-bt.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("裁剪出历史后后台进程未被终止")
+	}
+}
+
 /* ---------------- 输出缓冲与行写入器单测 ---------------- */
 
 func TestBgOutputRing(t *testing.T) {

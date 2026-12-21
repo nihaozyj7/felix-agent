@@ -580,6 +580,9 @@ func (a *App) DeleteWorkspace(convId string) {
 	if m := a.CollabManager(); m != nil {
 		m.stopAll(convId, "对话已删除")
 	}
+	// 后台任务同理:对话没了,它的后台进程既没有界面入口可见也没人杀得掉 ——
+	// 关闭应用时关闭保护还会把它数进去,弹「还有后台任务没结束」却查不到是哪个
+	a.releaseBgTasksForConv(convId)
 	idx, err := loadWorkspaceIndex()
 	if err != nil {
 		return
@@ -589,6 +592,22 @@ func (a *App) DeleteWorkspace(convId string) {
 		_ = idx.remove(convId)
 	}
 	go deleteWorkspaceData(convId, p, ok)
+}
+
+// ForgetConvRuntime 对话被「历史保留条数」自动裁剪出历史时调用:回收它的进程侧资源
+// —— 停掉它的协同 agent、终止并移除它名下的后台任务。
+// 与 DeleteWorkspace 的区别:不动磁盘上的工作区与快照(裁剪不是显式删除)。
+// 不回收的话,被裁对话的后台进程无人可见、无人能杀,却在关闭应用时被关闭保护
+// 数进去(前端找不到出处)。
+func (a *App) ForgetConvRuntime(convId string) {
+	convId = strings.TrimSpace(convId)
+	if !isValidConvID(convId) {
+		return
+	}
+	if m := a.CollabManager(); m != nil {
+		m.stopAll(convId, "对话已移出历史")
+	}
+	a.releaseBgTasksForConv(convId)
 }
 
 // deleteWorkspaceNow 同步完成删除(移除登记 + 清理磁盘),供测试与需要确定性结果的调用方使用。

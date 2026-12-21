@@ -615,6 +615,8 @@ declare global {
           /** 当前对话工作区里的文件与文件夹(输入框 `@` 引用补全用,前端本地过滤) */
           ListWorkspaceFiles: (convId: string) => Promise<import('./types').WorkspaceFileList>;
           DeleteWorkspace: (convId: string) => Promise<void>;
+          /** 对话被「历史保留条数」自动裁剪出历史时调用:回收进程侧资源(停协同 agent、终止它名下的后台任务),不删磁盘数据 */
+          ForgetConvRuntime: (convId: string) => Promise<void>;
           /** 删除对话前探测工作区影响(是否内置工作区/共享/文件数),用于提示用户 */
           InspectWorkspaceForDelete: (convId: string) => Promise<WailsWorkspaceDeleteImpact>;
           /** 复用 fromConvId 的工作区给 toConvId(新对话共享同一工作区) */

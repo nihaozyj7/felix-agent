@@ -216,6 +216,17 @@ func ctxConvId(ctx context.Context) string {
 	return ""
 }
 
+// bgOwnerConv 后台任务的归属对话:协同 agent(cl-*)名下的任务归到它的主对话。
+// 协同 agent 的 ctxConvId 是 cl-*,而「后台」面板、KillBackgroundTask 与
+// background(action=*) 都是按主对话 id 过滤/校验的 —— 不归一化的话这些任务
+// 在任何界面都看不到(却在跑),应用关闭时又会被关闭保护数进去。
+func bgOwnerConv(convId string) string {
+	if main, ok := collabOwnerConv(convId); ok {
+		return main
+	}
+	return convId
+}
+
 // registerBgTask 注册后台任务;该对话任务数超限时淘汰最旧的已退出任务。
 func (a *App) registerBgTask(t *bgTask) {
 	a.bgMu.Lock()
@@ -224,10 +235,11 @@ func (a *App) registerBgTask(t *bgTask) {
 		a.bgTasks = map[string]*bgTask{}
 	}
 	a.bgTasks[t.id] = t
-	// 统计本对话全部任务
+	// 统计本对话全部任务(协同 agent 名下的任务归它的主对话一起算)
+	owner := bgOwnerConv(t.convId)
 	convTasks := make([]*bgTask, 0, len(a.bgTasks))
 	for _, bt := range a.bgTasks {
-		if bt.convId == t.convId {
+		if bgOwnerConv(bt.convId) == owner {
 			convTasks = append(convTasks, bt)
 		}
 	}
@@ -260,10 +272,36 @@ func (a *App) getBgTask(ctx context.Context, id string) (*bgTask, error) {
 	if !ok {
 		return nil, fmt.Errorf("未找到后台任务 %s(任务 id 错误或已被清理)", id)
 	}
-	if convId := ctxConvId(ctx); convId != "" && t.convId != convId {
+	if convId := bgOwnerConv(ctxConvId(ctx)); convId != "" && bgOwnerConv(t.convId) != convId {
 		return nil, fmt.Errorf("拒绝:后台任务 %s 不属于当前对话", id)
 	}
 	return t, nil
+}
+
+// releaseBgTasksForConv 终止并移除该对话名下的全部后台任务(对话被删除或
+// 自动裁剪出历史时调用)。
+// 不回收的话:任务留在 bgTasks 里跑,而对话已从界面消失,「后台」面板按
+// 当前对话 id 取不到它,用户在任何地方都看不到也杀不掉它;关闭应用时
+// 关闭保护却会把它数进去 —— 弹「还有后台任务没结束」但找不到是哪个。
+func (a *App) releaseBgTasksForConv(convId string) {
+	owner := bgOwnerConv(convId)
+	if owner == "" {
+		return
+	}
+	a.bgMu.Lock()
+	tasks := make([]*bgTask, 0)
+	for id, t := range a.bgTasks {
+		if bgOwnerConv(t.convId) == owner {
+			tasks = append(tasks, t)
+			delete(a.bgTasks, id)
+		}
+	}
+	a.bgMu.Unlock()
+	for _, t := range tasks {
+		if exited, _ := t.ExitInfo(); !exited {
+			t.killTree()
+		}
+	}
 }
 
 // killAllBackground 终止全部运行中的后台任务(应用退出时调用)
@@ -302,9 +340,10 @@ type BgTaskInfo struct {
 // 让前端拿到的始终是数组。
 func (a *App) ListBackgroundTasks(convId string) []BgTaskInfo {
 	a.bgMu.Lock()
+	owner := bgOwnerConv(convId)
 	list := make([]*bgTask, 0, len(a.bgTasks))
 	for _, t := range a.bgTasks {
-		if convId == "" || t.convId == convId {
+		if convId == "" || bgOwnerConv(t.convId) == owner {
 			list = append(list, t)
 		}
 	}
@@ -342,7 +381,7 @@ func (a *App) KillBackgroundTask(convId, taskId string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("未找到后台任务 %s(任务 id 错误或已被清理)", taskId)
 	}
-	if convId != "" && t.convId != convId {
+	if convId != "" && bgOwnerConv(t.convId) != bgOwnerConv(convId) {
 		return "", fmt.Errorf("拒绝:后台任务 %s 不属于当前对话", taskId)
 	}
 	if exited, exitCode := t.ExitInfo(); exited {
