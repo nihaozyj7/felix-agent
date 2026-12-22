@@ -16,6 +16,7 @@ const panel = computed(() => {
   for (let i = props.segments.length - 1; i >= 0; i--) {
     const s = props.segments[i];
     if (s.type !== 'tool' || s.tool !== 'loop_verify') continue;
+    if (!phase && s.error && !s.loopReport) phase = '验收暂停';
     if (!phase && s.status === 'running') phase = props.streaming ? '验收中' : '已中断';
     if (!s.loopReport) {
       if (!phase || s.callId?.endsWith('-plan')) return null;

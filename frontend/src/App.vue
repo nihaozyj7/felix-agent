@@ -974,6 +974,7 @@ const sendPrompt = (
     /** 续写已有气泡(「继续」):复用这条被中断的回复,已完成的段原样保留,
      *  新内容追加在其后,不新建气泡 */
     resumeMsgId?: string;
+    loopOriginal?: string;
   }
 ) => {
   const { appendUser, history, isFirst, compacted, images, files, resumeMsgId } = opts;
@@ -1500,6 +1501,10 @@ const sendPrompt = (
   const maxOutputTokens = outputLimitFor(reqModel, settings.value.modelContexts) ?? 0;
   go.main.App.StartStream(
     buildStreamPayload({
+      loopOriginal: opts.loopOriginal,
+      loopGuides: resumeMsg?.guides?.map(g => g.key || g.text),
+      loopCheckpoint: resumeMsg?.segments?.reduce<string | undefined>((last, s) =>
+        s.type === 'tool' && s.tool === 'loop_verify' && s.loopReport ? s.loopReport : last, undefined),
       loopMode: !!chat.value.conversations.find((c) => c.id === convId)?.loopMode,
       prompt,
       history,
@@ -1843,6 +1848,7 @@ const continueReply = (convId: string, aiMsgId: string) => {
     images: imagesOf(userMsg),
     files: filesOf(userMsg),
     resumeMsgId: aiMsgId,
+    loopOriginal: userMsg.text,
   });
 };
 

@@ -34,6 +34,9 @@ export interface WailsChatMessage {
 
 export interface WailsStreamRequest {
   loopMode?: boolean;
+  loopCheckpoint?: string;
+  loopOriginal?: string;
+  loopGuides?: string[];
   prompt: string;
   history: WailsChatMessage[];
   model: string;

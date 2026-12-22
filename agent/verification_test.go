@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -134,5 +135,51 @@ func TestVerificationRegressionAndExpiry(t *testing.T) {
 	feedback, _, err := v.decide(items, sources)
 	if err != nil || !strings.Contains(feedback, "【回归】R1") || items[0].Status != "UNVERIFIED" || len(v.regressed) != 1 {
 		t.Fatalf("回归未反馈: %s %v", feedback, err)
+	}
+}
+
+type visualHost struct{ verificationHost }
+
+func (*visualHost) FindTool(name string) (*Tool, bool) { return readTool(name), true }
+func (*visualHost) ExecuteTool(ctx context.Context, _ string, _ json.RawMessage) (string, error) {
+	if !AttachImage(ctx, VisionImage{Name: "result.png", DataURI: "data:image/png;base64,QUJD"}) {
+		return "", fmt.Errorf("未收集图片")
+	}
+	return "result.png", nil
+}
+func TestLoopVisualResume(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"tc","type":"function","function":{"name":"view_image","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		if !strings.Contains(string(body), "base64,QUJD") || !strings.Contains(string(body), "I1") {
+			t.Error("未传递图片证据")
+		}
+		b, _ := json.Marshal(`[{"id":1,"status":"PASS","source":"I1","detail":"ok"}]`)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", b)
+	}))
+	defer server.Close()
+	h := &visualHost{}
+	v := verification{visual: true, host: h, base: server.URL, model: "reviewer", system: "system"}
+	note, err := v.resume(`{"request":"original","guidance":["update"],"criteria":["视觉：效果"],"round":2,"seq":5,"checks":[{"id":1,"status":"PASS"}]}`)
+	if err != nil || !strings.Contains(note, "update") || !v.previous[1] || v.evidenceSeq != 5 || len(v.evidence) != 0 {
+		t.Fatal(note, err)
+	}
+	tools := []map[string]any{{"type": "function", "function": map[string]any{"name": "view_image"}}}
+	feedback, err := v.check(context.Background(), "answer", tools, &Usage{})
+	if err != nil || feedback != "" || calls.Load() != 2 || v.reviews != 3 {
+		t.Fatal(feedback, err)
+	}
+	report := h.events[len(h.events)-1].LoopReport
+	if strings.Contains(report, "base64") || !strings.Contains(report, "original") {
+		t.Fatal(report)
+	}
+	feedback, _, err = v.decide([]checkResult{{ID: 1, Status: "PASS", Detail: "ok", Source: "E1"}}, map[string]string{"E1": "text"})
+	if err != nil || !strings.Contains(feedback, "UNVERIFIED") {
+		t.Fatal(feedback, err)
 	}
 }

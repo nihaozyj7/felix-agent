@@ -489,6 +489,14 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		logFail = reqFailure{Kind: "verification", Detail: err.Error()}
 		e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "Loop 未通过 · " + err.Error(), Usage: &totalUsage})
 	}
+	if gate != nil && (req.LoopCheckpoint != "" || req.LoopOriginal != "" || len(req.LoopGuides) > 0) {
+		note, err := gate.resume(req.LoopCheckpoint)
+		if err != nil {
+			failReview(err)
+			return
+		}
+		messages = append(messages, map[string]any{"role": "user", "content": note})
+	}
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
@@ -536,6 +544,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					gate.model, gate.req.MaxOutputTokens = cfg.LoopModel, cfg.LoopOutput
 				}
 			}
+			gate.visual = slices.Contains(cfg.VisionModels, gate.model)
 			if len(gate.criteria) == 0 {
 				list, err := gate.check(actx, "", tools, &totalUsage)
 				if err != nil {
@@ -945,7 +954,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					return
 				}
 				var reviewErr error
-				feedback, reviewErr = gate.check(actx, resp.Content, tools, &totalUsage)
+				reviewTools := tools
+				if gate.model != model {
+					reviewTools = host.ToolSchemas(disabled, gate.model)
+				}
+				feedback, reviewErr = gate.check(actx, resp.Content, reviewTools, &totalUsage)
 				if ctx.Err() != nil {
 					return
 				}

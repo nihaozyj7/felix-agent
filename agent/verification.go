@@ -10,7 +10,7 @@ import (
 // 每次请求独占，清单与工具证据不随主上下文压缩。
 type verification struct {
 	req                               StreamRequest
-	fallback                          bool
+	fallback, visual                  bool
 	failures                          []string
 	host                              Host
 	system, base, key, model, project string
@@ -21,6 +21,55 @@ type verification struct {
 	regressed                         []int
 	validReview                       bool
 	reviews, best, stale, tokens      int
+}
+
+func validCriterion(item string) bool {
+	kind, text, _ := strings.Cut(item, "：")
+	return (kind == "答复" || kind == "实证" || kind == "视觉") && strings.TrimSpace(text) != ""
+}
+
+// 仅从本地历史恢复需求和回归基准，不导入任何通过凭据。
+func (v *verification) resume(raw string) (string, error) {
+	var cp struct {
+		Request                     string
+		Guidance, Criteria          []string
+		Checks                      []checkResult
+		Round, Tokens, Seq, Expired int
+	}
+	if raw != "" && json.Unmarshal([]byte(raw), &cp) != nil {
+		return "", fmt.Errorf("无法恢复 Loop：检查点损坏")
+	}
+	v.req.Prompt = cp.Request
+	if v.req.Prompt == "" {
+		v.req.Prompt = v.req.LoopOriginal
+	}
+	v.guidance = cp.Guidance
+	if len(v.req.LoopGuides) > len(cp.Guidance) {
+		v.guidance = v.req.LoopGuides
+		cp.Criteria = nil
+	}
+	note := "[Loop 中断恢复：先检查当前成果，重新收集证据，不重复已成功的发布等外部操作]\n" + v.req.Prompt + "\n" + strings.Join(v.guidance, "\n")
+	if len(cp.Criteria) == 0 {
+		return note, nil
+	}
+	for i, c := range cp.Criteria {
+		if !validCriterion(c) {
+			return "", fmt.Errorf("无法恢复 Loop：清单格式错误")
+		}
+		note += fmt.Sprintf("\nR%d · %s", i+1, c)
+	}
+	v.criteria = cp.Criteria
+	v.previous = map[int]bool{}
+	v.best = -1
+	v.reviews, v.tokens, v.evidenceSeq, v.expired = cp.Round, cp.Tokens, cp.Seq, cp.Expired
+	for _, c := range cp.Checks {
+		if c.Status == "PASS" {
+			v.previous[c.ID] = true
+		} else {
+			note += fmt.Sprintf("\n上次未通过 R%d：%s", c.ID, c.Detail)
+		}
+	}
+	return note, nil
 }
 
 type checkResult struct {
@@ -72,7 +121,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	defer func() {
 		ev.Kind = "tool_result"
 		if len(v.criteria) > 0 && (plan || snapshot != nil) {
-			payload, _ := json.Marshal(map[string]any{"criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
+			payload, _ := json.Marshal(map[string]any{"request": v.req.Prompt, "guidance": v.guidance, "tokens": v.tokens, "seq": v.evidenceSeq, "criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
 			ev.LoopReport = string(payload)
 		}
 		ev.Result += fmt.Sprintf("\n本阶段 %d tokens · Loop 合计 %d tokens", v.tokens-before, v.tokens)
@@ -106,7 +155,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 		for _, schema := range tools {
 			fn, _ := schema["function"].(map[string]any)
 			name, _ := fn["name"].(string)
-			if name == "ls" || name == "read" || name == "grep" {
+			if (v.visual && name == "view_image") || name == "ls" || name == "read" || name == "grep" {
 				schemas = append(schemas, schema)
 				allowed[name] = true
 			}
@@ -114,6 +163,8 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	}
 	// 每次复核都使用独立消息序列，绝不递归启动主工具循环。
 	reads := 0
+	imageCount := 0
+	ctx = context.WithValue(ctx, VisionCapableKey, v.visual)
 	for step := 0; step < 9; step++ {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -142,6 +193,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 				msg["reasoning_content"] = resp.Reasoning
 			}
 			messages = append(messages, msg)
+			var images []VisionImage
 			for _, tc := range resp.ToolCalls {
 				name := tc.Function.Name
 				args := json.RawMessage(tc.Function.Arguments)
@@ -153,16 +205,38 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 					return "", fmt.Errorf("验收仅允许只读工具")
 				}
 				reads++
-				result, readErr := v.host.ExecuteTool(ctx, name, args)
+				start := len(images)
+				if name == "view_image" && imageCount >= MaxAttachedImages {
+					return "", fmt.Errorf("本次视觉验收最多检查 %d 张图", MaxAttachedImages)
+				}
+				result, readErr := v.host.ExecuteTool(context.WithValue(ctx, AttachImagesKey, &images), name, args)
+				if name == "view_image" && readErr == nil && (len(images) != start+1 || images[start].DataURI == "") {
+					readErr = fmt.Errorf("未获得单张有效图片")
+				}
+				if readErr != nil {
+					images = images[:start]
+				}
 				result = loopExcerpt(result, 5000)
 				if readErr != nil {
 					result = "读取失败: " + readErr.Error()
 				} else {
 					id := fmt.Sprintf("V%d", reads)
+					if name == "view_image" {
+						imageCount++
+						id = fmt.Sprintf("I%d", imageCount)
+						images[start].Name = id + " · " + images[start].Name
+						ev.Result += loopExcerpt(images[start].Name, 240) + "\n"
+					}
 					sources[id] = result
 					result = id + ": " + result
 				}
 				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": result})
+			}
+			if len(images) > 0 {
+				messages = append(messages, mediaAttachMessage(images))
+				if PayloadBytes(messages) > maxRequestPayloadBytes {
+					return "", fmt.Errorf("验收图片超出请求预算，请缩小截图")
+				}
 			}
 			continue
 		}
@@ -174,7 +248,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 				return "", fmt.Errorf("验收清单格式无效")
 			}
 			for i, item := range list {
-				if (!strings.HasPrefix(item, "实证：") && !strings.HasPrefix(item, "答复：")) || strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(item, "实证："), "答复：")) == "" {
+				if !validCriterion(item) {
 					return "", fmt.Errorf("验收项缺少验证类型或内容")
 				}
 				ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
@@ -190,7 +264,9 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 		if json.Unmarshal([]byte(raw), &results) != nil {
 			return "", fmt.Errorf("验收结果格式无效")
 		}
-		feedback, ev.Result, err = v.decide(results, sources)
+		var report string
+		feedback, report, err = v.decide(results, sources)
+		ev.Result = report + ev.Result
 		if v.validReview {
 			snapshot = results
 		}
@@ -219,6 +295,14 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 			r.Status = "UNVERIFIED"
 			r.Detail = "需要实际文件或执行记录，不能仅凭答复通过。"
 			results[i] = r
+		}
+		if r.Status == "PASS" && strings.HasPrefix(v.criteria[r.ID-1], "视觉：") && !strings.HasPrefix(r.Source, "I") {
+			r.Status = "UNVERIFIED"
+			r.Detail = "视觉项必须由验收模型直接查看成果图片并引用 I 编号。"
+			results[i] = r
+			if !v.visual {
+				return "", "", fmt.Errorf("视觉验收需要配置支持图片输入的验收模型")
+			}
 		}
 		prefix := ""
 		if v.previous[r.ID] && r.Status != "PASS" {

@@ -47,6 +47,9 @@ export function buildAiPlaceholder(id: string, time: string, startedAt: number):
 
 export interface BuildStreamPayloadArgs {
   loopMode?: boolean;
+  loopCheckpoint?: string;
+  loopOriginal?: string;
+  loopGuides?: string[];
   prompt: string;
   history: WailsChatMessage[];
   model: string;
@@ -65,6 +68,9 @@ export interface BuildStreamPayloadArgs {
 export function buildStreamPayload(a: BuildStreamPayloadArgs) {
   return {
     loopMode: a.loopMode,
+    loopCheckpoint: a.loopCheckpoint,
+    loopOriginal: a.loopOriginal,
+    loopGuides: a.loopGuides,
     prompt: a.prompt,
     history: a.history,
     model: a.model,
