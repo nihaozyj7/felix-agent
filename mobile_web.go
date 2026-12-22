@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+//go:embed frontend/mobile/index.html
+var mobilePage embed.FS
 
 // MobileWebStatus 手机局域网访问的当前状态:候选访问链接与提示。
 type MobileWebStatus struct {
@@ -127,7 +133,12 @@ func (s *mobileWebServer) start(a *App, token string, preferredPort int) (int, e
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = fmt.Fprint(w, mobilePage)
+		page, err := mobilePage.ReadFile("frontend/mobile/index.html")
+		if err != nil {
+			http.Error(w, "mobile page unavailable", 500)
+			return
+		}
+		_, _ = w.Write(page)
 	})
 	mux.HandleFunc("/api/conversations", func(w http.ResponseWriter, r *http.Request) {
 		if !auth(r) {
@@ -139,7 +150,11 @@ func (s *mobileWebServer) start(a *App, token string, preferredPort int) (int, e
 			http.Error(w, "unavailable", 500)
 			return
 		}
-		files, _ := os.ReadDir(filepath.Join(base, "conversations"))
+		files, err := os.ReadDir(filepath.Join(base, "conversations"))
+		if err != nil && !os.IsNotExist(err) {
+			http.Error(w, "unavailable", 500)
+			return
+		}
 		out := []ConvSnapshot{}
 		for _, f := range files {
 			if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") || strings.HasSuffix(f.Name(), ".bak") {
@@ -180,16 +195,7 @@ func (s *mobileWebServer) start(a *App, token string, preferredPort int) (int, e
 			http.Error(w, "conversation not found", 404)
 			return
 		}
-		if !json.Valid(snap.Messages) {
-			http.Error(w, "conversation history unavailable", http.StatusConflict)
-			return
-		}
-		var history []ChatMsg
-		if err := json.Unmarshal(snap.Messages, &history); err != nil {
-			http.Error(w, "conversation history unavailable", http.StatusConflict)
-			return
-		}
-		a.StartStream(StreamRequest{ConvId: q.ConvId, Prompt: strings.TrimSpace(q.Prompt), History: history, RequestId: fmt.Sprintf("mobile-%d", time.Now().UnixNano())})
+		runtime.EventsEmit(a.ctx, "mobile:send", map[string]string{"convId": q.ConvId, "prompt": strings.TrimSpace(q.Prompt)})
 		w.WriteHeader(http.StatusAccepted)
 	})
 	s.listener, s.server = ln, &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
@@ -378,5 +384,3 @@ func (s *mobileWebServer) stop() {
 		s.token = ""
 	}
 }
-
-const mobilePage = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Felix 对话</title><style>body{font:16px system-ui;max-width:720px;margin:auto;padding:16px;background:#111827;color:#eee}select,textarea,button{box-sizing:border-box;font:inherit;padding:12px;border-radius:8px;width:100%;margin:8px 0}article{white-space:pre-wrap;overflow-wrap:anywhere;background:#1f2937;padding:12px;border-radius:12px;margin:8px 0}button{background:#2563eb;color:white;border:0}small{color:#aab}</style><h2>Felix · 对话</h2><select id="c" aria-label="选择对话"></select><main id="m"></main><textarea id="p" rows="3" placeholder="输入消息"></textarea><button id="send">发送</button><small id="status"></small><script>const t=new URLSearchParams(location.search).get('token'),$=s=>document.querySelector(s);let cs=[];async function refresh(){const r=await fetch('/api/conversations?token='+encodeURIComponent(t),{cache:'no-store'});if(!r.ok)throw Error('访问失败');cs=await r.json();const sel=$('#c'),id=sel.value;sel.replaceChildren(...cs.map(x=>new Option(x.title||x.convId,x.convId)));if(cs.some(x=>x.convId===id))sel.value=id;render()}function render(){const x=cs.find(x=>x.convId===$('#c').value);$('#m').replaceChildren();if(!x)return;let ms=[];try{ms=JSON.parse(x.messages||'[]')}catch{};ms.forEach(m=>{const a=document.createElement('article'),role=m.role||m.type||'消息',content=typeof m.content==='string'?m.content:(m.text||'');a.textContent=role+': '+content;$('#m').append(a)});window.scrollTo(0,document.body.scrollHeight)}async function send(){const prompt=$('#p').value.trim(),convId=$('#c').value;if(!prompt||!convId)return;$('#send').disabled=true;try{const r=await fetch('/api/send?token='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({convId,prompt})});if(!r.ok)throw Error(await r.text());$('#p').value='';$('#status').textContent='已发送';setTimeout(refresh,900)}catch(e){$('#status').textContent=String(e)}finally{$('#send').disabled=false}}$('#send').onclick=send;$('#c').onchange=render;refresh().catch(e=>$('#status').textContent=String(e));setInterval(()=>refresh().catch(()=>{}),3000)</script>`

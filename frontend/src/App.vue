@@ -471,6 +471,12 @@ async function refreshCollabCount(): Promise<void> {
  * 与缓存命中率按快照算(见 collabUsage),协同 agent 跑得快时(几秒就收工)
  * 节流会把最后一次刷新挡在用量写入之前,之后又没有事件 —— 数字会永久停在旧值。 */
 const COLLAB_REFRESH_URGENT_LOG = new Set(['usage', 'done', 'err']);
+window.runtime?.EventsOn?.('mobile:send', (ev: { convId?: string; prompt?: string }) => {
+  if (!ev?.convId || !ev.prompt) return;
+  if (!conversations.value.some((c) => c.id === ev.convId)) return;
+  /* 手机入口复用桌面发送管线:流式事件、消息保存、排队与回复展示都保持同一行为。 */
+  dispatchSend(ev.convId, ev.prompt, []);
+});
 window.runtime?.EventsOn?.(
   'collab:progress',
   (ev: { convId?: string; kind?: string; logKind?: string; wait?: { summary?: string } | null }) => {
