@@ -1267,6 +1267,10 @@ const sendPrompt = (
         player.feed(ev);
         break;
       case 'usage':
+        if (ev.tool === 'loop_verify') {
+          if (ev.usage) accumulateUsage(convId, ev.usage, true);
+          break;
+        }
         /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
          * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
          * 不必等整个 agent 循环结束。
@@ -1496,6 +1500,7 @@ const sendPrompt = (
   const maxOutputTokens = outputLimitFor(reqModel, settings.value.modelContexts) ?? 0;
   go.main.App.StartStream(
     buildStreamPayload({
+      loopMode: !!chat.value.conversations.find((c) => c.id === convId)?.loopMode,
       prompt,
       history,
       model: reqModel,
@@ -2011,6 +2016,10 @@ const changeThinking = (level: ThinkingLevel) => {
 /** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
  *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
  *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
+const changeLoopMode = (loopMode: boolean) => {
+  if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
+  else if (activeId.value) patchConv(activeId.value, { loopMode });
+};
 const changeAutoApprove = (on: boolean) => {
   if (pendingNewConv()) {
     pendingConv.value = { ...pendingConv.value, autoApprove: on };
@@ -2518,6 +2527,8 @@ const toggleTheme = () =>
       :on-model-change="changeModel"
       :on-thinking-change="changeThinking"
       :on-load-caps="fetchThinkingCaps"
+      :loop-mode="!!(pendingNewConv() ? pendingConv.loopMode : active?.loopMode)"
+      :on-loop-change="changeLoopMode"
       :auto-approve="activeAutoApprove"
       :on-auto-approve-change="changeAutoApprove"
       :on-send="sendMessage"

@@ -539,6 +539,7 @@ export interface Conversation {
    *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过,
    *  但用户一旦在表单里操作(点击/输入/按键)就立刻停止该表单的倒计时。
    *  undefined/false = 关闭(手动确认)。随 UI 状态索引持久化。 */
+  loopMode?: boolean;
   autoApprove?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;

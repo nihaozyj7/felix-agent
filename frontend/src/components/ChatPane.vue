@@ -64,6 +64,8 @@ const props = defineProps<{
   /** 取任意模型的思考能力(输入区级联下拉预览各模型档位用) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** 自动批准开关(仅当前对话,透传给输入区) */
+  loopMode: boolean;
+  onLoopChange: (on: boolean) => void;
   autoApprove: boolean;
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
@@ -372,6 +374,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
       :on-load-caps="onLoadCaps"
+      :loop-mode="loopMode" :on-loop-change="onLoopChange"
       :auto-approve="autoApprove"
       :on-auto-approve-change="onAutoApproveChange"
       :on-send="onSend"

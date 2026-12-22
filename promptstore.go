@@ -100,6 +100,8 @@ var promptSpecs = []promptSpec{
 		Desc:  "压缩子 agent 的首条指令:让它按 system 提示的流程读完段后写出产物",
 	},
 	{
+		Key: "loop_verify", Title: "Loop 独立验收", Desc: "提取验收清单并逐项检查实际成果",
+	}, {
 		Key:   "compact_oneshot",
 		Title: "压缩(单次直接摘要)",
 		Desc:  "短历史的压缩主路径:把原文一次塞给模型,直接产出自由 markdown 交接纪要(关思考、单次调用)",

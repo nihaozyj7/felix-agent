@@ -1,0 +1,77 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type verificationHost struct{ emitOnlyHost }
+
+func (*verificationHost) HTTPClient() *http.Client                             { return http.DefaultClient }
+func (*verificationHost) SystemContext(string) string                          { return "" }
+func (*verificationHost) ToolSchemas(map[string]bool, string) []map[string]any { return nil }
+func (*verificationHost) CurrentModel(string) string                           { return "" }
+func (*verificationHost) ContextOverrides(string) (int, int, float64)          { return 0, 0, 0 }
+
+func TestLoopVerification(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		replies := []string{"correct"}
+		if enabled {
+			replies = []string{`["答复：answer"]`, "old", `[{"id":1,"status":"FAIL","detail":"pleasefix"}]`, "correct", `[{"id":1,"status":"PASS","detail":"correct","source":"answer"}]`}
+		}
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := int(calls.Add(1)) - 1
+			body, _ := io.ReadAll(r.Body)
+			if n == 3 && !strings.Contains(string(body), "pleasefix") {
+				t.Error("缺少修复反馈")
+			}
+			if n == 4 && strings.Contains(string(body), "pleasefix") {
+				t.Error("验收上下文不独立")
+			}
+			if n >= len(replies) {
+				t.Error("额外模型调用")
+				http.Error(w, "unexpected", 400)
+				return
+			}
+			b, _ := json.Marshal(replies[n])
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", b)
+		}))
+		h := &verificationHost{}
+		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
+		server.Close()
+		last := h.events[len(h.events)-1]
+		if last.Kind != "done" || last.Content != "correct" || int(calls.Load()) != len(replies) {
+			t.Fatalf("%d: %+v", calls.Load(), last)
+		}
+	}
+}
+
+func TestVerificationRejectsInvalid(t *testing.T) {
+	v := verification{criteria: []string{"a", "b"}, best: -1}
+	ok := checkResult{1, "PASS", "answer", "verified"}
+	sources := map[string]string{"answer": "text"}
+	for _, items := range [][]checkResult{{ok}, {ok, ok}, {ok, {2, "PASS", "V3", "fake"}}, {ok, {2, "BLOCKED", "", "missing"}}, {ok, {2, "unknown", "", "bad"}}} {
+		if _, _, err := v.decide(items, sources); err == nil {
+			t.Errorf("accepted %v", items)
+		}
+	}
+	artifact := verification{criteria: []string{"实证：生成文件"}}
+	if feedback, _, err := artifact.decide([]checkResult{ok}, sources); feedback == "" || err != nil {
+		t.Fatal("不能仅凭模型声明判定实证通过")
+	}
+	v.best = -1
+	for n := 0; n < 4; n++ {
+		feedback, _, err := v.decide([]checkResult{ok, {2, "UNVERIFIED", "", "test"}}, sources)
+		if (n < 3 && (err != nil || feedback == "")) || (n == 3 && err == nil) {
+			t.Fatalf("停滞检测 %d: %v", n, err)
+		}
+	}
+}

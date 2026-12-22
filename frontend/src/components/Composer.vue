@@ -37,6 +37,8 @@ const props = defineProps<{
   /** 取任意模型的思考能力(级联下拉预览各模型档位用;与当前模型同源缓存) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** 自动批准开关(仅当前对话):勾选后自动同意所有审批项,AI 提问 5 分钟后自动跳过 */
+  loopMode: boolean;
+  onLoopChange: (on: boolean) => void;
   autoApprove: boolean;
   onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
@@ -1131,6 +1133,10 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           </button>
         </div>
       </div>
+      <button type="button" class="inline-flex h-6 items-center gap-1 rounded-ctrl border px-2 transition-colors hover:bg-hover-overlay"
+        :class="loopMode ? 'border-status text-status' : 'border-border text-text-secondary'"
+        :aria-pressed="loopMode" :title="`Loop ${loopMode ? '已开启' : '已关闭'} · 仅当前对话，从下一次请求生效。独立检查并自动修复，会额外消耗模型额度。`"
+        @click="onLoopChange(!loopMode)">⟳ Loop</button>
       <label
         class="inline-flex flex-none items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
         :class="autoApprove ? 'border-status text-status' : 'border-border text-text hover:bg-hover-overlay hover:text-text'"

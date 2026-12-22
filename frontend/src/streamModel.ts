@@ -203,7 +203,7 @@ export const COMPACT_TOOL = 'compact_context';
 export const SHOW_FILES_TOOL = 'show_files';
 
 function isVirtualTool(tool: string | undefined): boolean {
-  return tool === COMPACT_TOOL;
+  return tool === COMPACT_TOOL || tool === 'loop_verify';
 }
 
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
@@ -417,10 +417,22 @@ export function replayEvents(events: WailsStreamEvent[], initialSegments: Seg[] 
 
 /* ---------- 段序列 → 文本(历史/持久化兼容) ---------- */
 
+/** Loop 验收通过后，只让最后一次提交的答复进入后续对话，保留过程段供回看。 */
+function acceptedTextSegments(segs: Seg[]): Seg[] {
+  const last = segs[segs.length - 1];
+  if (last?.type === 'tool' && last.tool === 'loop_verify' && last.status === 'done'
+    && last.callId?.endsWith('-review')) {
+    for (let i = segs.length - 2; i >= 0; i--) {
+      if (segs[i].type === 'text') return [segs[i]];
+    }
+  }
+  return segs;
+}
+
 /** 正文文本:所有 text 段拼接(不含思考/工具),发送给模型的历史上下文用 */
 export function segmentsToText(segs: Seg[] | undefined): string {
   if (!segs || segs.length === 0) return '';
-  return segs
+  return acceptedTextSegments(segs)
     .filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text')
     .map((s) => s.text)
     .join('');
@@ -429,7 +441,7 @@ export function segmentsToText(segs: Seg[] | undefined): string {
 /** 全文(正文段间 --- 分隔,兼容旧 text 字段) */
 export function segmentsToFullText(segs: Seg[] | undefined): string {
   if (!segs || segs.length === 0) return '';
-  return segs
+  return acceptedTextSegments(segs)
     .filter((s): s is Extract<Seg, { type: 'text' }> => s.type === 'text')
     .map((s) => s.text)
     .join('\n\n---\n\n');

@@ -46,6 +46,7 @@ export function buildAiPlaceholder(id: string, time: string, startedAt: number):
 }
 
 export interface BuildStreamPayloadArgs {
+  loopMode?: boolean;
   prompt: string;
   history: WailsChatMessage[];
   model: string;
@@ -63,6 +64,7 @@ export interface BuildStreamPayloadArgs {
 /** StartStream 的请求载荷:附件与压缩摘要一次性摊平,调用点不再拼对象 */
 export function buildStreamPayload(a: BuildStreamPayloadArgs) {
   return {
+    loopMode: a.loopMode,
     prompt: a.prompt,
     history: a.history,
     model: a.model,

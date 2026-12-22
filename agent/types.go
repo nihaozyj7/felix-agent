@@ -30,6 +30,7 @@ type ChatMsg struct {
 
 // StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。
 type StreamRequest struct {
+	LoopMode  bool      `json:"loopMode"`
 	Prompt    string    `json:"prompt"`
 	History   []ChatMsg `json:"history"`
 	Model     string    `json:"model"`

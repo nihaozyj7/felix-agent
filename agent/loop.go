@@ -478,6 +478,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		pendingImages    []VisionImage
 	)
 
+	var gate *verification
+	if req.LoopMode {
+		gate = &verification{req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
+	}
+	failReview := func(err error) {
+		if ctx.Err() != nil {
+			return
+		}
+		logFail = reqFailure{Kind: "verification", Detail: err.Error()}
+		e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "Loop 未通过 · " + err.Error(), Usage: &totalUsage})
+	}
 	for round := 0; ; round++ {
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
@@ -506,9 +517,27 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
 		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
 		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
+			if gate != nil {
+				gate.guidance = append(gate.guidance, gs...)
+				gate.criteria = nil
+			}
 			for _, g := range gs {
 				messages = append(messages, map[string]any{"role": "user", "content": g})
 				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+			}
+		}
+		if gate != nil {
+			gate.model = model
+			if len(gate.criteria) == 0 {
+				list, err := gate.check(actx, "", tools, &totalUsage)
+				if err != nil {
+					failReview(err)
+					return
+				}
+				messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，不重复已成功的发布等外部操作]\n" + list})
+				if e.hasGuidance(req.RequestId) {
+					continue
+				}
 			}
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
@@ -898,13 +927,40 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 			// 用户在模型输出期间投递了引导:本轮答复只是中间产物,留作 assistant
 			// 消息后继续跑同一任务(引导由下一轮开头的 drain 追加进消息序列)。
-			if ctx.Err() == nil && e.hasGuidance(req.RequestId) {
+			feedback := ""
+			if gate != nil && !e.hasGuidance(req.RequestId) {
+				if ctx.Err() != nil {
+					return
+				}
+				if strings.TrimSpace(resp.Content) == "" || (resp.FinishReason != "" && resp.FinishReason != "stop") {
+					failReview(fmt.Errorf("未获得正常结束的候选答复"))
+					return
+				}
+				var reviewErr error
+				feedback, reviewErr = gate.check(actx, resp.Content, tools, &totalUsage)
+				if ctx.Err() != nil {
+					return
+				}
+				if e.hasGuidance(req.RequestId) {
+					feedback = ""
+				} else if reviewErr != nil {
+					failReview(reviewErr)
+					return
+				}
+			}
+			if ctx.Err() == nil && (feedback != "" || e.hasGuidance(req.RequestId)) {
 				if strings.TrimSpace(resp.Content) != "" || resp.Reasoning != "" {
 					assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}
 					if resp.Reasoning != "" {
 						assistantMsg["reasoning_content"] = resp.Reasoning
 					}
 					messages = append(messages, assistantMsg)
+				}
+				if gate != nil {
+					textParts = nil
+				}
+				if feedback != "" {
+					messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部反馈，不是新增用户要求] 继续修复或提供可核实反证，保持已通过功能；不要重复已成功的发布、推送等外部操作。再次提交完整答复。\n" + feedback})
 				}
 				continue
 			}
@@ -1084,6 +1140,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			feedText := result
 			if ev.Error != "" {
 				feedText = ev.Result
+			}
+			if gate != nil {
+				gate.record(toolName, string(argsRaw), feedText, err)
 			}
 			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
 			messages = append(messages, map[string]any{

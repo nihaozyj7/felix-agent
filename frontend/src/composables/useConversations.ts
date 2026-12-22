@@ -219,7 +219,7 @@ export function useConversations(opts: UseConversationsOptions) {
   };
 
   /** 会话级累计用量累加(每次请求结束;基于最新 state 计算,避免闭包陈旧) */
-  const accumulateUsage = (convId: string, u: WailsUsage) => {
+  const accumulateUsage = (convId: string, u: WailsUsage, independent = false) => {
     opts.setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) =>
@@ -229,7 +229,7 @@ export function useConversations(opts: UseConversationsOptions) {
               ...c,
               usage: {
                 inputTokens: (c.usage?.inputTokens || 0) + (u.promptTokens || 0),
-                lastInputTokens: u.promptTokens || 0,
+                lastInputTokens: (independent ? c.usage?.lastInputTokens : u.promptTokens) || 0,
                 cacheHitTokens: (c.usage?.cacheHitTokens || 0) + (u.cacheHitTokens || 0),
                 outputTokens: (c.usage?.outputTokens || 0) + (u.completionTokens || 0),
                 thinkingTokens: (c.usage?.thinkingTokens || 0) + (u.reasoningTokens || 0),
