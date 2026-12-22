@@ -77,15 +77,24 @@ func firewallRulePresent() bool {
 	return firewallRuleExists(firewallRuleName(exe))
 }
 
+// hiddenCommand 构造执行 netsh/powershell 的命令。
+// 两者都是控制台程序:从 GUI 进程裸 exec.Command 起它们,每次启动都会闪一个黑窗
+// (历史坑:移动端服务开启后,每次启动 felix 都闪一下命令行窗口)。
+func hiddenCommand(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	hideWindow(cmd)
+	return cmd
+}
+
 // firewallRuleExists 用 netsh 查规则是否存在(netsh 查规则不需要管理员权限)
 func firewallRuleExists(rule string) bool {
-	err := exec.Command("netsh", "advfirewall", "firewall", "show", "rule", "name="+rule).Run()
+	err := hiddenCommand("netsh", "advfirewall", "firewall", "show", "rule", "name="+rule).Run()
 	return err == nil
 }
 
 // netshAddRule 直接加规则(仅管理员身份下成功)
 func netshAddRule(rule, exe string) error {
-	return exec.Command("netsh", "advfirewall", "firewall", "add", "rule",
+	return hiddenCommand("netsh", "advfirewall", "firewall", "add", "rule",
 		"name="+rule, "dir=in", "action=allow", "protocol=TCP",
 		"program="+exe, "enable=yes", "profile=any").Run()
 }
@@ -96,7 +105,7 @@ func elevateAddRule(rule, exe string) error {
 	argList := fmt.Sprintf(`advfirewall firewall add rule name=%s dir=in action=allow protocol=TCP program="%s" enable=yes profile=any`, rule, exe)
 	script := fmt.Sprintf(`$p = Start-Process -FilePath netsh.exe -Verb RunAs -PassThru -Wait -WindowStyle Hidden -ArgumentList '%s'; exit $p.ExitCode`,
 		strings.ReplaceAll(argList, "'", "''"))
-	if err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Run(); err != nil {
+	if err := hiddenCommand("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Run(); err != nil {
 		return fmt.Errorf("申请防火墙放行失败(需要用户在 UAC 弹窗里点「是」): %w", err)
 	}
 	return nil

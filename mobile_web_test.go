@@ -133,6 +133,20 @@ func TestMobileWebFirewallEnsuredOnStart(t *testing.T) {
 	}
 }
 
+// TestMobileWebPageShowsReplyIndicator 手机页面要带「正在回复」指示:等待 AI 回复期间不能毫无反馈。
+func TestMobileWebPageShowsReplyIndicator(t *testing.T) {
+	page, err := mobilePage.ReadFile("frontend/mobile/index.html")
+	if err != nil {
+		t.Fatalf("读不到内嵌的移动端页面: %v", err)
+	}
+	s := string(page)
+	for _, want := range []string{"Felix 正在回复", "streaming", "typing"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("移动端页面缺少「等待回复」相关标记 %q", want)
+		}
+	}
+}
+
 // TestRankLANIPs 局域网地址排序:私有网段 + 物理网卡优先,排除 TUN 保留段。
 func TestRankLANIPs(t *testing.T) {
 	cands := []lanCandidate{
