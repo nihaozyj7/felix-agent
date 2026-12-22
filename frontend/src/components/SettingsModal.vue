@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-import type { MCPServer, MCPStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
+import type { MCPServer, MCPStatus, MobileWebStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
 import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING, normalizeThinking } from '../types';
 import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
 import PromptsPanel from './PromptsPanel.vue';
@@ -43,9 +43,11 @@ const props = defineProps<{
   onExportPrompts: () => Promise<string>;
   /** 提示词:文件所在目录(展示 + 打开) */
   promptDir: string;
-  onToggleMobileWeb: (enabled: boolean) => Promise<string>;
-  /** 手机局域网访问:当前正在运行的链接(含口令),未开启时为空串 */
-  onMobileWebURL: () => Promise<string>;
+  onToggleMobileWeb: (enabled: boolean) => Promise<MobileWebStatus>;
+  /** 手机局域网访问:当前状态(候选链接 + 防火墙提示);服务未开启时 urls 为空 */
+  onMobileWebStatus: () => Promise<MobileWebStatus>;
+  /** 再次尝试放行防火墙(不换口令) */
+  onRetryMobileWebFirewall: () => Promise<MobileWebStatus>;
 }>();
 
 /** 最大协同 agent 数的滑杆刻度:0(关闭)~满档,每档一个刻度 */
@@ -131,30 +133,45 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
-const mobileWebURL = ref('');
-/** 打开设置时就回显已有的访问链接(服务没关过就重启程序,口令与链接照旧) */
+/** 手机访问链接(首选在前)与防火墙提示 */
+const mobileWebURLs = ref<string[]>([]);
+const mobileWebWarning = ref('');
+function applyMobileWebStatus(st: MobileWebStatus) {
+  mobileWebURLs.value = st.urls ?? [];
+  mobileWebWarning.value = st.warning ?? '';
+}
+/** 打开设置时就回显已有链接(服务没关过就重启程序,口令与链接照旧) */
 if (props.initial.mobileWebEnabled) {
-  props.onMobileWebURL().then((u) => { mobileWebURL.value = u; }).catch(() => {});
+  props.onMobileWebStatus().then(applyMobileWebStatus).catch(() => {});
 }
 
 async function toggleMobileWeb() {
   const enabled = !draft.value.mobileWebEnabled;
   try {
-    const result = await props.onToggleMobileWeb(enabled);
+    const st = await props.onToggleMobileWeb(enabled);
     /* 开启时后端已生成新口令:这里一次性把开关与口令写回草稿并落盘
      * (拆成两次 set 会让「已开启 + 旧口令」短暂落盘) */
-    const token = enabled ? new URL(result).searchParams.get('token') || '' : '';
+    const link = enabled ? st.urls[0] || '' : '';
+    const token = link ? new URL(link).searchParams.get('token') || '' : '';
     const next = { ...draft.value, mobileWebEnabled: enabled, mobileWebToken: token };
     draft.value = next;
     await saveNow(next);
-    mobileWebURL.value = enabled ? result : '';
+    applyMobileWebStatus(enabled ? st : { urls: [], warning: '' });
   } catch (e) { showToast(errText(e), false); }
 }
 
-async function copyMobileWebURL() {
-  if (!mobileWebURL.value) return;
+async function retryMobileWebFirewall() {
   try {
-    await copyText(mobileWebURL.value);
+    applyMobileWebStatus(await props.onRetryMobileWebFirewall());
+    showToast(mobileWebWarning.value ? '防火墙仍未放行' : '已放行防火墙', !mobileWebWarning.value);
+  } catch (e) { showToast(errText(e), false); }
+}
+
+async function copyMobileWebURL(index = 0) {
+  const link = mobileWebURLs.value[index];
+  if (!link) return;
+  try {
+    await copyText(link);
     showToast('已复制手机访问链接', true);
   } catch (e) { showToast(`复制失败:${errText(e)}`, false); }
 }
@@ -1045,9 +1062,22 @@ const sendHint = computed(
               <div v-if="draft.mobileWebEnabled" class="setting-row">
                 <div class="setting-label">手机访问链接<small>仅持有此随机口令的设备可打开；关闭后再开启会换新口令</small></div>
                 <div class="setting-ctrl">
-                  <code class="mobile-web-url">{{ mobileWebURL }}</code>
-                  <button type="button" class="btn-outline small" :disabled="!mobileWebURL" @click="copyMobileWebURL">复制</button>
+                  <code class="mobile-web-url">{{ mobileWebURLs[0] || '' }}</code>
+                  <button type="button" class="btn-outline small" :disabled="!mobileWebURLs.length" @click="copyMobileWebURL(0)">复制</button>
                 </div>
+              </div>
+              <div v-if="draft.mobileWebEnabled && mobileWebURLs.length > 1" class="setting-row">
+                <div class="setting-label">备用地址<small>首选地址打不开时换一条（多网卡或虚拟网卡时用得上）</small></div>
+                <div class="setting-ctrl mobile-web-alt">
+                  <div v-for="(u, i) in mobileWebURLs.slice(1)" :key="u" class="mobile-web-alt-row">
+                    <code class="mobile-web-url">{{ u }}</code>
+                    <button type="button" class="btn-outline small" @click="copyMobileWebURL(i + 1)">复制</button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="draft.mobileWebEnabled && mobileWebWarning" class="setting-row">
+                <div class="setting-label">防火墙<small class="text-error">{{ mobileWebWarning }}</small></div>
+                <div class="setting-ctrl"><button type="button" class="btn-outline small" @click="retryMobileWebFirewall">重新放行</button></div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">

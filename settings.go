@@ -585,6 +585,9 @@ func (a *App) GetConfig() Settings {
 				log.Printf("保存移动端 Web 端口失败: %v", err)
 			}
 		}
+		if err == nil {
+			ensureMobileWebFirewall()
+		}
 	}
 	return cfg
 }

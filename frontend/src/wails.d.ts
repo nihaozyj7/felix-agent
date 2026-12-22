@@ -7,6 +7,7 @@ import type {
   ClipboardAttachments,
   DroppedPaths,
   MCPServer,
+  MobileWebStatus,
   PathInspect,
   PickedImage,
   PromptInfo,
@@ -577,9 +578,11 @@ declare global {
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
-          UpdateMobileWeb: (enabled: boolean) => Promise<string>;
-          /** 正在运行的手机局域网访问链接(含口令);服务未开启时为空串 */
-          MobileWebURL: () => Promise<string>;
+          UpdateMobileWeb: (enabled: boolean) => Promise<MobileWebStatus>;
+          /** 手机局域网访问当前状态:候选链接(首选在前)与防火墙提示;服务未开启时 urls 为空 */
+          GetMobileWebStatus: () => Promise<MobileWebStatus>;
+          /** 再次尝试放行防火墙(不换口令),返回最新状态 */
+          RetryMobileWebFirewall: () => Promise<MobileWebStatus>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(图片与视频/图片/视频/所有文件),结果按拖放同一套规则分流 */
           PickAttachments: (convId: string) => Promise<DroppedPaths>;

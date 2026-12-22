@@ -2077,6 +2077,9 @@
     overflow-wrap: anywhere;
     user-select: all;
   }
+  /* 备用地址:多条时竖着排,右对齐贴齐主行 */
+  .setting-ctrl.mobile-web-alt { @apply flex-col items-end gap-1; }
+  .mobile-web-alt-row { @apply flex items-center gap-2; }
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
   .slider-val-wide { @apply w-auto min-w-[44px]; }
   /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 9px = 半个滑块宽) */

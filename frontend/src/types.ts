@@ -636,5 +636,13 @@ export interface Settings {
   mobileWebPort: number;
 }
 
+/** 手机局域网访问的当前状态(Go 绑定返回值) */
+export interface MobileWebStatus {
+  /** 可用的访问链接(首选在前,含口令):多网卡时一条打不开就试下一条 */
+  urls: string[];
+  /** 防火墙未放行时的提示;空串表示无需提示 */
+  warning: string;
+}
+
 /** 协同 agent 数上限的满档(设置里用 0~12 的滑杆,0 = 关闭派单) */
 export const COLLAB_MAX_AGENTS_CEILING = 12;
