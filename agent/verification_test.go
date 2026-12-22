@@ -55,6 +55,27 @@ func TestLoopVerification(t *testing.T) {
 		h := &verificationHost{}
 		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{LoopModel: "reviewer", CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
 		server.Close()
+		var stages []string
+		for _, ev := range h.events {
+			if ev.LoopReport == "" {
+				continue
+			}
+			var report struct {
+				Criteria []string
+				Checks   []checkResult
+			}
+			if ev.Kind != "tool_result" || json.Unmarshal([]byte(ev.LoopReport), &report) != nil || len(report.Criteria) != 1 {
+				t.Fatalf("无效面板事件: %+v", ev)
+			}
+			if len(report.Checks) == 0 {
+				stages = append(stages, "plan")
+			} else {
+				stages = append(stages, report.Checks[0].Status)
+			}
+		}
+		if (enabled && strings.Join(stages, ",") != "plan,FAIL,PASS") || (!enabled && len(stages) != 0) {
+			t.Fatalf("面板阶段错误: %v", stages)
+		}
 		last := h.events[len(h.events)-1]
 		if last.Kind != "done" || last.Content != "correct" || int(calls.Load()) != len(replies) {
 			t.Fatalf("%d: %+v", calls.Load(), last)
@@ -89,5 +110,29 @@ func TestVerificationRejectsInvalid(t *testing.T) {
 		if (n < 3 && (err != nil || feedback == "")) || (n == 3 && err == nil) {
 			t.Fatalf("停滞检测 %d: %v", n, err)
 		}
+	}
+}
+func TestVerificationRegressionAndExpiry(t *testing.T) {
+	v := verification{criteria: []string{"实证：a", "实证：b"}, best: -1}
+	v.record("read", "{}", "old", nil)
+	v.invalidate()
+	v.record("edit", "{}", "new", nil)
+	if v.expired != 1 || len(v.evidence) != 1 || v.evidenceSeq != 2 {
+		t.Fatal("旧记录未失效")
+	}
+	sources := map[string]string{"E2": "new", "answer": "ok"}
+	items := []checkResult{{1, "PASS", "E1", "a"}, {2, "FAIL", "", "b"}}
+	if _, _, err := v.decide(items, sources); err == nil {
+		t.Fatal("接受了过期证据")
+	}
+	items[0].Source = "E2"
+	if _, _, err := v.decide(items, sources); err != nil {
+		t.Fatal(err)
+	}
+	items[0].Source = "answer"
+	items[1] = checkResult{2, "PASS", "E2", "b"}
+	feedback, _, err := v.decide(items, sources)
+	if err != nil || !strings.Contains(feedback, "【回归】R1") || items[0].Status != "UNVERIFIED" || len(v.regressed) != 1 {
+		t.Fatalf("回归未反馈: %s %v", feedback, err)
 	}
 }

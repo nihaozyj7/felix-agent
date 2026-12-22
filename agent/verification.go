@@ -16,6 +16,10 @@ type verification struct {
 	system, base, key, model, project string
 	guidance, criteria                []string
 	evidence                          []string
+	evidenceSeq, expired              int
+	previous                          map[int]bool
+	regressed                         []int
+	validReview                       bool
 	reviews, best, stale, tokens      int
 }
 
@@ -42,6 +46,7 @@ func (v *verification) record(name, args, result string, err error) {
 		}
 		return
 	}
+	v.evidenceSeq++
 	v.evidence = append(v.evidence, name+" "+loopExcerpt(args, 500)+" → "+loopExcerpt(result, 1500))
 	if len(v.evidence) > 16 {
 		v.evidence = v.evidence[1:]
@@ -62,9 +67,14 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	}
 	ev := StreamEvent{Kind: "tool_begin", ConvId: v.req.ConvId, RequestId: v.req.RequestId, CallId: fmt.Sprintf("loop-%d-%d-%s", len(v.guidance), v.reviews, phase), Tool: "loop_verify", ToolLabel: title, Args: "{}"}
 	v.host.Emit(ev)
+	var snapshot []checkResult
 	before := v.tokens
 	defer func() {
 		ev.Kind = "tool_result"
+		if len(v.criteria) > 0 && (plan || snapshot != nil) {
+			payload, _ := json.Marshal(map[string]any{"criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
+			ev.LoopReport = string(payload)
+		}
 		ev.Result += fmt.Sprintf("\n本阶段 %d tokens · Loop 合计 %d tokens", v.tokens-before, v.tokens)
 		if err != nil {
 			ev.Error = err.Error()
@@ -76,7 +86,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	}
 	sources := map[string]string{"answer": answer}
 	for i, s := range v.evidence {
-		sources[fmt.Sprintf("E%d", i+1)] = s
+		sources[fmt.Sprintf("E%d", v.evidenceSeq-len(v.evidence)+i+1)] = s
 	}
 	history := v.req.History
 	if len(history) > 6 {
@@ -170,6 +180,8 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 				ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
 			}
 			v.criteria = list
+			v.previous = nil
+			v.regressed = nil
 			v.stale = 0
 			v.best = -1
 			return ev.Result, nil
@@ -179,12 +191,16 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 			return "", fmt.Errorf("验收结果格式无效")
 		}
 		feedback, ev.Result, err = v.decide(results, sources)
+		if v.validReview {
+			snapshot = results
+		}
 		return feedback, err
 	}
 	return "", fmt.Errorf("验收超过只读检查轮数")
 }
 
 func (v *verification) decide(results []checkResult, sources map[string]string) (string, string, error) {
+	v.validReview = false
 	if len(results) == 0 || len(results) != len(v.criteria) {
 		return "", "", fmt.Errorf("验收清单覆盖不完整")
 	}
@@ -192,20 +208,28 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 	passed := 0
 	report, issues := "", ""
 	blocked := false
-	for _, r := range results {
+	current := map[int]bool{}
+	var regressed []int
+	for i, r := range results {
 		if r.ID < 1 || r.ID > len(v.criteria) || seen[r.ID] || strings.TrimSpace(r.Detail) == "" {
 			return "", "", fmt.Errorf("验收项编号重复、越界或缺少依据")
 		}
 		seen[r.ID] = true
-		line := fmt.Sprintf("R%d %s · %s：%s [%s]\n", r.ID, r.Status, v.criteria[r.ID-1], r.Detail, r.Source)
+		if r.Status == "PASS" && r.Source == "answer" && strings.HasPrefix(v.criteria[r.ID-1], "实证：") {
+			r.Status = "UNVERIFIED"
+			r.Detail = "需要实际文件或执行记录，不能仅凭答复通过。"
+			results[i] = r
+		}
+		prefix := ""
+		if v.previous[r.ID] && r.Status != "PASS" {
+			regressed = append(regressed, r.ID)
+			prefix = "【回归】"
+		}
+		line := fmt.Sprintf("%sR%d %s · %s：%s [%s]\n", prefix, r.ID, r.Status, v.criteria[r.ID-1], r.Detail, r.Source)
 		report += line
 		switch r.Status {
 		case "PASS":
-			if r.Source == "answer" && strings.HasPrefix(v.criteria[r.ID-1], "实证：") {
-				issues += fmt.Sprintf("R%d %s 需要实际文件或执行记录，不能仅凭答复通过。\n", r.ID, v.criteria[r.ID-1])
-				report = strings.TrimSuffix(report, line) + strings.Replace(line, " PASS ", " UNVERIFIED ", 1)
-				continue
-			}
+			current[r.ID] = true
 			if strings.TrimSpace(sources[r.Source]) == "" {
 				return "", report, fmt.Errorf("验收项 R%d 缺少有效证据来源", r.ID)
 			}
@@ -217,6 +241,9 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 			return "", report, fmt.Errorf("未知验收状态")
 		}
 	}
+	v.validReview = true
+	v.previous = current
+	v.regressed = regressed
 	report = fmt.Sprintf("通过 %d/%d\n", passed, len(results)) + report
 	if issues == "" {
 		return "", report, nil
@@ -237,4 +264,10 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 		issues += "请更换解决方案。"
 	}
 	return issues, report, nil
+}
+
+// 不猜测命令和外部工具的写入范围；失败也可能已部分写入。
+func (v *verification) invalidate() {
+	v.expired += len(v.evidence)
+	v.evidence = nil
 }

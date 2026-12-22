@@ -115,6 +115,7 @@ export interface WailsStreamEvent {
   /* agent 工具调用字段 */
   callId?: string;
   tool?: string;
+  loopReport?: string;
   args?: string;
   toolLabel?: string;
   result?: string;

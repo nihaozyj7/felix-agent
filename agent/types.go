@@ -108,9 +108,10 @@ type StreamEvent struct {
 	FirstMs      int64  `json:"firstMs,omitempty"`
 	TotalMs      int64  `json:"totalMs,omitempty"`
 	/* ---- agent 工具调用事件字段 ---- */
-	CallId      string       `json:"callId,omitempty"`      // 工具调用 id
-	Tool        string       `json:"tool,omitempty"`        // 工具名
-	ToolLabel   string       `json:"toolLabel,omitempty"`   // MCP 工具可读原名(server / tool),供前端显示
+	CallId      string       `json:"callId,omitempty"`    // 工具调用 id
+	Tool        string       `json:"tool,omitempty"`      // 工具名
+	ToolLabel   string       `json:"toolLabel,omitempty"` // MCP 工具可读原名(server / tool),供前端显示
+	LoopReport  string       `json:"loopReport,omitempty"`
 	Args        string       `json:"args,omitempty"`        // 工具参数(JSON 字符串)
 	Result      string       `json:"result,omitempty"`      // 工具执行结果
 	Round       int          `json:"round,omitempty"`       // 工具循环轮次

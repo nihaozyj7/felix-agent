@@ -1150,6 +1150,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				feedText = ev.Result
 			}
 			if gate != nil {
+				if !tool.IsReadOnly(argsRaw) && toolName != "plan" && toolName != "ask_user" && toolName != "memory" {
+					gate.invalidate()
+				}
 				gate.record(toolName, string(argsRaw), feedText, err)
 			}
 			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)

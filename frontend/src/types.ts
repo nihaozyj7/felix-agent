@@ -132,6 +132,7 @@ export type Seg =
       callId?: string;
       tool: string;
       label?: string;
+      loopReport?: string;
       args?: string;
       status: 'running' | 'done' | 'error' | 'denied' | 'interrupted';
       result?: string;
