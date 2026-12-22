@@ -629,6 +629,8 @@ export interface Settings {
   smoothStream: boolean;
   /** 保留空分组:开启后分组模式下某项目组的最后一个对话被删除时该组仍保留(可手动移除) */
   keepEmptyGroups: boolean;
+  mobileWebEnabled: boolean;
+  mobileWebToken: string;
 }
 
 /** 协同 agent 数上限的满档(设置里用 0~12 的滑杆,0 = 关闭派单) */

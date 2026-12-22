@@ -113,7 +113,9 @@ type Settings struct {
 
 	// 平滑流式输出:AI 正文逐字符连续播放(默认开启)。关闭后回到「按整句/短时分批
 	// 揭示」的旧节奏——每 300~500ms 跳出一批,长短不一。
-	SmoothStream bool `json:"smoothStream"`
+	SmoothStream     bool   `json:"smoothStream"`
+	MobileWebEnabled bool   `json:"mobileWebEnabled"`
+	MobileWebToken   string `json:"mobileWebToken"`
 }
 
 // ModelContext 单模型的上下文上限(0 表示未设置:输入回退内置模型上下文表,
@@ -566,7 +568,14 @@ func normalizeCompactModel(model string, models []string) string {
 
 // GetConfig 返回当前设置(启动时前端调用)
 func (a *App) GetConfig() Settings {
-	return a.loadSettings()
+	cfg := a.loadSettings()
+	if cfg.MobileWebEnabled && cfg.MobileWebToken != "" {
+		if err := mobileWeb.start(a, cfg.MobileWebToken); err != nil {
+			log.Printf("启动移动端 Web 服务失败: %v", err)
+			cfg.MobileWebEnabled = false
+		}
+	}
+	return cfg
 }
 
 /* ---------------- 保存设置:防误覆盖 ---------------- */

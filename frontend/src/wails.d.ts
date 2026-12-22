@@ -577,6 +577,7 @@ declare global {
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;
           GetConfig: () => Promise<Settings>;
           SaveConfig: (cfg: Settings) => Promise<void>;
+          UpdateMobileWeb: (enabled: boolean) => Promise<string>;
           FetchModels: (req: WailsModelListRequest) => Promise<WailsModelListResult>;
           /** 弹出文件选择框(图片与视频/图片/视频/所有文件),结果按拖放同一套规则分流 */
           PickAttachments: (convId: string) => Promise<DroppedPaths>;

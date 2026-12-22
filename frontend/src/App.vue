@@ -89,6 +89,7 @@ const [sidebarCollapsed, setSidebarCollapsed] = useLocalStorage<boolean>(SIDEBAR
 const [historyMode, setHistoryMode] = useLocalStorage<HistoryMode>(HISTORY_MODE_KEY, 'group');
 /** 临时工作区根目录(Go 端返回):分组模式据此区分「临时对话」与「用户打开的项目」 */
 const workspaceRoot = ref('');
+const UpdateMobileWeb = (enabled: boolean): Promise<string> => window.go?.main?.App?.UpdateMobileWeb(enabled) ?? Promise.reject(new Error('请在 Felix 桌面端启用移动访问'));
 
 /* ---------- 设置(状态、归一化与持久化见 composables/useSettings) ---------- */
 const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings({
@@ -2595,6 +2596,7 @@ const toggleTheme = () =>
     :onPreviewPrompt="previewPrompt"
     :onExportPrompts="exportPrompts"
     :promptDir="promptDir"
+     :onToggleMobileWeb="(enabled) => UpdateMobileWeb(enabled)"
   />
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog

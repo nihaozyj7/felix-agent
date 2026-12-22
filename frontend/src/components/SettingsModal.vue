@@ -42,6 +42,7 @@ const props = defineProps<{
   onExportPrompts: () => Promise<string>;
   /** 提示词:文件所在目录(展示 + 打开) */
   promptDir: string;
+  onToggleMobileWeb: (enabled: boolean) => Promise<string>;
 }>();
 
 /** 最大协同 agent 数的滑杆刻度:0(关闭)~满档,每档一个刻度 */
@@ -127,6 +128,21 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
+const mobileWebURL = ref('');
+async function toggleMobileWeb() {
+  const enabled = !draft.value.mobileWebEnabled;
+  try {
+    const result = await props.onToggleMobileWeb(enabled);
+    set('mobileWebEnabled', enabled);
+    if (enabled) {
+      const url = new URL(result);
+      set('mobileWebToken', url.searchParams.get('token') || '');
+      mobileWebURL.value = result;
+    } else {
+      mobileWebURL.value = '';
+    }
+  } catch (e) { showToast(errText(e), false); }
+}
 
 /** 滑杆回显值:夹在 0~满档之间,旧数据超档时滑杆与读数都不跑偏 */
 const collabMaxClamped = computed(() => {
@@ -1006,6 +1022,14 @@ const sendHint = computed(
               <div class="section-head">
                 <span class="section-no">02</span>
                 <span class="section-title">对话</span>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">手机局域网访问<small>启用后同一网络设备可访问；请勿分享带口令链接</small></div>
+                <div class="setting-ctrl"><button type="button" class="btn-outline" @click="toggleMobileWeb">{{ draft.mobileWebEnabled ? '关闭服务' : '开启服务' }}</button></div>
+              </div>
+              <div v-if="draft.mobileWebEnabled" class="setting-row">
+                <div class="setting-label">手机访问链接<small>仅持有此随机口令的设备可打开</small></div>
+                <div class="setting-ctrl"><code>{{ mobileWebURL }}</code></div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">

@@ -54,6 +54,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoApproveDefault: false,
   smoothStream: true,
   keepEmptyGroups: false,
+  mobileWebEnabled: false,
+  mobileWebToken: '',
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */

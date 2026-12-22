@@ -59,6 +59,7 @@ func main() {
 				app.emitCloseConfirm(streams, bgTasks)
 				return true // 阻止关闭,等前端确认
 			}
+			mobileWeb.stop()               // 应用退出时关闭局域网服务
 			saveWindowState()             // 记录关闭时的窗口位置/尺寸
 			app.killAllBackground()       // 应用退出时终止全部运行中的后台任务,防止进程残留
 			app.mcp.stopAutoReconnect()   // 停止 MCP 后台保活
