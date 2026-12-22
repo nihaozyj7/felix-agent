@@ -549,6 +549,10 @@ const saveModelEdit = () => {
   if (compact === origin) compact = name;
   if (compact && !models.includes(compact)) compact = '';
   next = { ...next, compactModel: compact };
+  let verifier = draft.value.loopModel;
+  if (verifier === origin) verifier = name;
+  if (verifier && !models.includes(verifier)) verifier = '';
+  next = { ...next, loopModel: verifier };
   draft.value = next;
   void saveNow(next);
   closeEditModel();
@@ -602,6 +606,7 @@ const removeModel = (m: string) => {
   let next: Settings = { ...draft.value, models, visionModels, modelContexts };
   if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
   if (draft.value.compactModel === m) next = { ...next, compactModel: '' };
+  if (draft.value.loopModel === m) next = { ...next, loopModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   void saveNow(next);
@@ -1489,6 +1494,17 @@ const sendHint = computed(
                 </div>
                 <div class="setting-ctrl">
                   <select class="qs-input" style="width: 220px" :value="draft.compactModel" @change="set('compactModel', ($event.target as HTMLSelectElement).value)" aria-label="压缩模型">
+                    <option value="">(跟随当前对话模型)</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  Loop 验收模型<small>负责清单和复核，需支持工具调用。含图片时若所选模型不支持视觉，自动跟随对话模型。</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" style="width: 220px" :value="draft.loopModel" @change="set('loopModel', ($event.target as HTMLSelectElement).value)" aria-label="Loop 验收模型">
                     <option value="">(跟随当前对话模型)</option>
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>

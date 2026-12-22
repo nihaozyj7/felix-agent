@@ -10,6 +10,8 @@ import (
 // 每次请求独占，清单与工具证据不随主上下文压缩。
 type verification struct {
 	req                               StreamRequest
+	fallback                          bool
+	failures                          []string
 	host                              Host
 	system, base, key, model, project string
 	guidance, criteria                []string
@@ -34,7 +36,11 @@ func loopExcerpt(s string, n int) string {
 
 func (v *verification) record(name, args, result string, err error) {
 	if err != nil {
-		result = "错误: " + err.Error() + " " + result
+		v.failures = append(v.failures, name+" "+loopExcerpt(args, 500)+" → "+loopExcerpt(err.Error()+" "+result, 1000))
+		if len(v.failures) > 4 {
+			v.failures = v.failures[1:]
+		}
+		return
 	}
 	v.evidence = append(v.evidence, name+" "+loopExcerpt(args, 500)+" → "+loopExcerpt(result, 1500))
 	if len(v.evidence) > 16 {
@@ -49,6 +55,10 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 		v.reviews++
 		phase = "review"
 		title = fmt.Sprintf("Loop · 第 %d 次验收", v.reviews)
+	}
+	title += " · " + v.model
+	if v.fallback {
+		title += "（图片输入，跟随对话模型）"
 	}
 	ev := StreamEvent{Kind: "tool_begin", ConvId: v.req.ConvId, RequestId: v.req.RequestId, CallId: fmt.Sprintf("loop-%d-%d-%s", len(v.guidance), v.reviews, phase), Tool: "loop_verify", ToolLabel: title, Args: "{}"}
 	v.host.Emit(ev)
@@ -78,7 +88,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 			recent = append(recent, h.Role+": "+loopExcerpt(h.Content, 1200))
 		}
 	}
-	data, _ := json.Marshal(map[string]any{"phase": phase, "request": v.req.Prompt, "recent": recent, "guidance": v.guidance, "criteria": v.criteria, "sources": sources, "project": v.project})
+	data, _ := json.Marshal(map[string]any{"phase": phase, "request": v.req.Prompt, "recent": recent, "guidance": v.guidance, "criteria": v.criteria, "sources": sources, "failedAttempts": v.failures, "project": v.project})
 	messages := BuildAgentMessagesWithImages(nil, "", 0, string(data), v.req.VisionImages)
 	var schemas []map[string]any
 	allowed := map[string]bool{}
@@ -154,8 +164,8 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 				return "", fmt.Errorf("验收清单格式无效")
 			}
 			for i, item := range list {
-				if !strings.HasPrefix(item, "实证：") && !strings.HasPrefix(item, "答复：") {
-					return "", fmt.Errorf("验收项缺少验证类型")
+				if (!strings.HasPrefix(item, "实证：") && !strings.HasPrefix(item, "答复：")) || strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(item, "实证："), "答复：")) == "" {
+					return "", fmt.Errorf("验收项缺少验证类型或内容")
 				}
 				ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
 			}

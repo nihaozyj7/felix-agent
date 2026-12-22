@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   visionModels: [],
   visionHelperModel: '',
   compactModel: '',
+  loopModel: '',
   theme: 'dark',
   fontFamily: 'system',
   startMode: 'new',
@@ -73,7 +74,9 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
   /* 压缩模型必须在 models 内(Go 侧 normalizeCompactModel 同规则);窗口是否够大由后端判定 */
   if (typeof base.compactModel !== 'string') base.compactModel = '';
+  if (typeof base.loopModel !== 'string') base.loopModel = '';
   if (base.compactModel && !base.models.includes(base.compactModel)) base.compactModel = '';
+  if (base.loopModel && !base.models.includes(base.loopModel)) base.loopModel = '';
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';

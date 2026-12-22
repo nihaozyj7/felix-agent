@@ -29,6 +29,14 @@ func TestLoopVerification(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n := int(calls.Add(1)) - 1
 			body, _ := io.ReadAll(r.Body)
+			var payload struct{ Model string }
+			want := "model"
+			if enabled && n%2 == 0 {
+				want = "reviewer"
+			}
+			if json.Unmarshal(body, &payload) != nil || payload.Model != want {
+				t.Errorf("call %d model=%s want %s", n, payload.Model, want)
+			}
 			if n == 3 && !strings.Contains(string(body), "pleasefix") {
 				t.Error("缺少修复反馈")
 			}
@@ -45,12 +53,20 @@ func TestLoopVerification(t *testing.T) {
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", b)
 		}))
 		h := &verificationHost{}
-		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
+		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{LoopModel: "reviewer", CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
 		server.Close()
 		last := h.events[len(h.events)-1]
 		if last.Kind != "done" || last.Content != "correct" || int(calls.Load()) != len(replies) {
 			t.Fatalf("%d: %+v", calls.Load(), last)
 		}
+	}
+}
+
+func TestVerificationFailureNotEvidence(t *testing.T) {
+	v := verification{}
+	v.record("write", "{}", "", fmt.Errorf("failed"))
+	if len(v.evidence) != 0 || len(v.failures) != 1 {
+		t.Fatal("失败工具不能作为通过证据")
 	}
 }
 

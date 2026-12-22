@@ -527,7 +527,15 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			}
 		}
 		if gate != nil {
-			gate.model = model
+			gate.model, gate.req.MaxOutputTokens = model, maxOutputTokens
+			gate.fallback = false
+			if cfg.LoopModel != "" && cfg.LoopModel != model {
+				if len(req.VisionImages) > 0 && !slices.Contains(cfg.VisionModels, cfg.LoopModel) {
+					gate.fallback = true
+				} else {
+					gate.model, gate.req.MaxOutputTokens = cfg.LoopModel, cfg.LoopOutput
+				}
+			}
 			if len(gate.criteria) == 0 {
 				list, err := gate.check(actx, "", tools, &totalUsage)
 				if err != nil {

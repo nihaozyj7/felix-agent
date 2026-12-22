@@ -288,6 +288,8 @@ func (s Settings) agentConfig() agent.Config {
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
 		VisionModels:      s.VisionModels,
+		LoopModel:         s.LoopModel,
+		LoopOutput:        s.ModelContexts[s.LoopModel].Output,
 		ShellName:         shellToolName(),
 		PromptFunc:        agentPromptFunc,
 	}
