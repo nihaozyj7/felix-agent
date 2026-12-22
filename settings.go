@@ -113,9 +113,12 @@ type Settings struct {
 
 	// 平滑流式输出:AI 正文逐字符连续播放(默认开启)。关闭后回到「按整句/短时分批
 	// 揭示」的旧节奏——每 300~500ms 跳出一批,长短不一。
-	SmoothStream     bool   `json:"smoothStream"`
-	MobileWebEnabled bool   `json:"mobileWebEnabled"`
-	MobileWebToken   string `json:"mobileWebToken"`
+	SmoothStream     bool `json:"smoothStream"`
+	MobileWebEnabled bool `json:"mobileWebEnabled"`
+	// MobileWebToken 手机访问口令:开启时随机生成,关闭时清空;没关过就重启程序则沿用
+	MobileWebToken string `json:"mobileWebToken"`
+	// MobileWebPort 上次监听的端口:重启后优先复用,让手机上的链接保持不变
+	MobileWebPort int `json:"mobileWebPort"`
 }
 
 // ModelContext 单模型的上下文上限(0 表示未设置:输入回退内置模型上下文表,
@@ -570,9 +573,17 @@ func normalizeCompactModel(model string, models []string) string {
 func (a *App) GetConfig() Settings {
 	cfg := a.loadSettings()
 	if cfg.MobileWebEnabled && cfg.MobileWebToken != "" {
-		if err := mobileWeb.start(a, cfg.MobileWebToken); err != nil {
+		// 沿用存下的口令与端口:没关过服务就重启程序,手机上的链接照旧可用
+		port, err := mobileWeb.start(a, cfg.MobileWebToken, cfg.MobileWebPort)
+		if err != nil {
 			log.Printf("启动移动端 Web 服务失败: %v", err)
 			cfg.MobileWebEnabled = false
+		} else if port != cfg.MobileWebPort {
+			// 上次的端口被占用了,记下这次的端口,下次重启还能沿用
+			cfg.MobileWebPort = port
+			if err := a.SaveConfig(cfg); err != nil {
+				log.Printf("保存移动端 Web 端口失败: %v", err)
+			}
 		}
 	}
 	return cfg

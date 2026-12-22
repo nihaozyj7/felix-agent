@@ -24,45 +24,60 @@ type mobileWebServer struct {
 
 var mobileWeb = &mobileWebServer{}
 
+// UpdateMobileWeb 开启/关闭手机局域网访问,返回手机访问链接(关闭时为空串)。
+// 每次「开启」都换一个新口令:关闭再打开即视为旧链接作废;关闭时把口令清掉。
+// 服务没关过就重启程序,则沿用设置里存下的口令与端口,链接保持不变。
 func (a *App) UpdateMobileWeb(enabled bool) (string, error) {
 	cfg := a.loadSettings()
-	if enabled && cfg.MobileWebToken == "" {
-		var b [24]byte
-		if _, err := rand.Read(b[:]); err != nil {
+	if !enabled {
+		cfg.MobileWebEnabled = false
+		cfg.MobileWebToken = ""
+		if err := a.SaveConfig(cfg); err != nil {
 			return "", err
 		}
-		cfg.MobileWebToken = hex.EncodeToString(b[:])
-	}
-	cfg.MobileWebEnabled = enabled
-	if err := a.SaveConfig(cfg); err != nil {
-		return "", err
-	}
-	if !enabled {
 		mobileWeb.stop()
 		return "", nil
 	}
-	if err := mobileWeb.start(a, cfg.MobileWebToken); err != nil {
+	var b [24]byte
+	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	return mobileWeb.address() + "/?token=" + cfg.MobileWebToken, nil
+	cfg.MobileWebToken = hex.EncodeToString(b[:])
+	cfg.MobileWebEnabled = true
+	port, err := mobileWeb.start(a, cfg.MobileWebToken, cfg.MobileWebPort)
+	if err != nil {
+		return "", err
+	}
+	cfg.MobileWebPort = port
+	if err := a.SaveConfig(cfg); err != nil {
+		mobileWeb.stop()
+		return "", err
+	}
+	return mobileWeb.currentURL(), nil
 }
 
-func (s *mobileWebServer) start(a *App, token string) error {
+// MobileWebURL 返回正在运行的手机访问链接(服务未开启时为空串)
+func (a *App) MobileWebURL() string { return mobileWeb.currentURL() }
+
+// start 启动(或用同一口令复用)服务,返回实际监听端口。
+// preferredPort > 0 时优先占用上次的端口,让重启后的链接不变;占用失败退回系统分配。
+func (s *mobileWebServer) start(a *App, token string, preferredPort int) (int, error) {
 	if token == "" {
-		return fmt.Errorf("移动端访问口令为空")
+		return 0, fmt.Errorf("移动端访问口令为空")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.server != nil && s.token == token {
-		return nil
+		return s.port, nil
 	}
 	if s.server != nil {
 		_ = s.server.Close()
 		s.server = nil
+		s.listener = nil
 	}
-	ln, err := net.Listen("tcp", ":0")
+	ln, err := listenMobile(preferredPort)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	s.port, s.token = ln.Addr().(*net.TCPAddr).Port, token
 	mux := http.NewServeMux()
@@ -132,12 +147,12 @@ func (s *mobileWebServer) start(a *App, token string) error {
 			return
 		}
 		if !json.Valid(snap.Messages) {
-			http.Error(w, "conversation history unavailable", 409)
+			http.Error(w, "conversation history unavailable", http.StatusConflict)
 			return
 		}
 		var history []ChatMsg
 		if err := json.Unmarshal(snap.Messages, &history); err != nil {
-			http.Error(w, "conversation history unavailable", 409)
+			http.Error(w, "conversation history unavailable", http.StatusConflict)
 			return
 		}
 		a.StartStream(StreamRequest{ConvId: q.ConvId, Prompt: strings.TrimSpace(q.Prompt), History: history, RequestId: fmt.Sprintf("mobile-%d", time.Now().UnixNano())})
@@ -146,16 +161,27 @@ func (s *mobileWebServer) start(a *App, token string) error {
 	s.listener, s.server = ln, &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	srv := s.server
 	safeGo("移动端 Web 服务", func() { _ = srv.Serve(ln) })
-	return nil
+	return s.port, nil
 }
 
-func (s *mobileWebServer) address() string {
+// listenMobile 优先绑定上次的端口(重启后链接不变),不可用再退回系统分配
+func listenMobile(preferred int) (net.Listener, error) {
+	if preferred > 0 {
+		if ln, err := net.Listen("tcp", fmt.Sprintf(":%d", preferred)); err == nil {
+			return ln, nil
+		}
+	}
+	return net.Listen("tcp", ":0")
+}
+
+// currentURL 当前服务的完整访问链接(含口令;未运行时为空串)
+func (s *mobileWebServer) currentURL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listener == nil {
 		return ""
 	}
-	return fmt.Sprintf("http://%s:%d", lanIP(), s.port)
+	return fmt.Sprintf("http://%s:%d/?token=%s", lanIP(), s.port, s.token)
 }
 
 func lanIP() string {

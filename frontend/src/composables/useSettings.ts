@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepEmptyGroups: false,
   mobileWebEnabled: false,
   mobileWebToken: '',
+  mobileWebPort: 0,
 };
 
 /** 兜底补全设置,防止旧数据缺字段 */

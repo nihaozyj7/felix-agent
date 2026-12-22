@@ -630,7 +630,10 @@ export interface Settings {
   /** 保留空分组:开启后分组模式下某项目组的最后一个对话被删除时该组仍保留(可手动移除) */
   keepEmptyGroups: boolean;
   mobileWebEnabled: boolean;
+  /** 手机访问口令:开启时随机生成,关闭时清空 */
   mobileWebToken: string;
+  /** 上次监听的端口:重启后优先复用,让手机上的链接保持不变 */
+  mobileWebPort: number;
 }
 
 /** 协同 agent 数上限的满档(设置里用 0~12 的滑杆,0 = 关闭派单) */

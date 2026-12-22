@@ -10,6 +10,7 @@ import { useSettingsScan } from '../composables/useSettingsScan';
 import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
 import { shellToolName } from '../utils/toolNames';
 import { errText } from '../utils/format';
+import { copyText } from '../utils/clipboard';
 import type { ModelContexts } from '../utils/context';
 import type { SoundStyle } from '../utils/notification';
 
@@ -43,6 +44,8 @@ const props = defineProps<{
   /** 提示词:文件所在目录(展示 + 打开) */
   promptDir: string;
   onToggleMobileWeb: (enabled: boolean) => Promise<string>;
+  /** 手机局域网访问:当前正在运行的链接(含口令),未开启时为空串 */
+  onMobileWebURL: () => Promise<string>;
 }>();
 
 /** 最大协同 agent 数的滑杆刻度:0(关闭)~满档,每档一个刻度 */
@@ -129,19 +132,31 @@ const HISTORY_OPTIONS: { v: number; label: string }[] = [
 /* ---------- 状态 ---------- */
 const draft = ref<Settings>(props.initial);
 const mobileWebURL = ref('');
+/** 打开设置时就回显已有的访问链接(服务没关过就重启程序,口令与链接照旧) */
+if (props.initial.mobileWebEnabled) {
+  props.onMobileWebURL().then((u) => { mobileWebURL.value = u; }).catch(() => {});
+}
+
 async function toggleMobileWeb() {
   const enabled = !draft.value.mobileWebEnabled;
   try {
     const result = await props.onToggleMobileWeb(enabled);
-    set('mobileWebEnabled', enabled);
-    if (enabled) {
-      const url = new URL(result);
-      set('mobileWebToken', url.searchParams.get('token') || '');
-      mobileWebURL.value = result;
-    } else {
-      mobileWebURL.value = '';
-    }
+    /* 开启时后端已生成新口令:这里一次性把开关与口令写回草稿并落盘
+     * (拆成两次 set 会让「已开启 + 旧口令」短暂落盘) */
+    const token = enabled ? new URL(result).searchParams.get('token') || '' : '';
+    const next = { ...draft.value, mobileWebEnabled: enabled, mobileWebToken: token };
+    draft.value = next;
+    await saveNow(next);
+    mobileWebURL.value = enabled ? result : '';
   } catch (e) { showToast(errText(e), false); }
+}
+
+async function copyMobileWebURL() {
+  if (!mobileWebURL.value) return;
+  try {
+    await copyText(mobileWebURL.value);
+    showToast('已复制手机访问链接', true);
+  } catch (e) { showToast(`复制失败:${errText(e)}`, false); }
 }
 
 /** 滑杆回显值:夹在 0~满档之间,旧数据超档时滑杆与读数都不跑偏 */
@@ -1028,8 +1043,11 @@ const sendHint = computed(
                 <div class="setting-ctrl"><button type="button" class="btn-outline" @click="toggleMobileWeb">{{ draft.mobileWebEnabled ? '关闭服务' : '开启服务' }}</button></div>
               </div>
               <div v-if="draft.mobileWebEnabled" class="setting-row">
-                <div class="setting-label">手机访问链接<small>仅持有此随机口令的设备可打开</small></div>
-                <div class="setting-ctrl"><code>{{ mobileWebURL }}</code></div>
+                <div class="setting-label">手机访问链接<small>仅持有此随机口令的设备可打开；关闭后再开启会换新口令</small></div>
+                <div class="setting-ctrl">
+                  <code class="mobile-web-url">{{ mobileWebURL }}</code>
+                  <button type="button" class="btn-outline small" :disabled="!mobileWebURL" @click="copyMobileWebURL">复制</button>
+                </div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">

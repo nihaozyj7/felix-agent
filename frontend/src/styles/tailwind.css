@@ -2070,6 +2070,13 @@
   .setting-ctrl.wide { @apply flex-1 max-w-[340px] min-w-0; }
   .setting-ctrl.wide .qs-input { @apply flex-1 min-w-0; }
   .setting-ctrl .field-err { border-color: var(--error) !important; }
+  /* 手机局域网访问链接:长串口令要能换行,不能把设置行撑破 */
+  .mobile-web-url {
+    @apply font-mono text-text-secondary rounded-xs px-2 py-1 max-w-[300px];
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
   .slider-val-wide { @apply w-auto min-w-[44px]; }
   /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 9px = 半个滑块宽) */

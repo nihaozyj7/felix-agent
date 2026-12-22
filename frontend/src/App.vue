@@ -90,6 +90,8 @@ const [historyMode, setHistoryMode] = useLocalStorage<HistoryMode>(HISTORY_MODE_
 /** 临时工作区根目录(Go 端返回):分组模式据此区分「临时对话」与「用户打开的项目」 */
 const workspaceRoot = ref('');
 const UpdateMobileWeb = (enabled: boolean): Promise<string> => window.go?.main?.App?.UpdateMobileWeb(enabled) ?? Promise.reject(new Error('请在 Felix 桌面端启用移动访问'));
+/** 正在运行的手机访问链接(设置里重开弹窗时回显用;服务没开时为空串) */
+const MobileWebURL = (): Promise<string> => window.go?.main?.App?.MobileWebURL() ?? Promise.resolve('');
 
 /* ---------- 设置(状态、归一化与持久化见 composables/useSettings) ---------- */
 const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings({
@@ -2597,6 +2599,7 @@ const toggleTheme = () =>
     :onExportPrompts="exportPrompts"
     :promptDir="promptDir"
      :onToggleMobileWeb="(enabled) => UpdateMobileWeb(enabled)"
+    :onMobileWebURL="MobileWebURL"
   />
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog
