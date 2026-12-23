@@ -243,6 +243,10 @@ export function useConversations(opts: UseConversationsOptions) {
   const toWailsMsg = (m: ChatMessage): WailsChatMessage => ({
     role: (m.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
     content: messageText(m),
+    // 历史只回传路径,图片也按文件处理。
+    ...(m.role === 'user' && (m.files?.length || m.images?.length)
+      ? { files: [...(m.files || []).map(({ path, isDir }) => ({ path, isDir })), ...(m.images || []).map(({ path }) => ({ path }))] }
+      : {}),
   });
 
   /** 兜底条数:数据异常找不到用户提问时,原样发送最近这么多条消息 */
@@ -268,7 +272,7 @@ export function useConversations(opts: UseConversationsOptions) {
    *  内容层面:上一轮(最后一条用户提问起)原样,更早的 AI 气泡只留结论
    *  (见 utils/historyCondense 的 condenseConclusion)。过滤与条数口径不变,只改 content。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] => {
-    const kept = msgs.filter((m) => m.inContext !== false && Boolean(messageText(m)));
+    const kept = msgs.filter((m) => m.inContext !== false && Boolean(messageText(m) || (m.role === 'user' && (m.files?.length || m.images?.length))));
     const keepFrom = recentKeepFrom(kept);
     return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
   };

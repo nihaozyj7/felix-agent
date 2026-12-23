@@ -147,6 +147,7 @@ func apiBaseURL(cfg Settings) string {
 }
 
 func (a *App) StartStream(req StreamRequest) {
+	attachHistoryPaths(req.History)
 	cfg := a.loadSettings()
 	apiKey := strings.TrimSpace(cfg.APIKey)
 	if apiKey == "" {

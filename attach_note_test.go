@@ -92,3 +92,18 @@ func pathsOfImages(in []agent.ImageInput) []string {
 	}
 	return out
 }
+
+func TestAttachHistoryPaths(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	for _, text := range []string{"看看", ""} {
+		files := []agent.FileInput{{Path: `C:\dir`, IsDir: true}, {Path: `C:\pic.png`}}
+		h := []agent.ChatMsg{{Role: "user", Content: text, Files: files}}
+		attachHistoryPaths(h)
+		attachHistoryPaths(h)
+		for _, p := range []string{`C:\dir\`, `C:\pic.png`} {
+			if strings.Count(h[0].Content, p) != 1 {
+				t.Fatal(h)
+			}
+		}
+	}
+}

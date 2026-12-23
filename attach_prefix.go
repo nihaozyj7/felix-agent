@@ -45,7 +45,9 @@ func (a *App) prepareFiles(req *agent.StreamRequest) {
 
 // attachPaths 按固定顺序收集本次请求三类附件的本地路径(文件/文件夹 → 图片)。
 // 已不存在的路径直接丢弃:把一个死路径发给模型只会让它白调一次工具。
-func attachPaths(req *agent.StreamRequest) []string {
+func attachPaths(req *agent.StreamRequest) []string { return collectPaths(req, true) }
+
+func collectPaths(req *agent.StreamRequest, checkExists bool) []string {
 	var paths []string
 	seen := make(map[string]bool)
 	add := func(p string) {
@@ -54,8 +56,10 @@ func attachPaths(req *agent.StreamRequest) []string {
 			return
 		}
 		seen[p] = true
-		if _, err := os.Stat(p); err != nil {
-			return
+		if checkExists {
+			if _, err := os.Stat(p); err != nil {
+				return
+			}
 		}
 		paths = append(paths, p)
 	}
@@ -77,7 +81,10 @@ func attachPaths(req *agent.StreamRequest) []string {
 //
 // 名字保留历史(调用点在 host_adapter.go),但语义已从「前缀」变为「后置清单」。
 func attachAttachmentPrefix(req *agent.StreamRequest) {
-	paths := attachPaths(req)
+	appendPathNote(req, attachPaths(req))
+}
+
+func appendPathNote(req *agent.StreamRequest, paths []string) {
 	if len(paths) == 0 {
 		return
 	}
@@ -95,4 +102,17 @@ func attachAttachmentPrefix(req *agent.StreamRequest) {
 		return
 	}
 	req.Prompt = prompt + "\n\n" + note
+}
+
+// 历史在快照、预算计算与压缩前恢复成与首发一致的文本。
+func attachHistoryPaths(history []agent.ChatMsg) {
+	for i := range history {
+		m := &history[i]
+		if m.Role != "user" || len(m.Files) == 0 {
+			continue
+		}
+		req := agent.StreamRequest{Prompt: m.Content, Files: m.Files}
+		appendPathNote(&req, collectPaths(&req, false)) // 历史路径不重复访问磁盘
+		m.Content, m.Files = req.Prompt, nil
+	}
 }

@@ -22,10 +22,11 @@ import (
 //
 // 正常请求(history 只有 user/assistant 纯文本)行为不变。
 type ChatMsg struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"toolCalls,omitempty"`
-	ToolCallID string     `json:"toolCallId,omitempty"`
+	Files      []FileInput `json:"files,omitempty"`
+	Role       string      `json:"role"`
+	Content    string      `json:"content"`
+	ToolCalls  []ToolCall  `json:"toolCalls,omitempty"`
+	ToolCallID string      `json:"toolCallId,omitempty"`
 }
 
 // StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。

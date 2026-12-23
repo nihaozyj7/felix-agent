@@ -24,6 +24,7 @@ export interface WailsToolCall {
 }
 
 export interface WailsChatMessage {
+  files?: { path: string; isDir?: boolean }[];
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
   /** assistant 消息发起的工具调用(仅「继续」续跑携带已完成的工具轮次时用) */
