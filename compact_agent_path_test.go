@@ -154,9 +154,9 @@ func TestCompactUsesSubAgent(t *testing.T) {
 	chapter, _ := json.Marshal(map[string]any{
 		"segments":    []string{segs[0].ID},
 		"goal":        "把压缩改成子 agent",
-		"constraints": []string{"不要动 README.md"},
-		"state":       []string{"沙箱与工具已完成"},
-		"openItems":   []string{"接入 loop"},
+		"constraints": []compactItem{{Text: "不要动 README.md", Sources: []string{segs[0].ID}}},
+		"completed":   []compactItem{{Text: "沙箱与工具已完成", Sources: []string{segs[0].ID}}},
+		"openItems":   []compactItem{{Text: "接入 loop", Sources: []string{segs[0].ID}}},
 	})
 	srv := httptest.NewServer(pagingHandler(t, segs[0].Rel(), string(chapter)))
 	defer srv.Close()

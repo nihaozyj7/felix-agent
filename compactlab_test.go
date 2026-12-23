@@ -356,17 +356,17 @@ const fastAgentSystem = `你在做上下文压缩,目标是让之后的对话只
 
 ## 做法(尽量少的请求)
 1. task 里已经列全了段清单和每段首行,不需要再 ls。
-2. 在同一轮里并行 read 所有段(read 之间无依赖,必须放同一个请求);段落很长时按返回提示翻页,优先读每段的开头和结尾。
+2. 在同一轮里并行 read 所有段(read 之间无依赖,必须放同一个请求);段落很长时按返回提示翻页,必须读完整段。
 3. 不要写 notes/,不要逐段确认,读完直接在下一轮 write out/chapter.json。
 4. 除非产物校验报错,否则不要再读第二次。
 
 ## 产物结构(JSON)
-{"segments":["全部段 ID,缺段会被拒收"],"goal":"任务目标与当前进度","constraints":["用户原话里的硬性约束"],"decisions":["已确认的决定及理由"],"state":["完成的事实:文件路径/命令/报错/验证结论"],"artifacts":["之后仍要用的路径与标识符"],"openItems":["待办"],"verbatim":[{"seg":"段ID","quote":"用户原话"}]}
+{"segments":["全部段 ID,缺段会被拒收"],"goal":"任务目标与进度","constraints":[{"text":"用户硬性约束（逐字引用）","sources":["段ID"],"confidence":"confirmed"}],"decisions":[{"text":"决定及理由","sources":["段ID"],"confidence":"confirmed"}],"completed":[{"text":"已完成事实与验证结果","sources":["段ID"],"confidence":"confirmed"}],"currentState":[{"text":"当前状态或未确认事实","sources":["段ID"],"confidence":"uncertain"}],"artifacts":[{"path":"路径或标识符","description":"用途与状态","sources":["段ID"]}],"openItems":[{"text":"具体待办","sources":["段ID"],"confidence":"confirmed"}]}
 
 ## 硬要求
-- 「不要 X」「只能用 Y」这类约束逐字进 constraints,并把原话逐字放进 verbatim(宿主会回查原文,改写会失败)。
+- 约束只记录用户明确要求；每条标注来源段，不要求逐字摘录。
 - 只写结论,不复述过程;不确定的标「未确认」,不要编造。
-- 摘要长度上限约 {{MAXCHARS}} 字符,超过会被拒收。
+- 摘要长度上限不设机械字符上限;优先保证关键约束、结论、状态和待办完整。
 - 压缩档位:保留质量——结论、待办、约束与关键路径都要留住。`
 
 // C oneshot:单次调用,全部原文拼进 prompt,自由 markdown 交接纪要。
@@ -383,8 +383,8 @@ const oneShotMDSystem = `把下面的对话历史压缩成一份「交接纪要�
 
 // D oneshot:单次调用,全部原文拼进 prompt,沿用当前 JSON 结构做对照。
 const oneShotJSONSystem = `把下面的对话历史压缩成结构化摘要,只输出 JSON(不要任何其他文字):
-{"segments":[],"goal":"任务目标与当前进度","constraints":["用户原话里的硬性约束,逐字保留"],"decisions":["决定及理由"],"state":["完成的事实:路径/命令/报错/验证结论"],"artifacts":["关键路径与标识符"],"openItems":["待办"],"verbatim":[{"seg":"","quote":"用户原话"}]}
-只写结论不复述过程;不确定标「未确认」;控制在 {{MAXCHARS}} 字符内;segments 与 verbatim 在 oneshot 模式可留空数组。`
+{"segments":[],"goal":"任务目标与当前进度","constraints":[{"text":"用户硬性约束","sources":[]}],"decisions":[{"text":"决定及理由","sources":[]}],"completed":[{"text":"完成的事实与验证结论","sources":[]}],"currentState":[],"artifacts":[{"path":"关键路径","description":"用途","sources":[]}],"openItems":[{"text":"待办","sources":[]}]}
+只写结论不复述过程;不确定标「未确认」;控制在 {{MAXCHARS}} 字符内;sources 在 oneshot 无段输入时留空；区分完成、当前状态和待办，不能把计划写成完成。`
 
 /* ---------------- 执行 ---------------- */
 

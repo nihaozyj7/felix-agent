@@ -61,8 +61,8 @@ func TestDefaultCompactPromptChapter(t *testing.T) {
 			t.Fatalf("chapter.json 示例与宿主结构不兼容: %v", err)
 		}
 		if len(ch.Segments) == 0 || ch.Goal == "" || len(ch.Constraints) == 0 || len(ch.Decisions) == 0 ||
-			len(ch.State) == 0 || len(ch.Artifacts) == 0 || len(ch.OpenItems) == 0 ||
-			len(ch.Verbatim) == 0 || ch.Verbatim[0].Seg == "" || ch.Verbatim[0].Quote == "" {
+			len(ch.Completed) == 0 || len(ch.Artifacts) == 0 || len(ch.OpenItems) == 0 ||
+			len(ch.Constraints[0].Sources) == 0 || ch.Artifacts[0].Path == "" {
 			t.Errorf("档位 %s 的 chapter.json 示例缺少交接字段: %+v", quality, ch)
 		}
 	}

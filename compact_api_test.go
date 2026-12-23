@@ -90,8 +90,8 @@ func (a *autoCompactLLM) handler() http.HandlerFunc {
 			chapter, _ := json.Marshal(map[string]any{
 				"segments":    ids,
 				"goal":        "手动压缩测试",
-				"constraints": []string{"不要动 README.md"},
-				"state":       []string{"产物已生成"},
+				"constraints": []compactItem{{Text: "不要动 README.md", Sources: []string{ids[0]}}},
+				"completed":   []compactItem{{Text: "产物已生成", Sources: []string{ids[0]}}},
 			})
 			args, _ := json.Marshal(map[string]any{"path": "out/chapter.json", "content": string(chapter)})
 			msg = toolCallMsg("c-write", "write", string(args))
