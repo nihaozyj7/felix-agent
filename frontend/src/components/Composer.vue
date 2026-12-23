@@ -1161,7 +1161,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           title="仅当前对话，从下一次请求生效。验收 Agent 可按对话权限调用工具和执行命令，发现问题交回主 Agent 修复。会额外消耗模型额度。">
           <input type="checkbox" aria-label="Loop" class="w-3 h-3 m-0 cursor-pointer" style="accent-color: var(--status)"
             :checked="loopMode" @change="onLoopChange(($event.target as HTMLInputElement).checked)" />
-          Loop
+          验收
         </label>
         <span class="flex-none self-stretch w-px bg-border" aria-hidden="true"></span>
         <select aria-label="Loop 验收等级" title="全局验收等级，下次请求生效"
