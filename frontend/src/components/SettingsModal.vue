@@ -245,11 +245,7 @@ const saveNow = async (data: Settings): Promise<void> => {
 };
 
 /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
-const loopPresets = [
-  { name: '快速', loopRounds: 5, loopStall: 2, loopBudget: 30000 },
-  { name: '标准', loopRounds: 12, loopStall: 3, loopBudget: 100000 },
-  { name: '严格', loopRounds: 30, loopStall: 5, loopBudget: 300000 },
-];
+import { loopPresets } from '../loopPresets';
 function applyLoopPreset({ loopRounds, loopStall, loopBudget }: typeof loopPresets[number]) {
   draft.value = { ...draft.value, loopRounds, loopStall, loopBudget };
   void saveNow(draft.value);

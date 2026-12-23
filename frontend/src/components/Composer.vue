@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { loopPresets, loopPresetKey } from '../loopPresets';
+import { inject, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { type AttachMode, type ThinkingCaps, type ThinkingLevel, type PastedImage, type PickedFile, type PickedImage, type HintItem, type WorkspaceFileList } from '../types';
 import { AttachIcon, FileIcon, FolderIcon, ImageIcon, SendIcon, StopIcon } from './icons';
 import ContextMenu from './ContextMenu.vue';
@@ -10,6 +11,12 @@ import { formatBytes } from '../utils/format';
 import { filterSlashCommands } from '../utils/slashCommands';
 import { loadImageThumb } from '../composables/useImageThumbs';
 import type { ContextMenuItem } from '../types';
+
+const preset = inject(loopPresetKey)!;
+function changePreset(event: Event) {
+  const selected = loopPresets.find(p => p.name === (event.target as HTMLSelectElement).value);
+  if (selected) preset.apply(selected);
+}
 
 const props = defineProps<{
   model: string;
@@ -1133,10 +1140,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           </button>
         </div>
       </div>
-      <button type="button" class="inline-flex h-6 items-center gap-1 rounded-ctrl border px-2 transition-colors hover:bg-hover-overlay"
-        :class="loopMode ? 'border-status text-status' : 'border-border text-text-secondary'"
-        :aria-pressed="loopMode" :title="`Loop ${loopMode ? '已开启' : '已关闭'} · 仅当前对话，从下一次请求生效。独立检查并自动修复，会额外消耗模型额度。`"
-        @click="onLoopChange(!loopMode)">⟳ Loop</button>
       <label
         class="inline-flex flex-none items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
         :class="autoApprove ? 'border-status text-status' : 'border-border text-text hover:bg-hover-overlay hover:text-text'"
@@ -1152,6 +1155,21 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         />
         自动批准
       </label>
+      <div class="inline-flex flex-none h-6 items-center rounded-ctrl border"
+        :class="loopMode ? 'border-status text-status' : 'border-border text-text'">
+        <label class="inline-flex h-full items-center gap-1.5 px-1.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"
+          title="仅当前对话，从下一次请求生效。独立验收并自动修复，会额外消耗模型额度。">
+          <input type="checkbox" aria-label="Loop" class="w-3 h-3 m-0 cursor-pointer" style="accent-color: var(--status)"
+            :checked="loopMode" @change="onLoopChange(($event.target as HTMLInputElement).checked)" />
+          Loop
+        </label>
+        <select aria-label="Loop 验收等级" title="全局验收等级，下次请求生效"
+          class="h-full border-l border-border bg-transparent pl-1 cursor-pointer rounded-r-ctrl hover:bg-hover-overlay"
+          :value="preset.current.value" @change="changePreset">
+          <option v-if="!preset.current.value" value="" disabled>自定义</option>
+          <option v-for="p in loopPresets" :key="p.name" :value="p.name">{{ p.name }}</option>
+        </select>
+      </div>
       </div>
       <div class="ml-auto flex min-w-0 items-center gap-1">
       <!-- 模型与思考程度:级联合并成一个控件(见 ModelPicker.vue)。

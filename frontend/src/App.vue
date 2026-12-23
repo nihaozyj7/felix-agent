@@ -2024,6 +2024,14 @@ const changeThinking = (level: ThinkingLevel) => {
 /** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
  *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
  *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
+import { loopPresets, loopPresetKey } from './loopPresets';
+provide(loopPresetKey, {
+  current: computed(() => loopPresets.find(p => p.loopRounds === settings.value.loopRounds
+    && p.loopStall === settings.value.loopStall && p.loopBudget === settings.value.loopBudget)?.name ?? ''),
+  apply: ({ loopRounds, loopStall, loopBudget }) => {
+    void persistSettings({ ...settings.value, loopRounds, loopStall, loopBudget });
+  },
+});
 provide('loopControl', {
   pause: stopConvStream,
   limits: computed(() => ({ rounds: settings.value.loopRounds, budget: settings.value.loopBudget })),

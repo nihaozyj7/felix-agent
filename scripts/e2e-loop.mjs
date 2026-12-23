@@ -34,7 +34,11 @@ function launch(resume){
  const js=`(async()=>{
  const wait=ms=>new Promise(r=>setTimeout(r,ms));const log=()=>fetch('${base}/log',{method:'POST',body:document.body.innerText});await wait(2500);
  if(${resume}){document.querySelector('.msg-interrupt-btn.primary')?.click();await wait(4000);log();return}
- document.querySelector('button[title^="Loop "]')?.click();await wait(200);
+ const toggle=document.querySelector('input[aria-label="Loop"]');
+ const level=document.querySelector('select[aria-label="Loop 验收等级"]');
+ level.value='严格';level.dispatchEvent(new Event('change',{bubbles:true}));await wait(500);
+ if(toggle.checked || level.value!=='严格')throw Error('Loop preset');
+ toggle.click();await wait(200);
  const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'只回复 OK');t.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);document.querySelector('[aria-label="发送消息"]').click();await wait(3000);log();
  })()`;
  exe=spawn(resolve('build/bin/felix.exe'),[],{env:{...process.env,APPDATA:dir,FELIX_SELFTEST_JS:js},stdio:'ignore'});
