@@ -288,7 +288,6 @@ func (s Settings) agentConfig() agent.Config {
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
 		VisionModels:      s.VisionModels,
-		LoopWindow:        s.LoopWindow,
 		LoopRounds:        s.LoopRounds,
 		LoopStall:         s.LoopStall,
 		LoopBudget:        s.LoopBudget,
@@ -330,7 +329,6 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	ws, _ := workspaceFor(req.ConvId)
 	config := cfg.agentConfig()
 	if req.LoopMode && req.LoopTask != "" {
-		config.LoopCapture = captureLoopWindow
 		config.LoopPersist = func(data []byte) error { return writeLoop(req.ConvId, data) }
 	}
 	a.engine.Run(req, config, ws, baseURL, apiKey, model)

@@ -140,6 +140,16 @@ func TestVerificationRegressionAndExpiry(t *testing.T) {
 
 type visualHost struct{ verificationHost }
 
+func (*visualHost) ToolSchemas(map[string]bool, string) []map[string]any {
+	return []map[string]any{{"type": "function", "function": map[string]any{"name": "view_image"}}}
+}
+func (*verificationHost) ToolLabel(name string) string                              { return name }
+func (*verificationHost) ToolAskConfirmed(string) bool                              { return false }
+func (*verificationHost) OutsideWriteTarget(string, json.RawMessage, string) string { return "" }
+func (*verificationHost) FeedResult(_ string, _ string, _ json.RawMessage, result string, _ error) (string, string) {
+	return result, ""
+}
+
 func (*visualHost) FindTool(name string) (*Tool, bool) { return readTool(name), true }
 func (*visualHost) ExecuteTool(ctx context.Context, _ string, _ json.RawMessage) (string, error) {
 	if !AttachImage(ctx, VisionImage{Name: "result.png", DataURI: "data:image/png;base64,QUJD"}) {
@@ -164,13 +174,12 @@ func TestLoopVisualResume(t *testing.T) {
 	}))
 	defer server.Close()
 	h := &visualHost{}
-	v := verification{visual: true, host: h, base: server.URL, model: "reviewer", system: "system"}
+	v := verification{cfg: Config{CompressThreshold: 70, VisionModels: []string{"reviewer"}}, visual: true, host: h, base: server.URL, model: "reviewer", system: "system"}
 	note, err := v.resume(`{"request":"original","guidance":["update"],"criteria":["视觉：效果"],"round":2,"seq":5,"checks":[{"id":1,"status":"PASS"}]}`)
 	if err != nil || !strings.Contains(note, "update") || !v.previous[1] || v.evidenceSeq != 5 || len(v.evidence) != 0 {
 		t.Fatal(note, err)
 	}
-	tools := []map[string]any{{"type": "function", "function": map[string]any{"name": "view_image"}}}
-	feedback, err := v.check(context.Background(), "answer", tools, &Usage{})
+	feedback, err := v.check(context.Background(), "answer", &Usage{})
 	if err != nil || feedback != "" || calls.Load() != 2 || v.reviews != 3 {
 		t.Fatal(feedback, err)
 	}

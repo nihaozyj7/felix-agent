@@ -1503,19 +1503,13 @@ const shortcuts = computed(() => {
             <SettingsGroup title="Loop 验收" :icon="CheckIcon">
               <div class="setting-row">
                 <div class="setting-label">
-                  Loop 验收模型<small>生成清单并复核，需支持工具调用。验收含图片且无法读图时，改用对话模型</small>
+                  Loop 验收模型<small>独立检查成果，可运行命令、编写测试并调用 MCP，沿用对话工具权限。请选择支持工具调用的模型</small>
                 </div>
                 <div class="setting-ctrl">
                   <select class="qs-input" :value="draft.loopModel" @change="set('loopModel', ($event.target as HTMLSelectElement).value)" aria-label="Loop 验收模型">
                     <option value="">跟随当前对话模型</option>
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">自动截图 · Windows<small>留空关闭。所有对话在视觉验收时都会将该窗口截图发送给验收模型，请避开重名窗口和敏感内容。</small></div>
-                <div class="setting-ctrl">
-                  <input class="qs-input" aria-label="自动截图窗口标题" placeholder="完整窗口标题" :value="draft.loopWindow" @change="set('loopWindow', ($event.target as HTMLInputElement).value.trim())" />
                 </div>
               </div>
             </SettingsGroup>

@@ -11,26 +11,27 @@ import (
 
 // 每次请求独占，清单与工具证据不随主上下文压缩。
 type verification struct {
-	capture                           func(string) (VisionImage, error)
-	persist                           func([]byte) error
-	window, workspace                 string
-	refs                              []fileRef
-	lastChecks                        []checkResult
-	roundLimit, stallLimit, budget    int
-	delivering                        bool
-	metrics                           map[int]failureMetric
-	req                               StreamRequest
-	fallback, visual                  bool
-	failures                          []string
-	host                              Host
-	system, base, key, model, project string
-	guidance, criteria                []string
-	evidence                          []string
-	evidenceSeq, expired              int
-	previous                          map[int]bool
-	regressed                         []int
-	validReview                       bool
-	reviews, best, stale, tokens      int
+	cfg                            Config
+	parent                         *Engine
+	persist                        func([]byte) error
+	workspace                      string
+	refs                           []fileRef
+	lastChecks                     []checkResult
+	roundLimit, stallLimit, budget int
+	delivering                     bool
+	metrics                        map[int]failureMetric
+	req                            StreamRequest
+	fallback, visual               bool
+	failures                       []string
+	host                           Host
+	system, base, key, model       string
+	guidance, criteria             []string
+	evidence                       []string
+	evidenceSeq, expired           int
+	previous                       map[int]bool
+	regressed                      []int
+	validReview                    bool
+	reviews, best, stale, tokens   int
 }
 
 func validCriterion(item string) bool {
@@ -116,7 +117,7 @@ func (v *verification) record(name, args, result string, err error) {
 	}
 }
 
-func (v *verification) check(ctx context.Context, answer string, tools []map[string]any, total *Usage) (feedback string, err error) {
+func (v *verification) check(ctx context.Context, answer string, total *Usage) (feedback string, err error) {
 	plan := len(v.criteria) == 0
 	phase, title := "plan", "Loop · 整理验收清单"
 	if !plan {
@@ -170,163 +171,47 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 			recent = append(recent, h.Role+": "+loopExcerpt(h.Content, 1200))
 		}
 	}
-	data, _ := json.Marshal(map[string]any{"deliveryReleased": v.delivering, "phase": phase, "request": v.req.Prompt, "recent": recent, "guidance": v.guidance, "criteria": v.criteria, "sources": sources, "failedAttempts": v.failures, "project": v.project})
-	messages := BuildAgentMessagesWithImages(nil, "", 0, string(data), v.req.VisionImages)
-	var schemas []map[string]any
-	allowed := map[string]bool{}
-	if !plan {
-		for _, schema := range tools {
-			fn, _ := schema["function"].(map[string]any)
-			name, _ := fn["name"].(string)
-			if (v.visual && name == "view_image") || name == "ls" || name == "read" || name == "grep" {
-				schemas = append(schemas, schema)
-				allowed[name] = true
-			}
-		}
+	data, _ := json.Marshal(map[string]any{"deliveryReleased": v.delivering, "phase": phase, "request": v.req.Prompt, "recent": recent, "guidance": v.guidance, "criteria": v.criteria, "sources": sources, "failedAttempts": v.failures})
+	raw, err := v.runSession(ctx, ev.CallId, string(data), sources, total)
+	if err != nil {
+		return "", err
 	}
-	// 每次复核都使用独立消息序列，绝不递归启动主工具循环。
-	reads := 0
-	imageCount := 0
-	if !plan && v.visual && v.window != "" && allowed["view_image"] {
-		for _, item := range v.criteria {
-			if strings.HasPrefix(item, "视觉：") {
-				if v.capture != nil {
-					img, e := v.capture(v.window)
-					if e != nil {
-						ev.Result += "自动截图失败：" + e.Error() + "\n"
-					} else {
-						img.Name = "I1 · 已授权窗口自动截图 · " + img.Name
-						next := append(messages, mediaAttachMessage([]VisionImage{img}))
-						if PayloadBytes(next) <= maxRequestPayloadBytes {
-							messages = next
-							imageCount = 1
-							sources["I1"] = img.Name
-							ev.Result += img.Name + "\n"
-						}
-					}
-				}
-				break
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
+	if plan {
+		var list []string
+		if json.Unmarshal([]byte(raw), &list) != nil || len(list) == 0 {
+			return "", fmt.Errorf("验收清单格式无效")
+		}
+		for i, item := range list {
+			if !validCriterion(item) {
+				return "", fmt.Errorf("验收项缺少验证类型或内容")
 			}
+			ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
 		}
-	}
-	ctx = context.WithValue(ctx, VisionCapableKey, v.visual)
-	for step := 0; step < 9; step++ {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
+		v.criteria = list
+		v.metrics = nil
+		v.delivering = false
+		v.previous = nil
+		v.regressed = nil
+		v.stale = 0
+		v.best = -1
 		if v.budget > 0 && v.tokens >= v.budget {
 			return "", fmt.Errorf("已达验收预算 %d tokens，请调整设置后继续", v.budget)
 		}
-		resp, e := StreamLLM(ctx, v.host.HTTPClient(), v.base, v.key, v.model, v.system, messages, schemas, v.req.Thinking, v.req.MaxOutputTokens, step, 0, StreamIdleTime, nil, nil, nil, nil, nil)
-		if e != nil {
-			return "", e
-		}
-		u := resp.Usage
-		v.host.Emit(StreamEvent{Kind: "usage", Tool: "loop_verify", ConvId: v.req.ConvId, RequestId: v.req.RequestId, Usage: &u})
-		if !resp.StreamDone && resp.FinishReason == "" {
-			return "", fmt.Errorf("验收响应中断")
-		}
-		v.tokens += u.PromptTokens + u.CompletionTokens
-		_ = v.save()
-		total.PromptTokens += u.PromptTokens
-		total.CompletionTokens += u.CompletionTokens
-		total.CacheHitTokens += u.CacheHitTokens
-		total.CacheMissTokens += u.CacheMissTokens
-		total.ReasoningTokens += u.ReasoningTokens
-		if resp.FinishReason == "length" {
-			return "", fmt.Errorf("验收输出被截断")
-		}
-		if len(resp.ToolCalls) > 0 {
-			msg := map[string]any{"role": "assistant", "content": resp.Content, "tool_calls": resp.ToolCalls}
-			if resp.Reasoning != "" {
-				msg["reasoning_content"] = resp.Reasoning
-			}
-			messages = append(messages, msg)
-			var images []VisionImage
-			for _, tc := range resp.ToolCalls {
-				name := tc.Function.Name
-				args := json.RawMessage(tc.Function.Arguments)
-				if !allowed[name] || reads >= 24 {
-					return "", fmt.Errorf("验收工具不允许或超过读取上限: %s", name)
-				}
-				tool, ok := v.host.FindTool(name)
-				if !ok || !tool.IsReadOnly(args) {
-					return "", fmt.Errorf("验收仅允许只读工具")
-				}
-				reads++
-				start := len(images)
-				if name == "view_image" && imageCount >= MaxAttachedImages {
-					return "", fmt.Errorf("本次视觉验收最多检查 %d 张图", MaxAttachedImages)
-				}
-				result, readErr := v.host.ExecuteTool(context.WithValue(ctx, AttachImagesKey, &images), name, args)
-				if name == "view_image" && readErr == nil && (len(images) != start+1 || images[start].DataURI == "") {
-					readErr = fmt.Errorf("未获得单张有效图片")
-				}
-				if readErr != nil {
-					images = images[:start]
-				}
-				result = loopExcerpt(result, 5000)
-				if readErr != nil {
-					result = "读取失败: " + readErr.Error()
-				} else {
-					id := fmt.Sprintf("V%d", reads)
-					if name == "view_image" {
-						imageCount++
-						id = fmt.Sprintf("I%d", imageCount)
-						images[start].Name = id + " · " + images[start].Name
-						ev.Result += loopExcerpt(images[start].Name, 240) + "\n"
-					}
-					sources[id] = result
-					result = id + ": " + result
-				}
-				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": result})
-			}
-			if len(images) > 0 {
-				messages = append(messages, mediaAttachMessage(images))
-				if PayloadBytes(messages) > maxRequestPayloadBytes {
-					return "", fmt.Errorf("验收图片超出请求预算，请缩小截图")
-				}
-			}
-			continue
-		}
-		raw := strings.TrimSpace(resp.Content)
-		raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
-		if plan {
-			var list []string
-			if json.Unmarshal([]byte(raw), &list) != nil || len(list) == 0 {
-				return "", fmt.Errorf("验收清单格式无效")
-			}
-			for i, item := range list {
-				if !validCriterion(item) {
-					return "", fmt.Errorf("验收项缺少验证类型或内容")
-				}
-				ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
-			}
-			v.criteria = list
-			v.metrics = nil
-			v.delivering = false
-			v.previous = nil
-			v.regressed = nil
-			v.stale = 0
-			v.best = -1
-			if v.budget > 0 && v.tokens >= v.budget {
-				return "", fmt.Errorf("已达验收预算 %d tokens，请调整设置后继续", v.budget)
-			}
-			return ev.Result, nil
-		}
-		var results []checkResult
-		if json.Unmarshal([]byte(raw), &results) != nil {
-			return "", fmt.Errorf("验收结果格式无效")
-		}
-		var report string
-		feedback, report, err = v.decide(results, sources)
-		ev.Result = report + ev.Result
-		if v.validReview {
-			snapshot = results
-		}
-		return feedback, err
+		return ev.Result, nil
 	}
-	return "", fmt.Errorf("验收超过只读检查轮数")
+	var results []checkResult
+	if json.Unmarshal([]byte(raw), &results) != nil {
+		return "", fmt.Errorf("验收结果格式无效")
+	}
+	var report string
+	feedback, report, err = v.decide(results, sources)
+	ev.Result = report + ev.Result
+	if v.validReview {
+		snapshot = results
+	}
+	return feedback, err
 }
 
 func (v *verification) decide(results []checkResult, sources map[string]string) (string, string, error) {
@@ -466,7 +351,7 @@ func (v *verification) measure(results []checkResult, sources map[string]string)
 	}
 	improved := false
 	for _, r := range results {
-		if r.Status != "FAIL" || !(strings.HasPrefix(r.Source, "E") || strings.HasPrefix(r.Source, "F")) {
+		if r.Status != "FAIL" || !(strings.HasPrefix(r.Source, "E") || strings.HasPrefix(r.Source, "V") || strings.HasPrefix(r.Source, "F")) {
 			continue
 		}
 		record := sources[r.Source]

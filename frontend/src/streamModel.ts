@@ -202,8 +202,9 @@ export const COMPACT_TOOL = 'compact_context';
 /** 交付类工具(show_files):它的附件由气泡尾部统一平铺,不算「过程性工具」 */
 export const SHOW_FILES_TOOL = 'show_files';
 
-function isVirtualTool(tool: string | undefined): boolean {
-  return tool === COMPACT_TOOL || tool === 'loop_verify';
+// 验收工具在气泡中可回看，但不是主模型发起的调用，不能参与续写历史。
+function isVirtualTool(ev: WailsStreamEvent): boolean {
+  return ev.tool === COMPACT_TOOL || ev.tool === 'loop_verify' || !!ev.callId?.startsWith('loop-tool-');
 }
 
 export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent): ReplyStreamModel {
@@ -286,7 +287,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
         ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
         ...(ev.args ? { args: ev.args } : {}),
         ...(ev.round !== undefined ? { round: ev.round } : {}),
-        ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
+        ...(isVirtualTool(ev) ? { virtual: true } : {}),
         status: 'running',
         time: nowTime(),
         ts: Date.now(),
@@ -312,7 +313,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
           tool: ev.tool || '',
           ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           ...(ev.round !== undefined ? { round: ev.round } : {}),
-          ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
+          ...(isVirtualTool(ev) ? { virtual: true } : {}),
           status: 'running',
           result: progress.text,
           progress,
@@ -347,6 +348,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
         if (s.type !== 'tool') return s;
         const merged = {
           ...s,
+          ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           status,
           result,
           resultChars,
@@ -370,7 +372,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
           tool: ev.tool || '',
           ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
           ...(ev.round !== undefined ? { round: ev.round } : {}),
-          ...(isVirtualTool(ev.tool) ? { virtual: true } : {}),
+          ...(isVirtualTool(ev) ? { virtual: true } : {}),
           status,
           result,
           resultChars,
@@ -421,10 +423,17 @@ export function replayEvents(events: WailsStreamEvent[], initialSegments: Seg[] 
 
 /** Loop 验收通过后，只让最后一次提交的答复进入后续对话，保留过程段供回看。 */
 function acceptedTextSegments(segs: Seg[]): Seg[] {
-  const last = segs[segs.length - 1];
+  // 验收卡在阶段开始时创建，后续工具段排在卡片之后。
+  let end = segs.length - 1;
+  while (end >= 0) {
+    const s = segs[end];
+    if (s.type !== 'tool' || !s.virtual || s.tool === 'loop_verify') break;
+    end--;
+  }
+  const last = segs[end];
   if (last?.type === 'tool' && last.tool === 'loop_verify' && last.status === 'done'
     && last.callId?.endsWith('-review')) {
-    for (let i = segs.length - 2; i >= 0; i--) {
+    for (let i = end - 1; i >= 0; i--) {
       if (segs[i].type === 'text') return [segs[i]];
     }
   }

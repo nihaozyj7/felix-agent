@@ -16,11 +16,23 @@ const api=createServer(async(req,res)=>{
  const payload=JSON.parse(body),msg=payload.messages.at(-1).content;
  let content;
  if(payload.model==='judge'){
-  const data=JSON.parse(msg);
-  if(data.phase==='plan'){plans++;content=['答复：回复 OK']}
-  else {reviews++;content=[{id:1,status:reviews===1?'FAIL':'PASS',detail:reviews===1?'fix-answer':'correct',source:'answer'}]}
+  if(payload.messages.at(-1).role==='tool'){
+   assert.match(msg,/V1/);assert.match(msg,/loop-check-ok/);
+   reviews++;
+   content=[{id:1,status:reviews===1?'FAIL':'PASS',detail:reviews===1?'fix-answer':'correct',source:'answer'},
+    {id:2,status:'PASS',detail:'command verified',source:'V1'}];
+  }else if(JSON.parse(msg).phase==='plan'){
+   plans++;content=['答复：回复 OK','实证：验证命令输出'];
+  }else{
+   const name=payload.tools.map(t=>t.function.name).find(n=>['pwsh','powershell','cmd','sh'].includes(n));
+   assert.ok(name,'验收未获得命令工具');
+   const tool_calls=[{index:0,id:'check',type:'function',function:{name,arguments:JSON.stringify({command:'echo loop-check-ok'})}}];
+   res.writeHead(200,{'Content-Type':'text/event-stream'});
+   return res.end(`data: ${JSON.stringify({choices:[{index:0,delta:{tool_calls},finish_reason:'tool_calls'}]})}\n\ndata: [DONE]\n\n`);
+  }
   content=JSON.stringify(content);
  }else{
+  assert.ok(!body.includes('loop-check-ok'),'验收过程串入主对话');
   main++; if(main===2){paused=body.includes('fix-answer');return}
   content=main===1?'wrong':'OK';
  }
@@ -39,7 +51,7 @@ function launch(resume){
  level.value='严格';level.dispatchEvent(new Event('change',{bubbles:true}));await wait(500);
  if(toggle.checked || level.value!=='严格')throw Error('Loop preset');
  toggle.click();await wait(200);
- const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'只回复 OK');t.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);document.querySelector('[aria-label="发送消息"]').click();await wait(3000);log();
+ const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'验证命令输出并只回复 OK');t.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);document.querySelector('[aria-label="发送消息"]').click();await wait(3000);log();
  })()`;
  exe=spawn(resolve('build/bin/felix.exe'),[],{env:{...process.env,APPDATA:dir,FELIX_SELFTEST_JS:js},stdio:'ignore'});
 }

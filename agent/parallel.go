@@ -39,7 +39,7 @@ type prefetchResult struct {
 //
 // 只有「参数级权限判定直接放行」的工具才会预取:任何需要用户确认的调用
 // 都必须回到主循环走确认流程,否则会出现「没问用户就已经执行」。
-func prefetchReadOnly(host Host, actx context.Context, convId, requestId string, round int, calls []ToolCall, cfg Config, disabled map[string]bool) map[string]chan prefetchResult {
+func prefetchReadOnly(host Host, actx context.Context, prefix, requestId string, round int, calls []ToolCall, cfg Config, disabled map[string]bool, offset int) map[string]chan prefetchResult {
 	if len(calls) < 2 {
 		return nil
 	}
@@ -61,7 +61,7 @@ func prefetchReadOnly(host Host, actx context.Context, convId, requestId string,
 		if allowed, _ := DecidePermissionArgs(tool, argsRaw, cfg, false); !allowed {
 			break
 		}
-		callId := fmt.Sprintf("stream-%d-%d", round, idx)
+		callId := fmt.Sprintf("%s-%d-%d", prefix, round, offset+idx)
 		ch := make(chan prefetchResult, 1)
 		out[tc.ID] = ch
 		go func(callId, name string, argsRaw json.RawMessage) {
@@ -80,6 +80,5 @@ func prefetchReadOnly(host Host, actx context.Context, convId, requestId string,
 	if len(out) == 0 {
 		return nil
 	}
-	_ = convId
 	return out
 }

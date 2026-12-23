@@ -1158,7 +1158,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <div class="inline-flex flex-none h-6 items-center rounded-ctrl border"
         :class="loopMode ? 'border-status text-status' : 'border-border text-text'">
         <label class="inline-flex h-full items-center gap-1.5 px-1.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"
-          title="仅当前对话，从下一次请求生效。独立验收并自动修复，会额外消耗模型额度。">
+          title="仅当前对话，从下一次请求生效。验收 Agent 可按对话权限调用工具和执行命令，发现问题交回主 Agent 修复。会额外消耗模型额度。">
           <input type="checkbox" aria-label="Loop" class="w-3 h-3 m-0 cursor-pointer" style="accent-color: var(--status)"
             :checked="loopMode" @change="onLoopChange(($event.target as HTMLInputElement).checked)" />
           Loop

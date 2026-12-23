@@ -47,13 +47,13 @@ func TestPrefetchStopsAtNonReadOnly(t *testing.T) {
 		exec:  func(ctx context.Context, name string, args json.RawMessage) (string, error) { return name, nil },
 	}
 	// write 开头的轮次:后面的 read 不能被预取(否则会抢在 write 之前执行)
-	got := prefetchReadOnly(h, context.Background(), "c", "r", 0, makeCalls("write", "read", "read"), Config{PermissionMode: "auto"}, nil)
+	got := prefetchReadOnly(h, context.Background(), "c", "r", 0, makeCalls("write", "read", "read"), Config{PermissionMode: "auto"}, nil, 0)
 	if len(got) != 0 {
 		t.Fatalf("write 之后的 read 不应被预取, got %d", len(got))
 	}
 	// read, write, read:只预取队首连续的那 1 个 read
 	calls := makeCalls("read", "write", "read")
-	got2 := prefetchReadOnly(h, context.Background(), "c", "r", 0, calls, Config{PermissionMode: "auto"}, nil)
+	got2 := prefetchReadOnly(h, context.Background(), "c", "r", 0, calls, Config{PermissionMode: "auto"}, nil, 0)
 	if len(got2) != 1 {
 		t.Fatalf("应只预取队首 1 个 read, got %d", len(got2))
 	}

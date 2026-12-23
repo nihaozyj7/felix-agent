@@ -314,7 +314,7 @@ func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, l
 // Run 执行一轮 agent 对话(工具调用循环),通过 host.Emit 推送过程事件。
 // ws 为当前对话工作区(宿主解析后传入);结束时发 done 或 error。
 func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
-	e.runWith(e.host, req, cfg, ws, baseURL, apiKey, model)
+	e.runWith(e.host, req, cfg, ws, baseURL, apiKey, model, nil)
 }
 
 // RunWith 用指定宿主执行一轮对话(引擎自带的取消表与引导表照常复用)。
@@ -323,7 +323,7 @@ func (e *Engine) Run(req StreamRequest, cfg Config, ws string, baseURL, apiKey, 
 // 取消它、InjectGuidance(convId) 给它投递来信,而事件、工具集与权限询问走它自己的
 // 宿主适配 —— 否则协同 agent 的流式事件会推进主对话的气泡。
 func (e *Engine) RunWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
-	e.runWith(host, req, cfg, ws, baseURL, apiKey, model)
+	e.runWith(host, req, cfg, ws, baseURL, apiKey, model, nil)
 }
 
 /* emitTerminal 发终态事件(done / error),并把「已经没机会被消费」的引导搭在事件上
@@ -340,7 +340,7 @@ func (e *Engine) emitTerminal(host Host, req StreamRequest, ev StreamEvent) {
 }
 
 // runWith 是 Run / RunWith 的共同实现(host 为本轮使用的宿主)。
-func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string) {
+func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, baseURL, apiKey, model string, review *reviewSession) {
 	// 组装工具 schema:内置 + MCP(已连接),过滤禁用的工具
 	disabled := map[string]bool{}
 	for _, d := range cfg.DisabledTools {
@@ -354,6 +354,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	e.mu.Lock()
 	e.streams[req.RequestId] = cancel
 	// 对话 → 正在运行的请求:引导注入按对话寻址(前端只持有对话 id)
@@ -381,10 +382,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		}
 	}()
 
-	// 上下文
+	// 上下文。验收会话只代理事件，工具仍通过真实宿主访问后台任务、协同等能力。
 	system := BuildAgentSystem(cfg, ws, host)
+	toolHost := host
+	callPrefix := "stream"
+	if review != nil {
+		system += "\n\n" + review.gate.system
+		toolHost = review.Host
+		callPrefix = review.prefix
+	}
 	actx := context.WithValue(ctx, WorkspaceKey, ws)
-	actx = context.WithValue(actx, HostKey, host)
+	actx = context.WithValue(actx, HostKey, toolHost)
 	actx = context.WithValue(actx, ConvIdKey, req.ConvId)
 	actx = context.WithValue(actx, ChangedFilesKey, &[]string{}) // 本次写操作变更的文件
 	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
@@ -412,6 +420,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		tools = host.ToolSchemas(disabled, model)
 	} else {
 		SetCompactToolSchemas(false)
+	}
+	if review != nil {
+		review.setTools(tools)
 	}
 	fixedTokens := estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
 	// 输出预留与可发送消息预算(见函数注释)。
@@ -480,7 +491,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 	var gate *verification
 	if req.LoopMode {
-		gate = &verification{capture: cfg.LoopCapture, persist: cfg.LoopPersist, window: cfg.LoopWindow, workspace: ws, roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget, req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
+		gate = &verification{
+			cfg: cfg, parent: e, persist: cfg.LoopPersist, workspace: ws,
+			roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget,
+			req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey,
+		}
 	}
 	failReview := func(err error) {
 		if ctx.Err() != nil {
@@ -498,6 +513,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		messages = append(messages, map[string]any{"role": "user", "content": note})
 	}
 	for round := 0; ; round++ {
+		if review != nil && review.shouldStop() {
+			return
+		}
 		roundStart := time.Now()
 		roundMsgStart = append(roundMsgStart, len(messages))
 		// 运行中切换模型:用户在模型下拉里换模型后,下一次模型请求立即改用新模型
@@ -538,30 +556,21 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			}
 		}
 		if gate != nil {
-			gate.model, gate.req.MaxOutputTokens = model, maxOutputTokens
-			gate.fallback = false
-			if cfg.LoopModel != "" && cfg.LoopModel != model {
-				if len(req.VisionImages) > 0 && !slices.Contains(cfg.VisionModels, cfg.LoopModel) {
-					gate.fallback = true
-				} else {
-					gate.model, gate.req.MaxOutputTokens = cfg.LoopModel, cfg.LoopOutput
-				}
-			}
-			gate.visual = slices.Contains(cfg.VisionModels, gate.model)
 			if gate.reviews >= gate.maxRounds() || (gate.budget > 0 && gate.tokens >= gate.budget) {
 				failReview(fmt.Errorf("已达验收次数或预算上限，请调整 Loop 设置后继续"))
 				return
 			}
 			if len(gate.criteria) == 0 {
-				list, err := gate.check(actx, "", tools, &totalUsage)
+				gate.selectModel(model, ctxLimit, maxOutputTokens)
+				list, err := gate.check(actx, "", &totalUsage)
+				if e.hasGuidance(req.RequestId) {
+					continue
+				}
 				if err != nil {
 					failReview(err)
 					return
 				}
 				messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，标为实证：交付：的操作等待内部交付放行，先完成其余要求；不重复已成功的发布等外部操作]\n" + list})
-				if e.hasGuidance(req.RequestId) {
-					continue
-				}
 			}
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
@@ -787,7 +796,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					markAtt()
 					attTools++
 					host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-						CallId: fmt.Sprintf("stream-%d-%d", round, index), Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
+						CallId: fmt.Sprintf("%s-%d-%d", callPrefix, round, index), Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
 				},
 				// 工具参数增量:前端拿它把参数算进「本次请求速度」的分子。
 				// 参数是模型输出的大头之一(write 整文件正文、长 JSON),不算进去
@@ -945,6 +954,21 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			return
 		}
 
+		if review != nil {
+			if !resp.StreamDone && resp.FinishReason == "" {
+				review.err = fmt.Errorf("验收响应中断")
+				return
+			}
+			if len(resp.ToolCalls) == 0 {
+				// 只解析最后一轮，不能把工具调用前的说明拼进 JSON。
+				review.output = resp.Content
+				return
+			}
+			if review.shouldStop() {
+				return
+			}
+		}
+
 		// 无工具调用 → 可能结束
 		if len(resp.ToolCalls) == 0 {
 			closeTextSeg()
@@ -961,11 +985,8 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					return
 				}
 				var reviewErr error
-				reviewTools := tools
-				if gate.model != model {
-					reviewTools = host.ToolSchemas(disabled, gate.model)
-				}
-				feedback, reviewErr = gate.check(actx, resp.Content, reviewTools, &totalUsage)
+				gate.selectModel(model, ctxLimit, maxOutputTokens)
+				feedback, reviewErr = gate.check(actx, resp.Content, &totalUsage)
 				if ctx.Err() != nil {
 					return
 				}
@@ -1034,17 +1055,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。
 		prefetched := map[string]chan prefetchResult{}
 		for idx, tc := range resp.ToolCalls {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || (review != nil && review.shouldStop()) {
 				return
 			}
 			// 只预取「从当前调用开始、连续的一段」只读调用:前面的写/命令
 			// 已经按顺序执行完,不会让后面的 read 抢到它前面。
 			if _, ok := prefetched[tc.ID]; !ok && parallelSafeTool(tc.Function.Name) {
-				for id, ch := range prefetchReadOnly(host, actx, req.ConvId, req.RequestId, round, resp.ToolCalls[idx:], cfg, disabled) {
+				for id, ch := range prefetchReadOnly(host, actx, callPrefix, req.RequestId, round, resp.ToolCalls[idx:], cfg, disabled, idx) {
 					prefetched[id] = ch
 				}
 			}
-			callId := fmt.Sprintf("stream-%d-%d", round, idx)
+			callId := fmt.Sprintf("%s-%d-%d", callPrefix, round, idx)
 			toolName := tc.Function.Name
 			argsRaw := json.RawMessage(tc.Function.Arguments)
 			if len(argsRaw) == 0 || string(argsRaw) == "null" {
@@ -1095,10 +1116,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if outsideTarget != "" && !confirmed {
 				allowed, why = false, "outside"
 			}
-			delivery := gate != nil && deliveryOperation(toolName, cfg.ShellName, argsRaw)
-			if delivery && !gate.delivering && gate.hasDelivery() {
+			delivery := (gate != nil || review != nil) && deliveryOperation(toolName, cfg.ShellName, argsRaw)
+			if delivery && (review != nil || (!gate.delivering && gate.hasDelivery())) {
 				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId, Tool: toolName, Error: "Loop 尚未放行交付"})
-				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": "Loop 尚未放行交付，请先提交实现成果供验收，勿绕过。"})
+				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": "Loop 尚未放行交付，交付操作仅由主 Agent 获准后执行，勿绕过。"})
 				continue
 			}
 			if delivery && (allowed || why == "ask" || why == "always" || why == "outside") {
@@ -1148,6 +1169,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
 			}
 			execStart := time.Now()
+			imageStart := len(roundImages)
 			var result string
 			var err error
 			if ch, ok := prefetched[tc.ID]; ok {
@@ -1176,6 +1198,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				ev.Error = err.Error()
 				ev.Result = "错误: " + err.Error()
 			}
+			evidencePrefix := ""
+			if review != nil {
+				roundImages, evidencePrefix = review.collect(tool, toolName, argsRaw, &ev, roundImages, imageStart)
+			}
 			host.Emit(ev)
 			// 回填给模型的工具结果:价值分级 + 落盘 + 预览
 			feedText := result
@@ -1183,13 +1209,14 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				feedText = ev.Result
 			}
 			if gate != nil {
-				if !tool.IsReadOnly(argsRaw) && toolName != "plan" && toolName != "ask_user" && toolName != "memory" {
+				if affectsEvidence(tool, toolName, argsRaw) {
 					gate.invalidateWrite(toolName, argsRaw)
 				}
 				gate.record(toolName, string(argsRaw), feedText, err)
 				_ = gate.save()
 			}
 			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
+			feedContent = evidencePrefix + feedContent
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
 			})

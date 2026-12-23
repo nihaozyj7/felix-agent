@@ -64,7 +64,7 @@ func TestPrefetchReadOnlyConcurrent(t *testing.T) {
 	e := NewEngine(h)
 	calls := makeCalls("read", "grep", "ls")
 	start := time.Now()
-	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, calls, Config{PermissionMode: "auto"}, nil)
+	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, calls, Config{PermissionMode: "auto"}, nil, 0)
 	elapsed := time.Since(start)
 
 	if len(got) != 3 {
@@ -96,7 +96,7 @@ func TestPrefetchSkipsNonReadOnly(t *testing.T) {
 	}
 	e := NewEngine(h)
 	// write 在 auto 模式下也是 allowed,但它不是 parallelSafeTools 成员
-	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read", "write", "unknown"), Config{PermissionMode: "auto"}, nil)
+	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read", "write", "unknown"), Config{PermissionMode: "auto"}, nil, 0)
 	if len(got) != 1 {
 		t.Fatalf("只有 read 应被预取, got %d", len(got))
 	}
@@ -112,7 +112,7 @@ func TestPrefetchSkippedWhenSingle(t *testing.T) {
 		exec:  func(ctx context.Context, name string, args json.RawMessage) (string, error) { return "", nil },
 	}
 	e := NewEngine(h)
-	if got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read"), Config{PermissionMode: "auto"}, nil); got != nil {
+	if got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read"), Config{PermissionMode: "auto"}, nil, 0); got != nil {
 		t.Fatalf("单调用不应预取, got %v", got)
 	}
 }
@@ -124,7 +124,7 @@ func TestPrefetchSkipsDisabled(t *testing.T) {
 		exec:  func(ctx context.Context, name string, args json.RawMessage) (string, error) { return "", nil },
 	}
 	e := NewEngine(h)
-	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read", "ls"), Config{PermissionMode: "auto"}, map[string]bool{"ls": true})
+	got := prefetchReadOnly(e.host, context.Background(), "c1", "r1", 0, makeCalls("read", "ls"), Config{PermissionMode: "auto"}, map[string]bool{"ls": true}, 0)
 	if len(got) != 1 {
 		t.Fatalf("禁用的 ls 不应预取, got %d", len(got))
 	}

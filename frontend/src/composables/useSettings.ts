@@ -29,7 +29,6 @@ export const DEFAULT_SETTINGS: Settings = {
   visionModels: [],
   visionHelperModel: '',
   compactModel: '',
-  loopWindow: '',
   loopRounds: DEFAULT_LOOP_LEVEL.loopRounds,
   loopStall: DEFAULT_LOOP_LEVEL.loopStall,
   loopBudget: DEFAULT_LOOP_LEVEL.loopBudget,

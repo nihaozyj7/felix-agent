@@ -64,3 +64,12 @@ func hasAny(s string, candidates ...string) bool {
 	}
 	return false
 }
+
+func TestLoopReviewPromptContract(t *testing.T) {
+	p := builtinPromptDefault("loop_verify")
+	for _, token := range []string{"plan", "review", "deliveryReleased", "PASS", "FAIL", "BLOCKED", "UNVERIFIED", "实证：交付：", "视觉：", "答复："} {
+		if !strings.Contains(p, token) {
+			t.Errorf("Loop 验收提示缺少协议字段 %s", token)
+		}
+	}
+}
