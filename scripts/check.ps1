@@ -39,6 +39,37 @@ if ($bad.Count -gt 0) {
   Write-Host 'gofmt 通过'
 }
 
+Write-Host '== 图标(防 appicon 被 Wails 模板默认图顶替) =='
+# wails build 在 build/appicon.png 缺失时会悄悄把模板自带的默认图(白底 W)写回工程;
+# 平时看不出,等哪天 icon.ico 缺失被重新生成,图标就变成那枚糊的 W。这里提前拦。
+$wailsDefaultAppicon = '28332a3b130d1970d208e40b7ab2c84f9ead10199f8c058e08e07fe21fe7ea49'
+$appicon = Join-Path $root 'build/appicon.png'
+if (-not (Test-Path $appicon)) {
+  Write-Host '  build/appicon.png 不存在(换 logo 后请补源图并跑 python scripts/make-icon.py)' -ForegroundColor Yellow
+  $fail = 1
+} elseif ((Get-FileHash $appicon -Algorithm SHA256).Hash.ToLower() -eq $wailsDefaultAppicon) {
+  Write-Host '  build/appicon.png 是 Wails 模板默认图(W 徽标):多半是文件缺失时被 wails build 写回,真 logo 被顶掉了;换回源图后跑 python scripts/make-icon.py' -ForegroundColor Yellow
+  $fail = 1
+} else {
+  Write-Host 'appicon 不是 Wails 模板默认图'
+}
+
+Write-Host '== MinGW 全局默认清单(防 .rsrc 被别的工程污染) =='
+# 文本编辑器工程曾把 MinGW 的 default-manifest.o 换成自己的 editor.rc(记事本图标 + 30 个文件类型图标);
+# GCC specs 每次外部链接都会带上它,ld 合并 .rsrc 失败后把本工程的 icon.ico / 清单整块丢掉,exe 图标就变成别的图。
+$gcc = Get-Command gcc -ErrorAction SilentlyContinue
+$manifestObj = if ($gcc) { Join-Path (Split-Path -Parent (Split-Path -Parent $gcc.Source)) 'x86_64-w64-mingw32\lib\default-manifest.o' } else { '' }
+if ($manifestObj -and (Test-Path $manifestObj)) {
+  if (((& objdump -h $manifestObj 2>$null) -join "`n") -match '\.rsrc') {
+    Write-Host "  $manifestObj 里有 .rsrc(被别的工程顶替过):重做 gcc -c scripts/mingw-empty-default-manifest.c -o $manifestObj" -ForegroundColor Yellow
+    $fail = 1
+  } else {
+    Write-Host 'default-manifest.o 无 .rsrc,正常'
+  }
+} else {
+  Write-Host '未找到 MinGW default-manifest.o,跳过'
+}
+
 Write-Host '== go vet =='
 & go vet ./...
 if ($LASTEXITCODE -ne 0) { $fail = 1 }
