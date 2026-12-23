@@ -491,10 +491,13 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 	var gate *verification
 	if req.LoopMode {
+		loopRounds := loopRoundsForLevel(cfg.LoopLevel)
 		gate = &verification{
 			cfg: cfg, parent: e, persist: cfg.LoopPersist, workspace: ws,
-			roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget,
-			req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey,
+			roundLimit: loopRounds,
+			req:        req, host: host,
+			system: cfg.prompt("loop_verify", map[string]any{"Level": cfg.LoopLevel, "Rounds": loopRounds}),
+			base:   baseURL, key: apiKey,
 		}
 	}
 	failReview := func(err error) {
@@ -555,12 +558,12 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
 			}
 		}
-		if gate != nil {
-			if gate.reviews >= gate.maxRounds() || (gate.budget > 0 && gate.tokens >= gate.budget) {
-				failReview(fmt.Errorf("已达验收次数或预算上限，请调整 Loop 设置后继续"))
-				return
+		if gate != nil && !gate.released {
+			if gate.reviews >= gate.maxRounds() {
+				gate.released = true
+				_ = gate.save()
 			}
-			if len(gate.criteria) == 0 {
+			if !gate.released && len(gate.criteria) == 0 {
 				gate.selectModel(model, ctxLimit, maxOutputTokens)
 				list, err := gate.check(actx, "", &totalUsage)
 				if e.hasGuidance(req.RequestId) {
@@ -1117,7 +1120,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				allowed, why = false, "outside"
 			}
 			delivery := (gate != nil || review != nil) && deliveryOperation(toolName, cfg.ShellName, argsRaw)
-			if delivery && (review != nil || (!gate.delivering && gate.hasDelivery())) {
+			if delivery && (review != nil || (gate != nil && !gate.released && !gate.delivering && gate.hasDelivery())) {
 				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId, Tool: toolName, Error: "Loop 尚未放行交付"})
 				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": "Loop 尚未放行交付，交付操作仅由主 Agent 获准后执行，勿绕过。"})
 				continue

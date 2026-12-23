@@ -4,34 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 )
 
 // 每次请求独占，清单与工具证据不随主上下文压缩。
 type verification struct {
-	cfg                            Config
-	parent                         *Engine
-	persist                        func([]byte) error
-	workspace                      string
-	refs                           []fileRef
-	lastChecks                     []checkResult
-	roundLimit, stallLimit, budget int
-	delivering                     bool
-	metrics                        map[int]failureMetric
-	req                            StreamRequest
-	fallback, visual               bool
-	failures                       []string
-	host                           Host
-	system, base, key, model       string
-	guidance, criteria             []string
-	evidence                       []string
-	evidenceSeq, expired           int
-	previous                       map[int]bool
-	regressed                      []int
-	validReview                    bool
-	reviews, best, stale, tokens   int
+	cfg                      Config
+	parent                   *Engine
+	persist                  func([]byte) error
+	workspace                string
+	refs                     []fileRef
+	lastChecks               []checkResult
+	roundLimit               int
+	delivering               bool
+	released                 bool
+	req                      StreamRequest
+	fallback, visual         bool
+	failures                 []string
+	host                     Host
+	system, base, key, model string
+	guidance, criteria       []string
+	evidence                 []string
+	evidenceSeq, expired     int
+	previous                 map[int]bool
+	regressed                []int
+	validReview              bool
+	reviews, tokens          int
 }
 
 func validCriterion(item string) bool {
@@ -46,6 +44,7 @@ func (v *verification) resume(raw string) (string, error) {
 		Guidance, Criteria          []string
 		Checks                      []checkResult
 		Round, Tokens, Seq, Expired int
+		Released                    bool
 	}
 	if raw != "" && json.Unmarshal([]byte(raw), &cp) != nil {
 		return "", fmt.Errorf("无法恢复 Loop：检查点损坏")
@@ -61,6 +60,7 @@ func (v *verification) resume(raw string) (string, error) {
 	}
 	note := "[Loop 中断恢复：交付项等待重新放行，先检查当前成果，重新收集证据，不重复已成功的发布等外部操作]\n" + v.req.Prompt + "\n" + strings.Join(v.guidance, "\n")
 	v.reviews, v.tokens, v.evidenceSeq, v.expired = cp.Round, cp.Tokens, cp.Seq, cp.Expired
+	v.released = cp.Released
 	if len(cp.Criteria) == 0 {
 		return note, nil
 	}
@@ -73,7 +73,6 @@ func (v *verification) resume(raw string) (string, error) {
 	v.lastChecks = cp.Checks
 	v.criteria = cp.Criteria
 	v.previous = map[int]bool{}
-	v.best = -1
 
 	for _, c := range cp.Checks {
 		if c.Status == "PASS" {
@@ -145,7 +144,7 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 			ev.Result += "检查点保存失败：" + saveErr.Error() + "\n"
 		}
 		if len(v.criteria) > 0 && (plan || snapshot != nil) {
-			payload, _ := json.Marshal(map[string]any{"limit": v.maxRounds(), "budget": v.budget, "request": v.req.Prompt, "guidance": v.guidance, "tokens": v.tokens, "seq": v.evidenceSeq, "criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
+			payload, _ := json.Marshal(map[string]any{"limit": v.maxRounds(), "request": v.req.Prompt, "guidance": v.guidance, "tokens": v.tokens, "seq": v.evidenceSeq, "criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews, "released": v.released})
 			ev.LoopReport = string(payload)
 		}
 		ev.Result += fmt.Sprintf("\n本阶段 %d tokens · Loop 合计 %d tokens", v.tokens-before, v.tokens)
@@ -190,15 +189,10 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 			ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
 		}
 		v.criteria = list
-		v.metrics = nil
 		v.delivering = false
+		v.released = false
 		v.previous = nil
 		v.regressed = nil
-		v.stale = 0
-		v.best = -1
-		if v.budget > 0 && v.tokens >= v.budget {
-			return "", fmt.Errorf("已达验收预算 %d tokens，请调整设置后继续", v.budget)
-		}
 		return ev.Result, nil
 	}
 	var results []checkResult
@@ -281,44 +275,18 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 	if issues == "" {
 		return "", report, nil
 	}
-	progress := v.measure(results, sources)
-	if passed > v.best || (progress && passed == v.best && len(regressed) == 0) {
-		v.best = passed
-		v.stale = 0
-	} else {
-		v.stale++
-	}
 	if blocked {
 		return "", report, fmt.Errorf("需要用户介入：%s", issues)
 	}
-	if v.budget > 0 && v.tokens >= v.budget {
-		return "", report, fmt.Errorf("已达验收预算 %d tokens：%s", v.budget, issues)
-	}
-	if v.reviews >= v.maxRounds() {
-		return "", report, fmt.Errorf("达到 %d 次验收上限：%s", v.maxRounds(), issues)
-	}
 	if pending && ready && !v.delivering {
 		v.delivering = true
-		v.stale = 0
 		return "交付放行：仅执行原要求中尚未完成的交付项，先检查实际状态，勿重复操作。\n" + delivery, report + "\n进入交付阶段", nil
 	}
-	if !ready {
+	if !ready && pending {
 		v.delivering = false
-		if pending {
-			issues = "暂缓交付，仅修复以下问题：\n" + repairs
-		}
+		issues = "暂缓交付，仅修复以下问题：\n" + repairs
 	}
-	limit := v.stallLimit
-	if limit <= 0 {
-		limit = 3
-	}
-	limit = min(limit, 30)
-	if v.stale >= limit {
-		return "", report, fmt.Errorf("连续 %d 次无可核实进展：%s", limit, issues)
-	}
-	if v.stale >= limit-1 && v.stale > 0 {
-		issues += "请更换解决方案。"
-	}
+	// 轮次只决定还要不要再检查，不限制验收模型的 token 用量。
 	return issues, report, nil
 }
 
@@ -332,55 +300,7 @@ func (v *verification) invalidate() {
 
 func (v *verification) maxRounds() int {
 	if v.roundLimit <= 0 {
-		return 12
+		return 1
 	}
-	return min(v.roundLimit, 100)
-}
-
-type failureMetric struct {
-	command, unit string
-	count         int
-}
-
-var failureCount = regexp.MustCompile(`(?i)\b([0-9]+)\s+(errors?|failed)\b`)
-
-// 只比较同一项、同一命令、同类计数的历史最低值，往复波动不算进展。
-func (v *verification) measure(results []checkResult, sources map[string]string) bool {
-	if v.metrics == nil {
-		v.metrics = map[int]failureMetric{}
-	}
-	improved := false
-	for _, r := range results {
-		if r.Status != "FAIL" || !(strings.HasPrefix(r.Source, "E") || strings.HasPrefix(r.Source, "V") || strings.HasPrefix(r.Source, "F")) {
-			continue
-		}
-		record := sources[r.Source]
-		if strings.HasPrefix(r.Source, "F") {
-			idx, err := strconv.Atoi(r.Source[1:])
-			if err != nil || idx < 1 || idx > len(v.failures) {
-				continue
-			}
-			record = v.failures[idx-1]
-		}
-		command, out, ok := strings.Cut(record, " → ")
-		if !ok || strings.Contains(command, "…[截断]") {
-			continue
-		}
-		matches := failureCount.FindAllStringSubmatch(out, 2)
-		if len(matches) != 1 {
-			continue
-		}
-		n, err := strconv.Atoi(matches[0][1])
-		if err != nil || n <= 0 {
-			continue
-		}
-		unit := strings.TrimSuffix(strings.ToLower(matches[0][2]), "s")
-		old, known := v.metrics[r.ID]
-		if known && (command != old.command || unit != old.unit || n >= old.count) {
-			continue
-		}
-		improved = improved || known
-		v.metrics[r.ID] = failureMetric{command, unit, n}
-	}
-	return improved
+	return min(v.roundLimit, 5)
 }

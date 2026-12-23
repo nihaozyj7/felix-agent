@@ -54,10 +54,10 @@ type Settings struct {
 	// 硬约束:它的上下文窗口必须 ≥ 当前对话模型窗口——压缩要把被压内容整段读进来,
 	// 小窗口模型反而更慢更依赖分段。不满足时自动回退当前对话模型(见
 	// resolveCompactionModel),不是静默选用。候选集限定为 Models。
-	CompactModel  string `json:"compactModel"`
-	LoopRounds    int    `json:"loopRounds"`
-	LoopStall     int    `json:"loopStall"`
-	LoopBudget    int    `json:"loopBudget"`
+	CompactModel string `json:"compactModel"`
+	// LoopLevel 为 fast/standard/strict。验收轮次由档位固定推导，不设 token 预算。
+	LoopLevel     string `json:"loopLevel"`
+	LoopRounds    int    `json:"loopRounds"`    // 旧配置兼容/展示，保存时与 LoopLevel 同步
 	LoopModel     string `json:"loopModel"`     // 空值跟随当前对话模型
 	Theme         string `json:"theme"`         // "dark" | "light"
 	FontFamily    string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
@@ -161,6 +161,8 @@ func defaultSettings() Settings {
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
 		CompressThreshold: 70,
+		LoopLevel:         "fast",
+		LoopRounds:        1,
 		NotifyVolume:      100,
 		Models:            []string{},
 		VisionModels:      []string{},
@@ -303,11 +305,40 @@ func normalizeDisplaySettings(cfg *Settings) {
 	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
 		cfg.CompressThreshold = 70
 	}
+	// Loop 档位是固定协议:旧版本的 5/12/30 轮配置只用于一次性迁移。
+	// 旧 settings.json 在 defaults 合并后会带上 fast，因此即使 loopLevel 缺失也要看旧轮次。
+	if cfg.LoopLevel == "fast" && (cfg.LoopRounds == 12 || cfg.LoopRounds == 30) {
+		cfg.LoopLevel = ""
+	}
+	switch cfg.LoopLevel {
+	case "fast", "standard", "strict":
+	default:
+		switch cfg.LoopRounds {
+		case 12:
+			cfg.LoopLevel = "standard"
+		case 30:
+			cfg.LoopLevel = "strict"
+		default:
+			cfg.LoopLevel = "fast"
+		}
+	}
+	cfg.LoopRounds = loopRoundsForLevel(cfg.LoopLevel)
 	// 提示音响度:20~150 之间有效;0(旧配置缺字段)与越界值回退标准音量 100
 	if cfg.NotifyVolume < 20 || cfg.NotifyVolume > 150 {
 		cfg.NotifyVolume = 100
 	}
 	normalizeModelContexts(cfg)
+}
+
+func loopRoundsForLevel(level string) int {
+	switch level {
+	case "standard":
+		return 2
+	case "strict":
+		return 5
+	default:
+		return 1
+	}
 }
 
 // normalizeModelContexts 清理按模型上下文配置:只保留 models 中实际存在的模型

@@ -54,7 +54,7 @@ func TestLoopVerification(t *testing.T) {
 			fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", b)
 		}))
 		h := &verificationHost{}
-		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{LoopModel: "reviewer", CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
+		NewEngine(h).Run(StreamRequest{LoopMode: enabled, Prompt: "question", RequestId: "r", ConvId: "c"}, Config{LoopLevel: "standard", LoopModel: "reviewer", CompressThreshold: 70, PromptFunc: func(string, string, map[string]any) string { return "system" }}, t.TempDir(), server.URL, "key", "model")
 		server.Close()
 		var stages []string
 		for _, ev := range h.events {
@@ -93,7 +93,7 @@ func TestVerificationFailureNotEvidence(t *testing.T) {
 }
 
 func TestVerificationRejectsInvalid(t *testing.T) {
-	v := verification{criteria: []string{"a", "b"}, best: -1}
+	v := verification{criteria: []string{"a", "b"}}
 	ok := checkResult{1, "PASS", "answer", "verified"}
 	sources := map[string]string{"answer": "text"}
 	for _, items := range [][]checkResult{{ok}, {ok, ok}, {ok, {2, "PASS", "V3", "fake"}}, {ok, {2, "BLOCKED", "", "missing"}}, {ok, {2, "unknown", "", "bad"}}} {
@@ -105,16 +105,13 @@ func TestVerificationRejectsInvalid(t *testing.T) {
 	if feedback, _, err := artifact.decide([]checkResult{ok}, sources); feedback == "" || err != nil {
 		t.Fatal("不能仅凭模型声明判定实证通过")
 	}
-	v.best = -1
-	for n := 0; n < 4; n++ {
-		feedback, _, err := v.decide([]checkResult{ok, {2, "UNVERIFIED", "", "test"}}, sources)
-		if (n < 3 && (err != nil || feedback == "")) || (n == 3 && err == nil) {
-			t.Fatalf("停滞检测 %d: %v", n, err)
-		}
+	feedback, _, err := v.decide([]checkResult{ok, {2, "UNVERIFIED", "", "test"}}, sources)
+	if err != nil || feedback == "" {
+		t.Fatalf("失败项应返回修复反馈: %v", err)
 	}
 }
 func TestVerificationRegressionAndExpiry(t *testing.T) {
-	v := verification{criteria: []string{"实证：a", "实证：b"}, best: -1}
+	v := verification{criteria: []string{"实证：a", "实证：b"}}
 	v.record("read", "{}", "old", nil)
 	v.invalidate()
 	v.record("edit", "{}", "new", nil)
@@ -174,7 +171,7 @@ func TestLoopVisualResume(t *testing.T) {
 	}))
 	defer server.Close()
 	h := &visualHost{}
-	v := verification{cfg: Config{CompressThreshold: 70, VisionModels: []string{"reviewer"}}, visual: true, host: h, base: server.URL, model: "reviewer", system: "system"}
+	v := verification{cfg: Config{CompressThreshold: 70, VisionModels: []string{"reviewer"}}, roundLimit: 5, visual: true, host: h, base: server.URL, model: "reviewer", system: "system"}
 	note, err := v.resume(`{"request":"original","guidance":["update"],"criteria":["视觉：效果"],"round":2,"seq":5,"checks":[{"id":1,"status":"PASS"}]}`)
 	if err != nil || !strings.Contains(note, "update") || !v.previous[1] || v.evidenceSeq != 5 || len(v.evidence) != 0 {
 		t.Fatal(note, err)
@@ -194,34 +191,23 @@ func TestLoopVisualResume(t *testing.T) {
 }
 
 func TestLoopProgressLimitsAndRelease(t *testing.T) {
-	v := verification{criteria: []string{"实证：测试", "实证：交付：推送"}, best: -1, stallLimit: 2}
+	v := verification{criteria: []string{"实证：测试", "实证：交付：推送"}}
 	rows := []checkResult{{1, "FAIL", "F1", "测试失败"}, {2, "UNVERIFIED", "", "等待"}}
-	for i, count := range []string{"128 errors", "36 errors", "8 errors", "1 error", "8 errors", "1 error"} {
-		v.failures = []string{"sh test → " + count}
-		_, _, err := v.decide(rows, nil)
-		if (err != nil) != (i == 5) || v.delivering {
-			t.Fatalf("step %d: %v", i, err)
-		}
+	feedback, _, err := v.decide(rows, nil)
+	if err != nil || feedback == "" || v.delivering {
+		t.Fatal(feedback, err)
 	}
 	rows[0] = checkResult{1, "PASS", "E1", "测试通过"}
 	sources := map[string]string{"E1": "ok"}
-	feedback, _, err := v.decide(rows, sources)
+	feedback, _, err = v.decide(rows, sources)
 	if err != nil || !v.delivering || feedback == "" {
 		t.Fatal(feedback, err)
 	}
-	v.reviews = 2
-	v.roundLimit = 2
-	if _, _, err = v.decide(rows, sources); err == nil {
-		t.Fatal("未限制轮次")
+	if v.maxRounds() != 1 {
+		t.Fatalf("默认档位应为 1 轮, got %d", v.maxRounds())
 	}
-	v.roundLimit = 12
-	v.tokens = 100
-	v.budget = 100
-	if _, _, err = v.decide(rows, sources); err == nil {
-		t.Fatal("未限制预算")
-	}
-	rows[1] = checkResult{2, "PASS", "E1", "已推送"}
-	if _, _, err = v.decide(rows, sources); err != nil {
-		t.Fatal(err)
+	v.roundLimit = 5
+	if v.maxRounds() != 5 {
+		t.Fatalf("严格档位应为 5 轮, got %d", v.maxRounds())
 	}
 }

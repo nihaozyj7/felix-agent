@@ -126,7 +126,7 @@ func TestEngineeringReviewLoop(t *testing.T) {
 }
 
 func TestReviewModelAndBudget(t *testing.T) {
-	v := verification{cfg: Config{LoopModel: "judge", LoopOutput: 512, VisionModels: []string{"writer"}}, budget: 150, tokens: 140}
+	v := verification{cfg: Config{LoopModel: "judge", LoopOutput: 512, VisionModels: []string{"writer"}}, tokens: 140}
 	v.selectModel("writer", 32000, 2048)
 	if v.model != "judge" || v.req.MaxContextTokens != 0 || v.req.MaxOutputTokens != 512 {
 		t.Fatal("没有独立选择验收模型和预算")
@@ -139,10 +139,10 @@ func TestReviewModelAndBudget(t *testing.T) {
 	h := &verificationHost{}
 	r := reviewSession{Host: h, gate: &v, total: &Usage{}}
 	if r.shouldStop() {
-		t.Fatal("提前耗尽预算")
+		t.Fatal("验收不应因 token 用量停止")
 	}
 	r.Emit(StreamEvent{Kind: "usage", Usage: &Usage{PromptTokens: 10}})
-	if !r.shouldStop() || r.err == nil || r.total.PromptTokens != 10 {
-		t.Fatal("超出预算后仍执行验收工具")
+	if r.shouldStop() || r.err != nil || r.total.PromptTokens != 10 {
+		t.Fatal("验收不应设置 token 预算上限")
 	}
 }

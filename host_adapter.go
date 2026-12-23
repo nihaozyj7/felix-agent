@@ -280,20 +280,19 @@ func (a *App) ContextOverrides(model string) (int, int, float64) {
 }
 
 // agentConfig 从完整设置提取引擎所需的精简配置。
-func (s Settings) agentConfig() agent.Config {
+func (cfg Settings) agentConfig() agent.Config {
 	return agent.Config{
-		Language:          s.Language,
-		CompressThreshold: s.CompressThreshold,
-		PermissionMode:    s.PermissionMode,
-		ToolPermissions:   s.ToolPermissions,
-		DisabledTools:     s.DisabledTools,
-		VisionModels:      s.VisionModels,
-		LoopRounds:        s.LoopRounds,
-		LoopStall:         s.LoopStall,
-		LoopBudget:        s.LoopBudget,
-		LoopModel:         s.LoopModel,
-		LoopThinking:      s.LoopThinking,
-		LoopOutput:        s.ModelContexts[s.LoopModel].Output,
+		Language:          cfg.Language,
+		CompressThreshold: cfg.CompressThreshold,
+		PermissionMode:    cfg.PermissionMode,
+		ToolPermissions:   cfg.ToolPermissions,
+		DisabledTools:     cfg.DisabledTools,
+		VisionModels:      cfg.VisionModels,
+		LoopLevel:         cfg.LoopLevel,
+		LoopRounds:        cfg.LoopRounds,
+		LoopModel:         cfg.LoopModel,
+		LoopThinking:      cfg.LoopThinking,
+		LoopOutput:        cfg.ModelContexts[cfg.LoopModel].Output,
 		ShellName:         shellToolName(),
 		PromptFunc:        agentPromptFunc,
 	}

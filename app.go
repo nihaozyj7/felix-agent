@@ -187,11 +187,6 @@ func sharedLLMClient120() *http.Client {
 	return llm120Client
 }
 
-// callLLMWithCtx 同 callLLM,但请求挂到 ctx 上(可被 StopStream 取消,如上下文压缩请求)
-func callLLMWithCtx(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
-	return callLLMWithParams(ctx, client, baseURL, apiKey, model, prompt, history, nil)
-}
-
 // callLLMWithParams 同 callLLMWithCtx,并可注入额外请求体参数(如关闭思考模式);
 // extra 不覆盖基础字段(model / messages / stream)。
 func callLLMWithParams(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt string, history []ChatMsg, extra map[string]any) (string, error) {

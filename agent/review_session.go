@@ -47,8 +47,10 @@ func (v *verification) runSession(ctx context.Context, phase, prompt string, sou
 	child := NewEngine(r)
 	child.SetBaseContext(ctx)
 	// 不继承 LoopMode，避免验收再启动验收。模型固定为本阶段解析出的模型。
-	req := StreamRequest{ConvId: v.req.ConvId, RequestId: v.req.RequestId, Model: v.model, Prompt: prompt,
-		VisionImages: v.req.VisionImages, Thinking: thinking, MaxContextTokens: v.req.MaxContextTokens, MaxOutputTokens: v.req.MaxOutputTokens}
+	// 验收提示词按档位注入到独立会话的首条指令中，明确达到轮次后放行主 Agent。
+	req := StreamRequest{ConvId: v.req.ConvId, RequestId: v.req.RequestId, Model: v.model,
+		Prompt: v.system + "\n\n" + prompt, VisionImages: v.req.VisionImages, Thinking: thinking,
+		MaxContextTokens: v.req.MaxContextTokens, MaxOutputTokens: v.req.MaxOutputTokens}
 	child.runWith(r, req, v.cfg, v.workspace, v.base, v.key, v.model, r)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
@@ -80,8 +82,6 @@ func (r *reviewSession) shouldStop() bool {
 	switch {
 	case v.parent != nil && v.parent.hasGuidance(v.req.RequestId):
 		r.err = fmt.Errorf("收到新引导，重新整理验收清单")
-	case v.budget > 0 && v.tokens >= v.budget:
-		r.err = fmt.Errorf("已达验收预算 %d tokens，请调整设置后继续", v.budget)
 	}
 	return r.err != nil
 }

@@ -29,9 +29,8 @@ export const DEFAULT_SETTINGS: Settings = {
   visionModels: [],
   visionHelperModel: '',
   compactModel: '',
+  loopLevel: DEFAULT_LOOP_LEVEL.level,
   loopRounds: DEFAULT_LOOP_LEVEL.loopRounds,
-  loopStall: DEFAULT_LOOP_LEVEL.loopStall,
-  loopBudget: DEFAULT_LOOP_LEVEL.loopBudget,
   loopModel: '',
   theme: 'dark',
   fontFamily: 'system',
@@ -82,16 +81,15 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
   /* 压缩模型必须在 models 内(Go 侧 normalizeCompactModel 同规则);窗口是否够大由后端判定 */
   if (typeof base.compactModel !== 'string') base.compactModel = '';
-  /* 验收等级参数:缺字段/非法值回退默认档;旧默认档(12/3/0)迁移为「快速」——
-     设置界面已不再提供调节入口,老配置留着旧默认值会显示成「自定义」 */
-  if (typeof base.loopRounds !== 'number' || !(base.loopRounds > 0)) base.loopRounds = DEFAULT_LOOP_LEVEL.loopRounds;
-  if (typeof base.loopStall !== 'number' || !(base.loopStall > 0)) base.loopStall = DEFAULT_LOOP_LEVEL.loopStall;
-  if (typeof base.loopBudget !== 'number' || base.loopBudget < 0) base.loopBudget = DEFAULT_LOOP_LEVEL.loopBudget;
-  if (base.loopRounds === 12 && base.loopStall === 3 && base.loopBudget === 0) {
-    base.loopRounds = DEFAULT_LOOP_LEVEL.loopRounds;
-    base.loopStall = DEFAULT_LOOP_LEVEL.loopStall;
-    base.loopBudget = DEFAULT_LOOP_LEVEL.loopBudget;
+  /* 验收等级固定为三档；旧版本只按旧轮次数值迁移一次。 */
+  if (base.loopLevel === 'fast' && base.loopRounds === 12) base.loopLevel = 'standard';
+  if (base.loopLevel === 'fast' && base.loopRounds === 30) base.loopLevel = 'strict';
+  if (base.loopLevel !== 'fast' && base.loopLevel !== 'standard' && base.loopLevel !== 'strict') {
+    base.loopLevel = base.loopRounds === 12 ? 'standard' : base.loopRounds === 30 ? 'strict' : DEFAULT_LOOP_LEVEL.level;
   }
+  const preset = loopPresets.find(p => p.level === base.loopLevel) ?? DEFAULT_LOOP_LEVEL;
+  base.loopLevel = preset.level;
+  base.loopRounds = preset.loopRounds;
   if (typeof base.loopModel !== 'string') base.loopModel = '';
   if (base.compactModel && !base.models.includes(base.compactModel)) base.compactModel = '';
   if (base.loopModel && !base.models.includes(base.loopModel)) base.loopModel = '';

@@ -7,6 +7,14 @@ import (
 	"testing"
 )
 
+func TestLoopRoundsForLevel(t *testing.T) {
+	for level, want := range map[string]int{"fast": 1, "standard": 2, "strict": 5, "unknown": 1} {
+		if got := loopRoundsForLevel(level); got != want {
+			t.Errorf("档位 %q 轮次 = %d, want %d", level, got, want)
+		}
+	}
+}
+
 func TestLoopFileScope(t *testing.T) {
 	v := verification{workspace: t.TempDir()}
 	for _, path := range []string{"a", "b"} {

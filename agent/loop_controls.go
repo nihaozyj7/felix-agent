@@ -95,7 +95,7 @@ func (v *verification) save() error {
 	if v.persist == nil || v.req.LoopTask == "" {
 		return nil
 	}
-	b, err := json.Marshal(map[string]any{"task": v.req.LoopTask, "request": v.req.Prompt, "criteria": v.criteria, "checks": v.lastChecks, "guidance": v.guidance, "round": v.reviews, "tokens": v.tokens, "expired": v.expired, "seq": v.evidenceSeq})
+	b, err := json.Marshal(map[string]any{"task": v.req.LoopTask, "request": v.req.Prompt, "criteria": v.criteria, "checks": v.lastChecks, "guidance": v.guidance, "round": v.reviews, "tokens": v.tokens, "expired": v.expired, "seq": v.evidenceSeq, "released": v.released})
 	if err != nil {
 		return err
 	}

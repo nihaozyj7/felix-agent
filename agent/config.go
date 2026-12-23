@@ -3,6 +3,17 @@ package agent
 // Config 是 agent 引擎所需的精简配置子集(与宿主完整设置解耦)。
 // 引擎只依赖这些字段,便于脱离具体应用复用;宿主在启动对话时
 // 从自身设置中提取后传入 Engine.Run。
+func loopRoundsForLevel(level string) int {
+	switch level {
+	case "standard":
+		return 2
+	case "strict":
+		return 5
+	default:
+		return 1
+	}
+}
+
 type Config struct {
 	// Language 回复语言(注入 system prompt 强制模型使用该语言回复)。
 	Language string
@@ -19,9 +30,9 @@ type Config struct {
 	// 不能则工具侧改走读图模型(由宿主实现)。
 	VisionModels []string
 	LoopPersist  func([]byte) error
+	// LoopLevel 为验收档位:fast/standard/strict。LoopRounds 是由档位解析出的固定检测轮次。
+	LoopLevel    string
 	LoopRounds   int
-	LoopStall    int
-	LoopBudget   int
 	LoopModel    string
 	LoopThinking string
 	LoopOutput   int

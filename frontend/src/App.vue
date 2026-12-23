@@ -2026,16 +2026,18 @@ const changeThinking = (level: ThinkingLevel) => {
  *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
 import { loopPresets, loopPresetKey } from './loopPresets';
 provide(loopPresetKey, {
-  current: computed(() => loopPresets.find(p => p.loopRounds === settings.value.loopRounds
-    && p.loopStall === settings.value.loopStall && p.loopBudget === settings.value.loopBudget)?.name ?? ''),
-  apply: ({ loopRounds, loopStall, loopBudget }) => {
-    void persistSettings({ ...settings.value, loopRounds, loopStall, loopBudget });
+  current: computed(() => loopPresets.find(p => p.level === settings.value.loopLevel)?.name ?? ''),
+  apply: ({ level, loopRounds }) => {
+    void persistSettings({ ...settings.value, loopLevel: level, loopRounds });
   },
 });
 provide('loopControl', {
   pause: stopConvStream,
-  limits: computed(() => ({ rounds: settings.value.loopRounds, budget: settings.value.loopBudget })),
-  save: (loopRounds: number, loopBudget: number) => persistSettings({ ...settings.value, loopRounds, loopBudget }),
+  limits: computed(() => ({ level: settings.value.loopLevel, rounds: settings.value.loopRounds })),
+  save: (level: 'fast' | 'standard' | 'strict') => {
+    const preset = loopPresets.find(p => p.level === level) ?? loopPresets[0];
+    return persistSettings({ ...settings.value, loopLevel: preset.level, loopRounds: preset.loopRounds });
+  },
 });
 const changeLoopMode = (loopMode: boolean) => {
   if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
