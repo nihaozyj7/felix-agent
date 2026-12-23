@@ -98,9 +98,9 @@ func (a *App) builtinMCPServer(name string) (*server.MCPServer, bool) {
 func (a *App) llmHTTPClient() *http.Client {
 	a.llmOnce.Do(func() {
 		t := http.DefaultTransport.(*http.Transport).Clone()
-		t.DialContext = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
-		t.TLSHandshakeTimeout = 30 * time.Second
-		t.ResponseHeaderTimeout = 60 * time.Second
+		t.DialContext = (&net.Dialer{Timeout: 60 * time.Second}).DialContext
+		t.TLSHandshakeTimeout = 120 * time.Second
+		t.ResponseHeaderTimeout = 120 * time.Second
 		a.llmClient = &http.Client{Transport: t}
 	})
 	return a.llmClient
