@@ -37,7 +37,7 @@ const base = {
  * **CSS 里覆盖图标尺寸的地方必须同步写 stroke-width**(本文件算出的值会被 CSS 覆盖掉):
  * tailwind.css 的 .attach-chip-icon(14) / .step-icon(16) / .step.compact .step-icon(14) /
  * .round-tools-icon(14) / .proc-status-icon(14) / .round-tools-chevron(12) / .proc-status-chevron(12) /
- * .step-chevron(14) / .think-bulb svg(14) / .set-tab svg(14) / .skill-icon svg(14) / .tool-icon svg(14) /
+ * .step-chevron(14) / .think-bulb svg(14) / .set-tab svg(14) / .skill-icon svg(14) /
  * .mm-combo-btn svg(12) / .nav-rail-btn .icon(14)。
  * 改完跑 `node scripts/icons-crisp-probe.mjs` 复核 ghost(应 ≤0.55、cover ≥0.7)。
  *
@@ -403,6 +403,15 @@ export const SpeedIcon = makeIcon(12, 12, '0 0 16 16', { ...base, 'stroke-width'
   h('path', { d: 'M8 11.2L11.1 6.6' }),
   /* 圆心点必须填充:12px 下半径不足 1 单位(0.75px)的描边圆会被抗锯齿糊成灰 */
   h('circle', { cx: 8, cy: 11.2, r: 1.3, fill: 'currentColor', stroke: 'none' }),
+]);
+
+/** 设置分组：通知与手机访问 */
+export const BellIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width': 2.7 }, [
+  h('path', { d: 'M18 9a6 6 0 0 0-12 0c0 4-1 6-2 8h16c-1-2-2-4-2-8M10 21h4' }),
+]);
+export const PhoneIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width': 2.7 }, [
+  h('rect', { x: 5, y: 2, width: 14, height: 20, rx: 3 }),
+  h('path', { d: 'M11 18h2' }),
 ]);
 
 /** 耗时(时钟:圆 + 时分针) */

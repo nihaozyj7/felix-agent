@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { type Component, ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, MobileWebStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
 import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING, normalizeThinking } from '../types';
-import { CloseIcon, EditIcon, EyeIcon, EyeOffIcon, TrashIcon, XSmallIcon } from './icons';
+import {
+  BellIcon, BotIcon, ChatBubbleIcon, CheckIcon, CloseIcon, CodeIcon, CompressIcon, EditIcon, EyeIcon, EyeOffIcon,
+  FileIcon, FolderIcon, ForkIcon, ImageIcon, LayersIcon, ListBoxIcon, MoonIcon, PhoneIcon, RestoreIcon,
+  SearchIcon, SettingsIcon, SparkIcon, SpeedIcon, SunIcon, ToolIcon, TrashIcon, XSmallIcon,
+} from './icons';
+import SettingsGroup from './SettingsGroup.vue';
 import PromptsPanel from './PromptsPanel.vue';
 import FontPicker from './FontPicker.vue';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import { builtinContextLimit, fmtTokens, parseTokenCount } from '../utils/context';
-import { shellToolName } from '../utils/toolNames';
+import { shellToolName, toolLabel } from '../utils/toolNames';
 import { errText } from '../utils/format';
 import { copyText } from '../utils/clipboard';
 import type { ModelContexts } from '../utils/context';
@@ -55,11 +60,13 @@ const COLLAB_MAX_AGENT_TICKS = Array.from({ length: COLLAB_MAX_AGENTS_CEILING + 
 
 /** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
-  { key: 'basic', label: '基本' },
-  { key: 'models', label: '模型' },
-  { key: 'mcpskills', label: 'MCP/SKILLS' },
-  { key: 'tools', label: '工具列表' },
-  { key: 'prompts', label: '提示词' },
+  { key: 'basic', label: '通用', icon: SettingsIcon },
+  { key: 'chat', label: '对话', icon: ChatBubbleIcon },
+  { key: 'models', label: '模型', icon: BotIcon },
+  { key: 'tools', label: '工具', icon: ToolIcon },
+  { key: 'mcpskills', label: 'MCP 与技能', icon: SparkIcon },
+  { key: 'prompts', label: '提示词', icon: FileIcon },
+  { key: 'system', label: '系统', icon: LayersIcon },
 ] as const;
 type SetTabKey = (typeof SET_TABS)[number]['key'];
 
@@ -101,24 +108,56 @@ const kvToText = (kv?: Record<string, string>): string =>
 /* ---- 内置工具清单(设置界面开关用;readOnly 只影响权限下拉是否可用) ---- */
 /* 命令执行工具的实时工具名 = 本机 shell 名(pwsh/powershell/cmd/sh):权限与禁用
  * 开关都按工具名存,写死旧名 run_command 会导致设置对它不生效 */
-const BUILTIN_TOOLS = computed<{ name: string; desc: string; readOnly?: boolean; alwaysAsk?: boolean; alwaysAuto?: boolean }[]>(() => {
-  // 命令执行工具的名字 = 本机 shell 名(后端下发),权限/禁用开关按名字存
-  const shell = shellToolName();
-  return [
-  { name: 'ls', desc: '列出目录内容，支持递归、文件名、路径和类型过滤和分页', readOnly: true },
-  { name: 'read', desc: '分段读取文本文件，支持指定行号和超长行续读', readOnly: true },
-  { name: 'view_image', desc: '查看图片真实内容(模型支持读图时直接附到上下文,否则交给设置中的读图模型代看)', readOnly: true },
-  { name: 'write', desc: '创建或整体覆盖文件，工作区外写入需确认' },
-  { name: 'edit', desc: '按原文精确替换，支持同文件批量编辑，工作区外修改需确认' },
-  { name: 'grep', desc: '搜索纯文本或正则表达式，支持上下文、文件过滤和命中统计', readOnly: true },
-  { name: 'memory', desc: '读写长期记忆(add 记住 / remove 删除;scope: project 工作区 / global 全局)' },
-  { name: 'use_skill', desc: '加载技能(Skill)正文', readOnly: true },
-  { name: shell, desc: '执行命令行命令(工具名即本机 shell 名;极危命令由本地黑名单直接拒绝,其余不再逐次确认;background 可后台启动)', alwaysAuto: true },
-  { name: 'background', desc: '管理后台任务(action: read 读输出 / wait 等结束 / kill 终止;read、wait 免确认,仅 kill 需确认)' },
-  { name: 'web_fetch', desc: '抓取网页转 Markdown 正文(HTTP 直取,JS 页面自动用无头浏览器渲染)', readOnly: true },
-  { name: 'show_files', desc: '把成果文件作为交付物展示给用户(卡片可查看内容/预览/打开/另存/打开所在位置;仅在真正交付时调用)', readOnly: true },
-  ];
-});
+interface ToolSetting {
+  name: string;
+  desc: string;
+  readOnly?: boolean;
+  alwaysAsk?: boolean;
+  alwaysAuto?: boolean;
+}
+
+interface ToolGroup {
+  title: string;
+  icon: Component;
+  tools: ToolSetting[];
+  includeOcr?: boolean;
+}
+
+const toolGroups = computed<ToolGroup[]>(() => [
+  {
+    title: '文件与检索', icon: FolderIcon,
+    tools: [
+      { name: 'ls', desc: '列出目录内容，支持递归、文件名、路径和类型过滤和分页', readOnly: true },
+      { name: 'read', desc: '分段读取文本文件，支持指定行号和超长行续读', readOnly: true },
+      { name: 'grep', desc: '搜索纯文本或正则表达式，支持上下文、文件过滤和命中统计', readOnly: true },
+      { name: 'write', desc: '创建或整体覆盖文件，工作区外写入需确认' },
+      { name: 'edit', desc: '按原文精确替换，支持同文件批量编辑，工作区外修改需确认' },
+      { name: 'show_files', desc: '展示交付文件，支持预览、打开、另存和定位', readOnly: true },
+    ],
+  },
+  {
+    title: '命令与后台任务', icon: ToolIcon,
+    tools: [
+      { name: shellToolName(), desc: '执行命令，可在后台运行。极危命令由本地黑名单拒绝，其余不再逐次确认', alwaysAuto: true },
+      { name: 'background', desc: '读取输出、等待或终止后台任务，仅终止任务需要确认' },
+    ],
+  },
+  {
+    title: '记忆与技能', icon: SparkIcon,
+    tools: [
+      { name: 'memory', desc: '读写工作区或全局的长期记忆' },
+      { name: 'use_skill', desc: '加载技能正文', readOnly: true },
+    ],
+  },
+  {
+    title: '网页与图片', icon: ImageIcon,
+    tools: [
+      { name: 'web_fetch', desc: '抓取网页并转为 Markdown，必要时用浏览器渲染', readOnly: true },
+      { name: 'view_image', desc: '查看图片内容，当前模型不支持图片时由读图模型代看', readOnly: true },
+    ],
+    includeOcr: true,
+  },
+]);
 
 /* ---- 外观选项 ---- */
 const UI_FONT_OPTIONS = [12, 13, 14, 15, 16];
@@ -943,6 +982,18 @@ const sendHint = computed(
       shift: 'Shift+回车 发送 · 回车、Ctrl+回车 换行',
     })[draft.value.sendShortcut]
 );
+
+const shortcuts = computed(() => {
+  const sc = draft.value.settingsShortcut;
+  const custom = [sc.ctrl && 'Ctrl', sc.alt && 'Alt', sc.shift && 'Shift', sc.meta && 'Meta', sc.code.replace(/^(Key|Digit)/, '')];
+  return [
+    { label: '新建对话', keys: ['Ctrl', 'N'] },
+    { label: '折叠或展开侧栏', keys: ['Ctrl', 'B'] },
+    { label: '打开设置', keys: ['Ctrl', ','] },
+    { label: '打开或关闭设置', keys: custom.filter(Boolean) },
+    { label: '采集性能数据', keys: ['Ctrl', 'Alt', 'P'] },
+  ];
+});
 </script>
 
 <template>
@@ -964,15 +1015,8 @@ const sendHint = computed(
             :class="{ active: activeTab === t.key }"
             @click="selectTab(t.key)"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <template v-if="t.key === 'basic'"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 3v18" /></template>
-              <template v-else-if="t.key === 'models'"><rect x="4" y="7" width="16" height="10" rx="2" /><path d="M8 21h8M12 17v4" /></template>
-              <template v-else-if="t.key === 'mcpskills'"><path d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" /></template>
-              <template v-else-if="t.key === 'tools'"><path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" /><path d="m14.5 6.5 3-3" /></template>
-              <template v-else><path d="M8 3h8l4 4v14H4V3h4Z" /><path d="M8 10h8M8 14h6" /></template>
-            </svg>
+            <component :is="t.icon" aria-hidden="true" />
             <span class="set-tab-label" :data-label="t.label">{{ t.label }}</span>
-            <span v-if="t.key === 'mcpskills' && draft.mcpServers.length > 0" class="nav-count">{{ draft.mcpServers.length }}</span>
           </button>
         </div>
 
@@ -988,21 +1032,16 @@ const sendHint = computed(
         </div>
 
         <div ref="contentEl" class="settings-content">
-          <!-- ===== 基本:外观 / 对话 / 快捷键 ===== -->
-          <div v-if="loadedTabs.basic" v-show="activeTab === 'basic'">
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">01</span>
-                <span class="section-title">外观</span>
-              </div>
+          <div v-if="loadedTabs.basic" v-show="activeTab === 'basic'" class="settings-page">
+            <SettingsGroup title="外观与字体" :icon="SunIcon">
               <div class="setting-row">
                 <div class="setting-label">
-                  主题<small>深浅模式</small>
+                  主题<small>切换整个应用的配色</small>
                 </div>
                 <div class="setting-ctrl">
-                  <div class="seg" role="radiogroup" aria-label="主题">
-                    <button type="button" :class="{ on: draft.theme === 'dark' }" @click="set('theme', 'dark')">深色</button>
-                    <button type="button" :class="{ on: draft.theme === 'light' }" @click="set('theme', 'light')">浅色</button>
+                  <div class="seg theme-options" role="radiogroup" aria-label="主题">
+                    <button type="button" :class="{ on: draft.theme === 'dark' }" @click="set('theme', 'dark')"><MoonIcon />深色</button>
+                    <button type="button" :class="{ on: draft.theme === 'light' }" @click="set('theme', 'light')"><SunIcon />浅色</button>
                   </div>
                 </div>
               </div>
@@ -1013,13 +1052,12 @@ const sendHint = computed(
                 <div class="setting-ctrl">
                   <select
                     class="qs-input"
-                    style="width: 140px"
                     :value="draft.uiFontSize"
                     @change="set('uiFontSize', Number(($event.target as HTMLSelectElement).value))"
                     aria-label="界面字号"
                   >
                     <option v-for="n in UI_FONT_OPTIONS" :key="n" :value="n">
-                      {{ n === 13 ? '标准 · 13px' : n === 12 ? '小 · 12px' : n === 14 ? '大 · 14px' : `${n}px` }}
+                      {{ `${n}px` }}
                     </option>
                   </select>
                 </div>
@@ -1031,7 +1069,6 @@ const sendHint = computed(
                 <div class="setting-ctrl">
                   <select
                     class="qs-input"
-                    style="width: 140px"
                     :value="draft.bubbleFontSize"
                     @change="set('bubbleFontSize', Number(($event.target as HTMLSelectElement).value))"
                     aria-label="气泡字号"
@@ -1048,140 +1085,16 @@ const sendHint = computed(
                   <FontPicker
                     :modelValue="draft.fontFamily"
                     :fonts="sysFonts"
-                    :width="160"
+                    :width="200"
                     @update:modelValue="set('fontFamily', $event)"
                   />
                 </div>
               </div>
-            </div>
-
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">02</span>
-                <span class="section-title">对话</span>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">手机局域网访问<small>启用后同一网络设备可访问；请勿分享带口令链接</small></div>
-                <div class="setting-ctrl"><button type="button" class="btn-outline" @click="toggleMobileWeb">{{ draft.mobileWebEnabled ? '关闭服务' : '开启服务' }}</button></div>
-              </div>
-              <div v-if="draft.mobileWebEnabled" class="setting-row">
-                <div class="setting-label">手机访问链接<small>仅持有此随机口令的设备可打开；关闭后再开启会换新口令</small></div>
-                <div class="setting-ctrl">
-                  <code class="mobile-web-url">{{ mobileWebURLs[0] || '' }}</code>
-                  <button type="button" class="btn-outline small" :disabled="!mobileWebURLs.length" @click="copyMobileWebURL(0)">复制</button>
-                </div>
-              </div>
-              <div v-if="draft.mobileWebEnabled && mobileWebURLs.length > 1" class="setting-row">
-                <div class="setting-label">备用地址<small>首选地址打不开时换一条（多网卡或虚拟网卡时用得上）</small></div>
-                <div class="setting-ctrl mobile-web-alt">
-                  <div v-for="(u, i) in mobileWebURLs.slice(1)" :key="u" class="mobile-web-alt-row">
-                    <code class="mobile-web-url">{{ u }}</code>
-                    <button type="button" class="btn-outline small" @click="copyMobileWebURL(i + 1)">复制</button>
-                  </div>
-                </div>
-              </div>
-              <div v-if="draft.mobileWebEnabled && mobileWebWarning" class="setting-row">
-                <div class="setting-label">防火墙<small class="text-error">{{ mobileWebWarning }}</small></div>
-                <div class="setting-ctrl"><button type="button" class="btn-outline small" @click="retryMobileWebFirewall">重新放行</button></div>
-              </div>
+            </SettingsGroup>
+            <SettingsGroup title="通知声音" :icon="BellIcon">
               <div class="setting-row">
                 <div class="setting-label">
-                  回复语言<small>注入系统提示词,强制模型使用该语言回复</small>
-                </div>
-                <div class="setting-ctrl">
-                  <input
-                    class="qs-input"
-                    style="width: 140px"
-                    :value="draft.language ?? '中文'"
-                    @input="setInput('language', ($event.target as HTMLInputElement).value.trim() || '中文')"
-                    placeholder="中文"
-                    aria-label="回复语言"
-                  />
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  发送消息快捷键<small class="hint">{{ sendHint }}</small>
-                </div>
-                <div class="setting-ctrl">
-                  <div class="seg" role="radiogroup" aria-label="发送消息快捷键">
-                    <button type="button" :class="{ on: draft.sendShortcut === 'enter' }" @click="set('sendShortcut', 'enter')">回车</button>
-                    <button type="button" :class="{ on: draft.sendShortcut === 'ctrl' }" @click="set('sendShortcut', 'ctrl')">Ctrl+回车</button>
-                    <button type="button" :class="{ on: draft.sendShortcut === 'shift' }" @click="set('sendShortcut', 'shift')">Shift+回车</button>
-                  </div>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  历史保留<small>超过上限的会话将自动清理(不可恢复)</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select
-                    class="qs-input"
-                    style="width: 140px"
-                    :value="draft.historyLimit"
-                    @change="set('historyLimit', Number(($event.target as HTMLSelectElement).value))"
-                    aria-label="历史保留条数"
-                  >
-                    <option v-if="!HISTORY_OPTIONS.some((o) => o.v === draft.historyLimit)" :value="draft.historyLimit">
-                      最近 {{ draft.historyLimit }} 条
-                    </option>
-                    <option v-for="o in HISTORY_OPTIONS" :key="o.v" :value="o.v">{{ o.label }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  启动时<small>打开新对话或恢复上次的对话</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select
-                    class="qs-input"
-                    style="width: 140px"
-                    :value="draft.startMode"
-                    @change="set('startMode', ($event.target as HTMLSelectElement).value as 'new' | 'last')"
-                    aria-label="启动时打开的对话"
-                  >
-                    <option value="new">打开新对话</option>
-                    <option value="last">恢复上次的对话</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  保留空分组<small>分组模式下一个项目的对话被删空后仍保留该分组,方便继续在该项目下新建对话;空分组默认折叠,悬停组头时右侧出现垃圾桶可移除</small>
-                </div>
-                <div class="setting-ctrl">
-                  <label class="switch" :title="draft.keepEmptyGroups ? '点击关闭' : '点击开启'">
-                    <input
-                      type="checkbox"
-                      :checked="draft.keepEmptyGroups"
-                      @change="set('keepEmptyGroups', ($event.target as HTMLInputElement).checked)"
-                      aria-label="保留空分组"
-                    />
-                    <span></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  平滑流式输出<small>正文逐字连续出现;关闭后改为按整句/短时分批跳出</small>
-                </div>
-                <div class="setting-ctrl">
-                  <label class="switch" :title="draft.smoothStream ? '点击关闭' : '点击开启'">
-                    <input
-                      type="checkbox"
-                      :checked="draft.smoothStream"
-                      @change="set('smoothStream', ($event.target as HTMLInputElement).checked)"
-                      aria-label="平滑流式输出"
-                    />
-                    <span></span>
-                  </label>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  通知提示音<small>授权请求 / 问卷提问 / 任务完成时播放不同提示音</small>
+                  通知提示音<small>收到授权请求、表单提问或任务完成时播放提示音</small>
                 </div>
                 <div class="setting-ctrl">
                   <label class="switch" :title="draft.notifySound ? '点击关闭' : '点击开启'">
@@ -1197,12 +1110,11 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  通知声音<small>{{ soundStyleHint }}</small>
+                  声音风格<small>{{ soundStyleHint }}</small>
                 </div>
-                <div class="setting-ctrl">
+                <div class="setting-ctrl sound-options">
                   <select
                     class="qs-input"
-                    style="width: 140px"
                     :value="draft.notifySoundStyle"
                     @change="set('notifySoundStyle', ($event.target as HTMLSelectElement).value as SoundStyle)"
                     aria-label="通知声音风格"
@@ -1214,7 +1126,7 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  提示音响度<small>混在音乐/视频里听不清时可调大;100% 为标准,超过 100% 由压限器接住不破音</small>
+                  提示音响度<small>标准响度为 100%，可在 20% 到 150% 之间调整</small>
                 </div>
                 <div class="setting-ctrl">
                   <input
@@ -1226,57 +1138,121 @@ const sendHint = computed(
                   <span class="slider-val">{{ Math.round(draft.notifyVolume) }}%</span>
                 </div>
               </div>
-            </div>
+            </SettingsGroup>
+            <SettingsGroup title="常用快捷键" :icon="CodeIcon">
+              <div v-for="item in shortcuts" :key="item.label" class="setting-row shortcut-row">
+                <div class="setting-label">{{ item.label }}</div>
+                <div class="setting-ctrl">
+                  <template v-for="(key, i) in item.keys" :key="i">
+                    <span v-if="i" class="hint">+</span>
+                    <kbd class="kbd">{{ key }}</kbd>
+                  </template>
+                </div>
+              </div>
+            </SettingsGroup>
+          </div>
 
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">03</span>
-                <span class="section-title">快捷键</span>
-              </div>
+          <div v-if="loadedTabs.chat" v-show="activeTab === 'chat'" class="settings-page">
+            <SettingsGroup title="发送与回复" :icon="ChatBubbleIcon">
               <div class="setting-row">
-                <div class="setting-label">折叠 / 展开侧栏</div>
-                <div class="setting-ctrl">
-                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">B</span>
+                <div class="setting-label">
+                  发送消息快捷键<small class="hint">{{ sendHint }}</small>
                 </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">新建会话</div>
                 <div class="setting-ctrl">
-                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">N</span>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">打开设置</div>
-                <div class="setting-ctrl">
-                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">,</span>
+                  <div class="seg" role="radiogroup" aria-label="发送消息快捷键">
+                    <button type="button" :class="{ on: draft.sendShortcut === 'enter' }" @click="set('sendShortcut', 'enter')">回车</button>
+                    <button type="button" :class="{ on: draft.sendShortcut === 'ctrl' }" @click="set('sendShortcut', 'ctrl')">Ctrl+回车</button>
+                    <button type="button" :class="{ on: draft.sendShortcut === 'shift' }" @click="set('sendShortcut', 'shift')">Shift+回车</button>
+                  </div>
                 </div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  打开 / 关闭设置<small>备用键(设置项 settingsShortcut 可改,界面暂无录制入口)</small>
+                  回复语言<small>在系统提示词中指定模型的回复语言</small>
                 </div>
                 <div class="setting-ctrl">
-                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">Alt</span
-                  ><span class="hint">+</span><span class="kbd">K</span>
+                  <input
+                    class="qs-input"
+                    :value="draft.language ?? '中文'"
+                    @input="setInput('language', ($event.target as HTMLInputElement).value.trim() || '中文')"
+                    placeholder="中文"
+                    aria-label="回复语言"
+                  />
                 </div>
               </div>
               <div class="setting-row">
-                <div class="setting-label">抓性能现场<small>记录前端状态并转储 goroutine(用于卡顿诊断)</small></div>
+                <div class="setting-label">
+                  平滑流式输出<small>逐字显示回复，关闭后按句或分批显示</small>
+                </div>
                 <div class="setting-ctrl">
-                  <span class="kbd">Ctrl</span><span class="hint">+</span><span class="kbd">Alt</span
-                  ><span class="hint">+</span><span class="kbd">P</span>
+                  <label class="switch" :title="draft.smoothStream ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.smoothStream"
+                      @change="set('smoothStream', ($event.target as HTMLInputElement).checked)"
+                      aria-label="平滑流式输出"
+                    />
+                    <span></span>
+                  </label>
                 </div>
               </div>
-            </div>
+            </SettingsGroup>
+            <SettingsGroup title="启动与历史" :icon="RestoreIcon">
+              <div class="setting-row">
+                <div class="setting-label">
+                  启动时打开<small>打开新对话或恢复上次的对话</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    :value="draft.startMode"
+                    @change="set('startMode', ($event.target as HTMLSelectElement).value as 'new' | 'last')"
+                    aria-label="启动时打开的对话"
+                  >
+                    <option value="new">打开新对话</option>
+                    <option value="last">恢复上次的对话</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  历史保留<small>超出上限的旧对话会自动删除，无法恢复</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select
+                    class="qs-input"
+                    :value="draft.historyLimit"
+                    @change="set('historyLimit', Number(($event.target as HTMLSelectElement).value))"
+                    aria-label="历史保留条数"
+                  >
+                    <option v-if="!HISTORY_OPTIONS.some((o) => o.v === draft.historyLimit)" :value="draft.historyLimit">
+                      最近 {{ draft.historyLimit }} 条
+                    </option>
+                    <option v-for="o in HISTORY_OPTIONS" :key="o.v" :value="o.v">{{ o.label }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  保留空分组<small>删空项目对话后保留折叠的分组，悬停组头可移除</small>
+                </div>
+                <div class="setting-ctrl">
+                  <label class="switch" :title="draft.keepEmptyGroups ? '点击关闭' : '点击开启'">
+                    <input
+                      type="checkbox"
+                      :checked="draft.keepEmptyGroups"
+                      @change="set('keepEmptyGroups', ($event.target as HTMLInputElement).checked)"
+                      aria-label="保留空分组"
+                    />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+            </SettingsGroup>
           </div>
 
-          <!-- ===== 模型:服务配置 / 模型列表 / 默认模型 / 生成参数 ===== -->
-          <div v-if="loadedTabs.models" v-show="activeTab === 'models'">
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">01</span>
-                <span class="section-title">服务配置</span>
-              </div>
+          <div v-if="loadedTabs.models" v-show="activeTab === 'models'" class="settings-page">
+            <SettingsGroup title="服务连接" :icon="ForkIcon">
               <div class="setting-row">
                 <div class="setting-label">
                   API 地址<small>兼容 OpenAI 格式的服务端点</small>
@@ -1284,6 +1260,7 @@ const sendHint = computed(
                 <div class="setting-ctrl wide">
                   <input
                     class="qs-input"
+                    aria-label="API 地址"
                     placeholder="https://api.deepseek.com/v1"
                     :value="draft.apiServer"
                     @input="setInput('apiServer', ($event.target as HTMLInputElement).value)"
@@ -1293,7 +1270,7 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  API 密钥<small>仅保存在本机,不随对话上传</small>
+                  API 密钥<small>仅保存在本机，不随对话上传</small>
                 </div>
                 <div class="setting-ctrl wide">
                   <span class="pass-field" style="flex: 1; position: relative; display: flex; align-items: center; min-width: 0">
@@ -1301,6 +1278,7 @@ const sendHint = computed(
                       class="qs-input"
                       style="flex: 1; min-width: 0; padding-right: 30px"
                       :type="showKey ? 'text' : 'password'"
+                      aria-label="API 密钥"
                       placeholder="sk-…"
                       :value="draft.apiKey"
                       @input="setInput('apiKey', ($event.target as HTMLInputElement).value)"
@@ -1326,23 +1304,19 @@ const sendHint = computed(
                   </button>
                 </div>
               </div>
-            </div>
-
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">02</span>
-                <span class="section-title">模型列表</span>
+            </SettingsGroup>
+            <SettingsGroup title="模型列表" :icon="ListBoxIcon">
+              <template #actions>
                 <button
                   v-if="!addingModel"
-                  class="btn-outline model-add-open"
+                  class="btn-outline"
                   title="添加模型(可从 API 的 /models 列表中选择,也可自行输入)"
                   @click="openAddModel"
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="13" height="13"><path d="M12 5v14M5 12h14" /></svg>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.09" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14" /></svg>
                   添加模型
                 </button>
-              </div>
-
+              </template>
               <!-- 添加模型:模型名是可输入下拉(点击时从 API 拉取 /models 候选) -->
               <div v-if="addingModel" class="model-add-row">
                 <div class="mm-combo">
@@ -1400,7 +1374,7 @@ const sendHint = computed(
                 <button class="btn-outline" @click="cancelAddModel">取消</button>
               </div>
 
-              <div v-if="draft.models.length === 0 && !addingModel" class="mcp-empty">暂无模型,点击右上角「添加模型」</div>
+              <div v-if="draft.models.length === 0 && !addingModel" class="mcp-empty">暂无模型，点击右上角「添加模型」</div>
               <div v-else class="model-table">
                 <div class="model-thead">
                   <span class="mt-col-name">模型名称</span>
@@ -1445,90 +1419,29 @@ const sendHint = computed(
                   </span>
                 </div>
               </div>
-              <div class="hint" style="margin-top: 6px">
-                列表只用于查看与切换;点击「编辑」修改模型名称、输入上下文、输出上限与图片支持
+              <div v-if="draft.models.length" class="hint mt-1.5">
+                点击编辑图标可修改模型名称、输入上下文、输出上限和图片支持
               </div>
-            </div>
-
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">03</span>
-                <span class="section-title">默认模型</span>
-              </div>
+            </SettingsGroup>
+            <SettingsGroup title="对话与辅助模型" :icon="BotIcon">
               <div class="setting-row">
                 <div class="setting-label">
                   默认对话模型<small>新会话使用的模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.defaultModel" @change="setDefault(($event.target as HTMLSelectElement).value)" aria-label="默认对话模型">
-                    <option v-if="draft.models.length === 0" value="">(暂无模型,请先添加)</option>
+                  <select class="qs-input" :value="draft.defaultModel" @change="setDefault(($event.target as HTMLSelectElement).value)" aria-label="默认对话模型">
+                    <option v-if="draft.models.length === 0" value="">请先添加模型</option>
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>
                 </div>
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  标题生成模型<small>生成对话标题与摘要,建议低成本</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.titleModel" @change="set('titleModel', ($event.target as HTMLSelectElement).value)" aria-label="标题生成模型">
-                    <option value="">(不生成,用文本截断)</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  读图模型<small>当前模型不支持图片输入时,由它代看图片;候选限「支持图片输入」的模型</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.visionHelperModel" @change="set('visionHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="读图模型">
-                    <option value="">(未配置:不支持看图的模型无法读图)</option>
-                    <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  压缩模型<small>压缩上下文的子 agent 用它;上下文窗口必须不小于当前对话模型,否则自动回退到对话模型</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.compactModel" @change="set('compactModel', ($event.target as HTMLSelectElement).value)" aria-label="压缩模型">
-                    <option value="">(跟随当前对话模型)</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  Loop 验收模型<small>负责清单和复核，需支持工具调用。含图片时若所选模型不支持视觉，自动跟随对话模型。</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select class="qs-input" style="width: 220px" :value="draft.loopModel" @change="set('loopModel', ($event.target as HTMLSelectElement).value)" aria-label="Loop 验收模型">
-                    <option value="">(跟随当前对话模型)</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">自动截图 · Windows<small>留空关闭。所有对话视觉验收时，会将指定标题的窗口画面发送给验收模型。避免重名及敏感内容。</small></div>
-                <input class="qs-input" placeholder="完整窗口标题" :value="draft.loopWindow" @change="set('loopWindow', ($event.target as HTMLInputElement).value.trim())" />
-              </div>
-            </div>
-
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">04</span>
-                <span class="section-title">生成参数</span>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  思考强度<small>新建对话默认的思考强度;对话界面的档位按钮会按所选模型自动适配可选档位,且只对当前对话生效(关不掉思考的模型会退化为「跟随默认」)</small>
+                  思考强度<small>新对话的默认档位。实际可选档位取决于模型，可在对话中单独调整</small>
                 </div>
                 <div class="setting-ctrl">
                   <select
                     class="qs-input"
-                    style="width: 140px"
                     :value="draft.defaultThinking"
                     aria-label="默认思考强度"
                     @change="set('defaultThinking', normalizeThinking(($event.target as HTMLSelectElement).value) ?? 'medium')"
@@ -1539,7 +1452,42 @@ const sendHint = computed(
               </div>
               <div class="setting-row">
                 <div class="setting-label">
-                  压缩阈值<small>上下文占比达到该值后,工具调用回合中会自动压缩旧消息以腾出预算,目的是让当前任务继续跑下去</small>
+                  标题生成模型<small>生成对话标题和摘要，建议选择低成本模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" :value="draft.titleModel" @change="set('titleModel', ($event.target as HTMLSelectElement).value)" aria-label="标题生成模型">
+                    <option value="">不生成，截取对话文本</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  读图模型<small>当前模型无法读图时使用，仅列出支持图片输入的模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" :value="draft.visionHelperModel" @change="set('visionHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="读图模型">
+                    <option value="">未配置读图模型</option>
+                    <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="上下文压缩" :icon="CompressIcon">
+              <div class="setting-row">
+                <div class="setting-label">
+                  压缩模型<small>所选模型的上下文窗口小于对话模型时，自动使用对话模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" :value="draft.compactModel" @change="set('compactModel', ($event.target as HTMLSelectElement).value)" aria-label="压缩模型">
+                    <option value="">跟随当前对话模型</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  压缩阈值<small>工具调用期间，上下文占用达到阈值时自动压缩旧消息</small>
                 </div>
                 <div class="setting-ctrl">
                   <input
@@ -1551,343 +1499,55 @@ const sendHint = computed(
                   <span class="slider-val">{{ Math.round(draft.compressThreshold) }}%</span>
                 </div>
               </div>
-              <div class="setting-row"><div class="setting-label">性能埋点<small>卡顿诊断:记录慢操作/掉帧/长任务/进程资源(不含对话正文);卡顿时按 Ctrl+Alt+P 抓现场</small></div><div class="setting-ctrl"><button class="btn-ghost" @click="openPerfLogDir">打开日志目录</button><label class="switch" :title="draft.disablePerfLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disablePerfLog" @change="set('disablePerfLog', !($event.target as HTMLInputElement).checked)" aria-label="性能埋点" /><span></span></label></div></div>
-              <div class="setting-row"><div class="setting-label">上下文埋点<small>记录每轮上下文占用/压缩/工具回填的量化日志(不含对话正文),写入数据目录 logs,用于诊断压缩效果</small></div><div class="setting-ctrl"><label class="switch" :title="draft.disableCtxLog ? '点击开启' : '点击关闭'"><input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" /><span></span></label></div></div>
-            </div>
+            </SettingsGroup>
+            <SettingsGroup title="Loop 验收" :icon="CheckIcon">
+              <div class="setting-row">
+                <div class="setting-label">
+                  Loop 验收模型<small>生成清单并复核，需支持工具调用。验收含图片且无法读图时，改用对话模型</small>
+                </div>
+                <div class="setting-ctrl">
+                  <select class="qs-input" :value="draft.loopModel" @change="set('loopModel', ($event.target as HTMLSelectElement).value)" aria-label="Loop 验收模型">
+                    <option value="">跟随当前对话模型</option>
+                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">自动截图 · Windows<small>留空关闭。所有对话在视觉验收时都会将该窗口截图发送给验收模型，请避开重名窗口和敏感内容。</small></div>
+                <div class="setting-ctrl">
+                  <input class="qs-input" aria-label="自动截图窗口标题" placeholder="完整窗口标题" :value="draft.loopWindow" @change="set('loopWindow', ($event.target as HTMLInputElement).value.trim())" />
+                </div>
+              </div>
+            </SettingsGroup>
           </div>
 
-          <!-- ===== MCP / SKILLS:MCP 服务器与技能(两者都是「能力来源」,合并为一页) ===== -->
-          <div v-if="loadedTabs.mcpskills" v-show="activeTab === 'mcpskills'">
-          <section class="set-section">
-            <div class="mcp-toolbar">
-              <span class="hint">
-                已连接 <b style="color: var(--success)">{{ connectedCount }}</b> / {{ draft.mcpServers.length }} 台服务器
-              </span>
-            </div>
-
-            <div v-if="mcpError" class="hint" style="color: var(--error); margin: 0 0 8px">{{ mcpError }}</div>
-
-            <!-- 内置 server:进程内运行,无需安装(可关闭) -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">01</span>
-                <span class="section-title">内置网页搜索</span>
-              </div>
-              <div class="mcp-builtin">
-              <div class="mcp-row">
-                <span class="mcp-status" :class="builtinStatusClass" :title="builtinStatusText"></span>
-                <div class="mcp-main">
-                  <span class="mcp-name">
-                    DeepSeek 网页搜索
-                    <span class="mcp-tag">内置</span>
-                  </span>
-                  <span class="mcp-sub">{{ builtinStatusText }}</span>
-                </div>
-                <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
-                  <span class="proc-spin"></span>
-                </span>
-                <div class="mcp-ops">
-                  <label class="switch" :title="mcpBusy ? '正在连接…' : builtinSearchOn ? '点击停用' : '点击启用'">
-                    <input
-                      type="checkbox"
-                      :checked="builtinSearchOn"
-                      :disabled="mcpBusy"
-                      aria-label="启用 DeepSeek 网页搜索"
-                      @change="toggleBuiltinSearch(($event.target as HTMLInputElement).checked)"
-                    />
-                    <span></span>
-                  </label>
+          <div v-if="loadedTabs.tools" v-show="activeTab === 'tools'" class="settings-page">
+            <SettingsGroup title="工具审批" :icon="CheckIcon">
+              <div class="setting-row">
+                <div class="setting-label">统一审批<small>设置默认授权方式，部分工具可在下方单独调整</small></div>
+                <div class="seg" role="radiogroup" aria-label="统一审批模式">
+                  <button type="button" title="询问:每次工具调用都先确认" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">询问</button>
+                  <button type="button" title="自动:写操作在工作区内直接执行" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">自动</button>
+                  <button type="button" :class="{ on: draft.permissionMode === 'yolo' }" @click="set('permissionMode', 'yolo')">YOLO</button>
                 </div>
               </div>
-              <div v-if="builtinSearchOn" class="builtin-search">
-                <div class="builtin-search-row">
-                  <label class="builtin-search-label" for="builtin-search-key">
-                    搜索密钥
-                    <small>服务地址固定为 DeepSeek 官方,无需填写;仅保存在本机</small>
-                  </label>
-                  <div class="builtin-search-ctrl">
-                    <span class="pass-field">
-                      <input
-                        id="builtin-search-key"
-                        class="qs-input"
-                        :type="showSearchKey ? 'text' : 'password'"
-                        :value="draft.searchAPIKey"
-                        placeholder="sk-…"
-                        spellcheck="false"
-                        autocomplete="off"
-                        @change="updateBuiltinSearchField(($event.target as HTMLInputElement).value)"
-                      />
-                      <button
-                        class="icon-btn"
-                        :title="showSearchKey ? '隐藏密钥' : '显示密钥'"
-                        :aria-label="showSearchKey ? '隐藏密钥' : '显示密钥'"
-                        @click="showSearchKey = !showSearchKey"
-                      >
-                        <EyeOffIcon v-if="showSearchKey" />
-                        <EyeIcon v-else />
-                      </button>
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <p class="hint builtin-search-note">
-                进程内运行,无需安装:模型调用 <span class="mono">mcp__deepseek__search</span> 检索网页,只读工具默认放行。密钥独立于对话密钥;搜索按成功请求计费(约 5 元 / 1000 次)。
-              </p>
-            </div>
-            </div>
-
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">02</span>
-                <span class="section-title">外部服务器</span>
-              </div>
-              <div class="mcp-list">
-              <div v-if="draft.mcpServers.length === 0" class="mcp-empty">
-                尚未配置 MCP server
-                <br />
-                <button class="btn-outline" @click="openNewMCP">创建第一个</button>
-              </div>
-              <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
-                <span
-                  class="mcp-status"
-                  :class="!s.enabled ? 'idle' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? 'ok' : mcpList.find((x) => x.name === s.name)?.status === 'error' ? 'err' : 'idle'"
-                  :title="!s.enabled ? '已停用' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? `已连接 · ${mcpList.find((x) => x.name === s.name)?.toolCount} 工具` : mcpList.find((x) => x.name === s.name)?.status === 'error' ? '连接失败' : '未连接'"
-                ></span>
-                <div class="mcp-main">
-                  <span class="mcp-name">
-                    {{ s.name }}
-                    <span class="mcp-tag">{{ s.type }}</span>
-                  </span>
-                  <span class="mcp-sub">{{ s.type === 'stdio' ? s.command : s.url }}</span>
-                </div>
-                <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
-                  <span class="proc-spin"></span>
-                </span>
-                <div class="mcp-ops">
-                  <label class="switch" :title="mcpBusy ? '正在连接…' : s.enabled ? '点击停用' : '点击启用'">
-                    <input type="checkbox" :checked="s.enabled" :disabled="mcpBusy" @change="toggleMCPServer(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${s.name}`" />
-                    <span></span>
-                  </label>
-                  <button class="icon-btn" title="编辑" :aria-label="`编辑 ${s.name}`" @click="editMCPServer(s)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3 20l1.5-5L17 3.5Z" /></svg>
-                  </button>
-                  <button class="icon-btn" style="color: var(--text-secondary)" title="删除" :aria-label="`删除 ${s.name}`" @click="removeMCPServer(s.name)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6.5 7l1 13a1 1 0 0 0 1 .9h7a1 1 0 0 0 1-.9l1-13" /></svg>
-                  </button>
-                </div>
-              </div>
-            </div>
-            </div>
-
-            <p class="hint" style="margin-top: 10px">MCP(Model Context Protocol)让 Felix 可以调用外部工具与数据源。新增服务器后立即连接;每行的开关就是唯一的启停入口——开启即代表该 MCP 的工具对模型可见。</p>
-          </section>
-
-          <!-- 技能 -->
-          <section class="set-section">
-            <div class="mcp-toolbar">
-              <span class="hint">技能为可复用的对话能力,按来源分组管理。目录下每个子目录的 <code>SKILL.md</code> 会被扫描,新增/删除后自动更新。</span>
-              <button class="btn-outline" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
-                打开技能目录
-              </button>
-            </div>
-
-            <!-- 目录管理 -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">03</span>
-                <span class="section-title">技能目录</span>
-              </div>
-              <div class="skill-dir-row">
-              <input
-                class="qs-input grow"
-                placeholder="技能目录路径"
-                v-model="newSkillDir"
-                @keydown.enter.prevent="() => void addSkillDir(newSkillDir)"
-                spellcheck="false"
-              />
-              <button class="btn-outline" @click="browseSkillDir">浏览</button>
-              <button class="btn-outline" :disabled="!newSkillDir.trim()" @click="() => void addSkillDir(newSkillDir)">添加</button>
-            </div>
-            <div class="skill-dirs" style="margin-top: 8px">
-              <div v-if="defaultSkillDir" class="agent-item">
-                <span
-                  class="agent-desc grow skill-path open"
-                  :title="`打开文件夹:${defaultSkillDir}`"
-                  role="button"
-                  tabindex="0"
-                  @click="onOpenDir(defaultSkillDir)"
-                  @keydown.enter.prevent="onOpenDir(defaultSkillDir)"
-                  @keydown.space.prevent="onOpenDir(defaultSkillDir)"
-                >{{ defaultSkillDir }}</span>
-                <span class="skill-source-badge default">默认</span>
-              </div>
-              <div v-if="draft.skillDirs.length === 0" class="hint" style="margin-top: 6px">未添加用户技能目录(可选)</div>
-              <div v-for="d in draft.skillDirs" :key="d" class="agent-item">
-                <span
-                  class="agent-desc grow skill-path open"
-                  :title="`打开文件夹:${d}`"
-                  role="button"
-                  tabindex="0"
-                  @click="onOpenDir(d)"
-                  @keydown.enter.prevent="onOpenDir(d)"
-                  @keydown.space.prevent="onOpenDir(d)"
-                >{{ d }}</span>
-                <span class="skill-source-badge user">用户</span>
-                <button class="icon-btn" title="移除目录" :aria-label="`移除 ${d}`" @click="() => void removeSkillDir(d)">
-                  <XSmallIcon />
-                </button>
-              </div>
-            </div>
-            <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
-            </div>
-
-            <!-- 技能列表(行 + 开关) -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">04</span>
-                <span class="section-title">已扫描技能</span>
-                <span class="group-note">开关只决定是否提供给模型(关闭的技能仍在此列出)</span>
-              </div>
-              <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
-              <div v-else>
-              <div v-for="s in skills" :key="s.name" class="skill-row">
-                <span class="skill-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                    <path v-if="s.source === 'workspace'" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                    <path v-else d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" />
-                  </svg>
-                </span>
-                <div class="skill-main">
-                  <span class="skill-name">
-                    {{ s.name }}<span v-if="s.parent" class="skill-parent"> · {{ s.parent }} 的子技能</span>
-                  </span>
-                  <span class="skill-desc">{{ s.description || '(无描述)' }}</span>
-                </div>
-                <span class="group-tag" :class="s.source === 'default' ? 'builtin' : ''">
-                  {{ s.source === 'workspace' ? '工作区' : s.source === 'default' ? '内置' : '用户' }}
-                </span>
-                <label class="switch" :title="!draft.disabledSkills.includes(s.name) ? '点击停用' : '点击启用'">
-                  <input type="checkbox" :checked="!draft.disabledSkills.includes(s.name)" @change="toggleSkill(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用技能 ${s.name}`" />
+              <div class="setting-row">
+                <div class="setting-label">自动批准模式<small>新对话默认开启输入区的「自动批准」，不影响已有对话</small></div>
+                <label class="switch" :title="draft.autoApproveDefault ? '点击关闭' : '点击开启'">
+                  <input
+                    type="checkbox"
+                    :checked="draft.autoApproveDefault"
+                    @change="set('autoApproveDefault', ($event.target as HTMLInputElement).checked)"
+                    aria-label="自动批准模式"
+                  />
                   <span></span>
                 </label>
               </div>
-            </div>
-            </div>
-          </section>
-          </div>
-
-          <!-- ===== 工具列表 ===== -->
-          <div v-if="loadedTabs.tools" v-show="activeTab === 'tools'">
-          <section class="set-section">
-            <!-- 01 统一审批 -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">01</span>
-                <span class="section-title">审批模式</span>
-              </div>
-              <div class="approval-row">
-              <div class="approval-main">
-                <span class="approval-name">统一审批 <span class="group-tag builtin">全局默认</span></span>
-                <span class="approval-desc">决定工具调用的默认授权方式;下方单个工具可单独覆盖。</span>
-              </div>
-              <div class="seg" role="radiogroup" aria-label="统一审批模式">
-                <button type="button" title="询问:每次工具调用都先确认" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">ask</button>
-                <button type="button" title="自动:写操作在工作区内直接执行" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">auto</button>
-                <button type="button" :class="{ on: draft.permissionMode === 'yolo' }" @click="set('permissionMode', 'yolo')">YOLO</button>
-              </div>
-            </div>
-
-            <!-- 01b 自动批准模式(影响新建对话的默认开关) -->
-            <div class="approval-row">
-              <div class="approval-main">
-                <span class="approval-name">自动批准模式</span>
-                <span class="approval-desc">开启后,新建的对话默认打开输入区的「自动批准」;已存在的对话不受影响。</span>
-              </div>
-              <label class="switch" :title="draft.autoApproveDefault ? '点击关闭' : '点击开启'">
-                <input
-                  type="checkbox"
-                  :checked="draft.autoApproveDefault"
-                  @change="set('autoApproveDefault', ($event.target as HTMLInputElement).checked)"
-                  aria-label="自动批准模式"
-                />
-                <span></span>
-              </label>
-            </div>
-            </div>
-
-            <!-- 02 内置工具 -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">02</span>
-                <span class="section-title">内置工具</span>
-                <span class="group-note">每个工具可设「自动允许 / 询问」</span>
-              </div>
-              <div v-for="t in BUILTIN_TOOLS" :key="t.name" class="tool-row">
-              <span class="tool-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14.5 6.5a4.2 4.2 0 1 1 3 7.2l-9.5 9.5a2.1 2.1 0 0 1-3-3l9.5-9.5a4.2 4.2 0 0 1 0-4.2Z" />
-                </svg>
-              </span>
-              <div class="tool-main">
-                <span class="tool-name">{{ t.name }}</span>
-                <span class="tool-desc">{{ t.desc }}</span>
-              </div>
-              <select
-                class="qs-input perm"
-                :value="t.alwaysAuto ? 'auto' : t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
-                :disabled="!!t.readOnly || !!t.alwaysAsk || !!t.alwaysAuto"
-                :title="t.readOnly ? '只读工具默认放行' : t.alwaysAuto ? '该工具不再逐次确认(极危命令由本地黑名单直接拒绝),此设置不生效' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
-                :aria-label="`${t.name} 权限`"
-                @change="setToolPerm(t.name, ($event.target as HTMLSelectElement).value as 'auto' | 'ask')"
-              >
-                <option value="auto">自动允许</option>
-                <option value="ask">询问</option>
-              </select>
-              <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
-                <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
-                <span></span>
-              </label>
-            </div>
-            <!-- OCR 工具:默认关闭;启用需下载推理引擎与模型(软件默认不打包) -->
-            <div class="tool-row">
-              <span class="tool-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 8h8v8H8z" />
-                </svg>
-              </span>
-              <div class="tool-main">
-                <span class="tool-name">ocr <span class="group-tag builtin">默认关闭</span></span>
-                <span class="tool-desc">识别图片文字并返回文本与坐标(需下载 OCR 推理引擎与模型;软件默认不打包)</span>
-                <span v-if="ocrStatus?.downloading" class="tool-desc">正在下载 OCR 引擎与模型… {{ Math.round(ocrStatus.progress || 0) }}%</span>
-                <span v-else-if="ocrStatus?.error" class="tool-desc" style="color: var(--error)">{{ ocrStatus.error }}</span>
-                <span v-else-if="ocrStatus?.installed" class="tool-desc">推理引擎与模型已就绪</span>
-              </div>
-              <button
-                type="button"
-                class="btn-outline small"
-                :disabled="ocrStatus?.downloading"
-                @click="startOcrDownload"
-              >
-                {{ ocrStatus?.downloading ? '下载中…' : ocrStatus?.installed ? '重新下载' : '下载引擎与模型' }}
-              </button>
-              <label class="switch" :title="draft.ocrEnabled ? '点击关闭 OCR 工具' : '点击启用 OCR 工具'">
-                <input type="checkbox" :checked="draft.ocrEnabled" @change="toggleOcr(($event.target as HTMLInputElement).checked)" aria-label="启用 ocr" />
-                <span></span>
-              </label>
-            </div>
-            </div>
-
-            <!-- 03 协同 agent 数量上限 -->
-            <div class="section">
-              <div class="section-head">
-                <span class="section-no">03</span>
-                <span class="section-title">协同 agent</span>
-              </div>
-              <div class="approval-row">
-                <div class="approval-main">
-                  <span class="approval-name">最大协同 agent 数</span>
-                  <span class="approval-desc">同一对话最多允许同时存在多少个未完成且未销毁的协同 agent(含出错待重试的);最左端 0 为关闭派单,默认 5,右端最多 12。超出时 agent_spawn 会返回当前实际上限。</span>
+            </SettingsGroup>
+            <SettingsGroup title="协同 Agent" :icon="ForkIcon">
+              <div class="setting-row">
+                <div class="setting-label">
+                  最大协同 Agent 数<small>含出错待重试的 Agent。每个对话默认 5 个，设为 0 关闭派单</small>
                 </div>
                 <div class="setting-ctrl">
                   <div class="slider-scale">
@@ -1913,25 +1573,306 @@ const sendHint = computed(
                   <span class="slider-val slider-val-wide">{{ collabMaxClamped === 0 ? '关闭' : `${collabMaxClamped} 个` }}</span>
                 </div>
               </div>
-            </div>
-          </section>
+            </SettingsGroup>
+            <SettingsGroup v-for="group in toolGroups" :key="group.title" :title="group.title" :icon="group.icon">
+              <div v-for="t in group.tools" :key="t.name" class="tool-row">
+                <div class="tool-main">
+                  <span class="tool-label">
+                    {{ toolLabel(t.name) }}
+                    <code v-if="toolLabel(t.name) !== t.name">{{ t.name }}</code>
+                  </span>
+                  <span class="tool-desc">{{ t.desc }}</span>
+                </div>
+                <select
+                  class="qs-input perm"
+                  :value="t.alwaysAuto ? 'auto' : t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
+                  :disabled="!!t.readOnly || !!t.alwaysAsk || !!t.alwaysAuto"
+                  :title="t.readOnly ? '只读工具默认放行' : t.alwaysAuto ? '该工具不再逐次确认(极危命令由本地黑名单直接拒绝),此设置不生效' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
+                  :aria-label="`${t.name} 权限`"
+                  @change="setToolPerm(t.name, ($event.target as HTMLSelectElement).value as 'auto' | 'ask')"
+                >
+                  <option value="auto">自动允许</option>
+                  <option value="ask">询问</option>
+                </select>
+                <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
+                  <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
+                  <span></span>
+                </label>
+              </div>
+              <!-- OCR 工具:默认关闭;启用需下载推理引擎与模型(软件默认不打包) -->
+              <div v-if="group.includeOcr" class="tool-row">
+                <div class="tool-main">
+                  <span class="tool-label">
+                    {{ toolLabel('ocr') }}
+                    <code v-if="toolLabel('ocr') !== 'ocr'">ocr</code>
+                    <span class="group-tag builtin">默认关闭</span>
+                  </span>
+                  <span class="tool-desc">识别图片文字并返回文本与坐标，首次使用需下载引擎与模型</span>
+                  <span v-if="ocrStatus?.downloading" class="tool-desc">正在下载 OCR 引擎与模型… {{ Math.round(ocrStatus.progress || 0) }}%</span>
+                  <span v-else-if="ocrStatus?.error" class="tool-desc" style="color: var(--error)">{{ ocrStatus.error }}</span>
+                  <span v-else-if="ocrStatus?.installed" class="tool-desc">推理引擎与模型已就绪</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn-outline small"
+                  :disabled="ocrStatus?.downloading"
+                  @click="startOcrDownload"
+                >
+                  {{ ocrStatus?.downloading ? '下载中…' : ocrStatus?.installed ? '重新下载' : '下载引擎与模型' }}
+                </button>
+                <label class="switch" :title="draft.ocrEnabled ? '点击关闭 OCR 工具' : '点击启用 OCR 工具'">
+                  <input type="checkbox" :checked="draft.ocrEnabled" @change="toggleOcr(($event.target as HTMLInputElement).checked)" aria-label="启用 ocr" />
+                  <span></span>
+                </label>
+              </div>
+            </SettingsGroup>
           </div>
 
-          <!-- ===== 提示词 ===== -->
-          <div v-if="loadedTabs.prompts" v-show="activeTab === 'prompts'">
-          <section class="set-section">
+          <div v-if="loadedTabs.mcpskills" v-show="activeTab === 'mcpskills'" class="settings-page">
+            <div v-if="mcpError" class="hint text-error" role="alert">{{ mcpError }}</div>
+            <SettingsGroup title="内置网页搜索" :icon="SearchIcon">
+              <div class="mcp-builtin">
+                <div class="mcp-row">
+                  <span class="mcp-status" :class="builtinStatusClass" :title="builtinStatusText"></span>
+                  <div class="mcp-main">
+                    <span class="mcp-name">
+                      DeepSeek 网页搜索
+                      <span class="mcp-tag">内置</span>
+                    </span>
+                    <span class="mcp-sub">{{ builtinStatusText }}</span>
+                  </div>
+                  <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
+                    <span class="proc-spin"></span>
+                  </span>
+                  <div class="mcp-ops">
+                    <label class="switch" :title="mcpBusy ? '正在连接…' : builtinSearchOn ? '点击停用' : '点击启用'">
+                      <input
+                        type="checkbox"
+                        :checked="builtinSearchOn"
+                        :disabled="mcpBusy"
+                        aria-label="启用 DeepSeek 网页搜索"
+                        @change="toggleBuiltinSearch(($event.target as HTMLInputElement).checked)"
+                      />
+                      <span></span>
+                    </label>
+                  </div>
+                </div>
+                <div v-if="builtinSearchOn" class="builtin-search">
+                  <div class="builtin-search-row">
+                    <label class="builtin-search-label" for="builtin-search-key">
+                      搜索密钥
+                      <small>使用 DeepSeek 官方服务，密钥仅保存在本机</small>
+                    </label>
+                    <div class="builtin-search-ctrl">
+                      <span class="pass-field">
+                        <input
+                          id="builtin-search-key"
+                          class="qs-input"
+                          :type="showSearchKey ? 'text' : 'password'"
+                          :value="draft.searchAPIKey"
+                          placeholder="sk-…"
+                          spellcheck="false"
+                          autocomplete="off"
+                          @change="updateBuiltinSearchField(($event.target as HTMLInputElement).value)"
+                        />
+                        <button
+                          class="icon-btn"
+                          :title="showSearchKey ? '隐藏密钥' : '显示密钥'"
+                          :aria-label="showSearchKey ? '隐藏密钥' : '显示密钥'"
+                          @click="showSearchKey = !showSearchKey"
+                        >
+                          <EyeOffIcon v-if="showSearchKey" />
+                          <EyeIcon v-else />
+                        </button>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <p class="hint builtin-search-note">
+                  搜索密钥与对话密钥独立。搜索工具 <span class="mono">mcp__deepseek__search</span> 默认放行，按成功请求计费（约 5 元 / 1000 次）。
+                </p>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="MCP 服务器" :icon="LayersIcon" :note="`已连接 ${connectedCount} / ${draft.mcpServers.length}`">
+              <template #actions>
+                <button class="btn-outline" @click="openNewMCP">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.09" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14" /></svg>
+                  {{ draft.mcpServers.length ? '添加服务器' : '创建第一个' }}
+                </button>
+              </template>
+              <div class="mcp-list">
+                <div v-if="!draft.mcpServers.length" class="mcp-empty">尚未配置 MCP 服务器</div>
+                <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
+                  <span
+                    class="mcp-status"
+                    :class="!s.enabled ? 'idle' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? 'ok' : mcpList.find((x) => x.name === s.name)?.status === 'error' ? 'err' : 'idle'"
+                    :title="!s.enabled ? '已停用' : mcpList.find((x) => x.name === s.name)?.status === 'connected' ? `已连接 · ${mcpList.find((x) => x.name === s.name)?.toolCount} 工具` : mcpList.find((x) => x.name === s.name)?.status === 'error' ? '连接失败' : '未连接'"
+                  ></span>
+                  <div class="mcp-main">
+                    <span class="mcp-name">
+                      {{ s.name }}
+                      <span class="mcp-tag">{{ s.type }}</span>
+                    </span>
+                    <span class="mcp-sub">{{ s.type === 'stdio' ? s.command : s.url }}</span>
+                  </div>
+                  <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
+                    <span class="proc-spin"></span>
+                  </span>
+                  <div class="mcp-ops">
+                    <label class="switch" :title="mcpBusy ? '正在连接…' : s.enabled ? '点击停用' : '点击启用'">
+                      <input type="checkbox" :checked="s.enabled" :disabled="mcpBusy" @change="toggleMCPServer(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${s.name}`" />
+                      <span></span>
+                    </label>
+                    <button class="icon-btn" title="编辑" :aria-label="`编辑 ${s.name}`" @click="editMCPServer(s)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M17 3.5a2.1 2.1 0 0 1 3 3L8 18.5 3 20l1.5-5L17 3.5Z" /></svg>
+                    </button>
+                    <button class="icon-btn" style="color: var(--text-secondary)" title="删除" :aria-label="`删除 ${s.name}`" @click="removeMCPServer(s.name)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6.5 7l1 13a1 1 0 0 0 1 .9h7a1 1 0 0 0 1-.9l1-13" /></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p class="hint">新增服务器后立即连接。开启后，该服务器的工具将对模型可见。</p>
+            </SettingsGroup>
+            <SettingsGroup title="技能目录" :icon="FolderIcon">
+              <template #actions>
+                <button class="btn-outline" :disabled="!defaultSkillDir" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
+                  打开技能目录
+                </button>
+              </template>
+              <p class="hint">自动扫描各子目录的 <code>SKILL.md</code>，新增或删除技能后会自动更新。</p>
+              <div class="skill-dir-row">
+                <input
+                  class="qs-input grow"
+                  placeholder="技能目录路径"
+                  v-model="newSkillDir"
+                  @keydown.enter.prevent="() => void addSkillDir(newSkillDir)"
+                  spellcheck="false"
+                />
+                <button class="btn-outline" @click="browseSkillDir">浏览</button>
+                <button class="btn-outline" :disabled="!newSkillDir.trim()" @click="() => void addSkillDir(newSkillDir)">添加</button>
+              </div>
+              <div class="skill-dirs" style="margin-top: 8px">
+                <div v-if="defaultSkillDir" class="agent-item">
+                  <span
+                    class="agent-desc grow skill-path open"
+                    :title="`打开文件夹:${defaultSkillDir}`"
+                    role="button"
+                    tabindex="0"
+                    @click="onOpenDir(defaultSkillDir)"
+                    @keydown.enter.prevent="onOpenDir(defaultSkillDir)"
+                    @keydown.space.prevent="onOpenDir(defaultSkillDir)"
+                  >{{ defaultSkillDir }}</span>
+                  <span class="skill-source-badge default">默认</span>
+                </div>
+                <div v-if="draft.skillDirs.length === 0" class="hint mt-1.5">未添加自定义技能目录（可选）</div>
+                <div v-for="d in draft.skillDirs" :key="d" class="agent-item">
+                  <span
+                    class="agent-desc grow skill-path open"
+                    :title="`打开文件夹:${d}`"
+                    role="button"
+                    tabindex="0"
+                    @click="onOpenDir(d)"
+                    @keydown.enter.prevent="onOpenDir(d)"
+                    @keydown.space.prevent="onOpenDir(d)"
+                  >{{ d }}</span>
+                  <span class="skill-source-badge user">用户</span>
+                  <button class="icon-btn" title="移除目录" :aria-label="`移除 ${d}`" @click="() => void removeSkillDir(d)">
+                    <XSmallIcon />
+                  </button>
+                </div>
+              </div>
+              <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
+            </SettingsGroup>
+            <SettingsGroup title="已扫描技能" :icon="SparkIcon" note="关闭后不再提供给模型，仍保留在列表中">
+              <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
+              <div v-else>
+                <div v-for="s in skills" :key="s.name" class="skill-row">
+                  <span class="skill-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                      <path v-if="s.source === 'workspace'" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                      <path v-else d="M14 3 5 14h5l-1 7 9-11h-5l1-7Z" />
+                    </svg>
+                  </span>
+                  <div class="skill-main">
+                    <span class="skill-name">
+                      {{ s.name }}<span v-if="s.parent" class="skill-parent"> · {{ s.parent }} 的子技能</span>
+                    </span>
+                    <span class="skill-desc">{{ s.description || '(无描述)' }}</span>
+                  </div>
+                  <span class="group-tag" :class="s.source === 'default' ? 'builtin' : ''">
+                    {{ s.source === 'workspace' ? '工作区' : s.source === 'default' ? '内置' : '用户' }}
+                  </span>
+                  <label class="switch" :title="!draft.disabledSkills.includes(s.name) ? '点击停用' : '点击启用'">
+                    <input type="checkbox" :checked="!draft.disabledSkills.includes(s.name)" @change="toggleSkill(s.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用技能 ${s.name}`" />
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+            </SettingsGroup>
+          </div>
+
+          <div v-if="loadedTabs.prompts" v-show="activeTab === 'prompts'" class="settings-page">
             <div class="section">
               <PromptsPanel
-              :onList="onListPrompts"
-              :onSave="onSavePrompt"
-              :onReset="onResetPrompt"
-              :onPreview="onPreviewPrompt"
-              :onExport="onExportPrompts"
-              :onOpenDir="onOpenDir"
-              :promptDir="promptDir"
-            />
+                :onList="onListPrompts"
+                :onSave="onSavePrompt"
+                :onReset="onResetPrompt"
+                :onPreview="onPreviewPrompt"
+                :onExport="onExportPrompts"
+                :onOpenDir="onOpenDir"
+                :promptDir="promptDir"
+              />
             </div>
-          </section>
+          </div>
+
+          <div v-if="loadedTabs.system" v-show="activeTab === 'system'" class="settings-page">
+            <SettingsGroup title="手机访问" :icon="PhoneIcon">
+              <div class="setting-row">
+                <div class="setting-label">手机局域网访问<small>开启后，同一局域网内的设备可访问对话。请勿分享带口令的链接。</small></div>
+                <div class="setting-ctrl"><button type="button" class="btn-outline" @click="toggleMobileWeb">{{ draft.mobileWebEnabled ? '关闭服务' : '开启服务' }}</button></div>
+              </div>
+              <div v-if="draft.mobileWebEnabled" class="setting-row">
+                <div class="setting-label">手机访问链接<small>关闭服务后再开启会更换口令</small></div>
+                <div class="setting-ctrl">
+                  <code class="mobile-web-url">{{ mobileWebURLs[0] || '' }}</code>
+                  <button type="button" class="btn-outline small" :disabled="!mobileWebURLs.length" @click="copyMobileWebURL(0)">复制</button>
+                </div>
+              </div>
+              <div v-if="draft.mobileWebEnabled && mobileWebURLs.length > 1" class="setting-row">
+                <div class="setting-label">备用地址<small>首选地址无法打开时，可尝试其他网卡的地址</small></div>
+                <div class="setting-ctrl mobile-web-alt">
+                  <div v-for="(u, i) in mobileWebURLs.slice(1)" :key="u" class="mobile-web-alt-row">
+                    <code class="mobile-web-url">{{ u }}</code>
+                    <button type="button" class="btn-outline small" @click="copyMobileWebURL(i + 1)">复制</button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="draft.mobileWebEnabled && mobileWebWarning" class="setting-row">
+                <div class="setting-label">防火墙<small class="text-error">{{ mobileWebWarning }}</small></div>
+                <div class="setting-ctrl"><button type="button" class="btn-outline small" @click="retryMobileWebFirewall">重新放行</button></div>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="诊断日志" :icon="SpeedIcon">
+              <template #actions>
+                <button class="btn-outline" @click="openPerfLogDir">打开日志目录</button>
+              </template>
+              <div class="setting-row">
+                <div class="setting-label">性能埋点<small>记录慢操作、掉帧和进程资源，不含对话正文。卡顿时按 Ctrl+Alt+P 采集现场</small></div>
+                <label class="switch" :title="draft.disablePerfLog ? '点击开启' : '点击关闭'">
+                  <input type="checkbox" :checked="!draft.disablePerfLog" @change="set('disablePerfLog', !($event.target as HTMLInputElement).checked)" aria-label="性能埋点" />
+                  <span></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">上下文埋点<small>记录每轮上下文占用、压缩和工具回填的数据，不含对话正文</small></div>
+                <label class="switch" :title="draft.disableCtxLog ? '点击开启' : '点击关闭'">
+                  <input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" />
+                  <span></span>
+                </label>
+              </div>
+            </SettingsGroup>
           </div>
         </div>
       </div>
@@ -2070,10 +2011,9 @@ const sendHint = computed(
           </div>
           <div class="dlg-section">
             <div class="dlg-label"><span class="section-no">03</span>图片输入</div>
-            <div class="approval-row" style="margin-bottom: 0">
-              <div class="approval-main">
-                <span class="approval-name">支持图片输入</span>
-                <span class="approval-desc">开启后,发送图片附件时直接以图片消息投递给该模型</span>
+            <div class="setting-row">
+              <div class="setting-label">
+                支持图片输入<small>开启后，图片附件会直接发送给该模型</small>
               </div>
               <label class="switch" title="点击切换">
                 <input type="checkbox" v-model="modelEditDraft.vision" aria-label="支持图片输入" />

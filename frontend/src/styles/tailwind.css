@@ -2040,33 +2040,42 @@
   /* 内容区:导航在标题栏内,这里只留呼吸空间;各标签页共用这一个滚动容器,
    * 由脚本在切页时把 scrollTop 归零 */
   .settings-content { @apply flex-1 overflow-y-auto px-5 pb-6; padding-top: 16px; }
-  /* 层级:弹窗底 --pane → 分组卡片 --bg → 卡片内的行(无底色,hover 才点亮)。
-   * 一个「01 外观 / 02 对话」这样的分组就是一张卡片 —— .set-section 只是同一标签页内的
-   * 子区容器(如 MCP/SKILLS 页的 MCP 区与技能区),透明无底色;卡片内部**不再套卡片** */
-  /* 子区之间留出明显大于卡片间距的空档:同一页里两区相邻时,上一区的说明文字
-   * 会紧贴下一区的说明行(MCP/SKILLS 页就是这样),空档不够会连成一片 */
-  .set-section + .set-section { margin-top: 24px; }
-  .section {
-    @apply rounded-card bg-bg p-4 mb-2.5;
-  }
-  .section:last-child { @apply mb-0; }
-  .section-head {
-    @apply flex items-baseline gap-2 mb-1.5;
-  }
+  /* 分组统一用图标和短标题；说明与操作留在对应组内，不再手排编号。 */
+  .settings-page { @apply grid grid-cols-1 gap-3; }
+  .section { @apply rounded-card bg-bg px-5 py-3; }
+  .section-head { @apply flex items-center gap-3 mb-1 min-h-8; }
+  .section-title { @apply flex items-center gap-2 mr-auto font-semibold tracking-[0.02em]; font-size: 1.08em; }
+  .section-icon { @apply inline-flex items-center justify-center size-7 rounded-ctrl bg-active-bg text-status; }
   .section-no { @apply font-mono text-[11px] text-status tracking-[0.08em]; }
-  .section-title { @apply font-semibold tracking-[0.02em]; font-size: 1.05em; }
-  /* 分组标题右侧的补充说明(如「每个工具可设自动允许 / 询问」) */
-  .group-note { @apply text-text-secondary ml-auto tracking-[0.01em]; font-size: 0.82em; }
-  /* 设置行:没有行间分割线,整行本身就是 hover 反馈的单位(淡底 + 控件圆角)。
-   * 负外边距让淡底外扩到卡片内边距的一半,文字起点不受影响 */
-  .setting-row {
-    @apply flex items-center justify-between gap-4 rounded-ctrl px-2 -mx-2 py-2.5 min-h-11;
-    transition: background 0.12s;
+  .group-note { @apply text-text-secondary; font-size: 0.88em; }
+  .settings-page .btn-outline { @apply min-h-8; }
+  .settings-page .switch input:focus-visible + span { box-shadow: var(--focus-ring); }
+  .settings-page .switch input:disabled + span { @apply opacity-60 cursor-not-allowed; }
+  .setting-row, .skill-row, .tool-row, .mcp-row {
+    @apply flex items-center gap-3 rounded-ctrl px-2 -mx-2 py-2 min-h-11 transition-colors duration-150;
   }
-  .setting-row:hover { background: var(--hover-overlay); }
-  .setting-label { @apply leading-normal; }
-  .setting-label small { @apply block text-text-secondary mt-px; font-size: 0.82em; }
+  .setting-row { @apply justify-between gap-4; }
+  .setting-row:hover, .skill-row:hover, .tool-row:hover, .mcp-row:hover { @apply bg-hover-overlay; }
+  .setting-label { @apply min-w-0 leading-normal; overflow-wrap: anywhere; }
+  .setting-label small, .builtin-search-label small {
+    @apply block text-text-secondary mt-0.5;
+    font-size: max(11px, 0.86em);
+  }
   .setting-ctrl { @apply flex-none flex items-center gap-2; }
+  .setting-ctrl:not(.wide) > .qs-input:only-child, .theme-options, .sound-options { @apply w-[200px]; }
+  .sound-options select { @apply min-w-0 flex-1; }
+  .theme-options button { @apply flex-1 inline-flex items-center justify-center gap-2; }
+  .shortcut-row { @apply min-h-9 py-1.5; }
+  .shortcut-row .kbd { @apply min-w-6 text-center py-0.5; }
+  /* 下拉和字体选择器都保留右侧箭头。原生 select 关闭了 appearance。 */
+  .settings-page select.qs-input {
+    background-image: linear-gradient(45deg, transparent 45%, var(--text-secondary) 45% 70%, transparent 70%),
+      linear-gradient(-45deg, transparent 45%, var(--text-secondary) 45% 70%, transparent 70%);
+    background-size: 5px 5px;
+    background-position: right 15px center, right 11px center;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+  }
   .setting-ctrl.wide { @apply flex-1 max-w-[340px] min-w-0; }
   .setting-ctrl.wide .qs-input { @apply flex-1 min-w-0; }
   .setting-ctrl .field-err { border-color: var(--error) !important; }
@@ -2124,7 +2133,7 @@
     font-weight: 600;
   }
   /* ---- 设置 v2:模型列表表格 ----
-   * 列:模型名称 / 输入上下文 / 输出上限 / 图片 / 视频 / 操作。
+   * 列:模型名称 / 输入上下文 / 输出上限 / 图片 / 操作。
    * 表头与行共用同一套 grid 列,保证纵向对齐;行底色跟随默认模型高亮。 */
   .model-table {
     @apply flex flex-col rounded-ctrl overflow-hidden;
@@ -2132,7 +2141,7 @@
   .model-thead,
   .model-tr {
     @apply grid items-center gap-2 px-3;
-    grid-template-columns: minmax(0, 1fr) 96px 96px 40px 40px 60px;
+    grid-template-columns: minmax(0, 1fr) 100px 100px 60px 60px;
   }
   .model-thead {
     @apply text-text-secondary select-none;
@@ -2164,7 +2173,6 @@
   .mt-btn { @apply w-6 h-6; }
   .mt-btn:disabled { @apply cursor-default opacity-100; }
   .mt-btn.mt-del:hover { @apply text-error; }
-  .model-add-open { @apply ml-auto self-center; }
   .model-add-row { @apply flex gap-2 mt-2 mb-2 items-center; }
   .model-add-row .btn-solid,
   .model-add-row .btn-outline { @apply flex-none whitespace-nowrap; }
@@ -2207,16 +2215,8 @@
   .mm-combo-retry:hover { @apply bg-hover-overlay; }
 
   /* ---- 设置 v2:MCP 服务器列表 ---- */
-  .mcp-toolbar { @apply flex items-center gap-2.5 mb-2.5; }
-  .mcp-toolbar .hint { @apply flex-1 min-w-0; }
   .mcp-list { @apply flex flex-col; }
-  /* 列表行:分组卡片内的「行」,没有自己的底色(卡片内不再套卡片)。
-   * 行的单位感来自 hover 淡底 + 负外边距外扩到卡片内边距 —— 与 .setting-row 同一套 */
-  .mcp-row {
-    @apply flex items-center gap-2.5 rounded-ctrl px-2 -mx-2 py-2.5;
-    transition: background-color 0.16s ease;
-  }
-  .mcp-row:hover { background: var(--hover-overlay); }
+  .mcp-row { @apply gap-2.5; }
   .mcp-status { @apply w-2 h-2 rounded-full flex-none; }
   .mcp-status.ok { @apply bg-success; }
   .mcp-status.idle { @apply bg-text-secondary; }
@@ -2237,7 +2237,6 @@
     @apply rounded-ctrl px-4 py-6 text-center text-text-secondary;
     font-size: 0.9em;
   }
-  .mcp-empty .btn-outline { @apply mt-2.5; }
 
   /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ----
    * 不是卡片,而是分组卡片里的若干行:头部行沿用 .mcp-row,参数行与说明按
@@ -2245,7 +2244,6 @@
   .mcp-builtin {
     @apply flex flex-col;
   }
-  .mcp-builtin .mcp-row { background: none; }
   .mcp-builtin .mcp-tag { @apply text-status; background: var(--active-bg); }
   /* 内置 server 的参数行:与上方「服务配置」的 .setting-row 同构
    * (左标签 + 右控件,label 缩进对齐 mcp-name),宽度与上层保持一致的 340px 上限 */
@@ -2254,7 +2252,6 @@
     @apply flex items-center justify-between gap-4 pl-[18px] min-h-11;
   }
   .builtin-search-label { @apply leading-normal; }
-  .builtin-search-label small { @apply block text-text-secondary mt-px; font-size: 0.82em; }
   .builtin-search-ctrl { @apply flex-none w-[340px] max-w-full min-w-0 flex items-center gap-2; }
   .builtin-search-ctrl .pass-field { @apply relative flex flex-1 min-w-0 items-center; }
   .builtin-search-ctrl .qs-input { @apply flex-1 min-w-0 pr-[30px]; }
@@ -2263,30 +2260,23 @@
   }
   .builtin-search-note { @apply mt-2 pl-[18px]; line-height: 1.6; }
 
-  /* ---- 设置 v2:技能 / 工具行 ----
-   * 分组卡片内的行:无底色、无圆角块,hover 才点亮(卡片内不再套卡片) */
-  .skill-row,
-  .tool-row {
-    @apply flex items-center gap-3 rounded-ctrl px-2 -mx-2 py-2 transition-colors duration-150;
-  }
-  .skill-row:hover,
-  .tool-row:hover { background: var(--hover-overlay); }
-  .skill-icon,
-  .tool-icon {
+  /* 技能和工具的名称、说明、权限与开关 */
+  .skill-icon {
     @apply w-[30px] h-[30px] rounded-ctrl bg-default flex-none flex items-center justify-center text-status;
   }
-  .skill-icon svg,
-  .tool-icon svg { @apply w-3.5 h-3.5; stroke-width: 3.09; }
+  .skill-icon svg { @apply w-3.5 h-3.5; stroke-width: 3.09; }
   .skill-main,
   .tool-main { @apply flex-1 min-w-0; }
   /* 名称与描述各自独占一行:两者都是 <span>,不显式设 block 会挤在同一行,
    * 长描述直接把「write」和它的说明连成一句 */
-  .skill-name,
-  .tool-name { @apply block font-semibold; }
+  .skill-name { @apply block font-semibold; }
+  .tool-label { @apply flex items-center gap-2; }
+  .tool-label code { @apply font-mono text-text-secondary text-[0.86em]; }
   .skill-desc,
-  .tool-desc { @apply block text-text-secondary tracking-[0.01em] whitespace-nowrap overflow-hidden text-ellipsis; font-size: 0.85em; }
+  .tool-desc { @apply block text-text-secondary mt-0.5; font-size: max(11px, 0.86em); }
+  .skill-desc { @apply truncate; }
   .skill-parent { @apply text-text-secondary font-normal; font-size: 0.82em; }
-  .skill-desc { @apply text-[0.85em]; }
+  .tool-desc { overflow-wrap: anywhere; }
   .group-tag {
     @apply text-text-secondary rounded-full px-[7px] leading-[15px] flex-none whitespace-nowrap;
     background: var(--hover-overlay);
@@ -2298,33 +2288,17 @@
     @apply flex-none text-[11px] px-[7px] py-px rounded-full text-text-secondary whitespace-nowrap;
     background: var(--hover-overlay);
   }
-  .skill-source-badge.workspace {
-    color: #2ea043;
-    background: rgba(46, 160, 67, 0.14);
-  }
-  .skill-source-badge.user {
-    color: #58a6ff;
-    background: rgba(88, 166, 255, 0.14);
-  }
-  .skill-source-badge.default { color: var(--text-secondary); }
+  .skill-source-badge.user { @apply text-status bg-active-bg; }
   .skill-dir-row { @apply flex gap-1.5 my-1.5; }
   .skill-dir-row .grow { @apply flex-1 min-w-0; }
   .skill-dir-row .btn-outline { @apply flex-none whitespace-nowrap; }
   .skill-dirs { @apply flex flex-col gap-1 mb-2; }
-  .skill-path { @apply font-mono text-[10.5px] max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap; }
+  .skill-path { @apply font-mono text-xs min-w-0 overflow-hidden text-ellipsis whitespace-nowrap; }
   .skill-path.open { @apply cursor-pointer; }
   .skill-path.open:hover { @apply text-accent underline; }
 
-  /* ---- 设置 v2:统一审批(分组卡片内的行,与 .setting-row 同构) ---- */
-  .approval-row {
-    @apply flex items-center gap-3.5 rounded-ctrl px-2 -mx-2 py-2.5;
-    transition: background-color 0.12s;
-  }
-  .approval-row:hover { background: var(--hover-overlay); }
-  .approval-main { @apply flex-1 min-w-0; }
-  .approval-name { @apply font-semibold flex items-center gap-2; }
-  .approval-desc { @apply text-text-secondary mt-0.5; font-size: 0.85em; }
-  .tool-row .perm { @apply w-24 flex-none; }
+  .tool-row .perm { @apply w-28 flex-none; }
+  .tool-row .perm:disabled { @apply text-text-secondary cursor-default; background-image: none; }
   /* 行内的输入控件/分段控件:分组卡片底是 --bg,--default 正好比它亮/暗一档,
    * 不需要再单独换底色(早先行是 weak-card 底时才需要覆盖成 --bg) */
   .agent-item { @apply flex items-center gap-2 rounded-ctrl px-2 -mx-2 py-2 text-xs min-h-[38px]; }
