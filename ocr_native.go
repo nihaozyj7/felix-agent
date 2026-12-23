@@ -4,7 +4,9 @@ package main
 
 /*
 #cgo CXXFLAGS: -std=c++17 -O2 -I${SRCDIR}/ocr_engine
-#cgo LDFLAGS: -lstdc++ -static-libstdc++ -static-libgcc
+// note:显式写 -lstdc++ 会先绑定 libstdc++.dll.a 的导入库,-static-libstdc++ 只对 g++ 驱动隐式添加的那次生效,
+// 结果 exe 仍依赖 libstdc++-6.dll;改用 -static 把 libstdc++/libgcc/libwinpthread 全静态,产物只依赖系统 DLL。
+#cgo LDFLAGS: -static
 #include <stdlib.h>
 
 int felix_ocr_load(const unsigned short* dirPtr, char* errBuf, int errCap);
