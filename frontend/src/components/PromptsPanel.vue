@@ -315,7 +315,9 @@ onMounted(reload);
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
 }
 .pm-nav {
   background: var(--weak-card);
@@ -323,10 +325,14 @@ onMounted(reload);
   padding: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 10px;
+  min-height: 0;
 }
+.pm-list { min-height: 0; }
+.pm-editor { min-height: 0; overflow: hidden; }
 .pm-search { width: 100%; font-size: 13px; }
-.pm-list { max-height: clamp(280px, 52vh, 550px); overflow-y: auto; }
+.pm-list { overflow-y: auto; }
 .pm-list section + section { margin-top: 16px; }
 .pm-group, .pm-count {
   display: flex;
@@ -474,6 +480,14 @@ onMounted(reload);
 .pm-actions .btn-solid { order: 1; margin-left: auto; }
 .pm-foot { justify-content: flex-start; gap: 8px 18px; }
 .pm-link:hover { text-decoration: underline; }
-.pm-editor .pm-text { padding: 14px; font-size: 13px; line-height: 1.7; min-height: 180px; }
+.pm-editor .pm-text {
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  min-height: 0;
+  flex: 1 1 auto;
+  resize: none;
+  overflow-y: auto;
+}
 .pm-editor .pm-text:focus { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 </style>
