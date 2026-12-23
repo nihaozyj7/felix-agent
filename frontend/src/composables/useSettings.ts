@@ -15,6 +15,11 @@ import { readThemeMirror, writeThemeMirror } from '../utils/theme';
 /** 合法的提示音风格 key(用于旧数据兜底) */
 const SOUND_STYLE_KEYS: string[] = SOUND_STYLES.map((s) => s.key);
 
+import { loopPresets } from '../loopPresets';
+
+/** 验收等级默认档(第一个预设)。设置界面不再提供等级调节,只在输入框工具栏切换。 */
+const DEFAULT_LOOP_LEVEL = loopPresets[0];
+
 export const DEFAULT_SETTINGS: Settings = {
   apiServer: 'https://api.deepseek.com/v1',
   apiKey: '',
@@ -25,9 +30,9 @@ export const DEFAULT_SETTINGS: Settings = {
   visionHelperModel: '',
   compactModel: '',
   loopWindow: '',
-  loopRounds: 12,
-  loopStall: 3,
-  loopBudget: 0,
+  loopRounds: DEFAULT_LOOP_LEVEL.loopRounds,
+  loopStall: DEFAULT_LOOP_LEVEL.loopStall,
+  loopBudget: DEFAULT_LOOP_LEVEL.loopBudget,
   loopModel: '',
   theme: 'dark',
   fontFamily: 'system',
@@ -78,9 +83,16 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (!base.visionModels.includes(base.visionHelperModel)) base.visionHelperModel = '';
   /* 压缩模型必须在 models 内(Go 侧 normalizeCompactModel 同规则);窗口是否够大由后端判定 */
   if (typeof base.compactModel !== 'string') base.compactModel = '';
-  if (!(base.loopRounds > 0)) base.loopRounds = 12;
-  if (!(base.loopStall > 0)) base.loopStall = 3;
-  if (!(base.loopBudget > 0)) base.loopBudget = 0;
+  /* 验收等级参数:缺字段/非法值回退默认档;旧默认档(12/3/0)迁移为「快速」——
+     设置界面已不再提供调节入口,老配置留着旧默认值会显示成「自定义」 */
+  if (typeof base.loopRounds !== 'number' || !(base.loopRounds > 0)) base.loopRounds = DEFAULT_LOOP_LEVEL.loopRounds;
+  if (typeof base.loopStall !== 'number' || !(base.loopStall > 0)) base.loopStall = DEFAULT_LOOP_LEVEL.loopStall;
+  if (typeof base.loopBudget !== 'number' || base.loopBudget < 0) base.loopBudget = DEFAULT_LOOP_LEVEL.loopBudget;
+  if (base.loopRounds === 12 && base.loopStall === 3 && base.loopBudget === 0) {
+    base.loopRounds = DEFAULT_LOOP_LEVEL.loopRounds;
+    base.loopStall = DEFAULT_LOOP_LEVEL.loopStall;
+    base.loopBudget = DEFAULT_LOOP_LEVEL.loopBudget;
+  }
   if (typeof base.loopModel !== 'string') base.loopModel = '';
   if (base.compactModel && !base.models.includes(base.compactModel)) base.compactModel = '';
   if (base.loopModel && !base.models.includes(base.loopModel)) base.loopModel = '';
