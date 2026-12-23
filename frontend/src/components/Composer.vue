@@ -1157,15 +1157,15 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       </label>
       <div class="inline-flex flex-none h-6 items-center rounded-ctrl border"
         :class="loopMode ? 'border-status text-status' : 'border-border text-text'">
-        <label class="inline-flex h-full items-center gap-1.5 pl-1.75 pr-0.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"
+        <label class="inline-flex h-full items-center gap-1.5 px-1.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"
           title="仅当前对话，从下一次请求生效。独立验收并自动修复，会额外消耗模型额度。">
           <input type="checkbox" aria-label="Loop" class="w-3 h-3 m-0 cursor-pointer" style="accent-color: var(--status)"
             :checked="loopMode" @change="onLoopChange(($event.target as HTMLInputElement).checked)" />
           Loop
         </label>
-        <span class="flex-none w-1 h-1 rounded-full bg-current opacity-50" aria-hidden="true"></span>
+        <span class="flex-none self-stretch w-px bg-border" aria-hidden="true"></span>
         <select aria-label="Loop 验收等级" title="全局验收等级，下次请求生效"
-          class="h-full bg-transparent pl-1 pr-0.5 cursor-pointer rounded-r-ctrl hover:bg-hover-overlay"
+          class="h-full bg-transparent pl-1.5 pr-1 cursor-pointer rounded-r-ctrl hover:bg-hover-overlay"
           :value="preset.current.value" @change="changePreset">
           <option v-if="!preset.current.value" value="" disabled>自定义</option>
           <option v-for="p in loopPresets" :key="p.name" :value="p.name">{{ p.name }}</option>
