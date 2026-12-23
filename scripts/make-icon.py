@@ -3,16 +3,16 @@
 每个尺寸都从 1024 源图直接用 LANCZOS 缩放（不要先缩到 256 再缩，那样小尺寸
 会二次插值发糊）；<256 帧存 32bpp BMP，256 帧存 PNG（Windows 资源管理器的惯例）。
 
-小尺寸（<=48）改用「裁到卡片主体、去掉外圈留白与投影」再缩放：源图卡片只占
-画布约 80%，16px 下再留白 + 一圈灰投影，W 只剩十来个像素，看着就是糊的。
-大尺寸（>=64）保留完整稿（圆角卡片 + 投影）。换 logo / 换 appicon.png 后跑一次：
+小尺寸（<=48）先按不透明外框裁成正方形（源图若有留白/投影就裁掉,内容满画布则
+不变）,再按白底合成做自动色阶 + 轻锐化,让细线条在 16/32px 不至于糊成一片。
+大尺寸（>=64）保留原稿观感。换 logo / 换 appicon.png 后跑一次:
     python scripts/make-icon.py
 """
 import io
 import os
 import struct
 
-from PIL import Image
+from PIL import Image, ImageFilter, ImageOps
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "build", "appicon.png")
@@ -29,6 +29,18 @@ def card_square(src):
     cx, cy = (l + r) // 2, (t + b) // 2
     x0, y0 = cx - side // 2, cy - side // 2
     return src.crop((x0, y0, x0 + side, y0 + side))
+
+
+def enhance_small(img):
+    """小尺寸细线条会糊成一片:按白底合成后自动色阶 + 轻锐化,让线条更实。
+    只给 <=CROP_UPTO 用,大尺寸保留原稿观感。"""
+    rgba = img.convert("RGBA")
+    alpha = rgba.getchannel("A")
+    white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+    gray = Image.alpha_composite(white, rgba).convert("L")
+    gray = ImageOps.autocontrast(gray, cutoff=1)
+    gray = gray.filter(ImageFilter.UnsharpMask(radius=0.6, percent=110, threshold=2))
+    return Image.merge("RGBA", (gray, gray, gray, alpha))
 
 
 def frame_bytes(img, size):
@@ -53,7 +65,10 @@ def main():
     for size in SIZES:
         # 每个尺寸独立从源图缩放，避免二次插值
         base = small_src if size <= CROP_UPTO else src
-        frames.append((size, frame_bytes(base.resize((size, size), Image.LANCZOS), size)))
+        img = base.resize((size, size), Image.LANCZOS)
+        if size <= CROP_UPTO:
+            img = enhance_small(img)
+        frames.append((size, frame_bytes(img, size)))
 
     offset = 6 + 16 * len(frames)
     out = bytearray(struct.pack("<HHH", 0, 1, len(frames)))
