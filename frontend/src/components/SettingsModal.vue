@@ -245,6 +245,17 @@ const saveNow = async (data: Settings): Promise<void> => {
 };
 
 /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
+const loopLimits = [
+  ['loopRounds', 'Loop 最大验收次数', '含交付复核，继续任务时累计。默认 12 次。', 1, 100],
+  ['loopStall', '连续停滞次数', '通过项或可核实的错误数没有改善时暂停。默认 3 次。', 1, 30],
+  ['loopBudget', '验收 Token 预算', '仅统计验收模型用量。达到后不再发起新验收请求，单次可超出；0 不限。', 0, 100000000],
+] as const;
+function updateLoopLimit(key: typeof loopLimits[number][0], event: Event, low: number, high: number) {
+  const input = event.target as HTMLInputElement;
+  const value = Number.isFinite(input.valueAsNumber) ? Math.min(high, Math.max(low, Math.trunc(input.valueAsNumber))) : draft.value[key];
+  input.value = String(value);
+  set(key, value);
+}
 const set = <K extends keyof Settings>(k: K, v: Settings[K]) => {
   const next = { ...draft.value, [k]: v };
   draft.value = next;
@@ -1508,6 +1519,13 @@ const sendHint = computed(
                     <option value="">(跟随当前对话模型)</option>
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>
+                </div>
+              </div>
+              <div v-for="[key, label, hint, low, high] in loopLimits" :key="key" class="setting-row">
+                <div class="setting-label">{{ label }}<small>{{ hint }}</small></div>
+                <div class="setting-ctrl">
+                  <input type="number" class="qs-input" style="width: 130px" :aria-label="label" :min="low" :max="high" :value="draft[key]"
+                    @change="updateLoopLimit(key, $event, low, high)" />
                 </div>
               </div>
             </div>

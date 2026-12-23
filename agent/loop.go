@@ -480,7 +480,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 	var gate *verification
 	if req.LoopMode {
-		gate = &verification{req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
+		gate = &verification{roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget, req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
 	}
 	failReview := func(err error) {
 		if ctx.Err() != nil {
@@ -545,13 +545,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				}
 			}
 			gate.visual = slices.Contains(cfg.VisionModels, gate.model)
+			if gate.reviews >= gate.maxRounds() || (gate.budget > 0 && gate.tokens >= gate.budget) {
+				failReview(fmt.Errorf("已达验收次数或预算上限，请调整 Loop 设置后继续"))
+				return
+			}
 			if len(gate.criteria) == 0 {
 				list, err := gate.check(actx, "", tools, &totalUsage)
 				if err != nil {
 					failReview(err)
 					return
 				}
-				messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，不重复已成功的发布等外部操作]\n" + list})
+				messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，标为实证：交付：的操作等待内部交付放行，先完成其余要求；不重复已成功的发布等外部操作]\n" + list})
 				if e.hasGuidance(req.RequestId) {
 					continue
 				}

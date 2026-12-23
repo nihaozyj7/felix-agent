@@ -183,3 +183,36 @@ func TestLoopVisualResume(t *testing.T) {
 		t.Fatal(feedback, err)
 	}
 }
+
+func TestLoopProgressLimitsAndRelease(t *testing.T) {
+	v := verification{criteria: []string{"实证：测试", "实证：交付：推送"}, best: -1, stallLimit: 2}
+	rows := []checkResult{{1, "FAIL", "F1", "测试失败"}, {2, "UNVERIFIED", "", "等待"}}
+	for i, count := range []string{"128 errors", "36 errors", "8 errors", "1 error", "8 errors", "1 error"} {
+		v.failures = []string{"sh test → " + count}
+		_, _, err := v.decide(rows, nil)
+		if (err != nil) != (i == 5) || v.delivering {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	rows[0] = checkResult{1, "PASS", "E1", "测试通过"}
+	sources := map[string]string{"E1": "ok"}
+	feedback, _, err := v.decide(rows, sources)
+	if err != nil || !v.delivering || feedback == "" {
+		t.Fatal(feedback, err)
+	}
+	v.reviews = 2
+	v.roundLimit = 2
+	if _, _, err = v.decide(rows, sources); err == nil {
+		t.Fatal("未限制轮次")
+	}
+	v.roundLimit = 12
+	v.tokens = 100
+	v.budget = 100
+	if _, _, err = v.decide(rows, sources); err == nil {
+		t.Fatal("未限制预算")
+	}
+	rows[1] = checkResult{2, "PASS", "E1", "已推送"}
+	if _, _, err = v.decide(rows, sources); err != nil {
+		t.Fatal(err)
+	}
+}

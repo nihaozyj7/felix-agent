@@ -55,6 +55,9 @@ type Settings struct {
 	// 小窗口模型反而更慢更依赖分段。不满足时自动回退当前对话模型(见
 	// resolveCompactionModel),不是静默选用。候选集限定为 Models。
 	CompactModel  string `json:"compactModel"`
+	LoopRounds    int    `json:"loopRounds"`
+	LoopStall     int    `json:"loopStall"`
+	LoopBudget    int    `json:"loopBudget"`
 	LoopModel     string `json:"loopModel"`     // 空值跟随当前对话模型
 	Theme         string `json:"theme"`         // "dark" | "light"
 	FontFamily    string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)

@@ -18,6 +18,9 @@ type Config struct {
 	// 引擎据此判断本轮模型能否直接看图:能则 view_image 把图片附进上下文,
 	// 不能则工具侧改走读图模型(由宿主实现)。
 	VisionModels []string
+	LoopRounds   int
+	LoopStall    int
+	LoopBudget   int
 	LoopModel    string
 	LoopOutput   int
 	// ShellName 本机 shell 名,即命令执行工具的名字(pwsh/powershell/cmd/sh)。
