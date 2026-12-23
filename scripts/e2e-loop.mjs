@@ -1,0 +1,49 @@
+// Windows 桌面闭环：首次复核失败 → 修复中强杀 → 重启继续 → 第二轮通过。
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtemp,mkdir,writeFile,readFile,readdir,rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+import assert from 'node:assert/strict';
+const dir=await mkdtemp(join(tmpdir(),'felix-loop-')),home=join(dir,'Felix'),store=join(home,'loop');
+await mkdir(home);
+let exe,plans=0,reviews=0,main=0,paused=false,passed=false;
+const api=createServer(async(req,res)=>{
+ let body=''; for await(const b of req)body+=b;
+ if(req.url==='/log'){console.log(body.slice(-400));passed=body.includes('全部通过')&&body.includes('第 2 轮');res.writeHead(204).end();return}
+ if(!req.url.includes('chat/completions'))return res.writeHead(404).end();
+ const payload=JSON.parse(body),msg=payload.messages.at(-1).content;
+ let content;
+ if(payload.model==='judge'){
+  const data=JSON.parse(msg);
+  if(data.phase==='plan'){plans++;content=['答复：回复 OK']}
+  else {reviews++;content=[{id:1,status:reviews===1?'FAIL':'PASS',detail:reviews===1?'fix-answer':'correct',source:'answer'}]}
+  content=JSON.stringify(content);
+ }else{
+  main++; if(main===2){paused=body.includes('fix-answer');return}
+  content=main===1?'wrong':'OK';
+ }
+ console.log(payload.model,content);
+ res.writeHead(200,{'Content-Type':'text/event-stream'});
+ res.end(`data: ${JSON.stringify({choices:[{index:0,delta:{content},finish_reason:'stop'}],usage:{prompt_tokens:12,completion_tokens:5}})}\n\ndata: [DONE]\n\n`);
+});
+await new Promise(r=>api.listen(0,'127.0.0.1',r));
+const base=`http://127.0.0.1:${api.address().port}`;
+function launch(resume){
+ const js=`(async()=>{
+ const wait=ms=>new Promise(r=>setTimeout(r,ms));const log=()=>fetch('${base}/log',{method:'POST',body:document.body.innerText});await wait(2500);
+ if(${resume}){document.querySelector('.msg-interrupt-btn.primary')?.click();await wait(4000);log();return}
+ document.querySelector('button[title^="Loop "]')?.click();await wait(200);
+ const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'只回复 OK');t.dispatchEvent(new Event('input',{bubbles:true}));await wait(300);document.querySelector('[aria-label="发送消息"]').click();await wait(3000);log();
+ })()`;
+ exe=spawn(resolve('build/bin/felix.exe'),[],{env:{...process.env,APPDATA:dir,FELIX_SELFTEST_JS:js},stdio:'ignore'});
+}
+function kill(){if(exe?.pid&&exe.exitCode===null)spawnSync('taskkill',['/pid',String(exe.pid),'/t','/f']);exe=null}
+async function until(fn){for(let i=0;i<100;i++){if(fn())return;await sleep(250)}throw Error(`超时 ${plans}/${main}/${reviews}`)}
+try{
+ await writeFile(join(home,'settings.json'),JSON.stringify({apiServer:base+'/v1',apiKey:'mock',models:['writer','judge'],defaultModel:'writer',loopModel:'judge',startMode:'last'}));
+ launch(false);await until(()=>paused);await sleep(800);kill();await sleep(800);
+ const [file]=await readdir(store);assert.equal(JSON.parse(await readFile(join(store,file),'utf8')).round,1);
+ launch(true);await until(()=>passed);assert.deepEqual([plans,main,reviews],[1,3,2]);assert.equal((await readdir(store)).length,0);console.log('Loop E2E PASS');
+}finally{kill();api.close();api.closeAllConnections();await sleep(600);await rm(dir,{recursive:true,force:true,maxRetries:3})}

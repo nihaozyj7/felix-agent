@@ -582,6 +582,7 @@ func (a *App) DeleteWorkspace(convId string) {
 	}
 	// 后台任务同理:对话没了,它的后台进程既没有界面入口可见也没人杀得掉 ——
 	// 关闭应用时关闭保护还会把它数进去,弹「还有后台任务没结束」却查不到是哪个
+	_ = writeLoop(convId, nil)
 	a.releaseBgTasksForConv(convId)
 	idx, err := loadWorkspaceIndex()
 	if err != nil {

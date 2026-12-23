@@ -179,6 +179,7 @@ func (a *App) StartStream(req StreamRequest) {
 	a.emitStream(StreamEvent{Kind: "start", ConvId: req.ConvId, RequestId: req.RequestId, Model: model})
 
 	/* 对话自身即 agent:总是启用工具调用循环(内置 + MCP 工具) */
+	a.restoreLoop(&req)
 	a.runAgent(req, cfg, baseURL, apiKey, model)
 }
 

@@ -47,6 +47,7 @@ export function buildAiPlaceholder(id: string, time: string, startedAt: number):
 
 export interface BuildStreamPayloadArgs {
   loopMode?: boolean;
+  loopTask?: string;
   loopCheckpoint?: string;
   loopOriginal?: string;
   loopGuides?: string[];
@@ -68,6 +69,7 @@ export interface BuildStreamPayloadArgs {
 export function buildStreamPayload(a: BuildStreamPayloadArgs) {
   return {
     loopMode: a.loopMode,
+    loopTask: a.loopTask,
     loopCheckpoint: a.loopCheckpoint,
     loopOriginal: a.loopOriginal,
     loopGuides: a.loopGuides,

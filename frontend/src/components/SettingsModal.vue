@@ -245,6 +245,15 @@ const saveNow = async (data: Settings): Promise<void> => {
 };
 
 /** 更新草稿并立即持久化(设置项变更即生效,无需保存按钮) */
+const loopPresets = [
+  { name: '快速', loopRounds: 5, loopStall: 2, loopBudget: 30000 },
+  { name: '标准', loopRounds: 12, loopStall: 3, loopBudget: 100000 },
+  { name: '严格', loopRounds: 30, loopStall: 5, loopBudget: 300000 },
+];
+function applyLoopPreset({ loopRounds, loopStall, loopBudget }: typeof loopPresets[number]) {
+  draft.value = { ...draft.value, loopRounds, loopStall, loopBudget };
+  void saveNow(draft.value);
+}
 const loopLimits = [
   ['loopRounds', 'Loop 最大验收次数', '含交付复核，继续任务时累计。默认 12 次。', 1, 100],
   ['loopStall', '连续停滞次数', '通过项或可核实的错误数没有改善时暂停。默认 3 次。', 1, 30],
@@ -1520,6 +1529,16 @@ const sendHint = computed(
                     <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
                   </select>
                 </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">验收策略<small>一键设置轮次、停滞和预算，不降低通过标准。</small></div>
+                <div class="setting-ctrl flex gap-2">
+                  <button v-for="p in loopPresets" :key="p.name" class="qs-input cursor-pointer" :title="`${p.loopRounds} 轮 · 停滞 ${p.loopStall} 次 · ${p.loopBudget} tokens`" @click="applyLoopPreset(p)">{{ p.name }}</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">自动截图 · Windows<small>留空关闭。所有对话视觉验收时，会将指定标题的窗口画面发送给验收模型。避免重名及敏感内容。</small></div>
+                <input class="qs-input" placeholder="完整窗口标题" :value="draft.loopWindow" @change="set('loopWindow', ($event.target as HTMLInputElement).value.trim())" />
               </div>
               <div v-for="[key, label, hint, low, high] in loopLimits" :key="key" class="setting-row">
                 <div class="setting-label">{{ label }}<small>{{ hint }}</small></div>

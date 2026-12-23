@@ -288,6 +288,7 @@ func (s Settings) agentConfig() agent.Config {
 		ToolPermissions:   s.ToolPermissions,
 		DisabledTools:     s.DisabledTools,
 		VisionModels:      s.VisionModels,
+		LoopWindow:        s.LoopWindow,
 		LoopRounds:        s.LoopRounds,
 		LoopStall:         s.LoopStall,
 		LoopBudget:        s.LoopBudget,
@@ -327,7 +328,12 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// 四类附件的路径清单统一前置到 prompt 最前面(图片/视频的说明也从「后置」改为「前置」)
 	attachAttachmentPrefix(&req)
 	ws, _ := workspaceFor(req.ConvId)
-	a.engine.Run(req, cfg.agentConfig(), ws, baseURL, apiKey, model)
+	config := cfg.agentConfig()
+	if req.LoopMode && req.LoopTask != "" {
+		config.LoopCapture = captureLoopWindow
+		config.LoopPersist = func(data []byte) error { return writeLoop(req.ConvId, data) }
+	}
+	a.engine.Run(req, config, ws, baseURL, apiKey, model)
 }
 
 // RegisterBgTask 注册后台任务(工具 handler 经此登记命令工具background 任务)。

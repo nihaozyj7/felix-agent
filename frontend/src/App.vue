@@ -3,7 +3,7 @@
  * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
  * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
  * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
-import { ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
+import { provide, ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
@@ -1055,6 +1055,7 @@ const sendPrompt = (
 
   /* 显式告知消息列表:把这条 AI 气泡对齐到视口顶部(回复自上而下生长) */
   requestAlign(aiMsgId);
+  if (conversations.value.find(c => c.id === convId)?.loopMode) void flushNow({ force: true });
 
   const requestId = uid();
   /* 本次请求使用的模型 = **目标对话自己的**模型,不是 model(那是当前激活对话的):
@@ -1348,7 +1349,7 @@ const sendPrompt = (
       case 'tool_ask':
         /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
          * 该对话开启「自动批准」时不弹确认条,直接回「允许一次」。 */
-        if (convAutoApprove(ev.convId || convId)) {
+        if (ev.tool !== 'loop_delivery' && convAutoApprove(ev.convId || convId)) {
           window.go?.main?.App?.AnswerToolAsk(ev.callId || '', true).catch(() => undefined);
           toastMsg(`自动批准:已同意${toolLabel(ev.tool || '')}`);
           break;
@@ -1501,6 +1502,7 @@ const sendPrompt = (
   const maxOutputTokens = outputLimitFor(reqModel, settings.value.modelContexts) ?? 0;
   go.main.App.StartStream(
     buildStreamPayload({
+      loopTask: aiMsgId,
       loopOriginal: opts.loopOriginal,
       loopGuides: resumeMsg?.guides?.map(g => g.key || g.text),
       loopCheckpoint: resumeMsg?.segments?.reduce<string | undefined>((last, s) =>
@@ -2022,6 +2024,11 @@ const changeThinking = (level: ThinkingLevel) => {
 /** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
  *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
  *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
+provide('loopControl', {
+  pause: stopConvStream,
+  limits: computed(() => ({ rounds: settings.value.loopRounds, budget: settings.value.loopBudget })),
+  save: (loopRounds: number, loopBudget: number) => persistSettings({ ...settings.value, loopRounds, loopBudget }),
+});
 const changeLoopMode = (loopMode: boolean) => {
   if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
   else if (activeId.value) patchConv(activeId.value, { loopMode });

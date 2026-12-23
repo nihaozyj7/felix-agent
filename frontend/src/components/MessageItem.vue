@@ -822,7 +822,7 @@ onBeforeUnmount(() => {
               :on-open-path="onOpenPath"
             />
 
-            <LoopPanel :segments="segs" :streaming="!!msg.streaming" />
+            <LoopPanel :conv-id="convId" :resume="canResume && msg.interrupt ? () => onContinue(convId, msg.id) : undefined" :segments="segs" :streaming="!!msg.streaming" />
             <!-- 展示附件(show_files):任何轮次的都平铺在卡片内容末尾,不被折叠隐藏 -->
             <component v-for="st in attachSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
           </div>

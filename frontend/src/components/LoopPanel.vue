@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, inject, type ComputedRef } from 'vue';
 import type { Seg } from '../types';
 
-const props = defineProps<{ segments: Seg[]; streaming: boolean }>();
+const props = defineProps<{ convId: string; resume?: () => void; segments: Seg[]; streaming: boolean }>();
+const controls = inject<{ pause: (id: string) => void; limits: ComputedRef<{ rounds: number; budget: number }>; save: (rounds: number, budget: number) => Promise<void> }>('loopControl');
+async function apply(event: Event) {
+  const data = new FormData(event.target as HTMLFormElement);
+  await controls?.save(Number(data.get('rounds')), Number(data.get('budget')));
+  props.resume?.();
+}
 const labels = { PASS: '通过', FAIL: '未满足', BLOCKED: '受阻', UNVERIFIED: '待验证' };
 interface Report {
   criteria: string[];
   round: number;
+  tokens?: number; budget?: number; limit?: number;
   expired: number;
   regressed: number[] | null;
   checks: { id: number; status: keyof typeof labels; detail: string; source: string }[] | null;
@@ -44,6 +51,13 @@ const panel = computed(() => {
       <span v-if="panel.report.regressed?.length" class="text-error"> · 回归 {{ panel.report.regressed.length }}</span>
       <div class="mt-2 h-1 overflow-hidden rounded-xs bg-border"><div class="h-full bg-success" :style="{ width: `${100 * panel.passed / panel.total}%` }" /></div>
     </summary>
+    <div class="px-3 py-2">验收消耗 {{ panel.report.tokens ?? 0 }} / {{ panel.report.budget || '不限' }} tokens · {{ panel.report.round }} / {{ panel.report.limit ?? '—' }} 轮</div>
+    <form v-if="controls && (streaming || resume)" class="flex flex-wrap items-center gap-2 px-3 pb-2" @submit.prevent="apply">
+      <button v-if="streaming" type="button" class="rounded-ctrl border border-border px-2 py-1" @click="controls.pause(convId)">暂停</button>
+      <label>轮次 <input name="rounds" class="w-14 rounded-xs border border-border" type="number" required min="1" max="100" :value="controls.limits.value.rounds" /></label>
+      <label>预算 <input name="budget" class="w-24 rounded-xs border border-border" type="number" required min="0" max="100000000" :value="controls.limits.value.budget" /></label>
+      <button class="rounded-ctrl border border-border px-2 py-1">{{ streaming ? '保存全局设置（下次请求生效）' : '保存全局设置并继续' }}</button>
+    </form>
     <div v-for="(row, i) in panel.rows" :key="i" class="break-words border-t border-border px-3 py-2 leading-5">
       <span :class="row.check?.status === 'PASS' ? 'text-success' : row.check ? 'text-error' : ''">R{{ i + 1 }} · {{ row.regression ? '回归 · ' : '' }}{{ row.check ? labels[row.check.status] : '待验收' }}</span>
       <span class="ml-2 text-text">{{ row.title }}</span>

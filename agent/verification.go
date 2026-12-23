@@ -11,6 +11,11 @@ import (
 
 // 每次请求独占，清单与工具证据不随主上下文压缩。
 type verification struct {
+	capture                           func(string) (VisionImage, error)
+	persist                           func([]byte) error
+	window, workspace                 string
+	refs                              []fileRef
+	lastChecks                        []checkResult
 	roundLimit, stallLimit, budget    int
 	delivering                        bool
 	metrics                           map[int]failureMetric
@@ -54,6 +59,7 @@ func (v *verification) resume(raw string) (string, error) {
 		cp.Criteria = nil
 	}
 	note := "[Loop 中断恢复：交付项等待重新放行，先检查当前成果，重新收集证据，不重复已成功的发布等外部操作]\n" + v.req.Prompt + "\n" + strings.Join(v.guidance, "\n")
+	v.reviews, v.tokens, v.evidenceSeq, v.expired = cp.Round, cp.Tokens, cp.Seq, cp.Expired
 	if len(cp.Criteria) == 0 {
 		return note, nil
 	}
@@ -63,10 +69,11 @@ func (v *verification) resume(raw string) (string, error) {
 		}
 		note += fmt.Sprintf("\nR%d · %s", i+1, c)
 	}
+	v.lastChecks = cp.Checks
 	v.criteria = cp.Criteria
 	v.previous = map[int]bool{}
 	v.best = -1
-	v.reviews, v.tokens, v.evidenceSeq, v.expired = cp.Round, cp.Tokens, cp.Seq, cp.Expired
+
 	for _, c := range cp.Checks {
 		if c.Status == "PASS" {
 			v.previous[c.ID] = true
@@ -101,9 +108,11 @@ func (v *verification) record(name, args, result string, err error) {
 		return
 	}
 	v.evidenceSeq++
+	v.refs = append(v.refs, v.fileRef(name, []byte(args)))
 	v.evidence = append(v.evidence, name+" "+loopExcerpt(args, 500)+" → "+loopExcerpt(result, 1500))
 	if len(v.evidence) > 16 {
 		v.evidence = v.evidence[1:]
+		v.refs = v.refs[1:]
 	}
 }
 
@@ -128,8 +137,14 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	before := v.tokens
 	defer func() {
 		ev.Kind = "tool_result"
+		if snapshot != nil {
+			v.lastChecks = snapshot
+		}
+		if saveErr := v.save(); saveErr != nil {
+			ev.Result += "检查点保存失败：" + saveErr.Error() + "\n"
+		}
 		if len(v.criteria) > 0 && (plan || snapshot != nil) {
-			payload, _ := json.Marshal(map[string]any{"request": v.req.Prompt, "guidance": v.guidance, "tokens": v.tokens, "seq": v.evidenceSeq, "criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
+			payload, _ := json.Marshal(map[string]any{"limit": v.maxRounds(), "budget": v.budget, "request": v.req.Prompt, "guidance": v.guidance, "tokens": v.tokens, "seq": v.evidenceSeq, "criteria": v.criteria, "checks": snapshot, "regressed": v.regressed, "expired": v.expired, "round": v.reviews})
 			ev.LoopReport = string(payload)
 		}
 		ev.Result += fmt.Sprintf("\n本阶段 %d tokens · Loop 合计 %d tokens", v.tokens-before, v.tokens)
@@ -143,7 +158,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	}
 	sources := map[string]string{"answer": answer}
 	for i, s := range v.evidence {
-		sources[fmt.Sprintf("E%d", v.evidenceSeq-len(v.evidence)+i+1)] = s
+		sources[fmt.Sprintf("E%d", v.refs[i].id)] = s
 	}
 	history := v.req.History
 	if len(history) > 6 {
@@ -172,6 +187,28 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 	// 每次复核都使用独立消息序列，绝不递归启动主工具循环。
 	reads := 0
 	imageCount := 0
+	if !plan && v.visual && v.window != "" && allowed["view_image"] {
+		for _, item := range v.criteria {
+			if strings.HasPrefix(item, "视觉：") {
+				if v.capture != nil {
+					img, e := v.capture(v.window)
+					if e != nil {
+						ev.Result += "自动截图失败：" + e.Error() + "\n"
+					} else {
+						img.Name = "I1 · 已授权窗口自动截图 · " + img.Name
+						next := append(messages, mediaAttachMessage([]VisionImage{img}))
+						if PayloadBytes(next) <= maxRequestPayloadBytes {
+							messages = next
+							imageCount = 1
+							sources["I1"] = img.Name
+							ev.Result += img.Name + "\n"
+						}
+					}
+				}
+				break
+			}
+		}
+	}
 	ctx = context.WithValue(ctx, VisionCapableKey, v.visual)
 	for step := 0; step < 9; step++ {
 		if ctx.Err() != nil {
@@ -190,6 +227,7 @@ func (v *verification) check(ctx context.Context, answer string, tools []map[str
 			return "", fmt.Errorf("验收响应中断")
 		}
 		v.tokens += u.PromptTokens + u.CompletionTokens
+		_ = v.save()
 		total.PromptTokens += u.PromptTokens
 		total.CompletionTokens += u.CompletionTokens
 		total.CacheHitTokens += u.CacheHitTokens
@@ -403,6 +441,8 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 func (v *verification) invalidate() {
 	v.expired += len(v.evidence)
 	v.evidence = nil
+	v.refs = nil
+	v.failures = nil
 }
 
 func (v *verification) maxRounds() int {

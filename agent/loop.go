@@ -480,7 +480,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 	var gate *verification
 	if req.LoopMode {
-		gate = &verification{roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget, req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
+		gate = &verification{capture: cfg.LoopCapture, persist: cfg.LoopPersist, window: cfg.LoopWindow, workspace: ws, roundLimit: cfg.LoopRounds, stallLimit: cfg.LoopStall, budget: cfg.LoopBudget, req: req, host: host, system: cfg.prompt("loop_verify", nil), base: baseURL, key: apiKey, project: host.SystemContext(ws)}
 	}
 	failReview := func(err error) {
 		if ctx.Err() != nil {
@@ -528,6 +528,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if gate != nil {
 				gate.guidance = append(gate.guidance, gs...)
 				gate.criteria = nil
+				gate.lastChecks = nil
+				gate.delivering = false
+				_ = gate.save()
 			}
 			for _, g := range gs {
 				messages = append(messages, map[string]any{"role": "user", "content": g})
@@ -999,6 +1002,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if !firstResp.IsZero() {
 				firstMs = firstResp.Sub(start).Milliseconds()
 			}
+			if gate != nil {
+				gate.clear()
+			}
 			e.emitTerminal(host, req, StreamEvent{
 				Kind: "done", ConvId: req.ConvId, RequestId: req.RequestId,
 				Content: content, ThinkContent: strings.Join(thinkParts, ""), Usage: &totalUsage,
@@ -1089,6 +1095,16 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if outsideTarget != "" && !confirmed {
 				allowed, why = false, "outside"
 			}
+			delivery := gate != nil && deliveryOperation(toolName, cfg.ShellName, argsRaw)
+			if delivery && !gate.delivering && gate.hasDelivery() {
+				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId, Tool: toolName, Error: "Loop 尚未放行交付"})
+				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": "Loop 尚未放行交付，请先提交实现成果供验收，勿绕过。"})
+				continue
+			}
+			if delivery && (allowed || why == "ask" || why == "always" || why == "outside") {
+				allowed = host.AskTool(ctx, StreamEvent{ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId}, "loop_delivery", toolName+" "+tc.Function.Arguments)
+				why = "delivery"
+			}
 			if !allowed && (why == "ask" || why == "always" || why == "outside") {
 				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
@@ -1168,9 +1184,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			}
 			if gate != nil {
 				if !tool.IsReadOnly(argsRaw) && toolName != "plan" && toolName != "ask_user" && toolName != "memory" {
-					gate.invalidate()
+					gate.invalidateWrite(toolName, argsRaw)
 				}
 				gate.record(toolName, string(argsRaw), feedText, err)
+				_ = gate.save()
 			}
 			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
 			messages = append(messages, map[string]any{

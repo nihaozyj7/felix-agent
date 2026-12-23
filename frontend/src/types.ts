@@ -583,6 +583,7 @@ export interface Settings {
   visionHelperModel: string;
   /** 压缩专用模型:压缩子 agent 用它(取值必须在 models 内;窗口小于当前对话模型时后端自动回退) */
   compactModel: string;
+  loopWindow: string;
   loopRounds: number;
   loopStall: number;
   loopBudget: number;
