@@ -75,7 +75,7 @@ var builtinSkills, builtinSkillExtras = loadBuiltinSkills()
 // loadBuiltinSkills 从嵌入资源装载全部内置技能;单个文件读取失败只记日志不阻断。
 // 目录结构约定为 assets/skills/<技能名>/<文件名>:SKILL.md 是正文,其余是附属资源。
 // 扫描机制仍支持一层子技能(assets/skills/<技能名>/<子技能名>/SKILL.md),
-// 但内置技能已拆成两个独立一级技能(new-project / existing-project),不再使用嵌套。
+// 当前内置技能均为独立一级技能。
 // 表里的 key 统一用相对路径。
 func loadBuiltinSkills() (map[string]string, map[string]map[string][]byte) {
 	skills := map[string]string{}

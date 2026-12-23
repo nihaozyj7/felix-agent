@@ -18,6 +18,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 		front string
 		keys  []string
 	}{
+		{"felix-help", "name: felix-help", []string{"MCP 与技能", "SKILL.md", "工具审批"}},
 		{"new-project", "name: new-project", []string{"决策顺序", "骨架", "plan 工具"}},
 		{"existing-project", "name: existing-project", []string{"探索顺序", "影响面", "plan 工具"}},
 	} {
@@ -58,7 +59,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 	if _, ok := builtinSkills["coding"]; ok {
 		t.Error("builtinSkills 不应再包含 coding")
 	}
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "felix-help"} {
 		if _, ok := builtinSkills[name]; !ok {
 			t.Errorf("builtinSkills 缺少 %s", name)
 		}
@@ -282,7 +283,7 @@ func TestBuiltinSkillLegacyHashes(t *testing.T) {
 // 验证内置技能不覆盖用户已编辑的内容
 func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "felix-help"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -293,7 +294,7 @@ func TestEnsureBuiltinSkillsNoOverwrite(t *testing.T) {
 		}
 	}
 	ensureBuiltinSkillsIn(root)
-	for _, name := range []string{"new-project", "existing-project"} {
+	for _, name := range []string{"new-project", "existing-project", "felix-help"} {
 		path := filepath.Join(root, name, "SKILL.md")
 		data, _ := os.ReadFile(path)
 		want := "name: " + name + "\n用户自定义内容"
