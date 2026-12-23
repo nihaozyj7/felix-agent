@@ -27,7 +27,7 @@ func (a *App) VisionDescribe(ctx context.Context, dataURI, prompt string) (strin
 	if strings.TrimSpace(prompt) == "" {
 		prompt = "请详细描述这张图片的内容;若为截图,重点说明界面元素与可读文字。"
 	}
-	text, err := callLLMVision(ctx, sharedLLMClient120(), cfg.APIServer, cfg.APIKey, helper, prompt, dataURI)
+	text, err := callLLMVision(ctx, sharedLLMClient120(), cfg.APIServer, cfg.APIKey, helper, prompt, dataURI, cfg.VisionHelperThinking)
 	if err != nil {
 		return "", fmt.Errorf("读图模型 %s 调用失败:%v", helper, err)
 	}
@@ -36,16 +36,22 @@ func (a *App) VisionDescribe(ctx context.Context, dataURI, prompt string) (strin
 
 // callLLMVision 以 vision content(text + image_url data URI)做一次非流式调用。
 // 与 callLLMWithCtx 的区别只有 content 结构:图片必须是数组型 content。
-func callLLMVision(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt, dataURI string) (string, error) {
+func callLLMVision(ctx context.Context, client *http.Client, baseURL, apiKey, model, prompt, dataURI string, thinking ...string) (string, error) {
 	content := []map[string]any{
 		{"type": "text", "text": prompt},
 		{"type": "image_url", "image_url": map[string]any{"url": dataURI}},
 	}
-	payload, err := json.Marshal(map[string]any{
+	body := map[string]any{
 		"model":    model,
 		"messages": []map[string]any{{"role": "user", "content": content}},
 		"stream":   false,
-	})
+	}
+	if len(thinking) > 0 && thinking[0] != "" {
+		for k, v := range thinkingParamFor(model, thinking[0]) {
+			body[k] = v
+		}
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", err
 	}

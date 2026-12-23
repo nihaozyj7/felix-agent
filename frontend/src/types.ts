@@ -600,6 +600,10 @@ export interface Settings {
   historyLimit: number; // 历史保留条数(0 = 不限制,超限自动清理最旧会话)
   settingsShortcut: ShortcutConfig; // 打开/关闭设置的自定义快捷键(默认 Ctrl+Alt+K)
   /* ---- 生成参数 ---- */
+  titleThinking?: ThinkingLevel;
+  visionHelperThinking?: ThinkingLevel;
+  compactThinking?: ThinkingLevel;
+  loopThinking?: ThinkingLevel;
   defaultThinking: ThinkingLevel; // 新建对话默认的思考强度(对话界面下拉框只对当前对话生效)
   /** 按模型设置的上下文上限(模型名 → {输入, 输出};0 = 未设置,输入回退内置表、输出不注入限制) */
   modelContexts: ModelContexts;

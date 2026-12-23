@@ -139,7 +139,7 @@ func (a *App) runCompactAgent(ctx context.Context, opt compactRunOptions) (strin
 		"Quality":    qualityDesc(quality),
 		"SegmentNum": len(segs),
 	}
-	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
+	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model, thinking: cfg.compactionThinking(model)}
 
 	// 子 agent 启动前先报一次总量:之后每轮/每段的进度才有分母可比对
 	if opt.OnProgress != nil {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { type Component, ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MCPServer, MCPStatus, MobileWebStatus, OCRStatus, PromptInfo, Settings, Skill } from '../types';
-import { THINKING_LEVELS, COLLAB_MAX_AGENTS_CEILING, normalizeThinking } from '../types';
+import ModelPicker from './ModelPicker.vue';
+import { COLLAB_MAX_AGENTS_CEILING, type ThinkingLevel } from '../types';
 import {
   BellIcon, BotIcon, ChatBubbleIcon, CheckIcon, CloseIcon, CodeIcon, CompressIcon, EditIcon, EyeIcon, EyeOffIcon,
   FileIcon, FolderIcon, ForkIcon, ImageIcon, LayersIcon, ListBoxIcon, MoonIcon, PhoneIcon, RestoreIcon,
@@ -651,9 +652,13 @@ const removeModel = (m: string) => {
   void saveNow(next);
 };
 
-const setDefault = (m: string) => {
-  if (draft.value.models.includes(m)) set('defaultModel', m);
+type ModelRole = 'default' | 'title' | 'visionHelper' | 'compact' | 'loop';
+const selectModel = (role: ModelRole, model: string, level: ThinkingLevel) => {
+  const next = { ...draft.value, [`${role}Model`]: model, [`${role}Thinking`]: level };
+  draft.value = next;
+  void saveNow(next);
 };
+const loadModelCaps = async (name: string) => (await window.go?.main?.App?.ThinkingCaps?.(name)) ?? null;
 
 /* ---- 添加模型:展开行 + 可输入下拉(点击/聚焦从 API 拉取 /models 候选) ---- */
 
@@ -1429,25 +1434,14 @@ const shortcuts = computed(() => {
                   默认对话模型<small>新会话使用的模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" :value="draft.defaultModel" @change="setDefault(($event.target as HTMLSelectElement).value)" aria-label="默认对话模型">
-                    <option v-if="draft.models.length === 0" value="">请先添加模型</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="setting-row">
-                <div class="setting-label">
-                  思考强度<small>新对话的默认档位。实际可选档位取决于模型，可在对话中单独调整</small>
-                </div>
-                <div class="setting-ctrl">
-                  <select
-                    class="qs-input"
-                    :value="draft.defaultThinking"
-                    aria-label="默认思考强度"
-                    @change="set('defaultThinking', normalizeThinking(($event.target as HTMLSelectElement).value) ?? 'medium')"
-                  >
-                    <option v-for="o in THINKING_LEVELS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                  </select>
+                  <ModelPicker
+                    setting-label="默认对话模型"
+                    :model="draft.defaultModel"
+                    :model-options="draft.models"
+                    :thinking="draft.defaultThinking || 'off'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('default', model, level)"
+                  />
                 </div>
               </div>
               <div class="setting-row">
@@ -1455,10 +1449,16 @@ const shortcuts = computed(() => {
                   标题生成模型<small>生成对话标题和摘要，建议选择低成本模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" :value="draft.titleModel" @change="set('titleModel', ($event.target as HTMLSelectElement).value)" aria-label="标题生成模型">
-                    <option value="">不生成，截取对话文本</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
+                  <ModelPicker
+                    setting-label="标题生成模型"
+                    empty-label="不生成，截取对话文本"
+                    :model="draft.titleModel"
+                    :model-options="draft.models"
+                    :thinking="draft.titleThinking || 'off'"
+                    :inherited-thinking="draft.titleThinking ? undefined : '默认'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('title', model, level)"
+                  />
                 </div>
               </div>
               <div class="setting-row">
@@ -1466,10 +1466,16 @@ const shortcuts = computed(() => {
                   读图模型<small>当前模型无法读图时使用，仅列出支持图片输入的模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" :value="draft.visionHelperModel" @change="set('visionHelperModel', ($event.target as HTMLSelectElement).value)" aria-label="读图模型">
-                    <option value="">未配置读图模型</option>
-                    <option v-for="m in draft.visionModels" :key="m" :value="m">{{ m }}</option>
-                  </select>
+                  <ModelPicker
+                    setting-label="读图模型"
+                    empty-label="未配置读图模型"
+                    :model="draft.visionHelperModel"
+                    :model-options="draft.visionModels"
+                    :thinking="draft.visionHelperThinking || 'off'"
+                    :inherited-thinking="draft.visionHelperThinking ? undefined : '默认'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('visionHelper', model, level)"
+                  />
                 </div>
               </div>
             </SettingsGroup>
@@ -1479,10 +1485,15 @@ const shortcuts = computed(() => {
                   压缩模型<small>所选模型的上下文窗口小于对话模型时，自动使用对话模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" :value="draft.compactModel" @change="set('compactModel', ($event.target as HTMLSelectElement).value)" aria-label="压缩模型">
-                    <option value="">跟随当前对话模型</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
+                  <ModelPicker
+                    setting-label="压缩模型"
+                    empty-label="跟随当前对话模型"
+                    :model="draft.compactModel"
+                    :model-options="draft.models"
+                    :thinking="draft.compactThinking || 'off'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('compact', model, level)"
+                  />
                 </div>
               </div>
               <div class="setting-row">
@@ -1506,10 +1517,16 @@ const shortcuts = computed(() => {
                   Loop 验收模型<small>独立检查成果，可运行命令、编写测试并调用 MCP，沿用对话工具权限。请选择支持工具调用的模型</small>
                 </div>
                 <div class="setting-ctrl">
-                  <select class="qs-input" :value="draft.loopModel" @change="set('loopModel', ($event.target as HTMLSelectElement).value)" aria-label="Loop 验收模型">
-                    <option value="">跟随当前对话模型</option>
-                    <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
-                  </select>
+                  <ModelPicker
+                    setting-label="Loop 验收模型"
+                    empty-label="跟随当前对话模型"
+                    :model="draft.loopModel"
+                    :model-options="draft.models"
+                    :thinking="draft.loopThinking || 'off'"
+                    :inherited-thinking="draft.loopThinking ? undefined : '跟随对话'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('loop', model, level)"
+                  />
                 </div>
               </div>
             </SettingsGroup>

@@ -165,8 +165,12 @@ func resolveModel(requested string, cfg Settings) string {
 }
 
 // callLLM 非流式 LLM 调用(标题生成/摘要压缩);复用共享连接池客户端
-func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg) (string, error) {
-	return callLLMWithCtx(context.Background(), sharedLLMClient120(), baseURL, apiKey, model, prompt, history)
+func callLLM(baseURL, apiKey, model, prompt string, history []ChatMsg, thinking string) (string, error) {
+	var extra map[string]any
+	if thinking != "" {
+		extra = thinkingParamFor(model, thinking)
+	}
+	return callLLMWithParams(context.Background(), sharedLLMClient120(), baseURL, apiKey, model, prompt, history, extra)
 }
 
 // sharedLLMClient120 非流式 LLM 调用共享客户端(120s 超时;包级单例,复用连接池,

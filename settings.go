@@ -82,7 +82,11 @@ type Settings struct {
 	// 提示音响度(百分比 20~150,100 = 标准):混在音乐/视频里听不清时可调大
 	NotifyVolume int `json:"notifyVolume"`
 	/* ---- 生成参数 ---- */
-	DefaultThinking string `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high/xhigh/max(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
+	TitleThinking        string `json:"titleThinking"`
+	VisionHelperThinking string `json:"visionHelperThinking"`
+	CompactThinking      string `json:"compactThinking"`
+	LoopThinking         string `json:"loopThinking"`
+	DefaultThinking      string `json:"defaultThinking"` // 新建对话默认的思考强度 off/low/medium/high/xhigh/max(与前端 ThinkingLevel 一致;对话内开关只对当前对话生效)
 	// 上下文数量改为按模型设置:模型名 → {输入上限, 输出上限}(0 = 未设置)
 	ModelContexts map[string]ModelContext `json:"modelContexts"`
 	// 上下文压缩阈值(%):上下文占比达到该值后触发压缩
@@ -153,6 +157,7 @@ func defaultSettings() Settings {
 			Ctrl: true, Alt: true, Shift: false, Meta: false, Code: "KeyK",
 		},
 		DefaultThinking: "medium",
+		CompactThinking: "off",
 		// 上下文上限按模型设置(空 = 输入回退内置模型上下文表);压缩阈值默认 70%
 		ModelContexts:     map[string]ModelContext{},
 		CompressThreshold: 70,

@@ -292,6 +292,7 @@ func (s Settings) agentConfig() agent.Config {
 		LoopStall:         s.LoopStall,
 		LoopBudget:        s.LoopBudget,
 		LoopModel:         s.LoopModel,
+		LoopThinking:      s.LoopThinking,
 		LoopOutput:        s.ModelContexts[s.LoopModel].Output,
 		ShellName:         shellToolName(),
 		PromptFunc:        agentPromptFunc,

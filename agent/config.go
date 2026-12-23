@@ -23,6 +23,7 @@ type Config struct {
 	LoopStall    int
 	LoopBudget   int
 	LoopModel    string
+	LoopThinking string
 	LoopOutput   int
 	// ShellName 本机 shell 名,即命令执行工具的名字(pwsh/powershell/cmd/sh)。
 	// 由宿主探测后注入:系统提示词 base 片段里用 {{.shell}} 引用它,

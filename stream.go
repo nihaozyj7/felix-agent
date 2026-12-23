@@ -212,7 +212,7 @@ func (a *App) GenerateMeta(text string) MetaResult {
 
 	prompt := promptText("meta", map[string]any{"Text": text})
 
-	reply, err := callLLM(baseURL, apiKey, model, prompt, nil)
+	reply, err := callLLM(baseURL, apiKey, model, prompt, nil, cfg.TitleThinking)
 	if err != nil || strings.TrimSpace(reply) == "" {
 		return MetaResult{Error: "标题生成失败"}
 	}

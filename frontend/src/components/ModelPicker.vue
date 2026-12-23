@@ -21,8 +21,12 @@ const props = defineProps<{
   thinking: ThinkingLevel;
   /** 当前模型的思考能力(后端按模型给出;null = 尚未取到,回退通用档位) */
   thinkingCaps?: ThinkingCaps | null;
-  onModelChange: (name: string) => void;
-  onThinkingChange: (level: ThinkingLevel) => void;
+  settingLabel?: string;
+  inheritedThinking?: string;
+  emptyLabel?: string;
+  onSelect?: (model: string, level: ThinkingLevel) => void;
+  onModelChange?: (name: string) => void;
+  onThinkingChange?: (level: ThinkingLevel) => void;
   /** 取某个模型的思考能力(与当前模型同源缓存;浏览器预览模式下没有,回退通用档位) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
 }>();
@@ -217,9 +221,36 @@ const prefetchCaps = async (): Promise<void> => {
   );
 };
 
+const panelStyle = ref<Record<string, string>>({});
+watch(() => props.model, async name => {
+  if (!props.settingLabel || !name || !props.onLoadCaps) return;
+  const caps = await props.onLoadCaps(name).catch(() => null);
+  if (caps) capsMap.set(name, caps);
+}, { immediate: true });
+const closeOnScroll = (event: Event) => {
+  if (!open.value || !props.settingLabel) return;
+  if (event.target instanceof Node && (panelRef.value?.contains(event.target) || flyoutRef.value?.contains(event.target))) return;
+  open.value = false;
+};
+watch(open, value => {
+  if (!props.settingLabel) return;
+  if (value) window.addEventListener('scroll', closeOnScroll, true);
+  else window.removeEventListener('scroll', closeOnScroll, true);
+});
+onBeforeUnmount(() => window.removeEventListener('scroll', closeOnScroll, true));
 const toggle = (): void => {
   open.value = !open.value;
   if (open.value) {
+    if (props.settingLabel && wrapRef.value) {
+      const r = wrapRef.value.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom;
+      const down = below >= 280 || below >= r.top;
+      panelStyle.value = {
+        position: 'fixed', zIndex: '110', margin: '0', right: `${Math.max(8, window.innerWidth - r.right)}px`,
+        top: down ? `${r.bottom + 4}px` : 'auto', bottom: down ? 'auto' : `${window.innerHeight - r.top + 4}px`,
+        maxHeight: `${Math.min(268, (down ? below : r.top) - 12)}px`,
+      };
+    }
     branch.value = props.model || props.modelOptions[0] || '';
     void prefetchCaps();
   } else {
@@ -283,29 +314,33 @@ const pickModel = async (name: string): Promise<void> => {
     const caps = await props.onLoadCaps(name).catch(() => null);
     if (caps) capsMap.set(name, caps);
   }
-  if (name !== props.model) props.onModelChange(name);
-  props.onThinkingChange(defaultLevel(name));
+  if (props.onSelect) return props.onSelect(name, defaultLevel(name));
+  if (name !== props.model) props.onModelChange?.(name);
+  props.onThinkingChange?.(defaultLevel(name));
 };
 
 /** 点击右列档位:先切模型(若不同)再应用档位 */
 const pickLevel = (level: ThinkingLevel): void => {
   open.value = false;
-  if (branch.value && branch.value !== props.model) props.onModelChange(branch.value);
-  props.onThinkingChange(level);
+  if (props.onSelect) return props.onSelect(branch.value || props.model, level);
+  if (branch.value && branch.value !== props.model) props.onModelChange?.(branch.value);
+  props.onThinkingChange?.(level);
 };
 
 /** 当前档位:左列高亮的模型才把档位算作已选 */
 const levelActive = (level: ThinkingLevel): boolean =>
-  (branch.value || props.model) === props.model && level === props.thinking;
+  !props.inheritedThinking && (branch.value || props.model) === props.model && level === props.thinking;
 
 /** 按钮上的思考档位短名(「未配置模型」时不显示) */
 const currentShort = computed(() => {
+  if (props.inheritedThinking) return props.inheritedThinking;
   const opts = levelsFor(props.model);
   const hit = opts.find((o) => o.value === props.thinking);
   return hit ? hit.short || hit.label : '';
 });
 
 const buttonTitle = computed(() => {
+  if (props.settingLabel) return `${props.settingLabel}：${props.model || props.emptyLabel || '未配置模型'}，点击选择模型和思考程度`;
   const note = props.thinkingCaps?.note;
   const head = `模型与思考程度(当前:${props.model || '未配置'} / ${currentShort.value || '默认'})`;
   const tail = '点模型可直接切换,默认取该模型第二档思考程度(通常为轻度);展开右列可选具体档位。只对当前对话生效';
@@ -318,6 +353,7 @@ const onDocPointerDown = (e: MouseEvent): void => {
   const wrap = wrapRef.value;
   const flyout = flyoutRef.value;
   if (e.target instanceof Node) {
+    if (panelRef.value?.contains(e.target)) return;
     if (wrap && wrap.contains(e.target)) return;
     if (flyout && flyout.contains(e.target)) return;
   }
@@ -352,27 +388,33 @@ watch(open, (v) => {
       class="inline-flex flex-none items-center gap-1 h-6 max-w-[210px] pl-2 pr-5.5 rounded border text-[11px] tracking-[0.02em] transition-colors text-text bg-default border-border hover:border-text-secondary"
       :class="open ? 'border-text-secondary' : ''"
       :title="buttonTitle"
-      aria-label="模型与思考程度"
+      :aria-label="settingLabel || '模型与思考程度'"
       aria-haspopup="menu"
       :aria-expanded="open"
       @click="toggle"
     >
-      <span class="truncate max-w-[124px]">{{ model || '未配置模型' }}</span>
-      <span v-if="currentShort" class="flex-none text-text-secondary">· {{ currentShort }}</span>
+      <span class="truncate max-w-[124px]">{{ model || emptyLabel || '未配置模型' }}</span>
+      <span v-if="model && currentShort" class="flex-none text-text-secondary">· {{ currentShort }}</span>
       <ChevronDownIcon class="absolute right-1.75 top-1/2 -translate-y-1/2 pointer-events-none text-text-secondary" />
     </button>
+    <Teleport to="body" :disabled="!settingLabel">
     <!-- 模型面板:只有左列。思考档位不在这个容器里(见下方浮层),这样左列高度只由模型
          数量决定,不会因右列档位数多少而撑高/塌陷。 -->
     <div
       v-if="open"
       ref="panelRef"
+      :style="panelStyle"
       class="absolute right-0 bottom-full mb-1 z-40 w-[196px] max-h-[268px] flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden"
       role="menu"
-      aria-label="模型与思考程度"
+      :aria-label="settingLabel || '模型与思考程度'"
       @mouseleave="scheduleHideFlyout"
     >
       <div class="flex-none px-3 pt-2 pb-1.5 text-[10px] tracking-[0.04em] text-text-secondary">模型</div>
       <div class="flex-1 min-h-0 overflow-y-auto scroll px-1 pb-1">
+        <button v-if="emptyLabel" class="w-full text-left px-2 py-1.5 rounded text-[11px] text-text hover:bg-hover-overlay"
+          role="menuitem" @mouseenter="hoverState.show = false" @click="open = false; onSelect?.('', thinking)">
+          {{ emptyLabel }} <CheckIcon v-if="!model" class="inline text-status" />
+        </button>
         <button
           v-for="m in modelOptions"
           :key="m"
@@ -398,7 +440,7 @@ watch(open, (v) => {
       v-if="open && hoverState.show"
       ref="flyoutRef"
       class="fixed z-50 flex flex-col bg-bg border border-border rounded-lg shadow-[0_8px_28px_rgba(0,0,0,0.4)] overflow-hidden max-h-[calc(100vh-16px)] w-max min-w-[104px] max-w-[208px]"
-      :style="flyoutStyle"
+      :style="[flyoutStyle, settingLabel ? { zIndex: 111 } : {}]"
       role="menu"
       aria-label="思考程度"
       @mouseenter="cancelHideFlyout"
@@ -422,5 +464,6 @@ watch(open, (v) => {
         </button>
       </div>
     </div>
+    </Teleport>
   </span>
 </template>

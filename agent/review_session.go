@@ -40,11 +40,15 @@ func (v *verification) selectModel(model string, ctxLimit, maxOutput int) {
 
 func (v *verification) runSession(ctx context.Context, phase, prompt string, sources map[string]string, total *Usage) (string, error) {
 	r := &reviewSession{Host: v.host, gate: v, total: total, sources: sources, prefix: "loop-tool-" + v.req.RequestId + "-" + phase}
+	thinking := v.req.Thinking
+	if v.model == v.cfg.LoopModel && v.cfg.LoopThinking != "" {
+		thinking = v.cfg.LoopThinking
+	}
 	child := NewEngine(r)
 	child.SetBaseContext(ctx)
 	// 不继承 LoopMode，避免验收再启动验收。模型固定为本阶段解析出的模型。
 	req := StreamRequest{ConvId: v.req.ConvId, RequestId: v.req.RequestId, Model: v.model, Prompt: prompt,
-		VisionImages: v.req.VisionImages, Thinking: v.req.Thinking, MaxContextTokens: v.req.MaxContextTokens, MaxOutputTokens: v.req.MaxOutputTokens}
+		VisionImages: v.req.VisionImages, Thinking: thinking, MaxContextTokens: v.req.MaxContextTokens, MaxOutputTokens: v.req.MaxOutputTokens}
 	child.runWith(r, req, v.cfg, v.workspace, v.base, v.key, v.model, r)
 	if ctx.Err() != nil {
 		return "", ctx.Err()

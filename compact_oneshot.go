@@ -86,7 +86,7 @@ func (a *App) runCompactOneShot(ctx context.Context, opt compactRunOptions) (str
 	system := promptText("compact_oneshot", map[string]any{
 		"Conversation": digest,
 	})
-	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model}
+	llm := &compactModelLLM{baseURL: opt.BaseURL, apiKey: opt.APIKey, model: model, thinking: cfg.compactionThinking(model)}
 	if opt.OnProgress != nil {
 		opt.OnProgress(compactProgress{
 			Phase: "prepare",
