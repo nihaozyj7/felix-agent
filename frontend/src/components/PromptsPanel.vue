@@ -214,50 +214,48 @@ async function doExport() {
   }
 }
 
+const query = ref('');
+const groups = computed(() => {
+  const term = query.value.trim().toLowerCase();
+  const matches = (item: PromptInfo) => `${item.title} ${item.key}`.toLowerCase().includes(term);
+  return [
+    { name: '系统提示词', rows: promptItems.value.filter(matches) },
+    { name: '工具描述', rows: toolItems.value.filter(matches) },
+  ].filter(group => group.rows.length);
+});
+
 onMounted(reload);
 </script>
 
 <template>
   <div class="pm-wrap">
     <!-- 左:片段列表 -->
-    <div class="pm-list">
-      <div class="pm-group">系统提示词</div>
-      <button
-        v-for="it in promptItems"
-        :key="it.key"
-        type="button"
-        class="pm-item"
-        :class="{ on: it.key === activeKey }"
-        @click="select(it.key)"
-      >
-        <span class="pm-item-title">{{ it.title }}</span>
-        <span v-if="it.customized" class="pm-dot" title="已修改">●</span>
-      </button>
-      <div class="pm-group">工具描述</div>
-      <button
-        v-for="it in toolItems"
-        :key="it.key"
-        type="button"
-        class="pm-item"
-        :class="{ on: it.key === activeKey }"
-        @click="select(it.key)"
-      >
-        <span class="pm-item-title">{{ it.title }}</span>
-        <span v-if="it.customized" class="pm-dot" title="已修改">●</span>
-      </button>
-    </div>
-
+    <aside class="pm-nav">
+      <input v-model="query" class="qs-input pm-search" type="search" placeholder="搜索提示词或工具…" aria-label="搜索提示词或工具" />
+      <div class="pm-list">
+        <section v-for="group in groups" :key="group.name">
+          <div class="pm-group">{{ group.name }} <span>{{ group.rows.length }}</span></div>
+          <button v-for="it in group.rows" :key="it.key" type="button" class="pm-item"
+            :aria-current="it.key === activeKey" :title="it.title" @click="select(it.key)">
+            <span class="pm-item-title">{{ it.title }}</span>
+            <span v-if="it.customized" class="pm-dot" title="已修改">●</span>
+          </button>
+        </section>
+        <div v-if="query.trim() && !groups.length" class="pm-group">没有匹配的片段</div>
+      </div>
+      <div v-if="customizedCount" class="pm-count"><span class="pm-dot">●</span> 已修改 {{ customizedCount }} 项</div>
+    </aside>
     <!-- 右:编辑器 -->
     <div class="pm-editor">
       <div v-if="loadError" class="hint" style="color: var(--error)">{{ loadError }}</div>
       <template v-else-if="active">
         <div class="pm-head">
-          <span class="pm-title">{{ active.title }}</span>
+          <span class="pm-title">{{ active.title }}</span><span v-if="dirty" class="pm-state">未保存</span>
           <span class="pm-key mono">{{ active.key }}{{ active.customized ? ' · 已修改' : '' }}</span>
         </div>
         <div class="pm-desc">{{ active.desc }}</div>
         <div v-if="active.vars && active.vars.length" class="pm-vars">
-          <span class="pm-vars-label">模板变量(点击插入)</span>
+          <span class="pm-vars-label">模板变量 · 点击插入</span>
           <button
             v-for="v in active.vars"
             :key="v"
@@ -288,9 +286,8 @@ onMounted(reload);
           <button type="button" class="btn-solid" :disabled="!dirty" @click="save">保存</button>
           <button type="button" class="btn-ghost" @click="doPreview">预览</button>
           <button type="button" class="btn-ghost" :disabled="!active.customized" @click="reset">重置为默认</button>
-          <button type="button" class="btn-ghost" @click="doExport">导出整份文件</button>
-          <span v-if="msg" class="hint" :style="{ color: msg.ok ? 'var(--success, var(--text-secondary))' : 'var(--error)' }">{{ msg.text }}</span>
         </div>
+        <span v-if="msg" class="hint" :style="{ color: msg.ok ? 'var(--success, var(--text-secondary))' : 'var(--error)' }">{{ msg.text }}</span>
 
         <div v-if="preview" class="pm-preview">
           <div class="pm-vars-label">预览(样例变量)</div>
@@ -298,9 +295,10 @@ onMounted(reload);
         </div>
 
         <div class="pm-foot">
-          <span class="hint">
+          <span class="hint" style="flex-basis:100%">
             每段以「# [片段名]」独占一行开始;保存后下一轮对话生效(会让提示词缓存失效一次)。
           </span>
+          <button type="button" class="pm-link" @click="doExport">导出整份文件</button>
           <button v-if="promptDir" type="button" class="pm-link" @click="onOpenDir(promptDir)">打开提示词目录</button>
         </div>
       </template>
@@ -308,7 +306,7 @@ onMounted(reload);
       <div v-else class="hint">没有可编辑的片段</div>
     </div>
 
-    <div v-if="customizedCount > 0" class="pm-count">已修改 {{ customizedCount }} 项</div>
+
   </div>
 </template>
 
@@ -317,47 +315,55 @@ onMounted(reload);
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
   gap: 14px;
-  position: relative;
+  align-items: start;
 }
-.pm-list {
+.pm-nav {
+  background: var(--weak-card);
+  border-radius: var(--card-radius);
+  padding: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.pm-search { width: 100%; font-size: 13px; }
+.pm-list { max-height: clamp(280px, 52vh, 550px); overflow-y: auto; }
+.pm-list section + section { margin-top: 16px; }
+.pm-group, .pm-count {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 460px;
-  overflow-y: auto;
-  /* 分组卡片里不再套卡片:列表自身无底色,与右栏靠内容结构分开 */
-  padding: 0;
-}
-.pm-group {
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
   color: var(--text-secondary);
-  margin: 10px 0 4px;
-  text-transform: uppercase;
+  font-size: 12px;
 }
-.pm-group:first-child {
-  margin-top: 0;
-}
+.pm-group { justify-content: space-between; font-weight: 600; margin-bottom: 4px; }
+.pm-group span { font-variant-numeric: tabular-nums; font-weight: 400; }
 .pm-item {
+  position: relative;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px 6px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 6px 8px;
+  font-size: 13px;
   border-radius: var(--ctrl-radius);
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  text-align: left;
-  transition: background 0.15s, color 0.15s;
-}
-.pm-item:hover {
-  background: var(--hover-overlay);
   color: var(--text);
 }
-.pm-item.on {
-  background: var(--hover-overlay);
-  color: var(--text);
+.pm-item:hover { background: var(--hover-overlay); }
+.pm-item[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   font-weight: 600;
+}
+.pm-item[aria-current="true"]::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  width: 3px;
+  height: 16px;
+  background: var(--accent);
+  border-radius: var(--xs-radius);
 }
 .pm-item-title {
   overflow: hidden;
@@ -460,11 +466,14 @@ onMounted(reload);
   font-size: 12px;
   color: var(--accent, #4c9aff);
 }
-.pm-count {
-  position: absolute;
-  right: 0;
-  top: -18px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
+.pm-head, .pm-actions, .pm-foot { flex-wrap: wrap; }
+.pm-head .pm-key { margin-left: auto; overflow-wrap: anywhere; }
+.pm-state { font-size: 12px; color: var(--accent); }
+.pm-editor { gap: 12px; padding: 6px 4px; }
+.pm-title { font-size: 16px; }
+.pm-actions .btn-solid { order: 1; margin-left: auto; }
+.pm-foot { justify-content: flex-start; gap: 8px 18px; }
+.pm-link:hover { text-decoration: underline; }
+.pm-editor .pm-text { padding: 14px; font-size: 13px; line-height: 1.7; min-height: 180px; }
+.pm-editor .pm-text:focus { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 </style>
