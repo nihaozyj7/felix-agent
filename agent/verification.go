@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -35,6 +36,19 @@ type verification struct {
 func validCriterion(item string) bool {
 	kind, text, _ := strings.Cut(item, "：")
 	return (kind == "答复" || kind == "实证" || kind == "视觉") && strings.TrimSpace(text) != ""
+}
+
+// reviewFormatError 表示验收模型的输出不合本阶段协议（JSON 结构、覆盖或编号不符）。
+// 它只让本轮验收作废：交回主 Agent 继续或由轮次上限放行收尾，绝不终止用户的请求。
+type reviewFormatError struct{ msg string }
+
+func (e *reviewFormatError) Error() string { return e.msg }
+
+func reviewFormat(msg string) error { return &reviewFormatError{msg: msg} }
+
+// reviewInvalid 是验收输出无效时交回主 Agent 的反馈。
+func reviewInvalid(detail string) string {
+	return "本轮验收输出无效（" + detail + "），未取得验收结论。请按原要求自检是否全部完成，再给出完整答复。"
 }
 
 // 仅从本地历史恢复需求和回归基准，不导入任何通过凭据。
@@ -120,8 +134,11 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 	plan := len(v.criteria) == 0
 	phase, title := "plan", "Loop · 整理验收清单"
 	if !plan {
+		// 轮次用尽只放行主 Agent 收尾（见 loop_verify 提示词），不能把整个请求打成错误终态。
 		if v.reviews >= v.maxRounds() {
-			return "", fmt.Errorf("已达 %d 次验收上限，请调整设置后继续", v.maxRounds())
+			v.released = true
+			_ = v.save()
+			return "", nil
 		}
 		v.reviews++
 		phase = "review"
@@ -179,13 +196,17 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
 	if plan {
 		var list []string
-		if json.Unmarshal([]byte(raw), &list) != nil || len(list) == 0 {
-			return "", fmt.Errorf("验收清单格式无效")
+		bad := json.Unmarshal([]byte(raw), &list) != nil || len(list) == 0
+		for i := 0; !bad && i < len(list); i++ {
+			bad = !validCriterion(list[i])
+		}
+		if bad {
+			// 没有清单就无法验收：放行主 Agent 自行收尾，不把请求打成错误终态。
+			v.released = true
+			ev.Result += "验收清单输出无效，已放行主 Agent 收尾\n"
+			return "", nil
 		}
 		for i, item := range list {
-			if !validCriterion(item) {
-				return "", fmt.Errorf("验收项缺少验证类型或内容")
-			}
 			ev.Result += fmt.Sprintf("R%d · %s\n", i+1, item)
 		}
 		v.criteria = list
@@ -197,7 +218,7 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 	}
 	var results []checkResult
 	if json.Unmarshal([]byte(raw), &results) != nil {
-		return "", fmt.Errorf("验收结果格式无效")
+		return reviewInvalid("验收结果格式无效"), nil
 	}
 	var report string
 	feedback, report, err = v.decide(results, sources)
@@ -205,13 +226,17 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 	if v.validReview {
 		snapshot = results
 	}
+	var formatErr *reviewFormatError
+	if errors.As(err, &formatErr) {
+		return reviewInvalid(formatErr.msg), nil
+	}
 	return feedback, err
 }
 
 func (v *verification) decide(results []checkResult, sources map[string]string) (string, string, error) {
 	v.validReview = false
 	if len(results) == 0 || len(results) != len(v.criteria) {
-		return "", "", fmt.Errorf("验收清单覆盖不完整")
+		return "", "", reviewFormat("验收清单覆盖不完整")
 	}
 	seen := map[int]bool{}
 	passed := 0
@@ -223,7 +248,7 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 	var regressed []int
 	for i, r := range results {
 		if r.ID < 1 || r.ID > len(v.criteria) || seen[r.ID] || strings.TrimSpace(r.Detail) == "" {
-			return "", "", fmt.Errorf("验收项编号重复、越界或缺少依据")
+			return "", "", reviewFormat("验收项编号重复、越界或缺少依据")
 		}
 		seen[r.ID] = true
 		final := strings.HasPrefix(v.criteria[r.ID-1], "实证：交付：")
@@ -240,6 +265,13 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 				return "", "", fmt.Errorf("视觉验收需要配置支持图片输入的验收模型")
 			}
 		}
+		// 引用不存在或已失效的来源（包括 F 编号）是验收模型的引用错误：只把该条改判
+		// UNVERIFIED 交回主 Agent 重验，不能因此终止用户的整个请求。
+		if r.Status == "PASS" && strings.TrimSpace(sources[r.Source]) == "" {
+			r.Status = "UNVERIFIED"
+			r.Detail = fmt.Sprintf("引用的来源 %q 无效或已失效，PASS 必须引用仍有效的 answer/E/V/I 编号。", r.Source)
+			results[i] = r
+		}
 		prefix := ""
 		if v.previous[r.ID] && r.Status != "PASS" {
 			regressed = append(regressed, r.ID)
@@ -250,9 +282,6 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 		switch r.Status {
 		case "PASS":
 			current[r.ID] = true
-			if strings.HasPrefix(r.Source, "F") || strings.TrimSpace(sources[r.Source]) == "" {
-				return "", report, fmt.Errorf("验收项 R%d 缺少有效证据来源", r.ID)
-			}
 			passed++
 		case "BLOCKED", "FAIL", "UNVERIFIED":
 			if final {
@@ -265,7 +294,7 @@ func (v *verification) decide(results []checkResult, sources map[string]string) 
 			blocked = blocked || (r.Status == "BLOCKED" && (!final || v.delivering))
 			issues += line
 		default:
-			return "", report, fmt.Errorf("未知验收状态")
+			return "", report, reviewFormat("未知验收状态")
 		}
 	}
 	v.validReview = true

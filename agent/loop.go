@@ -573,7 +573,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					failReview(err)
 					return
 				}
-				messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，标为实证：交付：的操作等待内部交付放行，先完成其余要求；不重复已成功的发布等外部操作]\n" + list})
+				if list != "" {
+					messages = append(messages, map[string]any{"role": "user", "content": "[Loop 内部验收清单，以用户原始要求和最新变更为准，标为实证：交付：的操作等待内部交付放行，先完成其余要求；不重复已成功的发布等外部操作]\n" + list})
+				}
 			}
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
@@ -979,7 +981,8 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			// 用户在模型输出期间投递了引导:本轮答复只是中间产物,留作 assistant
 			// 消息后继续跑同一任务(引导由下一轮开头的 drain 追加进消息序列)。
 			feedback := ""
-			if gate != nil && !e.hasGuidance(req.RequestId) {
+			// 轮次用尽后已放行的验收不再参与，主 Agent 的候选答复直接交付（见 loop_verify 提示词）。
+			if gate != nil && !gate.released && !e.hasGuidance(req.RequestId) {
 				if ctx.Err() != nil {
 					return
 				}

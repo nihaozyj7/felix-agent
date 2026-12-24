@@ -14,6 +14,8 @@ const api=createServer(async(req,res)=>{
  if(req.url==='/log'){console.log(body.slice(-400));passed=body.includes('全部通过')&&body.includes('第 2 轮');res.writeHead(204).end();return}
  if(!req.url.includes('chat/completions'))return res.writeHead(404).end();
  const payload=JSON.parse(body),msg=payload.messages.at(-1).content;
+ // 验收请求的提示词是「系统提示词 + 空行 + 阶段数据 JSON」，只取最后一段解析。
+ const data=msg.slice(msg.lastIndexOf('\n\n')+2);
  let content;
  if(payload.model==='judge'){
   if(payload.messages.at(-1).role==='tool'){
@@ -21,7 +23,7 @@ const api=createServer(async(req,res)=>{
    reviews++;
    content=[{id:1,status:reviews===1?'FAIL':'PASS',detail:reviews===1?'fix-answer':'correct',source:'answer'},
     {id:2,status:'PASS',detail:'command verified',source:'V1'}];
-  }else if(JSON.parse(msg).phase==='plan'){
+  }else if(JSON.parse(data).phase==='plan'){
    plans++;content=['答复：回复 OK','实证：验证命令输出'];
   }else{
    const name=payload.tools.map(t=>t.function.name).find(n=>['pwsh','powershell','cmd','sh'].includes(n));
