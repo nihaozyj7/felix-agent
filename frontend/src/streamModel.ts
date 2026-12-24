@@ -17,6 +17,7 @@
 import type { Attachment, Seg } from './types';
 import type { WailsStreamEvent } from './wails.d';
 import { hidePendingMarks } from './utils/pendingInline';
+import { hasVisibleText } from './utils/visibleText';
 import { nowTime } from './utils/ids';
 
 /** 一条回复的流式模型(done 后不可再变) */
@@ -160,8 +161,9 @@ export function pickLiveThink(
   if (!(shown ? shown.open : last.open)) return undefined;
   const seg = shown ?? last;
   /* 思考段在模型吐出第一个 token 之前就已建立(text 为空):此刻不渲染卡片,
-   * 否则会先占一块空白区域。空档期的执行态由工具条徽标 / 状态行表达。 */
-  return seg.text.trim() ? seg : undefined;
+   * 否则会先占一块空白区域。空档期的执行态由工具条徽标 / 状态行表达。
+   * 判空必须用 hasVisibleText:模型常拿 U+200B 这类不可见字符占位,trim() 判不掉。 */
+  return hasVisibleText(seg.text) ? seg : undefined;
 }
 
 /* ---------- 停止/收尾 ---------- */

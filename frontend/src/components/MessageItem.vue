@@ -33,6 +33,7 @@ import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import ContextMenu from './ContextMenu.vue';
 import type { ContextMenuItem } from '../types';
+import { hasVisibleText } from '../utils/visibleText';
 import { useImageThumbs } from '../composables/useImageThumbs';
 
 /* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / 复制等多处
@@ -278,12 +279,13 @@ const segEntryIndex = computed<Map<Seg, number>>(() => {
   return map;
 });
 
-/** 哪些轮次里出现过正文 */
+/** 哪些轮次里出现过正文(只算有可见内容的正文段:空白/零宽字符占位的正文段
+ *  不算正文,否则会给它切出一块并渲染成一行空气泡) */
 const entryHasText = computed<Set<number>>(() => {
   const set = new Set<number>();
   const idxOf = segEntryIndex.value;
   for (const s of dataSegs.value) {
-    if (s.type === 'text') set.add(idxOf.get(s) ?? -1);
+    if (s.type === 'text' && hasVisibleText(s.text)) set.add(idxOf.get(s) ?? -1);
   }
   return set;
 });
@@ -325,7 +327,7 @@ const flowBlocks = computed<FlowRow[]>(() => {
       out.push(cur);
     }
     cur.segs.push(s);
-    if (s.type === 'text') cur.textIds.push(s.id);
+    if (s.type === 'text' && hasVisibleText(s.text)) cur.textIds.push(s.id);
     if (s.type === 'tool' && s.tool !== SHOW_FILES_TOOL) curHasProcess = true;
   }
   return out;
@@ -373,7 +375,7 @@ const displayGroups = computed<DisplayGroup[]>(() => {
       g.kind === 'guide' ||
       g.bodySegs.length > 0 ||
       blockHasTool(g.segs) ||
-      g.segs.some((s) => s.type === 'think' && !!s.text.trim())
+      g.segs.some((s) => s.type === 'think' && hasVisibleText(s.text))
   );
   if (visible.length > 0) return visible;
   if (!props.msg.streaming) return [];
@@ -409,7 +411,7 @@ const lastGroup = computed(() => displayGroups.value[displayGroups.value.length 
 const showWorkHint = computed(() => {
   if (!props.msg.streaming || displayGroups.value.length !== 1) return false;
   const segs = dataSegs.value;
-  return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && s.text.trim());
+  return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && hasVisibleText(s.text));
 });
 const hintText = computed(() => workHint(props.msg.id));
 /** 折叠入口文案:展开/收起两态都用它。

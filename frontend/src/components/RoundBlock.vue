@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
 import { SHOW_FILES_TOOL, pickLiveThink } from '../streamModel';
+import { hasVisibleText } from '../utils/visibleText';
 import { toolLabel } from '../utils/toolNames';
 import {
   animateSizeFrom,
@@ -60,8 +61,12 @@ const props = defineProps<{
 
 /** 正文段(一轮通常一段;多段时按段序依次渲染) */
 const bodySegs = computed(() => props.bodySegs);
-/** 思考段(数据层:整段文本,用于「已结束的思考」合并成一枚灯泡) */
-const thinkSegs = computed<ThinkSeg[]>(() => props.segs.filter((s): s is ThinkSeg => s.type === 'think'));
+/** 思考段(数据层:整段文本,用于「已结束的思考」合并成一枚灯泡)。
+ *  只算有可见内容的段:模型常以 U+200B 之类不可见字符作空思考占位,
+ *  trim() 判不掉,会把空思考计进段数、渲染成空灯泡。 */
+const thinkSegs = computed<ThinkSeg[]>(() =>
+  props.segs.filter((s): s is ThinkSeg => s.type === 'think' && hasVisibleText(s.text))
+);
 /** 思考段的播放视图(平滑播放:文本已按播放进度截断)。
  *  数据层的思考文本是「到达即全量」,直接渲染就会整块蹦出来;这里用它承载逐字揭示,
  *  同时它的 open 自带「播放中恒开」——思考段数据层已闭合、但文本还没播完时,
@@ -232,7 +237,7 @@ watch(liveThink, (now, prev) => {
   }
   if (!prev) return;
   const text = prev.text;
-  if (!text.trim()) return;
+  if (!hasVisibleText(text)) return;
   const seq = ++thinkCloseSeq;
   closingThinkText.value = text;
   thinkClosing.value = true;
@@ -382,6 +387,8 @@ const detailSteps = computed<ProcessStep[]>(() => {
     /* 思考段逐条列出、但默认收起成一行头部:折叠态的灯泡只给「立刻想看」,
      * 翻记录时在这里点开看全文——详情区是时间线,十几段思考全铺开会把工具调用挤散 */
     if (s.type === 'think') {
+      /* 空思考(含只用零宽字符占位的)不列入时间线 */
+      if (!hasVisibleText(s.text)) continue;
       out.push({
         key: `think-${s.id}`,
         comp: ThinkingStep,
