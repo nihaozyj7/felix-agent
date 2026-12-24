@@ -815,21 +815,15 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				},
 			)
 			flushArgs()
-			if err == nil {
-				/* 流「干净地」提前断开(上游/网关把连接关了,既没有 [DONE] 也没有
-				 * finish_reason)且这一轮什么也没产出时,当作传输层失败重试:
-				 * 否则会拿前面几轮累积的正文拼一个"正常结束"的 done,用户看到的就是
-				 * 「思考到一半莫名中断,也没报错」(实测踩过:上游 TLS 连接中断,
-				 * 网关写完之后直接关连接,felix 侧 scanner 无错、静默结束)。
-				 * 只在这一轮没有任何正文/工具调用时重试,已有内容的截断不在这里处理。
-				 * 要求 finish_reason 为空:个别兼容实现不吐 [DONE] 但会正常给
-				 * finish_reason,那种不该被当成失败反复重试。 */
-				// 部分上游超时后只补 [DONE],同样不能视为有效回答。
-				if resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "" && resp.Reasoning == "" {
-					err = fmt.Errorf("模型返回空响应(仅收到结束标记)")
-				} else if !resp.StreamDone && resp.FinishReason == "" && len(resp.ToolCalls) == 0 &&
-					strings.TrimSpace(resp.Content) == "" {
-					err = fmt.Errorf("响应流提前断开(未收到结束标记,且本轮没有任何正文)")
+			// 网关可能直接关流而 scanner 不报错。主任务与验收都在这里重试，
+			// 不能把半截答复交给验收、解析半截验收 JSON 或执行未收完的工具调用。
+			// 兼容仅给 finish_reason 或仅给 [DONE] 的上游（思考不算答复）。
+			if err == nil && resp.FinishReason == "" {
+				switch {
+				case !resp.StreamDone:
+					err = fmt.Errorf("响应流提前断开(未收到结束标记)")
+				case len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "":
+					err = fmt.Errorf("响应流提前断开(收到结束标记但没有正文或工具调用)")
 				}
 			}
 			// 每次尝试(成功与失败)都落一条诊断埋点:失败时,"等了多久、有没有收到
@@ -853,11 +847,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if IsContextOverflowError(err) {
 				break
 			}
-			if stopLongRetry(time.Since(attStart), attText, attTools) && ctx.Err() == nil {
-				err = fmt.Errorf("%w（本次耗时%d秒，思考字段累计%d字符，未收到正文或工具调用，已停止自动重试）", err, int(time.Since(attStart).Seconds()), attThink)
-				break
-			}
+			// 长思考后断流同样可以恢复。只按尝试次数封顶，不按耗时提前放弃。
 			if attempt >= modelRetryMax {
+				err = fmt.Errorf("%w（本轮已重试 %d 次仍失败）", err, attempt)
 				break
 			}
 		}
@@ -960,10 +952,6 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		}
 
 		if review != nil {
-			if !resp.StreamDone && resp.FinishReason == "" {
-				review.err = fmt.Errorf("验收响应中断")
-				return
-			}
 			if len(resp.ToolCalls) == 0 {
 				// 只解析最后一轮，不能把工具调用前的说明拼进 JSON。
 				review.output = resp.Content

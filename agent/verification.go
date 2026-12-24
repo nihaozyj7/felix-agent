@@ -133,6 +133,7 @@ func (v *verification) record(name, args, result string, err error) {
 func (v *verification) check(ctx context.Context, answer string, total *Usage) (feedback string, err error) {
 	plan := len(v.criteria) == 0
 	phase, title := "plan", "Loop · 整理验收清单"
+	round := v.reviews
 	if !plan {
 		// 轮次用尽只放行主 Agent 收尾（见 loop_verify 提示词），不能把整个请求打成错误终态。
 		if v.reviews >= v.maxRounds() {
@@ -140,15 +141,15 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 			_ = v.save()
 			return "", nil
 		}
-		v.reviews++
+		round++
 		phase = "review"
-		title = fmt.Sprintf("Loop · 第 %d 次验收", v.reviews)
+		title = fmt.Sprintf("Loop · 第 %d 次验收", round)
 	}
 	title += " · " + v.model
 	if v.fallback {
 		title += "（图片输入，跟随对话模型）"
 	}
-	ev := StreamEvent{Kind: "tool_begin", ConvId: v.req.ConvId, RequestId: v.req.RequestId, CallId: fmt.Sprintf("loop-%d-%d-%s", len(v.guidance), v.reviews, phase), Tool: "loop_verify", ToolLabel: title, Args: "{}"}
+	ev := StreamEvent{Kind: "tool_begin", ConvId: v.req.ConvId, RequestId: v.req.RequestId, CallId: fmt.Sprintf("loop-%d-%d-%s", len(v.guidance), round, phase), Tool: "loop_verify", ToolLabel: title, Args: "{}"}
 	v.host.Emit(ev)
 	var snapshot []checkResult
 	before := v.tokens
@@ -192,6 +193,9 @@ func (v *verification) check(ctx context.Context, answer string, total *Usage) (
 	if err != nil {
 		return "", err
 	}
+	// 收到完整回复才计入验收轮次。断流或取消时，阶段内保存的检查点也不能
+	// 提前扣掉这一轮，否则快速档点「继续」会直接跳过未完成的复核。
+	v.reviews = round
 	raw = strings.TrimSpace(raw)
 	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
 	if plan {

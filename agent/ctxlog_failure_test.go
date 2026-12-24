@@ -25,7 +25,7 @@ func TestClassifyLLMError(t *testing.T) {
 	}{
 		{"成功", nil, ""},
 		{"空闲超时", fmt.Errorf("模型响应空闲超时(180s 无数据到达)"), "idle_timeout"},
-		{"流提前断开", fmt.Errorf("响应流提前断开(未收到结束标记,且本轮没有任何正文)"), "stream_broken"},
+		{"流提前断开", fmt.Errorf("响应流提前断开(未收到结束标记)"), "stream_broken"},
 		{"HTTP 5xx", fmt.Errorf("HTTP 500: internal server error"), "http_5xx"},
 		{"HTTP 4xx", fmt.Errorf("HTTP 402: insufficient balance"), "http_4xx"},
 		{"网络错误", fmt.Errorf("Post \"https://api.x/v1\": dial tcp: connectex: connection refused"), "network"},
@@ -129,10 +129,4 @@ func readCtxLog(t *testing.T, dir string) []map[string]any {
 		f.Close()
 	}
 	return out
-}
-
-func TestStopLongRetry(t *testing.T) {
-	if !stopLongRetry(360*time.Second, 0, 0) || stopLongRetry(time.Second, 0, 0) || stopLongRetry(360*time.Second, 1, 0) || stopLongRetry(360*time.Second, 0, 1) {
-		t.Fatal("只阻止长时间无正文、无工具的失败重试")
-	}
 }

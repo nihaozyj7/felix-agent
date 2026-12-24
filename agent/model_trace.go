@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// 仅在失败后判定,不限制正常长思考的时长。
-func stopLongRetry(elapsed time.Duration, text, tools int) bool {
-	return elapsed >= 180*time.Second && text == 0 && tools == 0
-}
-
 type modelTraceKey struct{}
 type modelTrace func(string, int, string)
 
