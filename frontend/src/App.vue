@@ -2031,14 +2031,6 @@ provide(loopPresetKey, {
     void persistSettings({ ...settings.value, loopLevel: level, loopRounds });
   },
 });
-provide('loopControl', {
-  pause: stopConvStream,
-  limits: computed(() => ({ level: settings.value.loopLevel, rounds: settings.value.loopRounds })),
-  save: (level: 'fast' | 'standard' | 'strict') => {
-    const preset = loopPresets.find(p => p.level === level) ?? loopPresets[0];
-    return persistSettings({ ...settings.value, loopLevel: preset.level, loopRounds: preset.loopRounds });
-  },
-});
 const changeLoopMode = (loopMode: boolean) => {
   if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
   else if (activeId.value) patchConv(activeId.value, { loopMode });
