@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS: Settings = {
   visionModels: [],
   visionHelperModel: '',
   compactModel: '',
+  collabModel: '',
+  collabThinking: '',
   loopLevel: DEFAULT_LOOP_LEVEL.level,
   loopRounds: DEFAULT_LOOP_LEVEL.loopRounds,
   loopModel: '',
@@ -93,6 +95,10 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.loopModel !== 'string') base.loopModel = '';
   if (base.compactModel && !base.models.includes(base.compactModel)) base.compactModel = '';
   if (base.loopModel && !base.models.includes(base.loopModel)) base.loopModel = '';
+  /* 协同 agent 模型与思考强度(Go 侧同规则):模型必须在 models 内,思考强度非法回退「跟随主对话」 */
+  if (typeof base.collabModel !== 'string') base.collabModel = '';
+  if (base.collabModel && !base.models.includes(base.collabModel)) base.collabModel = '';
+  base.collabThinking = normalizeThinking(base.collabThinking) ?? '';
   if (base.theme !== 'light') base.theme = 'dark';
   if (!base.apiServer) base.apiServer = DEFAULT_SETTINGS.apiServer;
   if (base.defaultModel && !base.models.includes(base.defaultModel)) base.defaultModel = '';

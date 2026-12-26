@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -239,6 +240,168 @@ func TestCollabOffHidesCollabTools(t *testing.T) {
 		if !forCollab && !got["plan"] {
 			t.Error("协同关闭不应影响非协同工具 plan")
 		}
+	}
+}
+
+// captureCollabRequest 跑一轮协同 agent,返回它发出的第一个请求体。
+// mainModel / mainThinking 模拟主对话当前的模型与思考强度(经 SetConversationModel /
+// SetConversationThinking 写入,与前端下拉切换同一条路径)。
+func captureCollabRequest(t *testing.T, cfg Settings, mainModel, mainThinking string) map[string]any {
+	t.Helper()
+	a := newCollabTestApp(t)
+	var mu sync.Mutex
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		if body == nil {
+			body = b
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	const conv = "main-mt"
+	if mainModel != "" {
+		a.SetConversationModel(conv, mainModel)
+	}
+	if mainThinking != "" {
+		a.SetConversationThinking(conv, mainThinking)
+	}
+	m := a.CollabManager()
+	ag, err := m.spawn(conv, "助手", "测试")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := a.collabStart(conv, ag.ID); !ok || err != nil {
+		t.Fatalf("collabStart = %v, %v", ok, err)
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if v, _ := m.get(conv, ag.ID); v.Status != collabStatusRunning {
+			mu.Lock()
+			defer mu.Unlock()
+			if body == nil {
+				t.Fatal("没有捕获到协同 agent 的模型请求")
+			}
+			return body
+		}
+	}
+	t.Fatal("协同 agent 未结束")
+	return nil
+}
+
+// 协同 agent 的模型与思考强度:设置里指定了就用指定的,没指定就跟随主对话当前
+// 模型与思考强度(两者可分别指定 / 分别跟随),都没有时思考回退默认档。
+func TestCollabModelAndThinking(t *testing.T) {
+	base := defaultSettings()
+	base.Models = []string{"deepseek-chat", "deepseek-v4-pro"}
+	base.DefaultModel = "deepseek-chat"
+	base.DefaultThinking = "medium"
+	cases := []struct {
+		name         string
+		mutate       func(*Settings)
+		mainModel    string
+		mainThinking string
+		wantModel    string
+		wantType     string // thinking.type:enabled / disabled / ""(不下发思考参数)
+		wantEffort   string // reasoning_effort;"" = 不下发
+	}{
+		{name: "未设置时跟随主对话模型与思考强度", mainModel: "deepseek-v4-pro", mainThinking: "low",
+			wantModel: "deepseek-v4-pro", wantType: "enabled", wantEffort: "low"},
+		{name: "设置里指定协同模型与思考强度", mutate: func(c *Settings) { c.CollabModel = "deepseek-v4-pro"; c.CollabThinking = "max" },
+			mainModel: "deepseek-chat", mainThinking: "low",
+			wantModel: "deepseek-v4-pro", wantType: "enabled", wantEffort: "max"},
+		{name: "只指定协同模型,思考强度仍跟随主对话", mutate: func(c *Settings) { c.CollabModel = "deepseek-v4-pro" },
+			mainModel: "deepseek-chat", mainThinking: "low",
+			wantModel: "deepseek-v4-pro", wantType: "enabled", wantEffort: "low"},
+		{name: "只指定思考强度,模型仍跟随主对话", mutate: func(c *Settings) { c.CollabThinking = "high" },
+			mainModel: "deepseek-v4-pro", mainThinking: "low",
+			wantModel: "deepseek-v4-pro", wantType: "enabled", wantEffort: "high"},
+		{name: "指定关闭思考", mutate: func(c *Settings) { c.CollabThinking = "off" },
+			mainModel: "deepseek-chat", mainThinking: "low",
+			wantModel: "deepseek-chat", wantType: "disabled"},
+		{name: "主对话没有记录时回退默认思考强度", mainModel: "deepseek-chat", mainThinking: "",
+			wantModel: "deepseek-chat", wantType: "enabled", wantEffort: "high"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base
+			if tc.mutate != nil {
+				tc.mutate(&cfg)
+			}
+			body := captureCollabRequest(t, cfg, tc.mainModel, tc.mainThinking)
+			if got, _ := body["model"].(string); got != tc.wantModel {
+				t.Fatalf("请求模型=%q, 期望 %q", got, tc.wantModel)
+			}
+			th, _ := body["thinking"].(map[string]any)
+			gotType, _ := th["type"].(string)
+			if gotType != tc.wantType {
+				t.Fatalf("thinking.type=%q, 期望 %q(请求体 %v)", gotType, tc.wantType, body)
+			}
+			if got, _ := body["reasoning_effort"].(string); got != tc.wantEffort {
+				t.Fatalf("reasoning_effort=%q, 期望 %q", got, tc.wantEffort)
+			}
+		})
+	}
+}
+
+// 主对话的思考强度必须能从后端读到(协同 agent 跟随它):StartStream 写入本次档位,
+// 空值清掉记录(回退默认)。
+func TestStartStreamRecordsConversationThinking(t *testing.T) {
+	a := newCollabTestApp(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	cfg := defaultSettings()
+	cfg.APIServer = srv.URL
+	cfg.APIKey = "k"
+	cfg.Models = []string{"deepseek-chat"}
+	cfg.DefaultModel = "deepseek-chat"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	a.StartStream(StreamRequest{Prompt: "x", ConvId: "c-th", RequestId: "r-th", Model: "deepseek-chat", Thinking: "low"})
+	if got := a.CurrentThinking("c-th"); got != "low" {
+		t.Fatalf("StartStream 后应记下思考强度 low,得到 %q", got)
+	}
+	a.SetConversationThinking("c-th", "")
+	if got := a.CurrentThinking("c-th"); got != "" {
+		t.Fatalf("清空后应读到空串,得到 %q", got)
+	}
+}
+
+// 协同模型与思考强度设置:不在模型列表里的协同模型、非法档位一律清空(回退跟随主对话)。
+func TestCollabModelSettingsNormalized(t *testing.T) {
+	a := newCollabTestApp(t)
+	cfg := defaultSettings()
+	cfg.APIKey = "k"
+	cfg.Models = []string{"m1"}
+	cfg.CollabModel = "m2"       // 不在模型列表里 → 清空
+	cfg.CollabThinking = "bogus" // 非法档位 → 清空
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := a.loadSettings()
+	if got.CollabModel != "" || got.CollabThinking != "" {
+		t.Fatalf("脏值应被清空为「跟随主对话」,得到 model=%q thinking=%q", got.CollabModel, got.CollabThinking)
+	}
+	cfg.CollabModel = "m1"
+	cfg.CollabThinking = "high"
+	if err := a.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got = a.loadSettings()
+	if got.CollabModel != "m1" || got.CollabThinking != "high" {
+		t.Fatalf("合法设置应保留,得到 model=%q thinking=%q", got.CollabModel, got.CollabThinking)
 	}
 }
 

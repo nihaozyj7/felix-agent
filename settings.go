@@ -102,10 +102,15 @@ type Settings struct {
 	OCREnabled      bool              `json:"ocrEnabled"`      // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
 	// 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5)。
 	// 只限制「未销毁且未完成」的 agent;超出时 agent_spawn 报错并带回该上限。
-	CollabMaxAgents int               `json:"collabMaxAgents"`
-	DisabledSkills  []string          `json:"disabledSkills"` // 停用的技能名列表(不进 system prompt 索引、use_skill 拒绝加载;技能列表照常显示)
-	MCPServers      []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
-	SkillDirs       []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
+	CollabMaxAgents int `json:"collabMaxAgents"`
+	// 协同 agent 专用模型(候选集限定为 Models)。空 = 跟随主对话当前模型。
+	CollabModel string `json:"collabModel"`
+	// 协同 agent 专用思考强度(与前端 ThinkingLevel 一致)。空 = 跟随主对话当前思考强度。
+	// 与 CollabModel 相互独立:只设思考强度时模型仍跟随主对话(反之亦然)。
+	CollabThinking string            `json:"collabThinking"`
+	DisabledSkills []string          `json:"disabledSkills"` // 停用的技能名列表(不进 system prompt 索引、use_skill 拒绝加载;技能列表照常显示)
+	MCPServers     []MCPServerConfig `json:"mcpServers"`     // MCP server 列表
+	SkillDirs      []string          `json:"skillDirs"`      // skill 目录列表(扫描 */SKILL.md)
 	/* ---- 内置 MCP:DeepSeek 网页搜索(按次计费,可关闭) ---- */
 	SearchBaseURL        string `json:"searchBaseURL"`        // 搜索服务地址(空 = 官方默认)
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
@@ -301,6 +306,12 @@ func normalizeDisplaySettings(cfg *Settings) {
 	case "off", "low", "medium", "high", "xhigh", "max":
 	default:
 		cfg.DefaultThinking = "medium"
+	}
+	// 协同 agent 思考强度:空 = 跟随主对话(合法);只接受上面的档位,脏值同样回退跟随
+	switch cfg.CollabThinking {
+	case "", "off", "low", "medium", "high", "xhigh", "max":
+	default:
+		cfg.CollabThinking = ""
 	}
 	if cfg.CompressThreshold < 0 || cfg.CompressThreshold > 100 {
 		cfg.CompressThreshold = 70
@@ -540,6 +551,7 @@ func computeSettingsFromDir(dir string) Settings {
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
 	cfg.CompactModel = normalizeCompactModel(cfg.CompactModel, cfg.Models)
 	cfg.LoopModel = normalizeCompactModel(cfg.LoopModel, cfg.Models)
+	cfg.CollabModel = normalizeCompactModel(cfg.CollabModel, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}
@@ -689,6 +701,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	cfg.VisionHelperModel = normalizeVisionHelper(cfg.VisionHelperModel, cfg.VisionModels)
 	cfg.CompactModel = normalizeCompactModel(cfg.CompactModel, cfg.Models)
 	cfg.LoopModel = normalizeCompactModel(cfg.LoopModel, cfg.Models)
+	cfg.CollabModel = normalizeCompactModel(cfg.CollabModel, cfg.Models)
 	if cfg.DefaultModel != "" && !slices.Contains(cfg.Models, cfg.DefaultModel) {
 		cfg.DefaultModel = ""
 	}

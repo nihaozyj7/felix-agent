@@ -690,6 +690,8 @@ declare global {
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
     /** 记录该对话当前使用的模型(切换模型后,正在跑的工具循环下一轮即改用新模型) */
     SetConversationModel: (convId: string, model: string) => Promise<void>;
+    /** 记录该对话当前的思考强度(协同 agent「跟随主对话思考强度」时由后端读取) */
+    SetConversationThinking: (convId: string, level: string) => Promise<void>;
           /* 常驻上下文查看/编辑(顶栏「上下文」面板) */
           /** 读取当前对话的项目规范 AGENTS.md、工作区记忆与全局记忆 */
           GetMemories: (convId: string) => Promise<WailsMemorySnapshot>;

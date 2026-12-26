@@ -60,6 +60,9 @@ type App struct {
 	// 对话当前模型(运行中切换:前端下拉切换后写入,引擎每轮读取,见 stream_model.go)
 	convModelMu sync.Mutex
 	convModel   map[string]string
+	// 对话当前思考强度(仅内存:协同 agent「跟随主对话思考强度」时读它,见 stream_model.go)
+	convThinkingMu sync.Mutex
+	convThinking   map[string]string
 	// 用户已确认「仍然关闭」(关闭保护放行标记,见 closeguard.go)
 	quitConfirmed atomic.Bool
 	// ACP 无窗口模式的人机交互接管点(见 acp_bridge.go);nil = 正常 GUI 行为

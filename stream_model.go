@@ -42,6 +42,36 @@ func (a *App) CurrentModel(convId string) string {
 	return a.convModel[convId]
 }
 
+// SetConversationThinking 记录某对话当前使用的思考强度(前端切换思考下拉时调用,
+// StartStream 也会写入本次请求带的档位)。
+//
+// 为什么要记:主对话的思考强度只存在于前端对话状态里,而协同 agent 在后端跑;
+// 它「跟随主对话的思考强度」必须能在后端读到这个值。level 为空表示清掉记录(回退默认)。
+func (a *App) SetConversationThinking(convId, level string) {
+	convId = strings.TrimSpace(convId)
+	if convId == "" {
+		return
+	}
+	a.convThinkingMu.Lock()
+	defer a.convThinkingMu.Unlock()
+	lv := strings.TrimSpace(level)
+	if lv == "" {
+		delete(a.convThinking, convId) // 删除 nil map 也安全
+		return
+	}
+	if a.convThinking == nil {
+		a.convThinking = map[string]string{}
+	}
+	a.convThinking[convId] = lv
+}
+
+// CurrentThinking 返回该对话当前记录的思考强度;没有记录(还没发过消息/刚启动)返回空串。
+func (a *App) CurrentThinking(convId string) string {
+	a.convThinkingMu.Lock()
+	defer a.convThinkingMu.Unlock()
+	return a.convThinking[convId]
+}
+
 // pruneConvModels 清掉对话模型记录里已不在设置模型列表中的项。
 //
 // 为什么需要:记录一旦残留,引擎每轮都会把它当成「用户刚切换的目标模型」。

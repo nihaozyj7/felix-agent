@@ -593,6 +593,11 @@ const saveModelEdit = () => {
   if (verifier === origin) verifier = name;
   if (verifier && !models.includes(verifier)) verifier = '';
   next = { ...next, loopModel: verifier };
+  /* 协同 agent 模型跟随改名;改名后不在模型列表里就清空(后端也会拒绝不存在的模型) */
+  let collab = draft.value.collabModel;
+  if (collab === origin) collab = name;
+  if (collab && !models.includes(collab)) collab = '';
+  next = { ...next, collabModel: collab };
   draft.value = next;
   void saveNow(next);
   closeEditModel();
@@ -647,14 +652,20 @@ const removeModel = (m: string) => {
   if (draft.value.visionHelperModel === m) next = { ...next, visionHelperModel: '' };
   if (draft.value.compactModel === m) next = { ...next, compactModel: '' };
   if (draft.value.loopModel === m) next = { ...next, loopModel: '' };
+  if (draft.value.collabModel === m) next = { ...next, collabModel: '' };
   if (draft.value.defaultModel === m) next = { ...next, defaultModel: models.length ? models[0] : '' };
   draft.value = next;
   void saveNow(next);
 };
 
-type ModelRole = 'default' | 'title' | 'visionHelper' | 'compact' | 'loop';
+type ModelRole = 'default' | 'title' | 'visionHelper' | 'compact' | 'loop' | 'collab';
 const selectModel = (role: ModelRole, model: string, level: ThinkingLevel) => {
-  const next = { ...draft.value, [`${role}Model`]: model, [`${role}Thinking`]: level };
+  /* 协同 Agent 的「跟随当前对话」是模型与思考强度一起跟随:选空模型时思考强度一并清空
+   * (其余角色空模型只表示回退模型,思考强度仍保留各自的值)。 */
+  const next =
+    role === 'collab' && !model
+      ? { ...draft.value, collabModel: '', collabThinking: '' as const }
+      : { ...draft.value, [`${role}Model`]: model, [`${role}Thinking`]: level };
   draft.value = next;
   void saveNow(next);
 };
@@ -1475,6 +1486,23 @@ const shortcuts = computed(() => {
                     :inherited-thinking="draft.visionHelperThinking ? undefined : '默认'"
                     :on-load-caps="loadModelCaps"
                     :on-select="(model, level) => selectModel('visionHelper', model, level)"
+                  />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-label">
+                  协同 Agent 模型<small>协同 agent 使用的模型与思考强度；不选则跟随当前对话的模型与思考强度</small>
+                </div>
+                <div class="setting-ctrl">
+                  <ModelPicker
+                    setting-label="协同 Agent 模型"
+                    empty-label="跟随当前对话"
+                    :model="draft.collabModel"
+                    :model-options="draft.models"
+                    :thinking="draft.collabThinking || 'off'"
+                    :inherited-thinking="draft.collabThinking ? undefined : '跟随主对话'"
+                    :on-load-caps="loadModelCaps"
+                    :on-select="(model, level) => selectModel('collab', model, level)"
                   />
                 </div>
               </div>

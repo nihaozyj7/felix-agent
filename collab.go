@@ -24,8 +24,11 @@ import (
  *      面板里仍能看到历史(运行中的状态一律回退为已结束);
  *   ② 协同 agent 的模型调用复用 agent.Engine.Run —— 它本来就是一条对话,
  *      事件走独立 topic collab:progress,不污染主对话气泡;
- *   ③ 与主对话共享工作区与模型:协同 agent 的 convId 是 cl-*,workspaceFor /
- *      CurrentModel 经 collabOwnerConv 映射回主对话(见 workspace.go、stream_model.go)。
+ *   ③ 与主对话共享工作区;模型与思考强度默认跟随主对话,用户可在设置里为协同
+ *      agent 单独指定(CollabModel / CollabThinking,见 collab_run.go 的
+ *      resolveCollabModel / resolveCollabThinking)。协同 agent 的 convId 是 cl-*,
+ *      workspaceFor / CurrentModel 经 collabOwnerConv 映射回主对话(见 workspace.go、
+ *      stream_model.go)。
  *
  * shortcut: 协同 agent 续跑只带纯文本历史(任务原话 + 各轮结论),工具往返细节
  * 不跨轮保留。跨轮保住工具结果成为刚需时,再让引擎导出 messages 快照。
@@ -250,8 +253,8 @@ func newCollabManager() *collabManager {
 }
 
 // collabOwners 协同 agent 的 convId → 主对话 id。
-// workspaceFor / CurrentModel 这类**包级**函数据此把 cl-* 归属回主对话
-// (协同 agent 与主对话共享工作区与模型,不另建一套)。
+// workspaceFor 这类**包级**函数据此把 cl-* 归属回主对话
+// (协同 agent 与主对话共享工作区,不另建一套)。
 var collabOwners sync.Map
 
 // collabOwnerConv 若 convId 是协同 agent,返回它所属的主对话 id。

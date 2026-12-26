@@ -164,6 +164,8 @@ func (a *App) StartStream(req StreamRequest) {
 
 	// 恢复对话时下拉框没有切换事件,协同启动也需要读到本次真实选择。
 	a.SetConversationModel(req.ConvId, model)
+	// 思考强度同理:协同 agent「跟随主对话的思考强度」时要在后端读到它(见 collab_run.go)
+	a.SetConversationThinking(req.ConvId, req.Thinking)
 
 	// 上一轮的任务清单若已全部勾选完成,新消息等于开新活:先清掉 plan.md,
 	// 否则技能会在第 0 步读到「全部 [x]」而跳过拆分(见 cleanupFinishedPlan)。

@@ -583,6 +583,8 @@ export interface Settings {
   visionHelperModel: string;
   /** 压缩专用模型:压缩子 agent 用它(取值必须在 models 内;窗口小于当前对话模型时后端自动回退) */
   compactModel: string;
+  /** 协同 agent 专用模型(取值必须在 models 内;空 = 跟随主对话当前模型) */
+  collabModel: string;
   loopLevel: 'fast' | 'standard' | 'strict';
   loopRounds: number;
   loopModel: string;
@@ -603,6 +605,8 @@ export interface Settings {
   visionHelperThinking?: ThinkingLevel;
   compactThinking?: ThinkingLevel;
   loopThinking?: ThinkingLevel;
+  /** 协同 agent 专用思考强度(空 = 跟随主对话当前思考强度,与 collabModel 相互独立) */
+  collabThinking?: ThinkingLevel | '';
   defaultThinking: ThinkingLevel; // 新建对话默认的思考强度(对话界面下拉框只对当前对话生效)
   /** 按模型设置的上下文上限(模型名 → {输入, 输出};0 = 未设置,输入回退内置表、输出不注入限制) */
   modelContexts: ModelContexts;

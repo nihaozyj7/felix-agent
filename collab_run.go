@@ -120,7 +120,7 @@ func (h *collabHost) Emit(ev agent.StreamEvent) {
 	case "start":
 		// 引擎不发 start(那是宿主 App 自己发给前端的),留一个兜底:有就记一行
 		m.setModelName(h.mainConv, h.agentId, ev.Model)
-		h.log(collabLogStart, "开始请求 · 模型 "+firstNonEmpty(ev.Model, h.app.CurrentModel(h.mainConv)), ev.Round)
+		h.log(collabLogStart, "开始请求 · 模型 "+firstNonEmpty(ev.Model, h.CurrentModel(h.agentId)), ev.Round)
 	case "think_begin":
 		m.noteActivity(h.mainConv, h.agentId, "思考中…")
 		h.log(collabLogThink, "开始思考", ev.Round)
@@ -388,9 +388,11 @@ func (h *collabHost) ContextOverrides(model string) (int, int, float64) {
 	return h.app.ContextOverrides(model)
 }
 
-// CurrentModel 协同 agent 跟随主对话的模型(主对话切换后下一次请求即用新模型)。
+// CurrentModel 协同 agent 本轮使用的模型:设置里指定了专用协同模型就用它(不跟随主对话
+// 切换);未指定时跟随主对话(主对话切换后下一次请求即用新模型)。每轮都重读设置,
+// 所以运行中改设置也能在下一轮生效。
 func (h *collabHost) CurrentModel(convId string) string {
-	return h.app.CurrentModel(h.mainConv)
+	return resolveCollabModel(h.app, h.app.loadSettings(), h.mainConv)
 }
 
 // CollabManager 让协同工具在协同宿主下同样能拿到管理器。
@@ -440,10 +442,11 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置 API 密钥,请先在设置中填写"))
 	}
 	baseURL := apiBaseURL(cfg)
-	model := resolveModel(a.CurrentModel(mainConv), cfg)
+	model := resolveCollabModel(a, cfg, mainConv)
 	if model == "" {
 		return false, markStartFailed(m, mainConv, agentId, fmt.Errorf("未配置模型,请先在设置中添加"))
 	}
+	thinking := resolveCollabThinking(a, cfg, mainConv)
 	ws, err := workspaceFor(mainConv)
 	if err != nil {
 		return false, markStartFailed(m, mainConv, agentId, err)
@@ -480,9 +483,9 @@ func (a *App) collabStart(mainConv, agentId string) (bool, error) {
 	m.setModelName(mainConv, agentId, model)
 	// 「每次请求都要留下痕迹」:面板的过程页从这里开始一条
 	m.logLine(mainConv, agentId, collabLogStart,
-		fmt.Sprintf("第 %d 轮开始 · 模型 %s", v.Rounds+1, model))
+		fmt.Sprintf("第 %d 轮开始 · 模型 %s · 思考 %s", v.Rounds+1, model, collabThinkingText(thinking)))
 	m.addTurn(mainConv, agentId, "user", prompt)
-	safeGo("协同 agent 运行:"+v.Name, func() { a.collabRun(mainConv, v, prompt, cfg, ws, baseURL, apiKey, model) })
+	safeGo("协同 agent 运行:"+v.Name, func() { a.collabRun(mainConv, v, prompt, cfg, ws, baseURL, apiKey, model, thinking) })
 	return true, nil
 }
 
@@ -502,7 +505,7 @@ func markStartFailed(m *collabManager, mainConv, agentId string, err error) erro
 }
 
 // collabRun 在后台跑一轮:调引擎、收事件、收尾(状态 + 正文入史 + 有新来信则再唤醒)。
-func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg Settings, ws, baseURL, apiKey, model string) {
+func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg Settings, ws, baseURL, apiKey, model, thinking string) {
 	m := a.CollabManager()
 	requestId := fmt.Sprintf("collab-%s-%d", v.ID, time.Now().UnixNano())
 	host := &collabHost{app: a, mainConv: mainConv, agentId: v.ID}
@@ -539,6 +542,7 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 		Model:     model,
 		Prompt:    prompt,
 		History:   collabHistory(v.Turns),
+		Thinking:  thinking,
 	}
 	a.engine.RunWith(host, req, cfg.agentConfig(), ws, baseURL, apiKey, model)
 
@@ -583,6 +587,51 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 // CollabStart 启动/唤醒一个协同 agent(供工具层经接口调用,见 collab_tools.go 的 collabRunner)。
 func (a *App) CollabStart(mainConv, agentId string) (bool, error) {
 	return a.collabStart(mainConv, agentId)
+}
+
+// resolveCollabModel 协同 agent 本轮用的模型:设置里指定了专用协同模型就用它,
+// 否则跟随主对话当前模型(主对话切模型后下一次唤醒/下一轮请求即跟随)。
+func resolveCollabModel(a *App, cfg Settings, mainConv string) string {
+	if m := strings.TrimSpace(cfg.CollabModel); m != "" {
+		if r := resolveModel(m, cfg); r != "" {
+			return r
+		}
+	}
+	return resolveModel(a.CurrentModel(mainConv), cfg)
+}
+
+// resolveCollabThinking 协同 agent 本轮用的思考强度:设置里指定了就用它;否则跟随
+// 主对话当前思考强度(StartStream / SetConversationThinking 记下的);都没有(还没发过
+// 消息、ACP 等不下发思考的路径)回退「新对话默认思考强度」——与主对话新建时的口径一致。
+func resolveCollabThinking(a *App, cfg Settings, mainConv string) string {
+	if t := strings.TrimSpace(cfg.CollabThinking); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(a.CurrentThinking(mainConv)); t != "" {
+		return t
+	}
+	return strings.TrimSpace(cfg.DefaultThinking)
+}
+
+// collabThinkingText 过程日志里的思考强度说法(空 = 不下发思考参数)。
+func collabThinkingText(level string) string {
+	switch level {
+	case "":
+		return "默认"
+	case agent.ThinkingOff:
+		return "关闭"
+	case agent.ThinkingLow:
+		return "低"
+	case agent.ThinkingMedium:
+		return "中"
+	case agent.ThinkingHigh:
+		return "高"
+	case agent.ThinkingXHigh:
+		return "超高"
+	case agent.ThinkingMax:
+		return "最高"
+	}
+	return level
 }
 
 // CollabStart 协同宿主下的同一入口(协同侧看不到派单工具,这里仅供接口完整性)。

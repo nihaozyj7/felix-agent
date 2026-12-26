@@ -2010,7 +2010,11 @@ const changeThinking = (level: ThinkingLevel) => {
   if (pendingNewConv()) {
     pendingConv.value = { ...pendingConv.value, thinking: level };
   } else {
-    patchConv(activeId.value as string, { thinking: level });
+    const convId = activeId.value as string;
+    patchConv(convId, { thinking: level });
+    /* 通知 Go 端:协同 agent「跟随主对话思考强度」要在后端读到它(同模型切换一路);
+     * 未真正创建的会话不必通知,首次 StartStream 会带上当时的档位 */
+    window.go?.main?.App?.SetConversationThinking?.(convId, level);
   }
   /* 提示文案用当前模型的档位说法(例如「开启思考」「跟随默认」),取不到时用通用标签 */
   const label =
