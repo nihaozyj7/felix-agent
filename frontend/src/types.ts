@@ -261,8 +261,9 @@ export interface ChatMessage {
 export interface GuideNote {
   /** 引导正文(用户原话) */
   text: string;
-  /** 实际注入给模型的完整文本(引导带附件时 = 原话 + 路径清单)。
-   *  guidance_lost 事件带的是它,前端靠它把这条记录对回原消息 */
+  /** 本次投递 id，区分正文相同的多条引导 */
+  id?: string;
+  /** 实际注入给模型的完整文本(引导带附件时 = 原话 + 路径清单)，供 Loop 恢复。 */
   key?: string;
   /** 这条引导带了多少个附件(图片/视频/文件);0 或缺省表示纯文本引导 */
   attachCount?: number;
@@ -440,6 +441,8 @@ export interface PastedImage {
  *  关闭应用后未发出的消息仍在,重启后照队列继续发。 */
 export interface QueuedSend {
   id: string;
+  /** 未送达的引导只能由用户手动重投，不能自动转成普通消息 */
+  manual?: boolean;
   /** 消息正文(已去首尾空白) */
   text: string;
   /** 入队时输入区的附件快照(出队发送时一并带上) */

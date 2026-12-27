@@ -335,7 +335,17 @@ func (e *Engine) RunWith(host Host, req StreamRequest, cfg Config, ws string, ba
  * error(输出预算耗尽 / 模型连续失败 / 循环检测)与用户停止收尾时,引导已入账却
  * 永远不会被消费,用户看到的是「引导气泡悬空 + 错误气泡」。 */
 func (e *Engine) emitTerminal(host Host, req StreamRequest, ev StreamEvent) {
-	ev.LostGuidance = e.takeGuidance(req.RequestId)
+	// 关闭投递入口与取走尾单共用同一把锁，终态之后不再接受新引导。
+	e.mu.Lock()
+	if e.convStream[req.ConvId] == req.RequestId {
+		delete(e.convStream, req.ConvId)
+	}
+	pending := e.guidance[req.RequestId]
+	delete(e.guidance, req.RequestId)
+	e.mu.Unlock()
+	for _, g := range pending {
+		ev.LostGuidance = append(ev.LostGuidance, g.text)
+	}
 	host.Emit(ev)
 }
 
@@ -357,7 +367,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	defer cancel()
 	e.mu.Lock()
 	e.streams[req.RequestId] = cancel
-	// 对话 → 正在运行的请求:引导注入按对话寻址(前端只持有对话 id)
+	// 对话 → 正在运行的请求:引导注入按对话寻址
 	e.convStream[req.ConvId] = req.RequestId
 	alreadyStopped := e.stopped[req.RequestId]
 	if alreadyStopped {
@@ -374,11 +384,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			delete(e.convStream, req.ConvId)
 		}
 		e.mu.Unlock()
-		/* 收尾时仍未消费的引导:已经没有下一次请求可用了,交回前端退回普通发送,
+		/* 收尾时仍未消费的引导:已经没有下一次请求可用了,交回宿主,
 		 * 否则这条引导会被静默丢弃(用户以为发出去了,模型永远看不到)。
 		 * 正常路径下这里已经空了 —— 终态事件发出前会先把它们取走(见 emitTerminal)。 */
 		for _, g := range e.takeGuidance(req.RequestId) {
-			host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+			host.Emit(StreamEvent{Kind: "guidance_lost", ConvId: req.ConvId, RequestId: req.RequestId, Content: g.text, GuidanceID: g.id})
 		}
 	}()
 
@@ -547,15 +557,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
 		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
 			if gate != nil {
-				gate.guidance = append(gate.guidance, gs...)
+				for _, g := range gs {
+					gate.guidance = append(gate.guidance, g.text)
+				}
 				gate.criteria = nil
 				gate.lastChecks = nil
 				gate.delivering = false
 				_ = gate.save()
 			}
 			for _, g := range gs {
-				messages = append(messages, map[string]any{"role": "user", "content": g})
-				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g})
+				messages = append(messages, map[string]any{"role": "user", "content": g.text})
+				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g.text, GuidanceID: g.id})
 			}
 		}
 		if gate != nil && !gate.released {

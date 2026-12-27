@@ -48,6 +48,7 @@ import type {
   CompactRunState,
   Conversation,
   GuideNote,
+  QueuedSend,
   HistoryMode,
   MobileWebStatus,
   PathInspect,
@@ -266,6 +267,7 @@ const rateRefFor = (map: Ref<Record<string, number>>, convId: string) =>
 /* 各对话进行中的流式请求停止句柄(convId → stop)。并发支持:不同对话可同时流式,
  * 互不干扰;同一对话同一时刻只保留一个(新请求会先停旧的)。非响应式,仅在停止时读取。 */
 const streamStops = new Map<string, () => void>();
+const streamGuides = new Map<string, (item: QueuedSend) => void>();
 /* 正在接收流式的对话 id 集合(响应式;done/error/stop 时移除)。
  * 与消息的 streaming 字段(接收+播放)不同,这里只表达「接收中」,
  * 与原 streamingActive 语义一致,供停止按钮/输入区按对话切换。 */
@@ -1161,41 +1163,45 @@ const sendPrompt = (
     }
   };
 
-  /* 把「本轮收尾时还没被消费」的引导退回排队:撤掉气泡上的引导标记,再按原始
-   * 附件重新排队(本轮收尾时作为普通用户消息发出)。
-   * 三个入口共用:guidance_lost(旧路径兜底)、done/error 事件自带的 lostGuidance、
-   * 用户主动停止(那时订阅已断,后端再也发不出事件,只能由前端自己退)。 */
-  const recoverLostGuidance = (gConv: string, injectedList: string[]) => {
-    /* 同一终态可能通过旧 guidance_lost 兜底路径和 lostGuidance 字段各到一次。
-     * 只有仍持有本地备份的引导才允许恢复;备份已取走/已消费的事件必须幂等忽略,
-     * 否则同一条引导会被再次当作普通消息发出去。 */
-    const recovered: Array<{ injected: string; backed: NonNullable<ReturnType<typeof takeGuided>> }> = [];
-    for (const injected of injectedList.filter(Boolean)) {
-      const backed = takeGuided(gConv, injected) ?? takePendingGuided(gConv, injected);
-      if (backed) recovered.push({ injected, backed });
-    }
-    if (!recovered.length) return;
-    const keys = new Set(recovered.map((x) => x.injected));
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) => {
-        if (c.id !== gConv) return c;
-        const msgs = c.messages.map((m) => {
-          if (!m.guides || !m.guides.length) return m;
-          /* note.key 是实际注入给模型的完整文本(含附件清单),用它对照事件内容;
-           * 旧数据没有 key,回退比对正文 */
-          const kept = m.guides.filter((g) => !keys.has(g.key || g.text));
-          return kept.length === m.guides.length ? m : { ...m, guides: kept };
-        });
-        return { ...c, messages: msgs };
-      }),
-    }));
-    for (const { backed } of recovered) {
-      /* 退回排队的必须是「正文 + 原附件」,而不是拼了路径清单的注入文本
-       * (否则重新发送会重复一份清单) */
-      enqueueSend(gConv, backed.text, backed.images, backed.files || []);
-    }
-    toastMsg('引导没能进入本轮回复,已改为排队发送');
+  /* 每轮独立登记，先于 IPC 建立；消费事件和 IPC 返回可按任意顺序到达。
+   * 只有本轮未确认的条目能退回，正文相同、带附件或只有附件都按投递 id 区分。 */
+  const pending = new Map<string, QueuedSend>();
+  const showGuide = (item: QueuedSend, injected: string) => {
+    const msg = msgOf(aiMsgId);
+    if (!msg || msg.guides?.some(g => g.id === item.id)) return;
+    const attachCount = item.images.length + item.files.length;
+    const note: GuideNote = {
+      id: item.id, text: item.text, key: injected, time: nowTime(), ts: Date.now(),
+      ...(attachCount ? { attachCount } : {}),
+    };
+    patchMsg(convId, aiMsgId, { guides: [...(msg.guides || []), note] });
+  };
+  const restoreGuides = (items: QueuedSend[]) => {
+    if (!items.length) return;
+    const ids = new Set(items.map(item => item.id));
+    for (const id of ids) pending.delete(id);
+    const guides = msgOf(aiMsgId)?.guides;
+    if (guides) patchMsg(convId, aiMsgId, { guides: guides.filter(g => !g.id || !ids.has(g.id)) });
+    keepGuides(convId, items);
+  };
+  const injectGuide = async (item: QueuedSend) => {
+    pending.set(item.id, item);
+    let injected = '';
+    try {
+      injected = await go.main.App.InjectGuidance(
+        convId, requestId, item.id, item.text,
+        item.images.map(({ path, name }) => ({ path, name })),
+        item.files.map(({ path, name, isDir }) => ({ path, name, isDir: !!isDir }))
+      );
+    } catch { /* 投递失败也只保留原消息，不打断回复 */ }
+    if (!pending.has(item.id)) return;
+    if (!injected) return restoreGuides([item]);
+    showGuide(item, injected);
+    toastMsg('引导已投递，模型下一次请求时生效');
+  };
+  const finishGuides = () => {
+    if (streamGuides.get(convId) === injectGuide) streamGuides.delete(convId);
+    restoreGuides([...pending.values()]);
   };
 
   const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
@@ -1289,10 +1295,7 @@ const sendPrompt = (
         player.endRequest(ev.usage?.completionTokens);
         break;
       case 'done': {
-        /* 收尾时仍未消费的引导:后端把它们搭在这个事件上交回来。
-         * 再晚一步这里就 unsub 了,单独的 guidance_lost 事件根本收不到
-         * (那段「撤气泡 + 退回排队」的恢复逻辑曾经是结构性死代码)。 */
-        if (ev.lostGuidance?.length) recoverLostGuidance(ev.convId || convId, ev.lostGuidance);
+        finishGuides();
         unsub?.();
         /* 停止句柄保留到播放结束(fastFinish 才移除):
          * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
@@ -1315,9 +1318,7 @@ const sendPrompt = (
         break;
       }
       case 'error': {
-        /* 异常收尾同样带未消费的引导(输出预算耗尽 / 模型连续失败 / 循环检测):
-         * 引导已入账却永远不会被消费,不退回来就是「引导气泡悬空 + 错误气泡」 */
-        if (ev.lostGuidance?.length) recoverLostGuidance(ev.convId || convId, ev.lostGuidance);
+        finishGuides();
         unsub?.();
         streamStops.delete(convId);
         markConvStreaming(convId, false);
@@ -1412,14 +1413,13 @@ const sendPrompt = (
         }
         break;
       case 'guidance':
-        /* agent:引导已被模型下一次请求消费(投递时已给过提示,这里不再打扰);
-         * 顺手丢掉它的附件备份,免得备份表只增不减 */
-        dropGuided(ev.convId || convId, ev.content || '');
-        break;
       case 'guidance_lost': {
-        /* agent:引导投递后本轮恰好结束,没能进入模型上下文 → 撤掉刚插的气泡,
-         * 退回排队(它会在本轮收尾时正常发出,那时再作为普通用户消息出现) */
-        recoverLostGuidance(ev.convId || convId, [ev.content || '']);
+        const item = ev.guidanceId && pending.get(ev.guidanceId);
+        if (!item) break;
+        if (ev.kind === 'guidance') {
+          pending.delete(item.id);
+          showGuide(item, ev.content || item.text);
+        } else restoreGuides([item]);
         break;
       }
       case 'ctx_budget': {
@@ -1471,9 +1471,7 @@ const sendPrompt = (
       clearConvAsks(convId);
       go.main.App.StopStream(requestId);
       markConvStreaming(convId, false);
-      /* 用户主动停止:订阅已断开,后端再也发不出任何事件 —— 未消费的引导只能由
-       * 前端自己退回排队,否则它会留在气泡上,而模型永远看不到它。 */
-      recoverLostGuidance(convId, pendingGuided(convId));
+      finishGuides();
       /* 用户主动中断:耗时定格在中断这一刻(点「继续」会在此基础上继续累加) */
       const stopElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
       /* 气泡下方同样留一条提示(可继续),与异常中断同构,
@@ -1493,11 +1491,11 @@ const sendPrompt = (
     }
     /* 用户主动停止 → 已生成内容瞬间全显,不再逐批播放 */
     player.fastFinish();
-    /* fastFinish 按设计不走 onIdle,而停止前恢复的未消费引导已入队:
-     * 这里补一次 flushQueue,否则它们会永远留在队列里(或被下一条消息插队)。 */
+    /* fastFinish 不走 onIdle，继续发送用户主动排队的普通消息。 */
     nextTick(() => flushQueue(convId));
   };
   streamStops.set(convId, doStop);
+  streamGuides.set(convId, injectGuide);
   markConvStreaming(convId, true);
   /* 新一轮开始:清掉上一轮的完成标识 */
   clearConvDone(convId);
@@ -1635,74 +1633,26 @@ const compactHistory = async () => {
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, takePendingGuided, dropGuided, pendingGuided, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, keepGuides, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
-  /* 用箭头延迟求值:dispatchSend / stopConvStream / setChat 都在下方定义 */
   onDispatch: (convId, text, images, files) => dispatchSend(convId, text, images, files),
-  onStop: (convId) => stopConvStream(convId),
-  /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加)。
-   * 这里只做 IPC 投递;拿到实际文本后要先调用 commit,由队列先登记可恢复备份,
-   * 再更新 UI。不能把 setChat 放在 onGuide 返回前:终态事件可能在 Promise 返回后
-   * 立刻到达,旧顺序会先把引导重发成普通消息,随后又补上一条引导行。 */
-  onGuide: async (convId, text, images, files, commit) => {
-    const goApi = window.go?.main?.App;
-    if (!goApi?.InjectGuidance) return null;
-    let injected = '';
-    let ok = false;
-    try {
-      [injected, ok] = await goApi.InjectGuidance(
-        convId,
-        text,
-        (images || []).map((p) => ({ path: p.path, name: p.name })),
-        (files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }))
-      );
-    } catch {
-      return null;
-    }
-    if (!ok || !injected) return null;
-    /* commit 必须紧跟在 IPC 成功之后,且在 onGuide 返回前完成。 */
-    commit(injected);
-    return injected;
-  },
-  onGuideCommitted: (convId, injected, item) => {
-    const attachCount = (item.images?.length || 0) + (item.files?.length || 0);
-    const text = item.text;
-    /* 引导属于「这一轮」而不是一轮新的用户输入:挂到该对话正在进行的那条 AI 回复上,
-     * 在它的气泡内渲染成一行提示(见 MessageItem 的 msg-guides),不留独立用户气泡。 */
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) => {
-        if (c.id !== convId) return c;
-        const msgs = c.messages.slice();
-        let target = -1;
-        let fallback = -1;
-        for (let i = msgs.length - 1; i >= 0; i--) {
-          if (msgs[i].role === 'user') continue;
-          if (fallback < 0) fallback = i;
-          if (msgs[i].streaming) {
-            target = i;
-            break;
-          }
-        }
-        if (target < 0) target = fallback;
-        if (target < 0) return c;
-        const note: GuideNote = {
-          text,
-          time: nowTime(),
-          ts: Date.now(),
-          /* key = 实际注入文本:终态事件带的是它,靠它把这条记录找回 */
-          key: injected,
-          ...(attachCount ? { attachCount } : {}),
-        };
-        msgs[target] = { ...msgs[target], guides: [...(msgs[target].guides || []), note] };
-        return { ...c, messages: msgs };
-      }),
-    }));
-    toastMsg(attachCount ? `引导已投递(含 ${attachCount} 个附件),模型下一次请求时生效` : '引导已投递,模型下一次请求时生效');
-  },
 });
+
+const guideQueued = (queueId: string, asGuide: boolean) => {
+  const convId = activeId.value;
+  if (!convId) return;
+  const item = takeQueued(convId, queueId);
+  if (!item) return;
+  if (!asGuide) {
+    dispatchSend(convId, item.text, item.images, item.files);
+    return;
+  }
+  const inject = streamGuides.get(convId);
+  if (inject) inject(item);
+  else keepGuides(convId, [item]);
+};
 
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
 /** 真正发起一轮请求(不做排队判定;队列出队也走这里) */
@@ -2564,7 +2514,7 @@ const toggleTheme = () =>
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :queued="activeId ? queuedFor(activeId) : []"
-      :on-guide-queued="(queueId: string) => { if (activeId) guideQueued(activeId, queueId); }"
+      :on-guide-queued="guideQueued"
       :on-update-queued="(queueId: string, text: string) => (activeId ? updateQueued(activeId, queueId, text) : false)"
       :on-remove-queued="(queueId: string) => { if (activeId) removeQueued(activeId, queueId); }"
       :on-attach="pickAttachments"

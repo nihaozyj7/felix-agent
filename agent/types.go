@@ -145,6 +145,7 @@ type StreamEvent struct {
 	 * 必须搭终态事件的便车交回前端 —— 前端在 done/error 里就退订了订阅,
 	 * 随后再发的 guidance_lost 一律收不到(那段「撤气泡 + 退回排队」的恢复逻辑
 	 * 曾经因此是结构性死代码)。 */
+	GuidanceID   string   `json:"guidanceId,omitempty"` // guidance: 本次桌面投递 id
 	LostGuidance []string `json:"lostGuidance,omitempty"`
 }
 

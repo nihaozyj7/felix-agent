@@ -91,7 +91,7 @@ export interface WailsStreamEvent {
     | 'context_compacted'
     | 'model_switched' // agent:运行中切换的模型已在下一次请求生效
     | 'guidance' // agent:用户投递的引导已被并入模型本次请求
-    | 'guidance_lost' // agent:引导没赶上下一次请求(本轮刚结束),前端退回排队
+    | 'guidance_lost' // agent:引导没赶上下一次请求，前端保留待手动投递
     | 'model_retry' // agent:模型调用失败,正在自动重试
     | 'ctx_budget' | 'done'
     | 'error';
@@ -114,9 +114,9 @@ export interface WailsStreamEvent {
   usage?: WailsUsage;
   firstMs?: number;
   totalMs?: number;
-  /** done/error:本轮收尾时还没被消费的引导(注入文本)。前端据此退回排队 ——
-   *  这两个事件里前端就退订了,单独的 guidance_lost 事件已经收不到。 */
+  /** done/error:本轮收尾时还没被消费的引导全文。桌面端按已确认的 guidanceId 核销。 */
   lostGuidance?: string[];
+  guidanceId?: string;
   /* agent 工具调用字段 */
   callId?: string;
   tool?: string;
@@ -572,14 +572,15 @@ declare global {
           StopStream: (requestId: string) => void;
           /** 引导注入:把一条纠错消息投递给该对话正在进行的回复(不打断本轮,
            *  引擎在模型下一次请求前作为 user 消息追加);附件与普通发送同构,只把
-           *  本地路径清单拼进引导文本。返回 [实际注入文本, 是否投递成功],
-           *  ok=false 表示当前没有运行中的回复(调用方退回普通发送) */
+           *  本地路径清单拼进引导文本。返回实际注入全文，空串表示未投递。 */
           InjectGuidance: (
             convId: string,
+            requestId: string,
+            guideId: string,
             text: string,
             images: { path: string; name: string }[],
             files: { path: string; name: string; isDir?: boolean }[]
-          ) => Promise<[string, boolean]>;
+          ) => Promise<string>;
           /** 关闭保护:有进行中的任务时宿主拦下关闭,用户确认「仍然关闭」后调用本方法放行 */
           ConfirmQuit: () => void;
           GenerateMeta: (text: string) => Promise<WailsMetaResult>;

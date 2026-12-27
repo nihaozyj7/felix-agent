@@ -16,20 +16,17 @@ import (
 // 引导同样可以带附件:附件与普通发送同构——只把本地路径清单(按 attach_note 模板)
 // 拼进引导文本,由模型自行决定 read / view_image 还是不用,不复制、不预读。
 //
-// 返回实际注入给模型的完整文本(原话 + 附件清单)与是否投递成功;第一个返回值供前端
-// 把 guidance / guidance_lost 事件对上号(退回排队时要用它取回原始附件)。
-// ok 为 false 表示该对话当前没有正在运行的回复(前端据此退回普通发送)。
-func (a *App) InjectGuidance(convId, text string, images []agent.ImageInput, files []agent.FileInput) (string, bool) {
-	if a == nil || a.engine == nil {
-		return "", false
+// Wails v2 只传递一个普通返回值。非空即注入全文，空串表示未投递。
+func (a *App) InjectGuidance(convId, requestID, guideID, text string, images []agent.ImageInput, files []agent.FileInput) string {
+	if a == nil || a.engine == nil || requestID == "" || guideID == "" {
+		return ""
 	}
 	req := agent.StreamRequest{Prompt: text, Images: images, Files: files}
 	a.prepareFiles(&req)
 	attachAttachmentPrefix(&req)
-	/* 与引擎侧保持同一份文本(引擎注入前会 TrimSpace),否则事件里拿到的 content 与它不等 */
 	injected := strings.TrimSpace(req.Prompt)
-	if !a.engine.InjectGuidance(convId, injected) {
-		return "", false
+	if !a.engine.InjectGuidanceFor(convId, requestID, guideID, injected) {
+		return ""
 	}
-	return injected, true
+	return injected
 }

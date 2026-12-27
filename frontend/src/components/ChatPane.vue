@@ -73,7 +73,7 @@ const props = defineProps<{
   /** 排队待发送的消息(在输入区上方以列表展示) */
   queued: QueuedSend[];
   /** 把某条排队消息作为「引导」投递给正在进行的回复(不打断本轮) */
-  onGuideQueued: (queueId: string) => void;
+  onGuideQueued: (queueId: string, asGuide: boolean) => void;
   /** 改写某条排队消息的正文(返回 false = 未保存) */
   onUpdateQueued: (queueId: string, text: string) => boolean;
   /** 把某条排队消息移出队列 */

@@ -8,7 +8,7 @@ const props = defineProps<{
   /** 本轮回复是否仍在进行(决定按钮是「引导」还是「发送」、以及头部提示语) */
   busy: boolean;
   /** 把某条排队消息作为「引导」投递给进行中的回复(不打断本轮);空闲时等同发送 */
-  onGuide: (queueId: string) => void;
+  onGuide: (queueId: string, asGuide: boolean) => void;
   /** 移出排队(放弃发送) */
   onRemove: (queueId: string) => void;
   /** 改写某条排队消息的正文;返回 false 表示没保存(文本为空) */
@@ -17,6 +17,7 @@ const props = defineProps<{
 
 /** 队列非空才渲染(空队列不占任何高度) */
 const visible = computed(() => props.queued.length > 0);
+const autoCount = computed(() => props.queued.filter(q => !q.manual).length);
 
 /* 行内编辑:同一时刻只编辑一条;草稿留在本组件(不必回写队列也能改) */
 const editingId = ref('');
@@ -49,8 +50,9 @@ const cancelEdit = () => {
     <div class="rounded border border-border bg-sidebar px-2 py-1.5">
       <div class="flex items-center gap-1.5 pb-1 text-[11px] tracking-[0.02em] text-text-secondary">
         <span class="wait-dot"></span>
-        <span v-if="busy">排队中 {{ queued.length }} 条 · 本轮回复结束后自动发送</span>
-        <span v-else>待发送 {{ queued.length }} 条 · 上一轮已结束,可直接发出</span>
+        <span v-if="busy && autoCount">排队中 {{ autoCount }} 条 · 本轮回复结束后自动发送</span>
+        <span v-else-if="busy">未送达的引导 · 可手动重新引导</span>
+        <span v-else>待发送 {{ queued.length }} 条 · 可手动发出</span>
       </div>
       <ul class="flex flex-col gap-1">
         <li
@@ -91,6 +93,7 @@ const cancelEdit = () => {
           <div v-else class="flex items-center gap-2">
             <span class="flex-none w-4 text-right text-text-secondary tabular-nums">{{ i + 1 }}.</span>
             <span class="flex-1 min-w-0 truncate text-text" :title="q.text">
+              <span v-if="q.manual" class="text-text-secondary">[引导未送达，不自动发送]</span>
               {{ q.text }}
               <span v-if="q.images.length" class="text-text-secondary">[{{ q.images.length }} 张图]</span>
               <span v-if="q.files && q.files.length" class="text-text-secondary">[{{ q.files.length }} 个附件]</span>
@@ -99,7 +102,7 @@ const cancelEdit = () => {
               class="flex-none h-5 px-1.5 rounded border border-border text-[11px] text-status transition-colors hover:bg-hover-overlay"
               :title="busy ? '作为引导投递给正在进行的回复:不打断本轮,模型下一次请求时读到这条' : '发送这条消息'"
               :aria-label="busy ? '引导' : '发送'"
-              @click="onGuide(q.id)"
+              @click="onGuide(q.id, busy)"
             >
               {{ busy ? '引导' : '发送' }}
             </button>

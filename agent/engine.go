@@ -14,10 +14,10 @@ type Engine struct {
 	streams map[string]context.CancelFunc
 	// 引导注入(见 guidance.go):用户在某轮回复进行中发的「引导」不打断本轮,
 	// 而是在模型下一次请求前作为 user 消息追加进消息序列。
-	// convStream 记录每个对话当前在跑的 requestId(注入按对话寻址,前端只知道对话);
+	// convStream 记录每个对话当前在跑的 requestId(协同按对话寻址,桌面端还核对请求 id);
 	// guidance 按 requestId 暂存待注入的引导文本。
 	convStream map[string]string
-	guidance   map[string][]string
+	guidance   map[string][]guidanceItem
 	// stopped 记录「在 runWith 注册请求之前就已被 Stop 的 requestId」:
 	// stop() 与 goroutine 调度赛跑时 Stop 会早于 e.streams[id] 写入,
 	// 没有这个闩锁那次取消就丢了,已销毁的协同 agent 会照样把整轮跑完。
@@ -30,7 +30,7 @@ func NewEngine(host Host) *Engine {
 		host:       host,
 		streams:    map[string]context.CancelFunc{},
 		convStream: map[string]string{},
-		guidance:   map[string][]string{},
+		guidance:   map[string][]guidanceItem{},
 		stopped:    map[string]bool{},
 	}
 }

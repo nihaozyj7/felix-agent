@@ -86,7 +86,7 @@ func TestInjectGuidanceContinuesAfterFinalAnswer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if _, ok := a.InjectGuidance(conv, "别用 Python,改用 Go 实现", nil, nil); !ok {
+	if got := a.InjectGuidance(conv, "req-guide-1", "q", "别用 Python,改用 Go 实现", nil, nil); got == "" {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -161,7 +161,7 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	if _, ok := a.InjectGuidance(conv, "只看根目录,别递归", nil, nil); !ok {
+	if got := a.InjectGuidance(conv, "req-guide-2", "q", "只看根目录,别递归", nil, nil); got == "" {
 		t.Fatal("进行中的请求应接受引导")
 	}
 	close(release)
@@ -190,24 +190,24 @@ func TestInjectGuidanceDuringToolLoop(t *testing.T) {
 	}
 }
 
-// 场景三:没有正在运行的请求时注入返回 false(前端据此退回普通发送)
+// 场景三:没有正在运行的请求时注入返回空串(前端保留原消息)
 func TestInjectGuidanceWithoutRunningStream(t *testing.T) {
 	isolateAppData(t)
 	a := newTestApp(t)
-	if _, ok := a.InjectGuidance("conv-idle", "随便说说", nil, nil); ok {
-		t.Fatal("没有运行中的请求时应返回 false")
+	if got := a.InjectGuidance("conv-idle", "idle", "q", "随便说说", nil, nil); got != "" {
+		t.Fatal("没有运行中的请求时应返回空串")
 	}
-	if _, ok := a.InjectGuidance("", "空对话", nil, nil); ok {
-		t.Fatal("空对话 id 应返回 false")
+	if got := a.InjectGuidance("", "idle", "q", "空对话", nil, nil); got != "" {
+		t.Fatal("空对话 id 应返回空串")
 	}
-	if _, ok := a.InjectGuidance("conv-idle", "   ", nil, nil); ok {
-		t.Fatal("空白引导应返回 false")
+	if got := a.InjectGuidance("conv-idle", "idle", "q", "   ", nil, nil); got != "" {
+		t.Fatal("空白引导应返回空串")
 	}
 }
 
 // 场景四:引导带附件 → 附件只把路径清单拼进引导文本(与普通发送同构),
 // 模型在下一轮请求里就能看到这些路径;返回的注入文本要包含它,
-// 前端据此在本轮结束时把附件原样退回排队。
+// 前端用投递 id 关联原始附件，完整引导文本供 Loop 恢复。
 func TestInjectGuidanceWithAttachments(t *testing.T) {
 	isolateAppData(t)
 	rec := &reqRecorder{}
@@ -248,8 +248,8 @@ func TestInjectGuidanceWithAttachments(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	injected, ok := a.InjectGuidance(conv, "参考这个文件", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
-	if !ok {
+	injected := a.InjectGuidance(conv, "req-guide-attach", "q", "参考这个文件", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	if injected == "" {
 		t.Fatal("带附件的引导应被接受")
 	}
 	if !strings.Contains(injected, file) {
@@ -268,8 +268,8 @@ func TestInjectGuidanceWithAttachments(t *testing.T) {
 	if last["role"] != "user" || !strings.Contains(fmt.Sprint(last["content"]), file) {
 		t.Fatalf("下一次请求末尾应是带附件清单的引导: %v", last)
 	}
-	// 事件里的文案必须与实际注入文本一致:前端靠它把 guidance_lost 对回这条引导
-	if ev := col.waitKind("guidance", time.Second); ev == nil || ev.Content != injected {
+	// 事件里的文案必须与实际注入文本一致:同一条投递的 id 和完整文本都应一致
+	if ev := col.waitKind("guidance", time.Second); ev == nil || ev.Content != injected || ev.GuidanceID != "q" {
 		t.Fatalf("guidance 事件内容应与注入文本一致: %v", ev)
 	}
 }
@@ -312,8 +312,8 @@ func TestInjectGuidanceAttachmentOnly(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("第一次请求未到达")
 	}
-	injected, ok := a.InjectGuidance(conv, "", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
-	if !ok {
+	injected := a.InjectGuidance(conv, "req-guide-attach-only", "q", "", nil, []agent.FileInput{{Path: file, Name: "notes.md"}})
+	if injected == "" {
 		t.Fatal("只带附件的引导应被接受")
 	}
 	if !strings.Contains(injected, file) {

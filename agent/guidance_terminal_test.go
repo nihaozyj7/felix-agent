@@ -28,6 +28,9 @@ func TestEmitTerminalCarriesLostGuidance(t *testing.T) {
 	e.mu.Lock()
 	e.convStream[req.ConvId] = req.RequestId
 	e.mu.Unlock()
+	if e.InjectGuidanceFor(req.ConvId, "old", "q1", "上一轮的消息") {
+		t.Fatal("拒绝其他轮次迟到的引导")
+	}
 	if !e.InjectGuidance(req.ConvId, "把配色改暖一点") {
 		t.Fatal("运行中的对话应能投递引导")
 	}
@@ -39,6 +42,10 @@ func TestEmitTerminalCarriesLostGuidance(t *testing.T) {
 	got := h.events[0].LostGuidance
 	if len(got) != 1 || got[0] != "把配色改暖一点" {
 		t.Fatalf("终态事件应带上未消费的引导, got %v", got)
+	}
+
+	if e.InjectGuidanceFor(req.ConvId, req.RequestId, "late", "迟到的引导") {
+		t.Fatal("终态发出后不能再接收引导")
 	}
 
 	// 再次收口不能重复交回(引导已经从队列里取走)
