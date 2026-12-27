@@ -39,8 +39,17 @@ export interface UseSendQueueOptions {
   /** 打断某对话的流(引导无处可投、退回直接发送时用) */
   onStop: (convId: string) => void;
   /** 把引导投递给该对话正在进行的请求(附件随行:附件只把路径清单拼进引导文本);
-   *  返回实际注入的文本,null = 当前没有运行中的回复 */
-  onGuide: (convId: string, text: string, images: PickedImage[], files: PickedFile[]) => Promise<string | null>;
+   *  返回实际注入的文本,null = 当前没有运行中的回复。commit 必须在返回前调用,
+   *  让本地备份先于可能并发到达的终态事件建立。 */
+  onGuide: (
+    convId: string,
+    text: string,
+    images: PickedImage[],
+    files: PickedFile[],
+    commit: (injected: string) => void,
+  ) => Promise<string | null>;
+  /** 引导已登记到本地备份后再更新 UI,避免终态事件先到造成重复普通消息。 */
+  onGuideCommitted?: (convId: string, injected: string, item: QueuedSend) => void;
 }
 
 const queueId = () => uid('queue');
@@ -53,7 +62,39 @@ export function useSendQueue(opts: UseSendQueueOptions) {
    * 本轮若恰好结束(guidance_lost),退回排队时用它把附件一并带回,
    * 否则用户带着附件的那条引导会变成一条只有正文的排队消息。只在内存里,不持久化。 */
   const guidedItems = new Map<string, QueuedSend>();
+  type PendingGuide = { item: QueuedSend; injected: string; canceled: boolean };
+  /* InjectGuidance 的 IPC 返回值到达前,后端终态事件也可能先抵达。
+   * 先留住原始队列项,等拿到注入文本后再转入 guidedItems。 */
+  const pendingGuides = new Map<string, PendingGuide[]>();
   const guideKey = (convId: string, injected: string) => `${convId}\u0000${injected}`;
+
+  const addPendingGuide = (convId: string, item: QueuedSend): PendingGuide => {
+    const pending: PendingGuide = { item, injected: '', canceled: false };
+    pendingGuides.set(convId, [...(pendingGuides.get(convId) || []), pending]);
+    return pending;
+  };
+
+  const removePendingGuide = (convId: string, pending: PendingGuide) => {
+    const list = pendingGuides.get(convId) || [];
+    const kept = list.filter((p) => p !== pending);
+    if (kept.length) pendingGuides.set(convId, kept);
+    else pendingGuides.delete(convId);
+  };
+
+  const takePendingGuided = (convId: string, injected: string): QueuedSend | null => {
+    const list = pendingGuides.get(convId) || [];
+    const text = injected.trim();
+    /* 附件清单会追加在原话后面;未拿到 IPC 返回值时用这个前缀关联。
+     * 同时只允许唯一候选,避免并发投递时把错的消息退回。 */
+    const candidates = list.filter((p) =>
+      p.injected === text || (!p.injected && (p.item.text.trim() === text || text.startsWith(`${p.item.text.trim()}\n`)))
+    );
+    if (candidates.length !== 1) return null;
+    const pending = candidates[0];
+    pending.canceled = true;
+    removePendingGuide(convId, pending);
+    return pending.item;
+  };
 
   /* 读到旧数据时先洗一遍:早期版本会把 dataUri/thumb 一起写进来 */
   const cleaned: Record<string, QueuedSend[]> = {};
@@ -142,12 +183,29 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     const images = item.images || [];
     const files = item.files || [];
     takeQueued(convId, queueId);
-    const injected = await opts.onGuide(convId, item.text, images, files);
-    if (injected) {
-      /* 留一份原始快照:本轮若恰好结束(guidance_lost),退回排队时附件还能一起发出 */
+    const pending = addPendingGuide(convId, { ...item, images, files });
+    let committed = false;
+    const commit = (injected: string) => {
+      if (!injected || committed || pending.canceled) return;
+      committed = true;
+      pending.injected = injected;
+      removePendingGuide(convId, pending);
+      /* 必须在 onGuide 返回前登记:后端事件可能在 IPC Promise 完成后立刻发出,
+       * 若等 onGuide 返回后才 set, guidance_lost 会把同一条消息当普通消息重发,
+       * 随后才显示引导标记,就会出现「引导结束后又发一遍」的错位。 */
       guidedItems.set(guideKey(convId, injected), { ...item, images, files });
+      opts.onGuideCommitted?.(convId, injected, { ...item, images, files });
+    };
+    const injected = await opts.onGuide(convId, item.text, images, files, commit);
+    /* guidance_lost 可能已经在 IPC 返回前恢复了这条消息;此时不能再走
+     * null 分支 dispatch 一次,也不能把延迟返回值重新记成引导。 */
+    if (pending.canceled) return 'guided';
+    if (injected) {
+      /* 兼容未调用 commit 的宿主回调,但正常路径必须在回调内部 commit。 */
+      commit(injected);
       return 'guided';
     }
+    removePendingGuide(convId, pending);
     /* 没有运行中的请求:引导无处可投,按「立即发送」发出这条消息 */
     if (convBusy(convId)) opts.onStop(convId);
     opts.onDispatch(convId, item.text, images, files);
@@ -175,11 +233,18 @@ export function useSendQueue(opts: UseSendQueueOptions) {
     for (const k of guidedItems.keys()) {
       if (k.startsWith(prefix)) out.push(k.slice(prefix.length));
     }
-    return out;
+    /* 还没拿到注入文本的请求无法按事件 key 恢复;停止时先取消它,
+     * guideQueued 的 Promise 回来后会看到 canceled 并跳过二次发送。 */
+    for (const pending of pendingGuides.get(convId) || []) {
+      pending.canceled = true;
+      if (pending.injected) out.push(pending.injected);
+      else out.push(pending.item.text);
+    }
+    return out.filter(Boolean);
   };
 
   /** 删除对话时一并丢弃它的排队消息 */
   const clearQueue = (convId: string) => setQueue(convId, []);
 
-  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, pendingGuided, clearQueue };
+  return { msgQueues, queuedFor, convBusy, enqueueSend, takeQueued, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, takePendingGuided, dropGuided, pendingGuided, clearQueue };
 }

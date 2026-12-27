@@ -1166,8 +1166,16 @@ const sendPrompt = (
    * 三个入口共用:guidance_lost(旧路径兜底)、done/error 事件自带的 lostGuidance、
    * 用户主动停止(那时订阅已断,后端再也发不出事件,只能由前端自己退)。 */
   const recoverLostGuidance = (gConv: string, injectedList: string[]) => {
-    const list = injectedList.filter(Boolean);
-    if (!list.length) return;
+    /* 同一终态可能通过旧 guidance_lost 兜底路径和 lostGuidance 字段各到一次。
+     * 只有仍持有本地备份的引导才允许恢复;备份已取走/已消费的事件必须幂等忽略,
+     * 否则同一条引导会被再次当作普通消息发出去。 */
+    const recovered: Array<{ injected: string; backed: NonNullable<ReturnType<typeof takeGuided>> }> = [];
+    for (const injected of injectedList.filter(Boolean)) {
+      const backed = takeGuided(gConv, injected) ?? takePendingGuided(gConv, injected);
+      if (backed) recovered.push({ injected, backed });
+    }
+    if (!recovered.length) return;
+    const keys = new Set(recovered.map((x) => x.injected));
     setChat((s) => ({
       ...s,
       conversations: s.conversations.map((c) => {
@@ -1176,18 +1184,16 @@ const sendPrompt = (
           if (!m.guides || !m.guides.length) return m;
           /* note.key 是实际注入给模型的完整文本(含附件清单),用它对照事件内容;
            * 旧数据没有 key,回退比对正文 */
-          const drop = new Set(list);
-          const kept = m.guides.filter((g) => !drop.has(g.key || g.text));
+          const kept = m.guides.filter((g) => !keys.has(g.key || g.text));
           return kept.length === m.guides.length ? m : { ...m, guides: kept };
         });
         return { ...c, messages: msgs };
       }),
     }));
-    for (const injected of list) {
+    for (const { backed } of recovered) {
       /* 退回排队的必须是「正文 + 原附件」,而不是拼了路径清单的注入文本
        * (否则重新发送会重复一份清单) */
-      const backed = takeGuided(gConv, injected);
-      enqueueSend(gConv, backed?.text ?? injected, backed?.images ?? [], backed?.files ?? []);
+      enqueueSend(gConv, backed.text, backed.images, backed.files || []);
     }
     toastMsg('引导没能进入本轮回复,已改为排队发送');
   };
@@ -1629,18 +1635,18 @@ const compactHistory = async () => {
 
 /* ---------- 排队发送(逻辑见 composables/useSendQueue) ----------
  * 对话正忙时再次发送 → 入队,本轮播放结束后自动发出队首。 */
-const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, dropGuided, pendingGuided, clearQueue } = useSendQueue({
+const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue, guideQueued, takeGuided, takePendingGuided, dropGuided, pendingGuided, clearQueue } = useSendQueue({
   streamingConvIds,
   conversations: () => conversations.value,
   onNotify: (msg) => toastMsg(msg),
   /* 用箭头延迟求值:dispatchSend / stopConvStream / setChat 都在下方定义 */
   onDispatch: (convId, text, images, files) => dispatchSend(convId, text, images, files),
   onStop: (convId) => stopConvStream(convId),
-  /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加),
-   * 成功后在气泡列表里留一条带「引导」标记的用户消息。
-   * 附件与普通发送同构:只把本地路径清单拼进引导文本,由模型自行 read / view_image。
-   * 返回实际注入的完整文本(前端用它与 guidance_lost 事件对上号);null = 没有运行中的回复 */
-  onGuide: async (convId, text, images, files) => {
+  /* 引导:交给 Go 端注入到该对话正在运行的请求(模型下一次请求前作为 user 消息追加)。
+   * 这里只做 IPC 投递;拿到实际文本后要先调用 commit,由队列先登记可恢复备份,
+   * 再更新 UI。不能把 setChat 放在 onGuide 返回前:终态事件可能在 Promise 返回后
+   * 立刻到达,旧顺序会先把引导重发成普通消息,随后又补上一条引导行。 */
+  onGuide: async (convId, text, images, files, commit) => {
     const goApi = window.go?.main?.App;
     if (!goApi?.InjectGuidance) return null;
     let injected = '';
@@ -1656,7 +1662,13 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
       return null;
     }
     if (!ok || !injected) return null;
-    const attachCount = (images?.length || 0) + (files?.length || 0);
+    /* commit 必须紧跟在 IPC 成功之后,且在 onGuide 返回前完成。 */
+    commit(injected);
+    return injected;
+  },
+  onGuideCommitted: (convId, injected, item) => {
+    const attachCount = (item.images?.length || 0) + (item.files?.length || 0);
+    const text = item.text;
     /* 引导属于「这一轮」而不是一轮新的用户输入:挂到该对话正在进行的那条 AI 回复上,
      * 在它的气泡内渲染成一行提示(见 MessageItem 的 msg-guides),不留独立用户气泡。 */
     setChat((s) => ({
@@ -1680,7 +1692,7 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
           text,
           time: nowTime(),
           ts: Date.now(),
-          /* key = 实际注入文本:guidance_lost 事件带的是它,靠它把这条记录找回 */
+          /* key = 实际注入文本:终态事件带的是它,靠它把这条记录找回 */
           key: injected,
           ...(attachCount ? { attachCount } : {}),
         };
@@ -1689,7 +1701,6 @@ const { queuedFor, convBusy, enqueueSend, removeQueued, updateQueued, flushQueue
       }),
     }));
     toastMsg(attachCount ? `引导已投递(含 ${attachCount} 个附件),模型下一次请求时生效` : '引导已投递,模型下一次请求时生效');
-    return injected;
   },
 });
 
