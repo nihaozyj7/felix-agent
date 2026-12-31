@@ -328,11 +328,10 @@ const expandGroup = (g: ProjectGroup) => {
     <!-- 顶部操作区:打开文件夹 / 新建临时对话。
          高度锁 48px(h-12),底色与历史列表统一(--sidebar),不加分隔线:
          整块侧栏是一个平面,靠留白而不是线条划分。
-         宽度分配:临时对话按钮按内容自适应(短标签,钉死当前大小),
-         「打开文件夹」吃掉剩余空间(它是主入口,长文本也不至于挤压邻居) -->
-    <div class="flex-none h-12 px-2 flex items-center gap-2">
+         临时对话固定为方形图标按钮,打开文件夹占剩余宽度。 -->
+    <div class="flex-none h-12 px-2 flex items-center gap-1.5">
       <button
-        class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
+        class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 rounded-ctrl border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
         title="打开文件夹(新工作区与新对话)"
         aria-label="打开文件夹"
         @click="onOpenFolder"
@@ -341,12 +340,14 @@ const expandGroup = (g: ProjectGroup) => {
         <span class="truncate">打开文件夹</span>
       </button>
       <button
-        class="flex-none flex items-center justify-center gap-1.5 h-8 px-2.5 rounded border border-border text-[13px] leading-none text-text transition-colors hover:bg-hover-overlay hover:border-status"
-        title="新建临时对话(应用自建的临时工作区)"
+        class="flex-none flex items-center justify-center size-8 rounded-ctrl text-text-secondary transition-colors hover:bg-hover-overlay hover:text-text"
+        title="新建临时对话" aria-label="新建临时对话"
         @click="onNew"
       >
-        <ChatBubbleIcon class="shrink-0" />
-        <span>临时对话</span>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.3 16.7a9 9 0 1 1 3 3L3 21z" pathLength="60" stroke-dasharray="4 2" />
+          <path d="M9 12h6m-3-3v6" />
+        </svg>
       </button>
     </div>
     <!-- 标题栏:左侧文案随模式变化 —— 分组模式按工作区归类,标题就叫「工作区」;
