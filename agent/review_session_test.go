@@ -20,7 +20,7 @@ type engineeringHost struct {
 }
 
 func (*engineeringHost) CurrentModel(string) string { return "writer" }
-func (*engineeringHost) ToolSchemas(disabled map[string]bool, model string) []map[string]any {
+func (*engineeringHost) ToolSchemas(disabled map[string]bool, model string, _ bool) []map[string]any {
 	var tools []map[string]any
 	for _, name := range []string{"write", "shell", "mcp__qa__check", "hidden"} {
 		if !disabled[name] {

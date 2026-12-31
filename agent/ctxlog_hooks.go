@@ -105,7 +105,7 @@ func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reser
 		"compacted":   req.CompactedCount,
 		"sumChars":    len([]rune(req.CompactedSummary)),
 		"promptChars": len([]rune(req.Prompt)),
-		"bias":        TokenEstimateBias(),
+		"bias":        1.0, // 每次 Run 独立冷启动
 		"sysHash":     sysHash,
 	})
 }
@@ -115,7 +115,8 @@ func ctxLogRequest(req StreamRequest, model string, ctxLimit, fixedTokens, reser
 // estTriggerEst 为按估算偏差折算后的判定阈值线;
 // realTok 为本轮输入规模的真实口径(上一轮 usage.prompt_tokens + 新增消息估算),
 // 微压缩水位线按它判定,与 llm 事件的 promptTok 对照可验证口径是否可信。
-func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget int, toolCount, estTrigger, estTriggerEst, realTok int) {
+// pressure 为本轮上下文压力(由引擎当轮算好传入,不读包级全局量)。
+func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget int, toolCount, estTrigger, estTriggerEst, realTok int, pressure float64) {
 	ctxlog.Emit(req.ConvId, "round", map[string]any{
 		"reqId":      req.RequestId,
 		"round":      round,
@@ -124,7 +125,7 @@ func ctxLogRound(req StreamRequest, round, msgs, estMsgs, estTotal, msgBudget in
 		"estTotal":   estTotal,
 		"msgBudget":  msgBudget,
 		"tools":      toolCount,
-		"pressure":   ContextPressure(),
+		"pressure":   pressure,
 		"estTrigger": estTrigger,
 		"estTrigEst": estTriggerEst,
 		"realTok":    realTok,

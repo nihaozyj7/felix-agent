@@ -97,21 +97,24 @@ type Usage struct {
 
 // StreamEvent 流式对话过程中推送给前端的事件。
 type StreamEvent struct {
-	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "arg_delta" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "model_retry" | "model_switched" | "done" | "error"
+	Kind string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "arg_delta" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "rollback" | "model_retry" | "model_switched" | "done" | "error"
 	Seq  uint64 `json:"seq"`  // 事件全局序号(发射方统一分配,单调递增)
 	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
-	SegId        string `json:"segId,omitempty"`
-	ConvId       string `json:"convId"`
-	RequestId    string `json:"requestId"`
-	Model        string `json:"model"`
-	Delta        string `json:"delta,omitempty"`        // 段增量(think_delta / text_delta)
-	Chars        int    `json:"chars,omitempty"`        // arg_delta:本次到达的工具参数字符数(模型输出的一部分,供前端算实时速度)
-	Content      string `json:"content,omitempty"`      // done:全部轮次正文拼接(段间 --- 分隔)
-	ThinkContent string `json:"thinkContent,omitempty"` // done:全部轮次思考拼接
-	Error        string `json:"error,omitempty"`
-	Usage        *Usage `json:"usage,omitempty"`
-	FirstMs      int64  `json:"firstMs,omitempty"`
-	TotalMs      int64  `json:"totalMs,omitempty"`
+	SegId string `json:"segId,omitempty"`
+	// SegIds 只用于 rollback:某次流式尝试失败作废时,该次尝试已推送的段 id
+	// (think/text 段 id 与工具 callId)。前端按 id 精确移除,不影响之前已完成的轮次。
+	SegIds       []string `json:"segIds,omitempty"`
+	ConvId       string   `json:"convId"`
+	RequestId    string   `json:"requestId"`
+	Model        string   `json:"model"`
+	Delta        string   `json:"delta,omitempty"`        // 段增量(think_delta / text_delta)
+	Chars        int      `json:"chars,omitempty"`        // arg_delta:本次到达的工具参数字符数(模型输出的一部分,供前端算实时速度)
+	Content      string   `json:"content,omitempty"`      // done:全部轮次正文拼接(段间 --- 分隔)
+	ThinkContent string   `json:"thinkContent,omitempty"` // done:全部轮次思考拼接
+	Error        string   `json:"error,omitempty"`
+	Usage        *Usage   `json:"usage,omitempty"`
+	FirstMs      int64    `json:"firstMs,omitempty"`
+	TotalMs      int64    `json:"totalMs,omitempty"`
 	/* ---- agent 工具调用事件字段 ---- */
 	CallId      string       `json:"callId,omitempty"`    // 工具调用 id
 	Tool        string       `json:"tool,omitempty"`      // 工具名

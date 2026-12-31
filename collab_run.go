@@ -310,8 +310,9 @@ func (h *collabHost) AskForm(ctx context.Context, convId, requestId, callId, for
 }
 
 // ToolSchemas 协同 agent 的工具集:主对话的内置 + MCP,去掉「再派单」那一类。
-func (h *collabHost) ToolSchemas(disabled map[string]bool, model string) []map[string]any {
-	return h.app.toolSchemasFor(disabled, model, true)
+// compact 由引擎按本会话窗口判定后显式传入。
+func (h *collabHost) ToolSchemas(disabled map[string]bool, model string, compact bool) []map[string]any {
+	return h.app.toolSchemasFor(disabled, model, true, compact)
 }
 
 // FindTool 协同 agent 不允许调用「只有主对话能用」的工具(未知工具)。
@@ -335,9 +336,9 @@ func (h *collabHost) Compact(ctx context.Context, convId, baseURL, apiKey string
 	return h.app.Compact(ctx, convId, baseURL, apiKey, messages, ctxLimit)
 }
 
-// FeedResult 工具结果回填。
-func (h *collabHost) FeedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
-	return h.app.FeedResult(convId, toolName, args, result, err)
+// FeedResult 工具结果回填(ctx 带着本会话自己的上下文压力)。
+func (h *collabHost) FeedResult(ctx context.Context, convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
+	return h.app.FeedResult(ctx, convId, toolName, args, result, err)
 }
 
 // SystemContext 协同 agent 的 system prompt 附加段:先讲清它的身份与通信手段,

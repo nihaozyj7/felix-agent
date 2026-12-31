@@ -431,3 +431,26 @@ func TestACPAskFormFallback(t *testing.T) {
 		t.Error("askLoop 应返回 false(结束本轮)")
 	}
 }
+
+// 流式重试失败尝试的正文被 rollback 后,不得进入 ACP 会话历史(下一轮上下文)。
+func TestACPRollbackRemovesFailedAttemptText(t *testing.T) {
+	h := &acpHost{}
+	s := &acpSession{}
+	for _, ev := range []StreamEvent{
+		{Kind: "text_begin", SegId: "text-0"},
+		{Kind: "text_delta", SegId: "text-0", Delta: "失败半截正文"},
+		{Kind: "rollback", SegIds: []string{"text-0"}},
+		{Kind: "text_begin", SegId: "text-0-r1"},
+		{Kind: "text_delta", SegId: "text-0-r1", Delta: "成功正文"},
+	} {
+		if _, term := h.handleEvent(s, nil, ev); term {
+			t.Fatalf("非终态事件提前结束: %s", ev.Kind)
+		}
+	}
+	s.mu.Lock()
+	got := s.lastAssistant
+	s.mu.Unlock()
+	if got != "成功正文" {
+		t.Fatalf("回滚后正文 = %q, want 成功正文", got)
+	}
+}

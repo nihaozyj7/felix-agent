@@ -388,6 +388,16 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       }
       return updateSeg(model, segId, patch);
     }
+    case 'rollback': {
+      /* 失败尝试回滚:后端在重试/超限重试/最终失败时列出该次尝试已推送的段 id,
+       * 整段移除——失败的半截思考/正文不进入气泡正文、持久化历史与后续上下文。
+       * 只按 id 精确删除,之前已完成的工具轮次与用户引导不受影响。 */
+      const ids = ev.segIds;
+      if (!ids || ids.length === 0) return model;
+      const drop = new Set(ids);
+      const segments = model.segments.filter((s) => !drop.has(s.id));
+      return segments.length === model.segments.length ? model : { ...model, segments };
+    }
     case 'done':
       // 收尾:闭合所有仍打开的段
       return {

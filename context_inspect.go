@@ -104,7 +104,12 @@ func (a *App) inspectInput(req ContextCompressRequest) (inspectInput, error) {
 	// 固定开销:system prompt(与引擎同一个构建入口)+ 工具 schema(与引擎同一过滤口径)
 	ws, _ := workspaceIfRegistered(convId)
 	in.system = agent.BuildAgentSystem(cfg.agentConfig(), ws, a)
-	in.schemas = a.ToolSchemas(disabledToolSet(cfg), in.model)
+	// 精简档位按与引擎相同的判定显式传入(不能读别人的包级开关):先取完整 schema,
+	// 固定开销超线再按精简档重取,面板展示的才是这一轮真正会发送的工具描述。
+	in.schemas = a.ToolSchemas(disabledToolSet(cfg), in.model, false)
+	if agent.SchemaNeedsCompact(in.schemas, in.limit) {
+		in.schemas = a.ToolSchemas(disabledToolSet(cfg), in.model, true)
+	}
 
 	in.msgs = agent.BuildAgentMessages(req.History, req.CompactedSummary, req.CompactedCount, "")
 	// 空 prompt 会让组装函数补一条「继续」兜底消息(续跑语义)。面板看的是

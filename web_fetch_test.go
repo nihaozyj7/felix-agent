@@ -163,13 +163,13 @@ func TestFeedResultWebFetchPassthrough(t *testing.T) {
 	defer clearToolCache(convId)
 
 	meta := "标题: 示例\n地址: https://example.com\n状态: HTTP 200\n正文字符数: 100\n正文全文已保存: C:\\x\\web_fetch-1.md\n"
-	feed, path := app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), meta, nil)
+	feed, path := app.feedResult(context.Background(), convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), meta, nil)
 	if path != "" || feed != meta {
 		t.Fatalf("web_fetch 回执应原样回填,实际 path=%q feed=%q", path, feed)
 	}
 	// 即便回执异常地很长,也不应被二次截断或改写成另一个缓存文件。
 	big := meta + strings.Repeat("x", toolCacheThreshold+500)
-	feed, path = app.feedResult(convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), big, nil)
+	feed, path = app.feedResult(context.Background(), convId, "web_fetch", json.RawMessage(`{"url":"https://example.com"}`), big, nil)
 	if path != "" || feed != big {
 		t.Fatalf("web_fetch 回执不应二次缓存/截断,长度 %d -> %d path=%q", len([]rune(big)), len([]rune(feed)), path)
 	}

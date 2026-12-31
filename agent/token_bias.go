@@ -1,7 +1,5 @@
 package agent
 
-import "sync"
-
 /* ---------------- token 估算在线校准 ----------------
  *
  * estimateTextTokens 是字符加权估算(CJK 1 字≈1 token、ASCII 4 字符≈1 token),
@@ -13,8 +11,8 @@ import "sync"
  *
  *	bias = 真实 / 估算,取指数移动平均(EMA)平滑,限幅 [_biasMin, _biasMax]
  *
- * bias > 1 表示估算偏低 → 预算按比例缩小,阈值判定随之提前。校准是进程级共享的
- * (估算器本身的偏差与对话无关),首次请求前 bias = 1(不改变原有行为)。
+ * bias > 1 表示估算偏低 → 预算按比例缩小,阈值判定随之提前。校准仅由本次 Run 当前模型使用,
+ * 首次请求前 bias = 1(不改变原有行为)。
  */
 
 const (
@@ -25,27 +23,22 @@ const (
 	_biasMax       = 3.0
 )
 
-var (
-	tokenBiasMu    sync.RWMutex
-	tokenBiasValue float64 // 0 = 尚无样本,视为未校准
-)
+type tokenCalibration struct{ value float64 }
 
-// TokenEstimateBias 返回当前估算偏置系数(>1 表示估算偏低,需压缩预算)。
+// bias 返回当前估算偏置系数(>1 表示估算偏低,需压缩预算)。
 // 未校准时返回 1(保持原行为)。
-func TokenEstimateBias() float64 {
-	tokenBiasMu.RLock()
-	defer tokenBiasMu.RUnlock()
-	if tokenBiasValue <= 0 {
+func (b tokenCalibration) bias() float64 {
+	if b.value <= 0 {
 		return 1
 	}
-	return tokenBiasValue
+	return b.value
 }
 
-// CalibrateTokenEstimate 用一次真实请求校准估算器:
+// calibrate 用一次真实请求校准估算器:
 // estTotal 为发出该请求前对「system + 工具 schema + 消息」的总估算,
 // realPromptTokens 为该请求返回的 usage.prompt_tokens。
 // 任一参数非正、或比值落在限幅之外(多半是带图/带缓存的异常样本)时忽略本次样本。
-func CalibrateTokenEstimate(estTotal, realPromptTokens int) {
+func (b *tokenCalibration) calibrate(estTotal, realPromptTokens int) {
 	if estTotal <= 0 || realPromptTokens <= 0 {
 		return
 	}
@@ -53,29 +46,20 @@ func CalibrateTokenEstimate(estTotal, realPromptTokens int) {
 	if ratio < _biasMin || ratio > _biasMax {
 		return
 	}
-	tokenBiasMu.Lock()
-	defer tokenBiasMu.Unlock()
-	if tokenBiasValue <= 0 {
-		tokenBiasValue = ratio // 首个样本直接采用
+	if b.value <= 0 {
+		b.value = ratio // 首个样本直接采用
 		return
 	}
-	tokenBiasValue = tokenBiasValue*(1-TokenBiasAlpha) + ratio*TokenBiasAlpha
-	if tokenBiasValue < _biasMin {
-		tokenBiasValue = _biasMin
+	b.value = b.value*(1-TokenBiasAlpha) + ratio*TokenBiasAlpha
+	if b.value < _biasMin {
+		b.value = _biasMin
 	}
-	if tokenBiasValue > _biasMax {
-		tokenBiasValue = _biasMax
+	if b.value > _biasMax {
+		b.value = _biasMax
 	}
 }
 
-// ResetTokenEstimateBias 清空校准状态(测试用,使各用例互不影响)。
-func ResetTokenEstimateBias() {
-	tokenBiasMu.Lock()
-	defer tokenBiasMu.Unlock()
-	tokenBiasValue = 0
-}
-
-// RealInputTokens 估算「本轮实际会发送的输入规模」的真实口径 token 数。
+// realInputTokens 估算「本轮实际会发送的输入规模」的真实口径 token 数。
 //
 // 口径选择的理由:估算器对代码/JSON/工具结果系统性偏低(实测 ratio p50 1.77),
 // 拿估算值去和用户设置的百分比阈值比较,阈值会被整体推后甚至永远等不到。
@@ -83,9 +67,9 @@ func ResetTokenEstimateBias() {
 // 的估算(工具结果、新用户消息只存在于本地,没有实测值可用)。
 //
 // lastPromptMsgCount 是那次请求实际发送的消息条数;首轮(无实测)退回
-// 「估算 × TokenEstimateBias()」。带图请求的 prompt_tokens 含固定图片估值,
+// 「估算 × b.bias()」。带图请求的 prompt_tokens 含固定图片估值,
 // 偏差较大,由调用方决定是否沿用该样本(见 hasVisionContent)。
-func RealInputTokens(lastPromptTokens, lastPromptMsgCount int, messages []map[string]any, fixedTokens int) int {
+func (b tokenCalibration) realInputTokens(lastPromptTokens, lastPromptMsgCount int, messages []map[string]any, fixedTokens int) int {
 	if lastPromptTokens > 0 {
 		real := lastPromptTokens
 		if lastPromptMsgCount >= 0 && lastPromptMsgCount < len(messages) {
@@ -97,7 +81,7 @@ func RealInputTokens(lastPromptTokens, lastPromptMsgCount int, messages []map[st
 	if fixedTokens > 0 {
 		est += fixedTokens
 	}
-	return int(float64(est) * TokenEstimateBias())
+	return int(float64(est) * b.bias())
 }
 
 // hasVisionContent 判断消息序列里是否含 vision 数组型 content(带图的请求)。

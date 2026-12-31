@@ -14,11 +14,11 @@ import (
 
 type verificationHost struct{ emitOnlyHost }
 
-func (*verificationHost) HTTPClient() *http.Client                             { return http.DefaultClient }
-func (*verificationHost) SystemContext(string) string                          { return "" }
-func (*verificationHost) ToolSchemas(map[string]bool, string) []map[string]any { return nil }
-func (*verificationHost) CurrentModel(string) string                           { return "" }
-func (*verificationHost) ContextOverrides(string) (int, int, float64)          { return 0, 0, 0 }
+func (*verificationHost) HTTPClient() *http.Client                                   { return http.DefaultClient }
+func (*verificationHost) SystemContext(string) string                                { return "" }
+func (*verificationHost) ToolSchemas(map[string]bool, string, bool) []map[string]any { return nil }
+func (*verificationHost) CurrentModel(string) string                                 { return "" }
+func (*verificationHost) ContextOverrides(string) (int, int, float64)                { return 0, 0, 0 }
 
 func TestLoopVerification(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
@@ -142,13 +142,13 @@ func TestVerificationRegressionAndExpiry(t *testing.T) {
 
 type visualHost struct{ verificationHost }
 
-func (*visualHost) ToolSchemas(map[string]bool, string) []map[string]any {
+func (*visualHost) ToolSchemas(map[string]bool, string, bool) []map[string]any {
 	return []map[string]any{{"type": "function", "function": map[string]any{"name": "view_image"}}}
 }
 func (*verificationHost) ToolLabel(name string) string                              { return name }
 func (*verificationHost) ToolAskConfirmed(string) bool                              { return false }
 func (*verificationHost) OutsideWriteTarget(string, json.RawMessage, string) string { return "" }
-func (*verificationHost) FeedResult(_ string, _ string, _ json.RawMessage, result string, _ error) (string, string) {
+func (*verificationHost) FeedResult(_ context.Context, _ string, _ string, _ json.RawMessage, result string, _ error) (string, string) {
 	return result, ""
 }
 

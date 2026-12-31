@@ -41,9 +41,10 @@ func (a *App) AskForm(ctx context.Context, convId, requestId, callId, formJSON s
 }
 
 // ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
-// model 决定工具看到的「自身能力说明」(view_image 在支持读图的模型下只要 path)。
-func (a *App) ToolSchemas(disabled map[string]bool, model string) []map[string]any {
-	return a.toolSchemasFor(disabled, model, false)
+// model 决定工具看到的「自身能力说明」(view_image 在支持读图的模型下只要 path);
+// compact 为本请求的精简档位(引擎按窗口判定后显式传入),不再读包级开关。
+func (a *App) ToolSchemas(disabled map[string]bool, model string, compact bool) []map[string]any {
+	return a.toolSchemasFor(disabled, model, false, compact)
 }
 
 // builtinTool schemas 缓存:每轮 ToolSchemas 都会为全部内置工具渲染描述 + 反序列化
@@ -87,7 +88,7 @@ func builtinSchemasCached(view agent.ToolView) []map[string]any {
 // 两侧能看到的协同工具不同(主对话不该看到 agent_ask/agent_report,
 // 协同 agent 不该看到派单类),两张表见 collab_run.go。
 // 用户设置「最大协同 agent 数」为 0(关闭协同)时,协同工具一律不注入 schema。
-func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab bool) []map[string]any {
+func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab, compact bool) []map[string]any {
 	cfg := a.loadSettings()
 	view := agent.ToolView{
 		Model:         model,
@@ -124,7 +125,7 @@ func (a *App) toolSchemasFor(disabled map[string]bool, model string, forCollab b
 		}
 		tools = append(tools, t)
 	}
-	return compactToolSchemas(tools)
+	return compactToolSchemas(tools, compact)
 }
 
 // FindTool 按名查找工具(内置或 MCP)。
@@ -234,8 +235,8 @@ func (a *App) Compact(ctx context.Context, convId, baseURL, apiKey string, messa
 }
 
 // FeedResult 决定工具结果回填给模型的文本。
-func (a *App) FeedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
-	return a.feedResult(convId, toolName, args, result, err)
+func (a *App) FeedResult(ctx context.Context, convId, toolName string, args json.RawMessage, result string, err error) (string, string) {
+	return a.feedResult(ctx, convId, toolName, args, result, err)
 }
 
 // SystemContext 返回注入 system prompt 的记忆与 skill 索引文本。

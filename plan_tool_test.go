@@ -205,7 +205,7 @@ func TestPlanToolValidation(t *testing.T) {
 func TestPlanToolCollabHidden(t *testing.T) {
 	a := newCollabTestApp(t)
 	h := &collabHost{app: a, mainConv: "main-plan", agentId: "cl-plan"}
-	for _, s := range h.ToolSchemas(nil, "m") {
+	for _, s := range h.ToolSchemas(nil, "m", false) {
 		fn, _ := s["function"].(map[string]any)
 		if fn["name"] == "plan" {
 			t.Fatal("协同 agent 的 tool schema 不应包含 plan")

@@ -36,7 +36,10 @@ type Host interface {
 
 	// ToolSchemas 组装提供给模型的工具 schema(内置 + MCP,过滤禁用项)。
 	// model 为本轮使用的模型名:工具可据此渲染与自身能力相关的说明(view_image 等)。
-	ToolSchemas(disabled map[string]bool, model string) []map[string]any
+	// compact 为本请求的工具描述精简档位(引擎按窗口判定后显式传入):true 时把
+	// description 截短、名字与参数结构不动。走参数而不是包级开关,并发跑的协同
+	// agent / 验收会话窗口不同也不会互相覆盖。
+	ToolSchemas(disabled map[string]bool, model string, compact bool) []map[string]any
 	// FindTool 按名查找工具(内置或 MCP);未找到返回 false。
 	FindTool(name string) (*Tool, bool)
 	// ExecuteTool 执行一个工具(内置或 MCP)。
@@ -45,7 +48,9 @@ type Host interface {
 	// Compact 上下文压缩(价值分级 + 摘要);返回被移除条数与覆盖的前端历史条数。
 	Compact(ctx context.Context, convId, baseURL, apiKey string, messages *[]map[string]any, ctxLimit int) (removed, coveredFront int, summary string)
 	// FeedResult 决定工具结果回填给模型的文本(价值分级 + 落盘 + 预览)。
-	FeedResult(convId, toolName string, args json.RawMessage, result string, err error) (string, string)
+	// ctx 为本次工具执行的上下文:上下文压力(agent.ContextPressureOf)等请求级
+	// 状态从这里读,不读包级全局量(并发 agent 之间互不影响)。
+	FeedResult(ctx context.Context, convId, toolName string, args json.RawMessage, result string, err error) (string, string)
 
 	// SystemContext 返回注入 system prompt 的记忆与 skill 索引文本。
 	SystemContext(ws string) string

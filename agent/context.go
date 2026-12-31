@@ -313,6 +313,10 @@ func userMessageWithMedia(prompt string, visionImages []VisionImage) map[string]
 
 /* ---------------- 工具附图(view_image) ---------------- */
 
+// mediaAttachTextPrefix 工具附图消息前置说明的固定前缀:既给模型一句提示,
+// 也是压缩重建后重新定位「待降级附图消息」的唯一标记(见 lastToolAttachIndex)。
+const mediaAttachTextPrefix = "以下是本次调用附加的媒体内容(仅本次可见):"
+
 // mediaAttachMessage 把工具附带的图片打包成一条 user vision 消息:
 // 前置一句说明,随后是各图片的 image_url part。
 func mediaAttachMessage(images []VisionImage) map[string]any {
@@ -320,8 +324,37 @@ func mediaAttachMessage(images []VisionImage) map[string]any {
 	for _, img := range images {
 		names = append(names, img.Name)
 	}
-	text := "以下是本次调用附加的媒体内容(仅本次可见):" + strings.Join(names, "、")
+	text := mediaAttachTextPrefix + strings.Join(names, "、")
 	return userMessageWithMedia(text, images)
+}
+
+// isToolAttachMessage 判断消息是否为本包构造的工具附图消息(区别于用户附件附图)。
+// 工具附图消息是 user vision 数组,首个 text part 带固定前缀 mediaAttachTextPrefix。
+func isToolAttachMessage(m map[string]any) bool {
+	parts, ok := m["content"].([]map[string]any)
+	if !ok || !hasMediaPart(parts) {
+		return false
+	}
+	for _, p := range parts {
+		if p["type"] == "text" {
+			if s, _ := p["text"].(string); strings.HasPrefix(s, mediaAttachTextPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lastToolAttachIndex 返回序列里最后一条工具附图消息的下标,没有返回 -1。
+// 同一序列里至多只有一条工具附图消息还带图:更早的附图在下一轮模型调用成功后
+// 就被原地降级为纯文本占位(见 loop.go 的 pendingVisionIdx)。
+func lastToolAttachIndex(messages []map[string]any) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if isToolAttachMessage(messages[i]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // visionAttachMessage 只附图片时的便捷包装(保留旧签名给已有调用与测试)。

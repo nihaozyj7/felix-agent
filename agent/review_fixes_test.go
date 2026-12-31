@@ -57,7 +57,7 @@ func TestPrefetchStopsAtNonReadOnly(t *testing.T) {
 	if len(got2) != 1 {
 		t.Fatalf("应只预取队首 1 个 read, got %d", len(got2))
 	}
-	ch, ok := got2[calls[0].ID]
+	ch, ok := got2[0]
 	if !ok {
 		t.Fatal("队首 read 应被预取")
 	}

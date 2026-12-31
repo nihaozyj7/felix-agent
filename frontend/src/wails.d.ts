@@ -93,12 +93,15 @@ export interface WailsStreamEvent {
     | 'guidance' // agent:用户投递的引导已被并入模型本次请求
     | 'guidance_lost' // agent:引导没赶上下一次请求，前端保留待手动投递
     | 'model_retry' // agent:模型调用失败,正在自动重试
+    | 'rollback' // agent:某次流式尝试失败,回滚该次尝试已推送的段(segIds)
     | 'ctx_budget' | 'done'
     | 'error';
   /** 事件全局序号(Go 端 emitStream 统一分配,单调递增) */
   seq?: number;
   /** 段 id(think/text 段:think-<round>-<n> / text-<round>) */
   segId?: string;
+  /** rollback:本次失败尝试已推送的段 id(think/text 段 id 与工具 callId) */
+  segIds?: string[];
   convId: string;
   requestId: string;
   model?: string;

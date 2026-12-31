@@ -23,6 +23,10 @@ const (
 	pruneMinChars = 300
 	// pruneFirstLineChars 占位文本里保留的开头一行长度上限
 	pruneFirstLineChars = 200
+	// prunePlaceholderPrefix 占位文本的固定前缀:用来识别「已由本层占位化过」,
+	// 避免同一消息被再次占位化(二次占位会让 removedMsgs 重复计数,
+	// 还会把原占位里的缓存路径行改写成短首行)
+	prunePlaceholderPrefix = "[旧工具结果已清理:"
 )
 
 // estMsg 估算单条消息的 token 数(工具函数)。
@@ -53,7 +57,7 @@ func firstNonEmptyLine(s string) string {
 // toolResultPlaceholder 生成 tool 消息的占位文本:体积 + 开头一行 + 缓存路径。
 func toolResultPlaceholder(content string) string {
 	var sb strings.Builder
-	sb.WriteString("[旧工具结果已清理:原 ")
+	sb.WriteString(prunePlaceholderPrefix + "原 ")
 	sb.WriteString(strconv.Itoa(countLines(content)))
 	sb.WriteString(" 行 / ")
 	sb.WriteString(strconv.Itoa(len([]rune(content))))
@@ -73,6 +77,11 @@ func toolResultPlaceholder(content string) string {
 	return sb.String()
 }
 
+// isPrunedPlaceholder 判断 tool 正文是否已被本层占位化过。
+func isPrunedPlaceholder(content string) bool {
+	return strings.HasPrefix(strings.TrimSpace(content), prunePlaceholderPrefix)
+}
+
 // pruneToolResults 就地占位化回合内的旧工具结果。
 // 返回:新回合(占位后的消息)、省下的估算 token、被占位化前的原始消息
 // (供摘要索引 collectToolCachePaths 与覆盖计数使用)。
@@ -87,8 +96,9 @@ func pruneToolResults(turn []map[string]any) (kept []map[string]any, saved int, 
 	for _, m := range turn {
 		role, _ := m["role"].(string)
 		content, _ := m["content"].(string)
-		// 已被微压缩占位过的跳过:那类文本行尾带着缓存路径,再裁一次就把路径丢了
-		if role != "tool" || len([]rune(content)) < pruneMinChars || agent.IsMicrocompacted(content) {
+		// 已被微压缩或本层占位过的跳过:再裁一次会把占位里的缓存路径行改写成
+		// 短首行,还会让 removedMsgs 对同一消息重复计数(曾致重组负容量 panic)
+		if role != "tool" || len([]rune(content)) < pruneMinChars || agent.IsMicrocompacted(content) || isPrunedPlaceholder(content) {
 			kept = append(kept, m)
 			continue
 		}

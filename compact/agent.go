@@ -14,7 +14,6 @@ import (
  *
  * 这是一个独立的 agent 循环,不复用 agent 包的 Engine:
  *   - Engine 的 Host 接口耦合了权限询问、表单、循环检测、用量埋点,压缩一次都用不上;
- *   - Engine 里 ContextPressure 等状态是包级全局的,并发压缩会互相覆盖;
  *   - 独立循环可以注入假 LLM 做表驱动测试。
  *
  * 吞吐靠两条替代「窗口」的机制:

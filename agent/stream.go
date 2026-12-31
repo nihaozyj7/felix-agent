@@ -935,7 +935,48 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 			}{acc.Name, acc.Args.String()},
 		})
 	}
+	normalizeToolCallIDs(out.ToolCalls, round)
 	return out, nil
+}
+
+// syntheticToolCallSeq 给「上游没给 id / 同轮复用同一个 id」的工具调用合成 id 的序号。
+// 全局递增:同一会话前面几轮可能已经留下合成的 call_* 历史,只按轮次+下标合成会撞。
+var syntheticToolCallSeq atomic.Int64
+
+// normalizeToolCallIDs 补齐本轮 tool_calls 的 id 并去重。
+//
+// 上游不下发 tool_calls[].id 或同一轮复用同一个 id 时,这个 id 既要作为
+// assistant.tool_calls[].id 与 tool.tool_call_id 成对回填给模型(空/重复会被上游
+// 拒收,微压缩也靠它把结果占位回对应的调用),又曾被并发预取当作结果索引
+// (重复 id 会让两个调用串结果)。规则:首个出现的合法 id 原样保留(不动正常上游),
+// 空 id 与后续重复的 id 换成合成的唯一 id。
+func normalizeToolCallIDs(calls []ToolCall, round int) {
+	if len(calls) == 0 {
+		return
+	}
+	// 先登记上游给的全部非空 id:合成时要避开它们,否则会占掉排在后面的「真 id」。
+	reserved := make(map[string]bool, len(calls))
+	for _, c := range calls {
+		if c.ID != "" {
+			reserved[c.ID] = true
+		}
+	}
+	seen := make(map[string]bool, len(calls))
+	for i := range calls {
+		id := calls[i].ID
+		if id != "" && !seen[id] {
+			seen[id] = true
+			continue
+		}
+		for {
+			id = fmt.Sprintf("call_%d_%d_%d", round, i, syntheticToolCallSeq.Add(1))
+			if !reserved[id] && !seen[id] {
+				break
+			}
+		}
+		calls[i].ID = id
+		seen[id] = true
+	}
 }
 
 // truncate 截断字符串到 n 个字符(按 rune,避免切断多字节字符)。

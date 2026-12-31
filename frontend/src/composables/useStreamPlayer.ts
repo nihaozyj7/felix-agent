@@ -123,6 +123,7 @@ export interface StreamPlayer {
    *  换算比例,再用真实 token 定稿并冻结读数,界面保留它直到下一次请求测出新值。
    *  realTokens 缺省时用估算值定稿。 */
   endRequest: (realTokens?: number) => void;
+  switchModel: (model: string) => void;
   /** 是否已收尾(停止过) */
   isCompleted: () => boolean;
   /** 是否已收到 done/error(不再接收新事件) */
@@ -154,7 +155,9 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
        * 只改 segId(纯前端渲染用),callId 是后端审批回传的凭据,绝不能动。
        * 工具事件同理:后端下发的 segId 为空,段 id 默认取 callId,这里也补一个
        * 命名空间 segId,否则新工具段的 callId 会与旧段撞名并覆盖旧段。 */
-      ...(ev.segId
+      ...(ev.segIds
+        ? { segIds: ev.segIds.map((id) => `r${off}-${id}`) }
+        : ev.segId
         ? { segId: `r${off}-${ev.segId}` }
         : ev.callId
           ? { segId: `r${off}-${ev.callId}` }
@@ -188,7 +191,9 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
    * 气泡右下角 liveTokRate = 本次请求的累计平均(工具循环里每轮各算各的)。 */
   dropLegacyTokenCalibration();
   /** 该模型当前的换算比例(每单位 token 数);学到新值后就地更新,下一轮起生效 */
-  let curRatio = tokenRatio(opts.model);
+  let activeModel = opts.model;
+  let mixedModels = false;
+  let curRatio = tokenRatio(activeModel);
   /** 状态行窗口:累计字符单位与采样点(换算 token 时用当前比例,比例更新后旧点也重算) */
   let tokUnits = 0;
   let tokPoints: Array<{ t: number; u: number }> = [];
@@ -266,7 +271,7 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
       const span = performance.now() - reqStartAt;
       const real = realTokens && realTokens > 0 ? realTokens : 0;
       if (real > 0) {
-        curRatio = learnTokenRatio(opts.model, real, reqUnits);
+        curRatio = learnTokenRatio(activeModel, real, reqUnits);
         /* 跨度太短的请求不更新读数(样本不足,算出来没有代表性) */
         if (span >= REQ_RATE_MIN_SPAN_MS) {
           opts.liveTokRate.value = Math.max(1, Math.round(real / (span / 1000)));
@@ -469,7 +474,8 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
       ...(stats ? { stats } : {}),
     });
     /* 记录本次回复输出速度(字符/秒):供下一次该模型的气泡渲染播放速率 */
-    if (lastTotalMs > 0) {
+    // 跨模型气泡的累计耗时不能归给任一模型。
+    if (!mixedModels && lastTotalMs > 0) {
       recordSpeed(
         opts.model,
         segmentsToFullText(closed.segments).length + segmentsToThink(closed.segments).length,
@@ -652,6 +658,13 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
   /** 段事件:应用到模型并同步界面(数据到多少收多少,不阻塞) */
   const feed = (evIn: WailsStreamEvent) => {
     const ev = shiftRound(evIn);
+    // 重试可能复用同一轮的段 ID，不能沿用上一次播放的游标和断句位置。
+    if (ev.kind === 'rollback') {
+      for (const id of ev.segIds || []) {
+        playCursor.delete(id);
+        playScans.delete(id);
+      }
+    }
     const seq = ev.seq ?? 0;
     eventLog.push(ev);
     if (seq > 0 && seq < lastSeq) {
@@ -706,6 +719,17 @@ export function createStreamPlayer(opts: StreamPlayerOptions): StreamPlayer {
     sampleRate,
     sampleArgDelta,
     endRequest,
+    switchModel(model) {
+      if (!model || model === activeModel) return;
+      endRequest();
+      mixedModels = true;
+      activeModel = model;
+      curRatio = tokenRatio(model);
+      tokUnits = rateChars = 0;
+      tokPoints = [];
+      ratePoints = [];
+      opts.tokRate.value = opts.liveTokRate.value = 0;
+    },
     isCompleted: () => playCompleted,
     isFinished: () => finished,
     markFinished: () => {

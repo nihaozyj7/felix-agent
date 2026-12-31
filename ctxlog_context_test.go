@@ -90,11 +90,9 @@ func TestFeedResultEmitsLog(t *testing.T) {
 	logDir := t.TempDir()
 	ctxlog.SetDir(logDir)
 	defer ctxlog.SetDir("")
-	agent.ResetContextPressure()
-
 	app := &App{}
 	big := strings.Repeat("x", 120000) // 超 readMaxChars(100000),read 结果才会落盘
-	feed, path := app.feedResult("ct-feed", "read", json.RawMessage(`{}`), big, nil)
+	feed, path := app.feedResult(context.Background(), "ct-feed", "read", json.RawMessage(`{}`), big, nil)
 	if path == "" {
 		t.Fatal("超阈值结果应落盘")
 	}

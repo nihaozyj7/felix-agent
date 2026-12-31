@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -21,9 +22,8 @@ func TestDynamicPreviewChars(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			agent.SetContextPressure(c.pressure)
-			defer agent.ResetContextPressure()
-			if got := dynamicPreviewChars(); got != c.want {
+			ctx := agent.WithContextPressure(context.Background(), c.pressure)
+			if got := dynamicPreviewChars(ctx); got != c.want {
 				t.Fatalf("dynamicPreviewChars() = %d, want %d", got, c.want)
 			}
 		})
@@ -41,16 +41,26 @@ func TestDynamicHeadTailScalesWithPressure(t *testing.T) {
 	}
 	text := sb.String()
 
-	agent.ResetContextPressure()
-	loose := dynamicHeadTail(text)
-	agent.SetContextPressure(1)
-	defer agent.ResetContextPressure()
-	tight := dynamicHeadTail(text)
+	loose := dynamicHeadTail(context.Background(), text)
+	tight := dynamicHeadTail(agent.WithContextPressure(context.Background(), 1), text)
 
 	if len([]rune(tight)) >= len([]rune(loose)) {
 		t.Fatalf("压力拉满时预览应更短: loose=%d tight=%d", len([]rune(loose)), len([]rune(tight)))
 	}
 	if !strings.Contains(tight, "中段已省略") {
 		t.Fatal("长文本预览应保留省略标记")
+	}
+}
+
+// TestPreviewPressureIsPerContext 压力只属于各自的 ctx:一个上下文拉到满档,
+// 另一个上下文的预览长度不受影响(旧实现写包级全局量,并发请求会互相污染)。
+func TestPreviewPressureIsPerContext(t *testing.T) {
+	tight := agent.WithContextPressure(context.Background(), 1)
+	loose := context.Background()
+	if dynamicPreviewChars(tight) != previewMinChars {
+		t.Fatalf("满压上下文应取末档")
+	}
+	if got := dynamicPreviewChars(loose); got != defaultPreviewChars {
+		t.Fatalf("另一个上下文应保持满额预览, got %d want %d", got, defaultPreviewChars)
 	}
 }

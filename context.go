@@ -155,18 +155,19 @@ func headTailPreview(s string, head, tail int) string {
 
 // dynamicPreviewChars 按当前上下文压力缩放预览长度:
 // 压力 0(宽松)→ defaultPreviewChars;压力 1(已达/超出消息预算)→ previewMinChars。
-// 压力由 agent 引擎每轮更新(agent.ContextPressure),使回填量与剩余预算挂钩,
-// 而不是恒定 4000 字符——长任务里工具结果正是上下文消耗的最大头。
-func dynamicPreviewChars() int {
-	p := agent.ContextPressure()
+// 压力由 agent 引擎每轮写进工具执行上下文(agent.ContextPressureOf(ctx)),使回填量
+// 与剩余预算挂钩,而不是恒定 4000 字符——长任务里工具结果正是上下文消耗的最大头。
+// 用 ctx 而不是包级全局量:并发跑的对话/协同 agent 各用各的压力。
+func dynamicPreviewChars(ctx context.Context) int {
+	p := agent.ContextPressureOf(ctx)
 	span := defaultPreviewChars - previewMinChars
 	return defaultPreviewChars - int(float64(span)*p)
 }
 
 // dynamicHeadTail 按预览预算切「头 + 尾」:头部比例沿用 runCmdPreviewHead /
 // runCmdPreviewTail 的 1:5(命令与报错的结论通常在尾部),总长随上下文压力缩放。
-func dynamicHeadTail(s string) string {
-	total := dynamicPreviewChars()
+func dynamicHeadTail(ctx context.Context, s string) string {
+	total := dynamicPreviewChars(ctx)
 	ratio := float64(runCmdPreviewHead) / float64(runCmdPreviewHead+runCmdPreviewTail)
 	head := int(float64(total) * ratio)
 	if head < 100 {
@@ -180,12 +181,14 @@ func dynamicHeadTail(s string) string {
 
 // feedResult 决定工具结果回填给模型的文本(价值分级 + 落盘 + 预览)。
 // 返回回填文本与缓存文件路径(空表示未落盘)。
+// ctx 为本次工具执行的上下文:上下文压力从中读(agent.ContextPressureOf),
+// 并发请求各自传自己的 ctx,互不干扰。
 // 注意:此函数只影响「回填给模型」的内容;前端 tool_result 事件仍传完整结果。
-func (a *App) feedResult(convId, toolName string, args json.RawMessage, result string, err error) (text, cachePath string) {
+func (a *App) feedResult(ctx context.Context, convId, toolName string, args json.RawMessage, result string, err error) (text, cachePath string) {
 	started := time.Now()
 	resultChars := utf8.RuneCountInString(result)
 	defer func() {
-		ctxLogToolResult(convId, toolName, resultChars, utf8.RuneCountInString(text), cachePath, err, started)
+		ctxLogToolResult(ctx, convId, toolName, resultChars, utf8.RuneCountInString(text), cachePath, err, started)
 	}()
 	if err != nil {
 		// 关键结果:失败输出是调试线索,不裁成一行;超过阈值落盘 + 预览
@@ -193,7 +196,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		if resultChars <= toolCacheThreshold {
 			return result, ""
 		}
-		return a.previewResult(convId, toolName, args, result, dynamicHeadTail(result))
+		return a.previewResult(convId, toolName, args, result, dynamicHeadTail(ctx, result))
 	}
 	// 已摘要化结果:直接全文回填(固有上限已限体积)
 	if toolName == "grep" || toolName == "ls" {
@@ -205,7 +208,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		if resultChars <= readMaxChars {
 			return result, ""
 		}
-		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
+		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars(ctx)))
 	}
 	// web_fetch 已在工具内部把正文全文落盘、只返回执行回执(标题/状态/长度/保存路径),
 	// 回执必须原样交给模型(保存路径不能被二次预览截断);这里不再缓存或截断它。
@@ -218,7 +221,7 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 		if resultChars <= toolCacheThreshold {
 			return result, ""
 		}
-		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars()))
+		return a.previewResult(convId, toolName, args, result, headPreview(result, dynamicPreviewChars(ctx)))
 	}
 	// 噪音判定:安装/构建类成功且输出足够大,或大量重复行 → 只回填状态行
 	if (isShellTool(toolName) && isNoiseCommand(args) && resultChars > noiseOutputChars) || isRepeatLineNoise(result) {
@@ -233,9 +236,9 @@ func (a *App) feedResult(convId, toolName string, args json.RawMessage, result s
 	}
 	var preview string
 	if isShellTool(toolName) {
-		preview = dynamicHeadTail(result)
+		preview = dynamicHeadTail(ctx, result)
 	} else {
-		preview = headPreview(result, dynamicPreviewChars())
+		preview = headPreview(result, dynamicPreviewChars(ctx))
 	}
 	return a.previewResult(convId, toolName, args, result, preview)
 }
@@ -376,6 +379,13 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	var removedMsgs []map[string]any
 	// 阶段②被整块移除的回合:摘要输入只基于这些(已免费裁剪的 tool 往返不重复进摘要)
 	var compactedBlocks []map[string]any
+	/* 计数与容量:
+	 * removedCount 是本次真正清理掉的消息条数;clonesInTurn[i] 是阶段①占位化后
+	 * 仍留在回合 i 里的克隆条数(原消息已计入 removedCount,克隆不能再算一遍)。
+	 * 从前阶段②把整回合(含克隆)原样追加进 removedMsgs,removedMsgs 会比 len(msgs)
+	 * 还长,末尾重组的 make 容量算成负数直接 panic。 */
+	removedCount := 0
+	clonesInTurn := make([]int, len(removable))
 	remain := agent.EstimateMessagesTokens(msgs)
 
 	// 超窗自救的口径修正:上游已经报 400 超窗,说明我们的估算不可信(窗口填大了、
@@ -417,6 +427,11 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		}
 		remain -= saved
 		removedMsgs = append(removedMsgs, pruned...)
+		removedCount += len(pruned)
+		if len(kept) == len(removable[i]) {
+			// 就地占位化(不是整组丢弃):原消息的克隆副本仍留在回合里
+			clonesInTurn[i] += len(pruned)
+		}
 		removable[i] = kept
 	}
 	// ①b 最近回合(含单回合长循环的当前回合):每个回合保留最后
@@ -431,7 +446,8 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 			continue
 		}
 		split := len(turn) - compactIntraTurnKeepMsgs
-		kept, saved, pruned := pruneToolResults(turn[:split])
+		prefix := turn[:split]
+		kept, saved, pruned := pruneToolResults(prefix)
 		if len(pruned) == 0 {
 			continue
 		}
@@ -441,11 +457,15 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		nextTurn = append(nextTurn, turn[split:]...)
 		remain -= saved
 		removedMsgs = append(removedMsgs, pruned...)
+		removedCount += len(pruned)
+		if len(kept) == len(prefix) {
+			clonesInTurn[i] += len(pruned)
+		}
 		removable[i] = nextTurn
 	}
 
 	// 免费裁剪后连「整块移除」都没得做:没有任何可压缩内容
-	if len(removable) <= compactKeepTurns && len(removedMsgs) == 0 {
+	if len(removable) <= compactKeepTurns && removedCount == 0 {
 		return 0, 0, ""
 	}
 
@@ -456,11 +476,13 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 			break
 		}
 		remain -= agent.EstimateMessagesTokens(removable[i])
+		// 该回合里已被阶段①占位化并计过数的克隆不再重复计数
+		removedCount += len(removable[i]) - clonesInTurn[i]
 		removedMsgs = append(removedMsgs, removable[i]...)
 		compactedBlocks = append(compactedBlocks, removable[i]...)
 		toRemove = i + 1
 	}
-	if toRemove == 0 && len(removedMsgs) == 0 {
+	if toRemove == 0 && removedCount == 0 {
 		return 0, 0, ""
 	}
 	// 摘要模型:优先当前对话模型(能力与风格和本轮一致,且一定可用);拿不到当前模型
@@ -528,7 +550,8 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 	// BuildAgentMessages 一致:序列最前面的摘要块(+ 其后那条固定 assistant 确认);
 	// 旧摘要块已被合并进 summary(拼接或整体重写),故跳过 turns[:start] 里的旧块,
 	// 避免出现两段摘要。
-	merged := make([]map[string]any, 0, len(msgs)-len(removedMsgs)+2)
+	// 容量按原序列上界取:去掉/占位化只会变少,新加的只有摘要块与确认最多 2 条。
+	merged := make([]map[string]any, 0, len(msgs)+2)
 	if s := strings.TrimSpace(summary); s != "" {
 		// 固定 assistant 确认由 EnsureSummaryAck 统一决定(保留回合首条是
 		// assistant 时不能插,否则连续 assistant)。
@@ -544,7 +567,7 @@ func (a *App) compactMessages(ctx context.Context, convId, baseURL, apiKey strin
 		merged = append(merged, t...)
 	}
 	*messages = agent.EnsureSummaryAck(agent.MergeAdjacentUsers(merged))
-	return len(removedMsgs), coveredFront, summary
+	return removedCount, coveredFront, summary
 }
 
 // collectToolCachePaths 从被移除的消息里提取工具结果的缓存路径(去重、限量)。

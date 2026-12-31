@@ -29,7 +29,7 @@ func TestCollabHostToolIsolation(t *testing.T) {
 	a := newCollabTestApp(t)
 	h := &collabHost{app: a, mainConv: "main-1", agentId: "cl-1"}
 	names := map[string]bool{}
-	for _, s := range h.ToolSchemas(nil, "m") {
+	for _, s := range h.ToolSchemas(nil, "m", false) {
 		fn, _ := s["function"].(map[string]any)
 		if n, _ := fn["name"].(string); n != "" {
 			names[n] = true
@@ -195,9 +195,9 @@ func TestCollabOffHidesCollabTools(t *testing.T) {
 		var schemas []map[string]any
 		if forCollab {
 			h := &collabHost{app: a, mainConv: "main-off", agentId: "cl-off"}
-			schemas = h.ToolSchemas(nil, "m")
+			schemas = h.ToolSchemas(nil, "m", false)
 		} else {
-			schemas = a.ToolSchemas(nil, "m")
+			schemas = a.ToolSchemas(nil, "m", false)
 		}
 		out := map[string]bool{}
 		for _, s := range schemas {

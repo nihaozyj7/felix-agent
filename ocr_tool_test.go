@@ -59,7 +59,7 @@ func TestOCRToolRegisteredAndDefaultDisabled(t *testing.T) {
 	writeAppConfig(t, a, "http://127.0.0.1:1", func(c *Settings) { c.OCREnabled = false })
 
 	hasOCR := func() bool {
-		for _, s := range a.ToolSchemas(nil, "m") {
+		for _, s := range a.ToolSchemas(nil, "m", false) {
 			if fn, _ := s["function"].(map[string]any); fn["name"] == "ocr" {
 				return true
 			}

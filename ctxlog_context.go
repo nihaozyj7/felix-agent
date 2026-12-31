@@ -36,7 +36,8 @@ func ctxLogCompact(ctx context.Context, convId string, beforeTok, removed, cover
 
 // ctxLogToolResult 记录一次工具结果回填的体积变化(原文 vs 实际进上下文)。
 // cached 非空表示完整结果已落盘(回填里带路径),模型可按需 read 取回。
-func ctxLogToolResult(convId, tool string, rawChars, fedChars int, cachePath string, err error, started time.Time) {
+// ctx 为本次工具执行的上下文:压力与预览长度都按它算(不读包级全局量)。
+func ctxLogToolResult(ctx context.Context, convId, tool string, rawChars, fedChars int, cachePath string, err error, started time.Time) {
 	if !ctxlog.Enabled() {
 		return
 	}
@@ -51,8 +52,8 @@ func ctxLogToolResult(convId, tool string, rawChars, fedChars int, cachePath str
 		"ratio":    ratio,
 		"cached":   cachePath != "",
 		"isErr":    err != nil,
-		"pressure": agent.ContextPressure(),
-		"preview":  dynamicPreviewChars(),
+		"pressure": agent.ContextPressureOf(ctx),
+		"preview":  dynamicPreviewChars(ctx),
 		"ms":       time.Since(started).Milliseconds(),
 	})
 }

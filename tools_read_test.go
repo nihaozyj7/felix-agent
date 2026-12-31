@@ -49,7 +49,7 @@ func TestReadLongLineRoundTripAndFeed(t *testing.T) {
 	if !strings.HasPrefix(first, "version="+fileVersion(raw)+"\n") || !utf8.ValidString(first) || utf8.RuneCountInString(first) > readMaxChars {
 		t.Fatal("首页版本、编码或长度错误")
 	}
-	feed, path := new(App).feedResult("", "read", marshalArgs(t, args), first, nil)
+	feed, path := new(App).feedResult(context.Background(), "", "read", marshalArgs(t, args), first, nil)
 	if feed != first || path != "" {
 		t.Fatal("回填裁掉了续读提示")
 	}

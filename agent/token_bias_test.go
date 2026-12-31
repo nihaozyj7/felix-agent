@@ -6,8 +6,8 @@ import (
 )
 
 func TestTokenEstimateBiasDefault(t *testing.T) {
-	ResetTokenEstimateBias()
-	if got := TokenEstimateBias(); got != 1 {
+	var b tokenCalibration
+	if got := b.bias(); got != 1 {
 		t.Fatalf("未校准时 bias 应为 1,实际 %v", got)
 	}
 }
@@ -34,11 +34,11 @@ func TestCalibrateTokenEstimate(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ResetTokenEstimateBias()
+			var b tokenCalibration
 			for _, s := range c.steps {
-				CalibrateTokenEstimate(s[0], s[1])
+				b.calibrate(s[0], s[1])
 			}
-			got := TokenEstimateBias()
+			got := b.bias()
 			if diff := got - c.want; diff > 1e-9 || diff < -1e-9 {
 				t.Fatalf("bias = %v, want %v", got, c.want)
 			}
@@ -74,14 +74,14 @@ func TestRealInputTokens(t *testing.T) {
 		lastCount  int
 		want       int
 	}{
-		{"首轮无实测值按估算折算", 0, 0, int(float64(EstimateMessagesTokens(msgs)+100) * TokenEstimateBias())},
+		{"首轮无实测值按估算折算", 0, 0, int(float64(EstimateMessagesTokens(msgs) + 100))},
 		{"有实测值叠加新增消息", 5000, 1, 5000 + EstimateMessagesTokens(msgs[1:])},
 		{"基准已覆盖全部消息", 5000, 2, 5000},
 		{"基准条数越界不加增量", 5000, 9, 5000},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := RealInputTokens(tc.lastTokens, tc.lastCount, msgs, 100); got != tc.want {
+			if got := (tokenCalibration{}).realInputTokens(tc.lastTokens, tc.lastCount, msgs, 100); got != tc.want {
 				t.Fatalf("RealInputTokens(%d,%d) = %d, want %d", tc.lastTokens, tc.lastCount, got, tc.want)
 			}
 		})

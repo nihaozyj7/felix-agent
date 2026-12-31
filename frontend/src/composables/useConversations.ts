@@ -1,9 +1,10 @@
 import { computed, ref, type ShallowRef } from 'vue';
 import type { ChatState } from './useChatStore';
-import type { ChatMessage, Conversation, Seg } from '../types';
+import type { ChatMessage, Conversation } from '../types';
 import type { WailsChatMessage, WailsUsage, WailsWorkspaceDeleteImpact } from '../wails.d';
 import { messageText } from '../utils/messageText';
 import { condenseConclusion } from '../utils/historyCondense';
+import { resumeHistory } from '../utils/resumeHistory';
 import { nowTime, uid } from '../utils/ids';
 import { perfMark } from '../utils/perfProbe';
 
@@ -275,54 +276,6 @@ export function useConversations(opts: UseConversationsOptions) {
     const kept = msgs.filter((m) => m.inContext !== false && Boolean(messageText(m) || (m.role === 'user' && (m.files?.length || m.images?.length))));
     const keepFrom = recentKeepFrom(kept);
     return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
-  };
-
-  /** 把一条被中断的 AI 气泡里「已完成的工具轮次」物化成模型消息(「继续」续跑用)。
-   *
-   *  AI 气泡可以包含几十上百轮工具调用,中断只发生在最后一轮请求(模型调用失败/
-   *  用户停止),此前各轮的工具调用早已执行完毕、结果确定。继续时应把这些往返原样
-   *  交给模型,只重发最后一轮请求,而不是把整个气泡丢掉重来。
-   *
-   *  只携带「工具真正执行完」的轮次(status = done/error/denied,即模型已拿到结果);
-   *  running/interrupted 的轮次与失败那一轮的半截正文一律丢弃——那正是要重新生成的部分。
-   *  工具结果取气泡里保存的文本(result / error;超长结果当时已落盘为预览)。 */
-  const resumeHistory = (m: ChatMessage): WailsChatMessage[] => {
-    const groups = new Map<number, { texts: string[]; tools: Extract<Seg, { type: 'tool' }>[] }>();
-    for (const s of m.segments || []) {
-      if (s.type === 'think') continue;
-      const r = s.round ?? 0;
-      const g = groups.get(r) || { texts: [], tools: [] };
-      if (s.type === 'text') g.texts.push(s.text);
-      // 虚拟工具段(压缩上下文的过程卡片)不是模型发起的调用,物化成 tool_calls
-      // 会把不存在的工具名发给模型(上游直接报错),一律跳过
-      else if (!s.virtual && (s.status === 'done' || s.status === 'error' || s.status === 'denied')) g.tools.push(s);
-      groups.set(r, g);
-    }
-    const out: WailsChatMessage[] = [];
-    for (const r of [...groups.keys()].sort((a, b) => a - b)) {
-      const g = groups.get(r)!;
-      if (!g.tools.length) continue; // 没有已完成的工具调用 → 该轮不携带
-      /* 调用 id 用「段 id + 轮次」:同一气泡多次续写时段的 callId(stream-<round>-<idx>)
-       * 会重复出现,直接沿用会造出重复的 tool_call_id(tool_calls 与 tool 消息靠它配对) */
-      const ids = g.tools.map((t) => `${t.id}#r${r}`);
-      out.push({
-        role: 'assistant',
-        content: g.texts.join('\n\n').trim(),
-        toolCalls: g.tools.map((t, i) => ({
-          id: ids[i],
-          type: 'function',
-          function: { name: t.tool, arguments: t.args && t.args.trim() ? t.args : '{}' },
-        })),
-      });
-      g.tools.forEach((t, i) => {
-        out.push({
-          role: 'tool',
-          toolCallId: ids[i],
-          content: t.status === 'done' ? t.result || '(空结果)' : t.error || '工具执行失败',
-        });
-      });
-    }
-    return out;
   };
 
   return {

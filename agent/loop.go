@@ -83,6 +83,26 @@ type contextOverrides struct {
 	thresholdPct float64
 }
 
+// resolve 首轮允许请求提供独立预算。某项一旦由设置接管,清空后回到默认值,
+// 不能再复用请求开始时可能已包含旧设置的快照。
+func (o *contextOverrides) resolve(model string, live contextOverrides) (int, int, float64) {
+	if live.inputLimit > 0 {
+		o.inputLimit = ResolveContextLimit(model)
+	}
+	if live.outputLimit > 0 {
+		o.outputLimit = 0
+	}
+	if live.thresholdPct > 0 {
+		o.thresholdPct = 70
+	}
+	input, _, threshold := live.apply(o.inputLimit, 0, o.thresholdPct)
+	output := o.outputLimit
+	if live.outputLimit > 0 {
+		output = live.outputLimit
+	}
+	return input, output, threshold
+}
+
 // apply 把覆盖合并进本轮预算口径:只覆盖 > 0 的项(<= 0 表示用户未单独设置,
 // 沿用请求解析值),返回合并后的口径。
 func (o contextOverrides) apply(ctxLimit, reservedOutput int, thresholdPct float64) (int, int, float64) {
@@ -240,7 +260,9 @@ func resultFingerprint(results []string) string {
 //  1. 重复必须是**连续**的(中间出现任何不同的调用即归零);
 //  2. 主要是「参数与结果都完全一致」连续 loopRepeatTimes 轮(结果不变说明模型在做无用功);
 //  3. 参数完全一致但结果在变时,只有连续 loopSignatureTimes 轮才提示(阈值高得多)。
+//  4. 交替调用只比较完整周期,参数和结果均不变才提示。
 type loopGuard struct {
+	recent    []string
 	prevSig   string // 上一轮工具调用签名(空表示上一轮没有工具调用)
 	prevRes   string // 上一轮结果签名
 	sigStreak int    // 签名连续相同的轮数
@@ -251,7 +273,7 @@ type loopGuard struct {
 func (g *loopGuard) observe(calls []ToolCall, results []string) string {
 	sig := toolRoundFingerprint(calls)
 	if sig == "" { // 本轮没有工具调用:连续计数中断
-		g.prevSig, g.prevRes, g.sigStreak, g.resStreak = "", "", 0, 0
+		*g = loopGuard{}
 		return ""
 	}
 	res := resultFingerprint(results)
@@ -268,6 +290,11 @@ func (g *loopGuard) observe(calls []ToolCall, results []string) string {
 		g.resStreak = 1
 	}
 	g.prevSig, g.prevRes = sig, res
+	const maxPeriod = 6
+	g.recent = append(g.recent, sig+":"+res)
+	if len(g.recent) > maxPeriod*loopRepeatTimes {
+		g.recent = g.recent[1:]
+	}
 
 	if g.resStreak >= loopRepeatTimes {
 		return fmt.Sprintf("同一工具调用已连续 %d 次完全重复(参数与返回结果都相同):%s", g.resStreak, toolRoundLabel(calls))
@@ -275,12 +302,18 @@ func (g *loopGuard) observe(calls []ToolCall, results []string) string {
 	if g.sigStreak >= loopSignatureTimes {
 		return fmt.Sprintf("同一工具调用已连续 %d 次使用完全相同的参数:%s", g.sigStreak, toolRoundLabel(calls))
 	}
+	for period := 2; period <= maxPeriod && period*loopRepeatTimes <= len(g.recent); period++ {
+		window := g.recent[len(g.recent)-period*loopRepeatTimes:]
+		if slices.Equal(window[period:], window[:len(window)-period]) {
+			return fmt.Sprintf("最近每 %d 轮的工具参数与结果完全相同，已重复 %d 个周期", period, loopRepeatTimes)
+		}
+	}
 	return ""
 }
 
 // reset 用户选择「继续」后重置连续计数,让下一次真正陷入死循环时还能再次提醒。
 func (g *loopGuard) reset() {
-	g.prevSig, g.prevRes, g.sigStreak, g.resStreak = "", "", 0, 0
+	*g = loopGuard{}
 }
 
 /* ---------------- 主循环 ---------------- */
@@ -292,7 +325,10 @@ func (g *loopGuard) reset() {
 //     不再改写刚重建的前缀(否则缓存再次整段失效),之后自然重新积累;
 //   - lastPromptTokens/lastPromptMsgCount 是「上一轮真实输入」的校准基准,被删掉的
 //     部分已不在序列里,继续沿用会把真实水位算得虚高,归零重新校准;
-//   - pendingVisionIdx 指向待降级的附图消息,压缩后可能指向无关消息,必须作废。
+//   - pendingVisionIdx 指向待降级的附图消息,压缩会改变它在序列里的下标:
+//     幸存下来的那条要在重建后的 messages 里找回来(它是唯一还带图的工具附图
+//     消息,见 lastToolAttachIndex),否则降级再也执行不到,附图的 base64 永久
+//     留在上下文里;已被压掉则置 -1 并清掉 pendingImages。
 func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, lastPromptTokens, lastPromptMsgCount, pendingVisionIdx *int, pendingImages *[]VisionImage) {
 	if roundMsgStart != nil {
 		*roundMsgStart = []int{len(messages)}
@@ -303,10 +339,16 @@ func resetIndexesAfterCompact(messages []map[string]any, roundMsgStart *[]int, l
 	if lastPromptMsgCount != nil {
 		*lastPromptMsgCount = 0
 	}
-	if pendingVisionIdx != nil {
-		*pendingVisionIdx = -1
+	// 只有本来就有待降级附图时才去新序列里找;不能把「没有待降级附图」误当成
+	// 要降级最后一条媒体消息(用户自己的附件图不归 pendingVisionIdx 管)。
+	relocated := -1
+	if pendingVisionIdx != nil && *pendingVisionIdx >= 0 {
+		relocated = lastToolAttachIndex(messages)
 	}
-	if pendingImages != nil {
+	if pendingVisionIdx != nil {
+		*pendingVisionIdx = relocated
+	}
+	if pendingImages != nil && relocated < 0 {
 		*pendingImages = nil
 	}
 }
@@ -356,7 +398,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	for _, d := range cfg.DisabledTools {
 		disabled[strings.TrimSpace(d)] = true
 	}
-	tools := host.ToolSchemas(disabled, model)
+	// 工具描述精简档位是本次请求的局部决定(不落包级开关):并发跑的协同 agent /
+	// 验收会话窗口各不相同,包级开关会被后写者覆盖(见 tool_schema_budget.go)。
+	tools := host.ToolSchemas(disabled, model, false)
 
 	// 会话取消(先建:工具执行上下文也挂在此 cancel 下,StopStream 可中断正在执行的工具)
 	parent := e.baseCtx
@@ -405,10 +449,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	actx = context.WithValue(actx, HostKey, toolHost)
 	actx = context.WithValue(actx, ConvIdKey, req.ConvId)
 	actx = context.WithValue(actx, ChangedFilesKey, &[]string{}) // 本次写操作变更的文件
-	actx = context.WithValue(actx, ModelKey, model)              // 本轮模型名(工具据此判断自身能力)
 	/* 请求 id 也要带在 actx 上:宿主侧的压缩过程卡片(虚拟工具段)要按它发事件,
 	 * 前端的 chat:stream 处理器按 requestId 过滤 —— 缺了它压缩进度全被丢掉(黑箱)。 */
 	actx = context.WithValue(actx, RequestIdKey, req.RequestId)
+	runCtx := actx
+	actx = context.WithValue(runCtx, ModelKey, model)
 	// 本轮模型能否直接看图:决定 view_image 走「附图进上下文」还是「转调读图模型」
 	actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
 
@@ -425,11 +470,8 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	// 它们同样占用上下文窗口。若只按「消息」估算,阈值判定会严重偏乐观
 	// (工作区 MEMORY.md / AGENTS.md 很大时稳定前缀可达数万 token),
 	// 表现为「进度条已过压缩阈值,却迟迟不触发压缩,直到超上限报错」。
-	if schemaNeedsCompact(tools, ctxLimit) {
-		SetCompactToolSchemas(true)
-		tools = host.ToolSchemas(disabled, model)
-	} else {
-		SetCompactToolSchemas(false)
+	if SchemaNeedsCompact(tools, ctxLimit) {
+		tools = host.ToolSchemas(disabled, model, true)
 	}
 	if review != nil {
 		review.setTools(tools)
@@ -440,9 +482,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	// 会跟着 ContextOverrides / 模型切换更新,不再一直沿用请求开始时的快照。
 	maxOutputTokens := req.MaxOutputTokens
 	reservedOutput := resolveOutputReserve(maxOutputTokens)
-	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
+	var calibration tokenCalibration
+	msgBudget := computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, calibration.bias())
 	// 压缩阈值(%):请求快照为初值,每轮经宿主重读最新设置覆盖(见 contextOverrides.apply)。
 	thresholdPct := cfg.CompressThreshold
+	base := contextOverrides{ctxLimit, maxOutputTokens, thresholdPct}
 
 	ctxLogRequest(req, model, ctxLimit, fixedTokens, reservedOutput, msgBudget, thresholdPct, textFingerprint(system))
 	var totalUsage Usage
@@ -465,6 +509,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	hasOpenThink := false
 	lastTextSeg := ""
 	hasOpenText := false
+	// 本次模型尝试已发往前端的段 id(think/text 段 id 与工具 callId):
+	// 尝试失败作废时整体回滚,否则半截内容会残留在气泡里并进入后续历史(见 rollbackAttempt)。
+	var attemptSegs []string
 	markFirstResp := func() {
 		if firstResp.IsZero() {
 			firstResp = time.Now()
@@ -476,7 +523,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	// 本请求内「工具名 + 参数」指纹出现次数(埋点用,见 ctxLogToolCall)。
 	toolSeen := map[string]int{}
 
-	// 上下文超限自救是否已用过(整个 Run 只用一次,见 err 处理处的 forced 分支)
+	// 上下文超限自救是否已用过(连续错误只恢复一次,见 err 处理处的 forced 分支)
 	overflowRecovered := false
 	// 逐轮记录「本轮开始时 messages 的长度」:旧工具结果微压缩靠它划出
 	// 「最近 K 轮」的边界(见 microcompact.go)。历史消息全在 roundMsgStart[0] 之前,
@@ -524,6 +571,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			return
 		}
 		messages = append(messages, map[string]any{"role": "user", "content": note})
+	} else if gate == nil && len(req.LoopGuides) > 0 {
+		// 普通模式也会在「继续」时传入气泡已接收的引导。它们不属于工具段，
+		// resumeHistory 不会展开；验收模式则已由 gate.resume 一并恢复。
+		note := "[恢复中断前已收到的用户引导，按原顺序]\n" + strings.Join(req.LoopGuides, "\n\n")
+		messages = MergeAdjacentUsers(append(messages, map[string]any{"role": "user", "content": note}))
 	}
 	for round := 0; ; round++ {
 		if review != nil && review.shouldStop() {
@@ -535,27 +587,41 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// (工具循环可能跑很久,不能等整条回复结束才生效)。模型一变就必须同步刷新
 		// 预算口径与工具 schema —— 沿用旧模型的窗口会把新模型撑爆,工具的自身能力
 		// 说明(view_image 附图还是转调读图模型)也会跟着错。
+		prevModel, prevLimit := model, ctxLimit
 		if switched := host.CurrentModel(req.ConvId); switched != "" && switched != model {
-			prevModel := model
 			model = switched
-			tools = host.ToolSchemas(disabled, model)
+			base.inputLimit, base.outputLimit = ResolveContextLimit(model), 0
+			calibration = tokenCalibration{}
+			guard.reset()
+		}
+		in, out, th := host.ContextOverrides(model)
+		ctxLimit, maxOutputTokens, thresholdPct = base.resolve(model, contextOverrides{in, out, th})
+		reservedOutput = resolveOutputReserve(maxOutputTokens)
+		if prevModel != model || prevLimit != ctxLimit {
+			lastPromptTokens, lastPromptMsgCount = 0, 0
+			// 工具描述精简档位随窗口重算:模型切换或用户改了输入上下文都会改变窗口,
+			// 旧的档位不能沿用 —— 窗口变小后 schema 固定开销占比可能超线就该精简,
+			// 窗口变大则恢复完整描述。先按完整 schema 重判,再取对应档位的 schema。
+			tools = host.ToolSchemas(disabled, model, false)
+			if SchemaNeedsCompact(tools, ctxLimit) {
+				tools = host.ToolSchemas(disabled, model, true)
+			}
+			if review != nil {
+				review.setTools(tools)
+			}
 			fixedTokens = estimateTextTokens(system) + EstimateToolSchemasTokens(tools)
-			actx = context.WithValue(actx, ModelKey, model)
+			actx = context.WithValue(runCtx, ModelKey, model)
 			actx = context.WithValue(actx, VisionCapableKey, slices.Contains(cfg.VisionModels, model))
-			// 窗口是模型自身的属性:新模型在设置里配了窗口/输出上限就用它,否则按
-			// 内置窗口表取新模型自己的窗口(与前端同一张表),绝不沿用旧模型的值
-			// (旧窗口更大时会直接超出新模型上限,反之会过早压缩)。
-			ctxLimit = ResolveContextLimit(model)
-			// 旧模型的输出上限不能沿用到新模型:新模型未单独配置时不下发 max_tokens
-			maxOutputTokens = 0
-			reservedOutput = resolveOutputReserve(maxOutputTokens)
-			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
+		}
+		msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, calibration.bias())
+		if prevModel != model {
 			host.Emit(StreamEvent{Kind: "model_switched", ConvId: req.ConvId, RequestId: req.RequestId,
 				Model: model, Content: fmt.Sprintf("已切换模型:%s → %s", prevModel, model)})
 		}
 		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
 		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
 		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
+			guard.reset()
 			if gate != nil {
 				for _, g := range gs {
 					gate.guidance = append(gate.guidance, g.text)
@@ -592,17 +658,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
 		// 供微压缩水位线与埋点使用。
-		realInput := RealInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
-		// 每轮重读「输入上下文 / 输出上限 / 压缩阈值」的最新设置:用户在长工具循环
-		// 进行中调整后立即生效,不再沿用请求开始时的快照(否则窗口改大了还会按旧
-		// 窗口的阈值线反复压缩)。返回值 <= 0 的项沿用请求解析值。
-		if oIn, oOut, oTh := host.ContextOverrides(model); oIn > 0 || oOut > 0 || oTh > 0 {
-			ctxLimit, reservedOutput, thresholdPct = (contextOverrides{oIn, oOut, oTh}).apply(ctxLimit, reservedOutput, thresholdPct)
-			if oOut > 0 {
-				maxOutputTokens = oOut
-			}
-			msgBudget = computeMsgBudget(ctxLimit, fixedTokens, reservedOutput, TokenEstimateBias())
-		}
+		realInput := calibration.realInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
 		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
 		thresholdTokens := int(float64(ctxLimit) * thresholdPct / 100)
 		// 微压缩水位线的防呆下限(窗口的 10%):用户把阈值调到极低时,清理会退化成
@@ -653,7 +709,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 超过即强制压缩一次,避免上游返回 context length 错误。
 		estMsgs := EstimateMessagesTokens(messages)
 		estInput := estMsgs + fixedTokens
-		estThreshold := resolveEstThreshold(thresholdTokens, TokenEstimateBias())
+		estThreshold := resolveEstThreshold(thresholdTokens, calibration.bias())
 		overThreshold := estInput > estThreshold
 		overBudget := estMsgs > msgBudget
 		if overThreshold || overBudget {
@@ -690,15 +746,24 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					Silent:       true})
 			}
 		}
+		// 摘要可能不足以回到预算内。只额外清理当前批次之前的旧结果,
+		// 保留刚得到的工具证据;估算仍偏高时由服务端判定,不循环生成摘要。
+		if estMsgs > msgBudget {
+			end := len(messages)
+			for end > 0 && (messages[end-1]["role"] == "tool" || messages[end-1]["role"] == "user") {
+				end--
+			}
+			if n, saved := pruneOldToolResults(messages, end, 1); n > 0 {
+				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
+				estMsgs = EstimateMessagesTokens(messages)
+				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
+					Content: fmt.Sprintf("仍超发送预算，已进一步清理 %d 条旧工具结果", n), Silent: true})
+			}
+		}
 		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器。
 		// 复用上面的 estMsgs:没有压缩时它就是同一份输入的估算结果,
 		// 重算一遍只是白烧 CPU(20 万字符量级时单次数百微秒~毫秒)。
 		estForCall := estMsgs + fixedTokens
-		// 记录上下文压力(0~1):宿主据此缩放工具结果回填的预览长度,
-		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
-		if msgBudget > 0 {
-			SetContextPressure(float64(estForCall-fixedTokens) / float64(msgBudget))
-		}
 		// 请求体体积护栏:附图以 base64 data URI 内联在消息里,token 估算按固定值
 		// 计完全看不见这层体积(一张 1.5MB 截图 ≈ 2MB 请求体),只有真实序列化才知道。
 		// 即便「媒体只活一轮」已生效,单轮内并行调用多个截图/读图工具也可能一次塞进
@@ -713,34 +778,50 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					before = PayloadBytes(messages)
 				}
 				if trimmed > 0 {
+					estMsgs = EstimateMessagesTokens(messages)
+					estForCall = estMsgs + fixedTokens
 					ctxLogMediaTrim(req, round, trimmed, before)
 					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed), Silent: true})
 				}
 			}
 		}
+		// 记录上下文压力(0~1):宿主据此缩放工具结果回填的预览长度,
+		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
+		// 压力随 actx 传递(请求级),不写包级全局量:并发的协同 agent / 验收会话
+		// 各有各的压力,不会互相把对方的回填量压短。
+		pressure := 0.0
+		if msgBudget > 0 {
+			pressure = clampPressure(float64(estMsgs) / float64(msgBudget))
+		}
+		actx := WithContextPressure(actx, pressure) // 本轮局部派生,不能逐轮嵌套
 		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
 		// 指数退避后重试同一轮;全部失败才上报错误退出。
 		var resp *Resp
 		var err error
 		attemptsMade := 0 // 本轮实际发起的模型调用次数(含失败尝试),失败埋点用
-		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens, realInput)
-		host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: ContextPressure()})
+		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens, realInput, pressure)
+		host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: pressure})
+		// rollbackAttempt 撤回本次失败尝试已推送的段(思考/正文/工具占位),并清掉段状态。
+		// 只在该尝试真正作废时调用:重试、超限重试、最终失败;用户主动停止与
+		// finish_reason=length 保留已生成内容(前者是用户选择,后者要用户调高上限后继续)。
+		rollbackAttempt := func() {
+			if len(attemptSegs) > 0 {
+				host.Emit(StreamEvent{Kind: "rollback", ConvId: req.ConvId, RequestId: req.RequestId,
+					SegIds: attemptSegs, Round: round})
+				attemptSegs = nil
+			}
+			lastThinkSeg, lastTextSeg = "", ""
+			hasOpenThink, hasOpenText = false, false
+		}
 		for attempt := 0; ; attempt++ {
 			if attempt > 0 {
 				if ctx.Err() != nil {
 					return // 用户停止
 				}
-				// 收尾上次失败尝试残留的思考/正文段,重试内容以新段呈现
-				if hasOpenThink {
-					host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastThinkSeg, Round: round})
-					hasOpenThink = false
-				}
-				if hasOpenText {
-					host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
-					hasOpenText = false
-				}
-				lastThinkSeg, lastTextSeg = "", ""
+				// 上次失败尝试的残留段整体回滚(失败前可能已吐出半截思考/正文/工具占位),
+				// 重试内容以新段呈现,不与失败尝试混在同一气泡或历史里
+				rollbackAttempt()
 				host.Emit(StreamEvent{Kind: "model_retry", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("模型调用失败(%v),正在重试(%d/%d)", err, attempt, modelRetryMax)})
 				// 可取消退避:等待期间用户停止则立即返回
@@ -754,6 +835,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			}
 			attStart := time.Now()
 			attemptsMade = attempt + 1
+			attemptSegs = nil       // 新尝试重新记账,回滚只涉及本次尝试产生的段
 			attFirstMs := int64(-1) // 本次尝试首字延迟(负数 = 全程没收到任何增量)
 			attThink, attText, attTools := 0, 0, 0
 			/* 工具参数增量按批节流上报(前端只用来给「本次请求速度」计数,
@@ -785,6 +867,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 						host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastThinkSeg = segId
 						hasOpenThink = true
+						attemptSegs = append(attemptSegs, segId)
 					}
 					host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 				},
@@ -804,6 +887,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 						host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
 						lastTextSeg = segId
 						hasOpenText = true
+						attemptSegs = append(attemptSegs, segId)
 					}
 					host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
 				},
@@ -812,8 +896,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					markFirstResp()
 					markAtt()
 					attTools++
+					callId := fmt.Sprintf("%s-%d-%d", callPrefix, round, index)
+					attemptSegs = append(attemptSegs, callId)
 					host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-						CallId: fmt.Sprintf("%s-%d-%d", callPrefix, round, index), Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
+						CallId: callId, Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
 				},
 				// 工具参数增量:前端拿它把参数算进「本次请求速度」的分子。
 				// 参数是模型输出的大头之一(write 整文件正文、长 JSON),不算进去
@@ -870,53 +956,65 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				return
 			}
 			// 上下文超限自救:估算没到阈值、上游却判定超窗(用户填的窗口偏大/网关裁剪),
-			// 强制压缩到目标 50% 后重试同一轮。整个 Run 只自救一次,避免反复空转。
+			// 强制压缩到目标 50% 后重试同一轮。成功响应前只自救一次,避免反复空转。
 			// Compact 的目标是 ctxLimit×60%,故传 5/6 的消息预算即压到 50%。
 			if !overflowRecovered && IsContextOverflowError(err) {
 				overflowRecovered = true
+				// 超限尝试若已吐出半截内容(罕见:网关中途报超窗)也一并回滚
+				rollbackAttempt()
 				forced := msgBudget * 5 / 6
 				ctxOverflow := WithCompactReason(WithCompactRound(actx, round), "overflow")
-				ctxLogOverflow(req, round, true)
+				beforeRecovery := EstimateMessagesTokens(messages)
 				if removed, covered, summary := host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息后重试", removed),
+						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息", removed),
 						Summary:      summary,
 						CoveredCount: covered,
 						Silent:       true})
-					continue
+					if EstimateMessagesTokens(messages) < beforeRecovery {
+						ctxLogOverflow(req, round, true)
+						continue
+					}
 				}
 				// R14 兜底:压缩一条也没删掉(整段对话就是一个超长单回合,没有可整块
 				// 移除的旧回合)时,退回强制 microcompact —— 把旧工具结果正文全面占位化
 				// (连最近轮次也清,宁可牺牲原文也不能让本轮直接 400 失败),再重试同一轮。
-				// 这不是「压缩」而是「抢救」:request 只会有这一次。
+				// 这不是「压缩」而是「抢救」:连续错误只抢救一次。
 				if pruned, saved := pruneOldToolResults(messages, len(messages), 1); pruned > 0 {
 					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
 					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
 					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)后重试", pruned, saved), Silent: true})
-					continue
+						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)", pruned, saved), Silent: true})
+					if EstimateMessagesTokens(messages) < beforeRecovery {
+						ctxLogOverflow(req, round, true)
+						continue
+					}
 				}
 				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」,
 				// 同时落一条 recovered=false 的埋点,便于事后统计「超窗且无法自救」的发生率。
 				ctxLogOverflow(req, round, false)
-				msg := "上下文超出模型窗口,且已无可压缩内容(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
+				msg := "上下文超出模型窗口,且已无可压缩内容或压缩后输入未缩小(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
 				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
 				return
 			}
+			// 重试耗尽(或被判定为不可重试):最后一次失败尝试的半截内容同样回滚,
+			// 不让它留在气泡里冒充回复或混进后续上下文
+			rollbackAttempt()
 			e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
 			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
 			return
 		}
+		overflowRecovered = false
 		// 用真实 usage 校准估算器:本轮实际发送量的估算 vs prompt_tokens。
 		// 带图请求跳过(图片按固定估值计,与真实差异过大,会污染校准)。
 		if !hasVisionContent(messages) {
-			CalibrateTokenEstimate(estForCall, resp.Usage.PromptTokens)
+			calibration.calibrate(estForCall, resp.Usage.PromptTokens)
 		}
 		// 记录本轮真实输入量与「本次请求实际发送的消息条数」,作为下一轮真实口径的基准
 		// (见 RealInputTokens)。带图轮次照常沿用:图片按固定估值计入 prompt_tokens,
-		// 只会让下一轮水位略偏高,方向安全(宁可早清,不会漏清)。
+		// 工具附图在成功后被占位,届时再清掉失效基准。
 		lastPromptTokens = resp.Usage.PromptTokens
 		lastPromptMsgCount = len(messages)
 		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为一行占位,
@@ -925,6 +1023,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
 		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
 			messages[pendingVisionIdx] = visionImagePlaceholder()
+			lastPromptTokens, lastPromptMsgCount = 0, 0
 			pendingVisionIdx = -1
 			pendingImages = nil
 		}
@@ -1052,23 +1151,25 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		assistantMsg["tool_calls"] = tcs
 		messages = append(messages, assistantMsg)
 
-		// 逐个执行工具(事件 CallId 用 stream-<round>-<idx>;发给模型的 tool_call_id 用真实 tc.ID)
+		// 逐个执行工具(事件 CallId 用 stream-<round>-<idx>;发给模型的 tool_call_id 用真实 tc.ID,
+		// 缺失/重复的已由 StreamLLM 的 normalizeToolCallIDs 合成唯一 id)
 		// roundResults 收集本轮各工具的结果文本,供循环检测判断「结果是否也完全一致」。
 		roundResults := make([]string, 0, len(resp.ToolCalls))
 		// 本轮耗时分段:工具自身执行 vs 权限确认等待(见 ctxLogRoundEnd)
 		var roundToolMs, roundAskMs int64
 		// 同轮只读工具并行预取:见 agent/parallel.go。事件与消息仍由下面的循环
-		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。
-		prefetched := map[string]chan prefetchResult{}
+		// 按 calls 顺序产生,快的先启动但结果按原顺序回填。结果通道按下标索引
+		// (不按模型给的 tool_call.id,空/重复 id 会串结果,见 normalizeToolCallIDs)。
+		prefetched := map[int]chan prefetchResult{}
 		for idx, tc := range resp.ToolCalls {
 			if ctx.Err() != nil || (review != nil && review.shouldStop()) {
 				return
 			}
 			// 只预取「从当前调用开始、连续的一段」只读调用:前面的写/命令
 			// 已经按顺序执行完,不会让后面的 read 抢到它前面。
-			if _, ok := prefetched[tc.ID]; !ok && parallelSafeTool(tc.Function.Name) {
-				for id, ch := range prefetchReadOnly(host, actx, callPrefix, req.RequestId, round, resp.ToolCalls[idx:], cfg, disabled, idx) {
-					prefetched[id] = ch
+			if _, ok := prefetched[idx]; !ok && parallelSafeTool(tc.Function.Name) {
+				for i, ch := range prefetchReadOnly(host, actx, callPrefix, req.RequestId, round, resp.ToolCalls[idx:], cfg, disabled, idx) {
+					prefetched[i] = ch
 				}
 			}
 			callId := fmt.Sprintf("%s-%d-%d", callPrefix, round, idx)
@@ -1178,16 +1279,19 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			imageStart := len(roundImages)
 			var result string
 			var err error
-			if ch, ok := prefetched[tc.ID]; ok {
-				// 已并发预取:直接取结果(可能早已完成);耗时按预取实测记,
-				// 主循环这一段只剩「等最慢的那个」,不再线性叠加。
+			// execMs 只记工具自身的真实执行耗时:预取路径取预取 goroutine 的实测值
+			// (pr.ms),不能拿主循环读 channel 的残余等待冒充——那会让最慢的那几个
+			// read/grep 在埋点里显示成「执行很快」,把耗时错误归因到模型头上。
+			var execMs int64
+			if ch, ok := prefetched[idx]; ok {
 				pr := <-ch
 				result, err = pr.result, pr.err
+				execMs = pr.ms
 			} else {
 				result, err = host.ExecuteTool(toolCtx, toolName, argsRaw)
+				execMs = time.Since(execStart).Milliseconds()
 			}
 			tCancel()
-			execMs := time.Since(execStart).Milliseconds()
 			askMs := execStart.Sub(toolStart).Milliseconds()
 			roundToolMs += execMs
 			roundAskMs += askMs
@@ -1221,7 +1325,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				gate.record(toolName, string(argsRaw), feedText, err)
 				_ = gate.save()
 			}
-			feedContent, _ := host.FeedResult(req.ConvId, toolName, argsRaw, feedText, err)
+			feedContent, _ := host.FeedResult(toolCtx, req.ConvId, toolName, argsRaw, feedText, err)
 			feedContent = evidencePrefix + feedContent
 			messages = append(messages, map[string]any{
 				"role": "tool", "tool_call_id": tc.ID, "content": feedContent,
@@ -1237,6 +1341,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			// 否则新消息会顶掉待降级下标,旧图就永久留在上下文里了。
 			if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
 				messages[pendingVisionIdx] = visionImagePlaceholder()
+				lastPromptTokens, lastPromptMsgCount = 0, 0
 				pendingVisionIdx = -1
 				pendingImages = nil
 			}

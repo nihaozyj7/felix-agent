@@ -36,21 +36,22 @@ func TestSchemaNeedsCompact(t *testing.T) {
 		{"无工具不精简", nil, 128000, false},
 	}
 	for _, c := range cases {
-		if got := schemaNeedsCompact(c.tools, c.ctxLimit); got != c.want {
-			t.Errorf("%s: schemaNeedsCompact = %v, want %v", c.name, got, c.want)
+		if got := SchemaNeedsCompact(c.tools, c.ctxLimit); got != c.want {
+			t.Errorf("%s: SchemaNeedsCompact = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
-// TestCompactToolSchemasSwitch 开关状态可读写。
-func TestCompactToolSchemasSwitch(t *testing.T) {
-	defer SetCompactToolSchemas(false)
-	SetCompactToolSchemas(true)
-	if !CompactToolSchemas() {
-		t.Fatal("应为开启")
-	}
-	SetCompactToolSchemas(false)
-	if CompactToolSchemas() {
-		t.Fatal("应为关闭")
+// TestSchemaNeedsCompactIsPure 同一组输入反复判定结果不变、无跨请求状态:
+// 精简档位是局部决定,不能像旧包级开关那样被另一个窗口/请求的判定残留影响。
+func TestSchemaNeedsCompactIsPure(t *testing.T) {
+	tools := bigSchema(10, 2000)
+	for i := 0; i < 3; i++ {
+		if SchemaNeedsCompact(tools, 128000) != true {
+			t.Fatal("小窗口应判定精简")
+		}
+		if SchemaNeedsCompact(tools, 400000) != false {
+			t.Fatal("大窗口不应判定精简")
+		}
 	}
 }

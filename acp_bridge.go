@@ -58,8 +58,21 @@ type acpSession struct {
 	canceled bool
 	// lastAssistant 本轮已流出的正文(下一轮作为 assistant 历史回传)
 	lastAssistant string
-	allow         map[string]bool // 用户选过 allow_always 的工具名
-	client        acp.Client      // 本轮所属客户端(工具授权要回问它)
+	// textBySeg / textOrder 本轮正文按段累积(段 id → 文本,到达顺序);
+	// rollback 事件按段 id 移除失败尝试的正文,不让它混进上一行的历史。
+	textBySeg map[string]string
+	textOrder []string
+	allow     map[string]bool // 用户选过 allow_always 的工具名
+	client    acp.Client      // 本轮所属客户端(工具授权要回问它)
+}
+
+// assistantTextLocked 按段到达顺序拼回本轮正文(调用方须持有 s.mu)。
+func (s *acpSession) assistantTextLocked() string {
+	var b strings.Builder
+	for _, id := range s.textOrder {
+		b.WriteString(s.textBySeg[id])
+	}
+	return b.String()
 }
 
 // acpHost 实现 acp.Agent:会话管理 + 一轮对话 + 取消。
@@ -393,6 +406,8 @@ loop:
 		s.history = append(s.history, ChatMsg{Role: "assistant", Content: s.lastAssistant})
 	}
 	s.lastAssistant = ""
+	s.textBySeg = nil
+	s.textOrder = nil
 	s.mu.Unlock()
 
 	switch {
@@ -427,9 +442,16 @@ func (h *acpHost) handleEvent(s *acpSession, c acp.Client, ev StreamEvent) (stri
 	case "text_delta":
 		h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentMessage,
 			Content: acp.TextContent{Type: "text", Text: ev.Delta}})
-		// 记下本轮正文,作为下一轮的历史
+		// 记下本轮正文(按段累积),作为下一轮的历史
 		s.mu.Lock()
-		s.lastAssistant += ev.Delta
+		if s.textBySeg == nil {
+			s.textBySeg = map[string]string{}
+		}
+		if _, ok := s.textBySeg[ev.SegId]; !ok {
+			s.textOrder = append(s.textOrder, ev.SegId)
+		}
+		s.textBySeg[ev.SegId] += ev.Delta
+		s.lastAssistant = s.assistantTextLocked()
 		s.mu.Unlock()
 	case "think_delta":
 		h.update(c, s.id, acp.MessageChunk{SessionUpdate: acp.UpdateAgentThought,
@@ -464,13 +486,40 @@ func (h *acpHost) handleEvent(s *acpSession, c acp.Client, ev StreamEvent) (stri
 		}}
 		h.update(c, s.id, tc)
 	case "context_compacted":
-		// 摘要与覆盖条数回写:下一轮不再把同样的旧对话重新压一遍
-		if ev.Summary != "" && ev.CoveredCount > 0 {
+		// 摘要与覆盖条数各自独立回写:下一轮不再把同样的旧对话重新压一遍。
+		// 摘要生成失败时 Summary 为空但 CoveredCount 仍有效(那段历史已丢弃);
+		// 从前要求两者同时非空才回写,这样的压缩等于没记账,下一轮又重复压一次。
+		// 覆盖条数为 0 的纯提示(正在压缩… / 仅清理工具结果)不推进计数。
+		if ev.CoveredCount > 0 {
 			s.mu.Lock()
-			s.summary = ev.Summary
+			if ev.Summary != "" {
+				s.summary = ev.Summary
+			}
 			s.covered += ev.CoveredCount
 			s.mu.Unlock()
 		}
+	case "rollback":
+		// 失败尝试回滚:被撤回的正文段不再计入历史,也不参与终态补齐。
+		// 已经推给 ACP 客户端的增量收不回来(协议没有撤回),但会话历史必须干净。
+		s.mu.Lock()
+		if len(ev.SegIds) > 0 {
+			drop := make(map[string]bool, len(ev.SegIds))
+			for _, id := range ev.SegIds {
+				drop[id] = true
+			}
+			for id := range drop {
+				delete(s.textBySeg, id)
+			}
+			kept := s.textOrder[:0]
+			for _, id := range s.textOrder {
+				if !drop[id] {
+					kept = append(kept, id)
+				}
+			}
+			s.textOrder = kept
+			s.lastAssistant = s.assistantTextLocked()
+		}
+		s.mu.Unlock()
 	case "done":
 		// done 事件里是全部轮次正文的拼接;单段增量已实时推过,这里只收尾。
 		// 若模型一个增量都没流(极端情况),用 done.Content 补齐。

@@ -191,7 +191,7 @@ func TestFeedResult(t *testing.T) {
 		if c.err {
 			err = errors.New("命令执行失败")
 		}
-		feed, path := app.feedResult(convId, c.tool, json.RawMessage(c.args), result, err)
+		feed, path := app.feedResult(context.Background(), convId, c.tool, json.RawMessage(c.args), result, err)
 		if (path != "") != c.wantPath {
 			t.Errorf("%s: 落盘 path=%q, wantPath=%v", c.name, path, c.wantPath)
 		}

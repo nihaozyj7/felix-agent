@@ -1429,6 +1429,12 @@ const sendPrompt = (
         if (b.limit > 0) ctxBudgets.value = { ...ctxBudgets.value, [ev.convId || convId]: b };
         break;
       }
+      case 'rollback':
+        player.endRequest();
+        /* agent:一次流式尝试失败(重试/超限重试/最终失败)后回滚该次已推送的段:
+         * 半截思考/正文/工具占位整段移除,不再混进成功尝试的内容与后续历史。 */
+        player.feed(ev);
+        break;
       case 'model_retry':
         /* agent:模型调用失败(网络波动等),正在自动重试。失败的这一次尝试作废,
          * 气泡右下角的请求速度跟着收口(读数保持到重试的请求测出新值)。 */
@@ -1436,6 +1442,7 @@ const sendPrompt = (
         player.endRequest();
         break;
       case 'model_switched':
+        if (ev.model) player.switchModel(ev.model);
         /* agent:工具循环进行中切换的模型已在下一次请求生效 */
         toastMsg(ev.content || '已切换模型,下一次请求生效');
         break;
@@ -1450,8 +1457,12 @@ const sendPrompt = (
          * 摘要为空表示这段历史已无摘要可复用,沿用旧摘要(可能也是空)。 */
         if (typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
           compactedCount += ev.coveredCount;
+          /* 同一任务内可能多次压缩:摘要为空(生成失败 / 仅清理工具结果)时的回退
+           * 必须取对话当前已生效的摘要,不能用请求开始时的 compacted 快照 ——
+           * 否则上一次压缩刚写回的摘要会被更旧的版本盖掉(过期摘要回退)。 */
+          const latest = chat.value.conversations.find((c) => c.id === convId)?.compacted?.summary;
           patchConv(convId, {
-            compacted: { summary: ev.summary || compacted?.summary || '', count: compactedCount },
+            compacted: { summary: ev.summary || latest || '', count: compactedCount },
           });
         }
         break;
