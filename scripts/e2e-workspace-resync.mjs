@@ -19,19 +19,20 @@
  *   wails build -o felix-verify  然后改名为 felix-verify.exe
  *   node scripts/e2e-workspace-resync.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exePath = pickVerifyExe();
 const failures = [];
 
 /** 只读界面,不做任何点击:这一屏的三处信息就是全部断言对象 */
@@ -47,41 +48,30 @@ const probeJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-resync-'));
-const felixDir = path.join(appData, 'Felix');
-const pageLog = [];
-let server = null;
+checkInject(probeJS);
+
+const dir = await makeAppData('felix-resync-', { dirs: ['uistate', 'workspace'] });
+const { appData } = dir;
+let sink = null;
 
 async function runOnce() {
-  const exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: probeJS.replace('{PORT}', String(server.port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const run = launchApp(exePath, {
+    appData,
+    selftestJS: injectPage(probeJS, sink.port),
+    stderr: (d) => console.log(`[stderr] ${d.slice(0, 300)}`),
   });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => console.log(`[stderr] ${String(d).slice(0, 300)}`));
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.startsWith('p ') && l.includes('done'))) await sleep(400);
+  await sink.waitFor((l) => l.startsWith('p ') && l.includes('done'), '页面 done', 90000).catch(() => {});
   await sleep(800);
-  try {
-    spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-  } catch {
-    /* ignore */
-  }
+  await run.kill();
   await sleep(1200);
 }
 
 try {
-  const uistateDir = path.join(felixDir, 'uistate');
-  const wsRoot = path.join(felixDir, 'workspace');
-  await mkdir(uistateDir, { recursive: true });
-  await mkdir(wsRoot, { recursive: true });
-
   const convId = 'id-1796897077657-3';
   /* 后端登记(user 打开的文件夹):它就是这一屏的唯一真相 */
   const wsPath = path.join(appData, 'proj', 'resync-ws-target');
   await mkdir(wsPath, { recursive: true });
-  await writeFile(path.join(wsRoot, 'index.json'), JSON.stringify({ workspaces: { [convId]: wsPath } }, null, 2));
+  await dir.write('workspace/index.json', { workspaces: { [convId]: wsPath } });
 
   /* UI 索引:刻意**不带 workspace**(复现字段丢失后的现场)。
    * 文件名 = <净化 key>_<crc32(key)>.json,见 uistate.go 的 uiStateFilePath;
@@ -92,45 +82,24 @@ try {
     ],
     activeId: convId,
   };
-  await writeFile(
-    path.join(uistateDir, 'wrc-chat-index-v1_1cccedbd.json'),
-    JSON.stringify({ key: 'wrc-chat-index-v1', value: JSON.stringify(index) })
-  );
+  await dir.write('uistate/wrc-chat-index-v1_1cccedbd.json', { key: 'wrc-chat-index-v1', value: JSON.stringify(index) });
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: 'http://127.0.0.1:1/v1',
-        apiKey: 'test-key',
-        defaultModel: 'deepseek-flash',
-        models: ['deepseek-flash'],
-        theme: 'dark',
-        startMode: 'last',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    defaultModel: 'deepseek-flash',
+    models: ['deepseek-flash'],
+    theme: 'dark',
+    startMode: 'last',
+  });
   console.log(`隔离数据目录: ${appData}`);
   console.log(`后端登记的工作区: ${wsPath}`);
 
-  const { createServer } = await import('node:http');
-  const srv = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    console.log(`[page] ${body.slice(0, 400)}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  server = srv;
-  server.port = srv.address().port;
-
+  sink = await startSink();
   await runOnce();
 
-  const status = (pageLog.find((l) => l.startsWith('p status=')) || '').replace('p status=', '').trim();
-  const groupsRaw = (pageLog.find((l) => l.startsWith('p groups=')) || '').replace('p groups=', '').trim();
+  const status = (sink.lines.find((l) => l.startsWith('p status=')) || '').replace('p status=', '').trim();
+  const groupsRaw = (sink.lines.find((l) => l.startsWith('p groups=')) || '').replace('p groups=', '').trim();
   let groups = [];
   try {
     groups = JSON.parse(groupsRaw);
@@ -151,14 +120,8 @@ try {
     if (groups.includes('应用自建的临时工作区')) failures.push('对话被误判成临时对话(出现了「临时对话」组)');
   }
 } finally {
-  if (server) server.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

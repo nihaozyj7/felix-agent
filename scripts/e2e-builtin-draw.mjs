@@ -13,21 +13,20 @@
  *   copy build\bin\felix.exe build\bin\felix-verify.exe
  *   node scripts/e2e-builtin-draw.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import {
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exePath = pickVerifyExe();
 const failures = [];
-
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: 'e2e ' + String(m) }); } catch (e) {} };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -74,54 +73,38 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-builtin-draw-'));
-const felixDir = path.join(appData, 'Felix');
-const pageLog = [];
-let server = null;
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-builtin-draw-', {
+  settings: {
+    apiServer: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    defaultModel: 'deepseek-flash',
+    models: ['deepseek-flash'],
+    theme: 'dark',
+  },
+});
+const { appData } = dir;
+let run = null;
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  const settingsPath = path.join(felixDir, 'settings.json');
-  await writeFile(
-    settingsPath,
-    JSON.stringify(
-      { apiServer: 'http://127.0.0.1:1/v1', apiKey: 'test-key', defaultModel: 'deepseek-flash', models: ['deepseek-flash'], theme: 'dark' },
-      null,
-      2
-    )
-  );
+  const settingsPath = dir.path('settings.json');
   console.log(`隔离数据目录: ${appData}`);
 
-  const { createServer } = await import('node:http');
-  const srv = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    console.log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  server = srv;
-  server.port = srv.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  const exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(server.port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  run = launchApp(exePath, {
+    appData,
+    selftestJS: injectPage(injectJS, sink.port),
+    stderr: (d) => console.log(`[stderr] ${d.slice(0, 300)}`),
   });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => console.log(`[stderr] ${String(d).slice(0, 300)}`));
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.startsWith('e2e ') && l.includes('done'))) await sleep(400);
+  await sink.waitFor((l) => l.startsWith('e2e ') && l.includes('done'), '页面 done', 120000).catch(() => {});
   await sleep(500);
-  try {
-    spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-  } catch {
-    /* ignore */
-  }
+  await run.kill();
   await sleep(1200);
 
-  const joined = pageLog.filter((l) => l.startsWith('e2e ')).join(' | ');
+  const joined = sink.lines.filter((l) => l.startsWith('e2e ')).join(' | ');
   if (!/分组存在=true 未填密钥文案=true/.test(joined)) failures.push(`分组未正确显示:「未配置密钥」缺失:${joined}`);
   if (!/初始draw状态=absent/.test(joined)) failures.push(`未填密钥时不应有 draw 状态:${joined}`);
   if (!/填密钥后 GetConfig=sk-e2e-draw draw=connected\/1/.test(joined)) failures.push(`填密钥后未自动接入 draw:${joined}`);
@@ -140,14 +123,9 @@ try {
   if (String(onDisk.drawAPIKey || '') !== '') failures.push(`清空后 settings.json 仍留有 drawAPIKey: ${String(onDisk.drawAPIKey).slice(0, 40)}`);
   if (raw.includes('sk-e2e-draw')) failures.push('绘图密钥不应以明文出现在 settings.json');
 } finally {
-  if (server) server.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

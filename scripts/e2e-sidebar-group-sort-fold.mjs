@@ -15,22 +15,21 @@
  *   wails build -o felix-verify
  *   node scripts/e2e-sidebar-group-sort-fold.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
+import {
+  sleep,
+  log,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exePath = pickVerifyExe();
 const failures = [];
-const log = (m) => console.log(m);
 const hhmm = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /** 预置数据:两个工作区,projA 有 7 个对话(验证折叠),projB 有 2 个(且最新一条比 projA 新)。
@@ -112,72 +111,38 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-sidebar-group-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
-const pageLog = [];
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-sidebar-group-', { dirs: ['uistate', 'conversations'] });
+const { appData } = dir;
+let run = null;
+let api = null;
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  await mkdir(path.join(felixDir, 'uistate'), { recursive: true });
-  await mkdir(path.join(felixDir, 'conversations'), { recursive: true });
-
-  await writeFile(
-    path.join(felixDir, 'uistate', 'seed.json'),
-    JSON.stringify({ key: 'wrc-chat-index-v1', value: JSON.stringify({ conversations: seedConvs, activeId: null }) })
-  );
+  await dir.write('uistate/seed.json', { key: 'wrc-chat-index-v1', value: JSON.stringify({ conversations: seedConvs, activeId: null }) });
 
   /* 假 OpenAI(本脚本不发请求,但设置里要有模型,启动才不提示未配置 key) */
-  const api = createServer((req, res) => {
-    res.writeHead(404).end();
-  });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const baseUrl = `http://127.0.0.1:${api.address().port}`;
+  api = await startMockApi(({ res }) => res.writeHead(404).end());
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${baseUrl}/v1`,
-        apiKey: 'test-key',
-        defaultModel: 'deepseek-flash',
-        models: ['deepseek-flash'],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: 'deepseek-flash',
+    models: ['deepseek-flash'],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.trim() === 'done')) await sleep(500);
+  await sink.waitFor((l) => l === 'done', '页面 done', 120000).catch((e) => log(e.message));
   await sleep(800);
 
-  const line = (pfx) => pageLog.find((l) => l.startsWith(pfx)) || '';
+  const line = (pfx) => sink.find(pfx);
   const parse = (pfx) => {
     const raw = line(pfx).slice(pfx.length).trim();
     try {
@@ -240,24 +205,11 @@ try {
     }
   }
 
-  api.close();
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (api) api.close();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

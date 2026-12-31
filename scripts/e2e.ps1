@@ -10,7 +10,7 @@
 #   pwsh scripts/e2e.ps1 guidance -ScriptArgs '--complete'
 #   pwsh scripts/e2e.ps1 -Group verify -KeepGoing     # 有脚本失败也继续跑完其余
 #
-# 为什么要有这个入口:脚本有 35 个,各自对产物/依赖的要求不一样(有的只认 felix-verify.exe,
+# 为什么要有这个入口:脚本有 36 个,各自对产物/依赖的要求不一样(有的只认 felix-verify.exe,
 # 有的只认 build/bin/felix.exe,有的根本不要 exe 而是起 vite dev server 渲染探针页),
 # 位置参数也只有 nav-rail(N / fit)和 guidance(--complete)两处。以前每次都得翻脚本头注释猜。
 # 这里把「哪个脚本要什么」收成一张表,跑之前先自检,缺东西的脚本直接跳过并说清补法,
@@ -87,6 +87,7 @@ $catalog = @(
   @{ n = 'workspace-resync'; g = 'verify'; exe = 'verify'; note = '' }
 
   # ---- delivery:只认 build/bin/felix.exe ----
+  @{ n = 'settings-tabs'; g = 'delivery'; exe = 'felix'; note = '设置七页懒加载、切回与弹窗重开' }
   @{ n = 'guidance'; g = 'delivery'; exe = 'felix'; note = '默认中途停止;要测自然结束加 -ScriptArgs ''--complete''' }
   @{ n = 'kill-recovery'; g = 'delivery'; exe = 'felix'; note = '中途 taskkill 强杀再重启;可用环境变量 FELIX_E2E_EXE 换产物' }
   @{ n = 'loop'; g = 'delivery'; exe = 'felix'; note = '主任务 + 复核闭环,含强杀重启' }
@@ -105,7 +106,7 @@ foreach ($f in $files) {
   }
 }
 
-# ---- 依赖自检(探针组要 vite / playwright / chrome-headless-shell,其余看 exe) ----
+# ---- 依赖自检(探针组要 vite / playwright-core / Edge,其余看 exe) ----
 $binDir = Join-Path $root 'build\bin'
 $verifyExe = @('felix-verify.exe', 'felix-verify') |
   ForEach-Object { Join-Path $binDir $_ } |
@@ -115,11 +116,7 @@ $felixExe = if ($env:FELIX_E2E_EXE -and (Test-Path $env:FELIX_E2E_EXE)) { $env:F
 $haveFelix = Test-Path $felixExe
 
 $viteOk = Test-Path (Join-Path $root 'frontend\node_modules\vite\bin\vite.js')
-$chromeOk = Test-Path (Join-Path $env:LOCALAPPDATA 'ms-playwright\chromium_headless_shell-1228\chrome-headless-shell-win64\chrome-headless-shell.exe')
-# 探针脚本是从 %APPDATA%\Felix\skills\motion-showreel\scripts\package.json 处 createRequire 解 playwright,
-# 所以这里按同一起点问 node 能不能解到,别自己猜目录。
-$pwScript = "const{createRequire}=require('node:module');const p=require('node:path');const b=p.join(process.env.APPDATA||'','Felix','skills','motion-showreel','scripts','package.json');try{createRequire(b).resolve('playwright');process.exit(0)}catch(e){process.exit(3)}"
-& node -e $pwScript 2>$null | Out-Null
+& node scripts/probeBrowser.mjs 2>$null | Out-Null
 $pwOk = ($LASTEXITCODE -eq 0)
 
 # 缺什么就用一个短标签表示(列表里跟在行尾),补法统一放在 $remedies 里列一次——
@@ -129,8 +126,7 @@ $remedies = [ordered]@{
   '缺 felix.exe'        = '缺 build/bin/felix.exe:先 wails build(只认 felix.exe 的是 delivery 组)'
   '缺产物'              = '缺 build/bin 下的 felix-verify(.exe) 与 felix.exe:先 wails build -o felix-verify 或 wails build'
   '缺 vite'             = '缺 frontend\node_modules\vite:先在 frontend 目录下 npm install'
-  '缺 playwright'       = 'playwright 解不到:探针脚本从 $env:APPDATA\Felix\skills\motion-showreel\scripts\package.json 起 createRequire,在那儿装 playwright'
-  '缺 chrome-headless'  = '缺 chrome-headless-shell:$env:LOCALAPPDATA\ms-playwright\chromium_headless_shell-1228\chrome-headless-shell-win64\chrome-headless-shell.exe'
+  '缺 playwright'       = '请在 frontend 执行 npm ci,并检查 FELIX_PROBE_BROWSER 路径'
 }
 
 function Get-MissingTag($entry) {
@@ -138,7 +134,6 @@ function Get-MissingTag($entry) {
     'none' {
       if (-not $viteOk) { return '缺 vite' }
       if (-not $pwOk) { return '缺 playwright' }
-      if (-not $chromeOk) { return '缺 chrome-headless' }
       return $null
     }
     'verify' { if (-not $verifyExe) { return '缺 felix-verify' }; return $null }

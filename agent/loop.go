@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 /* ---------------- 引擎常量与循环检测 ---------------- */
@@ -505,25 +504,16 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 	// 累积所有轮次的正文输出(每轮独立 text 段;最终 done 发送全文拼接)
 	var textParts []string
 	var thinkParts []string
-	lastThinkSeg := ""
-	hasOpenThink := false
-	lastTextSeg := ""
-	hasOpenText := false
-	// 本次模型尝试已发往前端的段 id(think/text 段 id 与工具 callId):
-	// 尝试失败作废时整体回滚,否则半截内容会残留在气泡里并进入后续历史(见 rollbackAttempt)。
-	var attemptSegs []string
-	markFirstResp := func() {
-		if firstResp.IsZero() {
-			firstResp = time.Now()
-		}
-	}
+	// 当前轮的段状态:本次模型尝试已发往前端的段 id(失败作废时整体回滚)与
+	// 思考/正文段开合(见 loop_model.go 的 streamSegs)。
+	segs := &streamSegs{}
 
 	// 循环检测:只有「完全重复」(连续同参数 + 同结果)才提示,见 loopGuard 注释。
 	guard := &loopGuard{}
 	// 本请求内「工具名 + 参数」指纹出现次数(埋点用,见 ctxLogToolCall)。
 	toolSeen := map[string]int{}
 
-	// 上下文超限自救是否已用过(连续错误只恢复一次,见 err 处理处的 forced 分支)
+	// 上下文超限自救是否已用过(连续错误只恢复一次,见 loop_model.go 的 modelCallPhase.run)
 	overflowRecovered := false
 	// 跨轮存活的压缩状态(微压缩轮次边界、真实输入水位基准、待降级附图),
 	// 维护逻辑见 loop_compaction.go。
@@ -658,13 +648,6 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		if ctx.Err() != nil {
 			return // 用户停止
 		}
-		// 每轮工具调用前闭合正文段
-		closeTextSeg := func() {
-			if hasOpenText {
-				host.Emit(StreamEvent{Kind: "text_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: lastTextSeg, Round: round})
-				hasOpenText = false
-			}
-		}
 		// 上下文预算检查与摘要压缩:每轮调用前由 roundCompactPhase 完成(见 loop_compaction.go)。
 		estMsgs := EstimateMessagesTokens(messages)
 		estThreshold := resolveEstThreshold(thresholdTokens, calibration.bias())
@@ -689,188 +672,24 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			pressure = clampPressure(float64(estMsgs) / float64(msgBudget))
 		}
 		actx := WithContextPressure(actx, pressure) // 本轮局部派生,不能逐轮嵌套
-		// 模型调用失败自动重试:网络波动/空闲超时等瞬时故障不直接中断任务,
-		// 指数退避后重试同一轮;全部失败才上报错误退出。
-		var resp *Resp
-		var err error
-		attemptsMade := 0 // 本轮实际发起的模型调用次数(含失败尝试),失败埋点用
 		ctxLogRound(req, round, len(messages), estMsgs, estForCall, msgBudget, len(tools), thresholdTokens-fixedTokens, estThreshold-fixedTokens, realInput, pressure)
 		host.Emit(StreamEvent{Kind: "ctx_budget", ConvId: req.ConvId, RequestId: req.RequestId, Model: model, CtxLimit: ctxLimit, CtxFixed: fixedTokens, CtxBudget: msgBudget, CtxTrigger: thresholdTokens, CtxEst: estMsgs, CtxPressure: pressure})
-		// rollbackAttempt 撤回本次失败尝试已推送的段(思考/正文/工具占位),并清掉段状态。
-		// 只在该尝试真正作废时调用:重试、超限重试、最终失败;用户主动停止与
-		// finish_reason=length 保留已生成内容(前者是用户选择,后者要用户调高上限后继续)。
-		rollbackAttempt := func() {
-			if len(attemptSegs) > 0 {
-				host.Emit(StreamEvent{Kind: "rollback", ConvId: req.ConvId, RequestId: req.RequestId,
-					SegIds: attemptSegs, Round: round})
-				attemptSegs = nil
-			}
-			lastThinkSeg, lastTextSeg = "", ""
-			hasOpenThink, hasOpenText = false, false
+		// 模型请求阶段:流式调用、瞬时失败退避重试、失败尝试段回滚、上下文超限自救与
+		// 终态上报(见 loop_model.go 的 modelCallPhase)。全部失败才上报错误退出。
+		call := modelCallPhase{
+			engine: e, host: host, req: req, round: round, callPrefix: callPrefix,
+			ctx: ctx, actx: actx, baseURL: baseURL, apiKey: apiKey, model: model, system: system,
+			messages: messages, tools: tools, thinking: req.Thinking, maxOutputTokens: maxOutputTokens,
+			compact: &phase, segs: segs, firstResp: &firstResp,
+			overflowRecovered: &overflowRecovered, logFail: &logFail,
 		}
-		for attempt := 0; ; attempt++ {
-			if attempt > 0 {
-				if ctx.Err() != nil {
-					return // 用户停止
-				}
-				// 上次失败尝试的残留段整体回滚(失败前可能已吐出半截思考/正文/工具占位),
-				// 重试内容以新段呈现,不与失败尝试混在同一气泡或历史里
-				rollbackAttempt()
-				host.Emit(StreamEvent{Kind: "model_retry", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content: fmt.Sprintf("模型调用失败(%v),正在重试(%d/%d)", err, attempt, modelRetryMax)})
-				// 可取消退避:等待期间用户停止则立即返回
-				timer := time.NewTimer(modelRetryBase << (attempt - 1))
-				select {
-				case <-timer.C:
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				}
-			}
-			attStart := time.Now()
-			attemptsMade = attempt + 1
-			attemptSegs = nil       // 新尝试重新记账,回滚只涉及本次尝试产生的段
-			attFirstMs := int64(-1) // 本次尝试首字延迟(负数 = 全程没收到任何增量)
-			attThink, attText, attTools := 0, 0, 0
-			/* 工具参数增量按批节流上报(前端只用来给「本次请求速度」计数,
-			 * 逐片发只会白推事件):攒够 argFlushChars 或隔 argFlushEvery 发一次。 */
-			argPending, argLastAt := 0, attStart
-			flushArgs := func() {
-				if argPending == 0 {
-					return
-				}
-				host.Emit(StreamEvent{Kind: "arg_delta", ConvId: req.ConvId, RequestId: req.RequestId,
-					Chars: argPending, Round: round})
-				argPending, argLastAt = 0, time.Now()
-			}
-			markAtt := func() {
-				if attFirstMs < 0 {
-					attFirstMs = time.Since(attStart).Milliseconds()
-				}
-			}
-			traceCtx := withModelTrace(ctx, req, round, attempt, model, attStart)
-			lastThinkMs := int64(-1)
-			resp, err = StreamLLM(traceCtx, host.HTTPClient(), baseURL, apiKey, model, system, messages, tools, req.Thinking, maxOutputTokens, round, attempt, StreamIdleTime,
-				// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
-				func(segId, delta string) {
-					markFirstResp()
-					markAtt()
-					lastThinkMs = time.Since(attStart).Milliseconds()
-					attThink += utf8.RuneCountInString(delta)
-					if segId != lastThinkSeg {
-						host.Emit(StreamEvent{Kind: "think_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
-						lastThinkSeg = segId
-						hasOpenThink = true
-						attemptSegs = append(attemptSegs, segId)
-					}
-					host.Emit(StreamEvent{Kind: "think_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
-				},
-				// 思考段闭合:正文开始或本轮流结束
-				func(segId string) {
-					if hasOpenThink {
-						host.Emit(StreamEvent{Kind: "think_end", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
-						hasOpenThink = false
-					}
-				},
-				// 正文段:段 id 变化即新段(text_begin + 首个增量)
-				func(segId, delta string) {
-					markFirstResp()
-					markAtt()
-					attText += utf8.RuneCountInString(delta)
-					if segId != lastTextSeg {
-						host.Emit(StreamEvent{Kind: "text_begin", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Round: round})
-						lastTextSeg = segId
-						hasOpenText = true
-						attemptSegs = append(attemptSegs, segId)
-					}
-					host.Emit(StreamEvent{Kind: "text_delta", ConvId: req.ConvId, RequestId: req.RequestId, SegId: segId, Delta: delta, Round: round})
-				},
-				// 工具名在流中一出现即显示到工具条(转圈表示执行中)
-				func(index int, name string) {
-					markFirstResp()
-					markAtt()
-					attTools++
-					callId := fmt.Sprintf("%s-%d-%d", callPrefix, round, index)
-					attemptSegs = append(attemptSegs, callId)
-					host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
-						CallId: callId, Tool: name, ToolLabel: host.ToolLabel(name), Round: round})
-				},
-				// 工具参数增量:前端拿它把参数算进「本次请求速度」的分子。
-				// 参数是模型输出的大头之一(write 整文件正文、长 JSON),不算进去
-				// 那几秒的速度读数会掉到很低,看起来就是在闪。前端只要长度,
-				// 所以按批节流上报,不逐片发。
-				func(chars int) {
-					argPending += chars
-					if argPending >= argFlushChars || time.Since(argLastAt) >= argFlushEvery {
-						flushArgs()
-					}
-				},
-			)
-			flushArgs()
-			// 网关可能直接关流而 scanner 不报错。主任务与验收都在这里重试，
-			// 不能把半截答复交给验收、解析半截验收 JSON 或执行未收完的工具调用。
-			// 兼容仅给 finish_reason 或仅给 [DONE] 的上游（思考不算答复）。
-			if err == nil && resp.FinishReason == "" {
-				switch {
-				case !resp.StreamDone:
-					err = fmt.Errorf("响应流提前断开(未收到结束标记)")
-				case len(resp.ToolCalls) == 0 && strings.TrimSpace(resp.Content) == "":
-					err = fmt.Errorf("响应流提前断开(收到结束标记但没有正文或工具调用)")
-				}
-			}
-			// 每次尝试(成功与失败)都落一条诊断埋点:失败时,"等了多久、有没有收到
-			// 首字、吐了多少字才断"是区分网络/网关/上游的关键证据,只靠 request_end
-			// 的总耗时反推不出来。
-			finish := ""
-			if resp != nil {
-				switch {
-				case resp.FinishReason != "":
-					finish = resp.FinishReason
-				case resp.StreamDone:
-					finish = "done"
-				}
-			}
-			ctxLogModelAttempt(req, round, attempt, time.Since(attStart).Milliseconds(), attFirstMs,
-				attThink, attText, attTools, finish, classifyLLMError(err), errText(err), lastThinkMs)
-			if err == nil {
-				break
-			}
-			// 上下文超限不是瞬时故障(重试必然同样失败),直接跳出交给自救逻辑
-			if IsContextOverflowError(err) {
-				break
-			}
-			// 长思考后断流同样可以恢复。只按尝试次数封顶，不按耗时提前放弃。
-			if attempt >= modelRetryMax {
-				err = fmt.Errorf("%w（本轮已重试 %d 次仍失败）", err, attempt)
-				break
-			}
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			// 上下文超限自救(见 recoverOverflow):估算没到阈值、上游却判定超窗
-			// (用户填的窗口偏大/网关裁剪)时强制压缩后重试同一轮;成功响应前只自救一次。
-			if !overflowRecovered && IsContextOverflowError(err) {
-				overflowRecovered = true
-				// 超限尝试若已吐出半截内容(罕见:网关中途报超窗)也一并回滚
-				rollbackAttempt()
-				msg := phase.recoverOverflow(actx)
-				if msg == "" {
-					continue
-				}
-				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
-				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
-				return
-			}
-			// 重试耗尽(或被判定为不可重试):最后一次失败尝试的半截内容同样回滚,
-			// 不让它留在气泡里冒充回复或混进后续上下文
-			rollbackAttempt()
-			e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: "模型调用失败:" + err.Error()})
-			logFail = reqFailure{Kind: classifyLLMError(err), Detail: err.Error(), Round: round, Attempt: attemptsMade}
+		resp, outcome := call.run()
+		if outcome == modelCallStop {
 			return
 		}
-		overflowRecovered = false
+		if outcome == modelCallNextRound {
+			continue
+		}
 		// 用真实 usage 校准估算器:本轮实际发送量的估算 vs prompt_tokens。
 		// 带图请求跳过(图片按固定估值计,与真实差异过大,会污染校准)。
 		if !hasVisionContent(messages) {
@@ -896,7 +715,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		llmMs := time.Since(roundStart).Milliseconds()
 		ctxLogLLM(req, round, estForCall, resp.Usage, resp.FinishReason, len(resp.ToolCalls), llmMs)
 		// 本轮正文先闭合(无论下面走 length 报错、无工具收尾还是执行工具)
-		closeTextSeg()
+		segs.closeText(host, req, round)
 
 		/* 输出预算耗尽(finish_reason=length):上游是「max_tokens 用完才停」,
 		 * 不是模型说完了。以前只在「无工具调用」分支判断,带 tool_calls 的截断
@@ -909,7 +728,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			logFail = reqFailure{Kind: "output_length",
 				Detail: fmt.Sprintf("finish_reason=length(completion=%d, reasoning=%d, maxOutput=%d)",
 					resp.Usage.CompletionTokens, resp.Usage.ReasoningTokens, maxOutputTokens),
-				Round: round, Attempt: attemptsMade}
+				Round: round, Attempt: call.attemptsMade}
 			return
 		}
 
@@ -926,7 +745,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 		// 无工具调用 → 可能结束
 		if len(resp.ToolCalls) == 0 {
-			closeTextSeg()
+			segs.closeText(host, req, round)
 
 			// 用户在模型输出期间投递了引导:本轮答复只是中间产物,留作 assistant
 			// 消息后继续跑同一任务(引导由下一轮开头的 drain 追加进消息序列)。
@@ -991,7 +810,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			return
 		}
 		// 本轮有工具调用:正文段先闭合
-		closeTextSeg()
+		segs.closeText(host, req, round)
 
 		// 组装 assistant 消息(带 tool_calls);thinking 模型要求完整回传 reasoning_content
 		assistantMsg := map[string]any{"role": "assistant", "content": resp.Content}

@@ -13,19 +13,19 @@
  *   wails build -o felix-verify  然后改名为 felix-verify.exe
  *   node scripts/e2e-startmode-persist.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import {
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const exePath = pickVerifyExe();
 const failures = [];
 
 /** 打开设置弹层并返回「启动时」下拉框所在文档的通用步骤 */
@@ -34,8 +34,18 @@ const openSettingsStep = `
     const b = document.querySelector('button[aria-label="设置"]');
     if (!b) { LOG('找不到设置按钮'); return false; }
     b.click();
-    await sleep(700);
-    return true;
+    // 启动模式位于按需挂载的「对话」页,不能在默认通用页直接查找。
+    for (let i = 0; i < 100; i++) {
+      const tab = [...document.querySelectorAll('.set-tab')].find(el => el.innerText.trim() === '对话');
+      if (tab) {
+        tab.click();
+        await sleep(50);
+        if (startSel()) return true;
+      }
+      await sleep(50);
+    }
+    LOG('找不到对话设置页');
+    return false;
   };
   const startSel = () => document.querySelector('select[aria-label="启动时打开的对话"]');
 `;
@@ -72,54 +82,40 @@ const phase2JS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-startmode-'));
-const felixDir = path.join(appData, 'Felix');
-const pageLog = [];
-let server = null;
+checkInject(phase1JS);
+checkInject(phase2JS);
 
+const dir = await makeAppData('felix-startmode-', {
+  settings: {
+    apiServer: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    defaultModel: 'deepseek-flash',
+    models: ['deepseek-flash'],
+    theme: 'dark',
+    startMode: 'new',
+  },
+});
+const { appData } = dir;
+let sink = null;
+
+/** 跑一个阶段:拉起 exe、等到该阶段的 done、强杀 */
 async function runPhase(tag, injectJS) {
-  const exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(server.port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  const run = launchApp(exePath, {
+    appData,
+    selftestJS: injectPage(injectJS, sink.port),
+    stderr: (d) => console.log(`[${tag} stderr] ${d.slice(0, 300)}`),
   });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => console.log(`[${tag} stderr] ${String(d).slice(0, 300)}`));
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.startsWith(`${tag} `) && l.includes('done'))) await sleep(400);
+  await sink.waitFor((l) => l.startsWith(`${tag} `) && l.includes('done'), `${tag} done`, 90000).catch(() => {});
   await sleep(800);
-  try {
-    spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-  } catch {
-    /* ignore */
-  }
+  await run.kill();
   await sleep(1200);
 }
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  const settingsPath = path.join(felixDir, 'settings.json');
-  await writeFile(
-    settingsPath,
-    JSON.stringify(
-      { apiServer: 'http://127.0.0.1:1/v1', apiKey: 'test-key', defaultModel: 'deepseek-flash', models: ['deepseek-flash'], theme: 'dark', startMode: 'new' },
-      null,
-      2
-    )
-  );
+  const settingsPath = dir.path('settings.json');
   console.log(`隔离数据目录: ${appData}`);
 
-  const { createServer } = await import('node:http');
-  const srv = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    console.log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  server = srv;
-  server.port = srv.address().port;
+  sink = await startSink({ truncate: 0 });
 
   await runPhase('p1', phase1JS);
   await runPhase('p2', phase2JS);
@@ -134,20 +130,14 @@ try {
     }
   })();
 
-  const p1 = pageLog.filter((l) => l.startsWith('p1 ')).join(' | ');
-  const p2 = pageLog.filter((l) => l.startsWith('p2 ')).join(' | ');
+  const p1 = sink.lines.filter((l) => l.startsWith('p1 ')).join(' | ');
+  const p2 = sink.lines.filter((l) => l.startsWith('p2 ')).join(' | ');
   if (!/cfg=last ui=last/.test(p1)) failures.push(`阶段1 改设置后应为 last,实际:${p1}`);
   if (onDisk !== 'last') failures.push(`settings.json 未持久化 startMode,落盘值=${onDisk}`);
   if (!/cfg=last ui=last/.test(p2)) failures.push(`阶段2 重启后应恢复 last,实际:${p2}`);
 } finally {
-  if (server) server.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

@@ -15,44 +15,29 @@
  *   wails build
  *   node scripts/e2e-ask-other.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync, copyFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
+import {
+  sleep,
+  log,
+  pickNewestExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-/**
- * 选最新的产物:优先 wails build 的 felix.exe,其次 felix-verify(先复制成 .exe,
- * Windows 上无法直接执行无扩展名文件,spawn 会回落到目录里的旧同名 .exe)。
- * 按 mtime 取最新,避免误跑上一次的旧构建(踩过:跑了半年前的 felix-verify,页面行为对不上)。
- */
-function pickExe() {
-  const bin = path.join(root, 'build', 'bin');
-  const candidates = ['felix.exe', 'felix-verify', 'felix-verify.exe']
-    .map((n) => path.join(bin, n))
-    .filter((p) => existsSync(p))
-    .map((p) => ({ p, t: statSync(p).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
-  if (!candidates.length) throw new Error(`build/bin 下没有可执行产物:${bin}`);
-  const pick = candidates[0].p;
-  if (path.extname(pick)) return pick;
-  const now = path.join(bin, `felix-verify-run-${Date.now()}.exe`);
-  copyFileSync(pick, now);
-  return now;
-}
-const exePath = pickExe();
+/** 按 mtime 取最新的产物(felix.exe / felix-verify;无扩展名的先复制成 .exe) */
+const exePath = pickNewestExe();
 
 const MODEL = 'deepseek-flash';
 /** 用户自己写的两段答案(单选 / 多选各一段),用来核对回传给模型的内容 */
 const CUSTOM_SINGLE = '我自己写的方案';
 const CUSTOM_MULTI = '自定义标签';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -120,25 +105,18 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-askother-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-askother-');
+const { appData } = dir;
+let run = null;
 let api = null;
-const pageLog = [];
+let sink = null;
 /** 每一次 /chat/completions 的请求体(用于核对回传给模型的表单回答) */
-const apiBodies = [];
+let apiBodies = [];
 
 try {
-  await mkdir(felixDir, { recursive: true });
-
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    apiBodies.push(body);
+  api = await startMockApi(async ({ res, body }) => {
     let hasToolResult = false;
     try {
       const parsed = JSON.parse(body);
@@ -146,12 +124,10 @@ try {
     } catch {
       /* ignore */
     }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    const delta = (d, finish = null) =>
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: d, finish_reason: finish }] })}\n\n`);
+    const sse = openSse(res);
     if (hasToolResult) {
-      delta({ content: '收到你的答案,按它继续。' });
-      delta({}, 'stop');
+      sse.delta({ content: '收到你的答案,按它继续。' });
+      sse.delta({}, 'stop');
     } else {
       const form = {
         title: '确认方案',
@@ -160,65 +136,32 @@ try {
           { id: 'b', title: '标签', type: 'multi', options: ['p'] },
         ],
       };
-      delta({
-        tool_calls: [
-          { index: 0, id: 'call_ask', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify(form) } },
-        ],
-      });
-      delta({}, 'tool_calls');
+      sse.toolCall('ask_user', form, 'call_ask');
     }
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
+  apiBodies = api.payloads;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
   log(`使用构建: ${exePath}`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body.trim()}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const deadline = Date.now() + 180000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.trim() === 'done')) await sleep(400);
+  await sink.waitFor((l) => l === 'done', '页面 done');
   await sleep(800);
 
-  const line = (pfx) => (pageLog.find((l) => l.trim().startsWith(pfx)) || '').trim();
+  const line = (pfx) => sink.find(pfx);
   const raw = (pfx) => {
     const s = line(pfx).slice(pfx.length).trim();
     if (!s) return null;
@@ -274,25 +217,11 @@ try {
   }
   if (line('cardGone=') !== 'cardGone=1') failures.push('提交后表单面板没有收起');
 
-  api.close();
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (api) api.close();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`\n(隔离数据目录保留在 ${appData},便于排查)`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

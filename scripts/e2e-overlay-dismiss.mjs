@@ -15,18 +15,18 @@
  *   wails build -o felix-verify   (产物无扩展名时改名为 felix-verify.exe)
  *   node scripts/e2e-overlay-dismiss.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -90,57 +90,42 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
+checkInject(injectJS);
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-dismiss-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
-const pageLog = [];
+const dir = await makeAppData('felix-dismiss-', {
+  /* 不发送消息,所以不需要假模型服务;只需一个不指向真实服务的地址,避免任何出网 */
+  settings: {
+    apiServer: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    defaultModel: 'dismiss-e2e',
+    models: ['dismiss-e2e'],
+    theme: 'dark',
+  },
+});
+const { appData } = dir;
+let run = null;
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  /* 不发送消息,所以不需要假模型服务;只需一个不指向真实服务的地址,避免任何出网 */
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      { apiServer: 'http://127.0.0.1:1/v1', apiKey: 'test-key', defaultModel: 'dismiss-e2e', models: ['dismiss-e2e'], theme: 'dark' },
-      null,
-      2
-    )
-  );
+  sink = await startSink();
 
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    console.log(`[page] ${body.trim()}`);
-    res.writeHead(204).end();
+  run = launchApp(exePath, {
+    appData,
+    selftestJS: injectPage(injectJS, sink.port),
+    stderr: (d) => console.log(`[exe stderr] ${d.slice(0, 300)}`),
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => console.log(`[exe stderr] ${String(d).slice(0, 300)}`));
-
-  const deadline = Date.now() + 60000;
   let done = false;
-  while (Date.now() < deadline) {
-    if (pageLog.some((l) => l.trim() === 'done' || l.trim().startsWith('FAIL'))) {
-      done = true;
-      break;
-    }
-    await sleep(300);
+  try {
+    await sink.waitFor((l) => l === 'done' || l.startsWith('FAIL'), '页面 done', 60000);
+    done = true;
+  } catch {
+    failures.push('注入脚本没跑完(等不到 done)');
   }
-  if (!done) failures.push('注入脚本没跑完(等不到 done)');
 
   const last = (prefix) => {
-    const hits = pageLog.map((l) => l.trim()).filter((l) => l.startsWith(prefix));
+    const hits = sink.lines.map((l) => l.trim()).filter((l) => l.startsWith(prefix));
     return hits.length ? hits[hits.length - 1] : '';
   };
   const expect = (label, prefix, want) => {
@@ -154,24 +139,10 @@ try {
     expect('再次打开后的单击', 'case4', 'CLOSED');
   }
 
-  server.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

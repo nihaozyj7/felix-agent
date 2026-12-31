@@ -19,53 +19,9 @@
  *
  * 用法:node scripts/e2e-statusbar-align.mjs(自带 vite dev server,跑完自动关)
  */
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launchProbe, startDev, stopDev } from './probeBrowser.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 5199;
-
-const skillPkg = path.join(
-  process.env.APPDATA || '',
-  'Felix', 'skills', 'motion-showreel', 'scripts', 'package.json',
-);
-const require = createRequire(skillPkg);
-const { chromium } = require('playwright');
-const CHROME = path.join(
-  process.env.LOCALAPPDATA || '',
-  'ms-playwright', 'chromium_headless_shell-1228', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe',
-);
-
-/** 启动 vite dev server(探针页只依赖前端组件,不需要 Wails 后端)。
- *  直接用 node 跑 vite 的可执行脚本,不经 npm/shell:这样 proc.pid 就是 vite 本身,
- *  收尾能干脆杀掉(经 npm.cmd 时 kill 只杀掉包装进程,dev server 会残留占着端口)。 */
-function startDev() {
-  const frontend = path.join(root, 'frontend');
-  const viteBin = path.join(frontend, 'node_modules', 'vite', 'bin', 'vite.js');
-  const proc = spawn(process.execPath, [viteBin, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
-    cwd: frontend,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('vite dev server 启动超时')), 60000);
-    const onData = (buf) => {
-      const s = buf.toString();
-      if (s.includes('ready in') || s.includes(`localhost:${PORT}`)) {
-        clearTimeout(timer);
-        resolve();
-      }
-    };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
-    proc.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`vite dev server 提前退出(code=${code})`));
-    });
-  });
-  return { proc, ready };
-}
 
 /* 页面内量测:对每个状态栏条目,算出图标 / 每个文字段落的墨迹中心(page 坐标 y) */
 const measureJS = () => {
@@ -137,12 +93,12 @@ const dividerJS = () => {
   return seq;
 };
 
-const { proc, ready } = startDev();
+const { proc, ready } = startDev(PORT);
 let browser;
 let failed = false;
 try {
   await ready;
-  browser = await chromium.launch({ executablePath: CHROME });
+  browser = await launchProbe();
   const page = await browser.newPage({ viewport: { width: 1500, height: 120 } });
   /* 用 --host 127.0.0.1 启动:不指定时 vite 只监听 ::1(IPv6 回环),
    * 而 headless chrome 把 localhost 先解析到 127.0.0.1,会 ERR_CONNECTION_REFUSED。 */
@@ -255,7 +211,6 @@ try {
 } finally {
   if (browser) await browser.close().catch(() => {});
   /* vite 会派生子进程,kill 整棵树 */
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-  else proc.kill('SIGTERM');
+  stopDev(proc);
 }
 process.exit(failed ? 1 : 0);

@@ -17,18 +17,21 @@
  *   wails build -o felix-verify
  *   node scripts/e2e-sidebar-elapsed.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
+import {
+  log,
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 
 const MODEL = 'deepseek-flash';
 /** 假流:每个 chunk 间隔(ms)与块数 → 一轮回复约 7 秒 */
@@ -46,9 +49,7 @@ const seedFullTime =
   `${seedDate.getFullYear()}-${String(seedDate.getMonth() + 1).padStart(2, '0')}-` +
   `${String(seedDate.getDate()).padStart(2, '0')} ${seedHHMM}`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -101,16 +102,15 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-sidebar-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
-const pageLog = [];
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-sidebar-', { dirs: ['uistate', 'conversations'] });
+const { appData } = dir;
+let run = null;
+let api = null;
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  await mkdir(path.join(felixDir, 'uistate'), { recursive: true });
-  await mkdir(path.join(felixDir, 'conversations'), { recursive: true });
-
   /* 预置索引: conversations 剥离 messages(messages 从快照读), time 是首次创建时刻 08:00。
    * UIStateLoad 按文件内 key 字段读,文件名不限,故用 seed.json 即可。 */
   const index = {
@@ -119,99 +119,50 @@ try {
     ],
     activeId: null,
   };
-  await writeFile(
-    path.join(felixDir, 'uistate', 'seed.json'),
-    JSON.stringify({ key: 'wrc-chat-index-v1', value: JSON.stringify(index) })
-  );
+  await dir.write('uistate/seed.json', { key: 'wrc-chat-index-v1', value: JSON.stringify(index) });
   /* 预置快照: time = 最近保存时刻(10 分钟前),带两条历史消息让 loadOne 真正填充。 */
-  await writeFile(
-    path.join(felixDir, 'conversations', SEED_ID + '.json'),
-    JSON.stringify({
-      convId: SEED_ID,
-      title: '旧对话',
-      summary: '旧对话',
-      time: seedFullTime,
-      messages: [
-        { id: 'seed-u1', role: 'user', time: seedHHMM, text: '在吗' },
-        { id: 'seed-a1', role: 'ai', time: seedHHMM, text: '在的' },
-      ],
-    })
-  );
+  await dir.write('conversations/' + SEED_ID + '.json', {
+    convId: SEED_ID,
+    title: '旧对话',
+    summary: '旧对话',
+    time: seedFullTime,
+    messages: [
+      { id: 'seed-u1', role: 'user', time: seedHHMM, text: '在吗' },
+      { id: 'seed-a1', role: 'ai', time: seedHHMM, text: '在的' },
+    ],
+  });
 
   /* 假 OpenAI 流式服务:接口只回 content 增量,末尾给 finish_reason 与 [DONE] */
-  let baseUrl = '';
-  const api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    const send = (obj) => {
-      res.write(`data: ${JSON.stringify(obj)}\n\n`);
-    };
+  api = await startMockApi(async ({ res }) => {
+    const sse = openSse(res, { headers: { Connection: 'keep-alive' } });
     for (let i = 0; i < CHUNK_COUNT; i++) {
-      send({ choices: [{ delta: { content: `第${i}段。` }, finish_reason: null }] });
+      sse.delta({ content: `第${i}段。` });
       await sleep(CHUNK_GAP);
     }
-    send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
-    send({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 20 } });
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.delta({}, 'stop');
+    sse.usage(10, 20);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  baseUrl = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${baseUrl}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
   log(`预置: 索引创建时刻 08:00, 快照保存时刻 ${seedHHMM}, 当前时刻 ${hhmm(new Date())}`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.trim() === 'done')) await sleep(500);
+  await sink.waitFor((l) => l === 'done', '页面 done', 120000).catch((e) => log(e.message));
   await sleep(800);
 
-  const line = (pfx) => pageLog.find((l) => l.startsWith(pfx)) || '';
+  const line = (pfx) => sink.find(pfx);
   const seeded = line('seeded=').slice('seeded='.length).trim();
   const samplesRaw = line('samples=').slice('samples='.length);
   const finalRaw = line('final=').slice('final='.length);
@@ -260,24 +211,11 @@ try {
   }
   if (/run=1/.test(finalRaw)) failures.push('结束时仍在运行(流没走完?)');
 
-  api.close();
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (api) api.close();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

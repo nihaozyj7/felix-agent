@@ -11,17 +11,21 @@
  *   wails build -o felix-verify
  *   node scripts/e2e-picker-default.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readdir, readFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  log,
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 
 /** 两档模型(关闭思考 / 开启思考)与四档模型(关闭 / 低 / 中 / 高) */
 const SWITCH_MODEL = 'mimo-v2.6-flash';
@@ -33,9 +37,7 @@ const EXPECT = [
   { model: SWITCH_MODEL, level: 'medium', short: '开' },
 ];
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -72,60 +74,34 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-picker-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
-const pageLog = [];
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-picker-', {
+  settings: {
+    apiServer: 'http://127.0.0.1:1/v1',
+    apiKey: 'test-key',
+    defaultModel: SWITCH_MODEL,
+    models: [SWITCH_MODEL, LEVEL_MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  },
+});
+const { appData } = dir;
+let run = null;
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: 'http://127.0.0.1:1/v1',
-        apiKey: 'test-key',
-        defaultModel: SWITCH_MODEL,
-        models: [SWITCH_MODEL, LEVEL_MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
   log(`隔离数据目录: ${appData}`);
 
-  /* 页面日志用极简 HTTP 服务接收(端口临时取一个固定高端口即可,仅本机回环) */
-  const { createServer } = await import('node:http');
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
   /* 等注入脚本跑完(看 'done'),再读落盘的 thinking */
-  const deadline = Date.now() + 90000;
-  while (Date.now() < deadline && !pageLog.some((l) => l.trim() === 'done')) await sleep(500);
+  await sink.waitFor((l) => l === 'done', '页面 done', 90000).catch((e) => log(e.message));
   await sleep(1200);
 
-  const picked = pageLog
+  const picked = sink.lines
     .filter((l) => l.startsWith('picked '))
     .map((l) => {
       const [, model, btnText] = /^picked (\S+) btn=(.*)$/.exec(l) || [];
@@ -134,7 +110,7 @@ try {
   log(`\n界面实测 ${picked.length} 次点击`);
 
   /* 落盘校验:thinking 应等于期望的第二档 */
-  const indexDir = path.join(felixDir, 'uistate');
+  const indexDir = dir.path('uistate');
   let conv = null;
   try {
     const files = await readdir(indexDir);
@@ -156,10 +132,10 @@ try {
     }
   });
   /* 待建新会话里点模型不建对话;首条消息发出建出的对话要带上选好的模型与档位 */
-  if (!pageLog.some((l) => /^convs-before-send=0$/.test(l.trim()))) {
+  if (!sink.lines.some((l) => /^convs-before-send=0$/.test(l.trim()))) {
     failures.push('待建新会话里点模型不该建出对话(应仍是 0 条)');
   }
-  if (!pageLog.some((l) => /^convs-after-send=1$/.test(l.trim()))) {
+  if (!sink.lines.some((l) => /^convs-after-send=1$/.test(l.trim()))) {
     failures.push('首条消息发出后才应建出 1 条对话');
   }
   if (!conv) failures.push('没有读到对话索引(发送后未创建会话?)');
@@ -169,23 +145,10 @@ try {
     failures.push(`落盘 model 应为 ${EXPECT[EXPECT.length - 1].model},实际 ${conv.model}`);
   }
 
-  server.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

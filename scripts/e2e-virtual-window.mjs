@@ -11,63 +11,21 @@
  *
  * 用法:node scripts/e2e-virtual-window.mjs
  */
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launchProbe, startDev, stopDev } from './probeBrowser.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 5199;
-
-const skillPkg = path.join(
-  process.env.APPDATA || '',
-  'Felix', 'skills', 'motion-showreel', 'scripts', 'package.json',
-);
-const require = createRequire(skillPkg);
-const { chromium } = require('playwright');
-const CHROME = path.join(
-  process.env.LOCALAPPDATA || '',
-  'ms-playwright', 'chromium_headless_shell-1228', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe',
-);
-
-/** 启动 vite dev server(探针页只依赖前端组件,不需要 Wails 后端) */
-function startDev() {
-  const frontend = path.join(root, 'frontend');
-  const viteBin = path.join(frontend, 'node_modules', 'vite', 'bin', 'vite.js');
-  const proc = spawn(process.execPath, [viteBin, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
-    cwd: frontend,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('vite dev server 启动超时')), 60000);
-    const onData = (buf) => {
-      const s = buf.toString();
-      if (s.includes('ready in') || s.includes(`localhost:${PORT}`)) {
-        clearTimeout(timer);
-        resolve();
-      }
-    };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
-    proc.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`vite dev server 提前退出(code=${code})`));
-    });
-  });
-  return { proc, ready };
-}
 
 /** 空白带上限:正常气泡间距 16px、滚动区上下内边距 18/10px,60px 留足余量 */
 const MAX_BLANK = 60;
 /** 每次滚动的步长(px):模拟用户手动翻页时一屏一屏往下滚 */
 const STEP = 140;
 
-const { proc, ready } = startDev();
+const { proc, ready } = startDev(PORT);
 let browser;
 let failed = false;
 try {
   await ready;
-  browser = await chromium.launch({ executablePath: CHROME });
+  browser = await launchProbe();
   const page = await browser.newPage({ viewport: { width: 1000, height: 620 } });
   await page.goto(`http://127.0.0.1:${PORT}/navprobe.html?n=40&tall=1`, { waitUntil: 'load' });
   await page.waitForSelector('[id^="msg-"]', { timeout: 20000 });
@@ -109,7 +67,6 @@ try {
   console.error('运行失败:', e && e.message ? e.message : e);
 } finally {
   if (browser) await browser.close().catch(() => {});
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-  else proc.kill('SIGTERM');
+  stopDev(proc);
 }
 process.exit(failed ? 1 : 0);

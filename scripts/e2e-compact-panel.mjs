@@ -16,31 +16,32 @@
  * 隔离手段同其它 e2e:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
  * 界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),不碰用户数据。
  *
- * 为什么要连发三条消息:压缩按用户回合切段,并保底保留最近 2 个回合——
+ * 为什么要连发多轮长消息:压缩按用户回合切段,并保底保留最近 2 个回合——
  * 少于 3 个回合就没有可压的段,后端会直接报「没有可压缩的旧内容」。
  *
  * 用法(需要先构建 exe):
  *   wails build -o felix-verify.exe
  *   node scripts/e2e-compact-panel.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  log,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  tryJson,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 const MODEL = 'compact-e2e-model';
 const SEG_RE = /input\/[0-9a-f]{8}\.md/g;
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (m) => console.log(m);
-
 /** 假模型的压缩流程:ls input/ → 逐段 read → 写 out/chapter.json */
 const compressStep = (messages) => {
   const segs = [];
@@ -72,8 +73,8 @@ const compressStep = (messages) => {
   const chapter = {
     segments: segs.map((s) => path.basename(s, '.md')),
     goal: '端到端验证手动压缩',
-    constraints: ['不要动 README.md'],
-    state: ['压缩子 agent 已读完全部段'],
+    constraints: [{ text: '不要动 README.md', sources: [path.basename(segs[0], '.md')] }],
+    currentState: [{ text: '已核对需求', sources: [path.basename(segs.at(-1), '.md')] }],
   };
   return call('c-write', 'write', { path: 'out/chapter.json', content: JSON.stringify(chapter) });
 };
@@ -92,11 +93,14 @@ const injectJS = `(async () => {
   };
   await sleep(2500);
 
-  /* 连发三条消息:压缩按用户回合切段并保底保留最近 2 个回合,少于 3 个回合就压不出东西 */
+  /* 连发多轮长消息:压缩按用户回合切段并保底保留最近 2 个回合,少于 3 个回合就压不出东西 */
   const ta = document.querySelector('textarea');
   if (!ta) { LOG('no-conv: 没有输入框'); return; }
   const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
-  for (const text of ['第一条:建对话', '第二条:补充需求', '第三条:再补充']) {
+  // 最近两轮保留,其余正文在瘦身后仍需超过 6000 token 才会走模型路径。
+  // 用户原话会被逐字保留,模拟回复也要有足够可压缩的正文。
+  const history = Array.from({ length: 4 }, (_, i) => '需求' + i + ':' + '详细说明。'.repeat(750));
+  for (const text of [...history, '进一步补充', '请核对需求']) {
     desc.set.call(ta, text);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     /* 先让 Vue 完成一次重渲染:按钮的 disabled 状态依赖输入框内容,
@@ -112,7 +116,7 @@ const injectJS = `(async () => {
     if (!btn) { LOG('no-conv: 没有发送按钮'); return; }
     btn.click();
     await sleep(600);
-    LOG('send "' + text + '" cleared=' + (ta.value === ''));
+    LOG('send "' + text.slice(0, 12) + '" cleared=' + (ta.value === ''));
     await sleep(2200);
   }
   const idx0v = (await app().UIStateLoad()).values || {};
@@ -209,33 +213,19 @@ const injectJS = `(async () => {
   LOG('compacted null');
 })();`;
 
-let failures = [];
-const pageLog = [];
-const states = [];
+const failures = [];
+checkInject(injectJS);
 
-let exe = null;
+const dir = await makeAppData('felix-compact-e2e-');
+const { appData } = dir;
+let run = null;
 let api = null;
-let appData = '';
+let sink = null;
+let compressCalls = 0;
 
 try {
-  appData = await mkdtemp(path.join(tmpdir(), 'felix-compact-e2e-'));
-  const felixDir = path.join(appData, 'Felix');
-  await mkdir(felixDir, { recursive: true });
-
-  let compressCalls = 0;
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    let payload = {};
-    try {
-      payload = JSON.parse(body);
-    } catch {
-      /* 忽略:下面按普通对话处理 */
-    }
+  api = await startMockApi(async ({ res, body }) => {
+    const payload = tryJson(body, {});
     /* 压缩子 agent 的调用:非流式 + 带 tools(普通对话是流式、也带 tools,不能只看 tools) */
     if (payload.stream === false && Array.isArray(payload.tools) && payload.tools.length > 0) {
       compressCalls++;
@@ -244,69 +234,34 @@ try {
       res.end(JSON.stringify({ choices: [{ message: msg, finish_reason: 'stop' }] }));
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
-  });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
-
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-        compressThreshold: 70,
-      },
-      null,
-      2
-    )
-  );
-
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    const line = body.trim();
-    log(`[page] ${line}`);
-    if (
-      line.startsWith('tabs ') ||
-      line.startsWith('buttons ') ||
-      line.startsWith('done ') ||
-      line.startsWith('error ')
-    ) {
-      states.push(line);
+    // 明确模拟单次摘要不可用,验证子 agent 降级路径。
+    if (payload.stream === false) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: '单次摘要不可用' } }));
+      return;
     }
-    res.writeHead(204).end();
+    const sse = openSse(res);
+    sse.delta({ content: '回复细节。'.repeat(55) });
+    sse.delta({}, 'stop');
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+    compressThreshold: 70,
   });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
 
-  const waitFor = async (pred, what, timeoutMs = 120000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  sink = await startSink({ truncate: 0 });
+
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
+
+  const waitFor = (pred, what, timeoutMs = 120000) => sink.waitFor(pred, what, timeoutMs);
 
   const tabsLine = await waitFor((l) => l.startsWith('tabs '), '上下文面板标签');
   const tabs = JSON.parse(tabsLine.slice(5));
@@ -380,25 +335,11 @@ try {
   if (compressCalls === 0) failures.push('假服务没收到压缩子 agent 的请求(链路没走通)');
 
   log(`\n压缩子 agent 调用 ${compressCalls} 次`);
-  server.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

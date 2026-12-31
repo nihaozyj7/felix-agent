@@ -18,19 +18,25 @@
  *   wails build -o felix-verify   (产物无扩展名时改名为 felix-verify.exe)
  *   node scripts/e2e-tool-file-preview.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  log,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  tryJson,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 const MODEL = 'tool-preview-e2e-model';
 
 /** 文本文件里的标记:预览层出现它 = 确实读到了这个文件 */
@@ -179,105 +185,56 @@ const injectJS = `(async () => {
   LOG('finished');
 })();`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-toolpreview-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-toolpreview-');
+const { appData } = dir;
+let run = null;
 let api = null;
-const pageLog = [];
+let sink = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-
   /* 假 OpenAI 服务:一轮普通回答(建对话)+ 一轮三个工具调用 + 收尾回答 */
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    let hasToolResult = false;
-    try {
-      const parsed = JSON.parse(body);
-      hasToolResult = (parsed.messages || []).some((m) => m.role === 'tool');
-    } catch {
-      /* ignore */
-    }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    const delta = (d, finish = null) =>
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: d, finish_reason: finish }] })}\n\n`);
+  api = await startMockApi(async ({ res, body }) => {
+    const parsed = tryJson(body, {});
+    const hasToolResult = (parsed.messages || []).some((m) => m.role === 'tool');
+    const sse = openSse(res);
     if (hasToolResult) {
-      delta({ content: '文件都读完了。' });
-      delta({}, 'stop');
+      sse.delta({ content: '文件都读完了。' });
+      sse.delta({}, 'stop');
     } else {
       const call = (index, id, name, args) =>
-        delta({
-          tool_calls: [{ index, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+        sse.write({
+          choices: [
+            { delta: { tool_calls: [{ index, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } },
+          ],
         });
       call(0, 'call_read_txt', 'read', { path: 'note.txt' });
       call(1, 'call_read_img', 'read', { path: 'pic.png' });
       call(2, 'call_show', 'show_files', { files: ['pic.png'], intro: '交付的图片' });
-      delta({}, 'tool_calls');
+      sse.delta({}, 'tool_calls');
     }
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
 
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body.trim()}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const waitFor = async (pred, what, timeoutMs = 90000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  const waitFor = (pred, what, timeoutMs = 90000) => sink.waitFor(pred, what, timeoutMs);
 
   /* 工作区路径一出来就把两个样本文件写进去(页面自己会轮询等它们就位) */
   const wsLine = await waitFor((l) => l.startsWith('ws ') && l.length > 3, '工作区路径');
@@ -309,25 +266,11 @@ try {
   if (!attachPreview.includes('OK')) failures.push(`交付卡片图片预览没打开: ${attachPreview}`);
 
   await waitFor((l) => l === 'finished', '脚本收尾');
-  server.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

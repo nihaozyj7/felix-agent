@@ -22,18 +22,21 @@
  *   wails build -o felix-verify   (产物无扩展名时改名为 felix-verify.exe)
  *   node scripts/e2e-round-think-preview.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  log,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 const MODEL = 'think-preview-e2e-model';
 
 /** 两段思考各自的标识(必须放在各自正文开头:预览行会被截到 120 字) */
@@ -43,8 +46,7 @@ const FIRST_THINK = `${FIRST_MARK} 第一次推理,想完就去调工具。`;
 const SECOND_THINK = `${SECOND_MARK} 第二次推理,再调一次工具。`;
 const FINAL_TEXT = '都做完了。';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (m) => console.log(m);
+const failures = [];
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -118,32 +120,16 @@ const injectJS = `(async () => {
   }));
 })();`;
 
-const failures = [];
-const pageLog = [];
-/* 注入脚本语法自检:写错一个引号会静默不执行(WindowExecJS 吞掉异常) */
-try {
-  new Function(injectJS.replace('{PORT}', '1'));
-} catch (e) {
-  console.error('注入脚本有语法错误:', e.message);
-  process.exit(2);
-}
+checkInject(injectJS);
 
-let exe = null;
+const dir = await makeAppData('felix-think-preview-');
+const { appData } = dir;
+let run = null;
 let api = null;
-let appData = '';
+let sink = null;
 
 try {
-  appData = await mkdtemp(path.join(tmpdir(), 'felix-think-preview-'));
-  const felixDir = path.join(appData, 'Felix');
-  await mkdir(felixDir, { recursive: true });
-
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
+  api = await startMockApi(async ({ res, body }) => {
     let toolResults = 0;
     try {
       const parsed = JSON.parse(body);
@@ -151,85 +137,42 @@ try {
     } catch {
       /* ignore */
     }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    const delta = (d, finish = null) =>
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: d, finish_reason: finish }] })}\n\n`);
-    const callRead = (index, id, file) =>
-      delta({
-        tool_calls: [
-          { index, id, type: 'function', function: { name: 'read', arguments: JSON.stringify({ path: file }) } },
-        ],
-      });
+    const sse = openSse(res);
+    const callRead = (id, file) => sse.toolCall('read', { path: file }, id);
     if (toolResults === 0) {
       /* 第 1 轮:思考 B → 工具(无正文) */
-      delta({ reasoning_content: FIRST_THINK });
-      callRead(0, 'call_first', 'not-exist-1.txt');
-      delta({}, 'tool_calls');
+      sse.delta({ reasoning_content: FIRST_THINK });
+      callRead('call_first', 'not-exist-1.txt');
+      sse.delta({}, 'tool_calls');
     } else if (toolResults === 1) {
       /* 第 2 轮:思考 D → 工具(无正文) */
-      delta({ reasoning_content: SECOND_THINK });
-      callRead(0, 'call_second', 'not-exist-2.txt');
-      delta({}, 'tool_calls');
+      sse.delta({ reasoning_content: SECOND_THINK });
+      callRead('call_second', 'not-exist-2.txt');
+      sse.delta({}, 'tool_calls');
     } else {
       /* 第 3 轮:正文 */
-      delta({ content: FINAL_TEXT });
-      delta({}, 'stop');
+      sse.delta({ content: FINAL_TEXT });
+      sse.delta({}, 'stop');
     }
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body.trim().slice(0, 400)}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink();
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const waitFor = async (pred, what, timeoutMs = 180000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  const waitFor = (pred, what, timeoutMs = 180000) => sink.waitFor(pred, what, timeoutMs);
 
   const doneLine = await waitFor((l) => l.startsWith('round-done'), '整轮结束');
   if (!doneLine.endsWith('true')) failures.push(`这一轮没有正常结束: ${doneLine}`);
@@ -269,25 +212,11 @@ try {
   if (full.second !== 1) failures.push(`展开后应恰好有 1 条含第二段思考的正文: ${fullLine}`);
   if (full.mixed !== 0) failures.push(`有思考正文被拼在了一起(${full.mixed} 条含两段标记): ${fullLine}`);
 
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

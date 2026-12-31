@@ -21,18 +21,23 @@
  *   wails build -o felix-verify   (产物无扩展名时改名为 felix-verify.exe)
  *   node scripts/e2e-plan-panel.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
+import { writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  log,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 const MODEL = 'plan-e2e-model';
 
 /** 样本 plan.md:1 条已完成 + 2 条未完成(进度应为 1/3) */
@@ -132,91 +137,42 @@ const injectJS = `(async () => {
   LOG('ready');
 })();`;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-plan-'));
-const felixDir = path.join(appData, 'Felix');
-let exe = null;
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-plan-');
+const { appData } = dir;
+let run = null;
 let api = null;
-const pageLog = [];
-const states = [];
+let sink = null;
 let planPath = null;
 
 try {
-  await mkdir(felixDir, { recursive: true });
-
   /* 假 OpenAI 服务:一次性回一句话(只为建对话,面板与模型无关) */
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+  api = await startMockApi(async ({ res }) => {
+    const sse = openSse(res);
+    sse.delta({ content: '收到。' });
+    sse.delta({}, 'stop');
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
 
-  /* 页面日志用极简 HTTP 服务接收 */
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    const line = body.trim();
-    log(`[page] ${line}`);
-    if (line.startsWith('state ')) states.push(line.slice(6));
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
+  sink = await startSink({ truncate: 0 });
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  /** 等到 pageLog 里出现满足条件的行 */
-  const waitFor = async (pred, what, timeoutMs = 60000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  const waitFor = (pred, what, timeoutMs = 60000) => sink.waitFor(pred, what, timeoutMs);
 
   /* 1) 拿到工作区路径 */
   const wsLine = await waitFor((l) => l.startsWith('ws ') && l.length > 3, '工作区路径');
@@ -283,26 +239,12 @@ try {
   await rm(planPath, { force: true });
   await waitFor((l) => l.startsWith('state OFF') && l.includes('CLOSED'), '入口与面板消失');
 
-  log(`\n状态变化 ${states.length} 次`);
-  server.close();
+  log(`\n状态变化 ${sink.lines.filter((l) => l.trim().startsWith('state ')).length} 次`);
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  if (planPath) console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

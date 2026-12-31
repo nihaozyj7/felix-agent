@@ -67,8 +67,8 @@ const compressStep = (messages) => {
   const chapter = {
     segments: segs.map((s) => path.basename(s, '.md')),
     goal: '端到端验证压缩进度可见性',
-    constraints: ['不要动 README.md'],
-    state: ['压缩子 agent 已读完全部段'],
+    constraints: [{ text: '不要动 README.md', sources: [path.basename(segs[0], '.md')] }],
+    currentState: [{ text: '已核对需求', sources: [path.basename(segs.at(-1), '.md')] }],
   };
   return call('c-write', 'write', { path: 'out/chapter.json', content: JSON.stringify(chapter) });
 };
@@ -97,11 +97,14 @@ const injectJS = `(async () => {
 
   await sleep(2600);
 
-  /* 三条消息:压缩按用户回合切段并保底保留最近 2 个回合 */
+  /* 多轮长消息:压缩按用户回合切段并保底保留最近 2 个回合 */
   const ta = document.querySelector('textarea');
   if (!ta) { LOG('no-input'); return; }
   const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
-  for (const text of ['第一条:建对话', '第二条:补充需求', '第三条:再补充']) {
+  // 最近两轮保留,其余正文在瘦身后仍需超过 6000 token 才会走模型路径。
+  // 用户原话会被逐字保留,模拟回复也要有足够可压缩的正文。
+  const history = Array.from({ length: 4 }, (_, i) => '需求' + i + ':' + '详细说明。'.repeat(750));
+  for (const text of [...history, '进一步补充', '请核对需求']) {
     desc.set.call(ta, text);
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     await sleep(300);
@@ -279,7 +282,7 @@ try {
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '回复细节。'.repeat(55) }, finish_reason: null }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
     res.write('data: [DONE]\n\n');
@@ -392,8 +395,8 @@ try {
 
   const compactedLine = await waitFor((l) => l.startsWith('compacted '), '会话 compacted 状态', 60000);
   const compacted = JSON.parse(compactedLine.slice('compacted '.length));
-  if (!(compacted.count > 0)) failures.push(`压缩后 compacted.count 应 > 0: ${compactedLine}`);
-  if (!compacted.hasSummary) failures.push(`压缩后应写回摘要: ${compactedLine}`);
+  if (!(compacted?.count > 0)) failures.push(`压缩后 compacted.count 应 > 0: ${compactedLine}`);
+  if (!compacted?.hasSummary) failures.push(`压缩后应写回摘要: ${compactedLine}`);
 
   if (compressCalls === 0) failures.push('假服务没收到压缩请求(链路没走通)');
   if (oneshotCalls === 0) failures.push('假服务没收到 oneshot 单次摘要请求(主路径没走 oneshot)');

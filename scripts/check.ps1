@@ -70,6 +70,13 @@ if ($manifestObj -and (Test-Path $manifestObj)) {
   Write-Host '未找到 MinGW default-manifest.o,跳过'
 }
 
+# main.go 嵌入 frontend/dist,干净检出时必须先生成资源。
+Write-Host '== 前端类型检查 + 构建 =='
+Push-Location frontend
+& npm run build
+if ($LASTEXITCODE -ne 0) { throw '前端构建失败,不能使用旧 dist 继续检查' }
+Pop-Location
+
 Write-Host '== go vet =='
 & go vet ./...
 if ($LASTEXITCODE -ne 0) { $fail = 1 }
@@ -79,7 +86,8 @@ if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
   & golangci-lint run ./...
   if ($LASTEXITCODE -ne 0) { $fail = 1 }
 } else {
-  Write-Host '未安装 golangci-lint,跳过(安装:go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest)'
+  if ($env:GITHUB_ACTIONS -eq 'true') { throw 'CI 缺少 golangci-lint' }
+  Write-Host '未安装 golangci-lint,跳过(安装:go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest)'
 }
 
 # 跨语言测试依赖前端源码,不可复用 Go 测试缓存。
@@ -101,12 +109,6 @@ if (-not $SkipTests) {
   & go test ./... "-coverpkg=./..." "-timeout" "900s"
   if ($LASTEXITCODE -ne 0) { $fail = 1 }
 }
-
-Write-Host '== 前端类型检查 + 构建 =='
-Push-Location frontend
-& npm run build
-if ($LASTEXITCODE -ne 0) { $fail = 1 }
-Pop-Location
 
 if ($fail -ne 0) {
   Write-Host '门禁未通过' -ForegroundColor Red

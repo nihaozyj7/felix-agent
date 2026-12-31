@@ -25,28 +25,24 @@
  *   wails build -o felix-verify
  *   node scripts/e2e-reply-rate.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync, copyFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:http';
+import {
+  log,
+  sleep,
+  pickVerifyExeCopy,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-/** wails 在 Windows 上产出的是**不带扩展名**的 `felix-verify`。Windows 无法直接执行
- *  无扩展名的文件:spawn 会回落到目录里同名的旧 `felix-verify.exe`(于是验证的是旧构建,
- *  表现为页面里什么都没发生)。所以先把最新产物复制成 `.exe` 再跑。 */
-function pickExe() {
-  const bare = path.join(root, 'build', 'bin', 'felix-verify');
-  const withExt = path.join(root, 'build', 'bin', 'felix-verify.exe');
-  if (!existsSync(bare)) return withExt;
-  /* 复制到带时间戳的新名字:保证执行的是最新产物,也避开「同名文件正被上一次运行占用」 */
-  const now = path.join(root, 'build', 'bin', `felix-verify-run-${Date.now()}.exe`);
-  copyFileSync(bare, now);
-  return now;
-}
-const exePath = pickExe();
+/** 复制一份带时间戳的 felix-verify.exe 再跑 */
+const exePath = pickVerifyExeCopy();
 
 const MODEL = 'deepseek-flash';
 /** 假流:每块 10 个 ASCII 字符(5 字符单位)、间隔 500ms、14 块 → 一轮约 6.5 秒 */
@@ -58,9 +54,7 @@ const COMPLETION_TOKENS = 28;
 /** 真实速率 ≈ 28 token ÷ 6.5 秒 ≈ 4.3 t/s(断言用) */
 const REAL_RATE = COMPLETION_TOKENS / ((CHUNK_COUNT - 1) * (CHUNK_GAP / 1000));
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const failures = [];
-const log = (m) => console.log(m);
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -121,96 +115,59 @@ const injectJS = `(async () => {
   LOG('done');
 })();`;
 
-const appData = await mkdtemp(path.join(tmpdir(), 'felix-rate-'));
-const felixDir = path.join(appData, 'Felix');
-const uiStateDir = path.join(felixDir, 'uistate');
-let exe = null;
-const pageLog = [];
+checkInject(injectJS);
+
+const dir = await makeAppData('felix-rate-', { dirs: ['uistate'] });
+const { appData } = dir;
+const uiStateDir = dir.path('uistate');
+let run = null;
+let api = null;
+let sink = null;
 
 try {
-  await mkdir(uiStateDir, { recursive: true });
-
-  let baseUrl = '';
-  const api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  api = await startMockApi(async ({ res }) => {
+    const sse = openSse(res, { headers: { Connection: 'keep-alive' } });
     for (let i = 0; i < CHUNK_COUNT; i++) {
-      send({ choices: [{ delta: { content: CHUNK }, finish_reason: null }] });
+      sse.delta({ content: CHUNK });
       await sleep(CHUNK_GAP);
     }
-    send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
-    send({
-      choices: [],
-      usage: { prompt_tokens: 10, completion_tokens: COMPLETION_TOKENS },
-    });
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.delta({}, 'stop');
+    sse.usage(10, COMPLETION_TOKENS);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  baseUrl = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${baseUrl}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
   log(`使用构建: ${exePath}(注入脚本 ${injectJS.length} 字符)`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink({ truncate: 0 });
+  const port = sink.port;
 
   const finalJs = process.env.PROBE_SMALL
     ? `(async () => { try { fetch('http://127.0.0.1:${port}/log', { method: 'POST', body: 'boot-small' }); } catch (e) {} })();`
-    : injectJS.split('{PORT}').join(String(port));
+    : injectPage(injectJS, port);
   log(`sink 端口 ${port} / JS 长度 ${finalJs.length}`);
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: finalJs },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  run = launchApp(exePath, {
+    appData,
+    selftestJS: finalJs,
+    stdout: (d) => log(`[exe] ${d.slice(0, 300)}`),
+    stderr: (d) => log(`[exe stderr] ${d.slice(0, 300)}`),
   });
-  exe.stdout.on('data', (d) => log(`[exe] ${String(d).slice(0, 300)}`));
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
-  exe.on('exit', (c) => log(`[exe exit] code=${c}`));
-  const deadline = Date.now() + 180000;
+  run.child.on('exit', (c) => log(`[exe exit] code=${c}`));
   const startedAt = Date.now();
-  while (Date.now() < deadline && !pageLog.some((l) => l.trim() === 'done')) {
-    await sleep(500);
-    const el = Math.round((Date.now() - startedAt) / 1000);
-    if (el % 15 === 0) log(`… ${el}s 页面消息 ${pageLog.length} 条, exe ${exe.exitCode ?? 'still running'}`);
-  }
-  log(`等待结束: 用时 ${Math.round((Date.now() - startedAt) / 1000)}s,页面消息 ${pageLog.length} 条`);
+  await sink.waitFor((l) => l === 'done', '页面 done').catch((e) => log(e.message));
+  log(`等待结束: 用时 ${Math.round((Date.now() - startedAt) / 1000)}s,页面消息 ${sink.lines.length} 条`);
   await sleep(800);
 
-  const line = (pfx) => pageLog.find((l) => l.startsWith(pfx)) || '';
+  const line = (pfx) => sink.find(pfx);
   const raw = (pfx) => {
     const s = line(pfx).slice(pfx.length);
     if (!s || s === 'null') return [];
@@ -338,25 +295,11 @@ try {
     else if (!(durSec(dur.text) >= 4)) failures.push(`结束后耗时应 ≥ 4 秒,实际「${dur.text}」`);
   }
 
-  api.close();
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (run) await run.kill();
+  if (api) api.close();
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`\n(隔离数据目录保留在 ${appData},便于排查)`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

@@ -18,23 +18,26 @@
  *   wails build -o felix-verify   然后补 .exe 后缀
  *   node scripts/e2e-compact-card.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  log,
+  sleep,
+  pickVerifyExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  tryJson,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const exePath = existsSync(path.join(root, 'build', 'bin', 'felix-verify.exe'))
-  ? path.join(root, 'build', 'bin', 'felix-verify.exe')
-  : path.join(root, 'build', 'bin', 'felix-verify');
+const exePath = pickVerifyExe();
 const MODEL = 'compact-card-model';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (m) => console.log(m);
-
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -78,39 +81,19 @@ const injectJS = `(async () => {
 })();`;
 
 const failures = [];
-const pageLog = [];
-/* 注入脚本的语法自检:写错一个引号会静默不执行(WindowExecJS 吞掉异常),
- * 表现就是「等某个日志超时」而不是报错,排查成本很高 */
-try {
-  new Function(injectJS.replace('{PORT}', '1'));
-} catch (e) {
-  console.error('注入脚本有语法错误:', e.message);
-  process.exit(2);
-}
+/* 注入脚本的语法自检 */
+checkInject(injectJS);
 /** 假服务收到的每个请求体(检查卡片文案有没有混进模型上下文) */
 const payloads = [];
-let exe = null;
+const dir = await makeAppData('felix-compact-card-');
+const { appData } = dir;
+let run = null;
 let api = null;
-let appData = '';
+let sink = null;
 
 try {
-  appData = await mkdtemp(path.join(tmpdir(), 'felix-compact-card-'));
-  const felixDir = path.join(appData, 'Felix');
-  await mkdir(felixDir, { recursive: true });
-
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
-    let payload = {};
-    try {
-      payload = JSON.parse(body);
-    } catch {
-      /* ignore */
-    }
+  api = await startMockApi(async ({ res, body }) => {
+    const payload = tryJson(body, {});
     payloads.push(payload);
     if (payload.stream === false) {
       /* 压缩子 agent / 快速摘要:一律失败(空 choices),卡片应显示降级结论 */
@@ -118,62 +101,30 @@ try {
       res.end(JSON.stringify({ choices: [] }));
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '收到。' }, finish_reason: null }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    const sse = openSse(res);
+    sse.delta({ content: '收到。' });
+    sse.delta({}, 'stop');
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        modelContexts: { [MODEL]: { input: 2048, output: 0 } },
-        theme: 'dark',
-        startMode: 'new',
-        /* 阈值线 = 2048 × 20% ≈ 409 token:固定开销就超过它,每轮必触发压缩 */
-        compressThreshold: 20,
-      },
-      null,
-      2
-    )
-  );
-
-  const server = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body.trim().slice(0, 400)}`);
-    res.writeHead(204).end();
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    modelContexts: { [MODEL]: { input: 2048, output: 0 } },
+    theme: 'dark',
+    startMode: 'new',
+    /* 阈值线 = 2048 × 20% ≈ 409 token:固定开销就超过它,每轮必触发压缩 */
+    compressThreshold: 20,
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: { ...process.env, APPDATA: appData, FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  sink = await startSink();
 
-  const waitFor = async (pred, what, timeoutMs = 180000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
+
+  const waitFor = (pred, what, timeoutMs = 180000) => sink.waitFor(pred, what, timeoutMs);
 
   const segsLine = await waitFor((l) => l.startsWith('cards '), '压缩卡片');
   const cards = JSON.parse(segsLine.slice('cards '.length));
@@ -218,25 +169,11 @@ try {
   if (leak) failures.push(`压缩卡片的展示文案混进了模型上下文: ${leak}`);
 
   log(`\n假服务收到 ${payloads.length} 个请求`);
-  server.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

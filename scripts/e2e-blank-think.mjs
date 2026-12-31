@@ -25,30 +25,28 @@
  *   wails build
  *   node scripts/e2e-blank-think.mjs
  */
-import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  sleep,
+  log,
+  pickNewestExe,
+  makeAppData,
+  startMockApi,
+  openSse,
+  startSink,
+  injectPage,
+  checkInject,
+  launchApp,
+  finish,
+} from './e2eCommon.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const bin = path.join(root, 'build', 'bin');
-const candidates = ['felix.exe', 'felix-verify.exe', 'felix-verify']
-  .map((n) => path.join(bin, n))
-  .filter((p) => existsSync(p));
-if (!candidates.length) throw new Error(`build/bin 下没有可执行产物:${bin}`);
-const exePath = (
-  await Promise.all(candidates.map(async (p) => ({ p, t: (await stat(p)).mtimeMs })))
-).sort((a, b) => b.t - a.t)[0].p;
+/** 按 mtime 取 build/bin 下最新的产物(无扩展名的先复制成 .exe) */
+const exePath = pickNewestExe(['felix.exe', 'felix-verify.exe', 'felix-verify']);
 
 const MODEL = 'blank-think-e2e-model';
 /** 零宽空格(模型空思考的典型占位) */
 const ZW = '\u200b';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (m) => console.log(m);
+const failures = [];
 
 const injectJS = `(async () => {
   const LOG = (m) => { try { fetch('http://127.0.0.1:{PORT}/log', { method: 'POST', body: String(m) }); } catch (e) {} };
@@ -121,32 +119,16 @@ const injectJS = `(async () => {
 })();`;
 
 /* 注入脚本语法自检:写错一个引号会静默不执行(WindowExecJS 吞掉异常) */
-try {
-  new Function(injectJS.replace('{PORT}', '1'));
-} catch (e) {
-  console.error('注入脚本有语法错误:', e.message);
-  process.exit(2);
-}
+checkInject(injectJS);
 
-const failures = [];
-const pageLog = [];
-
-let exe = null;
+const dir = await makeAppData('felix-blank-think-');
+const { appData } = dir;
+let run = null;
 let api = null;
-let appData = '';
+let sink = null;
 
 try {
-  appData = await mkdtemp(path.join(tmpdir(), 'felix-blank-think-'));
-  const felixDir = path.join(appData, 'Felix');
-  await mkdir(felixDir, { recursive: true });
-
-  api = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    if (!req.url.includes('/chat/completions')) {
-      res.writeHead(404).end();
-      return;
-    }
+  api = await startMockApi(async ({ res, body }) => {
     let toolResults = 0;
     try {
       const parsed = JSON.parse(body);
@@ -154,85 +136,37 @@ try {
     } catch {
       /* ignore */
     }
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-    const delta = (d, finish = null) =>
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: d, finish_reason: finish }] })}\n\n`);
+    const sse = openSse(res);
     if (toolResults === 0) {
       /* 第 1 轮:空思考(零宽空格)→ 工具调用 */
-      delta({ reasoning_content: ZW + ZW });
-      delta({
-        tool_calls: [
-          {
-            index: 0,
-            id: 'call_blank',
-            type: 'function',
-            function: { name: 'read', arguments: JSON.stringify({ path: 'not-exist-blank-think.txt' }) },
-          },
-        ],
-      });
-      delta({}, 'tool_calls');
+      sse.delta({ reasoning_content: ZW + ZW });
+      sse.toolCall('read', { path: 'not-exist-blank-think.txt' }, 'call_blank');
     } else {
       /* 第 2 轮:空思考 → 正文只有一个空格 → stop */
-      delta({ reasoning_content: ZW });
-      delta({ content: ' ' });
-      delta({}, 'stop');
+      sse.delta({ reasoning_content: ZW });
+      sse.delta({ content: ' ' });
+      sse.delta({}, 'stop');
     }
-    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`);
-    res.write('data: [DONE]\n\n');
-    res.end();
+    sse.usage(10, 5);
+    sse.end();
   });
-  await new Promise((r) => api.listen(0, '127.0.0.1', r));
-  const apiBase = `http://127.0.0.1:${api.address().port}`;
 
-  await writeFile(
-    path.join(felixDir, 'settings.json'),
-    JSON.stringify(
-      {
-        apiServer: `${apiBase}/v1`,
-        apiKey: 'test-key',
-        defaultModel: MODEL,
-        models: [MODEL],
-        theme: 'dark',
-        startMode: 'new',
-      },
-      null,
-      2
-    )
-  );
+  await dir.write('settings.json', {
+    apiServer: api.base,
+    apiKey: 'test-key',
+    defaultModel: MODEL,
+    models: [MODEL],
+    theme: 'dark',
+    startMode: 'new',
+  });
   log(`隔离数据目录: ${appData}`);
   log(`被测产物: ${exePath}`);
 
-  const sink = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    pageLog.push(body);
-    log(`[page] ${body.trim().slice(0, 400)}`);
-    res.writeHead(204).end();
-  });
-  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
-  const port = sink.address().port;
+  sink = await startSink();
 
-  exe = spawn(exePath, [], {
-    cwd: root,
-    env: {
-      ...process.env,
-      APPDATA: appData,
-      FELIX_SELFTEST_JS: injectJS.replace('{PORT}', String(port)),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  exe.stdout.on('data', () => {});
-  exe.stderr.on('data', (d) => log(`[exe stderr] ${String(d).slice(0, 300)}`));
+  run = launchApp(exePath, { appData, selftestJS: injectPage(injectJS, sink.port) });
 
-  const waitFor = async (pred, what, timeoutMs = 180000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const hit = pageLog.find((l) => pred(l.trim()));
-      if (hit) return hit.trim();
-      await sleep(300);
-    }
-    throw new Error(`等待超时:${what}`);
-  };
+  const waitFor = (pred, what, timeoutMs = 180000) => sink.waitFor(pred, what, timeoutMs);
 
   const streamLine = await waitFor((l) => l.startsWith('stream '), '本轮回复结束');
   const stream = JSON.parse(streamLine.slice('stream '.length));
@@ -258,25 +192,11 @@ try {
   if (detail.thinks !== 0) failures.push(`详情时间线里仍列出空的思考条目(${detail.thinks} 条): ${detailLine}`);
   if (detail.steps < 1) failures.push(`详情时间线里没有工具调用条目: ${detailLine}`);
 
-  sink.close();
 } finally {
-  if (exe) {
-    try {
-      spawn('taskkill', ['/PID', String(exe.pid), '/T', '/F'], { stdio: 'ignore' });
-    } catch {
-      /* ignore */
-    }
-    await sleep(800);
-  }
+  if (run) await run.kill();
   if (api) api.close();
-  if (!failures.length) await rm(appData, { recursive: true, force: true }).catch(() => {});
+  if (sink) sink.close();
+  if (!failures.length) await dir.cleanup();
 }
 
-if (failures.length) {
-  console.log('\n失败:');
-  for (const f of failures) console.log('  - ' + f);
-  console.log(`  (临时数据目录保留以便排查: ${appData})`);
-  process.exit(1);
-}
-console.log('\n全部通过');
-process.exit(0);
+finish(failures, { appData });

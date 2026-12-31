@@ -22,7 +22,7 @@ import { useLocalStorage } from './composables/useLocalStorage';
 import { useConversations } from './composables/useConversations';
 import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { useSearch } from './composables/useSearch';
-import { createStreamPlayer } from './composables/useStreamPlayer';
+import { useStreamRequest } from './composables/useStreamRequest';
 import { useSendQueue } from './composables/useSendQueue';
 import { pruneImageThumbs } from './composables/useImageThumbs';
 import { useWorkspaceOpeners } from './composables/useWorkspaceOpeners';
@@ -33,16 +33,12 @@ import { useUiDialogs } from './composables/useUiDialogs';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
-import { nowTime, short, uid } from './utils/ids';
+import { uid } from './utils/ids';
 import { applyToolLabelSets, toolLabel } from './utils/toolNames';
-import { outputLimitFor, resolveContextLimit } from './utils/context';
+import { resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
-import { messagesForDisk } from './utils/diskMessages';
-import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from './utils/streamPayload';
-import { COMPACT_TOOL } from './streamModel';
-import { avgSpeed, SPEED_FALLBACK } from './utils/speed';
 import { baseNameOf, isTempWorkspace } from './utils/workspace';
-import { playAuthSound, playFormSound, playDoneSound } from './utils/notification';
+import { playAuthSound, playFormSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
 import type {
@@ -50,14 +46,11 @@ import type {
   CollabUsage,
   CompactRunState,
   Conversation,
-  GuideNote,
-  QueuedSend,
   HistoryMode,
   MobileWebStatus,
   PathInspect,
   PickedFile,
   PickedImage,
-  ReplyStats,
   Settings,
   TextPreview,
   ThinkingCaps,
@@ -65,7 +58,6 @@ import type {
 } from './types';
 import { THINKING_LEVELS, normalizeThinking } from './types';
 import type {
-  WailsChatMessage,
   WailsCloseConfirmEvent,
   WailsCompactProgress,
   WailsStreamEvent,
@@ -148,9 +140,8 @@ const model = computed<string>(() => {
 
 /* ---------- 瞬态状态 ---------- */
 /* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
-/** 上下文预算口径(Go 引擎每轮下发;状态栏据此画与后端一致的阈值刻度)。按对话存:
- *  并发对话每一轮都会下发,只存一个值会被后到的那条盖掉。 */
-const ctxBudgets = ref<Record<string, any>>({});
+/* 流式瞬态(按对话的速率读数、上下文预算、停止句柄、完成标识)归 composables/useStreamRequest,
+ * 见下方「流式请求」实例化。 */
 
 /* ---------- 压缩运行态(按对话) ----------
  * 两路来源汇到同一份:
@@ -246,54 +237,6 @@ const {
   toast: (m) => toastMsg(m),
 });
 const dragging = ref(false);
-/* 当前流式回复的渲染播放速率(字符/秒):发送前取该模型最近 3 条回复的平均输出速度 */
-const streamRate = ref(SPEED_FALLBACK);
-/* 流式速率读数按**对话**隔离(convId → 读数),不共用一个 ref:
- * 不同对话可以同时流式(见下面的 streamStops 并发支持),而播放器是往一个共享 ref 里写
- * 读数的 —— 两个对话同时跑时后写的那条会把前一条的读数整段覆盖,两个气泡看起来速度
- * 一模一样。每个对话各有自己的槽位,由 rateRefFor() 包成播放器要的 Ref<number>。
- *   tokRates     = 状态行「最近一分钟窗口速率」(token/秒)
- *   liveTokRates = 气泡右下角「当前速度」(本次请求累计平均;0 = 还没测到过) */
-const tokRates = ref<Record<string, number>>({});
-const liveTokRates = ref<Record<string, number>>({});
-
-/** 把「按对话存的速率表」包成播放器接口要的 Ref<number>:读写只落到该对话自己的槽位 */
-const rateRefFor = (map: Ref<Record<string, number>>, convId: string) =>
-  computed<number>({
-    get: () => map.value[convId] ?? 0,
-    set: (v: number) => {
-      map.value = { ...map.value, [convId]: v };
-    },
-  });
-/* 各对话进行中的流式请求停止句柄(convId → stop)。并发支持:不同对话可同时流式,
- * 互不干扰;同一对话同一时刻只保留一个(新请求会先停旧的)。非响应式,仅在停止时读取。 */
-const streamStops = new Map<string, () => void>();
-const streamGuides = new Map<string, (item: QueuedSend) => void>();
-/* 正在接收流式的对话 id 集合(响应式;done/error/stop 时移除)。
- * 与消息的 streaming 字段(接收+播放)不同,这里只表达「接收中」,
- * 与原 streamingActive 语义一致,供停止按钮/输入区按对话切换。 */
-const streamingConvIds = ref<Set<string>>(new Set());
-
-/** 各对话的「任务已完成、但你还没看」标记(历史栏据此显示完成标识;切到该对话即清除)。
- * 只放内存:重启后旧对话没必要再提醒「刚做完」。
- * 状态优先级见 SidebarConvItem:等待你操作 > 正在生成 > 已完成。 */
-const doneConvIds = ref<Set<string>>(new Set());
-
-/** 标记某对话任务已完成(当前正在看的对话不标记:用户就在里面,气泡已经看得到) */
-const markConvDone = (convId: string) => {
-  if (!convId || convId === chat.value.activeId) return;
-  const next = new Set(doneConvIds.value);
-  next.add(convId);
-  doneConvIds.value = next;
-};
-
-/** 清除完成标识(用户切到该对话 / 该对话异常结束) */
-const clearConvDone = (convId: string) => {
-  if (!convId || !doneConvIds.value.has(convId)) return;
-  const next = new Set(doneConvIds.value);
-  next.delete(convId);
-  doneConvIds.value = next;
-};
 
 /* 用户发送消息时给消息列表的显式对齐信号(把紧随其后的 AI 气泡对齐到视口顶部)。
  * 用显式信号而非「消息数组变长」推断:历史对话由后台异步批量加载,
@@ -861,20 +804,6 @@ const {
   autoApproveByDefault: () => settings.value.autoApproveDefault === true,
 });
 
-/** 停止指定对话的进行中流式(仅该对话;doStop 内部会从 streamStops 移除并收尾)。
- * 并发支持的关键:跨对话的流式不受影响。 */
-const stopConvStream = (convId: string) => {
-  streamStops.get(convId)?.();
-};
-
-/** 更新「正在接收流式」的对话集合(响应式替换,保证 computed 触发) */
-const markConvStreaming = (convId: string, on: boolean) => {
-  const next = new Set(streamingConvIds.value);
-  if (on) next.add(convId);
-  else next.delete(convId);
-  streamingConvIds.value = next;
-};
-
 function removeAsk<T extends { callId: string }>(asks: Ref<Record<string, T>>, callId: string) {
   const cid = Object.keys(asks.value).find((id) => asks.value[id].callId === callId);
   if (cid === undefined) return;
@@ -930,604 +859,103 @@ const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = us
 
 
 /* ---------- 中断提示(异常中断 / 用户主动停止) ---------- */
+/* 提示条文案(interruptHeadline / interruptDetail)随流式生命周期一起在
+ * composables/useStreamRequest 内,异常与用户停止两条路径共用同一套口径。 */
 
-/** 提示条标题行:错误原文的第一句,过长截断(详情里保留全文) */
-const interruptHeadline = (err?: string): string => {
-  const line =
-    (err || '').split('\n').map((s) => s.trim()).find(Boolean) || '模型调用失败';
-  return short(line, 160);
-};
+/* ---------- 流式请求(生命周期见 composables/useStreamRequest) ----------
+ * App 只做装配:注入会话数据、设置、队列与提示条;发起走 sendPrompt、停止走 stopConvStream。 */
 
-/** 提示条详情:错误原文 + 请求上下文(模型 / 请求 id / 时间),「查看详情」展开时显示 */
-const interruptDetail = (err: string | undefined, modelName: string, requestId: string): string =>
-  [
-    err || '未知错误',
-    '',
-    `模型:${modelName}`,
-    `请求 id:${requestId}`,
-    `时间:${new Date().toLocaleString()}`,
-  ].join('\n');
-
-/* ---------- 流式请求核心:向指定会话发起一次回复(可省略追加用户消息) ---------- */
-const sendPrompt = (
-  convId: string,
-  prompt: string,
-  opts: {
-    appendUser: boolean;
-    history: WailsChatMessage[];
-    isFirst: boolean;
-    /** 早期对话已压缩为摘要(A1):Go 端直接复用,避免重复压缩 */
-    compacted?: { summary: string; count: number };
-    /** 随本次请求一起发送的图片(排队发送时来自入队时的快照) */
-    images?: PickedImage[];
-    /** 随本次请求一起发送的文件与文件夹(同上) */
-    files?: PickedFile[];
-    /** 续写已有气泡(「继续」):复用这条被中断的回复,已完成的段原样保留,
-     *  新内容追加在其后,不新建气泡 */
-    resumeMsgId?: string;
-    loopOriginal?: string;
-  }
-) => {
-  const { appendUser, history, isFirst, compacted, images, files, resumeMsgId } = opts;
-  /* 归因打点:一轮回复从这里起步,卡顿发生时能对上「是发送导致的」 */
-  perfMark('send');
-  /* A1 摘要覆盖条数的累计值:一轮请求可能触发多次压缩(每轮工具循环前检查),事件回写必须基于累计值 */
-  let compactedCount = compacted?.count || 0;
-  /* 读当前气泡:中断定格耗时要用它最近一次写回的累计值 */
-  const msgOf = (id: string): ChatMessage | undefined =>
-    conversations.value.find((c) => c.id === convId)?.messages.find((m) => m.id === id);
-
-  const go = window.go;
-  if (!go?.main?.App?.StartStream) {
-    toastMsg('当前为浏览器预览模式,请运行 wails dev 使用真实模型');
-    return;
-  }
-  /* 最后活动时刻(历史栏分组按它倒序):发一轮消息就刷新,不必等 done */
-  patchConv(convId, { updatedAt: Date.now() });
-  /* 当前对话的思考强度:对话未手动设置过时跟随「新对话默认思考强度」 */
-  const convTh = normalizeThinking(conversations.value.find((c) => c.id === convId)?.thinking);
-  const thinking = convTh ?? settings.value.defaultThinking;
-
-  if (appendUser) {
-    /* 附件只留路径与文件名(缩略图渲染时再按 path 取),构造见 utils/streamPayload */
-    const userMsg = buildUserMessage({ id: uid(), time: nowTime(), prompt, images, files });
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: [...c.messages, userMsg],
-              /* 只有首条消息才写「文本截断」占位标题/摘要:
-               * 后续消息若继续写,会把标题模型生成的标题覆盖回该条消息的截断文本
-               * (表现为「标题模型调用了,标题却总是截断」)。
-               * 用户手动重命名过 → 标题保持用户的名字。 */
-              ...(isFirst && !c.titleEdited ? { title: short(prompt, 16) } : {}),
-              ...(isFirst ? { summary: short(prompt, 18) } : {}),
-            }
-          : c
-      ),
-    }));
-  }
-
-  /* 占位 AI 消息(流式回填);「继续」时复用被中断的那条气泡,不新建 */
-  const resumeMsg = resumeMsgId
-    ? conversations.value.find((c) => c.id === convId)?.messages.find((m) => m.id === resumeMsgId)
-    : undefined;
-  const aiMsgId = resumeMsgId || uid();
-  if (resumeMsgId && resumeMsg) {
-    /* 续写:已完成的段原样保留,只清掉中断提示与上一轮的收尾标志;
-     * elapsedMs(之前几段已定格的累计耗时)保持不动,只把 startedAt 重置为本次请求的开始,
-     * 气泡右下角的耗时便在原来的基础上继续累加 */
-    patchMsg(convId, resumeMsgId, {
-      interrupt: undefined,
-      streaming: true,
-      playFast: false,
-      thinkDone: false,
-      startedAt: Date.now(),
-      view: undefined,
-    });
-  } else {
-    setChat((s) => ({
-      ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === convId
-          ? {
-              ...c,
-              messages: [
-                ...c.messages,
-                buildAiPlaceholder(aiMsgId, nowTime(), Date.now()),
-              ],
-            }
-          : c
-      ),
-    }));
-  }
-
-  /* 显式告知消息列表:把这条 AI 气泡对齐到视口顶部(回复自上而下生长) */
-  requestAlign(aiMsgId);
-  if (conversations.value.find(c => c.id === convId)?.loopMode) void flushNow({ force: true });
-
-  const requestId = uid();
-  /* 本次请求使用的模型 = **目标对话自己的**模型,不是 model(那是当前激活对话的):
-   * 排队消息出队、后台对话的「继续/重新生成」都会在另一个对话正被看着时走到这里,
-   * 用 model.value 会把激活对话的模型发给目标对话(模型串线)。
-   * 顺带记一份:播放期间(可能跨几十秒)切换模型时,速度样本仍记到发起请求的模型上。 */
-  const reqModel = modelForConv(convId) || model.value;
-  /* 渲染播放速率:初始取该模型最近 3 条回复的平均输出速度(字符/秒),仅作
-   * 首个实时样本到达前的兜底;流开始后由 liveRate 实时测量接管。 */
-  const playRate = avgSpeed(reqModel);
-  streamRate.value = playRate;
-
-  /* 渲染播放器:数据层(段模型)与播放层(分批揭示)都在 composables/useStreamPlayer 内,
-   * 这里只负责发起请求、分派事件与收尾回调 */
-  const player = createStreamPlayer({
-    msgId: aiMsgId,
-    model: reqModel,
-    initialRate: playRate,
-    /* 平滑流式输出(设置里可关):关掉回到按批揭示的旧节奏 */
-    smooth: settings.value.smoothStream !== false,
-    tokRate: rateRefFor(tokRates, convId),
-    liveTokRate: rateRefFor(liveTokRates, convId),
-    patch: (p: Partial<ChatMessage>) => patchMsg(convId, aiMsgId, p),
-    onFinished: (s) => finishDone(s),
-    onIdle: () => flushQueue(convId),
-    clearStopHandle: () => streamStops.delete(convId),
-    /* 续写已有气泡:保留旧段,新事件的轮次整体后移(不得与旧段混进同一渲染块);
-     * 旧正文段的播放游标在播放器内预置为全文长度,不会重播。 */
-    initialSegments: resumeMsg?.segments,
-    roundOffset: resumeMsg?.segments?.length
-      ? resumeMsg.segments.reduce((mx, s) => Math.max(mx, s.round ?? 0), 0) + 1
-      : 0,
-  });
-
-  /* 首条消息 → 用标题模型生成标题与摘要(覆盖发送时的文本截断)。
-   * 在 done 事件里立即发起,不依赖气泡播放完成:窗口最小化/切后台时
-   * requestAnimationFrame 会被暂停,播放回调迟迟不触发,标题就会一直停在截断。 */
-  const generateMeta = () => {
-    if (!isFirst) return;
-    if (!settings.value.titleModel) {
-      console.warn('[meta] 未配置标题生成模型,标题保持文本截断');
+/** 流式事件里的三类交互(工具授权确认 / ask_user 表单提问 / 循环检测确认):
+ *  它们只动界面状态(按对话隔离)与提示音,不参与流式生命周期,留在 App 处理。 */
+const onAskEvent = (ev: WailsStreamEvent, convId: string) => {
+  switch (ev.kind) {
+    case 'tool_ask':
+      /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
+       * 该对话开启「自动批准」时不弹确认条,直接回「允许一次」。 */
+      if (ev.tool !== 'loop_delivery' && convAutoApprove(ev.convId || convId)) {
+        window.go?.main?.App?.AnswerToolAsk(ev.callId || '', true).catch(() => undefined);
+        toastMsg(`自动批准:已同意${toolLabel(ev.tool || '')}`);
+        return;
+      }
+      if (ev.convId) {
+        toolAsks.value = {
+          ...toolAsks.value,
+          [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' },
+        };
+      }
+      /* 授权请求提示音(开关开启时) */
+      if (settings.value.notifySound) playAuthSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
+      return;
+    case 'tool_form': {
+      /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
+      let parsed: { title?: string; questions?: FormAsk['questions'] } = {};
+      try {
+        parsed = JSON.parse(ev.args || '{}');
+      } catch {
+        /* 参数非法:直接回空,避免卡死 */
+        window.go?.main?.App?.AnswerForm(ev.callId || '', '').catch(() => undefined);
+        return;
+      }
+      if (ev.convId) {
+        formAsks.value = {
+          ...formAsks.value,
+          [ev.convId]: { callId: ev.callId || '', title: parsed.title, questions: parsed.questions || [] },
+        };
+      }
+      /* 问卷提问提示音(开关开启时) */
+      if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
+      /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
+      if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
       return;
     }
-    go.main.App.GenerateMeta(prompt)
-      .then((res) => {
-        if (res.error) {
-          console.warn('[meta] 标题生成失败:', res.error);
-          toastMsg(`标题生成失败:${res.error}`);
-          return;
-        }
-        if (res.title || res.summary) {
-          /* 用户已手动重命名过 → 标题保持用户的名字,只回填摘要 */
-          const convNow = chat.value.conversations.find((c) => c.id === convId);
-          patchConv(convId, {
-            ...(res.title && !convNow?.titleEdited ? { title: res.title } : {}),
-            ...(res.summary ? { summary: res.summary } : {}),
-          });
-        }
-      })
-      .catch((e) => {
-        console.warn('[meta] 标题生成异常:', e);
-        toastMsg('标题生成失败:调用出错');
-      });
-  };
-
-  /* 已提示过「关闭自动版本快照」的对话(见 git_scale.go 的规模熔断):只提示一次 */
-  const scaleWarned = new Set<string>();
-
-  /* 流式结束收尾:耗时落定 + 自动 git 提交(对话快照 + 工作区改动) */
-  const finishDone = (reqStats?: ReplyStats) => {
-    /* 用量已在每轮 usage 事件实时累加,此处不再累加(done 的 usage 为全部轮次
-     * 累计,重复累加会 double-count);仅把 stats 附到消息上。 */
-    /* 耗时落定:本气泡累计(此前被中断的几段 + 本次请求时长),并清掉 startedAt。
-     * 中断过又「继续」的气泡,右下角显示的是各段之和,而不是只算最后一次请求。 */
-    patchMsg(convId, aiMsgId, {
-      elapsedMs: (msgOf(aiMsgId)?.elapsedMs ?? 0) + (reqStats?.totalMs ?? 0),
-      startedAt: undefined,
-    });
-
-    /* 对话完成 → 自动 git 提交(对话快照 + 工作区文件改动)。
-     * 延后一拍读取最新 conversations(含刚回填的回复)。 */
-    if (go.main.App.CommitWorkspace) {
-      window.setTimeout(() => {
-        const convNow = chat.value.conversations.find((c) => c.id === convId);
-        if (!convNow) return;
-        /* 版本快照也是落盘:同样剥掉播放视图 view(与 SaveConversation 共用 useChatStore 的同一口径),
-         * 否则流式期间收尾提交会把截断副本写进 git 快照 */
-        go.main.App.CommitWorkspace(convId, convNow.title, convNow.summary, messagesForDisk(convNow.messages))
-          .then((res) => {
-            /* 把本次提交(无改动时是当前 HEAD)记到这条回复上:
-             * 气泡「回退到此回复」据此把工作区代码回到这条回复产生时的状态 */
-            if (res.hash) patchMsg(convId, aiMsgId, { headCommit: res.hash });
-            if (res.committed) toastMsg(`已提交版本 ${res.hash.slice(0, 7)}`);
-            /* 工作区规模超出内置版本管理上限时后端会整体熔断该对话的自动快照,
-             * 这里只提示一次,不打扰后续每一轮 */
-            if (res.message && res.message.includes('自动版本快照') && !scaleWarned.has(convId)) {
-              scaleWarned.add(convId);
-              toastMsg(res.message);
-            }
-          })
-          .catch(() => undefined);
-      }, 120);
-    }
-  };
-
-  /* 每轮独立登记，先于 IPC 建立；消费事件和 IPC 返回可按任意顺序到达。
-   * 只有本轮未确认的条目能退回，正文相同、带附件或只有附件都按投递 id 区分。 */
-  const pending = new Map<string, QueuedSend>();
-  const showGuide = (item: QueuedSend, injected: string) => {
-    const msg = msgOf(aiMsgId);
-    if (!msg || msg.guides?.some(g => g.id === item.id)) return;
-    const attachCount = item.images.length + item.files.length;
-    const note: GuideNote = {
-      id: item.id, text: item.text, key: injected, time: nowTime(), ts: Date.now(),
-      ...(attachCount ? { attachCount } : {}),
-    };
-    patchMsg(convId, aiMsgId, { guides: [...(msg.guides || []), note] });
-  };
-  const restoreGuides = (items: QueuedSend[]) => {
-    if (!items.length) return;
-    const ids = new Set(items.map(item => item.id));
-    for (const id of ids) pending.delete(id);
-    const guides = msgOf(aiMsgId)?.guides;
-    if (guides) patchMsg(convId, aiMsgId, { guides: guides.filter(g => !g.id || !ids.has(g.id)) });
-    keepGuides(convId, items);
-  };
-  const injectGuide = async (item: QueuedSend) => {
-    pending.set(item.id, item);
-    let injected = '';
-    try {
-      injected = await go.main.App.InjectGuidance(
-        convId, requestId, item.id, item.text,
-        item.images.map(({ path, name }) => ({ path, name })),
-        item.files.map(({ path, name, isDir }) => ({ path, name, isDir: !!isDir }))
+    case 'loop_detected': {
+      /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop)。
+       * 该对话开启「自动批准」时自动选择「继续」。 */
+      if (convAutoApprove(ev.convId || convId)) {
+        window.go?.main?.App?.AnswerLoop(ev.requestId, true);
+        toastMsg('自动批准:循环检测确认已自动继续');
+        return;
+      }
+      const cont = window.confirm(
+        '检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话'
       );
-    } catch { /* 投递失败也只保留原消息，不打断回复 */ }
-    if (!pending.has(item.id)) return;
-    if (!injected) return restoreGuides([item]);
-    showGuide(item, injected);
-    toastMsg('引导已投递，模型下一次请求时生效');
-  };
-  const finishGuides = () => {
-    if (streamGuides.get(convId) === injectGuide) streamGuides.delete(convId);
-    restoreGuides([...pending.values()]);
-  };
-
-  const unsub = window.runtime?.EventsOn('chat:stream', (ev: WailsStreamEvent) => {
-    if (player.isFinished() || ev.requestId !== requestId) return;
-    /* 实时速率采样:增量按实际到达统计(不放在 feed 内,
-     * 避免乱序重放时对同一 delta 重复计数);播放节奏只跟正文增量走 */
-    if ((ev.kind === 'think_delta' || ev.kind === 'text_delta') && ev.delta) {
-      player.sampleRate(ev.delta, ev.kind === 'text_delta');
+      window.go?.main?.App?.AnswerLoop?.(ev.requestId, cont);
+      return;
     }
-    if (ev.kind === 'arg_delta' && ev.chars) player.sampleArgDelta(ev.chars);
-    switch (ev.kind) {
-      /* 压缩上下文的过程卡片(虚拟工具,不是模型发起的调用):同一份状态喂给
-       * 状态栏与面板(compactRuns),同时照常进段模型在气泡里渲染成一张卡片。
-       * 关掉面板/切走对话都不影响它 —— 这正是之前「压缩黑箱」的根因。 */
-      case 'tool_begin':
-        if (ev.tool === COMPACT_TOOL) {
-          patchCompactRun(convId, {
-            source: 'auto',
-            phase: 'prepare',
-            text: '正在准备压缩…',
-            done: 0,
-            total: 0,
-            startedAt: Date.now(),
-            finished: false,
-            canceled: false,
-            error: '',
-            result: '',
-            logs: [],
-          });
-        }
-        player.feed(ev);
-        break;
-      case 'tool_progress':
-        if (ev.tool === COMPACT_TOOL) {
-          const prev = compactRuns.value[convId];
-          /* 自动压缩没有独立 topic:它的过程日志也走这条事件(compactLog=true),
-           * 追加进同一份 logs —— 面板里两种压缩看到的是同一种「过程列表」 */
-          patchCompactRun(convId, {
-            phase: ev.compactPhase || prev?.phase || '',
-            text: ev.compactLog ? prev?.text || '' : ev.result || prev?.text || '',
-            done: ev.compactDone ?? prev?.done ?? 0,
-            total: ev.compactTotal || prev?.total || 0,
-            ...(ev.compactLog && ev.result
-              ? { logs: [...(prev?.logs || []), { at: Date.now(), text: ev.result }].slice(-400) }
-              : {}),
-          });
-        }
-        player.feed(ev);
-        break;
-      case 'tool_result':
-        if (ev.tool === COMPACT_TOOL) {
-          const prev = compactRuns.value[convId];
-          const startedAt = prev?.startedAt ?? Date.now();
-          patchCompactRun(convId, {
-            phase: 'finish',
-            text: ev.result || prev?.text || '',
-            finished: true,
-            canceled: (ev.error || '').includes('取消'),
-            error: ev.error || '',
-            result: ev.error || ev.result || '',
-            durationMs: Math.max(0, Date.now() - startedAt),
-          });
-        }
-        if (ev.callId) removeFormAskByCallId(ev.callId);
-        player.feed(ev);
-        break;
-      case 'think_begin':
-      case 'think_delta':
-      case 'think_end':
-      case 'text_begin':
-      case 'text_delta':
-      case 'text_end':
-        /* ask_user 的结果已回传(提交 / 取消 / 后端超时跳过)→ 立刻撤掉表单面板:
-         * Go 端已经不再等待这个 callId,面板留着就是点不动的僵尸表单(点了提交也没人接)。
-         * 其余工具没有待填表单,removeFormAskByCallId 是空操作。 */
-        if (ev.callId) removeFormAskByCallId(ev.callId);
-        player.feed(ev);
-        break;
-      case 'usage':
-        if (ev.tool === 'loop_verify') {
-          if (ev.usage) accumulateUsage(convId, ev.usage, true);
-          break;
-        }
-        /* 每轮工具调用结束,模型返回具体用量 → 实时累加会话统计。
-         * 状态栏的上下文占用(lastInputTokens)与总 token 数随之即时刷新,
-         * 不必等整个 agent 循环结束。
-         * 同时把「本次请求速度」定稿冻结:这一轮请求结束了,气泡右下角继续显示这一轮的
-         * 读数(用户要求不退回占位「~」),下一轮请求(工具执行完再发起)从自己的首字重新计时。
-         * 定稿用本轮真实 completionTokens 当分子(比估算准),分母是前端测的「首字到现在」。 */
-        if (ev.usage) accumulateUsage(convId, ev.usage);
-        player.endRequest(ev.usage?.completionTokens);
-        break;
-      case 'done': {
-        finishGuides();
-        unsub?.();
-        /* 停止句柄保留到播放结束(fastFinish 才移除):
-         * done 后气泡还在逐批播放,此时用户「立即发送」排队消息或点停止,
-         * 仍需能把这条消息瞬间收尾,否则它会永远停在 streaming 态。 */
-        markConvStreaming(convId, false);
-        /* 任务正常结束 → 历史栏标记「任务已完成」(切到该对话即清除) */
-        markConvDone(convId);
-        /* 侧栏时间从「首次创建时刻」改为「本轮完成时刻」:done 即 agent 正常收尾,
-         * 把当前 HH:MM 写回对话,随 UI 状态索引持久化。用户主动停止 / 异常中断
-         * 不走这条分支(它们不写 time),因此那两种结束不会冒充「完成」。 */
-        patchConv(convId, { time: nowTime(), updatedAt: Date.now() });
-        /* done 事件闭合所有打开的段;数据已全,剩余内容由播放器播完
-         * (严格段序不跳过),播放完成回调 player 内部统一收尾。
-         * 注意:不能走 feed(它会 patch streaming:false 造成一帧全显闪烁)。 */
-        player.markDone(ev);
-        /* 首条消息 → 标题/摘要生成(用标题模型,不等播放动画结束) */
-        generateMeta();
-        /* 任务完成提示音(开关开启时) */
-        if (settings.value.notifySound) playDoneSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
-        break;
-      }
-      case 'error': {
-        finishGuides();
-        unsub?.();
-        streamStops.delete(convId);
-        markConvStreaming(convId, false);
-        clearConvAsks(convId);
-        /* 异常结束不算任务完成,清掉可能残留的完成标识 */
-        clearConvDone(convId);
-        /* 异常中断:先把已执行的耗时定格(abort 会把 streaming 置 false,
-         * 之后再算就拿不到本次请求的运行时间了) */
-        const errElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
-        /* error 事件入模型(done:true),再把 running 工具段标记为中断;
-         * 异常结束 → 已生成内容瞬间全显,不再逐批播放。 */
-        player.abort(ev);
-        /* 气泡下方留一条中断提示(可展开详情、可继续):toast 会一闪而过,
-         * 异常中断在对话里必须留下常驻痕迹,否则用户只看到回复突然停住。 */
-        patchMsg(convId, aiMsgId, {
-          elapsedMs: errElapsed,
-          startedAt: undefined,
-          interrupt: {
-            kind: 'error',
-            message: interruptHeadline(ev.error),
-            detail: interruptDetail(ev.error, reqModel, requestId),
-            at: Date.now(),
-          },
-        });
-        /* 中断状态立刻落盘:用户看到报错后很可能马上关窗,不能等 400ms debounce */
-        flushNow();
-        /* toast 只显示首句结论:错误详情可能是多行诊断(如「输出预算耗尽」
-         * 会带上用量与操作指引),整段塞进这条无宽度限制的提示条会铺满屏幕;
-         * 全文仍留在气泡下方的中断提示条里(可展开) */
-        toastMsg(interruptHeadline(ev.error));
-        /* 异常也算本轮结束:排队消息继续发(避免用户排队的消息永远卡住) */
-        flushQueue(convId);
-        break;
-      }
-      case 'tool_ask':
-        /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
-         * 该对话开启「自动批准」时不弹确认条,直接回「允许一次」。 */
-        if (ev.tool !== 'loop_delivery' && convAutoApprove(ev.convId || convId)) {
-          window.go?.main?.App?.AnswerToolAsk(ev.callId || '', true).catch(() => undefined);
-          toastMsg(`自动批准:已同意${toolLabel(ev.tool || '')}`);
-          break;
-        }
-        if (ev.convId) {
-          toolAsks.value = {
-            ...toolAsks.value,
-            [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' },
-          };
-        }
-        /* 授权请求提示音(开关开启时) */
-        if (settings.value.notifySound) playAuthSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
-        break;
-      case 'tool_form':
-        /* agent:ask_user 表单提问(Go 端阻塞等待 AnswerForm) */
-        {
-          let parsed: { title?: string; questions?: FormAsk['questions'] } = {};
-          try {
-            parsed = JSON.parse(ev.args || '{}');
-          } catch {
-            /* 参数非法:直接回空,避免卡死 */
-            window.go?.main?.App?.AnswerForm(ev.callId || '', '').catch(() => undefined);
-            break;
-          }
-          if (ev.convId) {
-            formAsks.value = {
-              ...formAsks.value,
-              [ev.convId]: {
-                callId: ev.callId || '',
-                title: parsed.title,
-                questions: parsed.questions || [],
-              },
-            };
-          }
-          /* 问卷提问提示音(开关开启时) */
-          if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
-          /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
-          if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
-        }
-        break;
-      case 'loop_detected':
-        /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop)。
-         * 该对话开启「自动批准」时自动选择「继续」。 */
-        if (convAutoApprove(ev.convId || convId)) {
-          window.go?.main?.App?.AnswerLoop(ev.requestId, true);
-          toastMsg('自动批准:循环检测确认已自动继续');
-          break;
-        }
-        {
-          const cont = window.confirm(
-            '检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话'
-          );
-          go.main.App.AnswerLoop(ev.requestId, cont);
-        }
-        break;
-      case 'guidance':
-      case 'guidance_lost': {
-        const item = ev.guidanceId && pending.get(ev.guidanceId);
-        if (!item) break;
-        if (ev.kind === 'guidance') {
-          pending.delete(item.id);
-          showGuide(item, ev.content || item.text);
-        } else restoreGuides([item]);
-        break;
-      }
-      case 'ctx_budget': {
-        /* 引擎每轮下发本轮的预算口径(窗口/固定开销/消息预算/触发点) */
-        const b = { limit: ev.ctxLimit ?? 0, fixed: ev.ctxFixed ?? 0, budget: ev.ctxBudget ?? 0, trigger: ev.ctxTrigger ?? 0, est: ev.ctxEst ?? 0 };
-        /* 按事件所属对话存:并发对话各自下发,只存一个值会互相盖(状态栏读到别人的刻度) */
-        if (b.limit > 0) ctxBudgets.value = { ...ctxBudgets.value, [ev.convId || convId]: b };
-        break;
-      }
-      case 'rollback':
-        player.endRequest();
-        /* agent:一次流式尝试失败(重试/超限重试/最终失败)后回滚该次已推送的段:
-         * 半截思考/正文/工具占位整段移除,不再混进成功尝试的内容与后续历史。 */
-        player.feed(ev);
-        break;
-      case 'model_retry':
-        /* agent:模型调用失败(网络波动等),正在自动重试。失败的这一次尝试作废,
-         * 气泡右下角的请求速度跟着收口(读数保持到重试的请求测出新值)。 */
-        toastMsg(ev.content || '模型调用失败,正在重试');
-        player.endRequest();
-        break;
-      case 'model_switched':
-        if (ev.model) player.switchModel(ev.model);
-        /* agent:工具循环进行中切换的模型已在下一次请求生效 */
-        toastMsg(ev.content || '已切换模型,下一次请求生效');
-        break;
-      case 'context_compacted':
-        /* 上下文已压缩。silent = 引擎的例行通知(微压缩/媒体降级/压缩结果):
-         * 不弹提示条——它们是引擎行为,不是任务内容,每次都弹会盖住气泡正文。
-         * 压缩过程本身由 chat:stream 的压缩卡片(tool_begin/progress/result)实时展示,
-         * 这里只负责把摘要与覆盖条数回写进对话状态。 */
-        if (!ev.silent) toastMsg(ev.content || '上下文已自动压缩');
-        /* 只要拿到覆盖条数就回写进度:摘要生成失败时 summary 为空,若不记录,
-         * 下轮请求仍从旧锚点开始 → 同样的旧消息被反复压缩、反复丢弃。
-         * 摘要为空表示这段历史已无摘要可复用,沿用旧摘要(可能也是空)。 */
-        if (typeof ev.coveredCount === 'number' && ev.coveredCount > 0) {
-          compactedCount += ev.coveredCount;
-          /* 同一任务内可能多次压缩:摘要为空(生成失败 / 仅清理工具结果)时的回退
-           * 必须取对话当前已生效的摘要,不能用请求开始时的 compacted 快照 ——
-           * 否则上一次压缩刚写回的摘要会被更旧的版本盖掉(过期摘要回退)。 */
-          const latest = chat.value.conversations.find((c) => c.id === convId)?.compacted?.summary;
-          patchConv(convId, {
-            compacted: { summary: ev.summary || latest || '', count: compactedCount },
-          });
-        }
-        break;
-      default:
-        break;
-    }
-  });
-
-  /* 停止生成:取消 Go 请求,保留已输出的内容(段模型即时闭合,不截断)。
-   * done 已到达但气泡仍在播放时也允许「停止」——此时不再取消请求,
-   * 直接把剩余内容瞬间全显收尾(否则消息会停在 streaming 态)。 */
-  const doStop = () => {
-    if (player.isCompleted()) return; // 已收尾过,无需重复
-    if (!player.isFinished()) {
-      player.markFinished();
-      unsub?.();
-      clearConvAsks(convId);
-      go.main.App.StopStream(requestId);
-      markConvStreaming(convId, false);
-      finishGuides();
-      /* 用户主动中断:耗时定格在中断这一刻(点「继续」会在此基础上继续累加) */
-      const stopElapsed = replyElapsedMs(msgOf(aiMsgId) ?? {});
-      /* 气泡下方同样留一条提示(可继续),与异常中断同构,
-       * 让「为什么这条回复停在这里」在对话里可查 */
-      patchMsg(convId, aiMsgId, {
-        elapsedMs: stopElapsed,
-        startedAt: undefined,
-        interrupt: {
-          kind: 'stopped',
-          message: '已停止生成(用户主动中断)',
-          detail: interruptDetail('用户主动中断本次回复,未完成的输出已保留', reqModel, requestId),
-          at: Date.now(),
-        },
-      });
-      /* 停止后用户常立刻关窗:中断状态立即落盘,否则重启后看不到这条提示 */
-      flushNow();
-    }
-    /* 用户主动停止 → 已生成内容瞬间全显,不再逐批播放 */
-    player.fastFinish();
-    /* fastFinish 不走 onIdle，继续发送用户主动排队的普通消息。 */
-    nextTick(() => flushQueue(convId));
-  };
-  streamStops.set(convId, doStop);
-  streamGuides.set(convId, injectGuide);
-  markConvStreaming(convId, true);
-  /* 新一轮开始:清掉上一轮的完成标识 */
-  clearConvDone(convId);
-
-  /* 上下文预算:输入窗口按当前模型解析(设置里按模型设置 → 内置表 → 128K 兜底),
-   * 输出上限仅在「模型列表 → 输出上限」有值时注入 max_tokens(0 = 不限制) */
-  const maxContextTokens = resolveContextLimit(reqModel, settings.value.modelContexts);
-  const maxOutputTokens = outputLimitFor(reqModel, settings.value.modelContexts) ?? 0;
-  go.main.App.StartStream(
-    buildStreamPayload({
-      loopTask: aiMsgId,
-      loopOriginal: opts.loopOriginal,
-      loopGuides: resumeMsg?.guides?.map(g => g.key || g.text),
-      loopCheckpoint: resumeMsg?.segments?.reduce<string | undefined>((last, s) =>
-        s.type === 'tool' && s.tool === 'loop_verify' && s.loopReport ? s.loopReport : last, undefined),
-      loopMode: !!chat.value.conversations.find((c) => c.id === convId)?.loopMode,
-      prompt,
-      history,
-      model: reqModel,
-      convId,
-      requestId,
-      thinking,
-      maxContextTokens,
-      maxOutputTokens,
-      compactedSummary: compacted?.summary || '',
-      compactedCount,
-      images,
-      files,
-    })
-  );
+  }
 };
 
+const {
+  streamRate,
+  tokRates,
+  liveTokRates,
+  ctxBudgets,
+  streamingConvIds,
+  doneConvIds,
+  clearConvDone,
+  stopConvStream,
+  sendGuide,
+  sendPrompt,
+} = useStreamRequest({
+  chat,
+  setChat,
+  settings,
+  modelForConv,
+  currentModel: () => model.value,
+  patchConv,
+  patchMsg,
+  accumulateUsage,
+  flushNow,
+  toastMsg,
+  patchCompactRun,
+  compactRunOf: (convId) => compactRuns.value[convId],
+  requestAlign,
+  clearConvAsks,
+  dropFormAskByCallId: removeFormAskByCallId,
+  onAskEvent,
+  flushQueue: (convId) => flushQueue(convId),
+  keepGuides: (convId, items) => keepGuides(convId, items),
+});
 /** 组装「当前实际上下文」载荷:手动压缩与上下文查看共用同一份口径,
  *  两处若各拼一套,面板显示的东西和压缩真正处理的东西就会不一致。
  *  历史里已被压缩掉的部分由 compactedCount 跳过,后端只处理剩下的部分。 */
@@ -1649,9 +1077,8 @@ const guideQueued = (queueId: string, asGuide: boolean) => {
     dispatchSend(convId, item.text, item.images, item.files);
     return;
   }
-  const inject = streamGuides.get(convId);
-  if (inject) inject(item);
-  else keepGuides(convId, [item]);
+  /* 引导投给进行中的请求;该对话没有流式在跑时保留原文,需手动发送 */
+  if (!sendGuide(convId, item)) keepGuides(convId, [item]);
 };
 
 /* ---------- 发送消息:确定目标会话后走 dispatchSend ---------- */
