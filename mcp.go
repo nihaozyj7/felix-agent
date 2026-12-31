@@ -134,21 +134,24 @@ func (m *mcpManager) releaseConnect(name string) {
 // 内置 server 不在 settings.json 的 mcpServers 里登记(避免被用户删除/编辑),
 // 但参与连接、状态汇总与工具暴露;用户若自行配了同名 server 则不重复添加。
 func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
-	out := make([]MCPServerConfig, 0, len(cfg.MCPServers)+1)
+	out := make([]MCPServerConfig, 0, len(cfg.MCPServers)+2)
 	out = append(out, cfg.MCPServers...)
-	if cfg.DisableBuiltinSearch {
-		return out
-	}
-	for _, sc := range out {
-		if strings.TrimSpace(sc.Name) == builtinmcp.DeepSeekName {
-			return out
+	has := func(name string) bool {
+		for _, sc := range out {
+			if strings.TrimSpace(sc.Name) == name {
+				return true
+			}
 		}
+		return false
 	}
-	return append(out, MCPServerConfig{
-		Name:    builtinmcp.DeepSeekName,
-		Type:    "builtin",
-		Enabled: true,
-	})
+	if !cfg.DisableBuiltinSearch && !has(builtinmcp.DeepSeekName) {
+		out = append(out, MCPServerConfig{Name: builtinmcp.DeepSeekName, Type: "builtin", Enabled: true})
+	}
+	// AI 绘图:设置里填了绘图密钥才接入(密钥就是开关,清空即停用)
+	if strings.TrimSpace(cfg.DrawAPIKey) != "" && !has(builtinmcp.DrawName) {
+		out = append(out, MCPServerConfig{Name: builtinmcp.DrawName, Type: "builtin", Enabled: true})
+	}
+	return out
 }
 
 // mcpServers 汇总本进程要连的全部 server:用户配置 ∪ 内置 ∪ ACP 客户端下发。
@@ -823,7 +826,8 @@ func isMCPTool(name string) bool {
 // 内置工具的输出已是摘要化文本(体积受 server 侧限制),需全文回填给模型,
 // 否则会被落盘成预览、模型还得多读一次文件反而更费 token。
 func isBuiltinMCPTool(name string) bool {
-	return strings.HasPrefix(name, "mcp__"+builtinmcp.DeepSeekName+"__")
+	return strings.HasPrefix(name, "mcp__"+builtinmcp.DeepSeekName+"__") ||
+		strings.HasPrefix(name, "mcp__"+builtinmcp.DrawName+"__")
 }
 
 // mcpToolReadOnly 查询 MCP 工具是否标记只读
@@ -847,6 +851,15 @@ func (a *App) mcpToolReadOnly(name string) bool {
 	return false
 }
 
+// mcpCallTimeout 单次 MCP 工具调用的超时:普通工具 5 分钟;
+// 内置绘图(4K 大图 + 多张)慢得多,给 15 分钟,否则请求还在跑就被本地 ctx 取消了。
+func mcpCallTimeout(server string) time.Duration {
+	if server == builtinmcp.DrawName {
+		return 15 * time.Minute
+	}
+	return 5 * time.Minute
+}
+
 // callMCPTool 调用 MCP server 上的工具
 func (a *App) callMCPTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	parts := strings.SplitN(name, "__", 3)
@@ -865,7 +878,7 @@ func (a *App) callMCPTool(ctx context.Context, name string, args json.RawMessage
 	if err := json.Unmarshal(args, &argsMap); err != nil {
 		argsMap = map[string]any{}
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	callCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout(server))
 	defer cancel()
 	res, err := conn.client.CallTool(callCtx, mcp.CallToolRequest{
 		Params: mcp.CallToolParams{Name: tool, Arguments: argsMap},

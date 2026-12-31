@@ -54,11 +54,13 @@ func init() {
 // mcpServerLabels MCP 服务的中文显示名(未登记的沿用服务名本身)
 var mcpServerLabels = map[string]string{
 	builtinmcp.DeepSeekName: "深度求索",
+	builtinmcp.DrawName:     "AI 绘图",
 }
 
 // mcpToolLabels 各 MCP 服务下工具的中文显示名,按服务名分组
 var mcpToolLabels = map[string]map[string]string{
 	builtinmcp.DeepSeekName: {"search": "网页搜索"},
+	builtinmcp.DrawName:     {"draw": "生成 / 编辑图片"},
 }
 
 // mcpServerLabel 取 MCP 服务的中文名,未登记则原样返回

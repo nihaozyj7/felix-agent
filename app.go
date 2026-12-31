@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,9 +90,26 @@ func NewApp() *App {
 func (a *App) builtinMCPServer(name string) (*server.MCPServer, bool) {
 	return builtinmcp.Build(name, func() builtinmcp.Config {
 		cfg := a.loadSettings()
-		return builtinmcp.Config{BaseURL: cfg.SearchBaseURL, APIKey: cfg.SearchAPIKey}
+		return builtinmcp.Config{
+			BaseURL: cfg.SearchBaseURL, APIKey: cfg.SearchAPIKey,
+			DrawBaseURL: cfg.DrawBaseURL, DrawAPIKey: cfg.DrawAPIKey,
+			DrawOutDir: drawOutDir,
+		}
 	})
 }
+
+// drawOutDir 绘图结果落盘目录:当前对话工作区的 drawings/(工具调用的 ctx 里带着工作区)。
+// 未登记工作区 / 无工作区时返回空串,绘图工具会直接报错。
+func drawOutDir(ctx context.Context) string {
+	ws := agent.Workspace(ctx)
+	if strings.TrimSpace(ws) == "" {
+		return ""
+	}
+	return filepath.Join(ws, drawOutDirName)
+}
+
+// drawOutDirName 绘图结果在工作区里的子目录名(工具说明里写的就是它)
+const drawOutDirName = "drawings"
 
 // llmHTTPClient 返回共享的 LLM 流式 HTTP 客户端(复用连接池,懒创建)。
 // 不设总时长超时:SSE 流式下模型可长时间思考/输出,总时长超时会在思考较久

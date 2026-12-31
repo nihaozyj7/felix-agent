@@ -882,6 +882,41 @@ const updateBuiltinSearchField = (value: string) => {
   queueSave(next);
 };
 
+/* ---- 内置 MCP server:AI 绘图(进程内运行;没填密钥时后端不会接入该 server) ---- */
+
+/** 内置绘图 server 名(工具全名 mcp__draw__draw,与 Go 端 builtinmcp.DrawName 一致) */
+const BUILTIN_DRAW_NAME = 'draw';
+const showDrawKey = ref(false);
+/** 密钥非空 = 启用(绘图密钥就是开关,与 Go 端 mergeBuiltinServers 同口径) */
+const builtinDrawOn = computed(() => !!draft.value.drawAPIKey.trim());
+const builtinDrawStatus = computed<MCPStatus | null>(
+  () => mcpList.value.find((x) => x.name === BUILTIN_DRAW_NAME) || null,
+);
+const builtinDrawStatusClass = computed(() => {
+  if (!builtinDrawOn.value) return 'idle';
+  const st = builtinDrawStatus.value;
+  if (!st) return 'idle';
+  return st.status === 'connected' ? 'ok' : st.status === 'error' ? 'err' : 'idle';
+});
+const builtinDrawStatusText = computed(() => {
+  if (!builtinDrawOn.value) return '未配置密钥（填写后自动启用）';
+  const st = builtinDrawStatus.value;
+  if (!st) return '未连接（保存后自动连接）';
+  if (st.status === 'connected') return `已连接 · ${st.toolCount} 个工具`;
+  if (st.status === 'error') return st.error || '连接失败';
+  return '未连接';
+});
+
+/** 绘图密钥 / 服务地址:一次交互改完才落盘;密钥变了要重连(它决定绘图 server 是否接入) */
+const updateBuiltinDrawField = async (field: 'drawAPIKey' | 'drawBaseURL', value: string) => {
+  const v = value.trim();
+  if (draft.value[field] === v) return;
+  const next = { ...draft.value, [field]: v };
+  draft.value = next;
+  await saveNow(next);
+  if (field === 'drawAPIKey') await reconnectMCP();
+};
+
 const editMCPServer = (s: MCPServer) => {
   editingServer.value = s.name;
   mcpError.value = null;
@@ -1729,6 +1764,74 @@ const shortcuts = computed(() => {
                 </div>
                 <p class="hint builtin-search-note">
                   搜索密钥与对话密钥独立。搜索工具 <span class="mono">mcp__deepseek__search</span> 默认放行，按成功请求计费（约 5 元 / 1000 次）。
+                </p>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title="内置绘图" :icon="ImageIcon">
+              <div class="mcp-builtin">
+                <div class="mcp-row">
+                  <span class="mcp-status" :class="builtinDrawStatusClass" :title="builtinDrawStatusText"></span>
+                  <div class="mcp-main">
+                    <span class="mcp-name">
+                      AI 绘图
+                      <span class="mcp-tag">内置</span>
+                    </span>
+                    <span class="mcp-sub">{{ builtinDrawStatusText }}</span>
+                  </div>
+                  <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
+                    <span class="proc-spin"></span>
+                  </span>
+                </div>
+                <div class="builtin-search">
+                  <div class="builtin-search-row">
+                    <label class="builtin-search-label" for="builtin-draw-key">
+                      绘图密钥
+                      <small>用于绘图服务，密钥仅保存在本机</small>
+                    </label>
+                    <div class="builtin-search-ctrl">
+                      <span class="pass-field">
+                        <input
+                          id="builtin-draw-key"
+                          class="qs-input"
+                          :type="showDrawKey ? 'text' : 'password'"
+                          :value="draft.drawAPIKey"
+                          placeholder="sk-…"
+                          spellcheck="false"
+                          autocomplete="off"
+                          @change="updateBuiltinDrawField('drawAPIKey', ($event.target as HTMLInputElement).value)"
+                        />
+                        <button
+                          class="icon-btn"
+                          :title="showDrawKey ? '隐藏密钥' : '显示密钥'"
+                          :aria-label="showDrawKey ? '隐藏密钥' : '显示密钥'"
+                          @click="showDrawKey = !showDrawKey"
+                        >
+                          <EyeOffIcon v-if="showDrawKey" />
+                          <EyeIcon v-else />
+                        </button>
+                      </span>
+                    </div>
+                  </div>
+                  <div class="builtin-search-row">
+                    <label class="builtin-search-label" for="builtin-draw-base">
+                      服务地址
+                      <small>留空使用默认地址</small>
+                    </label>
+                    <div class="builtin-search-ctrl">
+                      <input
+                        id="builtin-draw-base"
+                        class="qs-input"
+                        :value="draft.drawBaseURL"
+                        placeholder="https://console-wiregpt.originraft.com"
+                        spellcheck="false"
+                        autocomplete="off"
+                        @change="updateBuiltinDrawField('drawBaseURL', ($event.target as HTMLInputElement).value)"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <p class="hint builtin-search-note">
+                  密钥与对话密钥、搜索密钥互相独立；填了密钥才启用（清空即停用）。工具 <span class="mono">mcp__draw__draw</span> 支持文生图与参考图编辑，按绘图服务的实际用量计费；生成的图片保存在当前对话工作区的 <span class="mono">drawings</span> 目录。
                 </p>
               </div>
             </SettingsGroup>

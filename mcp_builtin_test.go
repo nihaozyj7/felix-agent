@@ -1,13 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"felix/builtinmcp"
 )
@@ -206,6 +212,155 @@ func builtinConn(a *App) *mcpConn {
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
 	return a.mcp.conns[builtinmcp.DeepSeekName]
+}
+
+/* ================= 内置 MCP(AI 绘图)接入测试 ================= */
+
+// drawToolName 内置绘图工具的全名
+func drawToolName() string { return mcpToolName(builtinmcp.DrawName, "draw") }
+
+// testDrawPNG 生成一张 w×h 的纯色 PNG(测试用最小合法图片)
+func testDrawPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: 200, G: 100, B: 30, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("生成测试 PNG 失败: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// TestMergeBuiltinServersDrawNeedsKey 绘图 server 只在设置里填了绘图密钥后才接入
+func TestMergeBuiltinServersDrawNeedsKey(t *testing.T) {
+	hasDraw := func(list []MCPServerConfig) bool {
+		for _, sc := range list {
+			if sc.Name == builtinmcp.DrawName {
+				return true
+			}
+		}
+		return false
+	}
+	if hasDraw(mergeBuiltinServers(defaultSettings())) {
+		t.Error("未填绘图密钥时不应接入绘图 server")
+	}
+	cfg := defaultSettings()
+	cfg.DrawAPIKey = "sk-draw"
+	if !hasDraw(mergeBuiltinServers(cfg)) {
+		t.Error("填了绘图密钥后应接入绘图 server")
+	}
+	if hasDraw(mergeBuiltinServers(Settings{DrawAPIKey: "   "})) {
+		t.Error("空白密钥不应接入绘图 server")
+	}
+	// 用户已自行配同名 server → 不重复添加
+	cfg.MCPServers = []MCPServerConfig{{Name: builtinmcp.DrawName, Type: "http", URL: "http://x", Enabled: true}}
+	if n := len(mergeBuiltinServers(cfg)); n != 2 { // 用户的同名 server 占位 + 内置搜索
+		t.Errorf("同名去重后数量 = %d,期望 2", n)
+	}
+}
+
+// TestBuiltinDrawEndToEnd 完整链路:填密钥 → RefreshMCP 接入 → 工具入 schema(非只读)
+// → callMCPTool 用工作区 ctx 把图片落盘到 <ws>/drawings/。
+func TestBuiltinDrawEndToEnd(t *testing.T) {
+	pngData := testDrawPNG(t, 24, 24)
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		_, _ = w.Write([]byte(`{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString(pngData) + `"}]}`))
+	}))
+	defer srv.Close()
+
+	a := newBuiltinTestApp(t)
+	if err := a.SaveConfig(Settings{SearchAPIKey: "k", DrawBaseURL: srv.URL, DrawAPIKey: "sk-draw"}); err != nil {
+		t.Fatalf("保存设置失败: %v", err)
+	}
+
+	var ds *MCPStatus
+	for _, st := range a.RefreshMCP() {
+		if st.Name == builtinmcp.DrawName {
+			s := st
+			ds = &s
+		}
+	}
+	if ds == nil || ds.Status != "connected" {
+		t.Fatalf("绘图 server 未连接: %+v", ds)
+	}
+	if ds.ToolCount != 1 || ds.Tools[0].RawName != "draw" {
+		t.Fatalf("工具列表异常: %+v", ds.Tools)
+	}
+	if ds.Tools[0].ReadOnly {
+		t.Error("draw 不应标记只读(会花钱、会写文件)")
+	}
+	var foundSchema bool
+	for _, s := range a.mcpToolSchemas() {
+		if fn, ok := s["function"].(map[string]any); ok && fn["name"] == drawToolName() {
+			foundSchema = true
+		}
+	}
+	if !foundSchema {
+		t.Error("mcpToolSchemas 未包含绘图工具")
+	}
+	if !isBuiltinMCPTool(drawToolName()) {
+		t.Error("isBuiltinMCPTool 应识别绘图工具")
+	}
+	if got := mcpCallTimeout(builtinmcp.DrawName); got <= 5*time.Minute {
+		t.Errorf("绘图调用超时应大于 5 分钟,实际 %v", got)
+	}
+
+	ws := t.TempDir()
+	ctx := context.WithValue(context.Background(), agentCtxKey("workspace"), ws)
+	out, err := a.callMCPTool(ctx, drawToolName(), []byte(`{"prompt":"一只猫","ratio":"16:9","resolution":"1K"}`))
+	if err != nil {
+		t.Fatalf("调用内置绘图失败: %v", err)
+	}
+	if gotAuth != "Bearer sk-draw" || gotPath != "/v1/images/generations" {
+		t.Errorf("请求异常: auth=%q path=%q", gotAuth, gotPath)
+	}
+	entries, _ := os.ReadDir(filepath.Join(ws, "drawings"))
+	if len(entries) != 1 {
+		t.Fatalf("应在 <ws>/drawings 下落盘 1 张,实际 %d", len(entries))
+	}
+	full, _ := filepath.Abs(filepath.Join(ws, "drawings", entries[0].Name()))
+	if !strings.Contains(out, full) {
+		t.Errorf("结果应包含图片绝对路径 %s:\n%s", full, out)
+	}
+	if !strings.Contains(out, "1024x576") {
+		t.Errorf("结果应包含算出的尺寸 1024x576:\n%s", out)
+	}
+
+	// 清空密钥 → 重连后不再暴露工具
+	if err := a.SaveConfig(Settings{SearchAPIKey: "k", DrawBaseURL: srv.URL, DrawAPIKey: ""}); err != nil {
+		t.Fatalf("保存设置失败: %v", err)
+	}
+	a.RefreshMCP()
+	for _, s := range a.mcpToolSchemas() {
+		if fn, ok := s["function"].(map[string]any); ok && fn["name"] == drawToolName() {
+			t.Error("清空绘图密钥后仍暴露绘图工具")
+		}
+	}
+}
+
+// TestDrawAPIKeyEncrypted 绘图密钥同样以 DPAPI 密文落盘
+func TestDrawAPIKeyEncrypted(t *testing.T) {
+	isolateAppData(t)
+	a := newTestApp(t)
+	if err := a.SaveConfig(Settings{DrawAPIKey: "sk-draw-plain"}); err != nil {
+		t.Fatalf("保存设置失败: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(mustSettingsDir(t), settingsFile))
+	if err != nil {
+		t.Fatalf("读取 settings.json 失败: %v", err)
+	}
+	if strings.Contains(string(raw), "sk-draw-plain") {
+		t.Error("绘图密钥不应以明文落盘")
+	}
+	if got := a.loadSettings().DrawAPIKey; got != "sk-draw-plain" {
+		t.Errorf("解密后密钥 = %q,期望 sk-draw-plain", got)
+	}
 }
 
 /* ================= R26:默认配置下内置搜索也必须连接 =================

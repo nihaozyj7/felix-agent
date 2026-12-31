@@ -116,6 +116,10 @@ type Settings struct {
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
 	DisableBuiltinSearch bool   `json:"disableBuiltinSearch"` // 关闭内置「DeepSeek 网页搜索」
 
+	/* ---- 内置 MCP:AI 绘图(OpenAI 兼容 images 接口,填了密钥才接入) ---- */
+	DrawBaseURL string `json:"drawBaseURL"` // 绘图服务地址(空 = 默认网关 https://console-wiregpt.originraft.com)
+	DrawAPIKey  string `json:"drawAPIKey"`  // 绘图密钥(DPAPI 加密落盘,独立于对话/搜索密钥;空 = 不启用绘图工具)
+
 	// 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响)
 	AutoApproveDefault bool `json:"autoApproveDefault"`
 
@@ -543,6 +547,7 @@ func computeSettingsFromDir(dir string) Settings {
 	// 避免拿密文当密钥调 LLM;密文由 SaveConfig 加密落盘,loadSettings 不做迁移)
 	cfg.APIKey = decodeSecret(cfg.APIKey)
 	cfg.SearchAPIKey = decodeSecret(cfg.SearchAPIKey)
+	cfg.DrawAPIKey = decodeSecret(cfg.DrawAPIKey)
 	cfg.Models = normalizeModels(cfg.Models)
 	if len(cfg.Models) == 0 {
 		cfg.Models = defaultSettings().Models
@@ -723,7 +728,7 @@ func (a *App) SaveConfig(cfg Settings) error {
 	// API 密钥加密落盘:前端拿到的是解密后的明文,写入前转 DPAPI 密文;
 	// 已是密文(防御性)则跳过。DPAPI 加密失败时拒绝保存(返回错误),
 	// 避免明文密钥落盘(密钥始终以 DPAPI 密文形式写入磁盘)
-	for _, p := range []*string{&cfg.APIKey, &cfg.SearchAPIKey} {
+	for _, p := range []*string{&cfg.APIKey, &cfg.SearchAPIKey, &cfg.DrawAPIKey} {
 		enc, err := encodeSecret(*p)
 		if err != nil {
 			return err

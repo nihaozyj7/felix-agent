@@ -65,10 +65,10 @@ func toolText(t *testing.T, res *mcp.CallToolResult) string {
 
 func TestSpecsAndBuild(t *testing.T) {
 	specs := Specs()
-	if len(specs) != 1 || specs[0].Name != DeepSeekName {
+	if len(specs) != 2 || specs[0].Name != DeepSeekName || specs[1].Name != DrawName {
 		t.Fatalf("内置 server 清单异常: %+v", specs)
 	}
-	if !IsBuiltin(DeepSeekName) {
+	if !IsBuiltin(DeepSeekName) || !IsBuiltin(DrawName) {
 		t.Fatal("IsBuiltin 未识别内置 server")
 	}
 	if IsBuiltin("not-exist") {
