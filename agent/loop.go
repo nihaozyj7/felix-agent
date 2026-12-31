@@ -525,26 +525,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 
 	// 上下文超限自救是否已用过(连续错误只恢复一次,见 err 处理处的 forced 分支)
 	overflowRecovered := false
-	// 逐轮记录「本轮开始时 messages 的长度」:旧工具结果微压缩靠它划出
-	// 「最近 K 轮」的边界(见 microcompact.go)。历史消息全在 roundMsgStart[0] 之前,
-	// 不会被当成可清理对象。
-	var roundMsgStart []int
-	// 上一轮的真实输入量与「该次请求实际发送的消息条数」:上下文压力的口径要从
-	// 「估算器折算」换成真实 prompt_tokens —— 实测估算只有真实的 57% 左右
-	// (ratio p50 1.77,见 token_bias.go),按估算判水位会让阈值永远等不到。
-	// 上一轮之后新增的消息(工具结果/新用户消息)只能估算,叠加在真实值上。
-	lastPromptTokens := 0
-	lastPromptMsgCount := 0
-	// 待降级的工具附图消息:模型调用成功后把这条消息原地降级为一行占位,
-	// 图片的 base64 只活一轮。这三个状态必须跨轮存活 —— 降级发生在
-	// 「下一轮调用成功之后」,若在每轮开头重置,pendingVisionIdx 永远是 -1,
-	// 降级代码从不执行,附图就一直堆在 messages 里:token 估算按固定值计看不见
-	// 这层体积,请求体却随轮数线性膨胀(实测长循环累积几十张 2MB 截图,把网关的
-	// 请求体上限撑爆,表现为「跑了几十轮后必然中断」)。
-	var (
-		pendingVisionIdx = -1
-		pendingImages    []VisionImage
-	)
+	// 跨轮存活的压缩状态(微压缩轮次边界、真实输入水位基准、待降级附图),
+	// 维护逻辑见 loop_compaction.go。
+	compact := newCompactState()
 
 	var gate *verification
 	if req.LoopMode {
@@ -582,7 +565,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			return
 		}
 		roundStart := time.Now()
-		roundMsgStart = append(roundMsgStart, len(messages))
+		compact.beginRound(messages)
 		// 运行中切换模型:用户在模型下拉里换模型后,下一次模型请求立即改用新模型
 		// (工具循环可能跑很久,不能等整条回复结束才生效)。模型一变就必须同步刷新
 		// 预算口径与工具 schema —— 沿用旧模型的窗口会把新模型撑爆,工具的自身能力
@@ -598,7 +581,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		ctxLimit, maxOutputTokens, thresholdPct = base.resolve(model, contextOverrides{in, out, th})
 		reservedOutput = resolveOutputReserve(maxOutputTokens)
 		if prevModel != model || prevLimit != ctxLimit {
-			lastPromptTokens, lastPromptMsgCount = 0, 0
+			compact.resetWatermark()
 			// 工具描述精简档位随窗口重算:模型切换或用户改了输入上下文都会改变窗口,
 			// 旧的档位不能沿用 —— 窗口变小后 schema 固定开销占比可能超线就该精简,
 			// 窗口变大则恢复完整描述。先按完整 schema 重判,再取对应档位的 schema。
@@ -620,22 +603,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		}
 		// 用户在本轮进行中投递的引导:作为 user 消息追加到消息序列末尾,
 		// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。
-		if gs := e.takeGuidance(req.RequestId); len(gs) > 0 {
-			guard.reset()
-			if gate != nil {
-				for _, g := range gs {
-					gate.guidance = append(gate.guidance, g.text)
-				}
-				gate.criteria = nil
-				gate.lastChecks = nil
-				gate.delivering = false
-				_ = gate.save()
-			}
-			for _, g := range gs {
-				messages = append(messages, map[string]any{"role": "user", "content": g.text})
-				host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g.text, GuidanceID: g.id})
-			}
-		}
+		messages = e.applyGuidance(host, req, gate, guard, messages)
 		if gate != nil && !gate.released {
 			if gate.reviews >= gate.maxRounds() {
 				gate.released = true
@@ -658,7 +626,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		}
 		// 本轮输入规模的真实口径(上一轮 prompt_tokens + 新增消息估算,见 RealInputTokens),
 		// 供微压缩水位线与埋点使用。
-		realInput := calibration.realInputTokens(lastPromptTokens, lastPromptMsgCount, messages, fixedTokens)
+		realInput := calibration.realInputTokens(compact.lastPromptTokens, compact.lastPromptMsgCount, messages, fixedTokens)
 		// 阈值线(用户设置的压缩阈值 × 完整上下文窗口),微压缩与摘要压缩共用同一条线。
 		thresholdTokens := int(float64(ctxLimit) * thresholdPct / 100)
 		// 微压缩水位线的防呆下限(窗口的 10%):用户把阈值调到极低时,清理会退化成
@@ -677,15 +645,15 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// token(占当时 prompt 的 4%~13%),却带来约 35k token 的全价重算,按 10% 命中
 		// 折扣折算亏约 15 倍;水位低于阈值时的清理纯属提前消费(某对话 20 次清理时
 		// 压力峰值仅 10%)。滞回由「清到底」实现:清完下一轮真实水位自然落回阈值下。
-		if realInput >= pruneThreshold && len(roundMsgStart) > microCompactKeepRounds {
-			if n, saved := pruneOldToolResults(messages, roundMsgStart[len(roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
+		if realInput >= pruneThreshold && len(compact.roundMsgStart) > microCompactKeepRounds {
+			if n, saved := pruneOldToolResults(messages, compact.roundMsgStart[len(compact.roundMsgStart)-microCompactKeepRounds], 1); n > 0 {
 				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
 				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
 					Content: fmt.Sprintf("已清理 %d 条旧工具结果(节省约 %d 字符,需要原文可按原参数重新调用)", n, saved), Silent: true})
 			}
 		}
 		// 本轮工具附图:工具经 AttachImage 登记,本轮结束合并成一条 user vision 消息,
-		// 下标记进 pendingVisionIdx(跨轮状态,见循环外的声明),下次调用成功后降级。
+		// 下标记进紧凑状态的 pendingVisionIdx,下次调用成功后降级。
 		var roundImages []VisionImage
 		if ctx.Err() != nil {
 			return // 用户停止
@@ -697,95 +665,21 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				hasOpenText = false
 			}
 		}
-		// 上下文预算检查:每轮调用前估算一次;超过阈值才触发摘要压缩(低频)。
-		// 阈值口径:当前实际输入(固定开销 + 消息估算)占「完整上下文窗口」的比例,
-		// 不以扣掉输出预留/安全余量/估算偏差后的消息预算为分母——那样 1M 窗口里
-		// 只用掉三成就会触发压缩,用户设的 70% 形同虚设。
-		// 判定要先把阈值线折算成「估算口径」:估算器对代码/JSON/工具结果系统性偏低
-		// (实测 ratio p50 1.47、p90 2.01,见 token_bias.go),直接比较会让阈值永远
-		// 等不到——估算 266k(70%)时真实输入已经 390k~560k,早已越过 380k 窗口。
-		// 展示/埋点仍用真实口径的 thresholdTokens,前端刻度落在用户设置的百分比上。
-		// 安全兜底:prompt 仍不能超过可发送预算 msgBudget(窗口 - 输出预留 - 余量),
-		// 超过即强制压缩一次,避免上游返回 context length 错误。
+		// 上下文预算检查与摘要压缩:每轮调用前由 roundCompactPhase 完成(见 loop_compaction.go)。
 		estMsgs := EstimateMessagesTokens(messages)
-		estInput := estMsgs + fixedTokens
 		estThreshold := resolveEstThreshold(thresholdTokens, calibration.bias())
-		overThreshold := estInput > estThreshold
-		overBudget := estMsgs > msgBudget
-		if overThreshold || overBudget {
-			// 触发原因:阈值触发(用户设定)与兜底触发(可发送预算触顶)要分开记,
-			// 否则日志里都写 "threshold",看不出兜底线抢在阈值之前生效。
-			// 压缩目标(消息维度 token)= 阈值线扣掉固定开销,且不超过可发送预算
-			compactTarget := estThreshold - fixedTokens
-			if compactTarget > msgBudget {
-				compactTarget = msgBudget
-			}
-			if compactTarget < 0 {
-				compactTarget = 0
-			}
-			// 压缩上下文挂在 actx 上:它带着本轮模型(ModelKey),摘要模型未配置时
-			// 宿主可退回当前对话模型,而不是退化成「直接丢弃旧历史」。
-			ctxThreshold := WithCompactThreshold(WithCompactReason(WithCompactRound(actx, round), compactReason(overThreshold, overBudget)), compactTarget)
-			if removed, covered, summary := host.Compact(ctxThreshold, req.ConvId, baseURL, apiKey, &messages, compactTarget); removed > 0 {
-				// 压缩会删旧消息重建 messages,此前记下的按下标寻址的状态随之失效
-				// (微压缩轮次边界、真实水位校准基准、待降级附图下标),统一重置(R18)。
-				resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
-				// 消息列表已被改写,上面的估算作废,按压缩后的规模重算
-				estMsgs = EstimateMessagesTokens(messages)
-				note := ",旧对话已摘要化"
-				if summary == "" {
-					note = "(摘要生成失败,旧消息已直接丢弃;可检查「标题生成模型」或当前模型是否可用)"
-					if covered == 0 {
-						note = "(仅清理旧工具结果,完整输出可按路径 read 取回)"
-					}
-				}
-				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content:      fmt.Sprintf("上下文已压缩:清理 %d 条旧消息%s", removed, note),
-					Summary:      summary,
-					CoveredCount: covered,
-					Silent:       true})
-			}
+		phase := roundCompactPhase{
+			host: host, req: req, round: round, baseURL: baseURL, apiKey: apiKey,
+			state: compact, messages: &messages,
+			fixedTokens: fixedTokens, msgBudget: msgBudget,
+			estThreshold: estThreshold, pruneThreshold: pruneThreshold, realInput: realInput,
 		}
-		// 摘要可能不足以回到预算内。只额外清理当前批次之前的旧结果,
-		// 保留刚得到的工具证据;估算仍偏高时由服务端判定,不循环生成摘要。
-		if estMsgs > msgBudget {
-			end := len(messages)
-			for end > 0 && (messages[end-1]["role"] == "tool" || messages[end-1]["role"] == "user") {
-				end--
-			}
-			if n, saved := pruneOldToolResults(messages, end, 1); n > 0 {
-				ctxLogPrune(req, round, realInput, pruneThreshold, n, saved)
-				estMsgs = EstimateMessagesTokens(messages)
-				host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-					Content: fmt.Sprintf("仍超发送预算，已进一步清理 %d 条旧工具结果", n), Silent: true})
-			}
-		}
+		estMsgs = phase.prepare(actx, estMsgs)
 		// 本轮实际发送量的估算(system + 工具 schema + 消息),用于校准估算器。
 		// 复用上面的 estMsgs:没有压缩时它就是同一份输入的估算结果,
 		// 重算一遍只是白烧 CPU(20 万字符量级时单次数百微秒~毫秒)。
-		estForCall := estMsgs + fixedTokens
-		// 请求体体积护栏:附图以 base64 data URI 内联在消息里,token 估算按固定值
-		// 计完全看不见这层体积(一张 1.5MB 截图 ≈ 2MB 请求体),只有真实序列化才知道。
-		// 即便「媒体只活一轮」已生效,单轮内并行调用多个截图/读图工具也可能一次塞进
-		// 十几张图。越过上限就把最老的媒体消息降级为占位(保留最近一条),否则会被
-		// 上游/网关的请求体上限拒绝(网关 32MB 处截断后还会报成 "missing model field",
-		// 极难定位)。
-		if hasVisionContent(messages) {
-			if before := PayloadBytes(messages); before > maxRequestPayloadBytes {
-				trimmed := 0
-				for before > maxRequestPayloadBytes && degradeOldestVisionMessage(messages, 1) {
-					trimmed++
-					before = PayloadBytes(messages)
-				}
-				if trimmed > 0 {
-					estMsgs = EstimateMessagesTokens(messages)
-					estForCall = estMsgs + fixedTokens
-					ctxLogMediaTrim(req, round, trimmed, before)
-					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("请求体过大,已移除 %d 条历史附图(需要时重新调用工具查看)", trimmed), Silent: true})
-				}
-			}
-		}
+		// 请求体体积护栏一并在这里处理(见 trimOversizedPayload)。
+		estMsgs, estForCall := trimOversizedPayload(host, req, round, messages, estMsgs, fixedTokens)
 		// 记录上下文压力(0~1):宿主据此缩放工具结果回填的预览长度,
 		// 上下文紧张时少回填细节,宽松时给足线索(见根包 dynamicPreviewChars)。
 		// 压力随 actx 传递(请求级),不写包级全局量:并发的协同 agent / 验收会话
@@ -955,46 +849,16 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if ctx.Err() != nil {
 				return
 			}
-			// 上下文超限自救:估算没到阈值、上游却判定超窗(用户填的窗口偏大/网关裁剪),
-			// 强制压缩到目标 50% 后重试同一轮。成功响应前只自救一次,避免反复空转。
-			// Compact 的目标是 ctxLimit×60%,故传 5/6 的消息预算即压到 50%。
+			// 上下文超限自救(见 recoverOverflow):估算没到阈值、上游却判定超窗
+			// (用户填的窗口偏大/网关裁剪)时强制压缩后重试同一轮;成功响应前只自救一次。
 			if !overflowRecovered && IsContextOverflowError(err) {
 				overflowRecovered = true
 				// 超限尝试若已吐出半截内容(罕见:网关中途报超窗)也一并回滚
 				rollbackAttempt()
-				forced := msgBudget * 5 / 6
-				ctxOverflow := WithCompactReason(WithCompactRound(actx, round), "overflow")
-				beforeRecovery := EstimateMessagesTokens(messages)
-				if removed, covered, summary := host.Compact(ctxOverflow, req.ConvId, baseURL, apiKey, &messages, forced); removed > 0 {
-					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
-					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content:      fmt.Sprintf("上下文超出模型窗口,已强制压缩 %d 条旧消息", removed),
-						Summary:      summary,
-						CoveredCount: covered,
-						Silent:       true})
-					if EstimateMessagesTokens(messages) < beforeRecovery {
-						ctxLogOverflow(req, round, true)
-						continue
-					}
+				msg := phase.recoverOverflow(actx)
+				if msg == "" {
+					continue
 				}
-				// R14 兜底:压缩一条也没删掉(整段对话就是一个超长单回合,没有可整块
-				// 移除的旧回合)时,退回强制 microcompact —— 把旧工具结果正文全面占位化
-				// (连最近轮次也清,宁可牺牲原文也不能让本轮直接 400 失败),再重试同一轮。
-				// 这不是「压缩」而是「抢救」:连续错误只抢救一次。
-				if pruned, saved := pruneOldToolResults(messages, len(messages), 1); pruned > 0 {
-					ctxLogPrune(req, round, realInput, pruneThreshold, pruned, saved)
-					resetIndexesAfterCompact(messages, &roundMsgStart, &lastPromptTokens, &lastPromptMsgCount, &pendingVisionIdx, &pendingImages)
-					host.Emit(StreamEvent{Kind: "context_compacted", ConvId: req.ConvId, RequestId: req.RequestId,
-						Content: fmt.Sprintf("上下文超出模型窗口,已强制清理 %d 条旧工具结果(节省约 %d 字符)", pruned, saved), Silent: true})
-					if EstimateMessagesTokens(messages) < beforeRecovery {
-						ctxLogOverflow(req, round, true)
-						continue
-					}
-				}
-				// 连工具结果都没得清:明确告知根因,不再是笼统的「模型调用失败」,
-				// 同时落一条 recovered=false 的埋点,便于事后统计「超窗且无法自救」的发生率。
-				ctxLogOverflow(req, round, false)
-				msg := "上下文超出模型窗口,且已无可压缩内容或压缩后输入未缩小(可尝试新建对话,或减少附件/记忆/工具结果的体积)"
 				e.emitTerminal(host, req, StreamEvent{Kind: "error", ConvId: req.ConvId, RequestId: req.RequestId, Error: msg})
 				logFail = reqFailure{Kind: classifyLLMError(err), Detail: msg, Round: round, Attempt: attemptsMade}
 				return
@@ -1012,21 +876,8 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		if !hasVisionContent(messages) {
 			calibration.calibrate(estForCall, resp.Usage.PromptTokens)
 		}
-		// 记录本轮真实输入量与「本次请求实际发送的消息条数」,作为下一轮真实口径的基准
-		// (见 RealInputTokens)。带图轮次照常沿用:图片按固定估值计入 prompt_tokens,
-		// 工具附图在成功后被占位,届时再清掉失效基准。
-		lastPromptTokens = resp.Usage.PromptTokens
-		lastPromptMsgCount = len(messages)
-		// 图片只存活一轮:本次调用成功后立刻把附图消息原地降级为一行占位,
-		// 图片内容与地址都不再占用上下文(路径仍留在 tool_calls 的调用参数里,
-		// 模型需要再看时照原参数重调 view_image)。
-		// 调用失败重试期间保留图片(重试那一轮仍然需要它)。
-		if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-			messages[pendingVisionIdx] = visionImagePlaceholder()
-			lastPromptTokens, lastPromptMsgCount = 0, 0
-			pendingVisionIdx = -1
-			pendingImages = nil
-		}
+		// 记录本轮真实输入量并把上一轮的附图降级(见 compactState.recordPrompt)。
+		compact.recordPrompt(messages, resp.Usage.PromptTokens)
 		totalUsage.PromptTokens += resp.Usage.PromptTokens
 		totalUsage.CompletionTokens += resp.Usage.CompletionTokens
 		totalUsage.CacheHitTokens += resp.Usage.CacheHitTokens
@@ -1337,17 +1188,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 		// (Chat Completions 的 tool 消息不能带图,只能降级到随后的 user 消息;
 		// 视觉信息对模型而言完整,只是位置落在 user content 数组上)
 		if len(roundImages) > 0 {
-			// 上一条附图若还没降级(它那轮调用一直失败重试中),先降掉再追加:
-			// 否则新消息会顶掉待降级下标,旧图就永久留在上下文里了。
-			if pendingVisionIdx >= 0 && pendingVisionIdx < len(messages) {
-				messages[pendingVisionIdx] = visionImagePlaceholder()
-				lastPromptTokens, lastPromptMsgCount = 0, 0
-				pendingVisionIdx = -1
-				pendingImages = nil
-			}
-			messages = append(messages, mediaAttachMessage(roundImages))
-			pendingVisionIdx = len(messages) - 1
-			pendingImages = roundImages
+			messages = compact.attachImages(messages, roundImages)
 		}
 
 		// 循环检测:本轮工具调用与上一轮完全重复(参数+结果)才提示,由 loopGuard 判定

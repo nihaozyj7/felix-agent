@@ -1,9 +1,12 @@
 <script setup lang="ts">
-/* App 根组件(React App.tsx 的 Vue 版,渐进迁移):
- * - 布局分支:TopBar / Sidebar / StatusBar / Toast 与会话管理
- * - 本分支(对话主流程):ChatPane 接入,sendPrompt 流式核心全部迁入
- * - 弹窗(Settings/上下文/历史)在后续功能分支接入 */
+/* 根组件:装配界面与会话状态,分派宿主事件和流式请求。 */
 import { provide, ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
+import {
+  refreshMCP, fetchModels, listSkills, defaultSkillDir, browseFolder, openSkillDir,
+  listPrompts, savePrompt, resetPrompt, previewPrompt, exportPrompts,
+} from './utils/settingsHost';
+import { useMessageReplay } from './composables/useMessageReplay';
+import { useGlobalShortcuts } from './composables/useGlobalShortcuts';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
@@ -54,7 +57,6 @@ import type {
   PathInspect,
   PickedFile,
   PickedImage,
-  PromptInfo,
   ReplyStats,
   Settings,
   TextPreview,
@@ -66,7 +68,6 @@ import type {
   WailsChatMessage,
   WailsCloseConfirmEvent,
   WailsCompactProgress,
-  WailsMCPStatus,
   WailsStreamEvent,
 } from './wails.d';
 
@@ -834,12 +835,12 @@ const {
   renameConv,
   togglePinConv,
   openFolder,
-  withMessagesChanged,
+  truncateMessages,
+  deleteMsg,
   patchMsg,
   accumulateUsage,
   toWailsMsg,
   toHistory,
-  resumeHistory,
 } = useConversations({
   chat,
   setChat,
@@ -874,29 +875,17 @@ const markConvStreaming = (convId: string, on: boolean) => {
   streamingConvIds.value = next;
 };
 
-/** 按 callId 移除某对话的待确认工具调用(用户已确认/拒绝) */
-const removeToolAskByCallId = (callId: string) => {
-  for (const [cid, ask] of Object.entries(toolAsks.value)) {
-    if (ask.callId === callId) {
-      const next = { ...toolAsks.value };
-      delete next[cid];
-      toolAsks.value = next;
-      return;
-    }
-  }
-};
-
-/** 按 callId 移除某对话的待确认表单(已提交/取消) */
+function removeAsk<T extends { callId: string }>(asks: Ref<Record<string, T>>, callId: string) {
+  const cid = Object.keys(asks.value).find((id) => asks.value[id].callId === callId);
+  if (cid === undefined) return;
+  const next = { ...asks.value };
+  delete next[cid];
+  asks.value = next;
+}
+const removeToolAskByCallId = (callId: string) => removeAsk(toolAsks, callId);
 const removeFormAskByCallId = (callId: string) => {
   stopFormAutoSkip(callId);
-  for (const [cid, ask] of Object.entries(formAsks.value)) {
-    if (ask.callId === callId) {
-      const next = { ...formAsks.value };
-      delete next[cid];
-      formAsks.value = next;
-      return;
-    }
-  }
+  removeAsk(formAsks, callId);
 };
 
 /** 清除指定对话的待确认工具调用与表单(流式停止/异常结束时调用) */
@@ -1715,116 +1704,11 @@ const sendMessage = (raw: string) => {
 
 /* ---------- 消息操作 ---------- */
 
-/** 已发送消息里的附图(重新回答/重新生成时随请求重发:气泡里还显示着图,
- *  模型却看不到会造成割裂)。只需路径与文件名,dataUri 由后端按路径重读。 */
-const imagesOf = (m: ChatMessage): PickedImage[] =>
-  (m.images || []).map((i) => ({ path: i.path, name: i.name, dataUri: '', error: '' }));
-
-/** 已发送消息里的文件/文件夹附件(重新回答/重新生成/继续时随请求重发,规则同图片)。 */
-const filesOf = (m: ChatMessage): PickedFile[] =>
-  (m.files || []).map((f) => ({ path: f.path, name: f.name, isDir: !!f.isDir }));
-
-/** AI 消息:重新生成(删除该回复及其后,用其前一条用户消息重新请求) */
-const regenerate = (convId: string, aiMsgId: string) => {
-  stopConvStream(convId);
-  const conv = conversations.value.find((c) => c.id === convId);
-  if (!conv) return;
-  const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
-  if (idx < 0) return;
-  let prompt = '';
-  let userMsg: ChatMessage | undefined;
-  for (let i = idx - 1; i >= 0; i--) {
-    if (conv.messages[i].role === 'user') {
-      prompt = conv.messages[i].text || '';
-      userMsg = conv.messages[i];
-      break;
-    }
-  }
-  if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx));
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx)) : c
-    ),
-  }));
-  sendPrompt(convId, prompt, {
-    appendUser: false,
-    history,
-    isFirst: false,
-    images: userMsg ? imagesOf(userMsg) : [],
-    files: userMsg ? filesOf(userMsg) : [],
-  });
-};
-
-/** 用户消息:重新回答(保留该用户消息,删除其后回复,重新请求) */
-const reanswer = (convId: string, userMsgId: string) => {
-  stopConvStream(convId);
-  const conv = conversations.value.find((c) => c.id === convId);
-  if (!conv) return;
-  const idx = conv.messages.findIndex((m) => m.id === userMsgId);
-  if (idx < 0) return;
-  const prompt = conv.messages[idx].text || '';
-  if (!prompt) return;
-  const history = toHistory(conv.messages.slice(0, idx + 1));
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
-    ),
-  }));
-  /* 附件随重发一起带上:气泡里还显示着图,模型却看不到会造成割裂 */
-  sendPrompt(convId, prompt, {
-    appendUser: false,
-    history,
-    isFirst: false,
-    images: imagesOf(conv.messages[idx]),
-    files: filesOf(conv.messages[idx]),
-  });
-};
-
-/** 中断/异常后的「继续」:丢弃被中断的半截回复(含未跑完的工具轮次),
- *  用其前一条用户消息重新请求,复用完整对话上下文重跑本轮。
- *  不再像旧实现那样把半截内容拼进上下文再追加一条「继续」用户消息——
- *  那样会多占一轮消息、半截内容还可能把模型带偏,并顶到压缩阈值触发裁剪。
- *  仅对最后一条回复开放:其后已有新内容时重跑会让上下文错乱。 */
-const continueReply = (convId: string, aiMsgId: string) => {
-  stopConvStream(convId);
-  const conv = conversations.value.find((c) => c.id === convId);
-  if (!conv) return;
-  const idx = conv.messages.findIndex((m) => m.id === aiMsgId);
-  if (idx < 0) return;
-  if (idx !== conv.messages.length - 1) {
-    toastMsg('这条回复之后已有新内容,无法继续;请用「重新生成」');
-    return;
-  }
-  /* 前一条用户消息(用于附件重发;找不到说明是异常结构,引导用户走重新生成) */
-  let userMsg: ChatMessage | undefined;
-  for (let i = idx - 1; i >= 0; i--) {
-    if (conv.messages[i].role === 'user') {
-      userMsg = conv.messages[i];
-      break;
-    }
-  }
-  if (!userMsg) {
-    toastMsg('找不到本轮的用户消息,无法继续;请用「重新生成」');
-    return;
-  }
-  /* 历史 = 本轮之前的全部上下文 + 气泡里已完成的工具往返(原样交给模型);
-   * prompt 留空:历史末尾已是 user(msg)或 tool,直接把这条序列重发,
-   * 相当于「最后一次请求失败,手动重试」,不新增任何消息 */
-  const history = [...toHistory(conv.messages.slice(0, idx)), ...resumeHistory(conv.messages[idx])];
-  toastMsg('已重发被中断的那次请求,已完成的步骤保留');
-  sendPrompt(convId, '', {
-    appendUser: false,
-    history,
-    isFirst: false,
-    images: imagesOf(userMsg),
-    files: filesOf(userMsg),
-    resumeMsgId: aiMsgId,
-    loopOriginal: userMsg.text,
-  });
-};
+const { regenerate, reanswer, continueReply } = useMessageReplay({
+  stopConvStream, toHistory, toastMsg, sendPrompt,
+  findConversation: (id) => conversations.value.find((c) => c.id === id),
+  truncate: truncateMessages,
+});
 
 /** 分叉到新对话:复制该消息(含)之前的内容到新会话并激活。
  *  工作区沿用源对话(ReuseWorkspace 登记同一路径)——分叉的目的是继承上下文继续工作,
@@ -1912,12 +1796,7 @@ const doRevertToMsg = async () => {
       codeOk = false;
     }
   }
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === p.convId ? withMessagesChanged(c, c.messages.slice(0, idx + 1)) : c
-    ),
-  }));
+  truncateMessages(p.convId, idx + 1);
   toastMsg(codeOk ? `已回退到此回复(对话 + 工作区代码${codeInfo})` : '已回退对话到此回复(该回复没有对应的代码版本)');
 };
 
@@ -1945,16 +1824,6 @@ const saveEditMsg = (text: string) => {
   editTarget.value = null;
   if (!t) return;
   editMsgText(t.convId, t.msgId, text);
-};
-
-/** 删除单条消息 */
-const deleteMsg = (convId: string, msgId: string) => {
-  setChat((s) => ({
-    ...s,
-    conversations: s.conversations.map((c) =>
-      c.id === convId ? withMessagesChanged(c, c.messages.filter((m) => m.id !== msgId)) : c
-    ),
-  }));
 };
 
 /* ---------- 模型 / 思考 ---------- */
@@ -2150,85 +2019,6 @@ const { workspaceOpeners, activeOpener, loadWorkspaceOpeners, openWorkspaceWith,
     onWorkspaceOpened: (convId, path) => patchConv(convId, { workspace: path }),
   });
 
-/* ---------- 设置面板的 MCP / 技能回调 ---------- */
-const refreshMCP = async (): Promise<WailsMCPStatus[]> => {
-  const go = window.go;
-  if (!go?.main?.App?.RefreshMCP) {
-    throw new Error('浏览器预览模式不支持 MCP');
-  }
-  return go.main.App.RefreshMCP();
-};
-
-const fetchModels = async (baseURL: string, apiKey: string): Promise<string[]> => {
-  const go = window.go;
-  if (!go?.main?.App?.FetchModels) {
-    throw new Error('浏览器预览模式不支持拉取模型,请运行 wails dev 后使用');
-  }
-  const res = await go.main.App.FetchModels({ baseURL, apiKey });
-  if (res.error) throw new Error(res.error);
-  return res.models;
-};
-
-const listSkills = async () => {
-  const go = window.go;
-  if (!go?.main?.App?.ListSkills) {
-    throw new Error('浏览器预览模式不支持技能');
-  }
-  return go.main.App.ListSkills();
-};
-
-const defaultSkillDir = async (): Promise<string> => {
-  const go = window.go;
-  return go?.main?.App?.DefaultSkillDir ? go.main.App.DefaultSkillDir() : '';
-};
-
-const browseFolder = async (): Promise<string | null> => {
-  const go = window.go;
-  if (!go?.main?.App?.SelectDirectory) return null;
-  const dir = await go.main.App.SelectDirectory();
-  return dir || null;
-};
-
-/** 在系统资源管理器中打开指定目录(技能目录路径点击) */
-const openSkillDir = (path: string): void => {
-  const go = window.go;
-  go?.main?.App?.OpenDirInExplorer?.(path);
-};
-
-/* ---------- 设置面板的提示词片段回调 ---------- */
-const listPrompts = async (): Promise<PromptInfo[]> => {
-  const go = window.go;
-  if (!go?.main?.App?.ListPrompts) {
-    throw new Error('浏览器预览模式不支持编辑提示词,请运行 wails dev 后使用');
-  }
-  return go.main.App.ListPrompts();
-};
-
-const savePrompt = async (key: string, text: string): Promise<void> => {
-  const go = window.go;
-  if (!go?.main?.App?.SavePrompt) throw new Error('浏览器预览模式不支持编辑提示词');
-  await go.main.App.SavePrompt(key, text);
-};
-
-const resetPrompt = async (key: string): Promise<void> => {
-  const go = window.go;
-  if (!go?.main?.App?.ResetPrompt) throw new Error('浏览器预览模式不支持编辑提示词');
-  await go.main.App.ResetPrompt(key);
-};
-
-const previewPrompt = async (key: string, text: string): Promise<string> => {
-  const go = window.go;
-  if (!go?.main?.App?.PreviewPrompt) throw new Error('浏览器预览模式不支持编辑提示词');
-  return go.main.App.PreviewPrompt(key, text);
-};
-
-/** 把全部生效片段导出成一份完整文件(整份编辑用),返回文件路径 */
-const exportPrompts = async (): Promise<string> => {
-  const go = window.go;
-  if (!go?.main?.App?.ExportPrompts) throw new Error('浏览器预览模式不支持导出提示词');
-  return go.main.App.ExportPrompts();
-};
-
 /** 提示词片段目录(%AppData%\Felix\prompts):设置面板展示与「打开目录」用 */
 const promptDir = ref('');
 const loadPromptDir = async (): Promise<void> => {
@@ -2238,47 +2028,12 @@ const loadPromptDir = async (): Promise<void> => {
 };
 loadPromptDir();
 
-/* ---------- 全局快捷键 ---------- */
-const onKeyB = (e: KeyboardEvent) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-    e.preventDefault(); // 阻止浏览器默认加粗
-    setSidebarCollapsed((v) => !v);
-  }
-};
-
-/** 新建会话(Ctrl+N)、打开设置(Ctrl+,);输入框内不触发,避免误开/误丢输入内容 */
-const onGlobalKey = (e: KeyboardEvent) => {
-  const mod = e.ctrlKey || e.metaKey;
-  if (!mod || e.shiftKey || e.altKey) return;
-  const t = e.target as HTMLElement | null;
-  if (t && t.closest('input, textarea, select, [contenteditable]')) return;
-  if (e.key.toLowerCase() === 'n') {
-    e.preventDefault();
-    newConv();
-  } else if (e.key === ',') {
-    e.preventDefault();
-    settingsOpen.value = !settingsOpen.value;
-  }
-};
-
-/** 自定义快捷键(打开/关闭设置;默认 Ctrl+Alt+K) */
-const onCustomKey = (e: KeyboardEvent) => {
-  const sc = settings.value.settingsShortcut;
-  if (!sc?.code) return;
-  if (e.code !== sc.code) return;
-  if (
-    !!e.ctrlKey !== !!sc.ctrl ||
-    !!e.altKey !== !!sc.alt ||
-    !!e.shiftKey !== !!sc.shift ||
-    !!e.metaKey !== !!sc.meta
-  )
-    return;
-  /* 输入框内不触发,避免打字/编辑时误开设置 */
-  const t = e.target as HTMLElement | null;
-  if (t && t.closest('input, textarea, select, [contenteditable]')) return;
-  e.preventDefault();
-  settingsOpen.value = !settingsOpen.value;
-};
+useGlobalShortcuts({
+  toggleSidebar: () => setSidebarCollapsed((v) => !v),
+  toggleSettings: () => { settingsOpen.value = !settingsOpen.value; },
+  newConv,
+  shortcut: () => settings.value.settingsShortcut,
+});
 
 /** 顶层确认弹层的 Esc 关闭(这些弹层不是独立组件,只有遮罩上的 v-dismiss):
  *  Esc 等价于点「取消」,与其余 16 个组件的弹层口径一致。按显示层级从高到低取第一个开着的。
@@ -2311,9 +2066,6 @@ const preventFileNav = (e: DragEvent) => {
 };
 
 onMounted(() => {
-  window.addEventListener('keydown', onKeyB);
-  window.addEventListener('keydown', onGlobalKey);
-  window.addEventListener('keydown', onCustomKey);
   window.addEventListener('keydown', onConfirmEsc);
   /* 整窗兜底:阻止 WebView 把拖入的文件当成导航目标(否则拖到输入区以外的地方
    * 会直接跳去打开该文件、界面变空白)。只 preventDefault,不阻断事件传播,
@@ -2322,9 +2074,6 @@ onMounted(() => {
   window.addEventListener('drop', preventFileNav);
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeyB);
-  window.removeEventListener('keydown', onGlobalKey);
-  window.removeEventListener('keydown', onCustomKey);
   window.removeEventListener('keydown', onConfirmEsc);
   window.removeEventListener('dragover', preventFileNav);
   window.removeEventListener('drop', preventFileNav);

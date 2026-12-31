@@ -16,12 +16,13 @@ test.after(() => rmSync(work, { recursive: true, force: true }));
 const entry = path.join(work, 'entry.ts');
 writeFileSync(
   entry,
+  `export { useMessageReplay } from ${JSON.stringify(src('composables/useMessageReplay.ts'))};\n` +
   `export { applyStreamEvent, replayEvents, emptyStreamModel, segmentsToFullText } from ${JSON.stringify(src('streamModel.ts'))};\n` +
     `export { resumeHistory, INTERRUPTED_TOOL_RESULT } from ${JSON.stringify(src('utils/resumeHistory.ts'))};\n`
 );
 const outfile = path.join(work, 'bundle.mjs');
 await esbuild.build({ entryPoints: [entry], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent' });
-const { applyStreamEvent, replayEvents, emptyStreamModel, segmentsToFullText, resumeHistory, INTERRUPTED_TOOL_RESULT } =
+const { useMessageReplay, applyStreamEvent, replayEvents, emptyStreamModel, segmentsToFullText, resumeHistory, INTERRUPTED_TOOL_RESULT } =
   await import(pathToFileURL(outfile).href);
 
 const ev = (kind, extra = {}) => ({ kind, convId: 'c', requestId: 'r', ...extra });
@@ -155,4 +156,31 @@ test('继续执行:续写多次的 round 前缀不会让调用 id 冲突', () =>
   );
   const ids = [hist[0].toolCalls[0].id, hist[2].toolCalls[0].id];
   assert.equal(new Set(ids).size, 2);
+});
+
+test('重发按目标会话截断,继续保留气泡,三条路径都重发附件', () => {
+  const user = { role: 'user', id: 'u', text: '问题', images: [{ name: '图', path: 'p' }],
+    files: [{ name: '目录', path: 'd', isDir: true }] };
+  const messages = [user, { role: 'assistant', id: 'a', text: '半截回复' }];
+  const events = [];
+  const replay = useMessageReplay({
+    stopConvStream: (id) => events.push(['stop', id]),
+    findConversation: (id) => id === 'c' ? { messages } : undefined,
+    toHistory: (items) => items.map((m) => m.text),
+    truncate: (...args) => events.push(['truncate', ...args]),
+    toastMsg: () => events.push(['toast']),
+    sendPrompt: (...args) => events.push(['send', ...args]),
+  });
+  const options = { history: ['问题'], appendUser: false, isFirst: false,
+    images: [{ path: 'p', name: '图', dataUri: '', error: '' }], files: user.files };
+  for (const [mode, target] of [['regenerate', 'a'], ['reanswer', 'u']]) {
+    replay[mode]('c', target);
+    assert.deepEqual(events.splice(0), [['stop', 'c'], ['truncate', 'c', 1], ['send', 'c', '问题', options]]);
+  }
+  replay.continueReply('c', 'a');
+  assert.deepEqual(events.splice(0), [['stop', 'c'], ['toast'],
+    ['send', 'c', '', { ...options, resumeMsgId: 'a', loopOriginal: '问题' }]]);
+  messages.push({ role: 'user', id: 'next', text: '下一轮' });
+  replay.continueReply('c', 'a');
+  assert.deepEqual(events, [['stop', 'c'], ['toast']]);
 });

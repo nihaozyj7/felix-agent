@@ -82,7 +82,21 @@ if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
   Write-Host '未安装 golangci-lint,跳过(安装:go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest)'
 }
 
+# 跨语言测试依赖前端源码,不可复用 Go 测试缓存。
+Write-Host '== Settings 前后端字段与默认值一致性 =='
+$previous = $env:FELIX_CHECK_SETTINGS
+try {
+  $env:FELIX_CHECK_SETTINGS = '1'
+  & go test . '-run' '^TestSettingsFrontendSync$' '-count=1'
+  if ($LASTEXITCODE -ne 0) { $fail = 1 }
+} finally { $env:FELIX_CHECK_SETTINGS = $previous }
+
 if (-not $SkipTests) {
+  Write-Host '== 前端业务回归 =='
+  $tests = @(Get-ChildItem scripts -Filter '*.test.mjs' -File | ForEach-Object FullName)
+  & node --test @tests
+  if ($LASTEXITCODE -ne 0) { $fail = 1 }
+
   Write-Host '== go test(含覆盖率聚合) =='
   & go test ./... "-coverpkg=./..." "-timeout" "900s"
   if ($LASTEXITCODE -ne 0) { $fail = 1 }

@@ -4,7 +4,6 @@ import type { ChatMessage, Conversation } from '../types';
 import type { WailsChatMessage, WailsUsage, WailsWorkspaceDeleteImpact } from '../wails.d';
 import { messageText } from '../utils/messageText';
 import { condenseConclusion } from '../utils/historyCondense';
-import { resumeHistory } from '../utils/resumeHistory';
 import { nowTime, uid } from '../utils/ids';
 import { perfMark } from '../utils/perfProbe';
 
@@ -198,9 +197,16 @@ export function useConversations(opts: UseConversationsOptions) {
   /* ---------- 消息补丁辅助 ---------- */
 
   /** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空 */
-  const withMessagesChanged = (c: Conversation, messages: ChatMessage[]): Conversation => {
-    return { ...c, messages, compacted: undefined };
+  const changeMessages = (id: string, update: (items: ChatMessage[]) => ChatMessage[]) => {
+    opts.setChat((s) => ({
+      ...s,
+      conversations: s.conversations.map((c) =>
+        c.id === id ? { ...c, messages: update(c.messages), compacted: undefined } : c
+      ),
+    }));
   };
+  const truncateMessages = (id: string, end: number) => changeMessages(id, (items) => items.slice(0, end));
+  const deleteMsg = (id: string, msgId: string) => changeMessages(id, (items) => items.filter((m) => m.id !== msgId));
 
   const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
     opts.setChat((s) => {
@@ -294,11 +300,11 @@ export function useConversations(opts: UseConversationsOptions) {
     renameConv,
     togglePinConv,
     openFolder,
-    withMessagesChanged,
+    truncateMessages,
+    deleteMsg,
     patchMsg,
     accumulateUsage,
     toWailsMsg,
     toHistory,
-    resumeHistory,
   };
 }

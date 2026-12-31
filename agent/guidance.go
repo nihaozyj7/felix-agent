@@ -58,3 +58,28 @@ func (e *Engine) hasGuidance(requestId string) bool {
 	defer e.mu.Unlock()
 	return len(e.guidance[requestId]) > 0
 }
+
+// applyGuidance 把本轮进行中用户投递的引导作为 user 消息追加到消息序列末尾,
+// 本次请求即带上(不打断本轮,已生成内容与工具结果全部保留)。验收会话同步记下
+// 引导并清掉旧清单与交付放行状态。返回追加后的 messages。
+func (e *Engine) applyGuidance(host Host, req StreamRequest, gate *verification, guard *loopGuard, messages []map[string]any) []map[string]any {
+	gs := e.takeGuidance(req.RequestId)
+	if len(gs) == 0 {
+		return messages
+	}
+	guard.reset()
+	if gate != nil {
+		for _, g := range gs {
+			gate.guidance = append(gate.guidance, g.text)
+		}
+		gate.criteria = nil
+		gate.lastChecks = nil
+		gate.delivering = false
+		_ = gate.save()
+	}
+	for _, g := range gs {
+		messages = append(messages, map[string]any{"role": "user", "content": g.text})
+		host.Emit(StreamEvent{Kind: "guidance", ConvId: req.ConvId, RequestId: req.RequestId, Content: g.text, GuidanceID: g.id})
+	}
+	return messages
+}
