@@ -3,28 +3,16 @@ import { useImageThumbs } from '../composables/useImageThumbs';
 import { copyText } from '../utils/clipboard';
 import { computed, inject, nextTick, ref } from 'vue';
 import type { Attachment, AttachmentBatch } from '../types';
-import { useAttachmentViewer, isHtml } from '../fileViewer';
-import { isImageFile, isTextFile } from '../utils/textFiles';
+import { useFileActions, isHtml, fileActionLabel } from '../fileViewer/actions';
+import { isImageFile as isImage } from '../utils/textFiles';
 import { formatBytes as fmtSize } from '../utils/format';
 import { useFileExists } from '../composables/useFileExists';
 
 const props = defineProps<{
   batches: AttachmentBatch[];
   onSave: (path: string) => void;
-  /** 打开文件所在位置(常驻:交付文件本来就在用户磁盘上,工作区内外都给) */
-  onReveal: (path: string) => void;
-  onRead: (path: string) => Promise<string | null>;
-  onReadInlineHtml: (path: string) => Promise<string | null>;
-  /** 用系统默认程序打开(保留可执行文件确认) */
-  onOpen: (path: string) => void;
   onSaveFolder: (group: string, paths: string[]) => void;
 }>();
-
-/** 图片:给「🖼 预览」入口(宿主按路径登记成大图 URL,见 App.ImagePreviewURL) */
-const isImage = (name: string) => isImageFile(name);
-
-/** 已识别类型(网页/文本/图片):才给「↗ 打开」;未知二进制不在程序里替用户启动 */
-const isKnown = (name: string) => isHtml(name) || isTextFile(name) || isImage(name);
 
 /** 该文件在工作区外:后端拒绝另存(不在影子仓库里),此时只隐藏「另存为」 */
 const isExternal = (a: Attachment) => !!a.external;
@@ -36,7 +24,11 @@ const { isMissing } = useFileExists(attachPaths);
 /** 条目悬停提示:已删除的文件在路径后补一句说明 */
 const fileTitle = (a: Attachment) => (isMissing(a.path) ? `${a.path}(文件已删除)` : a.path);
 
-const { ViewerHost, busy, activate } = useAttachmentViewer(props);
+const actions = useFileActions();
+function activate(item: Attachment) {
+  const batch = props.batches.find(b => b.files.includes(item));
+  return actions.preview(item.path, batch?.files);
+}
 const reference = inject<(path: string) => Promise<string[]>>('referenceDelivery');
 // 每批分区保留各自的原始顺序，展开画廊不影响普通文件列表。
 const expanded = ref(new Set<string>());
@@ -107,7 +99,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
             <div v-for="(a, index) in part.items" :key="a.path" class="delivery-item"
               :class="{ photo: part.photos, missing: isMissing(a.path) }"
               @contextmenu.prevent.stop="showActions($event, a)">
-              <button class="delivery-main" :title="fileTitle(a)" :disabled="busy && isHtml(a.name)" @click="activate(a)">
+              <button class="delivery-main" :title="fileTitle(a)" @click="activate(a)">
                 <span v-if="part.photos" class="delivery-art">
                   <img v-if="thumbs[a.path]" :src="thumbs[a.path]" alt="" />
                   <span v-else>{{ thumbs[a.path] === '' ? '暂无缩略图' : '加载中…' }}</span>
@@ -116,7 +108,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
                   <b v-if="!part.photos" :data-kind="ext(a.name)">{{ ext(a.name) }}</b>
                   <span class="delivery-info">
                     <span class="block truncate">{{ a.name }}</span>
-                    <small>{{ isMissing(a.path) ? '文件已删除' : `${fmtSize(a.size)} · ${isKnown(a.name) ? '预览' : '打开所在位置'}` }}</small>
+                    <small>{{ isMissing(a.path) ? '文件已删除' : `${fmtSize(a.size)} · ${fileActionLabel(a)}` }}</small>
                   </span>
                 </span>
               </button>
@@ -125,6 +117,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
                 +{{ part.extra }}
               </button>
               <div class="delivery-tools">
+                <button v-if="isHtml(a.name)" title="预览网页" aria-label="预览网页" @click="actions.html(a.path)">▷</button>
                 <button v-if="reference" title="引用到输入框" @click="reference(a.path)">＋</button>
                 <button title="更多操作" @click.stop="showActions($event, a)">···</button>
               </div>
@@ -140,14 +133,13 @@ async function showActions(e: MouseEvent, a: Attachment) {
   </div>
   <div ref="menu" popover="auto" class="delivery-menu" @click="menu?.hidePopover()">
     <template v-if="selected">
-      <button v-if="isKnown(selected.name)" @click="activate(selected)">预览</button>
-      <button v-if="isHtml(selected.name)" @click="activate(selected, true)">查看源码</button>
+      <button @click="activate(selected)">{{ fileActionLabel(selected) }}</button>
+      <button v-if="isHtml(selected.name)" @click="actions.html(selected.path)">预览网页</button>
       <button v-if="reference" @click="reference(selected.path)">引用到输入框</button>
-      <button v-if="isKnown(selected.name)" @click="onOpen(selected.path)">用默认程序打开</button>
-      <button @click="onReveal(selected.path)">打开所在位置</button>
+      <button @click="actions.external(selected.path)">用默认程序打开</button>
+      <button @click="actions.reveal(selected.path)">打开所在位置</button>
       <button @click="copyText(selected.path)">复制路径</button>
       <button v-if="!isExternal(selected)" @click="onSave(selected.path)">另存为</button>
     </template>
   </div>
-  <ViewerHost />
 </template>

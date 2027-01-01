@@ -57,9 +57,6 @@ const app = createApp({
         liveTokRate: 0,
         alignTarget: null,
         onSaveAttachment: noop,
-        onRevealAttachment: noop,
-        onReadAttachment: async () => null,
-        onReadInlineHtml: async () => null,
         onSaveFolder: noop,
         onRegenerate: noop,
         onRevertHere: noop,
@@ -68,7 +65,6 @@ const app = createApp({
         onDeleteMsg: noop,
         onReanswer: noop,
         onContinue: noop,
-        onOpenPath: noop,
         onProgress: (i: number) => (progress.value = i),
       }),
       h(ChatNavRail, {

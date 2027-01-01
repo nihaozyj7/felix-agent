@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watchEffect, onUnmounted } from 'vue';
-import type { Seg, ToolFilePreview } from '../types';
+import type { Seg } from '../types';
 import { toolLabel } from '../utils/toolNames';
 import { formatDuration } from '../utils/duration';
 import { toolArgsSummary } from '../utils/toolArgs';
@@ -9,10 +9,9 @@ import { isImageFile } from '../utils/textFiles';
 import { COMPACT_TOOL } from '../streamModel';
 import { formatBytes as fmtSize } from '../utils/format';
 import { compactRunSeconds } from '../utils/compact';
-import { baseNameOf } from '../utils/workspace';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
-import { revealFile, useViewer } from '../fileViewer';
+import { useFileActions } from '../fileViewer';
 
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
@@ -21,8 +20,6 @@ const props = defineProps<{
   seg: ToolSeg;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
-  /** 对话 id:工具读过/看过的文件要按工作区解析相对路径(见 PreviewConversationFile) */
-  convId?: string;
 }>();
 
 /** 工具调用用时格式化 */
@@ -131,36 +128,16 @@ const resultTruncated = computed(
   () => !!props.seg.resultPath && (props.seg.resultChars || 0) > [...(props.seg.result || '')].length
 );
 
-/** 完整输出预览层:内容直接来自后端 ReadTextPreview(复用气泡路径的预览样式) */
-const { ViewerHost, open: showViewer } = useViewer();
+const actions = useFileActions();
 const previewBusy = ref(false);
-
 async function openFullResult() {
-  const path = props.seg.resultPath;
-  if (!path || previewBusy.value) return;
-  const go = window.go;
-  if (!go?.main?.App?.ReadTextPreview) return;
+  if (!props.seg.resultPath || previewBusy.value) return;
   previewBusy.value = true;
-  try {
-    const res = await go.main.App.ReadTextPreview(path);
-    if (res.error || typeof res.content !== 'string') return;
-    showViewer({
-      kind: 'text',
-      path,
-      title: baseNameOf(path),
-      content: res.content,
-      truncated: res.truncated,
-    });
-  } finally {
-    previewBusy.value = false;
-  }
+  try { await actions.preview(props.seg.resultPath); }
+  finally { previewBusy.value = false; }
 }
 
-/* ---------- 工具读过的文件:气泡内的「查看」入口 ----------
- * read / view_image 的参数路径是**相对工作区**的,前端自己打不开:交给宿主解析 + 判定类型
- * (App.PreviewConversationFile)。文本落到 TextPreview、图片落到 ImagePreview,
- * 其余二进制文件用系统默认程序打开——不给入口的只有「路径为空 / 不是读类工具」。 */
-const FILE_VIEW_TOOLS = new Set(['read', 'view_image']);
+const FILE_VIEW_TOOLS = new Set(['read', 'view_image', 'ocr']);
 
 /** 这次调用读的文件路径(原始参数,可能相对工作区);非读类工具返回空串 */
 const readPath = computed(() => {
@@ -175,35 +152,11 @@ const readPath = computed(() => {
 /** 按扩展名选文案(真正的类型判定由宿主按魔数做) */
 const readIsImage = computed(() => isImageFile(readPath.value));
 const readBusy = ref(false);
-const readError = ref('');
-
 async function openReadFile() {
-  const api = window.go?.main?.App?.PreviewConversationFile;
-  if (!api || !readPath.value || readBusy.value) return;
+  if (!readPath.value || readBusy.value) return;
   readBusy.value = true;
-  readError.value = '';
-  try {
-    const res: ToolFilePreview = await api(props.convId || '', readPath.value);
-    if (res.error) {
-      readError.value = res.error;
-      return;
-    }
-    if (res.kind === 'image' && res.url) {
-      showViewer({ kind: 'image', title: res.title || readPath.value, src: res.url, path: res.path });
-      return;
-    }
-    if (res.kind === 'text') {
-      showViewer({ kind: 'text', path: res.path, title: res.title || readPath.value, content: res.content, truncated: res.truncated });
-      return;
-    }
-    // 不可预览的文件只定位，不执行
-    const err = res.path ? await revealFile(res.path) : '';
-    if (err) readError.value = err;
-  } catch (e) {
-    readError.value = e instanceof Error ? e.message : '打开失败';
-  } finally {
-    readBusy.value = false;
-  }
+  try { await actions.preview(readPath.value); }
+  finally { readBusy.value = false; }
 }
 </script>
 
@@ -224,7 +177,7 @@ async function openReadFile() {
       <span class="dot status-dot" :class="dotClass" />
       {{ stateText }}
     </template>
-    <!-- 读过的文件:整行可点,文本给「查看」、图片给「预览」,其余直接交给默认程序 -->
+    <!-- 读过的文件:整行可点,文本给「查看」、图片给「预览」,其余给出文件信息 -->
     <template v-if="readPath">
       <div class="tool-result">
         <div class="mini-label">读取的文件</div>
@@ -238,7 +191,6 @@ async function openReadFile() {
           <span class="read-file-name">{{ readPath }}</span>
           <span class="read-file-act">{{ readBusy ? '打开中…' : readIsImage ? '预览' : '查看' }}</span>
         </button>
-        <div v-if="readError" class="read-file-err">{{ readError }}</div>
       </div>
     </template>
     <template v-if="showArgs">
@@ -262,9 +214,9 @@ async function openReadFile() {
       <div class="tool-result">
         <div class="mini-label">附件</div>
         <div class="tool-files">
-          <span v-for="a in seg.attachments" :key="a.path" class="tool-file" :title="a.path">
+          <button v-for="a in seg.attachments" :key="a.path" class="tool-file" :title="a.path" @click="actions.preview(a.path, seg.attachments)">
             📎 {{ a.name }} ({{ fmtSize(a.size) }})
-          </span>
+          </button>
         </div>
       </div>
     </template>
@@ -272,5 +224,4 @@ async function openReadFile() {
       {{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}
     </div>
   </StepCard>
-  <ViewerHost />
 </template>

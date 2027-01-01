@@ -267,6 +267,9 @@ export interface GuideNote {
   key?: string;
   /** 这条引导带了多少个附件(图片/视频/文件);0 或缺省表示纯文本引导 */
   attachCount?: number;
+  /** 历史引导只有数量，新记录保留可供预览的路径，不存图片内容。 */
+  images?: MessageImage[];
+  files?: MessageFile[];
   /** 投递时刻(HH:MM) */
   time: string;
   /** 投递时刻时间戳(ms;旧数据可能缺失) */

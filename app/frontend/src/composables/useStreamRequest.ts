@@ -14,7 +14,7 @@ import { normalizeThinking } from '../types';
 import type { ChatState } from './useChatStore';
 import { createStreamPlayer } from './useStreamPlayer';
 import { COMPACT_TOOL } from '../streamModel';
-import { buildAiPlaceholder, buildStreamPayload, buildUserMessage } from '../utils/streamPayload';
+import { buildAiPlaceholder, buildStreamPayload, buildUserMessage, messageAttachments } from '../utils/streamPayload';
 import { avgSpeed, SPEED_FALLBACK } from '../utils/speed';
 import { playDoneSound } from '../utils/notification';
 import { outputLimitFor, resolveContextLimit } from '../utils/context';
@@ -390,7 +390,7 @@ export function useStreamRequest(opts: UseStreamRequestOptions) {
       const attachCount = item.images.length + item.files.length;
       const note: GuideNote = {
         id: item.id, text: item.text, key: injected, time: nowTime(), ts: Date.now(),
-        ...(attachCount ? { attachCount } : {}),
+        ...(attachCount ? { attachCount, ...messageAttachments(item) } : {}),
       };
       patchMsg(convId, aiMsgId, { guides: [...(msg.guides || []), note] });
     };

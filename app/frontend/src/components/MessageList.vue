@@ -28,10 +28,6 @@ const props = defineProps<{
   /** 当前流式回复的「当前速度」(token/秒,本次请求最近几秒的实时速率;0 = 此刻没在输出) */
   liveTokRate: number;
   onSaveAttachment: (path: string) => void;
-  /** 打开文件所在位置(工作区外交付文件用) */
-  onRevealAttachment: (path: string) => void;
-  onReadAttachment: (path: string) => Promise<string | null>;
-  onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   /** 回退到此回复(截断其后对话 + 代码回到该版本) */
@@ -43,7 +39,6 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:中断/异常的回复丢弃半截内容、复用完整上下文重跑本轮 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string, external?: boolean) => void;
 }>();
 
 const containerRef = ref<HTMLDivElement | null>(null);
@@ -859,9 +854,6 @@ watch(
           :tok-rate="tokRate"
           :live-tok-rate="liveTokRate"
           :on-save-attachment="onSaveAttachment"
-        :on-reveal-attachment="onRevealAttachment"
-          :on-read-attachment="onReadAttachment"
-          :on-read-inline-html="onReadInlineHtml"
           :on-save-folder="onSaveFolder"
           :on-regenerate="onRegenerate"
           :on-revert-here="onRevertHere"
@@ -870,7 +862,6 @@ watch(
           :on-delete-msg="onDeleteMsg"
           :on-reanswer="onReanswer"
           :on-continue="onContinue"
-          :on-open-path="onOpenPath"
         />
         <!-- 虚拟滚动下方占位 -->
         <div v-if="padBottom > 0" :style="{ height: padBottom + 'px' }" aria-hidden="true"></div>

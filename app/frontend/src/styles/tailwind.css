@@ -238,16 +238,6 @@
   .dialog-body { @apply flex-1 min-h-0 overflow-hidden flex flex-col; }
   /* 文本预览弹层内容区:覆盖 dialog-body 的 overflow-hidden,改为可纵向滚动 */
   .text-preview-body { @apply flex-1 min-h-0 overflow-y-auto; }
-  /* 图片预览弹层:图居中显示,最多占 74vh(留出标题栏空间);底色比容器略深一档,
-   * 透明 PNG 也能看出边界 */
-  .img-preview-body {
-    @apply flex-1 min-h-0 overflow-auto p-3 items-center justify-center;
-    background: color-mix(in srgb, var(--text) 4%, transparent);
-  }
-  .img-preview { @apply max-w-full object-contain rounded-ctrl; max-height: calc(70vh - 68px); }
-  /* 全屏时让图用满弹层高度(100vh - 标题栏 - 上下留白32 - 顶栏44 - 正文内边距24 - 余量) */
-  .preview-dialog.is-full .img-preview { max-height: calc(100vh - var(--titlebar-h, 42px) - 108px); }
-
   /* ---- 图片查看层(PhotoViewer,气泡里点开的大图) ----
    * 顶栏沿用 .dialog-head + 全局控件(缩放组复用 .seg、动作走 .btn-outline.small、
    * 关闭走 .icon-btn);底栏与设置弹层标题栏同一语言:bg-sidebar 色块 + border-t 分层。 */
@@ -589,22 +579,8 @@
     @apply bg-status text-white;
     border-bottom-right-radius: 4px;
   }
-  /* ---- 用户消息附图(气泡上方的缩略图栅格) ---- */
-  .msg-thumbs {
-    @apply flex flex-wrap gap-1.5 justify-end max-w-full;
-  }
-  .msg-thumb {
-    @apply w-[96px] h-[96px] rounded-lg overflow-hidden border border-border bg-weak-card
-           flex items-center justify-center text-[10px] leading-tight text-text-secondary
-           transition-[transform,border-color] duration-150 p-1 text-center break-all;
-  }
-  .msg-thumb:hover {
-    border-color: var(--status);
-    transform: scale(1.03);
-  }
-  .msg-thumb img {
-    @apply w-full h-full object-cover rounded-xs;
-  }
+  .bubble.user .attachment-link { text-decoration: underline; text-underline-offset: 0.2em; }
+  .bubble.user .attachment-link:hover { @apply bg-white/15; }
   .bubble.ai {
     @apply bg-weak-card border border-transparent;
     border-bottom-left-radius: 4px;
@@ -1012,9 +988,7 @@
      * 定义在条目自身而不是 .attach-tray 上:「+N」浮层里的条目不在托盘内,
      * 变量取不到会让 hover 底退回 transparent。 */
     --attach-chip-hover: color-mix(in srgb, var(--text) 10%, var(--sidebar));
-    /* 条目主体点击无动作(只有 × 移除、hover 出预览),所以用箭头而不是手型,避免误导可点;
-     * 显式 default 也阻止浏览器对内部文本套用 I-beam(文本编辑光标)。 */
-    cursor: default;
+    cursor: pointer;
     transition: border-color 0.15s var(--ease-out-soft), background-color 0.15s var(--ease-out-soft);
   }
   .attach-chip:hover {
@@ -1814,7 +1788,6 @@
     font-family: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
   }
   .read-file-act { @apply flex-none text-[10px] font-semibold text-status; }
-  .read-file-err { @apply mt-1 text-[11px] text-error; }
 
   /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
   .codeblock {

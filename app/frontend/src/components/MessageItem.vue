@@ -14,8 +14,6 @@ import {
   CheckIcon,
   CopyIcon,
   EditIcon,
-  FileIcon,
-  FolderIcon,
   ForkIcon,
   LayersIcon,
   RefreshIcon,
@@ -36,7 +34,7 @@ import ActButton from './ActButton.vue';
 import ContextMenu from './ContextMenu.vue';
 import type { ContextMenuItem } from '../types';
 import { hasVisibleText } from '../utils/visibleText';
-import { useImageThumbs } from '../composables/useImageThumbs';
+import AttachmentLink from './AttachmentLink.vue';
 
 /* 旧结构消息(text/think/steps)的段转换缓存:同一条消息的段序列会被 segs / 复制等多处
  * 读取,缓存后只转换一次(msg 流式更新时对象整体替换,WeakMap 随之失效,不会读到旧数据)。
@@ -66,10 +64,6 @@ const props = defineProps<{
    *  气泡右下角信息行显示,没有值时显示占位「~」 */
   liveTokRate: number;
   onSaveAttachment: (path: string) => void;
-  /** 打开文件所在位置(工作区外交付文件用) */
-  onRevealAttachment: (path: string) => void;
-  onReadAttachment: (path: string) => Promise<string | null>;
-  onReadInlineHtml: (path: string) => Promise<string | null>;
   onSaveFolder: (group: string, paths: string[]) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   /** 回退到此回复:截断其后对话,并把工作区代码回退到该回复完成时的版本 */
@@ -81,7 +75,6 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:本轮回复被中断/停止后,接着已有的内容继续生成 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string, external?: boolean) => void;
   /** 是否为最新一条消息:只有最新一轮的中断才提供「继续」按钮(历史中断视为已过期) */
   canResume?: boolean;
   /** 是否播放入场动画:只有「真正新到达」的消息才播。
@@ -89,10 +82,6 @@ const props = defineProps<{
    *  否则消息每重新挂载一次就重播一次 msg-in,看起来就是气泡闪一下。 */
   enterAnim?: boolean;
 }>();
-
-/* 用户附图缩略图:按路径懒加载(结果在 composables/useImageThumbs 里跨实例缓存) */
-const msgImages = computed(() => props.msg.images);
-const thumbs = useImageThumbs(msgImages);
 
 /* 渲染段序列:播放中(streaming)优先用 App 层生成的播放视图 msg.view(截断文本 +
  * 段展开状态);否则用数据 segments(全量);旧数据(text/think/steps)渲染时转换 */
@@ -564,10 +553,6 @@ const attachSteps = computed<ProcessStep[]>(() =>
     props: {
       batches: attachBatches(s),
       onSave: props.onSaveAttachment,
-      onReveal: props.onRevealAttachment,
-      onRead: props.onReadAttachment,
-      onReadInlineHtml: props.onReadInlineHtml,
-      onOpen: (path: string) => props.onOpenPath(path, true),
       onSaveFolder: props.onSaveFolder,
     },
   }))
@@ -688,32 +673,9 @@ onBeforeUnmount(() => {
   <div v-if="msg.role === 'user'" class="group flex justify-end max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <div class="with-peek max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
       <UserAvatar class="absolute top-0 right-3 pointer-events-none" role="img" aria-label="用户" />
-      <div v-if="msg.images && msg.images.length" class="msg-thumbs">
-        <button
-          v-for="img in msg.images"
-          :key="img.path"
-          class="msg-thumb"
-          :title="`${img.name}(点击用默认程序打开)`"
-          @click="onOpenPath(img.path)"
-        >
-          <img v-if="thumbs[img.path]" :src="thumbs[img.path]" :alt="img.name" draggable="false" />
-          <span v-else>{{ img.name }}</span>
-        </button>
+      <div class="bubble user min-w-15 max-w-full flex justify-center">
+        <div class="min-w-0">{{ msg.text }}<AttachmentLink v-if="msg.images?.length || msg.files?.length" :images="msg.images" :files="msg.files" /></div>
       </div>
-      <div v-if="msg.files && msg.files.length" class="flex flex-wrap gap-2 justify-end">
-        <button
-          v-for="f in msg.files"
-          :key="f.path"
-          class="inline-flex items-center gap-1.5 max-w-56 h-7 px-2 rounded border border-border bg-sidebar text-text text-[11px] hover:border-status"
-          :title="`${f.path}(点击用默认程序打开)`"
-          @click="onOpenPath(f.path)"
-        >
-          <FolderIcon v-if="f.isDir" class="flex-none" />
-          <FileIcon v-else class="flex-none" />
-          <span class="truncate">{{ f.name }}</span>
-        </button>
-      </div>
-      <div class="bubble user min-w-15 flex justify-center">{{ msg.text }}</div>
       <div class="flex items-center gap-2 px-1 self-start">
         <span
           v-if="msg.guide"
@@ -805,7 +767,6 @@ onBeforeUnmount(() => {
                   :elapsed="elapsedText || undefined"
                   :tok-rate="tokRate"
                   :conv-id="convId"
-                  :on-open-path="onOpenPath"
                 />
               </template>
               <!-- 折叠区与末组之间的分隔线放在槽内末位:它随折叠区一起被高度裁掉,
@@ -830,7 +791,6 @@ onBeforeUnmount(() => {
               :elapsed="elapsedText || undefined"
               :tok-rate="tokRate"
               :conv-id="convId"
-              :on-open-path="onOpenPath"
             />
 
             <LoopPanel :segments="segs" :streaming="!!msg.streaming" />

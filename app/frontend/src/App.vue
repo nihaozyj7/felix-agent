@@ -689,7 +689,7 @@ watch([() => settings.value.historyLimit, () => conversations.value.length], () 
   }
 });
 
-const { ViewerHost: FileHost, openPath, revealAttachment, readAttachment } = useFileViewer({
+const { ViewerHost: FileHost } = useFileViewer({
   conversation: () => chat.value.activeId || '', toastMsg, askExeConfirm,
 });
 
@@ -1280,22 +1280,6 @@ const saveAttachment = async (path: string): Promise<void> => {
   }
 };
 
-/** 获取附件 HTML 的本地预览 URL(相对资源可加载;失败返回 null) */
-const readInlineHtml = async (path: string): Promise<string | null> => {
-  const go = window.go;
-  if (!go?.main?.App?.ReadInlineHtml || !active.value) return null;
-  try {
-    const r = await go.main.App.ReadInlineHtml(active.value.id, path);
-    if (r?.error) {
-      toastMsg(`预览失败:${r.error}`);
-      return null;
-    }
-    return r?.content || null;
-  } catch {
-    return null;
-  }
-};
-
 /** 把一批展示附件整体另存为一个文件夹 */
 const saveBatchFolder = async (group: string, paths: string[]): Promise<void> => {
   const go = window.go;
@@ -1368,6 +1352,7 @@ const onConfirmEsc = (e: KeyboardEvent) => {
     closeCloseConfirm();
   } else if (exeConfirmPath.value) {
     e.preventDefault();
+    e.stopImmediatePropagation();
     closeExeConfirm();
   } else if (promoteTarget.value) {
     e.preventDefault();
@@ -1389,7 +1374,7 @@ const preventFileNav = (e: DragEvent) => {
 };
 
 onMounted(() => {
-  window.addEventListener('keydown', onConfirmEsc);
+  window.addEventListener('keydown', onConfirmEsc, true);
   /* 整窗兜底:阻止 WebView 把拖入的文件当成导航目标(否则拖到输入区以外的地方
    * 会直接跳去打开该文件、界面变空白)。只 preventDefault,不阻断事件传播,
    * 宿主 wails:file-drop 与输入区的高亮/分流都不受影响。 */
@@ -1397,7 +1382,7 @@ onMounted(() => {
   window.addEventListener('drop', preventFileNav);
 });
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onConfirmEsc);
+  window.removeEventListener('keydown', onConfirmEsc, true);
   window.removeEventListener('dragover', preventFileNav);
   window.removeEventListener('drop', preventFileNav);
 });
@@ -1608,9 +1593,6 @@ const toggleTheme = () =>
       :on-drop-paths="handleDroppedPaths"
       :on-paste-images="addPastedImages"
       :on-save-attachment="(path: string) => void saveAttachment(path)"
-      :on-reveal-attachment="(path: string) => void revealAttachment(path)"
-      :on-read-attachment="readAttachment"
-      :on-read-inline-html="readInlineHtml"
       :on-save-folder="(group: string, paths: string[]) => void saveBatchFolder(group, paths)"
       :tool-ask="activeToolAsk"
       :on-answer-tool-ask="answerToolAsk"
@@ -1624,7 +1606,6 @@ const toggleTheme = () =>
       :on-delete-msg="deleteMsg"
       :on-reanswer="reanswer"
       :on-continue="continueReply"
-      :on-open-path="openPath"
       :on-compress-context="compressContext"
       :compact-run="activeCompactRun"
       :on-cancel-compact="cancelCompact"
@@ -1790,7 +1771,7 @@ const toggleTheme = () =>
   </div>
 
   <!-- 气泡路径点击:exe 二次确认 -->
-  <div v-if="exeConfirmPath" class="overlay" v-dismiss="closeExeConfirm">
+  <div v-if="exeConfirmPath" class="overlay z-[95]!" v-dismiss="closeExeConfirm">
     <div class="dialog w-[420px]" @click.stop>
       <div class="dialog-head">
         <span>确认运行可执行程序</span>

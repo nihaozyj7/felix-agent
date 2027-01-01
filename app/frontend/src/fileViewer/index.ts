@@ -1,19 +1,14 @@
+import { h, provide, shallowRef, watch } from 'vue';
+import { baseNameOf } from '../utils/workspace';
 import { useViewer } from './session';
-export { useViewer, useAttachmentViewer, isHtml, type ViewerRequest } from './session';
+import { fileActionsKey, isPhoto, type FileActions, type FileItem } from './actions';
+import AttachmentList from './AttachmentList.vue';
+export { useFileActions } from './actions';
+export { useViewer, type ViewerRequest } from './session';
 export { default as MdBlocks } from './MdBlocks.vue';
 export { default as PhotoGroup } from './PhotoGroup.vue';
 export { default as RevealButton } from './RevealButton.vue';
-import type { TextPreview } from '../types';
-import { baseNameOf } from '../utils/workspace';
-
-export async function revealFile(path: string): Promise<string> {
-  try {
-    const api = window.go?.main?.App;
-    return api ? await api.RevealInExplorer(path) : '当前环境不支持资源管理器';
-  } catch {
-    return '打开所在位置失败';
-  }
-}
+export { default as TextEditor } from './TextEditor.vue';
 
 interface ViewerOptions {
   conversation: () => string;
@@ -21,59 +16,91 @@ interface ViewerOptions {
   askExeConfirm: (path: string) => void;
 }
 
+// 入口只提交意图。路径、类型、外部程序确认和过期请求统一在这里处理。
 export function useFileViewer({ conversation, toastMsg, askExeConfirm }: ViewerOptions) {
-  const { ViewerHost, open } = useViewer();
-  const revealAttachment = async (path: string) => {
-    const err = await revealFile(path);
-    if (err) toastMsg(err);
-  };
+  const viewer = useViewer();
+  const entries = shallowRef<FileItem[]>();
+  let selection = 0;
+  function closeList() {
+    selection++;
+    entries.value = undefined;
+  }
+  watch(conversation, () => {
+    closeList();
+    viewer.current.value = undefined;
+  }, { flush: 'sync' });
+  watch(viewer.current, request => { if (!request) selection++; }, { flush: 'sync' });
+  function ViewerHost() {
+    return [entries.value && h(AttachmentList, { entries: entries.value, onClose: closeList }), h(viewer.ViewerHost)];
+  }
 
-  // 默认只预览文本或定位文件。只有用户明确选择外部打开时才交给系统程序。
-  const openPath = async (raw: string, external = false) => {
+  async function handle(raw: string, action: 'preview' | 'external' | 'reveal' | 'html', group?: FileItem[]) {
+    const id = ++selection;
+    const convId = conversation();
     const api = window.go?.main?.App;
-    if (!api) return toastMsg('浏览器预览模式不支持打开本地文件');
+    if (!api) return toastMsg('当前环境不支持打开本地文件');
     try {
-      const path = (await api.ResolveMessagePaths(conversation(), [raw]))[raw];
+      const path = (await api.ResolveMessagePaths(convId, [raw]))[raw];
+      if (id !== selection) return;
       if (typeof path !== 'string' || !path) return toastMsg(`文件或目录不存在：${raw}`);
       const info = await api.InspectPath(path);
+      if (id !== selection) return;
       if (info.error) return toastMsg(info.error);
-      if (info.isDir) return revealAttachment(path);
-      if (external === true) {
-        if (info.isExecutable) return askExeConfirm(path);
-        const err = await api.OpenExternal(path);
-        if (err) toastMsg(err);
+      if (info.isDir || action === 'reveal') {
+        const error = await api.RevealInExplorer(path);
+        if (error) toastMsg(error);
         return;
       }
-      if (info.isExecutable || !info.isText || /\.(?:pdf|zip|rar|7z|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|mp[34]|wav|mov|dll|lnk|msix|scr)$/i.test(path)) {
-        return revealAttachment(path);
+      if (action === 'external') {
+        if (info.isExecutable) return askExeConfirm(path);
+        const error = await api.OpenExternal(path);
+        if (error) toastMsg(error);
+        return;
       }
-      const res = await api.ReadTextPreview(path);
+      const title = baseNameOf(path);
+      // 普通路径点击只读源码，运行网页必须由用户明确选择。
+      if (action === 'html') {
+        const reload = async () => {
+          const r = await api.ReadInlineHtml(convId, path);
+          if (r.error) { toastMsg(r.error); return null; }
+          return r.content;
+        };
+        const html = await reload();
+        if (id === selection && html !== null) viewer.open({ kind: 'html', title: `HTML 预览 · ${title}`, html, reload });
+        return;
+      }
+      const res = await api.PreviewConversationFile(convId, path);
+      if (id !== selection) return;
       if (res.error) return toastMsg(res.error);
-      open({ kind: 'text', path, title: baseNameOf(path), content: res.content, truncated: res.truncated });
-    } catch {
-      toastMsg(`打开失败：${raw}`);
-    }
-  };
-
-  /** 读取交付文件的文本内容(卡片「查看」/源码预览):走 ReadTextPreview,
-   * 与气泡路径预览同一条通路,不受工作区限制(用户看的是自己磁盘上的交付物),
-   * 内容超过 1MB 时后端截断,这里提示一句。 */
-  const readAttachment = async (path: string): Promise<string | null> => {
-    const go = window.go;
-    if (!go?.main?.App?.ReadTextPreview) return null;
-    try {
-      const res: TextPreview = await go.main.App.ReadTextPreview(path);
-      if (res.error) {
-        toastMsg(res.error);
-        return null;
+      if (res.kind === 'image') {
+        // 宿主已确认图片类型，扩展名仅用来筛选同批邻图。原生路径不能再按 URI 解码。
+        const items = group?.some(f => f.path === raw) ? group : [{ name: title, path: raw }];
+        const photos = items.filter(f => f.path === raw || isPhoto(f))
+          .map(f => ({ src: f.path, alt: f.name, local: true, url: f.path === raw ? res.url : undefined }));
+        const start = photos.findIndex(p => p.src === raw);
+        viewer.open({ kind: 'album', photos, start, convId });
+      } else if (res.kind === 'text' && !/\.(?:pdf|zip|rar|7z|docx?|xlsx?|pptx?|mp[34]|wav|mov|dll|lnk|msix|scr|exe|com|msi)$/i.test(path)) {
+        viewer.open({ kind: 'text', title, path, content: res.content, truncated: res.truncated });
+      } else {
+        viewer.open({ kind: 'other', title, path, size: info.size });
       }
-      if (res.truncated) toastMsg('文件过大,仅显示前 1MB');
-      return res.content;
     } catch {
-      return null;
+      if (id === selection) toastMsg(`打开失败：${raw}`);
     }
-  };
+  }
 
-  return { ViewerHost, openPath, revealAttachment, readAttachment };
+  const actions: FileActions = {
+    list(items) { selection++; entries.value = items; },
+    preview: (path, group) => handle(path, 'preview', group),
+    reveal: path => handle(path, 'reveal'),
+    external: path => handle(path, 'external'),
+    html: path => handle(path, 'html'),
+    album(photos, start) {
+      if (!photos[start]) return;
+      selection++;
+      viewer.open({ kind: 'album', photos, start, convId: conversation() });
+    },
+  };
+  provide(fileActionsKey, actions);
+  return { ViewerHost };
 }
-export { default as TextEditor } from './TextEditor.vue';

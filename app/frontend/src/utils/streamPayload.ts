@@ -26,17 +26,23 @@ export interface BuildUserMessageArgs {
   files?: PickedFile[];
 }
 
-/** 用户消息气泡(附件只留路径与文件名,避免 base64 进对话数据) */
-export function buildUserMessage(a: BuildUserMessageArgs): ChatMessage {
+/** 用户消息与引导只留附件引用，避免 base64 进对话数据 */
+export function messageAttachments(a: Pick<BuildUserMessageArgs, 'images' | 'files'>) {
   const imgs = (a.images || []).filter((p) => !p.error).map((p) => ({ path: p.path, name: p.name }));
   const fls = filesOf(a.files);
+  return {
+    ...(imgs.length ? { images: imgs } : {}),
+    ...(fls.length ? { files: fls } : {}),
+  };
+}
+
+export function buildUserMessage(a: BuildUserMessageArgs): ChatMessage {
   return {
     id: a.id,
     role: 'user',
     time: a.time,
     text: a.prompt,
-    ...(imgs.length ? { images: imgs } : {}),
-    ...(fls.length ? { files: fls } : {}),
+    ...messageAttachments(a),
   };
 }
 

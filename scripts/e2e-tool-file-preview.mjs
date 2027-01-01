@@ -4,8 +4,9 @@
  * 验的是真界面 + 真文件系统这一整链(单测只覆盖 Go 侧解析,前端这条链路测不到):
  *   1) read 过一次文本文件 → 展开工具详情能看到「读取的文件」一行,点开弹出文本预览,
  *      内容就是文件正文(证据:预览层里出现文件里的标记文本);
- *   2) read 过一次图片 → 同一行点开弹出图片预览,<img> 的 src 是 data:image/…;
- *   3) show_files 交付的图片卡片给出「🖼 预览」,点开同样是图片预览层。
+ *   2) read 过一次图片 → 同一行点开打开统一的可缩放图片查看器;
+ *   3) show_files 交付的图片卡片给出「🖼 预览」,点开同样是图片预览层;
+ *   4) 输入区及用户气泡混合附件 → 查看、翻页、返回清单，以及正文图片路径。
  *
  * 隔离手段同 e2e-plan-panel.mjs:APPDATA 指到临时目录,模型指向脚本内置的假 OpenAI 服务,
  * 界面操作经 FELIX_SELFTEST_JS 注入(外部键鼠事件进不了 WebView2),不碰用户数据。
@@ -121,6 +122,34 @@ const injectJS = `(async () => {
   }
   LOG('files-ready ' + ready);
 
+  // 仅替代系统选择器；工作区文件、托盘、消息记录、查看器和 IPC 均走实路径。
+  const waitUI = async (check) => {
+    for (let i = 0; i < 60; i++) { if (check()) return true; await sleep(70); }
+    return false;
+  };
+  const imagePanel = () => document.querySelector('[role="dialog"][aria-label="图片预览"]');
+  const zoomable = async () => {
+    if (!await waitUI(() => imagePanel()?.querySelector('img.cursor-grab')?.naturalWidth)) return false;
+    const panel = imagePanel();
+    const img = panel.querySelector('img.cursor-grab');
+    panel.querySelector('[aria-label="放大"]')?.click();
+    return img.getAttribute('src').startsWith('/__felix/img/') && await waitUI(() => panel.querySelector('.pv-zoom-val')?.textContent.includes('125%'));
+  };
+  const pick = app().PickAttachments;
+  app().PickAttachments = async () => ({
+    images: ['pic.png', 'second.png'].map(name => ({ path: ws + '/' + name, name })),
+    files: [{ name: 'note.txt', path: ws + '/note.txt', isDir: false }],
+  });
+  document.querySelector('button[aria-label="添加附件"]')?.click();
+  await waitUI(() => document.querySelector('.composer-attach-btn.is-open'));
+  document.querySelector('.composer-attach-btn + [role="menu"] [role="menuitem"]')?.click();
+  await waitUI(() => document.querySelector('.attach-tray .attach-chip-name'));
+  app().PickAttachments = pick;
+  document.querySelector('.attach-tray .attach-chip-name')?.click();
+  const trayOK = await zoomable();
+  imagePanel()?.querySelector('[aria-label="关闭预览"]')?.click();
+  await sleep(200);
+
   /* 3) 发「读取文件」:假服务回 read note.txt / read pic.png / show_files pic.png */
   if (!(await send('读取文件'))) return;
 
@@ -133,6 +162,27 @@ const injectJS = `(async () => {
     if (!stop && document.body.innerText.includes('文件都读完了')) { done = true; break; }
   }
   LOG('round-done ' + done);
+  const link = document.querySelector('.bubble.user .attachment-link');
+  const list = () => document.querySelector('.attachment-list');
+  link?.click();
+  await waitUI(() => list());
+  const rowsOK = link?.textContent === '【3个附件】' && list()?.querySelectorAll('li').length === 3;
+  list()?.querySelector('li button')?.click();
+  const firstOK = await zoomable();
+  imagePanel()?.querySelector('[aria-label="下一张"]')?.click();
+  const nextOK = await waitUI(() => imagePanel()?.textContent.includes('2 / 2') && imagePanel()?.querySelector('img.cursor-grab')?.naturalWidth);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  const backOK = await waitUI(() => !imagePanel() && list());
+  list()?.querySelector('li:last-child button')?.click();
+  const textOK = await waitUI(() => document.querySelector('.text-preview-body')?.textContent.includes('${NOTE_MARKER}'));
+  document.querySelector('[aria-label="关闭预览"]')?.click();
+  await sleep(100);
+  list()?.querySelector('[aria-label="关闭附件列表"]')?.click();
+  await sleep(150);
+  document.querySelector('.chat-md a[title="pic.png"]')?.click();
+  const pathOK = await zoomable();
+  imagePanel()?.querySelector('[aria-label="关闭预览"]')?.click();
+  LOG('shared-preview ' + [trayOK, rowsOK, firstOK, nextOK, backOK, textOK, pathOK].join(','));
   /* 展开过程折叠区(更早的组)→ 再展开各组的工具条 → 再展开每张工具卡片 */
   const fold = document.querySelector('.round-tools.process-fold');
   if (fold) fold.click();
@@ -168,8 +218,7 @@ const injectJS = `(async () => {
   if (!imgRow) { LOG('FAIL 没找到 pic.png 那一行'); return; }
   imgRow.click();
   await sleep(1500);
-  let img = document.querySelector('.img-preview');
-  LOG('image-preview ' + (img && String(img.getAttribute('src')).startsWith('/__felix/img/') ? 'OK' : 'MISSING'));
+  LOG('image-preview ' + (await zoomable() ? 'OK' : 'MISSING'));
   await closeOverlay();
 
   /* 7) 交付卡片(show_files)里的图片也要能预览 */
@@ -178,8 +227,7 @@ const injectJS = `(async () => {
   if (cardBtn) {
     cardBtn.click();
     await sleep(1500);
-    img = document.querySelector('.img-preview');
-    LOG('attach-preview ' + (img && String(img.getAttribute('src')).startsWith('/__felix/img/') ? 'OK' : 'MISSING'));
+    LOG('attach-preview ' + (await zoomable() ? 'OK' : 'MISSING'));
     await closeOverlay();
   }
   LOG('finished');
@@ -202,7 +250,7 @@ try {
     const hasToolResult = (parsed.messages || []).some((m) => m.role === 'tool');
     const sse = openSse(res);
     if (hasToolResult) {
-      sse.delta({ content: '文件都读完了。' });
+      sse.delta({ content: '文件都读完了。[查看图片](pic.png)' });
       sse.delta({}, 'stop');
     } else {
       const call = (index, id, name, args) =>
@@ -241,12 +289,15 @@ try {
   const ws = wsLine.slice(3).trim();
   if (!ws) throw new Error('CreateWorkspace 返回空路径');
   await writeFile(path.join(ws, 'note.txt'), NOTE_TXT, 'utf8');
+  await writeFile(path.join(ws, 'second.png'), tinyPng());
   await writeFile(path.join(ws, 'pic.png'), tinyPng());
   log(`工作区: ${ws}`);
 
   const ready = await waitFor((l) => l.startsWith('files-ready'), '页面看到两个文件');
   if (ready !== 'files-ready true') failures.push(`工作区文件没就绪: ${ready}`);
 
+  const shared = await waitFor(l => l.startsWith('shared-preview '), '托盘、附件清单与正文路径');
+  if (shared !== 'shared-preview true,true,true,true,true,true,true') failures.push('托盘/数量/缩放/翻页/返回/文本/路径：' + shared);
   const rowsLine = await waitFor((l) => l.startsWith('read-file-rows'), '工具详情里的读取入口');
   const rowCount = Number(rowsLine.match(/read-file-rows (\d+)/)?.[1] || 0);
   if (rowCount < 2) failures.push(`「读取的文件」行数应为 2(read note.txt / read pic.png),实际 ${rowCount}: ${rowsLine}`);

@@ -106,12 +106,6 @@ const props = defineProps<{
   /** 剪贴板视频粘贴(透传给输入区,data URI 交给宿主落盘成视频附件) */
   /** 保存展示附件到用户选择位置 */
   onSaveAttachment: (path: string) => void;
-  /** 打开文件所在位置(工作区外的交付文件:本来就在用户磁盘上) */
-  onRevealAttachment: (path: string) => void;
-  /** 读取附件内容(HTML 预览) */
-  onReadAttachment: (path: string) => Promise<string | null>;
-  /** 获取附件 HTML 本地预览 URL(相对资源可加载) */
-  onReadInlineHtml: (path: string) => Promise<string | null>;
   /** 整批附件另存为一个文件夹 */
   onSaveFolder: (group: string, paths: string[]) => void;
   /** 工具授权请求(输入框上方悬浮条) */
@@ -131,7 +125,6 @@ const props = defineProps<{
   onReanswer: (convId: string, msgId: string) => void;
   /** 继续:中断/异常的回复丢弃半截内容、复用完整上下文重跑本轮 */
   onContinue: (convId: string, msgId: string) => void;
-  onOpenPath: (path: string, external?: boolean) => void;
   /** 用户发送消息的显式对齐信号(透传给消息列表,用于把 AI 气泡对齐到视口顶部) */
   alignTarget?: { id: string; seq: number } | null;
   /** 手动压缩当前对话上下文(上下文面板的「上下文」tab):返回摘要与覆盖条数 */
@@ -318,9 +311,6 @@ defineExpose({ jumpToMsg, focusComposer });
         :live-tok-rate="liveTokRate"
         :align-target="alignTarget"
         :on-save-attachment="onSaveAttachment"
-        :on-reveal-attachment="onRevealAttachment"
-        :on-read-attachment="onReadAttachment"
-        :on-read-inline-html="onReadInlineHtml"
         :on-save-folder="onSaveFolder"
         :on-regenerate="onRegenerate"
         :on-revert-here="onRevertHere"
@@ -329,7 +319,6 @@ defineExpose({ jumpToMsg, focusComposer });
         :on-delete-msg="onDeleteMsg"
         :on-reanswer="onReanswer"
         :on-continue="onContinue"
-        :on-open-path="onOpenPath"
         @progress="(i: number) => (navActiveIndex = i)"
       />
       <!-- 位置指示器只在有消息时出现:空对话没有「位置」可言,留一条空刻度反而抢注意力 -->

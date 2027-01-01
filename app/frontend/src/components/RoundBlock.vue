@@ -54,9 +54,8 @@ const props = defineProps<{
   elapsed?: string;
   /** 实时输出速率(token/秒;0 = 不显示) */
   tokRate: number;
-  /** 对话 id:工具详情里「查看读过的文件」要按工作区解析相对路径(见 ToolStep) */
+  /** 正文内图片和链接按对话工作区解析。 */
   convId?: string;
-  onOpenPath: (path: string) => void;
 }>();
 
 /** 正文段(一轮通常一段;多段时按段序依次渲染) */
@@ -393,7 +392,7 @@ const detailSteps = computed<ProcessStep[]>(() => {
     if (s.type === 'text') continue;
     if (s.tool === SHOW_FILES_TOOL) continue;
     /* 工具逐条展示(与上方工具条一一对应,顺序一致):点开某条看它的参数与结果 */
-    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true, convId: props.convId } });
+    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true } });
   }
   return out;
 });
@@ -576,7 +575,6 @@ onBeforeUnmount(() => {
           :pk="`rb-${b.id}`"
           plain
           :conv-id="convId"
-          :on-open-path="onOpenPath"
         />
       </div>
     </div>

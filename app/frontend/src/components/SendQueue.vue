@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AttachmentLink from './AttachmentLink.vue';
 import { computed, nextTick, ref } from 'vue';
 import type { QueuedSend } from '../types';
 
@@ -95,9 +96,8 @@ const cancelEdit = () => {
             <span class="flex-1 min-w-0 truncate text-text" :title="q.text">
               <span v-if="q.manual" class="text-text-secondary">[引导未送达，不自动发送]</span>
               {{ q.text }}
-              <span v-if="q.images.length" class="text-text-secondary">[{{ q.images.length }} 张图]</span>
-              <span v-if="q.files && q.files.length" class="text-text-secondary">[{{ q.files.length }} 个附件]</span>
             </span>
+            <AttachmentLink class="shrink-0 text-status" :images="q.images" :files="q.files" />
             <button
               class="flex-none h-5 px-1.5 rounded border border-border text-[11px] text-status transition-colors hover:bg-hover-overlay"
               :title="busy ? '作为引导投递给正在进行的回复:不打断本轮,模型下一次请求时读到这条' : '发送这条消息'"

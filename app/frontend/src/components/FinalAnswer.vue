@@ -2,12 +2,11 @@
 import { computed, ref } from 'vue';
 import type { Seg } from '../types';
 import { chatBlocks } from '../utils/chatMarkdown';
-import { PhotoGroup, MdBlocks, useViewer } from '../fileViewer';
+import { PhotoGroup, MdBlocks, useFileActions } from '../fileViewer';
 
 const props = defineProps<{
   seg: Extract<Seg, { type: 'text' }>;
   pk: string;
-  onOpenPath: (path: string) => void;
   /** 对话 id:正文里写的本地图片路径要按它解析工作区(见 MdBlocks 的 LocalImage) */
   convId?: string;
   /** 嵌在「回复卡片」内:不要自带气泡外壳(背景/边框/内边距由卡片提供) */
@@ -59,11 +58,11 @@ const hiddenChars = computed(() => {
   return Math.max(0, totalChars.value - n);
 });
 
-const { ViewerHost, open } = useViewer();
+const actions = useFileActions();
 const album = computed(() => blocks.value.flatMap(b => b.photos ?? []));
 function preview(block: number, index: number) {
   const start = blocks.value.slice(0, block).reduce((n,b) => n + (b.photos?.length ?? 0), index);
-  if (album.value[start]) open({ kind: 'album', photos: album.value, start, convId: props.convId, onOriginal: props.onOpenPath });
+  actions.album(album.value, start);
 }
 const rootRef = ref<HTMLElement | null>(null);
 
@@ -88,16 +87,14 @@ function toggleFold(): void {
     <!-- 复用 .bubble.ai 样式:weak-card 背景 + 宽松内边距与行高 -->
     <div class="bubble ai chat-md" :class="{ plain }">
       <template v-for="(b, bi) in shown" :key="bi">
-        <PhotoGroup :key="convId" v-if="b.photos" :photos="b.photos" :conv-id="convId" :pending="streaming && bi === shown.length - 1" @open="preview(bi, $event)" @path="onOpenPath" />
+        <PhotoGroup :key="convId" v-if="b.photos" :photos="b.photos" :conv-id="convId" :pending="streaming && bi === shown.length - 1" @open="preview(bi, $event)" @path="actions.preview($event)" />
         <MdBlocks v-else
         :html="b.html()"
         :streaming="streaming"
         :cursor-at-end="streaming && bi === shown.length - 1"
         :conv-id="convId"
-        :on-open-path="onOpenPath"
       />
       </template>
-      <ViewerHost />
       <span v-if="streaming && blocks.length === 0" class="stream-cursor" />
       <!-- 超长正文的折叠条:说明还剩多少没展开,一键展开/收起(内容不删) -->
       <div v-if="foldable" class="fold-bar">

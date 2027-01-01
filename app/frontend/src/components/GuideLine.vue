@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AttachmentLink from './AttachmentLink.vue';
 import type { GuideNote } from '../types';
 
 /**
@@ -28,7 +29,8 @@ defineProps<{
     >
       <span class="msg-guide-tag">引导</span>
       <span class="msg-guide-text">{{ guide.text }}</span>
-      <span v-if="guide.attachCount" class="msg-guide-attach">[{{ guide.attachCount }} 个附件]</span>
+      <AttachmentLink v-if="guide.images?.length || guide.files?.length" class="msg-guide-attach text-status" :images="guide.images" :files="guide.files" />
+      <span v-else-if="guide.attachCount" class="msg-guide-attach">【{{ guide.attachCount }}个附件】</span>
       <span class="msg-guide-time">{{ guide.time }}</span>
     </div>
   </div>

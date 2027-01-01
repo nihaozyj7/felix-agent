@@ -2,18 +2,30 @@
 import { defineComponent, h, ref, watch, type VNodeChild } from 'vue';
 import { cleanBlock } from '../utils/chatMarkdown';
 import { messageLinks } from '../utils/messageLinks';
+import { useFileActions } from './actions';
 import CodeBlock from './CodeBlock.vue';
+
+function imageClick(open: () => void) {
+  return {
+    role: 'button', tabindex: 0, class: 'cursor-zoom-in',
+    onClick(e: MouseEvent) { e.preventDefault(); e.stopPropagation(); open(); },
+    onKeydown(e: KeyboardEvent) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open(); }
+    },
+  };
+}
 
 /** 网络图片(http/https):挂载即加载(referrerpolicy=no-referrer,不给对方带来源);
  *  加载失败才退成按钮,点一下用系统浏览器打开原图。 */
 const Picture = defineComponent({
   props: { src: String, alt: String, title: String },
   setup(p) {
+    const actions = useFileActions();
     const failed = ref(false);
     watch(() => p.src, () => { failed.value = false; });
     return () => (failed.value || !p.src)
       ? h('button', { type: 'button', title: p.src, onClick: () => window.runtime?.BrowserOpenURL?.(p.src || '') }, `图片加载失败：${p.alt || p.src}`)
-      : h('img', { src: p.src, alt: p.alt, title: p.title, referrerpolicy: 'no-referrer', onError: () => { failed.value = true; } });
+      : h('img', { ...imageClick(() => actions.album([{ src: p.src!, alt: p.alt || '' }], 0)), src: p.src, alt: p.alt, title: p.title, referrerpolicy: 'no-referrer', onError: () => { failed.value = true; } });
   },
 });
 
@@ -21,7 +33,7 @@ import { EMPTY_VIEW, viewCache, viewKey, rememberView, loadView, type ConvImageV
 
 /** 正文里写的本地图片路径(相对对话工作区或绝对路径):挂载即向宿主换一个本地图片 URL
  *  (App.ConversationImageView,见 localimage.go)并显示,不等点击;换不到(不是图片/读不到)才退成
- *  按钮,点击按原来的「用默认程序打开」。
+ *  按钮,点击进入统一文件查看器。
  *  src 不能直接当 <img src>:页面源是 http://wails.localhost,WebView2 拒绝 file://,
  *  相对路径也没有基准;data URI 同样不走(会把 base64 撑进前端状态与上下文)。
  *  尺寸:宿主顺带回了出图后的宽高,用 width/height 属性(配合 CSS max-width:100%)先把版面
@@ -54,6 +66,7 @@ const LocalImage = defineComponent({
       const v = view.value;
       if (v.url) {
         return h('img', {
+          ...imageClick(() => p.onOpenPath?.(p.path)),
           src: v.url, alt: p.alt, title: p.title,
           width: v.w || undefined, height: v.h || undefined,
           style: v.w && v.h ? { aspectRatio: `${v.w} / ${v.h}` } : undefined,
@@ -75,9 +88,9 @@ const LocalImage = defineComponent({
 export default defineComponent({
   props: { html: { type: String, required: true }, streaming: Boolean, cursorAtEnd: Boolean,
     /** 对话 id:本地图片路径按它解析工作区(见 ConversationImageURL) */
-    convId: String,
-    onOpenPath: Function },
+    convId: String },
   setup(props) {
+    const actions = useFileActions();
     const resolved = ref(new Map<string, string>());
     function local(url: string) {
       if (!url || /^(?:#|https?:\/\/|mailto:)/i.test(url)) return '';
@@ -120,7 +133,7 @@ export default defineComponent({
         return;
       }
       const path = resolved.value.get(encoded ? local(url) : url);
-      if (path) props.onOpenPath?.(path);
+      if (path) void actions.preview(path);
     }
     function visit(node: Node, seq: { n: number }): VNodeChild {
       if (!(node instanceof HTMLElement)) {
@@ -157,7 +170,7 @@ export default defineComponent({
         try { localPath = decodeURI(src); } catch { /* 保留原路径 */ }
         // key 里带上是第几个图片节点:路径相同(或宿主删掉 src 后变成空串)时不能撞 key,
         // 撞了 Vue 会把几个 LocalImage 互相 patch/重挂,表现为整块气泡反复闪烁。
-        return h(LocalImage, { key: 'img:' + seq.n++ + ':' + localPath, convId: props.convId, path: localPath, alt, title: node.title, onOpenPath: props.onOpenPath });
+        return h(LocalImage, { key: 'img:' + seq.n++ + ':' + localPath, convId: props.convId, path: localPath, alt, title: node.title, onOpenPath: actions.preview });
       }
       if (tag === 'a') {
         const url = node.getAttribute('href') || '';

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFileActions } from '../fileViewer/actions';
 import { PERMISSION_MODES, permissionModeInfo, type PermissionMode } from '../utils/permission';
 import { loopPresets, loopPresetKey } from '../loopPresets';
 import { inject, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
@@ -405,6 +406,13 @@ const closeOverflow = (): void => {
   overflowOpen.value = false;
   hidePreview();
 };
+const fileActions = useFileActions();
+function openItem(item: AttachItem) {
+  closeOverflow();
+  void fileActions.preview(item.path, attachItems.value.map(it => ({
+    name: it.name, path: it.path, image: it.kind === 'image', isDir: it.kind === 'dir',
+  })));
+}
 // 附件减到能全部放下时,浮层没有存在理由,自动收起
 watch([visibleCount, attachItems], () => {
   if (overflowOpen.value && hiddenCount.value === 0) overflowOpen.value = false;
@@ -1008,13 +1016,14 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       class="attach-chip"
       :class="`attach-chip-${it.kind}`"
       :title="it.path"
+      @click="openItem(it)"
       @mouseenter="showPreview(it, $event)"
       @mouseleave="hidePreview"
     >
       <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
       <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
       <FileIcon v-else class="attach-chip-icon" />
-      <span class="attach-chip-name">{{ it.shortName }}</span>
+      <button type="button" class="attach-chip-name text-left" @click.stop="openItem(it)">{{ it.shortName }}</button>
       <button
         class="attach-chip-x"
         :title="`移除 ${it.name}`"
@@ -1045,13 +1054,14 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       class="attach-chip attach-chip-block"
       :class="`attach-chip-${it.kind}`"
       :title="it.path"
+      @click="openItem(it)"
       @mouseenter="showPreview(it, $event, 'side')"
       @mouseleave="hidePreview"
     >
       <ImageIcon v-if="it.kind === 'image'" class="attach-chip-icon" />
       <FolderIcon v-else-if="it.kind === 'dir'" class="attach-chip-icon" />
       <FileIcon v-else class="attach-chip-icon" />
-      <span class="attach-chip-name">{{ it.name }}</span>
+      <button type="button" class="attach-chip-name text-left" @click.stop="openItem(it)">{{ it.name }}</button>
       <button
         class="attach-chip-x"
         :title="`移除 ${it.name}`"
@@ -1099,7 +1109,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     @drop="onDropLocal"
   >
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
-    <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
+    <div v-if="dropHot" class="composer-drop-veil">松开即可添加图片、文件或文件夹</div>
     <div class="relative flex-1 min-w-0 flex">
       <textarea ref="taRef" rows="2" :placeholder="welcome ? '给 Felix 发消息，或拖入文件…' : '继续和 Felix 聊聊…  / 选指令，@ 引用文件'" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="send-shortcut absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>

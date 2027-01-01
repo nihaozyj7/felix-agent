@@ -21,7 +21,7 @@ export function isTextFile(name: string): boolean {
  * 只用于决定按钮文案与预览方式;真正的类型判定以文件头魔数为准(见 file_preview.go),
  * 所以不在名单里的文件也可能被识别成图片,只是入口按「查看/打开」呈现。
  */
-const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 /** 是否为图片文件(按扩展名;用于选预览方式与按钮文案) */
 export function isImageFile(name: string): boolean {
