@@ -737,7 +737,7 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="mt-0.5 size-7 shrink-0 overflow-hidden" style="border-radius: 50%"><LogoMark /></div>
+    <div class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;

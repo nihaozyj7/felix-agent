@@ -2579,11 +2579,6 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: var(--focus-ring), 0 6px 24px rgba(0, 0, 0, 0.18);
 }
 
-/* 顶栏品牌 logo:主色辉光,让左上角这块 26px 方块有存在感 */
-.logo-box {
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--status) 35%, transparent);
-}
-
 /* 状态栏上下文进度条:正常态填充走主色渐变;告警/超限态保持纯色 —— 颜色本身就在报信,
  * 再叠渐变只会削弱警示 */
 .ctx-bar-ok {

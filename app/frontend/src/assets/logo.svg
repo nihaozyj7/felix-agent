@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="silver" gradientUnits="userSpaceOnUse" x2="0" y1="18" y2="114">
+      <stop stop-color="#fffefb"/>
+      <stop offset=".55" stop-color="#eeeef6"/>
+      <stop offset="1" stop-color="#b7b9d1"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#ffea89"/>
+      <stop offset="1" stop-color="#ffad20"/>
+    </linearGradient>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#191921"/>
+      <stop offset="1" stop-color="#343340"/>
+    </linearGradient>
+    <path id="outline" d="M11 72Q11 57 16 47Q9 28 13 10Q14 5 20 7Q37 11 45 22Q52 20 59 20Q57 8 73 5Q77 5 74 8Q68 13 69 20Q77 20 83 22Q92 11 108 7Q114 5 115 10Q119 28 112 47Q117 57 117 72Q118 86 124 91Q121 96 115 97Q116 104 118 108Q106 116 91 113Q64 128 37 113Q22 116 10 108Q12 104 13 97Q7 96 4 91Q11 84 11 72Z"/>
+    <g id="ear">
+      <path fill="#24232e" d="M16 52Q8 28 13 10Q14 5 20 7Q37 11 47 24Z"/>
+      <path fill="url(#gold)" d="M21 40Q17 26 19 14Q31 17 39 26Z"/>
+      <path fill="#fff6dc" d="M21 40L22 27L26 30L27 23L35 29Z"/>
+    </g>
+    <path id="pin" d="M0 -10L9 -5V5L0 10L-9 5V-5ZM9 -5L18 -10L27 -5V5L18 10L9 5"/>
+    <g id="eye">
+      <rect x="40" y="71" width="13" height="24" rx="6.5" fill="url(#gold)"/>
+      <circle cx="45" cy="76" r="3" fill="#fffbe4"/>
+    </g>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <use xlink:href="#outline" fill="url(#silver)" stroke="#fff" stroke-width="7"/>
+    <use xlink:href="#ear"/>
+    <use xlink:href="#ear" transform="translate(128) scale(-1 1)"/>
+    <path fill="#969ab4" d="M10 108Q24 102 22 86H106Q104 102 118 108Q106 116 91 113Q64 128 37 113Q22 116 10 108"/>
+    <path fill="url(#ink)" stroke="#20202a" stroke-width="4" d="M22 74Q22 38 64 38Q106 38 106 74C106 104 90 120 64 120S22 104 22 74Z"/>
+    <use xlink:href="#eye"/>
+    <use xlink:href="#eye" x="35"/>
+    <path d="M57 98Q60 102 64 98Q68 102 71 98" fill="none" stroke="#fff5da" stroke-width="3.5"/>
+    <path fill="url(#silver)" stroke="#24232e" stroke-width="3.5" d="M12 63Q16 28 52 21L76 21Q112 27 116 63Q116 92 94 104Q102 82 88 56Q86 62 79 66Q78 60 70 54Q61 48 60 43Q55 55 66 65Q50 65 45 52Q28 68 34 104Q12 92 12 63Z"/>
+    <path fill="url(#silver)" d="M42 26L52 20L59 19Q57 8 73 5Q77 5 74 8Q68 13 69 19L76 20L86 26Z"/>
+    <use xlink:href="#outline" fill="none" stroke="#20202a" stroke-width="4.5"/>
+    <path d="M28 48Q34 36 48 32" stroke="#fff" stroke-width="5" fill="none"/>
+    <g fill="none" transform="translate(87 42) rotate(15)">
+      <use xlink:href="#pin" stroke="#27232b" stroke-width="8"/>
+      <use xlink:href="#pin" stroke="url(#gold)" stroke-width="4.5"/>
+    </g>
+  </g>
+</svg>

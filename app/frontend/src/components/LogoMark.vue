@@ -1,12 +1,6 @@
 <script setup lang="ts">
-import logoUrl from '../assets/logo.png';
+import logoUrl from '../assets/logo.svg';
 
-/**
- * 品牌 logo(位图)。
- *
- * 原先用的是 icons.ts 里手绘的矢量小蜜蜂(LogoIcon),现已换成用户提供的 logo 图片。
- * 组件自身铺满外层容器(object-cover 裁切)，尺寸与圆角由顶栏控制。
- */
 defineProps<{
   /** 无障碍替代文本(默认「Felix」) */
   alt?: string;
@@ -22,7 +16,7 @@ defineProps<{
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   user-select: none;
   -webkit-user-drag: none;
 }
