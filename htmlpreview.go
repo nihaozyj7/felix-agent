@@ -30,6 +30,7 @@ var (
 )
 
 const (
+	htmlPreviewMax = 12 << 20 // HTML 主文档上限,独立于内联资源
 	inlineTextMax  = 1 << 20  // script/css 单资源内联上限 1MB
 	inlineImgMax   = 10 << 20 // 图片 data URI 单资源上限 10MB
 	inlineTotalMax = 32 << 20 // 一次预览的累计内联上限 32MB(base64 后的字节数)
@@ -291,8 +292,8 @@ func (a *App) ReadInlineHtml(convId, path string) HtmlReadResult {
 	if err != nil || info.IsDir() {
 		return HtmlReadResult{Error: "文件不可读"}
 	}
-	if info.Size() > inlineTextMax {
-		return HtmlReadResult{Error: "文件过大,无法预览"}
+	if info.Size() > htmlPreviewMax {
+		return HtmlReadResult{Error: "HTML 文件超过 12MB,无法预览"}
 	}
 	data, err := os.ReadFile(src)
 	if err != nil {

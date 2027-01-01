@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
  * 再决定走哪条路):
  *   - 目录 → OpenDirInExplorer(资源管理器)
  *   - .exe 等可执行文件 → 前端弹二次确认后 OpenExternal 执行
- *   - 文本文件(≤1MB 且无 NUL)→ ReadTextPreview 读内容,前端自带预览层展示
+ *   - 文本文件(普通文本≤1MB,HTML≤12MB 且无 NUL)→ ReadTextPreview 读内容,前端自带预览层展示
  *   - 其他文件 → OpenExternal 用系统默认程序打开
  *   - 网址 → 前端直接用 Wails runtime BrowserOpenURL(见 inline.tsx)
  *
@@ -23,7 +24,15 @@ import (
  * 但路径必须真实存在,否则提示错误,不执行任何操作。
  */
 
-const textPreviewMax = 1 << 20 // 文本预览上限 1MB
+const textPreviewMax = 1 << 20 // 普通文本预览上限 1MB
+
+func previewLimit(path string, fallback int64) int64 {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".html", ".htm":
+		return htmlPreviewMax
+	}
+	return fallback
+}
 
 // PathInspect 路径探测结果(前端据此选择打开方式)
 type PathInspect struct {
@@ -36,7 +45,7 @@ type PathInspect struct {
 }
 
 // InspectPath 探测路径:是否存在/目录/可执行/文本。
-// 文本判定:大小 ≤1MB 且前 512 字节不含 NUL(UTF-16/二进制含 NUL)。
+// 文本判定:大小 普通文本≤1MB,HTML≤12MB 且前 512 字节不含 NUL(UTF-16/二进制含 NUL)。
 func (a *App) InspectPath(path string) PathInspect {
 	path = strings.Trim(strings.TrimSpace(path), `"`)
 	if path == "" {
@@ -58,7 +67,7 @@ func (a *App) InspectPath(path string) PathInspect {
 	case ".exe", ".com", ".msi", ".bat", ".cmd":
 		r.IsExecutable = true
 	}
-	if info.Size() <= textPreviewMax {
+	if info.Size() <= previewLimit(path, textPreviewMax) {
 		if f, ferr := os.Open(path); ferr == nil {
 			buf := make([]byte, 512)
 			n, _ := f.Read(buf)
@@ -157,25 +166,21 @@ type TextPreview struct {
 	Error     string `json:"error"`
 }
 
-// ReadTextPreview 读取文本文件内容供前端自带预览层展示(≤1MB,GBK→UTF-8 容错)。
-// 超过 1MB 返回错误(前端可提示改走默认程序打开)。
+// ReadTextPreview 读取文本文件内容供前端自带预览层展示(普通文本≤1MB,HTML≤12MB,GBK→UTF-8 容错)。
+// 超限返回错误(前端可提示改走默认程序打开)。
 func (a *App) ReadTextPreview(path string) TextPreview {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return TextPreview{Error: "文件不可读"}
 	}
-	if info.Size() > textPreviewMax {
-		return TextPreview{Error: "文件过大(超过 1MB),请改用默认程序打开"}
+	if limit := previewLimit(path, textPreviewMax); info.Size() > limit {
+		return TextPreview{Error: fmt.Sprintf("文件过大(超过 %dMB),请改用默认程序打开", limit>>20)}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return TextPreview{Error: err.Error()}
 	}
 	content := decodeOutput(data) // 复用命令输出的 GBK→UTF-8 容错
-	if len([]rune(content)) > textPreviewMax {
-		content = string([]rune(content)[:textPreviewMax])
-		return TextPreview{Content: content, Truncated: true}
-	}
 	return TextPreview{Content: content}
 }
 

@@ -15,7 +15,7 @@ import (
  * read / view_image 的参数路径是**相对对话工作区**的(见 resolveInWorkspace),
  * 前端拿到那句原始参数后没法自己打开文件:它不知道工作区在哪,也不该去猜。
  * 所以由宿主解析路径 + 判定类型,一次回传前端能直接渲染的形态:
- *   - kind=text  → 内容(读到 1MB 为止,超出标记 Truncated)
+ *   - kind=text  → 内容(读到 1MB 为止(HTML 12MB),超出标记 Truncated)
  *   - kind=image → 本地图片 URL(长边 ≤ imagePreviewMaxSide,见 localimage.go;不用 data URI)
  *   - kind=other → 只回解析后的绝对路径,前端改用系统默认程序打开
  *
@@ -70,14 +70,14 @@ func (a *App) PreviewConversationFile(convId, path string) ToolFilePreview {
 		r.Kind = "other"
 		return r
 	}
-	// 文本:与气泡路径预览同一口径(文件头 512 字节无 NUL),只读到 1MB 为止
+	// 文本:与气泡路径预览同一口径(文件头 512 字节无 NUL),只读到 1MB 为止(HTML 12MB)
 	if isTextFileOnDisk(full, info.Size()) {
 		f, oerr := os.Open(full)
 		if oerr != nil {
 			return ToolFilePreview{Path: full, Error: oerr.Error()}
 		}
 		defer f.Close()
-		buf := make([]byte, textPreviewMax)
+		buf := make([]byte, min(info.Size(), previewLimit(full, textPreviewMax)))
 		n, _ := io.ReadFull(f, buf)
 		r.Kind = "text"
 		r.Content = decodeOutput(buf[:n]) // 复用命令输出的 GBK→UTF-8 容错
@@ -165,10 +165,10 @@ func sniffFileImageMime(path string) string {
 	return sniffImageMime(head[:n])
 }
 
-// isTextFileOnDisk 判断文件是否可按文本预览:不超过 filePreviewTextMax 且文件头
+// isTextFileOnDisk 判断文件是否可按文本预览:不超过对应预览上限 且文件头
 // 512 字节不含 NUL(UTF-16/二进制含 NUL),与 InspectPath 的文本口径一致。
 func isTextFileOnDisk(path string, size int64) bool {
-	if size > filePreviewTextMax {
+	if size > previewLimit(path, filePreviewTextMax) {
 		return false
 	}
 	f, err := os.Open(path)

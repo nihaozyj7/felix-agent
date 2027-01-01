@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +132,7 @@ type ReadAttachmentResult struct {
 }
 
 // ReadAttachment 读取对话工作区内附件的内容(用于 HTML 附件预览)。
-// 与 SaveAttachment 同样受工作区所有权约束;超过 2MB 拒绝。
+// 与 SaveAttachment 同样受工作区所有权约束;普通附件上限 2MB,HTML 上限 12MB。
 func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
 	ws, ok := workspaceIfRegistered(convId)
 	if !ok || ws == "" {
@@ -148,8 +149,8 @@ func (a *App) ReadAttachment(convId, srcPath string) ReadAttachmentResult {
 	if err != nil || info.IsDir() {
 		return ReadAttachmentResult{Error: "文件不可读"}
 	}
-	if info.Size() > 2<<20 {
-		return ReadAttachmentResult{Error: "文件过大(超过 2MB),无法预览"}
+	if limit := previewLimit(src, 2<<20); info.Size() > limit {
+		return ReadAttachmentResult{Error: fmt.Sprintf("文件过大(超过 %dMB),无法预览", limit>>20)}
 	}
 	data, err := os.ReadFile(src)
 	if err != nil {
