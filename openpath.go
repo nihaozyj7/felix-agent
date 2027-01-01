@@ -178,3 +178,26 @@ func (a *App) ReadTextPreview(path string) TextPreview {
 	}
 	return TextPreview{Content: content}
 }
+
+// ResolveMessagePaths 只返回存在的本地路径，绝不以进程当前目录代替对话工作区。
+func (a *App) ResolveMessagePaths(convID string, paths []string) map[string]string {
+	out := make(map[string]string)
+	root, registered := workspaceIfRegistered(convID)
+	for _, raw := range paths {
+		p := filepath.FromSlash(raw)
+		if p == "" || strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//") {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			if !registered || !filepath.IsAbs(root) || filepath.VolumeName(p) != "" || os.IsPathSeparator(p[0]) {
+				continue
+			}
+			p = filepath.Join(root, p)
+		}
+		p = filepath.Clean(p)
+		if info, err := os.Stat(p); err == nil && (info.IsDir() || info.Mode().IsRegular()) {
+			out[raw] = p
+		}
+	}
+	return out
+}

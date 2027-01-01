@@ -712,7 +712,7 @@ watch([() => settings.value.historyLimit, () => conversations.value.length], () 
 
 /* ---------- 气泡路径点击打开 ----------
  * 按路径类型分流:目录→资源管理器;exe→二次确认;文本→自带预览层;其他→默认程序。 */
-const openPath = async (path: string, external = false) => {
+const openPath = async (path: string, external: boolean | 'markdown' = false) => {
   const go = window.go;
   if (!go?.main?.App?.InspectPath) {
     toastMsg('浏览器预览模式不支持打开本地文件');
@@ -727,11 +727,16 @@ const openPath = async (path: string, external = false) => {
     void go.main.App.OpenDirInExplorer(path);
     return;
   }
+  if (external === 'markdown' && (info.isExecutable || !info.isText || /\.(?:pdf|zip|rar|7z|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|mp[34]|wav|mov|dll|lnk|msix|scr)$/i.test(path))) {
+    const err = await go.main.App.RevealInExplorer(path);
+    if (err) toastMsg(err);
+    return;
+  }
   if (info.isExecutable) {
     askExeConfirm(path);
     return;
   }
-  if (info.isText && !external) {
+  if (info.isText && external !== true) {
     const res: TextPreview = await go.main.App.ReadTextPreview(path);
     if (res.error) {
       toastMsg(res.error);

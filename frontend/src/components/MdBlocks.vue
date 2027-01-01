@@ -78,29 +78,49 @@ export default defineComponent({
     convId: String,
     onOpenPath: Function },
   setup(props) {
-    async function openLink(e: MouseEvent, url: string, encoded: boolean) {
+    const resolved = ref(new Map<string, string>());
+    function local(url: string) {
+      if (!url || /^(?:#|https?:\/\/|mailto:)/i.test(url)) return '';
+      try { return decodeURIComponent(url); } catch { return url; }
+    }
+    // 先显示普通文本，批量校验完成后才挂载本地链接。丢弃上一块或上一对话的迟到结果。
+    watch(() => [props.html, props.convId, props.streaming] as const, ([html, id, streaming], _, cleanup) => {
+      resolved.value = new Map();
+      const app = window.go?.main.App;
+      if (!app?.ResolveMessagePaths) return;
+      const root = cleanBlock(html)!;
+      const paths = new Set<string>();
+      for (const a of root.querySelectorAll('a')) {
+        const path = local(a.getAttribute('href') || '');
+        if (path) paths.add(path);
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.parentElement?.closest('a,button,pre')) continue;
+        for (const { target } of messageLinks(n.textContent || '', !!n.parentElement?.closest('code'))) {
+          if (local(target)) paths.add(target);
+        }
+      }
+      if (!paths.size) return;
+      let stale = false;
+      const timer = setTimeout(async () => {
+        try {
+          const found = await app.ResolveMessagePaths(id || '', [...paths]);
+          if (!stale) resolved.value = new Map(Object.entries(found));
+        } catch { /* 宿主不可用时保留纯文本 */ }
+      }, streaming ? 180 : 0);
+      cleanup(() => { stale = true; clearTimeout(timer); });
+    }, { immediate: true });
+    function openLink(e: MouseEvent, url: string, encoded: boolean) {
       e.preventDefault();
       if (/^(https?:\/\/|mailto:)/i.test(url)) return window.runtime?.BrowserOpenURL?.(url);
-      let path = url;
-      if (encoded) {
-        try { path = decodeURIComponent(url); } catch { /* 保留原路径 */ }
-        if (url.startsWith('#')) {
-          const root = (e.currentTarget as Element).closest('.chat-md');
-          root?.querySelector(`[data-anchor="${CSS.escape(path.slice(1))}"]`)?.scrollIntoView({ block: 'nearest' });
-          return;
-        }
+      if (url.startsWith('#')) {
+        const root = (e.currentTarget as Element).closest('.chat-md');
+        root?.querySelector(`[data-anchor="${CSS.escape(local(url.slice(1)))}"]`)?.scrollIntoView({ block: 'nearest' });
+        return;
       }
-      if (!path || /^[\\/]{2}/.test(path)) return;
-      if (!/^[a-z]:[\\/]/i.test(path)) {
-        if (/^[a-z][\w+.-]+:/i.test(path)) return;
-        if (!path.startsWith('/')) {
-          const id = props.convId;
-          const root = id && (await window.go?.main.App.RegisteredWorkspaces())?.[id];
-          if (!root) return;
-          path = `${root}/${path}`;
-        }
-      }
-      props.onOpenPath?.(path, true);
+      const path = resolved.value.get(encoded ? local(url) : url);
+      if (path) props.onOpenPath?.(path, 'markdown');
     }
     function visit(node: Node, seq: { n: number }): VNodeChild {
       if (!(node instanceof HTMLElement)) {
@@ -111,6 +131,7 @@ export default defineComponent({
         const parts: VNodeChild[] = [];
         let end = 0;
         for (const { start, label, target } of links) {
+          if (local(target) && !resolved.value.has(target)) continue;
           parts.push(text.slice(end, start), h('a', { href: '#', title: target,
             onClick: (e: MouseEvent) => openLink(e, target, false) }, label));
           end = start + label.length;
@@ -140,6 +161,7 @@ export default defineComponent({
       }
       if (tag === 'a') {
         const url = node.getAttribute('href') || '';
+        if (!url || (local(url) && !resolved.value.has(local(url)))) return Array.from(node.childNodes, c => visit(c, seq));
         attrs.href = '#';
         attrs.title ||= url;
         attrs.onClick = (e: MouseEvent) => openLink(e, url, true);
