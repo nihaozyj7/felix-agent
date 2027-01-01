@@ -1141,13 +1141,13 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           </button>
         </div>
       </div>
-      <label class="inline-flex flex-none h-6 items-center pl-1.5 rounded-ctrl border border-border hover:bg-hover-overlay"
+      <label class="inline-flex flex-none h-6 items-center pl-1.5 rounded-ctrl border border-border hover:bg-hover-overlay focus-within:bg-hover-overlay"
         :class="{ 'text-success': permissionMode === 'ask', 'text-status': permissionMode === 'auto', 'text-error': permissionMode === 'yolo' }"
         :title="`当前对话 · ${permissionModeInfo(permissionMode).detail}。切换不影响已启动的操作。`">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M12 3 3 6v6q0 6 9 10 9-4 9-10V6Z" />
         </svg>
-        <select aria-label="当前对话权限" class="h-full bg-transparent px-1 cursor-pointer rounded-ctrl"
+        <select aria-label="当前对话权限" class="h-full bg-transparent px-1 cursor-pointer outline-none"
           :value="permissionMode" @change="onPermissionChange(permissionModeInfo(($event.target as HTMLSelectElement).value).value)">
           <option v-for="m in PERMISSION_MODES" :key="m.value" :value="m.value" :title="m.detail" class="bg-default text-text">
             {{ m.value === 'yolo' ? '完全权限 (YOLO)' : m.label }}
