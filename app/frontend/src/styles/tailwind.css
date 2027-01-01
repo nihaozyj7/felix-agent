@@ -780,6 +780,9 @@
     background: transparent;
     border-color: transparent;
   }
+  .ai-reply .step.tool { @apply w-fit max-w-full self-start; }
+  .ai-reply .step.tool > .step-head { @apply w-fit max-w-full; }
+  .ai-reply .step.tool .step-label { @apply flex-initial min-w-0 truncate; }
   .ai-reply .step:hover {
     background: var(--hover-overlay);
     border-color: transparent;
