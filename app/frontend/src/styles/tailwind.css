@@ -915,20 +915,21 @@
   }
 
 
-  /* ---- 输入区纯图标按钮(添加附件) ----
-   * 与本排的胶囊控件同高同描边(24px / rounded-ctrl / border-border),只放图标;
+  /* ---- 输入区「添加附件」按钮 ----
+   * 与本排的胶囊控件同高同描边(24px / rounded-ctrl / border-border),图标 + 文字并排:
+   * 文字直接写明用途(添加附件),用户不必去辨认回形针图标。
    * 静息文字色跟体排一致(放射状面板里的主文字),hover 加底色并把描边混一点主色,
    * 与顶栏 .pane-btn 的悬停口径一致。 */
-  .composer-icon-btn {
-    @apply flex-none inline-flex items-center justify-center w-6 h-6 rounded-ctrl border border-border text-text;
+  .composer-attach-btn {
+    @apply flex-none inline-flex items-center gap-1 h-6 pl-1.5 pr-2 rounded-ctrl border border-border text-text;
     transition: background-color 0.15s, color 0.15s, border-color 0.15s;
   }
-  .composer-icon-btn:hover {
+  .composer-attach-btn:hover {
     @apply bg-hover-overlay;
     border-color: color-mix(in srgb, var(--status) 40%, var(--border));
   }
-  .composer-icon-btn:active { @apply bg-hover-overlay-strong; }
-  .composer-icon-btn.is-open {
+  .composer-attach-btn:active { @apply bg-hover-overlay-strong; }
+  .composer-attach-btn.is-open {
     @apply bg-hover-overlay;
     border-color: var(--status);
   }

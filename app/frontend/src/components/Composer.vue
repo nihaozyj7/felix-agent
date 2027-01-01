@@ -1110,7 +1110,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <div class="flex min-w-0 items-center gap-2">
       <div ref="attachWrapRef" class="relative flex-none">
         <button
-          class="composer-icon-btn"
+          class="composer-attach-btn"
           :class="{ 'is-open': attachMenu }"
           title="添加附件:图片 / 任意文件,或文件夹"
           aria-label="添加附件"
@@ -1119,6 +1119,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           @click="toggleAttachMenu"
         >
           <AttachIcon />
+          <span>添加附件</span>
         </button>
         <div
           v-if="attachMenu"
