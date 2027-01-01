@@ -7,8 +7,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { Settings } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import FontPicker from './FontPicker.vue';
-import { PERMISSION_MODES, permissionModeInfo } from '../utils/permission';
-import { CheckIcon, BellIcon, CodeIcon, MoonIcon, SunIcon } from './icons';
+import { BellIcon, CodeIcon, MoonIcon, SunIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import type { SoundStyle } from '../utils/notification';
 import { useSettingsChange, type SettingsCommit } from '../composables/useSettingsChange';
@@ -19,9 +18,6 @@ const props = defineProps<{
 }>();
 
 const { set, setInput } = useSettingsChange(props);
-
-/** 当前权限模式的文案说明(权限三档的口径只在 utils/permission 一处) */
-const modeInfo = computed(() => permissionModeInfo(props.draft.permissionMode));
 
 /* ---- 外观选项 ---- */
 const UI_FONT_OPTIONS = [12, 13, 14, 15, 16];
@@ -65,7 +61,7 @@ const shortcuts = computed(() => {
     <SettingsGroup title="外观与字体" :icon="SunIcon">
       <div class="setting-row">
         <div class="setting-label">
-          主题<small>切换整个应用的配色</small>
+          主题
         </div>
         <div class="setting-ctrl">
           <div class="seg theme-options" role="radiogroup" aria-label="主题">
@@ -76,7 +72,7 @@ const shortcuts = computed(() => {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          界面字号<small>窗口、侧栏与设置界面</small>
+          界面字号
         </div>
         <div class="setting-ctrl">
           <select
@@ -93,7 +89,7 @@ const shortcuts = computed(() => {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          气泡字号<small>仅影响聊天气泡与历史列表</small>
+          气泡字号<small>同时调整历史列表字号</small>
         </div>
         <div class="setting-ctrl">
           <select
@@ -108,7 +104,7 @@ const shortcuts = computed(() => {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          内容字体<small>气泡正文使用的字体</small>
+          气泡正文字体
         </div>
         <div class="setting-ctrl">
           <FontPicker
@@ -120,34 +116,10 @@ const shortcuts = computed(() => {
         </div>
       </div>
     </SettingsGroup>
-    <SettingsGroup title="新对话默认权限" :icon="CheckIcon">
-      <div class="setting-row">
-        <div class="setting-label">
-          权限模式<small>仅影响新建对话。{{ modeInfo.detail }}</small>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="权限模式">
-          <button
-            v-for="m in PERMISSION_MODES"
-            :key="m.value"
-            type="button"
-            role="radio"
-            :aria-checked="draft.permissionMode === m.value"
-            :title="m.detail"
-            :class="{ on: draft.permissionMode === m.value }"
-            @click="set('permissionMode', m.value)"
-          >{{ m.label }}</button>
-        </div>
-      </div>
-      <div class="setting-row">
-        <div class="setting-label">
-          极危操作<small>格式化磁盘、清空系统目录等不可恢复的操作：「只读」「工作区」下直接拒绝，「YOLO」下需单次确认。命令、网页访问与 MCP 工具没有操作系统隔离，「YOLO」之外一律逐次确认。</small>
-        </div>
-      </div>
-    </SettingsGroup>
     <SettingsGroup title="通知声音" :icon="BellIcon">
       <div class="setting-row">
         <div class="setting-label">
-          通知提示音<small>收到授权请求、表单提问或任务完成时播放提示音</small>
+          通知提示音<small>授权请求、表单提问和任务完成时播放</small>
         </div>
         <div class="setting-ctrl">
           <label class="switch" :title="draft.notifySound ? '点击关闭' : '点击开启'">
@@ -179,7 +151,7 @@ const shortcuts = computed(() => {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          提示音响度<small>标准响度为 100%，可在 20% 到 150% 之间调整</small>
+          提示音响度
         </div>
         <div class="setting-ctrl">
           <input
@@ -193,13 +165,15 @@ const shortcuts = computed(() => {
       </div>
     </SettingsGroup>
     <SettingsGroup title="常用快捷键" :icon="CodeIcon">
-      <div v-for="item in shortcuts" :key="item.label" class="setting-row shortcut-row">
-        <div class="setting-label">{{ item.label }}</div>
-        <div class="setting-ctrl">
-          <template v-for="(key, i) in item.keys" :key="i">
-            <span v-if="i" class="hint">+</span>
-            <kbd class="kbd">{{ key }}</kbd>
-          </template>
+      <div class="shortcut-list">
+        <div v-for="item in shortcuts" :key="item.label" class="setting-row shortcut-row">
+          <div class="setting-label">{{ item.label }}</div>
+          <div class="setting-ctrl">
+            <template v-for="(key, i) in item.keys" :key="i">
+              <span v-if="i" class="hint">+</span>
+              <kbd class="kbd">{{ key }}</kbd>
+            </template>
+          </div>
         </div>
       </div>
     </SettingsGroup>

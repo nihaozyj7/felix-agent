@@ -52,7 +52,7 @@ const sendHint = computed(
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          回复语言<small>在系统提示词中指定模型的回复语言</small>
+          回复语言<small>通过系统提示词指定</small>
         </div>
         <div class="setting-ctrl">
           <input
@@ -84,7 +84,7 @@ const sendHint = computed(
     <SettingsGroup title="启动与历史" :icon="RestoreIcon">
       <div class="setting-row">
         <div class="setting-label">
-          启动时打开<small>打开新对话或恢复上次的对话</small>
+          启动时打开
         </div>
         <div class="setting-ctrl">
           <select

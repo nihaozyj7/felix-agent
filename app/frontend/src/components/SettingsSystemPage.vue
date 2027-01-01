@@ -137,7 +137,7 @@ const createPrompts = async () => {
       </div>
     </SettingsGroup>
 
-    <SettingsGroup title="高级设置" :icon="FileIcon">
+    <SettingsGroup title="自定义提示词" :icon="FileIcon">
       <div class="setting-row">
         <div class="setting-label">系统提示词
           <small>仅建议熟悉模板语法的用户修改。首次创建 default.md 并打开目录，已有文件不会被覆盖。</small>

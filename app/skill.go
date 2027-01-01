@@ -137,6 +137,7 @@ func skillTextHash(s string) string {
 // 取摘要的办法见内置技能相关测试(会打印当前正文摘要)。
 var builtinSkillLegacyHashes = map[string][]string{
 	"felix-help": {
+		"55af0852b28cd9f2c44537fd1d87400eff2b946386b8425540951d63c7e5a3a4",
 		"3f3c415b47aa5f37496b744d033dcffd591cfb15c1fdefd6fc9cf483acf559c8",
 	},
 	// 两个技能各登记 1 份历史摘要:「精简内置技能，按任务影响面探索和验证」(59414f6) 之前那一版。

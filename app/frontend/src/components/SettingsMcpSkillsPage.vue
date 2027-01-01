@@ -16,6 +16,7 @@ import {
 import type { SettingsCommit } from '../composables/useSettingsChange';
 
 const props = defineProps<{
+  showSkills: boolean;
   draft: Settings;
   onChange: SettingsCommit;
   /** 轻量浮层提示(复制链接等一次性反馈,由设置弹层统一展示) */
@@ -337,8 +338,8 @@ defineExpose({ handleEsc });
 
 <template>
   <div class="settings-page">
-    <div v-if="mcpError" class="hint text-error" role="alert">{{ mcpError }}</div>
-    <SettingsGroup title="内置网页搜索" :icon="SearchIcon">
+    <div v-if="!showSkills && mcpError" class="hint text-error" role="alert">{{ mcpError }}</div>
+    <SettingsGroup v-show="!showSkills" title="内置网页搜索" :icon="SearchIcon">
       <div class="mcp-builtin">
         <div class="mcp-row">
           <span class="mcp-status" :class="builtinStatusClass" :title="builtinStatusText"></span>
@@ -401,7 +402,7 @@ defineExpose({ handleEsc });
         </p>
       </div>
     </SettingsGroup>
-    <SettingsGroup title="MCP 服务器" :icon="LayersIcon" :note="`已连接 ${connectedCount} / ${draft.mcpServers.length + Number(showDraw && drawOn)}`">
+    <SettingsGroup v-show="!showSkills" title="MCP 服务器" :icon="LayersIcon" :note="`已连接 ${connectedCount} / ${draft.mcpServers.length + Number(showDraw && drawOn)}`">
       <template #actions>
         <button class="btn-outline" @click="openNewMCP">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.09" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14" /></svg>
@@ -511,7 +512,7 @@ defineExpose({ handleEsc });
         </div>
       </div>
     </SettingsGroup>
-    <SettingsGroup title="技能目录" :icon="FolderIcon">
+    <SettingsGroup v-show="showSkills" title="技能目录" :icon="FolderIcon">
       <template #actions>
         <button class="btn-outline" :disabled="!defaultSkillDir" @click="() => { if (defaultSkillDir) onOpenDir(defaultSkillDir); }">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" /></svg>
@@ -562,7 +563,7 @@ defineExpose({ handleEsc });
       </div>
       <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
     </SettingsGroup>
-    <SettingsGroup title="已扫描技能" :icon="SparkIcon" note="关闭后不再提供给模型，仍保留在列表中">
+    <SettingsGroup v-show="showSkills" title="已扫描技能" :icon="SparkIcon" note="关闭后不再提供给模型，仍保留在列表中">
       <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
       <div v-else>
         <div v-for="s in skills" :key="s.name" class="skill-row">
@@ -655,7 +656,7 @@ defineExpose({ handleEsc });
                 </div>
               </details>
             </div>
-            <div v-if="mcpError" class="hint" style="color: var(--error); margin-bottom: 8px">{{ mcpError }}</div>
+            <div v-if="!showSkills && mcpError" class="hint" style="color: var(--error); margin-bottom: 8px">{{ mcpError }}</div>
           </div>
           <div class="dlg-foot">
             <button class="btn-ghost" @click="mcpModalOpen = false">取消</button>

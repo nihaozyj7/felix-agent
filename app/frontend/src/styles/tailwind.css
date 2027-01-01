@@ -2067,6 +2067,20 @@
   .section-icon { @apply inline-flex items-center justify-center size-7 rounded-ctrl bg-active-bg text-status; }
   .section-no { @apply font-mono text-[11px] text-status tracking-[0.08em]; }
   .group-note { @apply text-text-secondary; font-size: 0.88em; }
+  .settings-page .section-head {
+    @apply flex-wrap gap-y-1 border-b border-border pb-2 mb-1;
+  }
+  .settings-page .section-title { @apply shrink-0; font-size: 1.02em; }
+  .settings-page .section-icon { @apply size-6 bg-transparent; }
+  .settings-page .section-icon svg { @apply size-4; }
+  .settings-page .permission-note {
+    @apply bg-weak-card rounded-ctrl text-text-secondary leading-relaxed mt-1 px-3 py-2;
+    font-size: 0.88em;
+  }
+  .shortcut-list {
+    @apply grid gap-x-10;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  }
   .settings-page .btn-outline { @apply min-h-8; }
   .settings-page .switch input:focus-visible + span { box-shadow: var(--focus-ring); }
   .settings-page .switch input:disabled + span { @apply opacity-60 cursor-not-allowed; }

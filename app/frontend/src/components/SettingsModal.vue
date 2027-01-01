@@ -9,7 +9,7 @@
 import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MobileWebStatus, MCPStatus, Settings, Skill } from '../types';
 import {
-  BotIcon, CloseIcon, LayersIcon, SettingsIcon, ToolIcon,
+  BotIcon, ChatBubbleIcon, CloseIcon, SparkIcon, ForkIcon, LayersIcon, SettingsIcon, ToolIcon,
 } from './icons';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import type { SettingsChangeMode } from '../composables/useSettingsChange';
@@ -47,8 +47,11 @@ const props = defineProps<{
 /** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
   { key: 'basic', label: '通用', icon: SettingsIcon },
+  { key: 'chat', label: '对话', icon: ChatBubbleIcon },
   { key: 'models', label: '模型', icon: BotIcon },
   { key: 'tools', label: '工具', icon: ToolIcon },
+  { key: 'mcp', label: 'MCP', icon: ForkIcon },
+  { key: 'skills', label: '技能', icon: SparkIcon },
   { key: 'system', label: '系统', icon: LayersIcon },
 ] as const;
 type SetTabKey = (typeof SET_TABS)[number]['key'];
@@ -145,9 +148,9 @@ const selectTab = (key: SetTabKey) => {
   void flushSave();
   activeTab.value = key;
   loadedTabs.value[key] = true;
-  /* 切到 MCP/SKILLS 页时补一次技能扫描:定时比对已不再无条件扫盘(见 useSettingsScan
+  /* 切到技能页时补一次技能扫描:定时比对已不再无条件扫盘(见 useSettingsScan
    * 的 skillsActive),不留「技能页打开着却看到旧列表」 */
-  if (key === 'tools') void scan.scanSkillsQuiet();
+  if (key === 'skills') void scan.scanSkillsQuiet();
   void nextTick(() => {
     if (contentEl.value) contentEl.value.scrollTop = 0;
   });
@@ -172,7 +175,7 @@ const scan = useSettingsScan({
   onRefreshMCP: () => props.onRefreshMCP(),
   onListSkills: () => props.onListSkills(),
   onDefaultSkillDir: () => props.onDefaultSkillDir(),
-  skillsActive: () => activeTab.value === 'tools',
+  skillsActive: () => activeTab.value === 'skills',
 });
 const { mcpStatus, mcpError, skills, defaultSkillDir, skillError, startAutoScan, stopAutoScan } = scan;
 
@@ -276,9 +279,9 @@ onBeforeUnmount(() => {
             :on-change="applySettingsChange"
           />
 
-          <SettingsChatPage class="mt-3"
-            v-if="loadedTabs.basic"
-            v-show="activeTab === 'basic'"
+          <SettingsChatPage
+            v-if="loadedTabs.chat"
+            v-show="activeTab === 'chat'"
             :draft="draft"
             :on-change="applySettingsChange"
           />
@@ -300,8 +303,9 @@ onBeforeUnmount(() => {
           />
 
           <SettingsMcpSkillsPage
-            class="mt-3"            v-if="loadedTabs.tools"
-            v-show="activeTab === 'tools'"
+            v-if="loadedTabs.mcp || loadedTabs.skills"
+            v-show="activeTab === 'mcp' || activeTab === 'skills'"
+            :show-skills="activeTab === 'skills'"
             ref="mcpPageRef"
             :draft="draft"
             :on-change="applySettingsChange"
