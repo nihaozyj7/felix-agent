@@ -77,7 +77,7 @@ const shortcuts = computed(() => {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          Felix 形象<small>{{ draft.mascotMode === 'off' ? '隐藏角色插画。' : draft.mascotMode === 'static' ? '保留角色插画，不播放角色动画。' : '在新对话中点一下 Felix，和它打个招呼。' }}</small>
+          Felix 形象<small>{{ draft.mascotMode === 'off' ? '隐藏角色插画，保留工作状态文字。' : draft.mascotMode === 'static' ? '随工作状态切换插画，不播放动画。' : '新对话中可点按打招呼，回复时随工作进度变换动作。' }}</small>
         </div>
         <div class="setting-ctrl">
           <div class="seg" role="group" aria-label="Felix 形象">

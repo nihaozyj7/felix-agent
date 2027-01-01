@@ -341,7 +341,7 @@ defineExpose({ handleEsc });
 <template>
   <div class="settings-page">
     <div v-if="!showSkills && mcpError" class="hint text-error flex items-center gap-2" role="alert">
-      <FelixScene scene="err" class="size-6" />
+      <FelixScene compact scene="err" class="size-6" />
       <span class="min-w-0 break-words">{{ mcpError }}</span>
     </div>
     <SettingsGroup v-show="!showSkills" title="内置网页搜索" :icon="SearchIcon">

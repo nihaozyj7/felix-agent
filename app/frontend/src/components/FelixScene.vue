@@ -11,14 +11,20 @@ import think from '../assets/felix-think.webp';
 import err from '../assets/felix-err.webp';
 import team from '../assets/felix-team.webp';
 
+import doneFace from '../assets/avatar-done.webp';
+import errFace from '../assets/avatar-err.webp';
+import typingFace from '../assets/avatar-type.webp';
+
 const scenes = { search, notes, ask, pack, done, type: typing, think, err, team };
-defineProps<{ scene: keyof typeof scenes }>();
+// 紧凑面板的标题行用近景，空状态和大插画保持完整坐姿。
+const compactScenes = { ...scenes, done: doneFace, err: errFace, type: typingFace };
+defineProps<{ scene: keyof typeof scenes; compact?: boolean }>();
 const { visible, animated } = useMascot();
 </script>
 
 <template>
   <span v-if="visible" aria-hidden="true" class="scene" :class="[scene, { animated }]">
-    <img :key="scene" :src="scenes[scene]" draggable="false" alt="" />
+    <img :key="scene" :src="(compact ? compactScenes : scenes)[scene]" draggable="false" alt="" />
   </span>
   <slot v-else />
 </template>

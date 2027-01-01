@@ -77,7 +77,7 @@ const headScene = computed<'err' | 'type' | 'done' | null>(() => {
     aria-label="后台任务"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
-      <FelixScene v-if="headScene" :scene="headScene" class="size-8" />
+      <FelixScene v-if="headScene" compact :scene="headScene" class="size-9" />
       <span class="flex-none text-xs font-semibold">后台任务</span>
       <span class="min-w-0 truncate text-[11px] text-text-secondary">
         {{ runningCount() > 0 ? `运行中 ${runningCount()} 个` : '没有运行中的任务' }}

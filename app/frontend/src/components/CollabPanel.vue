@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
     aria-label="协同 agent"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
-      <FelixScene v-if="headScene" :scene="headScene" class="size-8" />
+      <FelixScene v-if="headScene" compact :scene="headScene" class="size-9" />
       <span class="min-w-0 truncate text-xs font-semibold">协同 agent</span>
       <span class="flex-none num mono text-[11px] text-text-secondary">{{ liveCount }}/{{ agents.length }}</span>
       <div class="flex-1"></div>

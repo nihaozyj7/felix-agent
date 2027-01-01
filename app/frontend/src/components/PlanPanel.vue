@@ -49,7 +49,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     aria-label="任务面板"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
-      <FelixScene v-if="!plan.error" :scene="allDone ? 'done' : 'notes'" class="size-8" />
+      <FelixScene v-if="!plan.error" compact :scene="allDone ? 'done' : 'notes'" class="size-9" />
       <span class="text-xs font-semibold">任务面板</span>
       <span class="num mono text-[11px] text-text-secondary">{{ plan.done }}/{{ plan.tasks.length }}</span>
       <span

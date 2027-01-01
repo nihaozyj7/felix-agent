@@ -1,5 +1,6 @@
-import { COMPACT_TOOL, runningSegment } from '../streamModel';
-import type { Seg } from '../types';
+import { COMPACT_TOOL, runningSegment, SHOW_FILES_TOOL } from '../streamModel';
+import type { ChatMessage } from '../types';
+import { canonicalTool } from './toolNames';
 import ask from '../assets/felix-ask.webp';
 import search from '../assets/felix-search.webp';
 import notes from '../assets/felix-notes.webp';
@@ -7,18 +8,25 @@ import pack from '../assets/felix-pack.webp';
 import team from '../assets/felix-team.webp';
 import think from '../assets/avatar-think.webp';
 import typing from '../assets/avatar-type.webp';
+import laptop from '../assets/avatar-laptop.webp';
+import done from '../assets/avatar-done.webp';
+import error from '../assets/avatar-err.webp';
 
-/** 回到最新回复的入口状态。工具只查活动段，不把上一轮已完成的动作带过来。 */
-export function felixActivity(segments: Seg[], waiting?: 'approval' | 'form' | null) {
+export const returnToLatest = { face: laptop, label: '回到底部' };
+
+/** 先看真实执行段，播放追赶时才用视图补上还没播完的正文。 */
+export function felixActivity(msg: ChatMessage, waiting?: 'approval' | 'form' | null) {
   if (waiting) return { face: ask, label: waiting === 'approval' ? '等你确认' : '等你填写' };
-  const active = runningSegment(segments);
-  if (active?.type !== 'tool') {
-    if (active?.type === 'text') return { face: typing, label: '正在回复' };
-    return { face: think, label: active ? '正在思考' : '等待响应' };
-  }
+  const active = runningSegment(msg.segments ?? []) ?? runningSegment(msg.view ?? []);
+  if (!active) return { face: laptop, label: msg.segments?.length ? '等待响应' : '准备中' };
+  if (active.type === 'text') return { face: typing, label: '正在回复' };
+  if (active.type === 'think') return { face: think, label: '正在思考' };
   if (active.tool.startsWith('agent_')) return { face: team, label: active.tool === 'agent_wait' ? '等待协同' : '正在协同' };
-  switch (active.tool) {
+  switch (canonicalTool(active.tool)) {
     case COMPACT_TOOL: return { face: pack, label: '压缩上下文' };
+    case SHOW_FILES_TOOL: return { face: pack, label: '整理交付文件' };
+    case 'loop_verify': return { face: search, label: '检查结果' };
+    case 'run_command': return { face: typing, label: '执行命令' };
     case 'grep': case 'ls': return { face: search, label: '查找文件' };
     case 'view_image': case 'ocr': return { face: search, label: '查看图片' };
     case 'web_fetch': case 'mcp__deepseek__search': return { face: search, label: '查阅资料' };
@@ -29,4 +37,12 @@ export function felixActivity(segments: Seg[], waiting?: 'approval' | 'form' | n
     case 'mcp__draw__draw': return { face: notes, label: '正在绘图' };
     default: return { face: typing, label: '执行工具' };
   }
+}
+
+/** 只陈述本轮回复的结果，不把结束生成等同于任务验收成功。 */
+export function felixResult(msg: ChatMessage) {
+  if (msg.interrupt?.kind === 'stopped') return { face: think, label: '已停止' };
+  if (msg.interrupt) return { face: error, label: '回复中断' };
+  const files = msg.segments?.some(s => s.type === 'tool' && s.tool === SHOW_FILES_TOOL && s.status === 'done' && s.attachments?.length);
+  return { face: done, label: files ? '文件已就绪' : '回复完成' };
 }

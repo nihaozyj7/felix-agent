@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, inject, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { mascotWaitingKey, useMascot } from '../composables/useMascot';
-import { felixActivity } from '../utils/felixActivity';
+import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import FelixActivityDock from './FelixActivityDock.vue';
 import type { ChatMessage } from '../types';
-import { ArrowDownIcon } from './icons';
 import MessageItem from './MessageItem.vue';
 
 const props = defineProps<{
@@ -76,22 +74,14 @@ let holdFrames = 0;
 
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
-const { animated } = useMascot();
-const waiting = inject(mascotWaitingKey, null);
-// 上翻时，原有的回到底部按钮顺带显示本对话的实时状态，不占用消息列表高度。
-const activity = computed(() => {
-  if (atBottom.value || !animated.value) return null;
-  const last = props.messages[props.messages.length - 1];
-  if (last?.role !== 'ai' || !last.streaming) return null;
-  return felixActivity(last.segments ?? [], waiting?.value);
-});
+const lastMessage = computed(() => props.messages[props.messages.length - 1]);
 
 /* 注:模板仍接收 streaming(父组件用于别的判断),但「是否跟随」不再依赖它,
  * 完全由视口向上位移 / wheel / touchmove 这些明确的用户意图决定。 */
 
 /* 「继续」只属于最新一轮:中断提示条作为历史痕迹常驻,但按钮只挂在最后一条消息上。
  * 之前的中断视为已过期(用户此时可能已经发了新消息、换了话题,重发旧请求没有意义)。 */
-const resumeMsgId = computed(() => props.messages[props.messages.length - 1]?.id ?? '');
+const resumeMsgId = computed(() => lastMessage.value?.id ?? '');
 
 /* ---------- 虚拟滚动(气泡多时不卡顿) ----------
  * 卡顿主因是 DOM 规模(每条消息都要跑 markdown/行内解析并挂载几十个节点),
@@ -853,33 +843,12 @@ watch(
         <div v-if="padBottom > 0" :style="{ height: padBottom + 'px' }" aria-hidden="true"></div>
       </div>
     </div>
-    <button
-      v-if="messages.length > 0 && !atBottom"
-      class="absolute left-1/2 -translate-x-1/2 bottom-3.5 w-[42px] h-[42px] rounded-full bg-status text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.35)] z-20 transition-[background-color,scale] hover:bg-[#2b8fd6] hover:scale-[1.06]"
-      :class="{ 'live-jump': activity }"
-      :title="activity ? `Felix · ${activity.label}，点击滚动到底部` : '滚动到底部'"
-      aria-label="滚动到底部"
-      @click="smoothScrollToBottom"
-    >
-      <template v-if="activity">
-        <img :src="activity.face" class="size-7 object-contain" alt="" draggable="false" />
-        <span class="text-xs">{{ activity.label }}</span>
-      </template>
-      <ArrowDownIcon />
-    </button>
+    <FelixActivityDock
+      v-if="lastMessage"
+      :key="`${convId}:${lastMessage.id}`"
+      :message="lastMessage"
+      :at-bottom="atBottom"
+      @jump="smoothScrollToBottom"
+    />
   </div>
 </template>
-
-<style scoped>
-button.live-jump {
-  width: auto;
-  height: 36px;
-  gap: 6px;
-  padding: 0 10px 0 5px;
-  color: var(--text);
-  background: var(--sidebar);
-  border: 1px solid var(--border);
-}
-button.live-jump:hover { background: var(--default); }
-.live-jump svg { color: var(--link); width: 15px; }
-</style>

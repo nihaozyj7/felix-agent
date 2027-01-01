@@ -887,7 +887,7 @@ const sendHintText = computed(
 
 /** 输入框右下角提示:回复中说明「按钮此刻是停止,输入内容后变成排队发送」 */
 const hintText = computed(() =>
-  props.streaming ? '回复中 · 输入内容后发送将排队 · 空输入时按钮为停止' : sendHintText.value
+  props.streaming ? '发送将排队 · 留空可停止回复' : sendHintText.value
 );
 
 const onKeyDown = (e: KeyboardEvent) => {
@@ -996,8 +996,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
 </script>
 
 <template>
-<div class="relative flex-none" :class="welcome ? 'welcome-input' : 'px-2 pb-2 pt-1.5'">
-  <!-- 附件托盘:浮在输入区顶部分割线之上(绝对定位,不挤压布局),按用户添加顺序横排。
+<div class="relative flex-none" :class="[welcome ? 'welcome-input' : 'px-2 pb-2 pt-1.5', { 'mt-7': !welcome && attachItems.length }]">
+  <!-- 附件托盘:浮在输入区上方，非欢迎页预留一行以免遮住工作状态和返回按钮,按用户添加顺序横排。
        固定单行:放不下的条目折叠成末尾「+N」,点击弹出浮层看全部(R3)。
        每项只有「图标 + 名字」,hover 高亮并浮出移除按钮。 -->
   <div v-if="attachItems.length" ref="trayEl" class="attach-tray" :class="{ 'welcome-tray': welcome }">
@@ -1101,7 +1101,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" :placeholder="welcome ? '给 Felix 发消息，或拖入文件…' : '和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…(输入 / 选指令,@ 引用工作区文件)'" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
+      <textarea ref="taRef" rows="2" :placeholder="welcome ? '给 Felix 发消息，或拖入文件…' : '继续和 Felix 聊聊…  / 选指令，@ 引用文件'" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
       <span class="send-shortcut absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
