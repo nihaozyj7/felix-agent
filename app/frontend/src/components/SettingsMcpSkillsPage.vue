@@ -485,11 +485,6 @@ defineExpose({ handleEsc });
         </p>
       </div>
 
-      <!-- 还没添加任何自定义 server:一句指引 + 现有弹层的同一入口 -->
-      <FelixHint v-if="!draft.mcpServers.length" scene="think" title="还没有添加自定义 MCP 服务器"
-        detail="可以连接本地程序或远程服务，为 Felix 添加工具。">
-        <button class="mt-1 text-link hover:underline" @click="openNewMCP">创建第一个服务器 →</button>
-      </FelixHint>
       <div v-if="draft.mcpServers.length" class="mcp-list">
         <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
           <span
