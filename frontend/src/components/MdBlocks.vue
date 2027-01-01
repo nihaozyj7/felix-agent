@@ -1,6 +1,7 @@
 <script lang="ts">
 import { defineComponent, h, ref, watch, type VNodeChild } from 'vue';
 import { cleanBlock } from '../utils/chatMarkdown';
+import { messageLinks } from '../utils/messageLinks';
 import CodeBlock from './CodeBlock.vue';
 
 /** 网络图片(http/https):挂载即加载(referrerpolicy=no-referrer,不给对方带来源);
@@ -77,8 +78,45 @@ export default defineComponent({
     convId: String,
     onOpenPath: Function },
   setup(props) {
+    async function openLink(e: MouseEvent, url: string, encoded: boolean) {
+      e.preventDefault();
+      if (/^(https?:\/\/|mailto:)/i.test(url)) return window.runtime?.BrowserOpenURL?.(url);
+      let path = url;
+      if (encoded) {
+        try { path = decodeURIComponent(url); } catch { /* 保留原路径 */ }
+        if (url.startsWith('#')) {
+          const root = (e.currentTarget as Element).closest('.chat-md');
+          root?.querySelector(`[data-anchor="${CSS.escape(path.slice(1))}"]`)?.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+      }
+      if (!path || /^[\\/]{2}/.test(path)) return;
+      if (!/^[a-z]:[\\/]/i.test(path)) {
+        if (/^[a-z][\w+.-]+:/i.test(path)) return;
+        if (!path.startsWith('/')) {
+          const id = props.convId;
+          const root = id && (await window.go?.main.App.RegisteredWorkspaces())?.[id];
+          if (!root) return;
+          path = `${root}/${path}`;
+        }
+      }
+      props.onOpenPath?.(path, true);
+    }
     function visit(node: Node, seq: { n: number }): VNodeChild {
-      if (!(node instanceof HTMLElement)) return node.textContent;
+      if (!(node instanceof HTMLElement)) {
+        const text = node.textContent || '';
+        if (node.nodeType !== Node.TEXT_NODE || node.parentElement?.closest('a,button,pre')) return text;
+        const links = messageLinks(text, !!node.parentElement?.closest('code'));
+        if (!links.length) return text;
+        const parts: VNodeChild[] = [];
+        let end = 0;
+        for (const { start, label, target } of links) {
+          parts.push(text.slice(end, start), h('a', { href: '#', title: target,
+            onClick: (e: MouseEvent) => openLink(e, target, false) }, label));
+          end = start + label.length;
+        }
+        return [...parts, text.slice(end)];
+      }
       const tag = node.localName;
       const attrs: Record<string, unknown> = {};
       if (node.id) attrs['data-anchor'] = node.id;
@@ -104,16 +142,7 @@ export default defineComponent({
         const url = node.getAttribute('href') || '';
         attrs.href = '#';
         attrs.title ||= url;
-        attrs.onClick = (e: MouseEvent) => {
-          e.preventDefault();
-          let path = url;
-          try { path = decodeURI(url); } catch { /* 保留原路径 */ }
-          if (url.startsWith('#')) {
-            const root = (e.currentTarget as Element).closest('.chat-md');
-            root?.querySelector(`[data-anchor="${CSS.escape(path.slice(1))}"]`)?.scrollIntoView({ block: 'nearest' });
-          } else if (/^(https?:\/\/|mailto:)/i.test(url)) window.runtime?.BrowserOpenURL?.(url);
-          else if ((path && !/^[a-z][\w+.-]+:/i.test(path)) || /^[a-z]:[\\/]/i.test(path)) props.onOpenPath?.(path);
-        };
+        attrs.onClick = (e: MouseEvent) => openLink(e, url, true);
       }
       if (tag === 'code') attrs.class = 'inline';
       if (tag === 'ol') attrs.start = (node as HTMLOListElement).start;
