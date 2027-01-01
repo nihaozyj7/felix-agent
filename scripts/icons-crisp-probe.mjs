@@ -26,7 +26,7 @@ const CHROME = path.join(
 );
 
 function startDev() {
-  const frontend = path.join(root, 'frontend');
+  const frontend = path.join(root, 'app/frontend');
   const viteBin = path.join(frontend, 'node_modules', 'vite', 'bin', 'vite.js');
   const proc = spawn(process.execPath, [viteBin, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
     cwd: frontend,

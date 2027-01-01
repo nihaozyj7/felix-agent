@@ -48,17 +48,17 @@ Felix 使用 Wails v2 和 Go 构建桌面应用，界面采用 Vue 3、TypeScrip
 ```powershell
 $env:CGO_ENABLED = '1'
 wails doctor
-wails build
+pwsh ./scripts/build.ps1
 .\build\bin\felix.exe
 ```
 
-开发时运行 `wails dev` 启动带热重载的桌面窗口。单独运行前端开发服务器只能预览界面，无法调用 Go 后端。
+开发时运行 `cd app; wails dev` 启动带热重载的桌面窗口。单独运行前端开发服务器只能预览界面，无法调用 Go 后端。
 
 ### 测试与检查
 
 ```powershell
-go test ./...            # 常规测试使用模拟 API，无需真实密钥
-go vet ./...             # Go 静态检查
+go -C app test ./...            # 常规测试使用模拟 API，无需真实密钥
+go -C app vet ./...             # Go 静态检查
 pwsh scripts/check.ps1   # 完整检查，另需 golangci-lint
 ```
 

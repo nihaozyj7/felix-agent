@@ -14,6 +14,7 @@ param([switch]$SkipTests)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+$root = Join-Path $root 'app'
 Set-Location $root
 $fail = 0
 
@@ -101,7 +102,7 @@ try {
 
 if (-not $SkipTests) {
   Write-Host '== 前端业务回归 =='
-  $tests = @(Get-ChildItem scripts -Filter '*.test.mjs' -File | ForEach-Object FullName)
+  $tests = @(Get-ChildItem $PSScriptRoot -Filter '*.test.mjs' -File | ForEach-Object FullName)
   & node --test @tests
   if ($LASTEXITCODE -ne 0) { $fail = 1 }
 

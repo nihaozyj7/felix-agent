@@ -42,7 +42,7 @@ func TestSettingsFrontendSync(t *testing.T) {
 	if _, err := os.Stat("frontend/node_modules/typescript"); os.IsNotExist(err) && os.Getenv("FELIX_CHECK_SETTINGS") == "" {
 		t.Skip("未安装前端依赖,跳过 Settings 契约检查")
 	}
-	cmd := exec.Command("node", "scripts/settings-schema.mjs")
+	cmd := exec.Command("node", "../scripts/settings-schema.mjs")
 	cmd.Stderr = os.Stderr
 	data, err := cmd.Output()
 	if err != nil {

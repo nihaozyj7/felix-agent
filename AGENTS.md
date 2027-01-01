@@ -6,6 +6,8 @@ Wails v2 桌面端大模型聊天应用:Go 1.25.5 后端 + WebView2 无边框窗
 
 ## 代码分布
 
+应用源码与 Wails 工程在 `app/`，下文源码路径及 Go、前端命令均相对该目录。`docs/`、`scripts/`、工作区记忆及交付路径相对仓库根。更新 `app/wails.json` 版本后从仓库根运行 `pwsh scripts/build.ps1`。
+
 - 根包 `package main`,单文件平铺:`main.go` 窗口入口、`app.go` 暴露给前端的绑定、`stream.go` 流式对话与 `chat:stream` 事件、`tools*.go` 内置工具注册(`registerTool`)、`agent.go`/`host_adapter.go` 宿主胶水、`workspace.go`/`git.go` 工作区与影子仓库、`settings.go`/`uistate.go` 持久化、`memory.go`/`skill.go`/`mcp.go` 能力接入、`collab*.go` 协同 agent、`compact*.go` 压缩、`acp_bridge.go` ACP 桥。
 - 可脱离桌面壳复用的子包:`agent/`(工具循环 `loop.go`、上下文与预算、SSE 解析、提示词组装)、`webdoc/`(网页抓取)、`builtinmcp/`、`compact/`、`ctxlog/`、`acp/`。
 - 前端 `frontend/src/`:`App.vue` 只做装配与事件分派;状态在 `composables/`;组件在 `components/`;`streamModel.ts` + `useStreamPlayer.ts` 负责段事件 → 播放视图;持久化一律经 `utils/uiStore`。

@@ -1,7 +1,7 @@
 // node --experimental-strip-types --test scripts/slashCommands.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterSlashCommands } from '../frontend/src/utils/slashCommands.ts';
+import { filterSlashCommands } from '../app/frontend/src/utils/slashCommands.ts';
 
 test('输入框按命令前缀分别选出初始化和更新的 AGENTS.md 消息模板', () => {
   const prompts = new Set();

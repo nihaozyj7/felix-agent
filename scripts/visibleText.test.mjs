@@ -1,7 +1,7 @@
 // node --experimental-strip-types --test scripts/visibleText.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hasVisibleText } from '../frontend/src/utils/visibleText.ts';
+import { hasVisibleText } from '../app/frontend/src/utils/visibleText.ts';
 
 test('空串与普通空白不算可见内容', () => {
   for (const s of ['', ' ', '\n', ' \t\r\n ', '\u3000', '\u00a0', undefined, null]) {

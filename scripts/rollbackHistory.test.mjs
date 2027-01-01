@@ -6,10 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import esbuild from '../frontend/node_modules/esbuild/lib/main.js';
+import esbuild from '../app/frontend/node_modules/esbuild/lib/main.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = (name) => path.resolve(here, '../frontend/src', name);
+const src = (name) => path.resolve(here, '../app/frontend/src', name);
 const work = mkdtempSync(path.join(tmpdir(), 'felix-rollback-test-'));
 test.after(() => rmSync(work, { recursive: true, force: true }));
 

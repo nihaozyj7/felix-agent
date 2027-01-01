@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 
-const require = createRequire(new URL('../frontend/package.json', import.meta.url));
+const require = createRequire(new URL('../app/frontend/package.json', import.meta.url));
 const { chromium } = require('playwright-core');
 const executablePath = process.env.FELIX_PROBE_BROWSER;
 if (executablePath && !existsSync(executablePath)) throw new Error(`找不到浏览器: ${executablePath}`);
@@ -13,7 +13,7 @@ if (executablePath && !existsSync(executablePath)) throw new Error(`找不到浏
 export const launchProbe = () => chromium.launch(executablePath ? { executablePath } : { channel: 'msedge' });
 
 export function startDev(PORT) {
-  const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
+  const frontend = fileURLToPath(new URL('../app/frontend/', import.meta.url));
   const viteBin = path.join(frontend, 'node_modules', 'vite', 'bin', 'vite.js');
   const proc = spawn(process.execPath, [viteBin, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
     cwd: frontend,

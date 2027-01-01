@@ -1,4 +1,4 @@
-"""从 build/appicon.png（1024x1024 源图）重新生成 build/windows/icon.ico。
+"""从 app/build/appicon.png（1024x1024 源图）重新生成 app/build/windows/icon.ico。
 
 每个尺寸都从 1024 源图直接用 LANCZOS 缩放（不要先缩到 256 再缩，那样小尺寸
 会二次插值发糊）；<256 帧存 32bpp BMP，256 帧存 PNG（Windows 资源管理器的惯例）。
@@ -15,8 +15,8 @@ import struct
 from PIL import Image, ImageFilter, ImageOps
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "build", "appicon.png")
-OUT = os.path.join(ROOT, "build", "windows", "icon.ico")
+SRC = os.path.join(ROOT, "app", "build", "appicon.png")
+OUT = os.path.join(ROOT, "app", "build", "windows", "icon.ico")
 SIZES = [16, 24, 32, 48, 64, 128, 256]
 CROP_UPTO = 48  # 该尺寸及以下裁掉留白与投影
 

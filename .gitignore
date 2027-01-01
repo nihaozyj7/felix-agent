@@ -1,13 +1,13 @@
 # ---- 依赖与构建产物 ----
 node_modules/
-frontend/dist/
-frontend/wailsjs/
+app/frontend/dist/
+app/frontend/wailsjs/
 build/
-frontend/*.tsbuildinfo
-frontend/vite.config.js
-frontend/vite.config.d.ts
+app/frontend/*.tsbuildinfo
+app/frontend/vite.config.js
+app/frontend/vite.config.d.ts
 # Wails 判断前端依赖是否变化的缓存,每次构建都会重写,不纳入版本控制
-frontend/package.json.md5
+app/frontend/package.json.md5
 
 # ---- 编辑器 / 系统文件 ----
 .vscode/

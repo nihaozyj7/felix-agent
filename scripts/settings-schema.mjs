@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-const root = new URL('../frontend/', import.meta.url);
+const root = new URL('../app/frontend/', import.meta.url);
 const require = createRequire(new URL('package.json', root));
 const ts = require('typescript');
 const source = ts.createSourceFile('types.ts', readFileSync(new URL('src/types.ts', root), 'utf8'), ts.ScriptTarget.Latest);

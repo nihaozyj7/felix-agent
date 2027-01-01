@@ -115,7 +115,7 @@ $verifyExe = @('felix-verify.exe', 'felix-verify') |
 $felixExe = if ($env:FELIX_E2E_EXE -and (Test-Path $env:FELIX_E2E_EXE)) { $env:FELIX_E2E_EXE } else { Join-Path $binDir 'felix.exe' }
 $haveFelix = Test-Path $felixExe
 
-$viteOk = Test-Path (Join-Path $root 'frontend\node_modules\vite\bin\vite.js')
+$viteOk = Test-Path (Join-Path $root 'app\frontend\node_modules\vite\bin\vite.js')
 & node scripts/probeBrowser.mjs 2>$null | Out-Null
 $pwOk = ($LASTEXITCODE -eq 0)
 
@@ -125,8 +125,8 @@ $remedies = [ordered]@{
   '缺 felix-verify'     = '缺 build/bin/felix-verify(.exe):先 wails build -o felix-verify(Windows 上产物无扩展名,改名 felix-verify.exe),或 Copy-Item build\bin\felix.exe build\bin\felix-verify.exe'
   '缺 felix.exe'        = '缺 build/bin/felix.exe:先 wails build(只认 felix.exe 的是 delivery 组)'
   '缺产物'              = '缺 build/bin 下的 felix-verify(.exe) 与 felix.exe:先 wails build -o felix-verify 或 wails build'
-  '缺 vite'             = '缺 frontend\node_modules\vite:先在 frontend 目录下 npm install'
-  '缺 playwright'       = '请在 frontend 执行 npm ci,并检查 FELIX_PROBE_BROWSER 路径'
+  '缺 vite'             = '缺 app\frontend\node_modules\vite:先在 app/frontend 目录下 npm install'
+  '缺 playwright'       = '请在 app/frontend 执行 npm ci,并检查 FELIX_PROBE_BROWSER 路径'
 }
 
 function Get-MissingTag($entry) {
