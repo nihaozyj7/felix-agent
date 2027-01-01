@@ -217,7 +217,6 @@ const toggleOcr = (on: boolean): void => {
           <span class="tool-label">
             {{ toolLabel('ocr') }}
             <code v-if="toolLabel('ocr') !== 'ocr'">ocr</code>
-            <span class="group-tag builtin">默认关闭</span>
           </span>
           <span class="tool-desc">识别图片文字并返回文本与坐标，首次使用需下载引擎与模型</span>
           <span v-if="ocrStatus?.downloading" class="tool-desc">正在下载 OCR 引擎与模型… {{ Math.round(ocrStatus.progress || 0) }}%</span>
