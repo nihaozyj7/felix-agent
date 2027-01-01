@@ -81,7 +81,9 @@ watch([recentRow, () => props.recent], ([row], _, onCleanup) => {
           {{ workspace ? project : '今天想做点什么？' }}
         </h2>
         <p class="mt-2 text-[13px] text-text-secondary">
-          {{ caption || '直接和我聊聊，或' }}<button v-if="!workspace" type="button" class="workspace-link" @click="$emit('choose')">选择工作区</button>{{ caption ? '' : '一起处理文件。' }}
+          {{ caption || '直接和我聊聊，或' }}<button v-if="!workspace" type="button" class="workspace-link mx-1.5 whitespace-nowrap" @click="$emit('choose')">
+            <FolderIcon class="mr-1 inline-block size-3.5 align-[-0.15em]" aria-hidden="true" />选择工作区
+          </button>{{ caption ? '' : '一起处理文件。' }}
         </p>
         <button v-if="workspace" class="workspace-btn mt-4 inline-flex max-w-full items-center gap-2 rounded-ctrl text-[13px] font-medium" :title="workspace" @click="$emit('choose')">
           <FolderIcon class="size-4" />打开工作区
