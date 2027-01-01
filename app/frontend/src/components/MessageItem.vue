@@ -416,7 +416,7 @@ const showWorkHint = computed(() => {
   const segs = dataSegs.value;
   return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && hasVisibleText(s.text));
 });
-const { visible: showMascot, animated } = useMascot();
+const { visible: showMascot } = useMascot();
 const frame = computed(() => peekFrame(props.activity));
 const pending = inject(mascotWaitingKey, null);
 const waiting = computed(() => props.msg.streaming ? pending?.value : undefined);
@@ -747,8 +747,7 @@ onBeforeUnmount(() => {
      *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
     <div class="flex-1 min-w-0 flex flex-col gap-1" :class="{ 'with-peek': showMascot }">
       <!-- 在变形容器外搭住气泡上沿，展开时不会被裁切，长回复随气泡滚出，不遮正文。 -->
-      <span v-if="showMascot" :key="frame" role="img" aria-label="Felix" class="felix-peek"
-        :class="{ 'face-change': animated && activity }"
+      <span v-if="showMascot" role="img" aria-label="Felix" class="felix-peek"
         :style="{ backgroundPosition: `${frame % 3 * 50}% ${Math.floor(frame / 3) * 50}%` }" />
       <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
       <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
@@ -940,6 +939,4 @@ onBeforeUnmount(() => {
   background-size: 300% 300%;
   pointer-events: none;
 }
-.face-change { transform-origin: bottom; animation: settle .26s var(--ease-out-soft); }
-@keyframes settle { from { transform: scale(.9); } }
 </style>

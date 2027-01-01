@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, inject, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { mascotWaitingKey } from '../composables/useMascot';
-import { felixActivity, felixResult } from '../utils/felixActivity';
+import { felixActivity, felixResult, idleFace } from '../utils/felixActivity';
 import FelixActivityDock from './FelixActivityDock.vue';
 import type { ChatMessage } from '../types';
 import MessageItem from './MessageItem.vue';
@@ -90,7 +90,23 @@ watch([result, atBottom], ([finished, bottom], _, onCleanup) => {
   const timer = window.setTimeout(() => { result.value = null; }, 2800);
   onCleanup(() => window.clearTimeout(timer));
 });
-const activity = computed(() => running.value ? felixActivity(lastMessage.value, waiting?.value) : result.value);
+// 只对工作姿势防抖，不延迟返回按钮的文字、待确认提示或收尾。按图片地址监听，
+// 同一姿势下的流式增量和工具文案变化不会反复重置计时。
+const FACE_DEBOUNCE_MS = 800;
+const liveActivity = computed(() => running.value ? felixActivity(lastMessage.value, waiting?.value) : null);
+const workFace = ref(idleFace);
+watch([() => props.convId, () => lastMessage.value?.id, () => liveActivity.value?.face],
+  ([conv, id, face], [prevConv, prevId], onCleanup) => {
+    if (!face || conv !== prevConv || id !== prevId) workFace.value = idleFace;
+    if (!face || waiting?.value || face === workFace.value) return;
+    const timer = window.setTimeout(() => { workFace.value = face; }, FACE_DEBOUNCE_MS);
+    onCleanup(() => window.clearTimeout(timer));
+  }, { immediate: true });
+const activity = computed(() => {
+  const live = liveActivity.value;
+  if (!live) return result.value;
+  return waiting?.value ? live : { face: workFace.value, label: live.label };
+});
 
 /* 注:模板仍接收 streaming(父组件用于别的判断),但「是否跟随」不再依赖它,
  * 完全由视口向上位移 / wheel / touchmove 这些明确的用户意图决定。 */
