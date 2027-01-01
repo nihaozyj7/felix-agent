@@ -661,14 +661,10 @@
    * 思考过程与工具详情收进块内展开区,未展开时不渲染。 */
   .ai-reply {
     @apply rounded-lg;
-    /* 圆角由卡片承担(isolation 让相邻气泡的背景不互相穿透);
-     * 卡片不画描边:气泡边界只靠 weak-card 底色与主区底色区分,避免深色下两道深边显脏
-     * (RoundBlock 的宽度换算按 borderLeftWidth/RightWidth 实测,这里去掉后自动算作 0) */
     isolation: isolate;
-    background: var(--weak-card);
   }
   .ai-reply-body {
-    @apply flex flex-col gap-1.5 px-3 py-2.5 min-w-0 rounded-lg;
+    @apply flex flex-col gap-1.5 min-w-0 rounded-lg;
     /* 与 .bubble 同理:AI 卡片不在 .bubble 里,长 URL / base64 这类无空格长串要能换行,
      * 否则 min-content 会把消息与整个消息区撑爆(见 .bubble 处的说明) */
     overflow-wrap: anywhere;
@@ -790,7 +786,7 @@
   .ai-reply .step-content {
     background: transparent;
   }
-  /* 卡片内的答案正文不再自带气泡外壳(背景/边框/内边距由卡片提供) */
+  /* 卡片内的答案正文不再自带气泡外壳 */
   .bubble.ai.plain {
     @apply bg-transparent border-0 p-0;
     border-radius: 0;
