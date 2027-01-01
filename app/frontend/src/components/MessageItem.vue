@@ -17,6 +17,8 @@ import {
   LayersIcon,
   RefreshIcon,
   RestoreIcon,
+  SpeedIcon,
+  ClockIcon,
   StepChevronIcon,
   StopIcon,
   TrashIcon,
@@ -416,7 +418,7 @@ const hintText = computed(() => workHint(props.msg.id));
  *  早先展开态改成「收起过程」,两段文案字数不同,入口宽度来回差几十 px、气泡也跟着收放,
  *  展开收起看起来一抖一抖;现在文案与下面的 meta 在两态完全一致,唯一的视觉变化只有箭头翻转
  *  (箭头朝上 = 已展开,再点收起,与块内工具条的表现一致)。 */
-const foldLabel = computed(() => `共 ${foldCount.value} 段过程`);
+const foldLabel = computed(() => `前面 ${foldCount.value} 段过程`);
 
 /** 折叠区里的工具调用统计:入口右侧的 meta。口径与块内工具条相同(排除 show_files 的附件行) */
 const foldTools = computed(() => {
@@ -442,7 +444,7 @@ const foldMeta = computed(() => {
   const parts: string[] = [];
   if (total > 0) parts.push(`${total} 个工具调用`);
   if (failed > 0) parts.push(`${failed} 个失败`);
-  return parts.join('，');
+  return parts.join(' · ');
 });
 /** 气泡内容区根元素(找外层滚动容器用) */
 const replyRef = ref<HTMLElement | null>(null);
@@ -672,14 +674,11 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="group flex justify-end max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="w-full min-w-0 flex flex-col gap-2.5 items-end">
-      <header class="flex items-center gap-2">
-        <span class="text-[13px] font-medium text-text">我</span>
-        <div class="size-[22px] rounded-full flex items-center justify-center bg-status text-white">
-          <UserIcon />
-        </div>
-      </header>
+  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
+    <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
+      <UserIcon />
+    </div>
+    <div class="max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
       <div v-if="msg.images && msg.images.length" class="msg-thumbs">
         <button
           v-for="img in msg.images"
@@ -705,14 +704,14 @@ onBeforeUnmount(() => {
           <span class="truncate">{{ f.name }}</span>
         </button>
       </div>
-      <div v-if="msg.text" class="bubble user">{{ msg.text }}</div>
-      <div class="flex flex-wrap justify-end items-center gap-2">
+      <div class="bubble user">{{ msg.text }}</div>
+      <div class="flex items-center gap-2 px-1 self-start">
         <span
           v-if="msg.guide"
           class="text-[10px] leading-none px-1 py-0.5 rounded border border-border text-text-secondary"
           title="这条消息是在回复进行中投递的引导:没有打断对话,模型下一次请求时读到了它"
         >引导</span>
-        <span class="order-last text-[11px] text-text-secondary tabular-nums">{{ msg.time }}</span>
+        <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">{{ msg.time }}</span>
         <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
           <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
             <CheckIcon v-if="copied" />
@@ -731,14 +730,18 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="flex flex-col w-full min-w-0 gap-2.5">
-      <header class="flex items-center gap-2">
-        <div class="size-[22px] shrink-0 rounded-full overflow-hidden border border-border">
-          <LogoMark />
-        </div>
-        <span class="text-[13px] font-medium text-text">Felix</span>
-      </header>
-      <div class="w-full min-w-0 flex flex-col gap-2.5">
+    <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
+    <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
+      <LogoMark />
+    </div>
+    <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
+     *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
+     *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
+     *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
+     *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
+    <div class="flex-1 min-w-0 flex flex-col gap-1">
+      <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
+      <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
@@ -762,7 +765,8 @@ onBeforeUnmount(() => {
               @click="toggleFold"
             >
               <span class="round-tools-icon"><LayersIcon /></span>
-              <span class="process-fold-text">{{ foldLabel }}{{ foldMeta ? `，${foldMeta}` : `` }}</span>
+              <span class="process-fold-text">{{ foldLabel }}</span>
+              <span v-if="foldMeta" class="round-tools-meta">{{ foldMeta }}</span>
               <StepChevronIcon class="round-tools-chevron" />
             </button>
 
@@ -863,14 +867,10 @@ onBeforeUnmount(() => {
           </div>
           <pre v-if="interruptOpen" class="msg-interrupt-detail">{{ msg.interrupt.detail }}</pre>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-secondary tabular-nums select-none">
-            <span>开始时间 {{ msg.time }}</span>
-            <template v-if="msg.streaming || elapsedMs > 0">
-              <span>任务耗时 {{ elapsedFullText }}</span>
-              <span>速度 {{ rateText }}</span>
-            </template>
-          </div>
+        <!-- 操作行:与正文同属自适应宽度列,它决定了列的宽度下限(按钮单行排开不换行);
+         * 不在正文宽度内再撑开,耗时统计因此紧贴气泡右缘 -->
+        <div class="flex items-center gap-2 px-1">
+          <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
           <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
               <CheckIcon v-if="copied" />
@@ -896,6 +896,18 @@ onBeforeUnmount(() => {
               <TrashIcon />
             </ActButton>
           </div>
+          <div class="flex-1"></div>
+          <!-- 气泡右下角外侧的信息行:回复中与结束后**同一个样式、同一个位置**——
+                速率(实时速度,没在输出/已结束时是占位「~」)+ 耗时(紧凑读数 9:14:3)。
+                整行只在「正在回复」或「这条回复有过耗时记录」时出现:更早期的旧消息没有
+                elapsedMs,只留一个孤零零的「~」没有意义 -->
+          <span
+            v-if="msg.streaming || elapsedMs > 0"
+            class="reply-elapsed"
+          >
+            <span class="reply-stat"><SpeedIcon />{{ rateText }}</span>
+            <span class="reply-stat"><ClockIcon />{{ elapsedFullText }}</span>
+          </span>
         </div>
       </div>
     </div>
