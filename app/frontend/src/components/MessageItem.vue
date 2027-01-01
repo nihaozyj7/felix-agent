@@ -730,18 +730,15 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
-    <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
-      <LogoMark />
-    </div>
-    <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
-     *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
-     *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
-     *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
-     *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
-    <div class="flex-1 min-w-0 flex flex-col gap-1">
-      <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
-      <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
+    <div class="flex flex-col w-full min-w-0 gap-2.5">
+      <header class="flex items-center gap-2">
+        <div class="size-[22px] shrink-0 rounded-full overflow-hidden border border-border">
+          <LogoMark />
+        </div>
+        <span class="text-[13px] font-medium text-text">Felix</span>
+        <span class="text-[11px] text-text-secondary">{{ msg.time }}</span>
+      </header>
+      <div class="w-full min-w-0 flex flex-col gap-2.5">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
          * 每块 = 正文行(完整 markdown)+ 一行工具调用条(该正文之后、
          * 下一段正文之前的所有工具调用汇总);点工具行才在该块下方内联展开
@@ -867,10 +864,7 @@ onBeforeUnmount(() => {
           </div>
           <pre v-if="interruptOpen" class="msg-interrupt-detail">{{ msg.interrupt.detail }}</pre>
         </div>
-        <!-- 操作行:与正文同属自适应宽度列,它决定了列的宽度下限(按钮单行排开不换行);
-         * 不在正文宽度内再撑开,耗时统计因此紧贴气泡右缘 -->
-        <div class="flex items-center gap-2 px-1">
-          <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
+        <div class="flex items-center gap-2">
           <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
               <CheckIcon v-if="copied" />

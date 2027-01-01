@@ -811,7 +811,7 @@ watch(
       @touchmove.passive="onTouchMove"
       @felix-detail-toggle="onDetailToggle"
     >
-      <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-4">
+      <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-6">
         <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
           <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
           <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Felix 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
