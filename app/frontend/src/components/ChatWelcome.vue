@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue';
 import { FolderIcon, RefreshIcon, ThinkIcon } from './icons';
 import { baseNameOf } from '../utils/workspace';
 import FelixPortrait from './FelixPortrait.vue';
-import FelixScene from './FelixScene.vue';
 import { useMascot } from '../composables/useMascot';
 
 const props = defineProps<{ visible: boolean; convId: string; workspace: string; images: number; files: number; recent: string[] }>();
@@ -16,6 +15,12 @@ const generalTips = [
   '比较几个方案时，试试让我按成本、风险和耗时列一张表。',
   '可以让我记住你的偏好，例如「以后用中文写代码注释」。',
   '任务比较复杂？可以让我先列计划，等你确认再动手。',
+];
+const projectTips = [
+  '可以让我先找项目的启动入口，列出本地运行步骤。',
+  '试试让我梳理目录，说明哪些文件决定了项目的行为。',
+  '准备改代码？可以先让我列出影响范围和验证方法。',
+  '把报错贴进来，我可以结合工作区里的文件一起排查。',
 ];
 const tips = computed(() => {
   if (props.images && props.files) return [
@@ -31,7 +36,7 @@ const tips = computed(() => {
     '只想先看建议？可以告诉我「先分析，不修改文件」。',
     '整理待办时，可以让我把负责人和截止日期也列出来。',
   ];
-  return generalTips;
+  return props.workspace ? projectTips : generalTips;
 });
 const tipIndex = ref(0);
 watch([() => props.visible, () => props.convId, tips], () => {
@@ -39,7 +44,8 @@ watch([() => props.visible, () => props.convId, tips], () => {
 }, { immediate: true });
 const project = computed(() => baseNameOf(props.workspace));
 const { visible: showMascot } = useMascot();
-const attachmentScene = computed(() => props.images ? 'search' : props.files ? 'notes' : null);
+const scene = computed(() => props.images ? 'search' : props.files ? 'notes' : props.workspace ? 'workspace' : 'welcome');
+const nextTip = () => { tipIndex.value = (tipIndex.value + 1) % tips.value.length; };
 const caption = computed(() => {
   if (props.images && props.files) return '图片和文件都已添加。想让我对照检查哪些内容？';
   if (props.images) return props.images > 1 ? '想让我对比这几张图，还是逐张分析？' : '图片已添加。想让我重点看哪里？';
@@ -61,12 +67,7 @@ const caption = computed(() => {
           <FolderIcon class="size-4" />{{ workspace ? '打开工作区' : '选择工作区' }}
         </button>
       </div>
-      <template v-if="showMascot">
-        <div v-if="attachmentScene" class="review flex justify-center items-end">
-          <FelixScene :scene="attachmentScene" class="h-full aspect-square" />
-        </div>
-        <FelixPortrait v-else :working="!!workspace" />
-      </template>
+      <FelixPortrait v-if="showMascot" :key="convId" :scene="scene" @tip="nextTip" />
     </div>
     <slot />
     <div v-if="visible" class="foot text-xs text-text-secondary">
@@ -80,7 +81,7 @@ const caption = computed(() => {
       <div class="tip flex items-center gap-2">
         <ThinkIcon class="size-3.5 shrink-0" />
         <span aria-live="polite">{{ tips[tipIndex] }}</span>
-        <button class="shrink-0 rounded-xs p-1 hover:text-text hover:bg-hover-overlay" title="换一条提示" aria-label="换一条提示" @click="tipIndex = (tipIndex + 1) % tips.length"><RefreshIcon class="size-3" /></button>
+        <button class="shrink-0 rounded-xs p-1 hover:text-text hover:bg-hover-overlay" title="换一条提示" aria-label="换一条提示" @mousedown.prevent @click="nextTip"><RefreshIcon class="size-3" /></button>
       </div>
     </div>
   </div>
@@ -107,7 +108,6 @@ const caption = computed(() => {
   padding-inline: 14px 3%;
   position: relative;
 }
-.review { width: 40%; height: 94%; max-height: 32cqw; }
 .copy { padding-bottom: clamp(18px, 4cqh, 36px); flex: 1; }
 h2 { font-size: clamp(23px, 4cqw, 30px); line-height: 1.35; }
 .workspace-btn {
@@ -130,6 +130,6 @@ h2 { font-size: clamp(23px, 4cqw, 30px); line-height: 1.35; }
   .welcome :deep(textarea) { max-height: 21cqh; }
   .foot { padding-top: 10px; }
   .recent { margin-bottom: 6px; }
-  .welcome:has(.welcome-tray) .tip { display: none; }
+  .welcome:has(.welcome-tray) .tip { font-size: 11px; line-height: 1.3; }
 }
 </style>

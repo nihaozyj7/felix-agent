@@ -22,6 +22,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import type { WailsCollabAgent, WailsCollabLogLine, WailsCollabWait } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
+import FelixScene from './FelixScene.vue';
+import FelixHint from './FelixHint.vue';
 import { RefreshIcon, SendIcon, TrashIcon } from './icons';
 // token 用量走全局唯一口径(K / M / B,与状态栏等处一致)
 import { fmtTokens } from '../utils/context';
@@ -84,6 +86,17 @@ const statusClass = (s: string): string => {
 };
 
 const liveCount = computed(() => agents.value.filter((a) => a.status === 'running' || a.status === 'idle').length);
+
+/**
+ * 面板头部形象跟着真实状态走:还有在跑/待命的 → 组队图;都停下了且有人出错 → 垂耳委屈;
+ * 都已经交工 → 完成图;一个都没有时不占位(交给下面的空状态提示)。
+ */
+const headScene = computed<'team' | 'err' | 'done' | null>(() => {
+  if (!agents.value.length) return null;
+  if (liveCount.value > 0) return 'team';
+  if (agents.value.some((a) => a.status === 'error')) return 'err';
+  return agents.value.some((a) => a.status === 'done') ? 'done' : null;
+});
 
 /* ---------------- 数据同步 ---------------- */
 
@@ -297,8 +310,9 @@ onBeforeUnmount(() => {
     aria-label="协同 agent"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
-      <span class="text-xs font-semibold">协同 agent</span>
-      <span class="num mono text-[11px] text-text-secondary">{{ liveCount }}/{{ agents.length }}</span>
+      <FelixScene v-if="headScene" :scene="headScene" class="size-8" />
+      <span class="min-w-0 truncate text-xs font-semibold">协同 agent</span>
+      <span class="flex-none num mono text-[11px] text-text-secondary">{{ liveCount }}/{{ agents.length }}</span>
       <div class="flex-1"></div>
       <button
         class="w-6 h-6 rounded-ctrl flex items-center justify-center text-text-secondary hover:bg-hover-overlay hover:text-text"
@@ -335,12 +349,13 @@ onBeforeUnmount(() => {
       <span class="flex-none num mono text-[10px] text-text-secondary">已等 {{ fmtDur(now - wait.since) }}</span>
     </div>
 
-    <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll">
-      <div v-if="agents.length === 0" class="px-3 py-8 text-center text-[13px] text-text-secondary leading-6">
-        还没有协同 agent<br />
-        <span class="text-[11px] opacity-70">
-          在对话里让模型把一件独立的事派出去(它会调用 agent_spawn),这里就会出现它
-        </span>
+    <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll collab-scroll">
+      <div v-if="agents.length === 0" class="hint-art">
+        <FelixHint
+          scene="team"
+          title="还没有协同 agent"
+          detail="试试让 Felix 把资料搜集和文档校对交给不同的助手。"
+        />
       </div>
 
       <div v-for="a in agents" :key="a.id" class="mb-1.5 rounded-card border border-border/70 overflow-hidden">
@@ -505,3 +520,15 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 窄窗口时面板会被 useViewportPanel 收到最窄 220px:先把空状态插画收起,让提示文字占满宽度 */
+.collab-scroll {
+  container-type: inline-size;
+}
+@container (width < 300px) {
+  .hint-art :deep(.scene) {
+    display: none;
+  }
+}
+</style>

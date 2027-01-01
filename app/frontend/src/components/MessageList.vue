@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, inject, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { mascotWaitingKey, useMascot } from '../composables/useMascot';
+import { felixActivity } from '../utils/felixActivity';
 import type { ChatMessage } from '../types';
 import { ArrowDownIcon } from './icons';
 import MessageItem from './MessageItem.vue';
@@ -74,6 +76,15 @@ let holdFrames = 0;
 
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
+const { animated } = useMascot();
+const waiting = inject(mascotWaitingKey, null);
+// 上翻时，原有的回到底部按钮顺带显示本对话的实时状态，不占用消息列表高度。
+const activity = computed(() => {
+  if (atBottom.value || !animated.value) return null;
+  const last = props.messages[props.messages.length - 1];
+  if (last?.role !== 'ai' || !last.streaming) return null;
+  return felixActivity(last.segments ?? [], waiting?.value);
+});
 
 /* 注:模板仍接收 streaming(父组件用于别的判断),但「是否跟随」不再依赖它,
  * 完全由视口向上位移 / wheel / touchmove 这些明确的用户意图决定。 */
@@ -845,11 +856,30 @@ watch(
     <button
       v-if="messages.length > 0 && !atBottom"
       class="absolute left-1/2 -translate-x-1/2 bottom-3.5 w-[42px] h-[42px] rounded-full bg-status text-white flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.35)] z-20 transition-[background-color,scale] hover:bg-[#2b8fd6] hover:scale-[1.06]"
-      title="滚动到底部"
+      :class="{ 'live-jump': activity }"
+      :title="activity ? `Felix · ${activity.label}，点击滚动到底部` : '滚动到底部'"
       aria-label="滚动到底部"
       @click="smoothScrollToBottom"
     >
+      <template v-if="activity">
+        <img :src="activity.face" class="size-7 object-contain" alt="" draggable="false" />
+        <span class="text-xs">{{ activity.label }}</span>
+      </template>
       <ArrowDownIcon />
     </button>
   </div>
 </template>
+
+<style scoped>
+button.live-jump {
+  width: auto;
+  height: 36px;
+  gap: 6px;
+  padding: 0 10px 0 5px;
+  color: var(--text);
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+}
+button.live-jump:hover { background: var(--default); }
+.live-jump svg { color: var(--link); width: 15px; }
+</style>

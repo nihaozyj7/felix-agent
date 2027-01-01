@@ -2,19 +2,15 @@
 import { computed, ref, watch } from 'vue';
 import { useMascot } from '../composables/useMascot';
 import LogoMark from './LogoMark.vue';
-import ask from '../assets/felix-ask.webp';
-import search from '../assets/felix-search.webp';
-import notes from '../assets/felix-notes.webp';
-import pack from '../assets/felix-pack.webp';
+import { felixActivity } from '../utils/felixActivity';
 import type { InterruptInfo, Seg } from '../types';
-import { COMPACT_TOOL, runningSegment } from '../streamModel';
 import idle from '../assets/avatar-laptop.webp';
 import think from '../assets/avatar-think.webp';
 import typing from '../assets/avatar-type.webp';
 import done from '../assets/avatar-done.webp';
 import error from '../assets/avatar-err.webp';
 
-const props = defineProps<{ streaming: boolean; waiting: boolean; segments: Seg[]; interrupt?: InterruptInfo['kind'] }>();
+const props = defineProps<{ streaming: boolean; waiting?: 'approval' | 'form' | null; segments: Seg[]; interrupt?: InterruptInfo['kind'] }>();
 const { visible, animated } = useMascot();
 // 只响应当前气泡的收尾事件。切换对话、虚拟列表重新挂载历史消息不重播。
 const finished = ref(false);
@@ -24,30 +20,23 @@ watch(() => props.streaming, (live, wasLive, onCleanup) => {
   const timer = window.setTimeout(() => { finished.value = false; }, 1800);
   onCleanup(() => window.clearTimeout(timer));
 });
+const activity = computed(() => felixActivity(props.segments, props.waiting));
 const face = computed(() => {
   if (!animated.value) return idle;
   if (!props.streaming) {
     if (props.interrupt === 'error') return error;
     return finished.value && !props.interrupt ? done : idle;
   }
-  if (props.waiting) return ask;
-  const active = runningSegment(props.segments);
-  if (active?.type !== 'tool') return active?.type === 'text' ? typing : think;
-  switch (active.tool) {
-    case COMPACT_TOOL: return pack;
-    case 'grep': case 'ls': case 'view_image': case 'ocr': case 'web_fetch': case 'mcp__deepseek__search': return search;
-    case 'read': case 'memory': case 'plan': case 'use_skill': return notes;
-    default: return typing;
-  }
+  return activity.value.face;
 });
 </script>
 
 <template>
-  <div class="avatar relative mt-0.5 size-7 shrink-0"
+  <div class="avatar relative mt-0.5 size-7 shrink-0" :title="animated && streaming ? `Felix · ${activity.label}` : undefined"
     :class="{ live: streaming, animated, waiting, finished: animated && finished, failed: interrupt === 'error' }">
     <LogoMark v-if="!visible" />
     <Transition v-else name="expression" :css="animated">
-      <img :key="face" :src="face" draggable="false" alt="Felix" :class="{ detail: face === ask || face === search || face === notes || face === pack }"
+      <img :key="face" :src="face" draggable="false" alt="Felix" :class="{ detail: animated && streaming && face !== think && face !== typing }"
         class="absolute inset-0 size-full object-cover select-none" />
     </Transition>
   </div>

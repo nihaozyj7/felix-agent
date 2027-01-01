@@ -6,7 +6,12 @@ import ask from '../assets/felix-ask.webp';
 import pack from '../assets/felix-pack.webp';
 import done from '../assets/felix-done.webp';
 
-const scenes = { search, notes, ask, pack, done };
+import typing from '../assets/felix-type.webp';
+import think from '../assets/felix-think.webp';
+import err from '../assets/felix-err.webp';
+import team from '../assets/felix-team.webp';
+
+const scenes = { search, notes, ask, pack, done, type: typing, think, err, team };
 defineProps<{ scene: keyof typeof scenes }>();
 const { visible, animated } = useMascot();
 </script>

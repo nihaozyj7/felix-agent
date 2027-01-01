@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FelixScene from './FelixScene.vue';
 
-defineProps<{ scene: 'search' | 'notes' | 'ask' | 'pack'; title: string; detail?: string }>();
+defineProps<{ scene: InstanceType<typeof FelixScene>['$props']['scene']; title: string; detail?: string }>();
 </script>
 
 <template>

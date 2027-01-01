@@ -11,6 +11,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { WailsBgTask } from '../wails.d';
 import { formatDuration } from '../utils/duration';
 import { useViewportPanel } from '../composables/useViewportPanel';
+import FelixScene from './FelixScene.vue';
+import FelixHint from './FelixHint.vue';
 
 const props = defineProps<{
   tasks: WailsBgTask[];
@@ -53,6 +55,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 /** 运行中的任务数(标题用) */
 const runningCount = () => props.tasks.filter((t) => t.running).length;
+
+/**
+ * 头部形象跟着真实的后台任务状态走:结束失败 → 垂耳委屈;有在跑的 → 敲键盘;
+ * 全部正常退出 → 完成图;有非零退出码 → 异常图;没有任务时不占位(交给下面的空状态提示)。
+ */
+const headScene = computed<'err' | 'type' | 'done' | null>(() => {
+  if (!props.tasks.length) return null;
+  if (props.error) return 'err';
+  if (props.tasks.some((t) => t.running)) return 'type';
+  return props.tasks.some(t => t.exitCode !== 0) ? 'err' : 'done';
+});
 </script>
 
 <template>
@@ -64,8 +77,9 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
     aria-label="后台任务"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
-      <span class="text-xs font-semibold">后台任务</span>
-      <span class="text-[11px] text-text-secondary">
+      <FelixScene v-if="headScene" :scene="headScene" class="size-8" />
+      <span class="flex-none text-xs font-semibold">后台任务</span>
+      <span class="min-w-0 truncate text-[11px] text-text-secondary">
         {{ runningCount() > 0 ? `运行中 ${runningCount()} 个` : '没有运行中的任务' }}
       </span>
       <div class="flex-1"></div>
@@ -79,10 +93,13 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
       </button>
     </div>
     <div v-if="error" class="flex-none px-3 py-1.5 text-[11px] text-error bg-error/10">{{ error }}</div>
-    <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll max-h-[360px]">
-      <div v-if="tasks.length === 0" class="px-3 py-8 text-center text-[13px] text-text-secondary">
-        当前对话没有后台任务<br />
-        <span class="text-[11px] opacity-70">模型用 background:true 执行的命令会出现在这里</span>
+    <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll max-h-[360px] task-scroll">
+      <div v-if="tasks.length === 0" class="hint-art">
+        <FelixHint
+          scene="type"
+          title="当前对话没有后台任务"
+          detail="模型用 background:true 执行的命令会出现在这里"
+        />
       </div>
       <div
         v-for="t in tasks"
@@ -115,3 +132,15 @@ const runningCount = () => props.tasks.filter((t) => t.running).length;
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 窄窗口时面板会被 useViewportPanel 收到最窄 220px:先把空状态插画收起,让提示文字占满宽度 */
+.task-scroll {
+  container-type: inline-size;
+}
+@container (width < 300px) {
+  .hint-art :deep(.scene) {
+    display: none;
+  }
+}
+</style>
