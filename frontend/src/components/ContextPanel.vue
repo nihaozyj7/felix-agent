@@ -9,7 +9,7 @@
  * 经 Portal 挂到 body:消息列表的 content-visibility 会改变 fixed 的参照系。
  */
 <script setup lang="ts">
-import RevealButton from '../fileViewer/RevealButton.vue';
+import { RevealButton, TextEditor } from '../fileViewer';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
 import CompactLog from './CompactLog.vue';
@@ -707,10 +707,9 @@ onBeforeUnmount(() => {
             <RevealButton v-if="current?.path" :path="current.path" />
           </div>
           <div class="mem-edit">
-            <textarea
+            <TextEditor
               v-model="draft"
               class="mem-area"
-              spellcheck="false"
               :disabled="!editable"
               :placeholder="
                 editable
@@ -720,7 +719,7 @@ onBeforeUnmount(() => {
                   : '当前没有打开的对话,本项目规范与工作区记忆不可读写;切到「全局记忆」仍可编辑'
               "
               aria-label="文件内容"
-            ></textarea>
+            />
           </div>
           <div v-if="error" class="mem-note is-error">{{ error }}</div>
           <div v-else-if="hint" class="mem-note is-hint">{{ hint }}</div>

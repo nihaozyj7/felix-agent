@@ -12,8 +12,7 @@ import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
 import StatusBar from './components/StatusBar.vue';
 import Toast from './components/Toast.vue';
-import { useFileViewer } from './fileViewer';
-import TextPreviewDialog from './fileViewer/TextPreview.vue';
+import { useFileViewer, useViewer } from './fileViewer';
 import SearchOverlay, { type SearchHit } from './components/SearchOverlay.vue';
 import { CloseIcon } from './components/icons';
 import type { ToolAsk } from './components/ToolAskBar.vue';
@@ -66,8 +65,6 @@ import type {
  * SettingsModal 仅在打开时渲染,拆成独立 chunk 可显著
  * 减少首屏 JS 解析量。 */
 const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'));
-/** 编辑回复内容弹层(懒加载:只在点「编辑」时才加载/挂载) */
-const EditMessageModal = defineAsyncComponent(() => import('./components/EditMessageModal.vue'));
 
 const SIDEBAR_KEY = 'wrc-sidebar-w';
 const SIDEBAR_COLLAPSED_KEY = 'wrc-sidebar-collapsed';
@@ -138,7 +135,7 @@ const model = computed<string>(() => {
 });
 
 /* ---------- 瞬态状态 ---------- */
-/* toast / 文本预览 / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
+/* toast / exe 确认 / 关闭确认由 useUiDialogs 提供,见下方实例化 */
 /* 流式瞬态(按对话的速率读数、上下文预算、停止句柄、完成标识)归 composables/useStreamRequest,
  * 见下方「流式请求」实例化。 */
 
@@ -195,12 +192,9 @@ const cancelCompact = async (): Promise<void> => {
 const {
   toast,
   toastSeq,
-  textPreview,
   exeConfirmPath,
   closeConfirm,
   toastMsg,
-  showTextPreview,
-  closeTextPreview,
   askExeConfirm,
   closeExeConfirm,
   showCloseConfirm,
@@ -709,8 +703,8 @@ watch([() => settings.value.historyLimit, () => conversations.value.length], () 
   }
 });
 
-const { openPath, revealAttachment, readAttachment } = useFileViewer({
-  conversation: () => chat.value.activeId || '', toastMsg, showTextPreview, askExeConfirm,
+const { ViewerHost: FileHost, openPath, revealAttachment, readAttachment } = useFileViewer({
+  conversation: () => chat.value.activeId || '', toastMsg, askExeConfirm,
 });
 
 /** 确认后执行 exe */
@@ -1205,21 +1199,10 @@ const editMsgText = (convId: string, msgId: string, text: string) => {
   });
 };
 
-/** 编辑中的目标(非空即打开编辑弹层);表单状态放在 App 层,
- *  避免虚拟滚动把消息组件卸载时丢掉草稿 */
-const editTarget = ref<{ convId: string; msgId: string; text: string } | null>(null);
-
-/** 点气泡上的「编辑」:打开弹层 */
+// 编辑会话放在根组件，虚拟滚动卸载消息时保留草稿。
+const { ViewerHost: EditHost, open: edit } = useViewer();
 const openEditMsg = (convId: string, msgId: string, text: string) => {
-  editTarget.value = { convId, msgId, text };
-};
-
-/** 弹层保存:写回消息并关闭 */
-const saveEditMsg = (text: string) => {
-  const t = editTarget.value;
-  editTarget.value = null;
-  if (!t) return;
-  editMsgText(t.convId, t.msgId, text);
+  edit({ kind: 'edit', text, onSave: value => editMsgText(convId, msgId, value) });
 };
 
 /* ---------- 模型 / 思考 ---------- */
@@ -1730,22 +1713,8 @@ const toggleTheme = () =>
     :onMobileWebStatus="GetMobileWebStatus"
     :onRetryMobileWebFirewall="RetryMobileWebFirewall"
   />
-  <!-- 气泡路径点击:文本预览弹层 -->
-  <TextPreviewDialog
-    v-if="textPreview"
-    :path="textPreview.path"
-    :title="textPreview.title"
-    :content="textPreview.content"
-    :truncated="textPreview.truncated"
-    :on-close="() => closeTextPreview()"
-  />
-  <!-- 编辑回复内容:弹层(懒加载,仅在打开时挂载) -->
-  <EditMessageModal
-    v-if="editTarget"
-    :text="editTarget.text"
-    :on-close="() => (editTarget = null)"
-    :on-save="saveEditMsg"
-  />
+  <FileHost />
+  <EditHost />
 
   <!-- 回退到此回复:确认(其后的对话与代码改动都会丢弃) -->
   <div v-if="pendingRevert" class="overlay" v-dismiss="() => (pendingRevert = null)">

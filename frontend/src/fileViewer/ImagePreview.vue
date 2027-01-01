@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useViewerKeys } from './keys';
 import RevealButton from './RevealButton.vue';
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { CloseIcon, ExpandIcon, CollapseIcon } from '../components/icons';
 import Portal from '../components/Portal.vue';
 
@@ -77,8 +78,7 @@ const onKey = (e: KeyboardEvent) => {
   }
   props.onClose();
 };
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+useViewerKeys(onKey);
 </script>
 
 <template>

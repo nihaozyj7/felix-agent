@@ -1,3 +1,8 @@
+import { useViewer } from './session';
+export { useViewer, useAttachmentViewer, isHtml, type ViewerRequest } from './session';
+export { default as MdBlocks } from './MdBlocks.vue';
+export { default as PhotoGroup } from './PhotoGroup.vue';
+export { default as RevealButton } from './RevealButton.vue';
 import type { TextPreview } from '../types';
 import { baseNameOf } from '../utils/workspace';
 
@@ -13,11 +18,11 @@ export async function revealFile(path: string): Promise<string> {
 interface ViewerOptions {
   conversation: () => string;
   toastMsg: (message: string) => void;
-  showTextPreview: (path: string, title: string, content: string, truncated: boolean) => void;
   askExeConfirm: (path: string) => void;
 }
 
-export function useFileViewer({ conversation, toastMsg, showTextPreview, askExeConfirm }: ViewerOptions) {
+export function useFileViewer({ conversation, toastMsg, askExeConfirm }: ViewerOptions) {
+  const { ViewerHost, open } = useViewer();
   const revealAttachment = async (path: string) => {
     const err = await revealFile(path);
     if (err) toastMsg(err);
@@ -44,7 +49,7 @@ export function useFileViewer({ conversation, toastMsg, showTextPreview, askExeC
       }
       const res = await api.ReadTextPreview(path);
       if (res.error) return toastMsg(res.error);
-      showTextPreview(path, baseNameOf(path), res.content, res.truncated);
+      open({ kind: 'text', path, title: baseNameOf(path), content: res.content, truncated: res.truncated });
     } catch {
       toastMsg(`打开失败：${raw}`);
     }
@@ -69,5 +74,6 @@ export function useFileViewer({ conversation, toastMsg, showTextPreview, askExeC
     }
   };
 
-  return { openPath, revealAttachment, readAttachment };
+  return { ViewerHost, openPath, revealAttachment, readAttachment };
 }
+export { default as TextEditor } from './TextEditor.vue';

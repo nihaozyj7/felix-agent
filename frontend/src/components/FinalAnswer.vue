@@ -2,9 +2,7 @@
 import { computed, ref } from 'vue';
 import type { Seg } from '../types';
 import { chatBlocks } from '../utils/chatMarkdown';
-import PhotoGroup from './PhotoGroup.vue';
-import PhotoViewer from './PhotoViewer.vue';
-import MdBlocks from './MdBlocks.vue';
+import { PhotoGroup, MdBlocks, useViewer } from '../fileViewer';
 
 const props = defineProps<{
   seg: Extract<Seg, { type: 'text' }>;
@@ -61,10 +59,11 @@ const hiddenChars = computed(() => {
   return Math.max(0, totalChars.value - n);
 });
 
-const active = ref<number | null>(null);
+const { ViewerHost, open } = useViewer();
 const album = computed(() => blocks.value.flatMap(b => b.photos ?? []));
 function preview(block: number, index: number) {
-  active.value = blocks.value.slice(0, block).reduce((n,b) => n + (b.photos?.length ?? 0), index);
+  const start = blocks.value.slice(0, block).reduce((n,b) => n + (b.photos?.length ?? 0), index);
+  if (album.value[start]) open({ kind: 'album', photos: album.value, start, convId: props.convId, onOriginal: props.onOpenPath });
 }
 const rootRef = ref<HTMLElement | null>(null);
 
@@ -98,7 +97,7 @@ function toggleFold(): void {
         :on-open-path="onOpenPath"
       />
       </template>
-      <PhotoViewer v-if="active !== null && album[active]" :photos="album" :on-original="onOpenPath" :start="active" :conv-id="convId" @close="active = null" />
+      <ViewerHost />
       <span v-if="streaming && blocks.length === 0" class="stream-cursor" />
       <!-- 超长正文的折叠条:说明还剩多少没展开,一键展开/收起(内容不删) -->
       <div v-if="foldable" class="fold-bar">

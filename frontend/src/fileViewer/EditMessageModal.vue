@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useViewerKeys } from './keys';
 /**
  * 编辑回复内容弹层。
  *
@@ -8,9 +9,10 @@
  * 否则 fixed 定位会跟着消息容器走);由 App.vue 以 defineAsyncComponent 懒加载,
  * 只在打开时才解析与挂载。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import Portal from './Portal.vue';
-import { CloseIcon } from './icons';
+import { computed, ref } from 'vue';
+import TextEditor from './TextEditor.vue';
+import Portal from '../components/Portal.vue';
+import { CloseIcon } from '../components/icons';
 
 const props = defineProps<{
   /** 初始文本(当前回复的正文) */
@@ -20,7 +22,7 @@ const props = defineProps<{
 }>();
 
 const draft = ref(props.text);
-const taRef = ref<HTMLTextAreaElement | null>(null);
+
 
 /** 内容是否有改动(没改动时「保存」禁用,避免一次无意义的写入) */
 const changed = computed(() => draft.value !== props.text);
@@ -48,17 +50,7 @@ const onKeydown = (e: KeyboardEvent) => {
   }
 };
 
-onMounted(() => {
-  window.addEventListener('keydown', onKeydown);
-  /* 聚焦并把光标放到末尾,方便接着改 */
-  nextTick(() => {
-    const el = taRef.value;
-    if (!el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
-  });
-});
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+useViewerKeys(onKeydown);
 </script>
 
 <template>
@@ -72,11 +64,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           </button>
         </div>
         <div class="dialog-body">
-          <textarea
-            ref="taRef"
+          <TextEditor
+            focus-end
             v-model="draft"
             class="edit-msg-input scroll"
-            spellcheck="false"
             placeholder="回复内容"
           />
           <div class="flex items-center gap-2 px-3.5 py-2.5 border-t border-border">

@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { useViewerKeys } from './keys';
 import RevealButton from './RevealButton.vue';
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { Block } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { InlineText } from '../utils/inline';
 import { isMarkdownFile } from '../utils/textFiles';
 import { CloseIcon, ExpandIcon, CollapseIcon } from '../components/icons';
-import CodeBlock from '../components/CodeBlock.vue';
+import CodeBlock from './CodeBlock.vue';
 import Portal from '../components/Portal.vue';
 
 const props = defineProps<{
@@ -60,8 +61,7 @@ const onKey = (e: KeyboardEvent) => {
   }
   props.onClose();
 };
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+useViewerKeys(onKey);
 
 const isMd = computed(() => isMarkdownFile(props.title));
 /* 全屏预览:仅切弹层尺寸(见 .dialog.preview-dialog.is-full),内容不动 */

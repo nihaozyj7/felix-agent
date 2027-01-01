@@ -12,10 +12,8 @@ import { compactRunSeconds } from '../utils/compact';
 import { baseNameOf } from '../utils/workspace';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
-import { revealFile } from '../fileViewer';
-import TextPreview from '../fileViewer/TextPreview.vue';
-import ImagePreview from '../fileViewer/ImagePreview.vue';
-import Portal from './Portal.vue';
+import { revealFile, useViewer } from '../fileViewer';
+
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
 
@@ -134,7 +132,7 @@ const resultTruncated = computed(
 );
 
 /** 完整输出预览层:内容直接来自后端 ReadTextPreview(复用气泡路径的预览样式) */
-const fullPreview = ref<{ path: string; title: string; content: string; truncated: boolean } | null>(null);
+const { ViewerHost, open: showViewer } = useViewer();
 const previewBusy = ref(false);
 
 async function openFullResult() {
@@ -146,12 +144,13 @@ async function openFullResult() {
   try {
     const res = await go.main.App.ReadTextPreview(path);
     if (res.error || typeof res.content !== 'string') return;
-    fullPreview.value = {
+    showViewer({
+      kind: 'text',
       path,
       title: baseNameOf(path),
       content: res.content,
       truncated: res.truncated,
-    };
+    });
   } finally {
     previewBusy.value = false;
   }
@@ -177,8 +176,6 @@ const readPath = computed(() => {
 const readIsImage = computed(() => isImageFile(readPath.value));
 const readBusy = ref(false);
 const readError = ref('');
-const fileText = ref<{ path: string; title: string; content: string; truncated: boolean } | null>(null);
-const fileImage = ref<{ title: string; src: string; path: string } | null>(null);
 
 async function openReadFile() {
   const api = window.go?.main?.App?.PreviewConversationFile;
@@ -192,11 +189,11 @@ async function openReadFile() {
       return;
     }
     if (res.kind === 'image' && res.url) {
-      fileImage.value = { title: res.title || readPath.value, src: res.url, path: res.path };
+      showViewer({ kind: 'image', title: res.title || readPath.value, src: res.url, path: res.path });
       return;
     }
     if (res.kind === 'text') {
-      fileText.value = { path: res.path, title: res.title || readPath.value, content: res.content, truncated: res.truncated };
+      showViewer({ kind: 'text', path: res.path, title: res.title || readPath.value, content: res.content, truncated: res.truncated });
       return;
     }
     // 不可预览的文件只定位，不执行
@@ -275,29 +272,5 @@ async function openReadFile() {
       {{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}
     </div>
   </StepCard>
-  <Portal v-if="fullPreview">
-    <TextPreview
-      :path="fullPreview.path"
-      :title="fullPreview.title"
-      :content="fullPreview.content"
-      :truncated="fullPreview.truncated"
-      :onClose="() => (fullPreview = null)"
-    />
-  </Portal>
-  <!-- 读过的文件:文本走文本预览层、图片走图片预览层(都复用各自的弹层样式) -->
-  <TextPreview
-    v-if="fileText"
-    :path="fileText.path"
-    :title="fileText.title"
-    :content="fileText.content"
-    :truncated="fileText.truncated"
-    :onClose="() => (fileText = null)"
-  />
-  <ImagePreview
-    v-if="fileImage"
-    :title="fileImage.title"
-    :src="fileImage.src"
-    :path="fileImage.path"
-    :on-close="() => (fileImage = null)"
-  />
+  <ViewerHost />
 </template>

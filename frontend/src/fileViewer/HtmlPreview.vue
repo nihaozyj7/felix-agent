@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { useViewerKeys } from './keys';
 import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
-import { CloseIcon } from './icons';
-import Portal from './Portal.vue';
+import { CloseIcon } from '../components/icons';
+import Portal from '../components/Portal.vue';
 
 const props = defineProps<{
   title: string;
@@ -128,8 +129,7 @@ const doc = computed(() => (props.html !== undefined ? injectStorageShim(refresh
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') props.onClose();
 };
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+useViewerKeys(onKey);
 </script>
 
 <template>

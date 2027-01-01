@@ -12,11 +12,12 @@ import sql from 'highlight.js/lib/languages/sql';
 for (const [name, grammar] of Object.entries({ javascript, typescript, python, go, json, xml, css, bash, sql })) hljs.registerLanguage(name, grammar);
 </script>
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { useViewerKeys } from './keys';
+import { ref, computed } from 'vue';
 import { copyText } from '../utils/clipboard';
-import { CloseIcon, RunIcon, ExpandIcon, CollapseIcon } from './icons';
-import HtmlPreview from './HtmlPreview.vue';
-import Portal from './Portal.vue';
+import { CloseIcon, RunIcon, ExpandIcon, CollapseIcon } from '../components/icons';
+import { useViewer } from './session';
+import Portal from '../components/Portal.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -51,7 +52,7 @@ const closeViewer = () => {
   viewerOpen.value = false;
   full.value = false;
 };
-const previewOpen = ref(false);
+const { ViewerHost, open, current: previewOpen } = useViewer();
 const copied = ref(false);
 
 /* 超过 20 行视为折叠:气泡内不显示代码,点击弹出层查看 */
@@ -70,7 +71,7 @@ const handleCopy = async () => {
 };
 
 const handleRun = () => {
-  previewOpen.value = true;
+  open({ kind: 'html', title: 'HTML 预览', html: props.code });
 };
 
 const handleBodyClick = () => {
@@ -102,8 +103,7 @@ const onKey = (e: KeyboardEvent) => {
   }
   closeViewer();
 };
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+useViewerKeys(onKey, viewerOpen);
 </script>
 
 <template>
@@ -203,10 +203,5 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     </div>
   </Portal>
 
-  <HtmlPreview
-    v-if="previewOpen"
-    title="HTML 预览"
-    :html="code"
-    :on-close="() => (previewOpen = false)"
-  />
+  <ViewerHost />
 </template>

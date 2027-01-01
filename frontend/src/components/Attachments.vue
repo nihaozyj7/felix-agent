@@ -3,9 +3,7 @@ import { useImageThumbs } from '../composables/useImageThumbs';
 import { copyText } from '../utils/clipboard';
 import { computed, inject, nextTick, ref } from 'vue';
 import type { Attachment, AttachmentBatch } from '../types';
-import HtmlPreview from './HtmlPreview.vue';
-import TextPreview from '../fileViewer/TextPreview.vue';
-import ImagePreview from '../fileViewer/ImagePreview.vue';
+import { useAttachmentViewer, isHtml } from '../fileViewer';
 import { isImageFile, isTextFile } from '../utils/textFiles';
 import { formatBytes as fmtSize } from '../utils/format';
 import { useFileExists } from '../composables/useFileExists';
@@ -21,11 +19,6 @@ const props = defineProps<{
   onOpen: (path: string) => void;
   onSaveFolder: (group: string, paths: string[]) => void;
 }>();
-
-const isHtml = (name: string) => /\.html?$/i.test(name);
-
-/** 文本类文件:可在站内预览(👁 查看) */
-const isText = (name: string) => !isHtml(name) && isTextFile(name);
 
 /** 图片:给「🖼 预览」入口(宿主按路径登记成大图 URL,见 App.ImagePreviewURL) */
 const isImage = (name: string) => isImageFile(name);
@@ -43,26 +36,7 @@ const { isMissing } = useFileExists(attachPaths);
 /** 条目悬停提示:已删除的文件在路径后补一句说明 */
 const fileTitle = (a: Attachment) => (isMissing(a.path) ? `${a.path}(文件已删除)` : a.path);
 
-const preview = ref<{ name: string; html: string; file: Attachment } | null>(null);
-const textPreview = ref<{ name: string; path: string } | null>(null);
-/** 图片预览层(经 App.ImagePreviewURL 取大图 URL) */
-const imagePreview = ref<{ name: string; path: string } | null>(null);
-const busy = ref(false);
-
-const openPreview = async (a: Attachment) => {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    // HTML 附件统一走内联预览(Go 端把相对 css/js/图片内联为自包含文档);
-    // 失败时不再回退 ReadAttachment(避免两条读取链路并存,保留最优一条)
-    const html = await props.onReadInlineHtml(a.path);
-    if (html !== null) {
-      preview.value = { name: a.name, html, file: a };
-    }
-  } finally {
-    busy.value = false;
-  }
-};
+const { ViewerHost, busy, activate } = useAttachmentViewer(props);
 const reference = inject<(path: string) => Promise<string[]>>('referenceDelivery');
 // 每批分区保留各自的原始顺序，展开画廊不影响普通文件列表。
 const expanded = ref(new Set<string>());
@@ -92,12 +66,6 @@ const thumbs = useImageThumbs(computed(() => groups.value.flatMap(g =>
 const selected = ref<Attachment>();
 const menu = ref<HTMLElement>();
 const ext = (name: string) => name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() || 'FILE';
-function activate(a: Attachment) {
-  if (isImage(a.name)) imagePreview.value = a;
-  else if (isHtml(a.name)) void openPreview(a);
-  else if (isText(a.name)) textPreview.value = a;
-  else props.onReveal(a.path);
-}
 async function showActions(e: MouseEvent, a: Attachment) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
   selected.value = a;
@@ -173,7 +141,7 @@ async function showActions(e: MouseEvent, a: Attachment) {
   <div ref="menu" popover="auto" class="delivery-menu" @click="menu?.hidePopover()">
     <template v-if="selected">
       <button v-if="isKnown(selected.name)" @click="activate(selected)">预览</button>
-      <button v-if="isHtml(selected.name)" @click="textPreview = selected">查看源码</button>
+      <button v-if="isHtml(selected.name)" @click="activate(selected, true)">查看源码</button>
       <button v-if="reference" @click="reference(selected.path)">引用到输入框</button>
       <button v-if="isKnown(selected.name)" @click="onOpen(selected.path)">用默认程序打开</button>
       <button @click="onReveal(selected.path)">打开所在位置</button>
@@ -181,25 +149,5 @@ async function showActions(e: MouseEvent, a: Attachment) {
       <button v-if="!isExternal(selected)" @click="onSave(selected.path)">另存为</button>
     </template>
   </div>
-  <HtmlPreview
-    v-if="preview"
-    :title="`HTML 预览 · ${preview.name}`"
-    :html="preview.html"
-    :reload="() => props.onReadInlineHtml(preview!.file.path)"
-    :on-close="() => (preview = null)"
-  />
-  <TextPreview
-    v-if="textPreview"
-    :title="textPreview.name"
-    :path="textPreview.path"
-    :on-read="onRead"
-    :on-close="() => (textPreview = null)"
-  />
-
-  <ImagePreview
-    v-if="imagePreview"
-    :title="imagePreview.name"
-    :path="imagePreview.path"
-    :on-close="() => (imagePreview = null)"
-  />
+  <ViewerHost />
 </template>

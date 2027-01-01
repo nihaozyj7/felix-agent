@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useViewerKeys } from './keys';
+import { computed, ref, watch } from 'vue';
 import type { Photo } from '../utils/chatMarkdown';
 import { resolvePhoto, photoPath } from '../utils/imageView';
-import { CloseIcon } from './icons';
+import { CloseIcon } from '../components/icons';
 const props = defineProps<{
   photos: Photo[];
   start: number;
@@ -72,8 +73,7 @@ function key(e: KeyboardEvent) {
   e.preventDefault();
   e.stopImmediatePropagation();
 }
-onMounted(() => window.addEventListener('keydown', key, true));
-onUnmounted(() => window.removeEventListener('keydown', key, true));
+useViewerKeys(key);
 function zoom(f: number) {
   scale.value = Math.min(32, Math.max(1, scale.value * f));
   if (scale.value === 1) reset();
