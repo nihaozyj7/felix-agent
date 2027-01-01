@@ -201,8 +201,8 @@ func TestDecidePermission(t *testing.T) {
 	wr := &Tool{Name: "write", ReadOnly: false}
 	danger := &Tool{Name: "run_command", ReadOnly: false, AlwaysAsk: true}
 
-	// 只读工具:任意模式直接放行(含单工具 ask 覆盖)
-	if ok, _ := DecidePermission(ro, Config{PermissionMode: "auto", ToolPermissions: map[string]string{"read": "ask"}}, false); !ok {
+	// 只读工具:任意模式直接放行
+	if ok, _ := DecidePermission(ro, Config{PermissionMode: "auto"}, false); !ok {
 		t.Errorf("只读工具应放行")
 	}
 	// 写工具:auto 放行、yolo 放行、ask 拒绝
@@ -214,10 +214,6 @@ func TestDecidePermission(t *testing.T) {
 	}
 	if ok, why := DecidePermission(wr, Config{PermissionMode: "ask"}, false); ok || why != "ask" {
 		t.Errorf("ask 模式未确认应拒绝, got ok=%v why=%q", ok, why)
-	}
-	// 单工具 ask 覆盖:优先于全局 yolo
-	if ok, why := DecidePermission(wr, Config{PermissionMode: "yolo", ToolPermissions: map[string]string{"write": "ask"}}, false); ok || why != "ask" {
-		t.Errorf("单工具 ask 覆盖应优先, got ok=%v why=%q", ok, why)
 	}
 	// AlwaysAsk:未确认拒绝(why=always),已确认放行
 	if ok, why := DecidePermission(danger, Config{PermissionMode: "yolo"}, false); ok || why != "always" {

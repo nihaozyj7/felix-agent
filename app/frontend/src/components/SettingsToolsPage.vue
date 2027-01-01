@@ -3,7 +3,6 @@
  * 设置 →「工具」子页:协同 Agent 上限、内置工具逐个开关、OCR 引擎下载。
  * 字段修改经 `useSettingsChange` 交回设置弹层落盘(本页不持有草稿);
  * OCR 状态轮询只服务本页,随本页挂载/卸载启停。
- * 单工具只可收紧，不能绕开全局限制。
  */
 import { type Component, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { OCRStatus, Settings } from '../types';
@@ -81,14 +80,6 @@ const collabMaxClamped = computed(() => {
 });
 
 /* ---- 工具开关 ---- */
-
-const askable = computed(() => new Set(['write', 'edit', 'background', 'memory', 'web_fetch', shellToolName()]));
-const setAsk = (name: string, checked: boolean) => {
-  const next = { ...props.draft.toolPermissions };
-  if (checked) next[name] = 'ask';
-  else delete next[name];
-  set('toolPermissions', next);
-};
 
 const toggleTool = (name: string, on: boolean) => {
   const disabled = on
@@ -191,10 +182,6 @@ const toggleOcr = (on: boolean): void => {
           </span>
           <span class="tool-desc">{{ t.desc }}</span>
         </div>
-        <label v-if="askable.has(t.name)" class="flex items-center gap-1 text-xs text-text-secondary whitespace-nowrap" title="只收紧权限，取消后跟随全局模式">
-          <input type="checkbox" :checked="draft.toolPermissions[t.name] === 'ask'" @change="setAsk(t.name, ($event.target as HTMLInputElement).checked)" />
-          {{ t.name === 'background' ? '终止时询问' : '始终询问' }}
-        </label>
         <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
           <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
           <span></span>

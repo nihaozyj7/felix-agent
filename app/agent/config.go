@@ -22,8 +22,6 @@ type Config struct {
 	// PermissionMode 工具权限模式:"auto" | "ask" | "yolo"。
 	PermissionMode    string
 	CurrentPermission func() string // 每次工具判定前获取对话实时权限
-	// ToolPermissions 单工具权限覆盖:工具名 → "auto" | "ask"。
-	ToolPermissions map[string]string
 	// DisabledTools 禁用的工具名列表(内置名或 mcp__server__tool 全名)。
 	DisabledTools []string
 	// VisionModels 当前支持下述「图片输入」的模型名列表(设置页 VisionModels 的子集)。

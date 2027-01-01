@@ -20,7 +20,7 @@ import (
 
 /* ---------------- 设置持久化 ---------------- */
 
-// SaveConfig → loadSettings 往返:密钥 DPAPI 加解密、非法单工具权限清理、
+// SaveConfig → loadSettings 往返:密钥 DPAPI 加解密、
 // 默认模型不在列表中被清空
 func TestSaveLoadSettingsRoundTrip(t *testing.T) {
 	isolateAppData(t)
@@ -31,7 +31,6 @@ func TestSaveLoadSettingsRoundTrip(t *testing.T) {
 	cfg.DefaultModel = "m1"
 	cfg.Models = []string{"m1", "m2"}
 	cfg.PermissionMode = "ask"
-	cfg.ToolPermissions = map[string]string{"write": "ask", "bad": "yolo"}
 	if err := a.SaveConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -44,9 +43,6 @@ func TestSaveLoadSettingsRoundTrip(t *testing.T) {
 	}
 	if got.PermissionMode != "ask" {
 		t.Fatalf("mode = %q", got.PermissionMode)
-	}
-	if _, ok := got.ToolPermissions["bad"]; ok {
-		t.Fatal("非法单工具权限应被清理")
 	}
 	// Windows:磁盘上不应出现明文密钥(DPAPI 加密)
 	raw, err := os.ReadFile(filepath.Join(mustSettingsDir(t), settingsFile))

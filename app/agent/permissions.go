@@ -14,12 +14,11 @@ func CriticalApproved(ctx context.Context, args json.RawMessage) bool {
 	return ok && approved == string(args)
 }
 
-// DecidePermissionArgs 单工具设置只能收紧权限。工作目录不是安全边界，
+// DecidePermissionArgs 工作目录不是安全边界，
 // 非 YOLO 下任意命令和外部服务都不能依靠只读声明免审。
 func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirmed bool) (bool, string) {
 	name := tool.Name
 	yolo := cfg.PermissionMode == "yolo"
-	ask := cfg.ToolPermissions[name] == "ask"
 	if name != "" && name == cfg.ShellName {
 		var p struct {
 			Command string `json:"command"`
@@ -29,11 +28,11 @@ func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirme
 				return false, "critical:" + reason
 			}
 		}
-		if !yolo || ask {
+		if !yolo {
 			return false, "shell"
 		}
 	}
-	if (strings.HasPrefix(name, "mcp__") || name == "web_fetch") && (!yolo || ask) {
+	if (strings.HasPrefix(name, "mcp__") || name == "web_fetch") && !yolo {
 		return false, "external"
 	}
 	if name == "memory" && !yolo {
@@ -50,7 +49,7 @@ func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirme
 	if confirmed || tool.IsReadOnly(args) || tool.NoConfirm {
 		return true, ""
 	}
-	if ask || (!yolo && cfg.PermissionMode != "auto") {
+	if !yolo && cfg.PermissionMode != "auto" {
 		return false, "ask"
 	}
 	return true, ""

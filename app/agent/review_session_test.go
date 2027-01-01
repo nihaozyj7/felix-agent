@@ -102,10 +102,10 @@ func TestEngineeringReviewLoop(t *testing.T) {
 		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":%s,\"finish_reason\":%q}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", b, finish)
 	}))
 	defer srv.Close()
-	cfg := Config{PermissionMode: "yolo", LoopModel: "judge", ShellName: "shell", DisabledTools: []string{"hidden"}, ToolPermissions: map[string]string{"shell": "ask"}, CompressThreshold: 70, PromptFunc: func(key, _ string, _ map[string]any) string { return key }}
+	cfg := Config{PermissionMode: "yolo", LoopModel: "judge", ShellName: "shell", DisabledTools: []string{"hidden"}, CompressThreshold: 70, PromptFunc: func(key, _ string, _ map[string]any) string { return key }}
 	NewEngine(h).Run(StreamRequest{LoopMode: true, ConvId: "c", RequestId: "r", Prompt: "check"}, cfg, h.ws, srv.URL, "key", "writer")
 	last := h.events[len(h.events)-1]
-	if last.Kind != "done" || last.Content != "candidate" || last.Usage.PromptTokens != 130 || len(h.executed) != 11 || strings.Join(h.asks, ",") != "write,shell,shell" {
+	if last.Kind != "done" || last.Content != "candidate" || last.Usage.PromptTokens != 130 || len(h.executed) != 11 || strings.Join(h.asks, ",") != "write" {
 		t.Fatalf("%+v executed=%v asked=%v", last, h.executed, h.asks)
 	}
 	var results, usage int

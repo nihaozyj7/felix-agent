@@ -619,8 +619,6 @@ export interface Settings {
   disablePerfLog: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
   permissionMode: 'auto' | 'ask' | 'yolo'; // 权限模式三档:ask 工作区只读 / auto 工作区读写 / yolo 当前用户权限
-  /** 单工具仅可收紧为 ask，auto 跟随全局 */
-  toolPermissions: Record<string, 'auto' | 'ask'>;
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   /** 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包) */
   ocrEnabled: boolean;

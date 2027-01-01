@@ -286,7 +286,6 @@ func (cfg Settings) agentConfig() agent.Config {
 		Language:          cfg.Language,
 		CompressThreshold: cfg.CompressThreshold,
 		PermissionMode:    cfg.PermissionMode,
-		ToolPermissions:   cfg.ToolPermissions,
 		DisabledTools:     cfg.DisabledTools,
 		VisionModels:      cfg.VisionModels,
 		LoopLevel:         cfg.LoopLevel,

@@ -467,35 +467,6 @@ func TestStreamLLMWithTools(t *testing.T) {
 	}
 }
 
-// 验证单工具权限覆盖(ToolPermissions):全局 auto/yolo 下写工具设 ask 均需确认,
-// 设 auto 放行;只读工具忽略覆盖直接放行
-func TestToolPermissionOverride(t *testing.T) {
-	a := &App{toolAskMap: map[string]*toolAskEntry{}}
-	tool := &Tool{Name: "write"}
-
-	// 全局 auto + 单工具 ask → 未确认拒绝(why=ask)
-	allowed, why := a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write": "ask"}}, "c1")
-	if allowed || why != "ask" {
-		t.Fatalf("auto+override ask should ask, got allowed=%v why=%q", allowed, why)
-	}
-	// 全局 yolo + 单工具 ask → 单工具覆盖优先,仍按询问
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "yolo", ToolPermissions: map[string]string{"write": "ask"}}, "c2")
-	if allowed || why != "ask" {
-		t.Fatalf("yolo+override ask should ask, got allowed=%v why=%q", allowed, why)
-	}
-	// 全局 auto + 单工具 auto → 放行
-	allowed, why = a.permissionDecide(tool, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"write": "auto"}}, "c3")
-	if !allowed || why != "" {
-		t.Fatalf("auto+override auto should allow, got allowed=%v why=%q", allowed, why)
-	}
-	// 只读工具忽略覆盖,直接放行
-	ro := &Tool{Name: "read", ReadOnly: true}
-	allowed, why = a.permissionDecide(ro, Settings{PermissionMode: "auto", ToolPermissions: map[string]string{"read": "ask"}}, "c4")
-	if !allowed || why != "" {
-		t.Fatalf("readonly should allow, got allowed=%v why=%q", allowed, why)
-	}
-}
-
 // 验证思考强度按模型名注入:各档位对应不同请求体参数;纯推理/未知/Claude 不注入
 func TestThinkingParamFor(t *testing.T) {
 	// qwen3.8:始终开启思考,reasoning_effort 只接受 low/medium/xhigh → off 不注入

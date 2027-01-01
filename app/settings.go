@@ -96,10 +96,9 @@ type Settings struct {
 	// 写入数据目录 logs\perf-*.jsonl;流畅时日志几乎不增长
 	DisablePerfLog bool `json:"disablePerfLog"`
 	/* ---- agent 能力(对话自身即 agent,无独立 agent 定义) ---- */
-	PermissionMode  string            `json:"permissionMode"`  // 工具权限模式:"auto" | "ask" | "yolo"
-	ToolPermissions map[string]string `json:"toolPermissions"` // 单工具权限覆盖:工具名 → "auto" | "ask"(仅写工具生效)
-	DisabledTools   []string          `json:"disabledTools"`   // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
-	OCREnabled      bool              `json:"ocrEnabled"`      // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
+	PermissionMode string   `json:"permissionMode"` // 工具权限模式:"auto" | "ask" | "yolo"
+	DisabledTools  []string `json:"disabledTools"`  // 禁用的工具名列表(内置名或 mcp__server__tool 全名)
+	OCREnabled     bool     `json:"ocrEnabled"`     // 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包)
 	// 同一主对话允许的协同 agent 数上限(0 = 关闭协同 agent 派单;默认 5)。
 	// 只限制「未销毁且未完成」的 agent;超出时 agent_spawn 报错并带回该上限。
 	CollabMaxAgents int `json:"collabMaxAgents"`
@@ -177,7 +176,6 @@ func defaultSettings() Settings {
 		VisionModels:      []string{},
 		CodeCollapsed:     true,
 		PermissionMode:    "ask", // 默认仅工作区只读
-		ToolPermissions:   map[string]string{},
 		DisabledTools:     []string{},
 		OCREnabled:        false, // OCR 默认关闭,且需另行下载引擎与模型
 		CollabMaxAgents:   collabDefaultMaxAgents,
@@ -189,8 +187,7 @@ func defaultSettings() Settings {
 }
 
 // legacyToolRename 工具改名迁移表:旧内置工具名 → 新名。
-// 读取设置时把 ToolPermissions / DisabledTools 中的旧名替换为新名,
-// 保证用户已有的单工具权限与禁用配置在工具改名后不失效。
+// 读取设置时迁移 DisabledTools 中的旧名，保留工具禁用状态。
 // 后续工具改名时在此追加一行即可(与各 dev/tool-rename-* 分支同步)。
 var legacyToolRename = map[string]string{
 	"list_dir":        "ls",
@@ -208,14 +205,6 @@ func migrateLegacyToolNames(cfg *Settings) {
 	if len(legacyToolRename) == 0 {
 		return
 	}
-	for k, v := range cfg.ToolPermissions {
-		if nk, ok := legacyToolRename[k]; ok {
-			delete(cfg.ToolPermissions, k)
-			if _, exists := cfg.ToolPermissions[nk]; !exists {
-				cfg.ToolPermissions[nk] = v
-			}
-		}
-	}
 	for i, n := range cfg.DisabledTools {
 		if nk, ok := legacyToolRename[n]; ok {
 			cfg.DisabledTools[i] = nk
@@ -230,14 +219,6 @@ func normalizeAgentSettings(cfg *Settings) {
 	case "auto", "yolo":
 	default:
 		cfg.PermissionMode = "ask"
-	}
-	if cfg.ToolPermissions == nil {
-		cfg.ToolPermissions = map[string]string{}
-	}
-	for k, v := range cfg.ToolPermissions {
-		if v != "auto" && v != "ask" {
-			delete(cfg.ToolPermissions, k)
-		}
 	}
 	if cfg.DisabledTools == nil {
 		cfg.DisabledTools = []string{}
@@ -474,13 +455,6 @@ func cloneSettings(s Settings) Settings {
 			m[k] = v
 		}
 		c.ModelContexts = m
-	}
-	if s.ToolPermissions != nil {
-		m := make(map[string]string, len(s.ToolPermissions))
-		for k, v := range s.ToolPermissions {
-			m[k] = v
-		}
-		c.ToolPermissions = m
 	}
 	if s.MCPServers != nil {
 		servers := make([]MCPServerConfig, len(s.MCPServers))

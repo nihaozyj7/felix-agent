@@ -49,7 +49,6 @@ export const DEFAULT_SETTINGS: Settings = {
   disableCtxLog: false,
   disablePerfLog: false,
   permissionMode: 'ask',
-  toolPermissions: {},
   disabledTools: [],
   ocrEnabled: false,
   collabMaxAgents: 5,
@@ -148,7 +147,6 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   }
   /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
   if (base.permissionMode !== 'auto' && base.permissionMode !== 'yolo') base.permissionMode = 'ask';
-  if (!base.toolPermissions) base.toolPermissions = {};
   if (!base.disabledTools) base.disabledTools = [];
   if (typeof base.ocrEnabled !== 'boolean') base.ocrEnabled = false;
   /* 协同 agent 数上限:0 = 关闭派单;负数/非数字回退默认 5,超过满档收拢到满档(与设置滑杆一致) */
