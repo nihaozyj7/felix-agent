@@ -1,6 +1,7 @@
 # Felix
 
-![image](.assets\image.png)
+<img width="1311" height="833" alt="image" src="https://github.com/user-attachments/assets/ef51a050-f2b4-4db0-9d2a-051b08979c09" />
+
 Felix 是一款 Windows 桌面 AI 助手。接入自己的模型 API 后，你可以把一个本地目录交给对话，让模型直接阅读文件、修改代码、运行测试，再根据结果继续处理任务。
 
 每段对话都有自己的工作区。你可以先让模型只读分析，确认方案后再动手，也可以把已记录的文件回退到某次回复时的状态。
