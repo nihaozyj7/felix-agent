@@ -5,16 +5,6 @@ import (
 	"testing"
 )
 
-// parseConfigOptions 把响应里的 configOptions 解出来。
-func parseConfigOptions(t *testing.T, raw json.RawMessage) []SessionConfigOption {
-	t.Helper()
-	var opts []SessionConfigOption
-	if err := json.Unmarshal(raw, &opts); err != nil {
-		t.Fatalf("解析 configOptions 失败: %v (%s)", err, raw)
-	}
-	return opts
-}
-
 // modelOption 取唯一的模型配置项,断言其基本形状。
 func modelOption(t *testing.T, opts []SessionConfigOption) SessionConfigOption {
 	t.Helper()
