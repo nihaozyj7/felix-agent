@@ -672,7 +672,7 @@ onBeforeUnmount(() => {
   <!-- 用户消息 -->
   <div v-if="msg.role === 'user'" class="group flex justify-end max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <div class="with-peek max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
-      <UserAvatar class="absolute top-0 right-3 pointer-events-none" role="img" aria-label="用户" />
+      <UserAvatar perched class="absolute top-0 right-2.5 pointer-events-none" role="img" aria-label="用户" />
       <div class="bubble user min-w-15 max-w-full flex justify-center">
         <div class="min-w-0">{{ msg.text }}<AttachmentLink v-if="msg.images?.length || msg.files?.length" :images="msg.images" :files="msg.files" /></div>
       </div>
