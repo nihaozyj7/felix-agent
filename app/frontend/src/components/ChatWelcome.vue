@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import LogoMark from './LogoMark.vue';
+import welcome from '../assets/felix-welcome.webp';
+import laptop from '../assets/felix-laptop.webp';
 import { FolderIcon } from './icons';
 import { baseNameOf } from '../utils/workspace';
 
@@ -18,8 +19,8 @@ const tip = tips[Math.floor(Math.random() * tips.length)];
 </script>
 
 <template>
-  <section class="flex flex-1 flex-col items-center justify-center px-5 py-8 text-center text-[13px] text-text-secondary">
-    <div class="size-[52px] overflow-hidden rounded-card"><LogoMark /></div>
+  <section class="flex flex-1 flex-col items-center justify-center px-5 py-4 text-center text-[13px] text-text-secondary">
+    <img :src="workspace ? laptop : welcome" alt="Felix" draggable="false" class="h-[clamp(80px,22vh,184px)] max-w-full shrink-0 select-none object-contain" />
     <h2 class="mt-4 max-w-full break-all text-xl font-semibold text-text" :title="workspace || undefined">
       {{ workspace ? `在 ${baseNameOf(workspace)} 中开始工作` : '今天想做点什么？' }}
     </h2>
@@ -37,6 +38,6 @@ const tip = tips[Math.floor(Math.random() * tips.length)];
         </template>
       </div>
     </template>
-    <p class="mt-10 max-w-md text-xs leading-relaxed">💡 {{ tip }}</p>
+    <p class="mt-6 max-w-md text-xs leading-relaxed">💡 {{ tip }}</p>
   </section>
 </template>
