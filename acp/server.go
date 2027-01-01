@@ -2,7 +2,10 @@ package acp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/url"
@@ -37,13 +40,27 @@ type Agent interface {
 	SetModel(ctx context.Context, sessionID, modelID string) (SessionModels, error)
 }
 
-// PromptRequest 归一后的用户输入:文本 + 附件路径。
-// 协议层已经把内容块拆好,agent 侧不用再关心 ACP 的消息结构。
+// PromptRequest 归一后的用户输入:文本 + 附件路径 + 内联图片 + 内嵌文本资源。
+// 协议层已经把内容块拆好(含 base64 解码与上限校验),agent 侧不用再关心 ACP 的消息结构。
 type PromptRequest struct {
 	SessionID string
 	Text      string
-	Files     []string // resource_link 指向的本地文件路径
+	Files     []string         // resource_link 指向的本地文件路径
+	Images    []PromptImage    // image 块(已解码);宿主负责落盘成附件
+	Resources []PromptResource // resource 块的文本内容;宿主负责落盘成附件文件
 }
+
+// prompt 内容块的限制(客户端可控的任意大 JSON,在协议层就要拦住):
+//   - 图片张数与 Felix 单条消息的图片附件上限同口径(见 agent.MaxAttachedImages)
+//   - 单张图片字节上限与 Felix 图片附件上限同口径(20MB)
+//   - 内嵌文本资源按个/按总量限制,避免把整棵代码树塞进一条 prompt
+const (
+	MaxPromptImages        = 4
+	MaxPromptImageBytes    = 20 << 20
+	MaxPromptResources     = 8
+	MaxPromptResourceBytes = 1 << 20
+	MaxPromptResourceTotal = 2 << 20
+)
 
 // Server ACP 服务端:把 JSON-RPC 方法映射到 Agent,并把 Agent 的输出写成协议通知。
 type Server struct {
@@ -80,8 +97,8 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 			AgentCapabilities: AgentCapabilities{
 				// 不实现 session/load、session/resume、authenticate
 				LoadSession: false,
-				// 不接受客户端内联的图片/音频/富资源,只收 text + resource_link
-				PromptCapabilities: PromptCapabilities{},
+				// 接受内联图片(image)与内嵌文本资源(resource.text);音频不支持
+				PromptCapabilities: PromptCapabilities{Image: true, EmbeddedContext: true},
 				// 接客户端下发的 MCP server(stdio 无需声明;这里声明两种远程传输)
 				MCPCapabilities: MCPCapabilities{HTTP: true, SSE: true},
 			},
@@ -97,17 +114,25 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 		if strings.TrimSpace(p.Cwd) == "" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/new 缺少 cwd"}
 		}
+		// 客户端可随 session/new 带初始 configOptions(如模型):先校验形状,建完会话再应用
+		initOpts, rpcErr := parseSessionConfigOptions(p.ConfigOptions)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
 		id, err := s.agent.NewSession(ctx, p)
 		if err != nil {
 			return nil, &RPCError{Code: CodeInternalError, Message: err.Error()}
 		}
+		s.applySessionConfigOptions(ctx, id, initOpts)
 		res := NewSessionResult{SessionID: id}
 		// 模型集合只是「让客户端画个下拉」,取不到不该让建会话失败:
-		// 记日志并省略 models,客户端按「本 agent 不提供模型选择」处理。
+		// 记日志并省略 models / configOptions,客户端按「本 agent 不提供模型选择」处理。
 		if m, err := s.agent.Models(ctx, id); err != nil {
 			log.Printf("ACP session/new: 取模型列表失败(会话照常可用): %v", err)
 		} else if len(m.AvailableModels) > 0 {
 			res.Models = &m
+			// ACP v1 的 configOptions:与旧 models 字段同源同步,新客户端优先用它
+			res.ConfigOptions = modelConfigOptions(m)
 		}
 		return res, nil
 
@@ -122,11 +147,15 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 		if strings.TrimSpace(p.ModelID) == "" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_model 缺少 modelId"}
 		}
-		m, err := s.agent.SetModel(ctx, p.SessionID, p.ModelID)
-		if err != nil {
-			return nil, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+		m, rpcErr := s.setSessionModel(ctx, p.SessionID, p.ModelID)
+		if rpcErr != nil {
+			return nil, rpcErr
 		}
 		return SetModelResult{Models: m}, nil
+
+	case "session/set_config_option":
+		// ACP v1 的配置项入口:当前只有 model 一项,复用 Agent.SetModel
+		return s.setConfigOption(ctx, params)
 
 	case "session/prompt":
 		var p struct {
@@ -139,8 +168,17 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 		if strings.TrimSpace(p.SessionID) == "" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/prompt 缺少 sessionId"}
 		}
-		text, files := parsePromptBlocks(p.Prompt)
-		reason, err := s.agent.Prompt(ctx, PromptRequest{SessionID: p.SessionID, Text: text, Files: files}, s)
+		in, err := parsePromptInput(p.Prompt)
+		if err != nil {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/prompt 内容块无效: " + err.Error()}
+		}
+		reason, err := s.agent.Prompt(ctx, PromptRequest{
+			SessionID: p.SessionID,
+			Text:      in.Text,
+			Files:     in.Files,
+			Images:    in.Images,
+			Resources: in.Resources,
+		}, s)
 		if err != nil {
 			if err == ErrCancelled || ctx.Err() != nil {
 				return PromptResult{StopReason: StopCancelled}, nil
@@ -201,12 +239,22 @@ func (s *Server) RequestPermission(ctx context.Context, params RequestPermission
 
 /* ---------------- prompt 内容块归一 ---------------- */
 
-// parsePromptBlocks 把客户端的 prompt 内容块拆成「文本 + 本地文件路径」。
-// 我们只声明支持 text 与 resource_link;其余类型(image / audio / 内联 resource)
-// 按协议客户端本不该发,收到就忽略,不猜语义。
-func parsePromptBlocks(blocks []contentBlock) (text string, files []string) {
+// promptInput prompt 内容块归一后的结果。
+type promptInput struct {
+	Text      string
+	Files     []string
+	Images    []PromptImage
+	Resources []PromptResource
+}
+
+// parsePromptInput 把客户端的 prompt 内容块拆成文本、文件路径、内联图片与内嵌文本资源。
+// 声明支持 text / resource_link / image / resource(仅文本);audio 等其余类型忽略。
+// 声明支持的类型块如果超限或格式不对直接报错:不静默丢掉用户发来的图片/文本。
+func parsePromptInput(blocks []contentBlock) (promptInput, error) {
+	var in promptInput
 	parts := make([]string, 0, len(blocks))
-	for _, b := range blocks {
+	resourceTotal := 0
+	for i, b := range blocks {
 		switch b.Type {
 		case "text":
 			if strings.TrimSpace(b.Text) != "" {
@@ -214,11 +262,83 @@ func parsePromptBlocks(blocks []contentBlock) (text string, files []string) {
 			}
 		case "resource_link":
 			if p := fileURIToPath(b.URI); p != "" {
-				files = append(files, p)
+				in.Files = append(in.Files, p)
 			}
+		case "image":
+			img, err := decodePromptImage(b)
+			if err != nil {
+				return promptInput{}, fmt.Errorf("第 %d 个内容块: %w", i+1, err)
+			}
+			if len(in.Images) >= MaxPromptImages {
+				return promptInput{}, fmt.Errorf("图片最多 %d 张", MaxPromptImages)
+			}
+			in.Images = append(in.Images, img)
+		case "resource":
+			res, ok, err := parsePromptResource(b)
+			if err != nil {
+				return promptInput{}, fmt.Errorf("第 %d 个内容块: %w", i+1, err)
+			}
+			if !ok {
+				continue
+			}
+			if len(in.Resources) >= MaxPromptResources {
+				return promptInput{}, fmt.Errorf("内嵌文本资源最多 %d 个", MaxPromptResources)
+			}
+			resourceTotal += len(res.Text)
+			if resourceTotal > MaxPromptResourceTotal {
+				return promptInput{}, fmt.Errorf("内嵌文本资源总量超过 %dKB 上限", MaxPromptResourceTotal>>10)
+			}
+			in.Resources = append(in.Resources, res)
 		}
 	}
-	return strings.Join(parts, "\n\n"), files
+	in.Text = strings.Join(parts, "\n\n")
+	return in, nil
+}
+
+// decodePromptImage 解码一个 image 块:校验 mimeType、base64 解码大小与字节上限。
+// 先按 base64 长度预判再解码,避免一个几十 MB 的非法字符串先 Decode 再拒。
+func decodePromptImage(b contentBlock) (PromptImage, error) {
+	mime := strings.ToLower(strings.TrimSpace(b.MimeType))
+	if !strings.HasPrefix(mime, "image/") {
+		return PromptImage{}, fmt.Errorf("不支持的图片类型 %q", b.MimeType)
+	}
+	data := strings.TrimSpace(b.Data)
+	if data == "" {
+		return PromptImage{}, errors.New("图片缺少 base64 data")
+	}
+	if len(data) > base64.StdEncoding.EncodedLen(MaxPromptImageBytes)+4 {
+		return PromptImage{}, fmt.Errorf("图片超过 %dMB 上限", MaxPromptImageBytes>>20)
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return PromptImage{}, errors.New("图片 base64 解码失败")
+	}
+	if len(raw) == 0 {
+		return PromptImage{}, errors.New("图片内容为空")
+	}
+	if len(raw) > MaxPromptImageBytes {
+		return PromptImage{}, fmt.Errorf("图片超过 %dMB 上限", MaxPromptImageBytes>>20)
+	}
+	return PromptImage{MimeType: mime, Data: raw}, nil
+}
+
+// parsePromptResource 解析一个 resource 块。只接受内嵌文本(text);
+// 空资源(无 text 无 blob)返回 ok=false 忽略,二进制 blob 报错。
+func parsePromptResource(b contentBlock) (PromptResource, bool, error) {
+	if b.Resource == nil {
+		return PromptResource{}, false, errors.New("resource 块缺少 resource 字段")
+	}
+	r := b.Resource
+	if strings.TrimSpace(r.Text) == "" {
+		if strings.TrimSpace(r.Blob) != "" {
+			return PromptResource{}, false, errors.New("内嵌资源只支持文本,不支持二进制 blob")
+		}
+		return PromptResource{}, false, nil
+	}
+	if len(r.Text) > MaxPromptResourceBytes {
+		return PromptResource{}, false, fmt.Errorf("内嵌文本资源超过 %dKB 上限", MaxPromptResourceBytes>>10)
+	}
+	return PromptResource{URI: r.URI, MimeType: r.MimeType, Text: r.Text}, true, nil
 }
 
 // fileURIToPath 把 resource_link 的 uri 还原成本地绝对路径。

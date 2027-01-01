@@ -3,7 +3,7 @@ package main
 /* ================= ACP 宿主桥测试 =================
  *
  * 覆盖:--acp 入口判定、一轮 prompt 的完整链路(session/new → prompt → 通知 → stopReason)、
- * 多轮历史回传、工具授权走 request_permission(客户端不支持时放行)、工作区登记、表单降级。
+ * 多轮历史回传、工具授权走 request_permission(客户端不支持时拒绝)、工作区登记、表单降级。
  * 客户端一侧用内存管道手写协议帧,和真实编辑器走同一条代码路径。
  */
 
@@ -335,8 +335,8 @@ func TestACPToolPermissionAllow(t *testing.T) {
 	}
 }
 
-// 客户端不接受授权请求(-32601)→ 放行,任务继续跑完。
-func TestACPToolPermissionUnsupportedAllows(t *testing.T) {
+// 客户端不接受授权请求(-32601)→ 拒绝执行。
+func TestACPToolPermissionUnsupportedDenies(t *testing.T) {
 	srv := newAgentMock(t, [][]string{
 		{
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":"{\"path\":\"out.txt\",\"content\":\"hi\"}"}}]}}]}`,
@@ -359,8 +359,8 @@ func TestACPToolPermissionUnsupportedAllows(t *testing.T) {
 	if stop != acp.StopEndTurn {
 		t.Errorf("stopReason = %q", stop)
 	}
-	if _, err := os.Stat(filepath.Join(project, "out.txt")); err != nil {
-		t.Errorf("客户端不支持授权时应放行,但文件没写出: %v", err)
+	if _, err := os.Stat(filepath.Join(project, "out.txt")); !os.IsNotExist(err) {
+		t.Errorf("客户端不支持授权时不应写文件: %v", err)
 	}
 }
 
@@ -448,9 +448,47 @@ func TestACPRollbackRemovesFailedAttemptText(t *testing.T) {
 		}
 	}
 	s.mu.Lock()
-	got := s.lastAssistant
+	got := s.assistantTextLocked()
 	s.mu.Unlock()
 	if got != "成功正文" {
 		t.Fatalf("回滚后正文 = %q, want 成功正文", got)
+	}
+}
+
+func TestACPBackpressureKeepsTerminal(t *testing.T) {
+	h := newACPHost(nil)
+	h.addSink("r")
+	defer h.removeSink("r")
+	ch := h.sinkFor("r").events
+	for i := 0; i < cap(ch); i++ {
+		h.dispatch(StreamEvent{RequestId: "r", Kind: "text_delta"})
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); h.dispatch(StreamEvent{RequestId: "r", Kind: "done"}) }()
+	for i := 0; i < cap(ch); i++ {
+		<-ch
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("终态发送阻塞")
+	}
+	select {
+	case ev := <-ch:
+		if ev.Kind != "done" {
+			t.Fatal(ev.Kind)
+		}
+	default:
+		t.Fatal("丢失终态")
+	}
+}
+
+func TestACPForcedPermissionIgnoresToolGrant(t *testing.T) {
+	h := newACPHost(nil)
+	h.sessions["s"] = &acpSession{allow: map[string]bool{"write": true}}
+	for _, reason := range []string{"outside", "always"} {
+		if h.askTool(context.Background(), StreamEvent{ConvId: "s", PermissionReason: reason}, "write", "{}") {
+			t.Fatal(reason)
+		}
 	}
 }

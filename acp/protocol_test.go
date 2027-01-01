@@ -186,7 +186,7 @@ func (f *fakeAgent) lastPrompt() PromptRequest {
 
 /* ---------------- 用例 ---------------- */
 
-// initialize 必须回协议版本、能力声明(图像/音频/内联资源全部 false)与身份信息。
+// initialize 必须回协议版本、能力声明(接受内联图片与内嵌文本资源、不接受音频)与身份信息。
 func TestInitializeCapabilities(t *testing.T) {
 	h := newHarness(t, &fakeAgent{})
 	resp, _ := h.call(0, "initialize", map[string]any{"protocolVersion": 1})
@@ -207,9 +207,9 @@ func TestInitializeCapabilities(t *testing.T) {
 	if res.AgentCapabilities.LoadSession {
 		t.Error("loadSession 不应为 true(本实现不支持 session/load)")
 	}
-	if res.AgentCapabilities.PromptCapabilities.Image || res.AgentCapabilities.PromptCapabilities.Audio ||
-		res.AgentCapabilities.PromptCapabilities.EmbeddedContext {
-		t.Errorf("promptCapabilities 应全为 false, got %+v", res.AgentCapabilities.PromptCapabilities)
+	pc := res.AgentCapabilities.PromptCapabilities
+	if !pc.Image || !pc.EmbeddedContext || pc.Audio {
+		t.Errorf("promptCapabilities 应支持 image+embeddedContext、不支持 audio, got %+v", pc)
 	}
 	// 客户端下发 MCP server 的能力已实现:两种远程传输都要声明,否则客户端不会下发
 	if !res.AgentCapabilities.MCPCapabilities.HTTP || !res.AgentCapabilities.MCPCapabilities.SSE {
@@ -474,21 +474,28 @@ func TestFileURIToPath(t *testing.T) {
 	}
 }
 
-// parsePromptBlocks:多个文本块合并、不支持的类型忽略。
+// parsePromptInput:多个文本块合并、resource_link 还原路径、未知类型忽略。
 func TestParsePromptBlocks(t *testing.T) {
-	text, files := parsePromptBlocks([]contentBlock{
+	in, err := parsePromptInput([]contentBlock{
 		{Type: "text", Text: "第一段"},
-		{Type: "image", URI: "file:///C:/a.png"},
+		{Type: "audio", Data: "AAAA"},
 		{Type: "text", Text: "   "},
+		{Type: "resource_link", URI: "file:///C:/work/a.go"},
 		{Type: "text", Text: "第二段"},
 	})
-	if text != "第一段\n\n第二段" {
-		t.Errorf("text = %q", text)
+	if err != nil {
+		t.Fatalf("parsePromptInput 报错: %v", err)
 	}
-	if len(files) != 0 {
-		t.Errorf("files = %v, want 空(图片未声明支持,忽略)", files)
+	if in.Text != "第一段\n\n第二段" {
+		t.Errorf("text = %q", in.Text)
 	}
-	if !strings.Contains(text, "第二段") {
+	if !strings.Contains(in.Text, "第二段") {
 		t.Error("缺第二段文本")
+	}
+	if len(in.Files) != 1 || in.Files[0] != "C:/work/a.go" {
+		t.Errorf("files = %v, want [C:/work/a.go]", in.Files)
+	}
+	if len(in.Images) != 0 || len(in.Resources) != 0 {
+		t.Errorf("不应解出图片/资源: %+v %+v", in.Images, in.Resources)
 	}
 }

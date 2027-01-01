@@ -16,7 +16,8 @@ type Implementation struct {
 	Version string `json:"version"`
 }
 
-// PromptCapabilities agent 接受哪几类 prompt 内容(本实现只接受文本 + 文件链接)。
+// PromptCapabilities agent 接受哪几类 prompt 内容(本实现接受文本 + 文件链接 +
+// 内联图片 + 内嵌文本资源;音频不支持)。
 type PromptCapabilities struct {
 	Image           bool `json:"image"`
 	Audio           bool `json:"audio"`
@@ -75,8 +76,9 @@ type MCPServer struct {
 // McpServers 是客户端随会话下发的 server:与 Felix 自己设置里的 server 合并使用
 // (同名时以用户设置里的为准),不写入 settings.json。
 type NewSessionParams struct {
-	Cwd        string      `json:"cwd"`
-	McpServers []MCPServer `json:"mcpServers,omitempty"`
+	ConfigOptions json.RawMessage `json:"configOptions,omitempty"`
+	Cwd           string          `json:"cwd"`
+	McpServers    []MCPServer     `json:"mcpServers,omitempty"`
 }
 
 // ModelInfo 一个可选模型(协议 ModelInfo)。
@@ -97,8 +99,9 @@ type SessionModels struct {
 // NewSessionResult session/new 的响应。
 // Models 省略表示本 agent 不提供模型选择(客户端据此决定要不要画模型下拉)。
 type NewSessionResult struct {
-	SessionID string         `json:"sessionId"`
-	Models    *SessionModels `json:"models,omitempty"`
+	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
+	SessionID     string                `json:"sessionId"`
+	Models        *SessionModels        `json:"models,omitempty"`
 }
 
 // SetModelParams session/set_model 的请求参数。
@@ -134,13 +137,46 @@ const (
 
 /* ---------------- prompt 内容块(客户端 → agent) ---------------- */
 
-// contentBlock prompt 数组里的一项。只区分我们支持的两类:
-// text(text)与 resource_link(uri 指向本地文件)。
+// contentBlock prompt 数组里的一项。本实现解析四类:
+//   - text(text)
+//   - resource_link(uri 指向本地文件)
+//   - image(data 为 base64 图片字节 + mimeType)
+//   - resource(内嵌文本资源,见 embeddedResource)
+//
+// audio 等其它类型不声明支持,收到即忽略。
 type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	URI  string `json:"uri,omitempty"`
-	Name string `json:"name,omitempty"`
+	Type     string            `json:"type"`
+	Text     string            `json:"text,omitempty"`
+	URI      string            `json:"uri,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	MimeType string            `json:"mimeType,omitempty"`
+	Data     string            `json:"data,omitempty"`
+	Resource *embeddedResource `json:"resource,omitempty"`
+}
+
+// embeddedResource resource 块里的内嵌资源(协议 ResourceContents)。
+// 本实现只支持内嵌文本(text);blob(二进制)拒绝并报错。
+type embeddedResource struct {
+	URI      string `json:"uri,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     string `json:"blob,omitempty"`
+}
+
+// PromptImage prompt 内联图片块(image)解码后的结果。
+// 协议里图片是 base64 的 data + mimeType;解码与上限校验在协议层做完,
+// 宿主只拿到字节与类型(落盘成对话附件,见根包 acp_input.go)。
+type PromptImage struct {
+	MimeType string
+	Data     []byte
+}
+
+// PromptResource prompt 内嵌文本资源块(resource)归一后的结果。
+// 只在 text 非空时产生;宿主把它落成附件文件,走与 GUI 附件相同的路径清单。
+type PromptResource struct {
+	URI      string
+	MimeType string
+	Text     string
 }
 
 /* ---------------- session/update 载荷(agent → 客户端) ---------------- */

@@ -907,7 +907,8 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 				allowed = host.AskTool(ctx, StreamEvent{
-					Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
+					PermissionReason: why,
+					Kind:             "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
 				}, toolName, tc.Function.Arguments)
 			}
 			if !allowed {
