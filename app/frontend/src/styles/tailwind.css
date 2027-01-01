@@ -577,8 +577,6 @@
     @apply bg-status text-white;
     border-bottom-right-radius: 4px;
   }
-  .bubble.user .attachment-link { text-decoration: underline; text-underline-offset: 0.2em; }
-  .bubble.user .attachment-link:hover { @apply bg-white/15; }
   .bubble.ai {
     @apply bg-weak-card border border-transparent;
     border-bottom-left-radius: 4px;

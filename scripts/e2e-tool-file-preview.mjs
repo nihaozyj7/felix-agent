@@ -162,7 +162,7 @@ const injectJS = `(async () => {
     if (!stop && document.body.innerText.includes('文件都读完了')) { done = true; break; }
   }
   LOG('round-done ' + done);
-  const link = document.querySelector('.bubble.user .attachment-link');
+  const link = document.querySelector('.user-message-head .attachment-link');
   const list = () => document.querySelector('.attachment-list');
   link?.click();
   await waitUI(() => list());

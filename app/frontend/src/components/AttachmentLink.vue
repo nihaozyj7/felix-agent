@@ -16,5 +16,5 @@ function show() {
 
 <template>
   <button v-if="count" type="button" class="attachment-link whitespace-nowrap font-medium hover:underline underline-offset-4 rounded-xs"
-    title="查看全部附件" aria-haspopup="dialog" @click.stop="show" @keydown.enter.stop>【{{ count }}个附件】</button>
+    title="查看全部附件" aria-haspopup="dialog" @click.stop="show" @keydown.enter.stop><slot />【{{ count }}个附件】</button>
 </template>

@@ -11,6 +11,7 @@ import { formatDuration, formatHms, replyElapsedMs } from '../utils/duration';
 import { SHOW_FILES_TOOL, legacyToSegments, segmentsToFullText } from '../streamModel';
 import {
   AlertIcon,
+  AttachIcon,
   CheckIcon,
   CopyIcon,
   EditIcon,
@@ -672,9 +673,15 @@ onBeforeUnmount(() => {
   <!-- 用户消息 -->
   <div v-if="msg.role === 'user'" class="group flex justify-end max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <div class="with-peek max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
-      <UserAvatar perched class="absolute top-0 right-2.5 pointer-events-none" role="img" aria-label="用户" />
-      <div class="bubble user min-w-15 max-w-full flex justify-center">
-        <div class="min-w-0">{{ msg.text }}<AttachmentLink v-if="msg.images?.length || msg.files?.length" :images="msg.images" :files="msg.files" /></div>
+      <div class="user-message-head absolute top-0 right-2.5 flex items-center gap-1.5">
+        <AttachmentLink v-if="msg.images?.length || msg.files?.length" :images="msg.images" :files="msg.files"
+          class="inline-flex items-center h-6 pl-1.5 text-xs text-status hover:bg-hover-overlay">
+          <AttachIcon aria-hidden="true" />
+        </AttachmentLink>
+        <UserAvatar perched class="pointer-events-none" role="img" aria-label="用户" />
+      </div>
+      <div v-if="hasVisibleText(msg.text)" class="bubble user min-w-15 max-w-full flex justify-center">
+        <div class="min-w-0">{{ msg.text }}</div>
       </div>
       <div class="flex items-center gap-2 px-1 self-start">
         <span
