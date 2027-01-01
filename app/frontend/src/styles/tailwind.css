@@ -586,7 +586,8 @@
     overflow-wrap: anywhere;
   }
   .bubble.user {
-    @apply bg-transparent p-0 text-left text-text max-w-full;
+    @apply bg-status text-white text-left max-w-full;
+    border-bottom-right-radius: 4px;
   }
   /* ---- 用户消息附图(气泡上方的缩略图栅格) ---- */
   .msg-thumbs {
