@@ -630,6 +630,7 @@
     @apply font-mono text-xs px-1 py-px rounded-xs bg-default text-status;
   }
   .bubble pre {
+    @apply w-fit max-w-full;
     @apply my-2 px-[11px] py-2.5 bg-default border border-border rounded overflow-x-auto text-xs leading-normal font-mono text-text;
   }
   .bubble pre:last-child { @apply mb-0; }
@@ -1621,10 +1622,11 @@
    * 块内工具条更窄更矮,视觉层级倒挂(用户反馈)。现在横向与工具条同款出血(-mx + px
    * 相抵,图标仍与正文左缘严格对齐、净内收 2px 不变),上下内边距加到 5px,高一档。 */
   .process-fold {
+    @apply w-fit max-w-full self-start;
     margin-inline: -6px;
     padding-inline: 6px;
     /* 上下内边距 5px(块内工具条是 4px):整行约 27px。两态尺寸仍然严格一致,
-     * 可点区域覆盖整行宽度,点击手感不变。 */
+     * 点击区域随内容宽度收放。 */
     padding-top: 5px;
     padding-bottom: 5px;
     /* 这里刻意不写任何两态不同的外边距:收起态原先用 margin-top:-3px 把入口拉进卡片内边距
@@ -1641,7 +1643,7 @@
   /* 入口与下方正文的间距:见 theme.css 里「过程折叠入口下方的首段正文」那条——
    * 段落 margin 的唯一生效点在那边(@layer 之外),写在这层里压不过它。 */
   .process-fold .process-fold-text {
-    @apply flex-none whitespace-nowrap;
+    @apply min-w-0 text-left whitespace-normal;
   }
   /* 箭头语义与块内工具条相反:收起态朝下(点开往下长),展开态朝上(点它收回) */
   .process-fold .round-tools-chevron { transform: rotate(0deg); }
@@ -1778,7 +1780,7 @@
   .read-file-err { @apply mt-1 text-[11px] text-error; }
 
   /* ---- 代码块(CodeBlock:标题栏/复制/折叠引导/行号) ---- */
-  .codeblock {
+  .codeblock { @apply w-fit max-w-full;
     @apply my-2 border border-border rounded-md bg-default overflow-hidden;
   }
   .code-head {
