@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { useViewerKeys } from './keys';
+import ViewerShell from './ViewerShell.vue';
 import { computed, ref, onBeforeUnmount, onMounted } from 'vue';
-import { CloseIcon } from '../components/icons';
-import Portal from '../components/Portal.vue';
 
 const props = defineProps<{
   title: string;
@@ -124,54 +122,35 @@ async function refresh() {
  *    实现替换,保证保存等流程走完(数据仅保留在本次预览会话内)。 */
 const doc = computed(() => (props.html !== undefined ? injectStorageShim(refreshed.value ?? props.html) : undefined));
 
-/* Esc 关闭本预览层(遮罩只有 v-dismiss;焦点在 iframe 里时事件不会冒到 window,
- * 那条路径仍靠遮罩点击或右上角关闭按钮) */
-const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') props.onClose();
-};
-useViewerKeys(onKey);
 </script>
 
 <template>
-  <Portal>
-    <div class="overlay z-[100]" v-dismiss="onClose">
-      <div class="fixed flex flex-col bg-white rounded-modal preview-shell shadow-xl overflow-hidden" style="top: calc(var(--titlebar-h, 42px) + 20px); right: 20px; bottom: 20px; left: 20px" @click.stop>
-        <div class="flex-none flex items-center justify-between gap-2 h-11 px-2 pl-3.5 bg-bg border-b border-border text-sm font-semibold">
-          <span class="truncate">{{ title }}</span>
-          <div class="flex-1"></div>
-          <button class="btn-outline shrink-0" :disabled="busy" title="重新加载并清空内存数据和日志" @click="refresh">刷新</button>
-          <button class="btn-outline" :aria-pressed="panel === 'data'" @click="panel = panel === 'data' ? null : 'data'">Data</button>
-          <button class="btn-outline shrink-0" :aria-pressed="panel === 'console'" @click="panel = panel === 'console' ? null : 'console'">控制台</button>
-          <button class="icon-btn" aria-label="关闭预览" @click="onClose">
-            <CloseIcon />
-          </button>
-        </div>
-        <iframe
-          ref="frame" :key="revision"
-          class="flex-1 min-h-0 w-full border-none bg-white"
-          sandbox="allow-scripts allow-modals allow-downloads allow-forms"
-          :src="src"
-          :srcdoc="src ? undefined : doc"
-          title="HTML 预览"
-        />
-        <section v-if="panel" class="h-1/3 flex flex-col bg-bg text-text border-t border-border text-xs">
-          <header class="flex items-center justify-between px-4 py-2 border-b border-border">
-            <span>{{ panel === 'data' ? '内存存储 · 刷新或关闭后清空（最多显示 256K 字符）' : '控制台 · 最近 300 条' }}</span>
-            <button v-if="panel === 'console'" @click="logs = []">清空日志</button>
-          </header>
-          <pre :key="panel" class="flex-1 overflow-auto whitespace-pre-wrap break-all p-4 select-text">{{ panel === 'data' ? data : logs.join('\n') || '暂无输出' }}</pre>
-        </section>
-      </div>
-    </div>
-  </Portal>
+  <ViewerShell :title="title" panel-class="has-height" start-full @close="onClose">
+    <template #actions>
+      <button class="btn-outline shrink-0" :disabled="busy" title="重新加载并清空内存数据和日志" @click="refresh">刷新</button>
+      <button class="btn-outline" :aria-pressed="panel === 'data'" @click="panel = panel === 'data' ? null : 'data'">Data</button>
+      <button class="btn-outline shrink-0" :aria-pressed="panel === 'console'" @click="panel = panel === 'console' ? null : 'console'">控制台</button>
+    </template>
+    <iframe
+      ref="frame" :key="revision"
+      class="flex-1 min-h-0 w-full border-none bg-white"
+      sandbox="allow-scripts allow-modals allow-downloads allow-forms"
+      :src="src"
+      :srcdoc="src ? undefined : doc"
+      title="HTML 预览"
+    />
+    <section v-if="panel" class="h-1/3 flex flex-col bg-bg text-text border-t border-border text-xs">
+      <header class="flex items-center justify-between px-4 py-2 border-b border-border">
+        <span>{{ panel === 'data' ? '内存存储 · 刷新或关闭后清空（最多显示 256K 字符）' : '控制台 · 最近 300 条' }}</span>
+        <button v-if="panel === 'console'" @click="logs = []">清空日志</button>
+      </header>
+      <pre :key="panel" class="flex-1 overflow-auto whitespace-pre-wrap break-all p-4 select-text">{{ panel === 'data' ? data : logs.join('\n') || '暂无输出' }}</pre>
+    </section>
+  </ViewerShell>
 </template>
 
 <style scoped>
-.preview-shell {
-  outline: 1px solid color-mix(in srgb, var(--accent) 65%, var(--border));
-  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 38%, transparent));
-}
-.preview-shell button[aria-pressed="true"] {
+button[aria-pressed="true"] {
   color: var(--accent);
   border-color: currentColor;
 }

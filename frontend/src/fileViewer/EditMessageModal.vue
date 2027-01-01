@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useViewerKeys } from './keys';
+import ViewerShell from './ViewerShell.vue';
 /**
  * 编辑回复内容弹层。
  *
@@ -11,8 +11,6 @@ import { useViewerKeys } from './keys';
  */
 import { computed, ref } from 'vue';
 import TextEditor from './TextEditor.vue';
-import Portal from '../components/Portal.vue';
-import { CloseIcon } from '../components/icons';
 
 const props = defineProps<{
   /** 初始文本(当前回复的正文) */
@@ -39,45 +37,29 @@ const save = () => {
 
 /** Esc 关闭;Ctrl/Cmd + Enter 保存 */
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    close();
-    return;
-  }
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
     save();
   }
 };
 
-useViewerKeys(onKeydown);
 </script>
 
 <template>
-  <Portal>
-    <div class="overlay" v-dismiss="close">
-      <div class="dialog" style="width: min(860px, 92vw); height: min(72vh, 660px)" @click.stop>
-        <div class="dialog-head">
-          <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">编辑回复内容</span>
-          <button class="icon-btn" aria-label="关闭" @click="close">
-            <CloseIcon />
-          </button>
-        </div>
-        <div class="dialog-body">
-          <TextEditor
-            focus-end
-            v-model="draft"
-            class="edit-msg-input scroll"
-            placeholder="回复内容"
-          />
-          <div class="flex items-center gap-2 px-3.5 py-2.5 border-t border-border">
-            <span class="text-[11.5px] text-text-secondary"> {{ chars }} 字 · Ctrl + Enter 保存 · Esc 取消 </span>
-            <div class="flex-1"></div>
-            <button class="btn-outline" @click="close">取消</button>
-            <button class="btn-solid" :disabled="!changed" @click="save">保存</button>
-          </div>
-        </div>
+  <ViewerShell title="编辑回复内容" panel-class="has-height" close-label="关闭" @shortcut="onKeydown" @close="close">
+    <div class="dialog-body">
+      <TextEditor
+        focus-end
+        v-model="draft"
+        class="edit-msg-input scroll"
+        placeholder="回复内容"
+      />
+      <div class="flex items-center gap-2 px-3.5 py-2.5 border-t border-border">
+        <span class="text-[11.5px] text-text-secondary"> {{ chars }} 字 · Ctrl + Enter 保存 · Esc 取消 </span>
+        <div class="flex-1"></div>
+        <button class="btn-outline" @click="close">取消</button>
+        <button class="btn-solid" :disabled="!changed" @click="save">保存</button>
       </div>
     </div>
-  </Portal>
+  </ViewerShell>
 </template>

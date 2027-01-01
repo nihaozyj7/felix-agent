@@ -12,12 +12,11 @@ import sql from 'highlight.js/lib/languages/sql';
 for (const [name, grammar] of Object.entries({ javascript, typescript, python, go, json, xml, css, bash, sql })) hljs.registerLanguage(name, grammar);
 </script>
 <script setup lang="ts">
-import { useViewerKeys } from './keys';
+import ViewerShell from './ViewerShell.vue';
 import { ref, computed } from 'vue';
 import { copyText } from '../utils/clipboard';
-import { CloseIcon, RunIcon, ExpandIcon, CollapseIcon } from '../components/icons';
+import { RunIcon } from '../components/icons';
 import { useViewer } from './session';
-import Portal from '../components/Portal.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -46,13 +45,10 @@ const linesArr = computed(() => props.code.split('\n'));
 const lines = computed(() => linesArr.value.length);
 const chars = computed(() => props.code.length);
 const viewerOpen = ref(false);
-/* 代码查看器全屏(仅切弹层尺寸,见 .dialog.preview-dialog.is-full) */
-const full = ref(false);
 const closeViewer = () => {
   viewerOpen.value = false;
-  full.value = false;
 };
-const { ViewerHost, open, current: previewOpen } = useViewer();
+const { ViewerHost, open } = useViewer();
 const copied = ref(false);
 
 /* 超过 20 行视为折叠:气泡内不显示代码,点击弹出层查看 */
@@ -89,21 +85,6 @@ const codeLineViews = computed(() =>
   ))
 );
 
-/* 全屏查看器 / HTML 预览的 Esc 关闭(两处遮罩都只挂 v-dismiss,缺键盘入口)。
- * 从查看器里点「运行」打开的 HTML 预览在最上层:此时 Esc 交给 HtmlPreview 自己处理,
- * 不能一次把两层一起关掉。 */
-const onKey = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return;
-  if (previewOpen.value || !viewerOpen.value) return;
-  e.preventDefault();
-  /* 全屏时 Esc 先退出全屏,再按一次才关查看器 */
-  if (full.value) {
-    full.value = false;
-    return;
-  }
-  closeViewer();
-};
-useViewerKeys(onKey, viewerOpen);
 </script>
 
 <template>
@@ -154,54 +135,35 @@ useViewerKeys(onKey, viewerOpen);
     </div>
   </figure>
 
-  <Portal v-if="viewerOpen">
-    <div class="overlay" v-dismiss="closeViewer">
-      <div class="dialog code-viewer preview-dialog" :class="{ 'is-full': full }" @click.stop>
-        <div class="dialog-head">
-          <span>{{ lang || 'code' }} · {{ lines }} 行 · {{ chars }} 字</span>
-          <div style="display: flex; align-items: center; gap: 4px">
-            <button
-              v-if="isHtmlLang(lang)"
-              class="code-copy"
-              @click="handleRun"
-              title="运行并预览 HTML"
-              aria-label="运行并预览 HTML"
-            >
-              <RunIcon />
-              运行
-            </button>
-            <button
-              class="code-copy"
-              :class="{ copied }"
-              @click="handleCopy"
-              :title="copied ? '已复制' : '复制代码'"
-              :aria-label="copied ? '已复制' : '复制代码'"
-            >
-              {{ copied ? '已复制' : '复制' }}
-            </button>
-            <button
-              class="icon-btn"
-              :title="full ? '退出全屏' : '全屏预览'"
-              :aria-label="full ? '退出全屏' : '全屏预览'"
-              @click="full = !full"
-            >
-              <CollapseIcon v-if="full" />
-              <ExpandIcon v-else />
-            </button>
-            <button class="icon-btn" aria-label="关闭" @click="closeViewer">
-              <CloseIcon />
-            </button>
-          </div>
-        </div>
-        <div class="code-viewer-body scroll">
-          <div v-for="ln in codeLineViews" :key="ln.no" class="code-line">
-            <span class="ln">{{ ln.no }}</span>
-            <span v-if="ln.html" class="lc" v-html="ln.html" /><span v-else class="lc">{{ ln.text }}</span>
-          </div>
-        </div>
+  <ViewerShell v-if="viewerOpen" panel-class="code-viewer" :title="`${lang || 'code'} · ${lines} 行 · ${chars} 字`" close-label="关闭" @close="closeViewer">
+    <template #actions>
+      <button
+        v-if="isHtmlLang(lang)"
+        class="code-copy"
+        @click="handleRun"
+        title="运行并预览 HTML"
+        aria-label="运行并预览 HTML"
+      >
+        <RunIcon />
+        运行
+      </button>
+      <button
+        class="code-copy"
+        :class="{ copied }"
+        @click="handleCopy"
+        :title="copied ? '已复制' : '复制代码'"
+        :aria-label="copied ? '已复制' : '复制代码'"
+      >
+        {{ copied ? '已复制' : '复制' }}
+      </button>
+    </template>
+    <div class="code-viewer-body scroll">
+      <div v-for="ln in codeLineViews" :key="ln.no" class="code-line">
+        <span class="ln">{{ ln.no }}</span>
+        <span v-if="ln.html" class="lc" v-html="ln.html" /><span v-else class="lc">{{ ln.text }}</span>
       </div>
     </div>
-  </Portal>
+  </ViewerShell>
 
   <ViewerHost />
 </template>

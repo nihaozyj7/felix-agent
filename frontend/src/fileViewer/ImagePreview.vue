@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { useViewerKeys } from './keys';
+import ViewerShell from './ViewerShell.vue';
 import RevealButton from './RevealButton.vue';
 import { ref, computed, onMounted } from 'vue';
-import { CloseIcon, ExpandIcon, CollapseIcon } from '../components/icons';
-import Portal from '../components/Portal.vue';
 
 /**
  * 图片预览层(轻量 lightbox)。
@@ -66,56 +64,24 @@ async function openExternal(): Promise<void> {
 }
 
 const canOpen = computed(() => !!props.path);
-/* 全屏预览:仅切弹层尺寸(见 .dialog.preview-dialog.is-full),图片随弹层放大 */
-const full = ref(false);
-
-/* Esc:全屏时先退出全屏,再按一次才关闭 */
-const onKey = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return;
-  if (full.value) {
-    full.value = false;
-    return;
-  }
-  props.onClose();
-};
-useViewerKeys(onKey);
 </script>
 
 <template>
-  <Portal>
-    <div class="overlay" v-dismiss="onClose">
-      <div class="dialog preview-dialog" :class="{ 'is-full': full }" @click.stop>
-        <div class="dialog-head">
-          <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">🖼 {{ title }}</span>
-          <div class="flex-none flex items-center gap-1.5">
-            <button v-if="canOpen" class="btn-outline small" title="用系统默认程序打开这张图片" @click="openExternal">
-              ↗ 打开
-            </button>
-            <RevealButton v-if="path" :path="path" />
-            <button
-              class="icon-btn"
-              :title="full ? '退出全屏' : '全屏预览'"
-              :aria-label="full ? '退出全屏' : '全屏预览'"
-              @click="full = !full"
-            >
-              <CollapseIcon v-if="full" />
-              <ExpandIcon v-else />
-            </button>
-            <button class="icon-btn" aria-label="关闭预览" @click="onClose">
-              <CloseIcon />
-            </button>
-          </div>
-        </div>
-        <div class="dialog-body scroll img-preview-body">
-          <div v-if="state === 'loading'" class="py-12 text-center text-[13px] text-text-secondary">加载中…</div>
-          <div v-else-if="state === 'error'" class="py-12 text-center text-[13px] text-text-secondary">
-            <div>{{ errText }}</div>
-            <button v-if="canOpen" class="btn-outline small mt-3" @click="openExternal">↗ 用默认程序打开</button>
-          </div>
-          <img v-else class="img-preview" :src="url" :alt="title" draggable="false" />
-          <div v-if="openFailed" class="text-[11.5px] text-error text-center pb-2">{{ openFailed }}</div>
-        </div>
+  <ViewerShell :title="`🖼 ${title}`" @close="onClose">
+    <template #actions>
+      <button v-if="canOpen" class="btn-outline small" title="用系统默认程序打开这张图片" @click="openExternal">
+        ↗ 打开
+      </button>
+      <RevealButton v-if="path" :path="path" />
+    </template>
+    <div class="dialog-body scroll img-preview-body">
+      <div v-if="state === 'loading'" class="py-12 text-center text-[13px] text-text-secondary">加载中…</div>
+      <div v-else-if="state === 'error'" class="py-12 text-center text-[13px] text-text-secondary">
+        <div>{{ errText }}</div>
+        <button v-if="canOpen" class="btn-outline small mt-3" @click="openExternal">↗ 用默认程序打开</button>
       </div>
+      <img v-else class="img-preview" :src="url" :alt="title" draggable="false" />
+      <div v-if="openFailed" class="text-[11.5px] text-error text-center pb-2">{{ openFailed }}</div>
     </div>
-  </Portal>
+  </ViewerShell>
 </template>
