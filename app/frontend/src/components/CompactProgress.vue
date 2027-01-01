@@ -11,6 +11,7 @@
  *   - 上下文面板「上下文」tab → inline(不要遮罩与定位外壳)。
  */
 <script setup lang="ts">
+import FelixScene from './FelixScene.vue';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { CompactRunState } from '../types';
 import { useViewportPanel } from '../composables/useViewportPanel';
@@ -122,7 +123,10 @@ const canCancel = computed(() => running.value && props.run.source === 'manual' 
     </div>
 
     <!-- 当前阶段一句话(与下面的过程日志互补:这里是「现在」,日志是「刚刚发生了什么」) -->
-    <div class="text-[11px] leading-5 text-text break-words">{{ run.text || '正在准备压缩…' }}</div>
+    <div class="flex items-center gap-3 text-[11px] leading-5 text-text">
+      <FelixScene v-if="running" scene="pack" class="size-12" />
+      <span class="min-w-0 break-words">{{ run.text || (running ? '正在准备压缩…' : phaseLabel) }}</span>
+    </div>
 
     <!-- 过程日志:每次请求 / 工具调用 / 输出一行,最新的在最上边 -->
     <div class="flex flex-col gap-1">

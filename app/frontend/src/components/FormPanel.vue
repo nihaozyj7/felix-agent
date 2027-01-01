@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import FelixScene from './FelixScene.vue';
 import { BotIcon } from './icons';
 
 /** 条件显示:父题(本表单中更靠前的题)选中 values 里任一值时,该题才出现 */
@@ -371,11 +372,11 @@ onUnmounted(() => {
     <div class="ask-card" :class="{ collapsed }" role="dialog" aria-label="表单提问">
       <!-- ============ 标题栏:点击收起 / 展开 ============ -->
       <div class="ask-head" @click="toggleCollapse">
-        <span class="ask-badge"><BotIcon /></span>
+        <FelixScene scene="ask" class="size-8"><span class="ask-badge"><BotIcon /></span></FelixScene>
         <div class="ask-head-main">
           <span class="ask-title">{{ form.title || '请补充信息' }}</span>
           <span class="ask-sub">
-            <i class="ask-dot" />已暂停生成,等待你的填写
+            <i class="ask-dot" />已暂停生成，等待你填写
           </span>
         </div>
         <div class="ask-chips">

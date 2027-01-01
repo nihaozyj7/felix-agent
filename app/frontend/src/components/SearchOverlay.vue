@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
+import FelixHint from './FelixHint.vue';
 import { SearchIcon, XSmallIcon } from './icons';
 
 /** 一条搜索命中:消息所在对话 + 角色 + 匹配片段(高亮 match) */
@@ -24,6 +25,10 @@ const props = defineProps<{
 }>();
 
 const inputRef = ref<HTMLInputElement | null>(null);
+function broadenSearch() {
+  props.onScope('all');
+  inputRef.value?.focus();
+}
 onMounted(() => inputRef.value?.focus());
 
 /* Esc 关闭 */
@@ -74,8 +79,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     </div>
     <!-- 结果列表 -->
     <div class="flex-1 min-h-0 overflow-y-auto p-1.5 scroll max-h-[420px]">
-      <div v-if="!query.trim()" class="px-3 py-10 text-center text-[13px] text-text-secondary">输入关键词搜索消息内容</div>
-      <div v-else-if="hits.length === 0" class="px-3 py-10 text-center text-[13px] text-text-secondary">没有匹配的消息</div>
+      <FelixHint v-if="!hits.length" scene="search"
+        :title="query.trim() ? '没有匹配的消息' : '想找哪段对话？'"
+        :detail="!query.trim() ? '输入消息里的关键词，比如文件名或报错片段。' : scope === 'all' ? '试试更短的关键词，或去掉标点再搜。' : ''">
+        <button v-if="query.trim() && scope === 'current'" class="mt-1 text-link hover:underline" @click="broadenSearch">在全部对话中搜索 →</button>
+      </FelixHint>
       <template v-else>
         <button
           v-for="h in hits"

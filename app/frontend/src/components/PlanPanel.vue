@@ -9,6 +9,7 @@
  * 夹在视口内——不能写死 absolute right-0:那个按钮不在窗口右端,窄窗口下面板左半截会被裁掉。
  */
 <script setup lang="ts">
+import FelixScene from './FelixScene.vue';
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import type { WailsPlanSnapshot } from '../wails.d';
 import { useViewportPanel } from '../composables/useViewportPanel';
@@ -48,6 +49,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     aria-label="任务面板"
   >
     <div class="flex-none flex items-center gap-2 px-3 py-2 border-b border-border">
+      <FelixScene v-if="!plan.error" :scene="allDone ? 'done' : 'notes'" class="size-8" />
       <span class="text-xs font-semibold">任务面板</span>
       <span class="num mono text-[11px] text-text-secondary">{{ plan.done }}/{{ plan.tasks.length }}</span>
       <span
@@ -85,8 +87,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       </div>
 
       <div v-if="plan.tasks.length === 0" class="px-3 py-8 text-center text-[13px] text-text-secondary">
-        plan.md 里还没有任务条目<br />
-        <span class="text-[11px] opacity-70">模型按「- [ ] R1: 行为 | 验证: … | 依赖: -」登记待办</span>
+        任务清单还是空的<br />
+        <span class="text-xs">试试告诉我：「先列出步骤和验收标准，等我确认再开始。」</span>
       </div>
 
       <div

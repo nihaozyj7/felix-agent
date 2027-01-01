@@ -10,6 +10,7 @@
 import { computed, ref } from 'vue';
 import type { MCPServer, MCPStatus, Settings, Skill } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
+import FelixHint from './FelixHint.vue';
 import {
   EyeIcon, EyeOffIcon, FolderIcon, LayersIcon, SearchIcon, SparkIcon, XSmallIcon,
 } from './icons';
@@ -564,7 +565,9 @@ defineExpose({ handleEsc });
       <div v-if="skillError" class="hint" style="color: var(--error); margin-top: 6px">{{ skillError }}</div>
     </SettingsGroup>
     <SettingsGroup v-show="showSkills" title="已扫描技能" :icon="SparkIcon" note="关闭后不再提供给模型，仍保留在列表中">
-      <div v-if="(skills || []).length === 0" class="mcp-empty">未扫描到技能</div>
+      <FelixHint v-if="!skills?.length" scene="search" title="未扫描到技能" detail="检查技能文件的位置，例如：技能目录 / 我的技能 / SKILL.md。">
+        <button v-if="defaultSkillDir" class="mt-1 text-link hover:underline" @click="onOpenDir(defaultSkillDir)">打开默认技能目录 →</button>
+      </FelixHint>
       <div v-else>
         <div v-for="s in skills" :key="s.name" class="skill-row">
           <span class="skill-icon">

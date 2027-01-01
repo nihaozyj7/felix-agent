@@ -20,6 +20,11 @@ const props = defineProps<{
 const { set, setInput } = useSettingsChange(props);
 
 /* ---- 外观选项 ---- */
+const mascotModes = [
+  { value: 'dynamic', label: '动态' },
+  { value: 'static', label: '静态' },
+  { value: 'off', label: '关闭' },
+] as const;
 const UI_FONT_OPTIONS = [12, 13, 14, 15, 16];
 const BUBBLE_FONT_OPTIONS = [13, 14, 15, 16, 17, 18, 20];
 
@@ -67,6 +72,18 @@ const shortcuts = computed(() => {
           <div class="seg theme-options" role="radiogroup" aria-label="主题">
             <button type="button" :class="{ on: draft.theme === 'dark' }" @click="set('theme', 'dark')"><MoonIcon />深色</button>
             <button type="button" :class="{ on: draft.theme === 'light' }" @click="set('theme', 'light')"><SunIcon />浅色</button>
+          </div>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">
+          Felix 形象<small>用于欢迎页、消息头像和面板提示。关闭后使用原始标志。</small>
+        </div>
+        <div class="setting-ctrl">
+          <div class="seg" role="group" aria-label="Felix 形象">
+            <button v-for="mode in mascotModes" :key="mode.value" type="button"
+              :class="{ on: draft.mascotMode === mode.value }" :aria-pressed="draft.mascotMode === mode.value"
+              @click="set('mascotMode', mode.value)">{{ mode.label }}</button>
           </div>
         </div>
       </div>

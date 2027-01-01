@@ -590,6 +590,7 @@ export interface Settings {
   loopRounds: number;
   loopModel: string;
   theme: 'dark' | 'light';
+  mascotMode: 'dynamic' | 'static' | 'off';
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
   startMode: 'new' | 'last';

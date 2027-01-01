@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   loopRounds: DEFAULT_LOOP_LEVEL.loopRounds,
   loopModel: '',
   theme: 'dark',
+  mascotMode: 'dynamic',
   fontFamily: 'system',
   startMode: 'new',
   uiFontSize: 14,
@@ -75,6 +76,7 @@ export const DEFAULT_SETTINGS: Settings = {
 /** 兜底补全设置,防止旧数据缺字段 */
 export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
+  if (base.mascotMode !== 'static' && base.mascotMode !== 'off') base.mascotMode = 'dynamic';
   if (!base.models) base.models = [];
   /* 过滤空/空白模型名:历史数据或异常写入可能残留空字符串,导致下拉框出现空白选项 */
   base.models = base.models.filter((m) => typeof m === 'string' && m.trim() !== '');

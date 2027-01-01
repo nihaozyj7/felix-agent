@@ -2277,10 +2277,6 @@
   .mcp-ops { @apply flex items-center gap-1.5 flex-none; }
   /* 配置刚变更、正在按最新设置重连时的行内指示(与开关并列,不改变行高) */
   .mcp-busy { @apply flex-none inline-flex items-center; font-size: 0.9em; }
-  .mcp-empty {
-    @apply rounded-ctrl px-4 py-6 text-center text-text-secondary;
-    font-size: 0.9em;
-  }
 
   /* ---- 设置 v2:内置 MCP server(进程内运行,不可删除) ----
    * 不是卡片,而是分组卡片里的若干行:头部行沿用 .mcp-row,参数行与说明按

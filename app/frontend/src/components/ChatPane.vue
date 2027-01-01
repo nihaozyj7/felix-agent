@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { type PermissionMode } from '../utils/permission';
-import { provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
+import { mascotWaitingKey } from '../composables/useMascot';
 import type { AttachMode, ChatMessage, CompactRunState, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
   CheckIcon,
@@ -146,6 +147,7 @@ const props = defineProps<{
   /** 最近的压缩记录(新的在前) */
   onCompactHistory: () => Promise<WailsCompactRecord[]>;
 }>();
+provide(mascotWaitingKey, computed(() => props.toolAsk ? 'approval' : props.formAsk ? 'form' : null));
 provide('referenceDelivery', (path: string) => props.onDropPaths([path]));
 
 /* 上下文弹层:打开时才向后端取三份常驻文件,内容由 ContextPanel 自行读写;
@@ -360,7 +362,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-remove="onRemoveQueued"
     />
     <ChatWelcome :visible="!messages.length" :conv-id="convId" :workspace="workspace"
-      :recent="recentProjects" @choose="onChooseWorkspace">
+      :images="attachments.length" :files="files.length" :recent="recentProjects" @choose="onChooseWorkspace">
       <Composer
         ref="composerRef"
         :welcome="!messages.length"

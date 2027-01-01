@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
+import { ref, computed, inject, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
+import { mascotWaitingKey } from '../composables/useMascot';
 import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
@@ -413,7 +414,13 @@ const showWorkHint = computed(() => {
   const segs = dataSegs.value;
   return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && hasVisibleText(s.text));
 });
-const hintText = computed(() => workHint(props.msg.id));
+const pending = inject(mascotWaitingKey, null);
+const waiting = computed(() => props.msg.streaming ? pending?.value : undefined);
+const hintText = computed(() => {
+  if (waiting.value === 'form') return '等待你补充信息…';
+  if (waiting.value === 'approval') return '等待你确认操作…';
+  return workHint(props.msg.id);
+});
 /** 折叠入口文案:展开/收起两态都用它。
  *  早先展开态改成「收起过程」,两段文案字数不同,入口宽度来回差几十 px、气泡也跟着收放,
  *  展开收起看起来一抖一抖;现在文案与下面的 meta 在两态完全一致,唯一的视觉变化只有箭头翻转
@@ -730,7 +737,7 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <FelixAvatar :streaming="!!msg.streaming" :interrupt="msg.interrupt?.kind" :segments="dataSegs" />
+    <FelixAvatar :streaming="!!msg.streaming" :waiting="!!waiting" :interrupt="msg.interrupt?.kind" :segments="dataSegs" />
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;

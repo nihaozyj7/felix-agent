@@ -12,6 +12,7 @@
 import { RevealButton, TextEditor } from '../fileViewer';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
+import FelixScene from './FelixScene.vue';
 import CompactLog from './CompactLog.vue';
 import { CloseIcon } from './icons';
 import type { CompactRunState } from '../types';
@@ -643,6 +644,7 @@ onBeforeUnmount(() => {
                 class="flex-none w-3 h-3 rounded-full border-2 border-border border-t-status animate-spin"
                 aria-hidden="true"
               ></span>
+              <FelixScene scene="pack" class="size-6" />
               <span class="ctx-live-text">压缩中,请等待 · {{ phaseText }} · 已用 {{ elapsed }}s</span>
               <div class="flex-1"></div>
               <button
@@ -720,6 +722,7 @@ onBeforeUnmount(() => {
               "
               aria-label="文件内容"
             />
+            <FelixScene v-if="editable && !draft" scene="notes" class="mem-illustration" />
           </div>
           <div v-if="error" class="mem-note is-error">{{ error }}</div>
           <div v-else-if="hint" class="mem-note is-hint">{{ hint }}</div>
@@ -808,7 +811,10 @@ onBeforeUnmount(() => {
 }
 
 /* 编辑区:等宽字体便于按行看条目;高度跟随弹层,不再需要手动 resize 拖拽 */
+.mem-illustration { position: absolute; right: 44px; bottom: 8px; height: min(28%, 118px); aspect-ratio: 1; }
+.mem-edit:focus-within .mem-illustration { display: none; }
 .mem-edit {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

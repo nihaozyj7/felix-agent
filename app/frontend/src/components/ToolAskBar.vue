@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import FelixScene from './FelixScene.vue';
 import { BotIcon } from './icons';
 import { toolLabel, toolArgLabel } from '../utils/toolNames';
 import { describePermissionReason } from '../utils/permission';
@@ -92,14 +93,14 @@ const descRows = computed(() => {
   >
     <!-- 头部:图标徽标 + 标题 + 工具名胶囊 + 等待状态 -->
     <div class="flex items-center gap-2.5">
-      <span class="ask-badge"><BotIcon /></span>
+      <FelixScene scene="ask" class="size-9"><span class="ask-badge"><BotIcon /></span></FelixScene>
       <div class="flex-1 min-w-0 flex flex-col gap-0.5">
         <span class="flex items-center gap-2 text-[13px] font-semibold text-text">
           等待授权
           <span class="ask-tool-chip">{{ toolLabel(ask.tool) }}</span>
         </span>
         <span class="flex items-center gap-1.5 text-[11.5px] text-text-secondary">
-          <span class="ask-wait-dot" />已暂停生成,等待你的决定
+          <span class="ask-wait-dot" />已暂停生成，请核对操作内容和风险
         </span>
       </div>
     </div>

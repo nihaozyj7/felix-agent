@@ -60,6 +60,7 @@ type Settings struct {
 	LoopRounds    int    `json:"loopRounds"`    // 旧配置兼容/展示，保存时与 LoopLevel 同步
 	LoopModel     string `json:"loopModel"`     // 空值跟随当前对话模型
 	Theme         string `json:"theme"`         // "dark" | "light"
+	MascotMode    string `json:"mascotMode"`    // 角色形象：dynamic / static / off
 	FontFamily    string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed bool   `json:"codeCollapsed"` // 代码块默认折叠
 	// 启动模式:"new" = 打开新对话(默认) | "last" = 恢复上次关闭时的对话。
@@ -156,6 +157,7 @@ func defaultSettings() Settings {
 	return Settings{
 		APIServer:      defaultAPIServer,
 		Theme:          "dark",
+		MascotMode:     "dynamic",
 		StartMode:      "new", // 默认打开新对话(旧配置缺该字段时也走这里)
 		UIFontSize:     14,
 		BubbleFontSize: 15,
@@ -260,6 +262,9 @@ func normalizeAgentSettings(cfg *Settings) {
 
 // normalizeDisplaySettings 规范化外观/对话/生成参数字段(旧配置缺省补默认值)
 func normalizeDisplaySettings(cfg *Settings) {
+	if cfg.MascotMode != "static" && cfg.MascotMode != "off" {
+		cfg.MascotMode = "dynamic"
+	}
 	if cfg.UIFontSize < 12 || cfg.UIFontSize > 20 {
 		cfg.UIFontSize = 14
 	}

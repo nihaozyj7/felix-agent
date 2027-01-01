@@ -4,12 +4,14 @@ import hand from '../assets/felix-hand.webp';
 import blink from '../assets/felix-blink.webp';
 import seat from '../assets/felix-seat.webp';
 import tail from '../assets/felix-tail.webp';
+import { useMascot } from '../composables/useMascot';
 
 defineProps<{ working: boolean }>();
+const { animated } = useMascot();
 </script>
 
 <template>
-  <div class="portrait" :class="{ working }" aria-hidden="true">
+  <div class="portrait" :class="{ working, animated }" aria-hidden="true">
     <svg class="honeycomb" viewBox="0 0 300 200" fill="none" stroke="currentColor" stroke-width="1.3">
       <path d="M43 94 26 84V64L43 54 60 64V84Z M26 84 13 92V108L26 116 39 108V92Z M239 85 257 75 275 85V106L257 116 239 106Z M257 116V131L270 139 283 131V116L270 108Z" />
       <path fill="currentColor" stroke="none" d="M70 20l2 7 7 2-7 2-2 7-2-7-7-2 7-2z M231 130l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
@@ -21,7 +23,7 @@ defineProps<{ working: boolean }>();
       </template>
       <template v-else>
         <img :src="greeting" alt="" />
-        <img :src="blink" alt="" class="eyes" />
+        <img v-if="animated" :src="blink" alt="" class="eyes" />
         <img :src="hand" alt="" class="hand" />
       </template>
     </div>
@@ -67,7 +69,8 @@ defineProps<{ working: boolean }>();
 .working .figure img { height: 122%; translate: -50% 0; }
 .eyes { opacity: 0; animation: blink 11s steps(1) infinite; }
 .hand { transform-origin: 23.3% 53.8%; animation: wave 1.2s ease-in-out .2s; }
-.portrait:hover .figure { rotate: 2deg; }
+.portrait.animated:hover .figure { rotate: 2deg; }
+.portrait:not(.animated) .figure, .portrait:not(.animated) .figure img { animation: none; transition: none; }
 .tail { transform-origin: 78% 81%; animation: wag 3.8s ease-in-out infinite; }
 @keyframes wave {
   0%, 100% { transform: none; }
@@ -79,6 +82,6 @@ defineProps<{ working: boolean }>();
 @keyframes blink { 22%, 63%, 66% { opacity: 1; } 23.4%, 64.3%, 67.1% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .portrait .figure, .portrait .figure img { animation: none; }
-  .portrait:hover .figure { rotate: none; }
+  .portrait.animated:hover .figure { rotate: none; }
 }
 </style>

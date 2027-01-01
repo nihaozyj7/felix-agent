@@ -7,6 +7,7 @@ import { ref } from 'vue';
 import type { Settings } from '../types';
 import ModelPicker from './ModelPicker.vue';
 import SettingsGroup from './SettingsGroup.vue';
+import FelixHint from './FelixHint.vue';
 import {
   BotIcon, CheckIcon, CompressIcon, EditIcon, EyeIcon, EyeOffIcon, ForkIcon, ListBoxIcon, XSmallIcon,
 } from './icons';
@@ -192,7 +193,8 @@ const setInput = <K extends keyof Settings>(k: K, v: Settings[K]) => {
         <button class="btn-outline" @click="cancelAddModel">取消</button>
       </div>
 
-      <div v-if="draft.models.length === 0 && !addingModel" class="mcp-empty">暂无模型，点击右上角「添加模型」</div>
+      <FelixHint v-if="!draft.models.length && !addingModel" scene="notes" title="添加第一个对话模型"
+        detail="点击右上角「添加模型」，从服务返回的列表选择，或手动输入模型 ID。" />
       <div v-else class="model-table">
         <div class="model-thead">
           <span class="mt-col-name">模型名称</span>
