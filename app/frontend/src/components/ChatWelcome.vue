@@ -85,9 +85,6 @@ watch([recentRow, () => props.recent], ([row], _, onCleanup) => {
             <FolderIcon class="mr-1 inline-block size-3.5 align-[-0.15em]" aria-hidden="true" />选择工作区
           </button>{{ caption ? '' : '一起处理文件。' }}
         </p>
-        <button v-if="workspace" class="workspace-btn mt-4 inline-flex max-w-full items-center gap-2 rounded-ctrl text-[13px] font-medium" :title="workspace" @click="$emit('choose')">
-          <FolderIcon class="size-4" />打开工作区
-        </button>
       </div>
       <FelixPortrait v-if="showMascot" :key="convId" :scene="scene" @tip="nextTip" />
     </div>
@@ -144,13 +141,6 @@ h2 { font-size: clamp(23px, 4cqw, 30px); line-height: 1.35; }
   text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
 }
 .workspace-link:hover { text-decoration-color: currentColor; }
-.workspace-btn {
-  background: var(--active-bg);
-  color: var(--link);
-  padding: 7px 12px;
-  transition: background-color .18s;
-}
-.workspace-btn:hover { background: var(--active-bg-hover); }
 .foot { padding: 16px 14px 0; }
 .recent { margin-bottom: 14px; }
 .tip { min-height: 24px; }
@@ -158,7 +148,6 @@ h2 { font-size: clamp(23px, 4cqw, 30px); line-height: 1.35; }
   .greeting, .foot { padding-inline: 10px; }
   .welcome :deep(.send-shortcut) { display: none; }
   .copy p { max-width: 20em; }
-  .workspace-btn { margin-top: 10px; }
 }
 @container (height < 600px) {
   .welcome :deep(textarea) { max-height: 21cqh; }
