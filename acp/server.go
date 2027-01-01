@@ -151,10 +151,10 @@ func (s *Server) handle(ctx context.Context, method string, params json.RawMessa
 		if rpcErr != nil {
 			return nil, rpcErr
 		}
-		return SetModelResult{Models: m}, nil
+		return SetModelResult{Models: m, ConfigOptions: modelConfigOptions(m)}, nil
 
 	case "session/set_config_option":
-		// ACP v1 的配置项入口:当前只有 model 一项,复用 Agent.SetModel
+		// ACP v1 的配置项入口:模型与思考等级
 		return s.setConfigOption(ctx, params)
 
 	case "session/prompt":

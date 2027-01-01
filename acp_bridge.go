@@ -46,6 +46,7 @@ var _ acpInteractions = (*acpHost)(nil)
 
 // acpSession 一个 ACP 会话(= 一个对话)。
 type acpSession struct {
+	thinking string
 	toolArgs map[string]string
 	id       string // ACP sessionId(同时用作对话 id)
 	convId   string
@@ -102,7 +103,8 @@ func newACPHost(app *App) *acpHost {
 // 候选集就是设置里的模型列表(与 GUI 的模型下拉同一份,不另设白名单):用户在
 // Felix 设置里维护的那几个模型,ACP 客户端就能选那几个。
 func (h *acpHost) Models(_ context.Context, sessionID string) (acp.SessionModels, error) {
-	if _, ok := h.session(sessionID); !ok {
+	s, ok := h.session(sessionID)
+	if !ok {
 		return acp.SessionModels{}, fmt.Errorf("未知会话: %s", sessionID)
 	}
 	cfg := h.app.loadSettings()
@@ -118,7 +120,50 @@ func (h *acpHost) Models(_ context.Context, sessionID string) (acp.SessionModels
 	if out.CurrentModelID = h.app.CurrentModel(sessionID); out.CurrentModelID == "" {
 		out.CurrentModelID = resolveModel("", cfg)
 	}
+	s.mu.Lock()
+	level := s.thinking
+	s.mu.Unlock()
+	out.ThoughtLevel = acpThoughtOption(out.CurrentModelID, level)
 	return out, nil
+}
+
+// 保留会话偏好;新模型不提供该档时按桌面端的第二档回退。
+func acpThoughtOption(model, level string) *acp.SessionConfigOption {
+	caps := agent.ThinkingCapabilities(model)
+	if caps.Mode == agent.CapsModeNone || len(caps.Options) < 2 {
+		return nil
+	}
+	o := &acp.SessionConfigOption{ID: acp.ThoughtLevelID, Category: acp.ThoughtLevelID, Name: "思考等级", Description: caps.Note, Type: "select", CurrentValue: caps.Options[1].Value}
+	for _, v := range caps.Options {
+		if v.Value == level {
+			o.CurrentValue = level
+		}
+		o.Options = append(o.Options, acp.SessionConfigSelectOption{Value: v.Value, Name: v.Label, Description: v.Desc})
+	}
+	return o
+}
+
+func (h *acpHost) SetThoughtLevel(ctx context.Context, id, value string) (acp.SessionModels, error) {
+	m, err := h.Models(ctx, id)
+	if err != nil {
+		return m, err
+	}
+	if m.ThoughtLevel != nil {
+		for _, v := range m.ThoughtLevel.Options {
+			if v.Value == value {
+				s, ok := h.session(id)
+				if !ok {
+					return m, fmt.Errorf("未知会话: %s", id)
+				}
+				s.mu.Lock()
+				s.thinking = value
+				s.mu.Unlock()
+				m.ThoughtLevel.CurrentValue = value
+				return m, nil
+			}
+		}
+	}
+	return m, fmt.Errorf("模型 %s 不支持思考等级 %q", m.CurrentModelID, value)
 }
 
 // SetModel 切换该会话使用的模型。
@@ -168,7 +213,7 @@ func (h *acpHost) NewSession(_ context.Context, p acp.NewSessionParams) (string,
 	if err := idx.set(convId, ws); err != nil {
 		return "", err
 	}
-	s := &acpSession{id: convId, convId: convId, ws: ws, allow: map[string]bool{}}
+	s := &acpSession{thinking: h.app.loadSettings().DefaultThinking, id: convId, convId: convId, ws: ws, allow: map[string]bool{}}
 	h.mu.Lock()
 	h.sessions[convId] = s
 	h.mu.Unlock()
@@ -315,6 +360,7 @@ func (h *acpHost) Prompt(ctx context.Context, p acp.PromptRequest, c acp.Client)
 	s.reqId, s.running = reqId, true
 	s.client = c
 	s.canceled = false
+	thinking := s.thinking
 	history := append([]agent.ChatMsg(nil), s.history...)
 	summary, covered := s.summary, s.covered
 	s.mu.Unlock()
@@ -340,6 +386,10 @@ func (h *acpHost) Prompt(ctx context.Context, p acp.PromptRequest, c acp.Client)
 		CompactedCount:   covered,
 	}
 	h.applyModelBudget(&req)
+	req.Thinking = thinking
+	if o := acpThoughtOption(req.Model, thinking); o != nil {
+		req.Thinking = o.CurrentValue
+	}
 	for _, path := range p.Files {
 		info, err := os.Stat(path)
 		if err != nil {

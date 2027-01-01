@@ -92,8 +92,9 @@ type ModelInfo struct {
 // SessionModels 会话可用的模型集合(协议 SessionModelState)。
 // CurrentModelID 是「这个会话现在用哪个」:同一 agent 的不同会话可以各用一个模型。
 type SessionModels struct {
-	AvailableModels []ModelInfo `json:"availableModels"`
-	CurrentModelID  string      `json:"currentModelId"`
+	ThoughtLevel    *SessionConfigOption `json:"-"`
+	AvailableModels []ModelInfo          `json:"availableModels"`
+	CurrentModelID  string               `json:"currentModelId"`
 }
 
 // NewSessionResult session/new 的响应。
@@ -112,7 +113,8 @@ type SetModelParams struct {
 
 // SetModelResult session/set_model 的响应:回新的集合,客户端不用自己拼。
 type SetModelResult struct {
-	Models SessionModels `json:"models"`
+	ConfigOptions []SessionConfigOption `json:"configOptions,omitempty"`
+	Models        SessionModels         `json:"models"`
 }
 
 // CancelParams session/cancel 通知参数。

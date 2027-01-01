@@ -6,19 +6,22 @@ import (
 	"strings"
 )
 
-/* ================= ACP session configOptions(模型选择) =================
+/* ================= ACP session configOptions(模型与思考等级) =================
  *
  * ACP v1 的 Session Config Options:会话在 session/new 响应里带一份 configOptions,
- * 客户端用 session/set_config_option 改值。本实现只暴露一个选项——模型
- * (id = "model",category = "model",type = "select"),取值全部复用 Agent.Models /
- * Agent.SetModel,不另存一份状态。
+ * 客户端用 session/set_config_option 改值。模型与思考等级均由宿主提供。
  *
  * 旧的 models 字段与 session/set_model 方法原样保留(老客户端还在用):
  * 两条入口读写的是同一份会话模型状态,互相同步。
  */
 
-// 模型配置项在 configOptions 里的固定标识与类别(ACP v1 规范保留值)。
+// thoughtSetter 由支持思考档位切换的宿主实现。
+type thoughtSetter interface {
+	SetThoughtLevel(context.Context, string, string) (SessionModels, error)
+}
+
 const (
+	ThoughtLevelID        = "thought_level"
 	configOptionModelID   = "model"
 	configOptionSelect    = "select"
 	configOptionCatModel  = "model"
@@ -76,7 +79,7 @@ func modelConfigOptions(m SessionModels) []SessionConfigOption {
 			Description: mi.Description,
 		})
 	}
-	return []SessionConfigOption{{
+	result := []SessionConfigOption{{
 		ID:           configOptionModelID,
 		Name:         configOptionModelName,
 		Description:  "该会话使用的模型",
@@ -85,6 +88,10 @@ func modelConfigOptions(m SessionModels) []SessionConfigOption {
 		CurrentValue: m.CurrentModelID,
 		Options:      opts,
 	}}
+	if m.ThoughtLevel != nil {
+		result = append(result, *m.ThoughtLevel)
+	}
+	return result
 }
 
 // configStringValue 取 select 型配置项的值:必须是 JSON 字符串。
@@ -122,10 +129,10 @@ func parseSessionConfigOptions(raw json.RawMessage) ([]SetConfigOptionParams, *R
 		if len(e.Value) == 0 || string(e.Value) == "null" {
 			return nil, &RPCError{Code: CodeInvalidParams, Message: "session/new 的 configOptions 项 " + e.ConfigID + " 缺 value"}
 		}
-		// 本实现只有 select 型模型选项:值不是字符串即与类型对不上
-		if e.ConfigID == configOptionModelID && (e.Type == "" || e.Type == configOptionSelect) {
+		// 模型与思考等级均为 select:值不是字符串即与类型对不上
+		if (e.ConfigID == configOptionModelID || e.ConfigID == ThoughtLevelID) && (e.Type == "" || e.Type == configOptionSelect) {
 			if _, ok := configStringValue(e.Value); !ok {
-				return nil, &RPCError{Code: CodeInvalidParams, Message: "session/new 的 configOptions 项 model 的 value 不是字符串"}
+				return nil, &RPCError{Code: CodeInvalidParams, Message: "session/new 的 configOptions 项 " + e.ConfigID + " 的 value 不是字符串"}
 			}
 		}
 	}
@@ -136,18 +143,21 @@ func parseSessionConfigOptions(raw json.RawMessage) ([]SetConfigOptionParams, *R
 // session/set_config_option)。未知 configId、type 不符、值不被接受(模型不在列表里)
 // 一律忽略并保留当前值,由响应里的 currentValue 告诉客户端实际生效的结果。
 func (s *Server) applySessionConfigOptions(ctx context.Context, sessionID string, entries []SetConfigOptionParams) {
-	for _, e := range entries {
-		if e.ConfigID != configOptionModelID {
-			continue
+	// 先确定模型,再按其能力校验档位,不依赖客户端传入顺序。
+	for _, id := range []string{configOptionModelID, ThoughtLevelID} {
+		for _, e := range entries {
+			if e.ConfigID != id {
+				continue
+			}
+			if e.Type != "" && e.Type != configOptionSelect {
+				continue
+			}
+			value, ok := configStringValue(e.Value)
+			if !ok || strings.TrimSpace(value) == "" {
+				continue
+			}
+			_, _ = s.setOption(ctx, sessionID, id, value)
 		}
-		if e.Type != "" && e.Type != configOptionSelect {
-			continue
-		}
-		modelID, ok := configStringValue(e.Value)
-		if !ok || strings.TrimSpace(modelID) == "" {
-			continue
-		}
-		_, _ = s.agent.SetModel(ctx, sessionID, modelID)
 	}
 }
 
@@ -161,8 +171,20 @@ func (s *Server) setSessionModel(ctx context.Context, sessionID, modelID string)
 	return m, nil
 }
 
-// setConfigOption 处理 session/set_config_option:目前只接受模型选项,
-// 切换走 Agent.SetModel(与 session/set_model 同一路径),回完整的 configOptions。
+func (s *Server) setOption(ctx context.Context, sessionID, id, value string) (SessionModels, *RPCError) {
+	if id == configOptionModelID {
+		return s.setSessionModel(ctx, sessionID, value)
+	}
+	if h, ok := s.agent.(thoughtSetter); ok && id == ThoughtLevelID {
+		m, err := h.SetThoughtLevel(ctx, sessionID, value)
+		if err != nil {
+			return SessionModels{}, &RPCError{Code: CodeInvalidParams, Message: err.Error()}
+		}
+		return m, nil
+	}
+	return SessionModels{}, &RPCError{Code: CodeInvalidParams, Message: "未知配置项: " + id}
+}
+
 func (s *Server) setConfigOption(ctx context.Context, params json.RawMessage) (any, *RPCError) {
 	var p SetConfigOptionParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -174,17 +196,17 @@ func (s *Server) setConfigOption(ctx context.Context, params json.RawMessage) (a
 	if strings.TrimSpace(p.ConfigID) == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_config_option 缺少 configId"}
 	}
-	if p.ConfigID != configOptionModelID {
+	if p.ConfigID != configOptionModelID && p.ConfigID != ThoughtLevelID {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "未知配置项: " + p.ConfigID}
 	}
 	if p.Type != "" && p.Type != configOptionSelect {
-		return nil, &RPCError{Code: CodeInvalidParams, Message: "配置项 model 的类型是 select,不接受 type=" + p.Type}
+		return nil, &RPCError{Code: CodeInvalidParams, Message: "配置项 " + p.ConfigID + " 的类型是 select,不接受 type=" + p.Type}
 	}
-	modelID, ok := configStringValue(p.Value)
-	if !ok || strings.TrimSpace(modelID) == "" {
+	value, ok := configStringValue(p.Value)
+	if !ok || strings.TrimSpace(value) == "" {
 		return nil, &RPCError{Code: CodeInvalidParams, Message: "session/set_config_option 缺少字符串 value"}
 	}
-	m, rpcErr := s.setSessionModel(ctx, p.SessionID, modelID)
+	m, rpcErr := s.setOption(ctx, p.SessionID, p.ConfigID, value)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
