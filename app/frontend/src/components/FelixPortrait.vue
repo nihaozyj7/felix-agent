@@ -16,20 +16,18 @@ import { useMascot } from '../composables/useMascot';
 import { usePortrait } from '../composables/usePortrait';
 
 const props = defineProps<{ scene: 'welcome' | 'workspace' | 'search' | 'notes' }>();
-const emit = defineEmits<{ tip: [] }>();
 const root = ref<HTMLElement | null>(null);
 const { animated } = useMascot();
 const { sleeping, typing, blink, hidden } = usePortrait(root, animated, toRef(props, 'scene'));
 const happy = ref(false);
 function greet() {
-  emit('tip');
   if (animated.value) happy.value = true;
 }
 </script>
 
 <template>
   <button ref="root" type="button" class="portrait rounded-card" :class="{ animated: animated && !hidden, typing, happy }"
-    title="换一条提示" aria-label="和 Felix 打招呼，换一条提示" @mousedown.prevent @click="greet">
+    title="和 Felix 打招呼" aria-label="和 Felix 打招呼" @mousedown.prevent @click="greet">
     <svg class="honeycomb" aria-hidden="true" viewBox="0 0 300 200" fill="none" stroke="currentColor" stroke-width="1.3">
       <path d="M43 94 26 84V64L43 54 60 64V84Z M26 84 13 92V108L26 116 39 108V92Z M239 85 257 75 275 85V106L257 116 239 106Z M257 116V131L270 139 283 131V116L270 108Z" />
       <path fill="currentColor" stroke="none" d="M70 20l2 7 7 2-7 2-2 7-2-7-7-2 7-2z M231 130l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
