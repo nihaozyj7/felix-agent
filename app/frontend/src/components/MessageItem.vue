@@ -880,11 +880,7 @@ onBeforeUnmount(() => {
         <!-- 操作行:与正文同属自适应宽度列,它决定了列的宽度下限(按钮单行排开不换行);
          * 不在正文宽度内再撑开,耗时统计因此紧贴气泡右缘 -->
         <div class="flex items-center gap-2 px-1">
-          <!-- 状态与时间共用固定宽度，切换动作时不挤动操作按钮和气泡。 -->
-          <span class="w-[7.2em] shrink-0 whitespace-nowrap text-[10px] tracking-[0.02em] text-text-secondary px-1" :title="`Felix · ${msg.time}`">
-            <span v-if="activity" class="text-link" role="status">{{ activity.label }}</span>
-            <template v-else>Felix · {{ msg.time }}</template>
-          </span>
+          <span class="shrink-0 whitespace-nowrap text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
           <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
               <CheckIcon v-if="copied" />
