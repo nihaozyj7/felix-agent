@@ -117,6 +117,7 @@ type Settings struct {
 
 	/* ---- 第三方 MCP:AI 绘图(OpenAI 兼容 images 接口,填了密钥才接入) ---- */
 	DrawBaseURL string `json:"drawBaseURL"` // 绘图服务地址(空 = 默认网关 https://console-wiregpt.originraft.com)
+	DisableDraw bool   `json:"disableDraw"`
 	DrawAPIKey  string `json:"drawAPIKey"`  // 绘图密钥(DPAPI 加密落盘,独立于对话/搜索密钥;空 = 不启用绘图工具)
 
 	// 仅兼容旧设置，授权不再自动应答

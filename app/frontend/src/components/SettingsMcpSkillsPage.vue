@@ -247,9 +247,12 @@ const updateBuiltinSearchField = (value: string) => {
 /** 第三方绘图 server 名(工具全名 mcp__draw__draw,与 Go 端 drawmcp.DrawName 一致) */
 const DRAW_NAME = 'draw';
 const showDrawKey = ref(false);
-/** 密钥非空 = 启用(绘图密钥就是开关,与 Go 端 mergeConfiguredServers 同口径) */
+const toggleDraw = async (on: boolean) => {
+  await commitNow({ ...props.draft, disableDraw: !on });
+  await reconnectMCP();
+};
 const showDraw = computed(() => !props.draft.mcpServers.some(s => s.name.trim() === DRAW_NAME));
-const drawOn = computed(() => !!props.draft.drawAPIKey.trim());
+const drawOn = computed(() => !props.draft.disableDraw && !!props.draft.drawAPIKey.trim());
 const drawStatus = computed<MCPStatus | null>(
   () => mcpList.value.find((x) => x.name === DRAW_NAME) || null,
 );
@@ -260,6 +263,7 @@ const drawStatusClass = computed(() => {
   return st.status === 'connected' ? 'ok' : st.status === 'error' ? 'err' : 'idle';
 });
 const drawStatusText = computed(() => {
+  if (props.draft.disableDraw) return '已停用';
   if (!drawOn.value) return '未配置密钥（填写后自动启用）';
   const st = drawStatus.value;
   if (!st) return '未连接（保存后自动连接）';
@@ -417,6 +421,10 @@ defineExpose({ handleEsc });
           <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
             <span class="proc-spin"></span>
           </span>
+          <label class="switch" :title="mcpBusy ? '正在连接…' : draft.disableDraw ? '点击启用' : '点击停用'">
+            <input type="checkbox" :checked="!draft.disableDraw" :disabled="mcpBusy" @change="toggleDraw(($event.target as HTMLInputElement).checked)" aria-label="启用 AI 绘图" />
+            <span></span>
+          </label>
         </div>
         <div class="builtin-search">
           <div class="builtin-search-row">
@@ -467,7 +475,7 @@ defineExpose({ handleEsc });
           </div>
         </div>
         <p class="hint builtin-search-note">
-          密钥与对话密钥、搜索密钥互相独立；填了密钥才启用（清空即停用）。工具 <span class="mono">mcp__draw__draw</span> 支持文生图与参考图编辑，按绘图服务的实际用量计费；生成的图片保存在当前对话工作区的 <span class="mono">drawings</span> 目录。
+          密钥与对话密钥、搜索密钥互相独立；开启开关并填写密钥后可用，停用会保留配置。工具 <span class="mono">mcp__draw__draw</span> 支持文生图与参考图编辑，按绘图服务的实际用量计费；生成的图片保存在当前对话工作区的 <span class="mono">drawings</span> 目录。
         </p>
       </div>
 

@@ -58,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
   searchAPIKey: '',
   disableBuiltinSearch: false,
   drawBaseURL: '',
+  disableDraw: false,
   drawAPIKey: '',
   notifySound: false,
   notifySoundStyle: 'classic',
@@ -163,6 +164,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   if (typeof base.disableBuiltinSearch !== 'boolean') base.disableBuiltinSearch = false;
   /* 第三方 MCP(AI 绘图):密钥与地址兜底为空串 */
   if (typeof base.drawBaseURL !== 'string') base.drawBaseURL = '';
+  if (typeof base.disableDraw !== 'boolean') base.disableDraw = false;
   if (typeof base.drawAPIKey !== 'string') base.drawAPIKey = '';
   /* 上下文埋点:默认开启(零值 false = 未关闭) */
   if (typeof base.disableCtxLog !== 'boolean') base.disableCtxLog = false;

@@ -150,7 +150,7 @@ func mergeConfiguredServers(cfg Settings) []MCPServerConfig {
 		out = append(out, MCPServerConfig{Name: builtinmcp.DeepSeekName, Type: "builtin", Enabled: true})
 	}
 	// AI 绘图:设置里填了绘图密钥才接入(密钥就是开关,清空即停用)
-	if strings.TrimSpace(cfg.DrawAPIKey) != "" && !has(drawmcp.DrawName) {
+	if !cfg.DisableDraw && strings.TrimSpace(cfg.DrawAPIKey) != "" && !has(drawmcp.DrawName) {
 		out = append(out, MCPServerConfig{Name: drawmcp.DrawName, Type: "images", Enabled: true})
 	}
 	return out

@@ -632,6 +632,7 @@ export interface Settings {
   disableBuiltinSearch: boolean; // 关闭内置「DeepSeek 网页搜索」
   /* ---- 第三方 MCP:AI 绘图(进程内运行,OpenAI 兼容 images 接口) ---- */
   drawBaseURL: string; // 绘图服务地址(空 = 默认网关)
+  disableDraw: boolean;
   drawAPIKey: string; // 绘图密钥(独立于对话/搜索密钥;空 = 不启用绘图工具)
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */
   notifySound: boolean;
