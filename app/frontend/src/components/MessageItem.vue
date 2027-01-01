@@ -685,9 +685,9 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <UserAvatar class="mt-0.5" role="img" aria-label="用户" />
-    <div class="max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
+  <div v-if="msg.role === 'user'" class="group flex justify-end max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
+    <div class="with-peek max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
+      <UserAvatar class="absolute top-0 right-3 pointer-events-none" role="img" aria-label="用户" />
       <div v-if="msg.images && msg.images.length" class="msg-thumbs">
         <button
           v-for="img in msg.images"
@@ -713,7 +713,7 @@ onBeforeUnmount(() => {
           <span class="truncate">{{ f.name }}</span>
         </button>
       </div>
-      <div class="bubble user">{{ msg.text }}</div>
+      <div class="bubble user min-w-15 flex justify-center">{{ msg.text }}</div>
       <div class="flex items-center gap-2 px-1 self-start">
         <span
           v-if="msg.guide"
