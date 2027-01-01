@@ -326,7 +326,9 @@ defineExpose({ jumpToMsg, focusComposer });
         :on-continue="onContinue"
         :on-open-path="onOpenPath"
         @progress="(i: number) => (navActiveIndex = i)"
-      />
+      >
+        <template #empty><slot name="empty" /></template>
+      </MessageList>
       <!-- 位置指示器只在有消息时出现:空对话没有「位置」可言,留一条空刻度反而抢注意力 -->
       <ChatNavRail
         v-if="messages.length > 0"

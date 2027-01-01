@@ -36,7 +36,8 @@ import { uid } from './utils/ids';
 import { applyToolLabelSets } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
-import { baseNameOf, isTempWorkspace } from './utils/workspace';
+import ChatWelcome from './components/ChatWelcome.vue';
+import { baseNameOf, isTempWorkspace, normPath } from './utils/workspace';
 import { playAuthSound, playFormSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
@@ -1309,13 +1310,27 @@ const saveBatchFolder = async (group: string, paths: string[]): Promise<void> =>
 };
 
 
-const handleWorkspaceClick = async () => {
+const recentProjects = computed(() => {
+  if (!workspaceRoot.value) return [];
+  const paths = new Map<string, string>();
+  for (const c of [...conversations.value].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))) {
+    const path = c.workspace;
+    if (!path || isTempWorkspace(path, workspaceRoot.value)) continue;
+    const key = normPath(path);
+    if (!paths.has(key)) paths.set(key, path);
+    if (paths.size === 3) break;
+  }
+  return [...paths.values()];
+});
+
+const handleWorkspaceClick = () => chooseWorkspace();
+const chooseWorkspace = async (recentPath?: string) => {
   if (active.value?.workspace) return openWorkspaceInExplorer();
   const api = window.go?.main?.App;
   if (!api?.PickFolder) return toastMsg('当前环境不支持选择工作区');
   const before = activeId.value;
   try {
-    const dir = await api.PickFolder();
+    const dir = recentPath ?? await api.PickFolder();
     if (!dir || before !== activeId.value || active.value?.workspace) return;
     const id = ensureActiveConv();
     const workspace = await api.ReuseWorkspacePath(id, dir);
@@ -1614,7 +1629,12 @@ const toggleTheme = () =>
       :on-inspect-context="inspectContext"
       :on-inspect-context-detail="inspectContextDetail"
       :on-compact-history="compactHistory"
-    />
+    >
+      <template #empty>
+        <ChatWelcome :key="activeId || ''" :workspace="active?.workspace || ''"
+          :recent="recentProjects" @choose="chooseWorkspace" />
+      </template>
+    </ChatPane>
   </div>
   <StatusBar
     :model="model"

@@ -812,10 +812,7 @@ watch(
       @felix-detail-toggle="onDetailToggle"
     >
       <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-4">
-        <div v-if="messages.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
-          <div class="text-sm font-semibold tracking-[0.01em] text-text">开始一段新的对话</div>
-          <div class="text-[13px] text-text-secondary text-center max-w-[380px] leading-normal">和 Felix 聊聊你的想法与灵感,或粘贴一段文字让它帮你润色。</div>
-        </div>
+        <slot v-if="messages.length === 0" name="empty" />
         <!-- 虚拟滚动上方占位(未渲染消息按已测高度/平均高度撑起) -->
         <div v-if="padTop > 0" :style="{ height: padTop + 'px' }" aria-hidden="true"></div>
         <MessageItem
