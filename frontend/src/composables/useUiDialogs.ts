@@ -8,7 +8,7 @@ import { ref } from 'vue';
  */
 
 /** 预览层内容:标题(文件名)+ 正文 + 是否被截断 */
-type PreviewView = { title: string; content: string; truncated: boolean };
+type PreviewView = { path: string; title: string; content: string; truncated: boolean };
 
 export interface UseUiDialogsOptions {
   /** 用户确认「仍然关闭」后、通知宿主退出前调用(宿主一退出进程就没了,写入必须在这之前完成) */
@@ -35,8 +35,8 @@ export function useUiDialogs(opts: UseUiDialogsOptions = {}) {
     toastSeq.value += 1;
   };
 
-  const showTextPreview = (title: string, content: string, truncated: boolean): void => {
-    textPreview.value = { title, content, truncated };
+  const showTextPreview = (path: string, title: string, content: string, truncated: boolean): void => {
+    textPreview.value = { path, title, content, truncated };
   };
   const closeTextPreview = (): void => {
     textPreview.value = null;

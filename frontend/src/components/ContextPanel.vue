@@ -9,6 +9,7 @@
  * 经 Portal 挂到 body:消息列表的 content-visibility 会改变 fixed 的参照系。
  */
 <script setup lang="ts">
+import RevealButton from '../fileViewer/RevealButton.vue';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import Portal from './Portal.vue';
 import CompactLog from './CompactLog.vue';
@@ -701,7 +702,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-else class="settings-body">
-          <div class="mem-path" :title="current?.path || ''">{{ current?.path || '—' }}</div>
+          <div class="mem-path flex items-center gap-2">
+            <span class="flex-1 min-w-0 truncate" :title="current?.path">{{ current?.path || '—' }}</span>
+            <RevealButton v-if="current?.path" :path="current.path" />
+          </div>
           <div class="mem-edit">
             <textarea
               v-model="draft"

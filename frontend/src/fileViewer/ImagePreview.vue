@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import RevealButton from './RevealButton.vue';
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import { CloseIcon, ExpandIcon, CollapseIcon } from './icons';
-import Portal from './Portal.vue';
+import { CloseIcon, ExpandIcon, CollapseIcon } from '../components/icons';
+import Portal from '../components/Portal.vue';
 
 /**
  * 图片预览层(轻量 lightbox)。
@@ -63,12 +64,6 @@ async function openExternal(): Promise<void> {
   openFailed.value = err || '';
 }
 
-/** 在资源管理器中定位该文件 */
-function reveal(): void {
-  const api = window.go?.main?.App?.RevealInExplorer;
-  if (api && props.path) void api(props.path);
-}
-
 const canOpen = computed(() => !!props.path);
 /* 全屏预览:仅切弹层尺寸(见 .dialog.preview-dialog.is-full),图片随弹层放大 */
 const full = ref(false);
@@ -96,9 +91,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
             <button v-if="canOpen" class="btn-outline small" title="用系统默认程序打开这张图片" @click="openExternal">
               ↗ 打开
             </button>
-            <button v-if="canOpen" class="btn-outline small" title="在资源管理器中定位该文件" @click="reveal">
-              📂 所在位置
-            </button>
+            <RevealButton v-if="path" :path="path" />
             <button
               class="icon-btn"
               :title="full ? '退出全屏' : '全屏预览'"

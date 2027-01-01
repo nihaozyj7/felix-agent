@@ -120,7 +120,7 @@ export default defineComponent({
         return;
       }
       const path = resolved.value.get(encoded ? local(url) : url);
-      if (path) props.onOpenPath?.(path, 'markdown');
+      if (path) props.onOpenPath?.(path);
     }
     function visit(node: Node, seq: { n: number }): VNodeChild {
       if (!(node instanceof HTMLElement)) {

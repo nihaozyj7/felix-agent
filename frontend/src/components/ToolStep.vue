@@ -12,8 +12,9 @@ import { compactRunSeconds } from '../utils/compact';
 import { baseNameOf } from '../utils/workspace';
 import { ToolIcon } from './icons';
 import StepCard from './StepCard.vue';
-import TextPreview from './TextPreview.vue';
-import ImagePreview from './ImagePreview.vue';
+import { revealFile } from '../fileViewer';
+import TextPreview from '../fileViewer/TextPreview.vue';
+import ImagePreview from '../fileViewer/ImagePreview.vue';
 import Portal from './Portal.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
@@ -133,7 +134,7 @@ const resultTruncated = computed(
 );
 
 /** 完整输出预览层:内容直接来自后端 ReadTextPreview(复用气泡路径的预览样式) */
-const fullPreview = ref<{ title: string; content: string; truncated: boolean } | null>(null);
+const fullPreview = ref<{ path: string; title: string; content: string; truncated: boolean } | null>(null);
 const previewBusy = ref(false);
 
 async function openFullResult() {
@@ -146,6 +147,7 @@ async function openFullResult() {
     const res = await go.main.App.ReadTextPreview(path);
     if (res.error || typeof res.content !== 'string') return;
     fullPreview.value = {
+      path,
       title: baseNameOf(path),
       content: res.content,
       truncated: res.truncated,
@@ -175,7 +177,7 @@ const readPath = computed(() => {
 const readIsImage = computed(() => isImageFile(readPath.value));
 const readBusy = ref(false);
 const readError = ref('');
-const fileText = ref<{ title: string; content: string; truncated: boolean } | null>(null);
+const fileText = ref<{ path: string; title: string; content: string; truncated: boolean } | null>(null);
 const fileImage = ref<{ title: string; src: string; path: string } | null>(null);
 
 async function openReadFile() {
@@ -194,11 +196,11 @@ async function openReadFile() {
       return;
     }
     if (res.kind === 'text') {
-      fileText.value = { title: res.title || readPath.value, content: res.content, truncated: res.truncated };
+      fileText.value = { path: res.path, title: res.title || readPath.value, content: res.content, truncated: res.truncated };
       return;
     }
-    // 二进制等程序内看不了的:直接交给系统默认程序,不让用户对着空白弹层
-    const err = res.path ? await window.go?.main?.App?.OpenExternal?.(res.path) : '';
+    // 不可预览的文件只定位，不执行
+    const err = res.path ? await revealFile(res.path) : '';
     if (err) readError.value = err;
   } catch (e) {
     readError.value = e instanceof Error ? e.message : '打开失败';
@@ -275,6 +277,7 @@ async function openReadFile() {
   </StepCard>
   <Portal v-if="fullPreview">
     <TextPreview
+      :path="fullPreview.path"
       :title="fullPreview.title"
       :content="fullPreview.content"
       :truncated="fullPreview.truncated"
@@ -284,6 +287,7 @@ async function openReadFile() {
   <!-- 读过的文件:文本走文本预览层、图片走图片预览层(都复用各自的弹层样式) -->
   <TextPreview
     v-if="fileText"
+    :path="fileText.path"
     :title="fileText.title"
     :content="fileText.content"
     :truncated="fileText.truncated"

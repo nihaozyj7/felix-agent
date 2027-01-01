@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import RevealButton from './RevealButton.vue';
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import type { Block } from '../types';
 import { markdownToBlocks } from '../utils/markdown';
 import { InlineText } from '../utils/inline';
 import { isMarkdownFile } from '../utils/textFiles';
-import { CloseIcon, ExpandIcon, CollapseIcon } from './icons';
-import CodeBlock from './CodeBlock.vue';
-import Portal from './Portal.vue';
+import { CloseIcon, ExpandIcon, CollapseIcon } from '../components/icons';
+import CodeBlock from '../components/CodeBlock.vue';
+import Portal from '../components/Portal.vue';
 
 const props = defineProps<{
   title: string;
@@ -82,6 +83,7 @@ const isLastQuoteLine = (block: Extract<Block, { type: 'quote' }>, i: number) =>
         <div class="dialog-head">
           <span class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold">📄 {{ title }}</span>
           <div class="flex-1"></div>
+          <RevealButton v-if="path" :path="path" />
           <button
             class="icon-btn"
             :title="full ? '退出全屏' : '全屏预览'"

@@ -12,7 +12,8 @@ import Sidebar from './components/Sidebar.vue';
 import ChatPane from './components/ChatPane.vue';
 import StatusBar from './components/StatusBar.vue';
 import Toast from './components/Toast.vue';
-import TextPreviewDialog from './components/TextPreview.vue';
+import { useFileViewer } from './fileViewer';
+import TextPreviewDialog from './fileViewer/TextPreview.vue';
 import SearchOverlay, { type SearchHit } from './components/SearchOverlay.vue';
 import { CloseIcon } from './components/icons';
 import type { ToolAsk } from './components/ToolAskBar.vue';
@@ -48,11 +49,9 @@ import type {
   Conversation,
   HistoryMode,
   MobileWebStatus,
-  PathInspect,
   PickedFile,
   PickedImage,
   Settings,
-  TextPreview,
   ThinkingCaps,
   ThinkingLevel,
 } from './types';
@@ -710,44 +709,9 @@ watch([() => settings.value.historyLimit, () => conversations.value.length], () 
   }
 });
 
-/* ---------- 气泡路径点击打开 ----------
- * 按路径类型分流:目录→资源管理器;exe→二次确认;文本→自带预览层;其他→默认程序。 */
-const openPath = async (path: string, external: boolean | 'markdown' = false) => {
-  const go = window.go;
-  if (!go?.main?.App?.InspectPath) {
-    toastMsg('浏览器预览模式不支持打开本地文件');
-    return;
-  }
-  const info: PathInspect = await go.main.App.InspectPath(path);
-  if (info.error) {
-    toastMsg(`${path} — ${info.error}`);
-    return;
-  }
-  if (info.isDir) {
-    void go.main.App.OpenDirInExplorer(path);
-    return;
-  }
-  if (external === 'markdown' && (info.isExecutable || !info.isText || /\.(?:pdf|zip|rar|7z|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|mp[34]|wav|mov|dll|lnk|msix|scr)$/i.test(path))) {
-    const err = await go.main.App.RevealInExplorer(path);
-    if (err) toastMsg(err);
-    return;
-  }
-  if (info.isExecutable) {
-    askExeConfirm(path);
-    return;
-  }
-  if (info.isText && external !== true) {
-    const res: TextPreview = await go.main.App.ReadTextPreview(path);
-    if (res.error) {
-      toastMsg(res.error);
-      return;
-    }
-    showTextPreview(baseNameOf(path), res.content, res.truncated);
-    return;
-  }
-  const err = await go.main.App.OpenExternal(path);
-  if (err) toastMsg(err);
-};
+const { openPath, revealAttachment, readAttachment } = useFileViewer({
+  conversation: () => chat.value.activeId || '', toastMsg, showTextPreview, askExeConfirm,
+});
 
 /** 确认后执行 exe */
 const confirmRunExe = async () => {
@@ -1379,37 +1343,6 @@ const saveAttachment = async (path: string): Promise<void> => {
   }
 };
 
-/** 打开交付文件所在位置(工作区外文件:本来就在用户磁盘上,定位即可) */
-const revealAttachment = async (path: string): Promise<void> => {
-  const go = window.go;
-  if (!go?.main?.App?.RevealInExplorer) return;
-  try {
-    const err = await go.main.App.RevealInExplorer(path);
-    if (err) toastMsg(err);
-  } catch {
-    toastMsg('打开所在位置失败');
-  }
-};
-
-/** 读取交付文件的文本内容(卡片「查看」/源码预览):走 ReadTextPreview,
- * 与气泡路径预览同一条通路,不受工作区限制(用户看的是自己磁盘上的交付物),
- * 内容超过 1MB 时后端截断,这里提示一句。 */
-const readAttachment = async (path: string): Promise<string | null> => {
-  const go = window.go;
-  if (!go?.main?.App?.ReadTextPreview) return null;
-  try {
-    const res: TextPreview = await go.main.App.ReadTextPreview(path);
-    if (res.error) {
-      toastMsg(res.error);
-      return null;
-    }
-    if (res.truncated) toastMsg('文件过大,仅显示前 1MB');
-    return res.content;
-  } catch {
-    return null;
-  }
-};
-
 /** 获取附件 HTML 的本地预览 URL(相对资源可加载;失败返回 null) */
 const readInlineHtml = async (path: string): Promise<string | null> => {
   const go = window.go;
@@ -1800,6 +1733,7 @@ const toggleTheme = () =>
   <!-- 气泡路径点击:文本预览弹层 -->
   <TextPreviewDialog
     v-if="textPreview"
+    :path="textPreview.path"
     :title="textPreview.title"
     :content="textPreview.content"
     :truncated="textPreview.truncated"
