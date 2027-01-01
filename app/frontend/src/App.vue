@@ -36,7 +36,6 @@ import { uid } from './utils/ids';
 import { applyToolLabelSets } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
-import ChatWelcome from './components/ChatWelcome.vue';
 import { baseNameOf, isTempWorkspace, normPath } from './utils/workspace';
 import { playAuthSound, playFormSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
@@ -1629,12 +1628,9 @@ const toggleTheme = () =>
       :on-inspect-context="inspectContext"
       :on-inspect-context-detail="inspectContextDetail"
       :on-compact-history="compactHistory"
-    >
-      <template #empty>
-        <ChatWelcome :key="activeId || ''" :workspace="active?.workspace || ''"
-          :recent="recentProjects" @choose="chooseWorkspace" />
-      </template>
-    </ChatPane>
+      :recent-projects="recentProjects"
+      :on-choose-workspace="chooseWorkspace"
+    />
   </div>
   <StatusBar
     :model="model"

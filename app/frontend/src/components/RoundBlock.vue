@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { ProcessState, ProcessStep, Seg } from '../types';
-import { SHOW_FILES_TOOL, pickLiveThink } from '../streamModel';
+import { SHOW_FILES_TOOL, pickLiveThink, runningSegment } from '../streamModel';
 import { hasVisibleText } from '../utils/visibleText';
 import { toolLabel } from '../utils/toolNames';
 import {
@@ -13,8 +13,6 @@ import {
   shrinkHeight,
 } from '../utils/layoutMorph';
 import { StepChevronIcon, ToolIcon } from './icons';
-import felixDone from '../assets/felix-done.webp';
-import felixErr from '../assets/felix-err.webp';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
@@ -313,23 +311,6 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/* 流式刚结束的一瞬:气泡右上角冒一下 Felix 的完成/出错形象,1.8s 后自己收掉。
- * 绝对定位、不占布局,结束后气泡高度不变;只在由流式转成完成时触发一次。 */
-const felixFlash = ref<'' | 'done' | 'err'>('');
-let felixFlashTimer = 0;
-watch(
-  () => props.streaming,
-  (now, was) => {
-    if (!was || now) return;
-    felixFlash.value = failedCount.value > 0 ? 'err' : 'done';
-    window.clearTimeout(felixFlashTimer);
-    felixFlashTimer = window.setTimeout(() => {
-      felixFlash.value = '';
-    }, 1800);
-  }
-);
-onBeforeUnmount(() => window.clearTimeout(felixFlashTimer));
-
 /** 概览行右侧 meta(只显示工具调用数与失败数,不显示耗时——
  * 时间信息统一由气泡右下角外侧的 .reply-elapsed 承担) */
 const metaText = computed(() => {
@@ -341,14 +322,7 @@ const metaText = computed(() => {
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
-const runningSeg = computed<Seg | undefined>(() => {
-  const list = props.segs;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const s = list[i];
-    if (s.type === 'tool' ? s.status === 'running' : s.open) return s;
-  }
-  return undefined;
-});
+const runningSeg = computed(() => runningSegment(props.segs));
 
 const state = computed<ProcessState>(() => {
   if (props.segs.length === 0) return 'waiting';
@@ -711,17 +685,5 @@ onBeforeUnmount(() => {
         <component v-for="st in detailSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
       </div>
     </div>
-
-    <!-- 流式刚结束的一瞬:右上角冒一下 Felix 的完成/出错形象(绝对定位,不影响布局) -->
-    <Transition name="felix-flash">
-      <img
-        v-if="felixFlash"
-        :src="felixFlash === 'err' ? felixErr : felixDone"
-        alt=""
-        class="round-felix-flash"
-        draggable="false"
-        aria-hidden="true"
-      />
-    </Transition>
   </div>
 </template>

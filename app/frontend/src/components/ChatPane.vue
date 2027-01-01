@@ -15,6 +15,7 @@ import {
 import type { WailsWorkspaceOpener, WailsCompactRecord, WailsContextInspect, WailsContextInspectDetail } from '../wails.d';
 import MessageList from './MessageList.vue';
 import Composer from './Composer.vue';
+import ChatWelcome from './ChatWelcome.vue';
 import ChatNavRail from './ChatNavRail.vue';
 import ChatNavDrawer from './ChatNavDrawer.vue';
 import ContextPanel from './ContextPanel.vue';
@@ -52,6 +53,8 @@ const props = defineProps<{
   onNewInWorkspace: () => void;
   /** 当前对话的工作区路径(空 = 尚未创建工作区,此时不显示「打开工作区」按钮) */
   workspace: string;
+  recentProjects: string[];
+  onChooseWorkspace: (path?: string) => void;
   /** 「打开工作区」可选方式(null = 尚未检测) */
   workspaceOpeners: WailsWorkspaceOpener[] | null;
   /** 当前选用的打开方式(显示在按钮上,选中后即替换) */
@@ -302,7 +305,7 @@ defineExpose({ jumpToMsg, focusComposer });
     </div>
     <!-- 消息区 + 右侧对话位置指示器:刻度条是消息区的一部分(见 ChatNavRail.vue),
          抽屉盖住的也只是消息区,不压输入区 -->
-    <div class="relative flex-1 min-h-0 flex">
+    <div v-show="messages.length" class="relative flex-1 min-h-0 flex">
       <MessageList
         ref="listRef"
         :conv-id="convId"
@@ -326,9 +329,7 @@ defineExpose({ jumpToMsg, focusComposer });
         :on-continue="onContinue"
         :on-open-path="onOpenPath"
         @progress="(i: number) => (navActiveIndex = i)"
-      >
-        <template #empty><slot name="empty" /></template>
-      </MessageList>
+      />
       <!-- 位置指示器只在有消息时出现:空对话没有「位置」可言,留一条空刻度反而抢注意力 -->
       <ChatNavRail
         v-if="messages.length > 0"
@@ -358,33 +359,37 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-update="onUpdateQueued"
       :on-remove="onRemoveQueued"
     />
-    <Composer
-      ref="composerRef"
-      :model="model"
-      :model-options="modelOptions"
-      :thinking="thinking"
-      :thinking-caps="thinkingCaps"
-      :streaming="streaming"
-      :send-shortcut="sendShortcut"
-      :draft-key="convId"
-      :draft-takeover="draftTakeover"
-      :on-model-change="onModelChange"
-      :on-thinking-change="onThinkingChange"
-      :on-load-caps="onLoadCaps"
-      :permission-mode="permissionMode" :on-permission-change="onPermissionChange"
-      :loop-mode="loopMode" :on-loop-change="onLoopChange"
-      :on-send="onSend"
-      :on-stop="onStop"
-      :on-attach="onAttach"
-      :attachments="attachments"
-      :on-remove-attachment="onRemoveAttachment"
-      :files="files"
-      :attach-order="attachOrder"
-      :on-remove-file="onRemoveFile"
-      :on-paste-files="onPasteFiles"
-      :on-paste-text="onPasteText"
-      :on-drop-paths="onDropPaths"
-      :on-paste-images="onPasteImages"
-    />
+    <ChatWelcome :visible="!messages.length" :conv-id="convId" :workspace="workspace"
+      :recent="recentProjects" @choose="onChooseWorkspace">
+      <Composer
+        ref="composerRef"
+        :welcome="!messages.length"
+        :model="model"
+        :model-options="modelOptions"
+        :thinking="thinking"
+        :thinking-caps="thinkingCaps"
+        :streaming="streaming"
+        :send-shortcut="sendShortcut"
+        :draft-key="convId"
+        :draft-takeover="draftTakeover"
+        :on-model-change="onModelChange"
+        :on-thinking-change="onThinkingChange"
+        :on-load-caps="onLoadCaps"
+        :permission-mode="permissionMode" :on-permission-change="onPermissionChange"
+        :loop-mode="loopMode" :on-loop-change="onLoopChange"
+        :on-send="onSend"
+        :on-stop="onStop"
+        :on-attach="onAttach"
+        :attachments="attachments"
+        :on-remove-attachment="onRemoveAttachment"
+        :files="files"
+        :attach-order="attachOrder"
+        :on-remove-file="onRemoveFile"
+        :on-paste-files="onPasteFiles"
+        :on-paste-text="onPasteText"
+        :on-drop-paths="onDropPaths"
+        :on-paste-images="onPasteImages"
+      />
+    </ChatWelcome>
   </main>
 </template>

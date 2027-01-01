@@ -812,7 +812,6 @@ watch(
       @felix-detail-toggle="onDetailToggle"
     >
       <div ref="innerRef" class="min-h-full min-w-0 w-full flex flex-col gap-4">
-        <slot v-if="messages.length === 0" name="empty" />
         <!-- 虚拟滚动上方占位(未渲染消息按已测高度/平均高度撑起) -->
         <div v-if="padTop > 0" :style="{ height: padTop + 'px' }" aria-hidden="true"></div>
         <MessageItem

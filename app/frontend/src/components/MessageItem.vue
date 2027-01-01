@@ -28,7 +28,7 @@ import { workHint } from '../utils/workHint';
 import LoopPanel from './LoopPanel.vue';
 import RoundBlock from './RoundBlock.vue';
 import GuideLine from './GuideLine.vue';
-import LogoMark from './LogoMark.vue';
+import FelixAvatar from './FelixAvatar.vue';
 import Attachments from './Attachments.vue';
 import ActButton from './ActButton.vue';
 import ContextMenu from './ContextMenu.vue';
@@ -730,10 +730,7 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <!-- AI 头像:品牌 logo 图片裁成 28px 圆形(浅色图配细边框,深色背景上也有轮廓) -->
-    <div class="flex-none w-7 h-7 rounded-full overflow-hidden mt-0.5 border border-border">
-      <LogoMark />
-    </div>
+    <FelixAvatar :streaming="!!msg.streaming" :interrupt="msg.interrupt?.kind" :segments="dataSegs" />
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;

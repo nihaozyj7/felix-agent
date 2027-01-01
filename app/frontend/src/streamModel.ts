@@ -166,6 +166,15 @@ export function pickLiveThink(
   return hasVisibleText(seg.text) ? seg : undefined;
 }
 
+/** 同一时间可能有多个工具运行，状态行和头像都以最后一个活动段为准。 */
+export function runningSegment(list: Seg[]): Seg | undefined {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const s = list[i];
+    if (s.type === 'tool' ? s.status === 'running' : s.open) return s;
+  }
+  return undefined;
+}
+
 /* ---------- 停止/收尾 ---------- */
 
 /** 闭合所有仍打开的段(用户停止时无 done 事件,前端手动收尾) */

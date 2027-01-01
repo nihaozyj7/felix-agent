@@ -1,96 +1,103 @@
 <script setup lang="ts">
-import welcome from '../assets/felix-welcome.webp';
-import blink from '../assets/felix-blink.webp';
-import seat from '../assets/felix-seat.webp';
-import tail from '../assets/felix-tail.webp';
-import { FolderIcon } from './icons';
+import { computed, ref, watch } from 'vue';
+import { FolderIcon, RefreshIcon, ThinkIcon } from './icons';
 import { baseNameOf } from '../utils/workspace';
+import FelixPortrait from './FelixPortrait.vue';
 
-defineProps<{ workspace: string; recent: string[] }>();
+const props = defineProps<{ visible: boolean; convId: string; workspace: string; recent: string[] }>();
 defineEmits<{ choose: [path?: string] }>();
 
 const tips = [
-  '直接粘贴截图，让 Felix 帮你分析界面问题。',
-  '把文件拖进输入框，让 Felix 帮你提取重点和待办事项。',
-  '贴上报错信息和操作步骤，让 Felix 帮你定位问题。',
-  '需要比较方案时，可以让 Felix 按成本、风险和耗时列一张表。',
-  '你可以让 Felix 记住偏好，比如「以后用中文写代码注释」。',
-  '处理复杂任务时，可以让 Felix 先列计划，等你确认再动手。',
+  '粘贴截图，我可以帮你排查界面问题。',
+  '把文件拖到输入框，我可以帮你提取重点和待办事项。',
+  '贴上报错信息和操作步骤，我可以帮你定位问题。',
+  '比较几个方案时，试试让我按成本、风险和耗时列一张表。',
+  '可以让我记住你的偏好，例如「以后用中文写代码注释」。',
+  '任务比较复杂？可以让我先列计划，等你确认再动手。',
 ];
-const tip = tips[Math.floor(Math.random() * tips.length)];
+const tipIndex = ref(0);
+watch([() => props.visible, () => props.convId], () => {
+  if (props.visible) tipIndex.value = Math.floor(Math.random() * tips.length);
+}, { immediate: true });
+const project = computed(() => baseNameOf(props.workspace));
 </script>
 
 <template>
-  <section class="flex flex-1 flex-col items-center justify-center px-5 py-4 text-center text-[13px] text-text-secondary">
-    <div class="felix-welcome-art" :class="{ 'felix-working-art': workspace }" :aria-label="'Felix'">
-      <template v-if="workspace">
-        <img :src="seat" alt="" draggable="false" class="felix-art-layer" />
-        <img :src="tail" alt="" draggable="false" class="felix-art-layer felix-tail" />
-      </template>
-      <template v-else>
-        <img :src="welcome" alt="" draggable="false" class="felix-art-layer" />
-        <img :src="blink" alt="" draggable="false" class="felix-art-layer felix-blink" />
-      </template>
-    </div>
-    <h2 class="mt-4 max-w-full break-all text-xl font-semibold text-text" :title="workspace || undefined">
-      {{ workspace ? `在 ${baseNameOf(workspace)} 中开始工作` : '今天想做点什么？' }}
-    </h2>
-    <p v-if="workspace" class="mt-2">告诉 Felix 你想完成什么，或让它先介绍这个项目。</p>
-    <template v-else>
-      <p class="mt-2">直接开始对话，或选择工作区，让 Felix 帮你处理本地文件。</p>
-      <button class="btn-outline mt-5 inline-flex items-center gap-2" @click="$emit('choose')">
-        <FolderIcon class="size-4" />选择工作区
-      </button>
-      <div v-if="recent.length" class="mt-4 flex max-w-full items-center gap-2">
-        <span class="shrink-0">最近</span>
-        <template v-for="(path, i) in recent" :key="path">
-          <span v-if="i" aria-hidden="true">·</span>
-          <button class="max-w-36 truncate text-text hover:underline" :title="path" @click="$emit('choose', path)">{{ baseNameOf(path) }}</button>
-        </template>
+  <!-- 只有一份输入框，首条消息前后只换布局，不重挂草稿、输入法或拖放监听。 -->
+  <div :class="visible ? 'welcome' : 'contents'">
+    <div v-if="visible" class="greeting">
+      <div class="copy min-w-0">
+        <h2 class="truncate font-semibold text-text" :title="workspace || undefined">
+          {{ workspace ? project : '今天想做点什么？' }}
+        </h2>
+        <p class="mt-2 text-[13px] text-text-secondary">{{ workspace ? '工作区已就绪。要不要先看看项目结构？' : '直接和我聊聊，或选一个工作区一起处理文件。' }}</p>
+        <button class="workspace-btn mt-4 inline-flex max-w-full items-center gap-2 rounded-ctrl text-[13px] font-medium" :title="workspace || undefined" @click="$emit('choose')">
+          <FolderIcon class="size-4" />{{ workspace ? '打开工作区' : '选择工作区' }}
+        </button>
       </div>
-    </template>
-    <p class="mt-6 max-w-md text-xs leading-relaxed">💡 {{ tip }}</p>
-  </section>
+      <FelixPortrait :working="!!workspace" />
+    </div>
+    <slot />
+    <div v-if="visible" class="foot text-xs text-text-secondary">
+      <div v-if="!workspace && recent.length" class="recent flex items-center gap-2">
+        <span class="shrink-0 mr-1">最近使用</span>
+        <button v-for="path in recent" :key="path" class="inline-flex min-w-0 items-center gap-1.5 rounded-ctrl bg-weak-card px-2.5 py-1.5 text-text transition-colors hover:bg-active-bg hover:text-link" :title="path" @click="$emit('choose', path)">
+          <FolderIcon class="size-3.5 shrink-0 text-text-secondary" />
+          <span class="truncate">{{ baseNameOf(path) }}</span>
+        </button>
+      </div>
+      <div class="tip flex items-center gap-2">
+        <ThinkIcon class="size-3.5 shrink-0" />
+        <span aria-live="polite">{{ tips[tipIndex] }}</span>
+        <button class="shrink-0 rounded-xs p-1 hover:text-text hover:bg-hover-overlay" title="换一条提示" aria-label="换一条提示" @click="tipIndex = (tipIndex + 1) % tips.length"><RefreshIcon class="size-3" /></button>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
-.felix-welcome-art {
+.welcome {
+  container-type: size;
+  width: min(740px, 92%);
+  margin-inline: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: min(5vh, max(0px, 100vh - 700px));
+}
+.greeting {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  min-height: 0;
+  height: clamp(152px, 32cqh, 226px);
+  padding-inline: 14px 3%;
   position: relative;
-  height: clamp(80px, 22vh, 184px);
-  aspect-ratio: 507 / 640;
-  flex-shrink: 0;
-  animation: felix-breathe 4s ease-in-out infinite;
 }
-.felix-art-layer {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  user-select: none;
-  pointer-events: none;
+.copy { padding-bottom: clamp(18px, 4cqh, 36px); flex: 1; }
+h2 { font-size: clamp(23px, 4cqw, 30px); line-height: 1.35; }
+.workspace-btn {
+  background: var(--active-bg);
+  color: var(--link);
+  padding: 7px 12px;
+  transition: background-color .18s;
 }
-.felix-blink {
-  animation: felix-blink 5s steps(1, end) infinite;
+.workspace-btn:hover { background: var(--active-bg-hover); }
+.foot { padding: 16px 14px 0; }
+.recent { margin-bottom: 14px; }
+.tip { min-height: 24px; }
+@container (width < 580px) {
+  .greeting, .foot { padding-inline: 10px; }
+  .welcome :deep(.send-shortcut) { display: none; }
+  .copy p { max-width: 20em; }
+  .workspace-btn { margin-top: 10px; }
 }
-.felix-tail {
-  transform-origin: 82% 80%;
-  animation: felix-tail 3.6s ease-in-out infinite;
-}
-@keyframes felix-breathe {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
-}
-@keyframes felix-blink {
-  0%, 92%, 100% { opacity: 0; }
-  94%, 98% { opacity: 1; }
-}
-@keyframes felix-tail {
-  0%, 100% { transform: rotate(0); }
-  50% { transform: rotate(4deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .felix-welcome-art, .felix-blink, .felix-tail { animation: none; }
-  .felix-blink { opacity: 0; }
+@container (height < 600px) {
+  .welcome :deep(textarea) { max-height: 21cqh; }
+  .foot { padding-top: 10px; }
+  .recent { margin-bottom: 6px; }
+  .welcome:has(.welcome-tray) .tip { display: none; }
 }
 </style>

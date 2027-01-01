@@ -20,6 +20,7 @@ function changePreset(event: Event) {
 }
 
 const props = defineProps<{
+  welcome?: boolean;
   model: string;
   modelOptions: string[];
   thinking: ThinkingLevel;
@@ -150,7 +151,7 @@ const syncHeight = () => {
 /* flush: 'post' —— 必须在 DOM 已写入新文本之后再量高度。
  * 默认 pre 阶段 textarea 里还是旧内容,发送清空(或删字)时量到的是撑开后的高度,
  * 于是字已清空、输入框却停在高位不回落。 */
-watch(text, syncHeight, { flush: 'post' });
+watch([text, () => props.welcome], syncHeight, { flush: 'post' });
 
 /** 统一附件条目:两类附件在托盘里按插入顺序横排,所以先合成一条列表。
  *  kind 只用于选图标与预览方式,发送链路仍按三类各自的数组走(不改)。 */
@@ -995,11 +996,11 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
 </script>
 
 <template>
-<div class="relative flex-none px-2 pb-2 pt-1.5">
+<div class="relative flex-none" :class="welcome ? 'welcome-input' : 'px-2 pb-2 pt-1.5'">
   <!-- 附件托盘:浮在输入区顶部分割线之上(绝对定位,不挤压布局),按用户添加顺序横排。
        固定单行:放不下的条目折叠成末尾「+N」,点击弹出浮层看全部(R3)。
        每项只有「图标 + 名字」,hover 高亮并浮出移除按钮。 -->
-  <div v-if="attachItems.length" ref="trayEl" class="attach-tray">
+  <div v-if="attachItems.length" ref="trayEl" class="attach-tray" :class="{ 'welcome-tray': welcome }">
     <div
       v-for="(it, i) in visibleItems"
       :key="it.path"
@@ -1090,8 +1091,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
        圆角与聊天气泡一致(.bubble 的 rounded-lg),面板不再比气泡更圆。 -->
   <div
     ref="boxRef"
-    class="composer-focus relative flex flex-col gap-1.5 bg-sidebar border border-border rounded-card px-2.5 pt-2 pb-1.5 transition-[border-color,box-shadow]"
-    :class="{ 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }"
+    class="composer-focus relative flex flex-col bg-sidebar border border-border rounded-card transition-[border-color,box-shadow]"
+    :class="[welcome ? 'gap-4 px-3.5 pb-2.5' : 'gap-1.5 px-2.5 pt-2 pb-1.5', { 'composer-drop-hot': dropHot, 'composer-drop-flash': dropFlash }]"
     @dragenter="onDragOver"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
@@ -1100,8 +1101,8 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 拖拽悬停提示:不拦截拖放事件(pointer-events: none) -->
     <div v-if="dropHot" class="composer-drop-veil">松开即可添加:图片作为附件,文件与文件夹插入路径</div>
     <div class="relative flex-1 min-w-0 flex">
-      <textarea ref="taRef" rows="2" placeholder="和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…(输入 / 选指令,@ 引用工作区文件)" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
-      <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
+      <textarea ref="taRef" rows="2" :placeholder="welcome ? '给 Felix 发消息，或拖入文件…' : '和 Felix 聊聊想法,或粘贴一段文字让它帮你润色…(输入 / 选指令,@ 引用工作区文件)'" class="flex-1 min-w-0 resize-none bg-transparent border-none outline-none text-sm leading-normal max-h-57 overflow-y-auto overscroll-contain py-0.5 placeholder:text-text-secondary" :value="text" @input="onInput" @keydown="onKeyDown" @keyup="syncHint" @click="syncHint" @compositionstart="onCompositionStart" @compositionend="onCompositionEnd" @paste="onPaste" @contextmenu="onTextContextMenu" />
+      <span class="send-shortcut absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
          左组=附件/权限/验收,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。

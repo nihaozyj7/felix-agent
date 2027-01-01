@@ -3,8 +3,6 @@ import { computed } from 'vue';
 import type { ProcessState } from '../types';
 import { fmtTokRate } from '../utils/speed';
 import { BodyIcon, StepChevronIcon, ThinkIcon, ToolIcon } from './icons';
-import felixThink from '../assets/felix-think.webp';
-import felixType from '../assets/felix-type.webp';
 
 /**
  * 过程状态行:气泡内唯一的执行态指示(取代原先的「执行过程」/「思考过程」折叠块)。
@@ -69,21 +67,6 @@ const doneMeta = computed(() => {
 
 /** 最近一分钟平均输出速率:>0 才显示(格式与气泡右下角共用 fmtTokRate:整数 + t/s) */
 const rateText = computed(() => fmtTokRate(props.tokRate || 0));
-
-/** 运行态的小 Felix:等待/思考 → 托腮思考图;工具/输出 → 敲键盘图。
- *  完成态不显示(状态行本就只在流式阶段渲染)。 */
-const felixArt = computed(() => {
-  switch (props.state) {
-    case 'waiting':
-    case 'thinking':
-      return felixThink;
-    case 'tools':
-    case 'output':
-      return felixType;
-    default:
-      return '';
-  }
-});
 </script>
 
 <template>
@@ -96,7 +79,6 @@ const felixArt = computed(() => {
     @keydown.enter.prevent="onOpen && onOpen()"
     @keydown.space.prevent="onOpen && onOpen()"
   >
-    <img v-if="felixArt" :src="felixArt" alt="" class="proc-status-felix" draggable="false" aria-hidden="true" />
     <!-- 等待首个响应(尚无任何段):只留文案(主色 + 扫光,见 .proc-status-waiting)。
          状态行里的加载图形(三点跳动 / 转圈)已全部去掉,执行态只由文字自己表达 -->
     <template v-if="state === 'waiting'">
