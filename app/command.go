@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"felix/agent"
+
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
@@ -455,9 +457,8 @@ func runCommand(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", err
 	}
 
-	// 极危命令硬拦截(抹盘/分区/引导/关机/删盘根或用户目录/删库):不再询问用户,
-	// 直接拒绝并把原因回给模型。后台任务同样走这道闸。
-	if reason := blockedCommand(command); reason != "" {
+	// 前后台共用最后一道闸；授权绑定本次完整参数，不能挪给其他命令。
+	if reason := blockedCommand(command); reason != "" && !agent.CriticalApproved(ctx, args) {
 		return "", errors.New(blockedCommandText(command, reason))
 	}
 

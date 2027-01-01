@@ -295,6 +295,7 @@ func (cfg Settings) agentConfig() agent.Config {
 		LoopThinking:      cfg.LoopThinking,
 		LoopOutput:        cfg.ModelContexts[cfg.LoopModel].Output,
 		ShellName:         shellToolName(),
+		CommandRisk:       blockedCommand,
 		PromptFunc:        agentPromptFunc,
 	}
 }
@@ -305,10 +306,7 @@ func buildAgentSystem(cfg Settings, ws string) string {
 	return agent.BuildAgentSystem(cfg.agentConfig(), ws, &App{})
 }
 
-// ToolAskConfirmed 返回指定工具调用 id 是否已被用户确认。
-func (a *App) ToolAskConfirmed(callId string) bool { return a.toolAskConfirmed(callId) }
-
-// OutsideWriteTarget 判断写工具调用是否指向当前对话工作区之外的路径。
+// OutsideWriteTarget 判断文件工具调用是否指向当前对话工作区之外的路径。
 func (a *App) OutsideWriteTarget(tool string, args json.RawMessage, ws string) string {
 	return outsideWriteTarget(tool, args, ws)
 }

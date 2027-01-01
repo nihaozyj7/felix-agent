@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"felix/agent"
@@ -16,7 +17,7 @@ import (
  * agent 模式下,模型可以调用工具(内置 + MCP),执行结果回填后再继续,
  * 直到模型给出最终回复。参考 reasonix:
  *   - 权限(permissions):只读工具默认放行;写工具按 permissionMode
- *     (auto 直接执行/ask 弹窗确认/yolo 全部放行);内置写工具受工作区所有权约束
+ *     (auto 工作区读写/ask 工作区只读/yolo 当前用户权限，极危需确认);内置写工具受工作区所有权约束
  *   - 缓存(cache):system prompt 稳定前缀(agent 角色 + 工作区记忆 + skill 索引)
  *     字节不变,利于供应商侧 prompt-cache 命中
  *   - 记忆(memory):工作区 AGENTS.md / MEMORY.md 常驻 system prompt
@@ -40,7 +41,7 @@ const userAnswerTimeout = 1 * time.Hour
 
 // permissionDecide 权限决策(委托 agent.DecidePermission,保留宿主侧方法便于测试与兼容)。
 func (a *App) permissionDecide(tool *Tool, cfg Settings, callId string) (bool, string) {
-	return agent.DecidePermission(tool, cfg.agentConfig(), a.toolAskConfirmed(callId))
+	return agent.DecidePermission(tool, cfg.agentConfig(), false)
 }
 
 /* ---------------- ask 确认流 ---------------- */
@@ -49,24 +50,17 @@ type toolAskEntry struct {
 	ch chan bool
 }
 
-func (a *App) toolAskConfirmed(callId string) bool {
-	a.toolAskMu.Lock()
-	defer a.toolAskMu.Unlock()
-	if e, ok := a.toolAskMap[callId]; ok {
-		close(e.ch)
-		delete(a.toolAskMap, callId)
-		return true
-	}
-	return false
-}
+var approvalSerial atomic.Uint64
 
-// requestToolAsk 发起一次用户确认(仅 ask 模式):发事件并阻塞等待前端
+// requestToolAsk 发起一次用户确认:发事件并阻塞等待前端
 // AnswerToolAsk。取消或超时视为拒绝。
 func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName string, args string) bool {
 	// ACP 无窗口模式:改问协议客户端(见 acp_bridge.go)
 	if a.acpHooks != nil {
 		return a.acpHooks.askTool(ctx, ev, toolName, args)
 	}
+	// 流内的调用编号会在不同对话、不同请求重复。审批单独编号，旧答复不能批准新调用。
+	ev.CallId = fmt.Sprintf("%s:%d", ev.CallId, approvalSerial.Add(1))
 	ch := make(chan bool, 1)
 	a.toolAskMu.Lock()
 	a.toolAskMap[ev.CallId] = &toolAskEntry{ch: ch}
@@ -77,7 +71,7 @@ func (a *App) requestToolAsk(ctx context.Context, ev StreamEvent, toolName strin
 		a.toolAskMu.Unlock()
 	}()
 	a.emitStream(StreamEvent{
-		Kind: "tool_ask", ConvId: ev.ConvId, RequestId: ev.RequestId,
+		PermissionReason: ev.PermissionReason, Kind: "tool_ask", ConvId: ev.ConvId, RequestId: ev.RequestId,
 		CallId: ev.CallId, Tool: toolName, ToolLabel: mcpToolLabel(toolName), Args: args,
 	})
 	select {

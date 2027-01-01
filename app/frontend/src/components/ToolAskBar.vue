@@ -2,11 +2,14 @@
 import { computed } from 'vue';
 import { BotIcon } from './icons';
 import { toolLabel, toolArgLabel } from '../utils/toolNames';
+import { describePermissionReason } from '../utils/permission';
 
 export interface ToolAsk {
   callId: string;
   tool: string;
   args: string;
+  /** 需要确认的原因(后端 tool_ask.permissionReason;空 = 普通确认) */
+  reason?: string;
 }
 
 const props = defineProps<{
@@ -17,6 +20,9 @@ const props = defineProps<{
 /** 工具授权卡片:显示在输入框上方。危险工具(如执行命令)授权时阻塞调用链,
  * 模型暂停等待用户决定(允许一次 / 拒绝)。
  * 布局:头部(标题)→ 代码块(要执行的内容)→ 左下说明 + 右下审批按钮。 */
+
+/** 审批风险(按后端 permissionReason 解析;空/缺省 = 普通确认) */
+const risk = computed(() => describePermissionReason(props.ask?.reason));
 
 /** 解析工具参数 JSON(失败时降级为空对象) */
 const parsed = computed<Record<string, unknown>>(() => {
@@ -41,12 +47,11 @@ const snippetKey = computed(() => {
 });
 
 /** 参数值 → 可读文本(数组换行拼接,对象 JSON 化) */
-const argText = (v: unknown, max = 4000): string => {
+const argText = (v: unknown): string => {
   let s: string;
-  if (Array.isArray(v)) s = v.map((x) => String(x)).join('\n');
-  else if (typeof v === 'object' && v !== null) s = JSON.stringify(v, null, 2);
+  if (typeof v === 'object' && v !== null) s = JSON.stringify(v, null, 2);
   else s = String(v);
-  return s.length > max ? s.slice(0, max) + '\n…(已截断)' : s;
+  return s;
 };
 
 /** 代码块内容:要执行的内容本身(不做标签污染,保持可复制) */
@@ -54,6 +59,7 @@ const snippet = computed(() => {
   const k = snippetKey.value;
   if (k) return argText(parsed.value[k]);
   if (!props.ask) return '';
+  if (props.ask.tool === 'loop_delivery') return props.ask.args;
   return JSON.stringify(parsed.value, null, 2);
 });
 
@@ -68,10 +74,9 @@ const descRows = computed(() => {
   for (const [k, v] of Object.entries(o)) {
     if (k === snippetKey.value) continue;
     if (v === undefined || v === null || v === '') continue;
-    // 布尔值只在为真时有意义(如 background:true)
-    if (typeof v === 'boolean' && !v) continue;
-    let value = argText(v, 200);
-    if (typeof v === 'boolean') value = '是';
+
+    let value = argText(v);
+    if (typeof v === 'boolean') value = v ? '是' : '否';
     rows.push({ label: toolArgLabel(props.ask.tool, k), value });
   }
   return rows;
@@ -98,6 +103,11 @@ const descRows = computed(() => {
         </span>
       </div>
     </div>
+    <!-- 风险提示:为什么需要确认、风险在哪里(极高危 / 无隔离 / 越出工作区 …) -->
+    <div class="ask-risk" :class="risk.level" role="status">
+      <span class="ask-risk-label">{{ risk.label }}</span>
+      <span class="ask-risk-detail">{{ risk.detail }}</span>
+    </div>
     <!-- 代码块:要执行的内容(命令 / 写入内容等),等宽展示、可横向滚动 -->
     <div class="ask-code-box">
       <div class="ask-code-label">{{ snippetLabel }}</div>
@@ -116,7 +126,9 @@ const descRows = computed(() => {
       </div>
       <div class="ask-actions">
         <button class="btn-outline" @click="onAnswer(ask.callId, false)">拒绝</button>
-        <button class="btn-primary" @click="onAnswer(ask.callId, true)">允许一次</button>
+        <button class="btn-primary" :class="{ 'btn-critical': risk.level === 'critical' }" @click="onAnswer(ask.callId, true)">
+          {{ risk.level === 'critical' ? '仍要执行' : '允许一次' }}
+        </button>
       </div>
     </div>
   </div>
@@ -173,6 +185,59 @@ const descRows = computed(() => {
   border-radius: 50%;
   background: var(--warning);
   animation: ask-breathe 1.2s ease-in-out infinite;
+}
+/* 风险提示条:颜色按等级区分(极高危=错误红、高风险=警告、需确认/信息=强调色) */
+.ask-risk {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: var(--ctrl-radius);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ask-risk-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--text);
+}
+.ask-risk-detail {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ask-risk.high {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.ask-risk.high .ask-risk-label {
+  color: var(--warning);
+}
+.ask-risk.critical {
+  border-color: color-mix(in srgb, var(--error) 65%, transparent);
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+}
+.ask-risk.critical .ask-risk-label {
+  color: var(--error);
+}
+.ask-risk.critical .ask-risk-detail {
+  color: var(--text);
+}
+/* 极高危的确认按钮用危险色,与普通授权视觉区分(提高优先级压过 .btn-primary 的强调色) */
+.ask-actions .btn-primary.btn-critical {
+  border-color: var(--error);
+  background-color: var(--error);
+  background-image: none;
+  color: #fff;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--error) 30%, transparent);
+}
+.ask-actions .btn-primary.btn-critical:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--error) 40%, transparent);
 }
 /* 代码块容器:顶部小标题 + 等宽正文 */
 .ask-code-box {

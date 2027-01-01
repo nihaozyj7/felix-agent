@@ -9,12 +9,24 @@ import (
 	"time"
 )
 
-// prefetchHost 只实现预取用到的两个方法,其余方法走内嵌接口的零值
+// prefetchHost 只实现预取用到的方法,其余方法走内嵌接口的零值
 // (预取路径不会调用它们)。
 type prefetchHost struct {
 	Host
-	tools map[string]*Tool
-	exec  func(ctx context.Context, name string, args json.RawMessage) (string, error)
+	outside string
+	tools   map[string]*Tool
+	exec    func(ctx context.Context, name string, args json.RawMessage) (string, error)
+}
+
+func (h *prefetchHost) OutsideWriteTarget(string, json.RawMessage, string) string { return h.outside }
+
+func TestNoPrefetchOutside(t *testing.T) {
+	h := &prefetchHost{outside: "outside", tools: map[string]*Tool{"read": readTool("read")}}
+	for _, mode := range []string{"auto", "ask"} {
+		if len(prefetchReadOnly(h, context.Background(), "c", "r", 0, makeCalls("read", "read"), Config{PermissionMode: mode}, nil, 0)) != 0 {
+			t.Fatal("越界读取不得预取")
+		}
+	}
 }
 
 func (h *prefetchHost) FindTool(name string) (*Tool, bool) {

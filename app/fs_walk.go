@@ -51,7 +51,8 @@ func walkFiles(ctx context.Context, root string, visit func(full, rel string, d 
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		hidden := strings.EqualFold(d.Name(), ".git") || strings.EqualFold(d.Name(), convSnapshotFile)
+		// 显式目标走引擎审批；递归遍历不跟随链接或 Windows 重解析点。
+		hidden := d.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 || strings.EqualFold(d.Name(), ".git") || strings.EqualFold(d.Name(), convSnapshotFile)
 		if !hidden && matcher != nil {
 			wr, err := filepath.Rel(ws, full)
 			if err != nil {

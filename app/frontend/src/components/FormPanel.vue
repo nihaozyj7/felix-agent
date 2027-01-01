@@ -47,19 +47,9 @@ interface AnswerPayload {
 
 const props = defineProps<{
   form: FormAsk | null;
-  /** 自动批准开启时的剩余自动跳过秒数(0 = 不显示倒计时) */
-  countdown: number;
   onAnswer: (callId: string, answers: string) => void;
   onCancel: (callId: string, answers: string) => void;
-  /** 用户在表单里开始操作(点击选项/输入文字/按键)→ 调用方据此停止自动跳过倒计时 */
-  onInteract: (callId: string) => void;
 }>();
-
-/** 倒计时展示文本(mm:ss) */
-const countdownText = computed(() => {
-  const s = Math.max(0, Math.floor(props.countdown || 0));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-});
 
 /** 单选/文本的回答(qid -> 值);多选单独存数组;「其他」单独标记 + 文本 */
 const singleValues = reactive<Record<string, string>>({});
@@ -76,8 +66,6 @@ const invalid = reactive<Record<string, boolean>>({});
 const hint = ref('');
 const hintWarn = ref(false);
 let hintTimer: number | undefined;
-/** 用户是否已在本表单里操作过(首次操作时通知外部停止自动跳过计时) */
-let userInteracted = false;
 const panelEl = ref<HTMLElement | null>(null);
 
 /** 多选默认值拆分:支持中英文逗号、顿号、分号 */
@@ -99,7 +87,6 @@ interface FormDraft {
   otherText: Record<string, string>;
   extra: string;
   collapsed: boolean;
-  userInteracted: boolean;
 }
 /** callId → 已填草稿(只保留最近 MAX_FORM_DRAFTS 张,长进程里不无限增长) */
 const drafts = new Map<string, FormDraft>();
@@ -128,7 +115,6 @@ const saveDraft = (): void => {
     otherText: { ...otherText },
     extra: extraText.value,
     collapsed: collapsed.value,
-    userInteracted,
   });
   /* 超出上限时丢掉最久之前的草稿(Map 按插入顺序迭代) */
   while (drafts.size > MAX_FORM_DRAFTS) {
@@ -147,14 +133,12 @@ const restoreDraft = (d: FormDraft): void => {
   for (const [k, v] of Object.entries(d.otherText)) otherText[k] = v;
   extraText.value = d.extra;
   collapsed.value = d.collapsed;
-  userInteracted = d.userInteracted;
 };
 
 /** 表单首次出现:按默认值预填(带默认值的项取 default) */
 const fillDefaults = (f: FormAsk): void => {
   resetAnswerState();
   collapsed.value = false;
-  userInteracted = false;
   for (const q of f.questions) {
     const def = (q.default ?? '').trim();
     if (q.type === 'multi') {
@@ -358,15 +342,7 @@ const toggleCollapse = () => {
   collapsed.value = !collapsed.value;
 };
 
-/** 用户一旦在面板里操作(点击/输入/按键),通知外部停止该表单的自动跳过计时;
- *  只在首次操作时通知一次,后续输入不重复触发 */
-const notifyInteract = () => {
-  if (userInteracted || !props.form) return;
-  userInteracted = true;
-  props.onInteract(props.form.callId);
-};
-
-/* 快捷键:Ctrl/⌘ + Enter 提交,Esc 取消(仅在焦点位于面板内时生效) */
+/** 快捷键:Ctrl/⌘ + Enter 提交,Esc 取消(仅在焦点位于面板内时生效) */
 const onKeydown = (e: KeyboardEvent) => {
   if (!props.form) return;
   const el = panelEl.value;
@@ -391,9 +367,6 @@ onUnmounted(() => {
     v-if="form"
     ref="panelEl"
     class="ask-wrap"
-    @pointerdown="notifyInteract"
-    @keydown="notifyInteract"
-    @input="notifyInteract"
   >
     <div class="ask-card" :class="{ collapsed }" role="dialog" aria-label="表单提问">
       <!-- ============ 标题栏:点击收起 / 展开 ============ -->
@@ -407,9 +380,6 @@ onUnmounted(() => {
         </div>
         <div class="ask-chips">
           <span v-if="collapsed" class="chip">{{ progressText }}</span>
-          <span v-if="countdown > 0" class="chip chip-warn">
-            自动批准已开启 · {{ countdownText }} 后自动跳过
-          </span>
           <button
             class="ask-toggle"
             :aria-expanded="!collapsed ? 'true' : 'false'"

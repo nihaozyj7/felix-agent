@@ -164,42 +164,6 @@ func DecidePermission(tool *Tool, cfg Config, confirmed bool) (bool, string) {
 	return DecidePermissionArgs(tool, nil, cfg, confirmed)
 }
 
-// DecidePermissionArgs 权限决策:是否允许执行指定工具(返回允许、拒绝原因)。
-// 只读工具直接放行(带参数时按 tool.IsReadOnly 判定,如 background 的 read/wait);
-// NoConfirm 工具永不询问——其风控在工具内部(命令执行的极危黑名单);
-// AlwaysAsk 工具在 auto/ask 模式必须用户确认;
-// 其余写工具按全局模式:yolo 放行、auto 放行、ask 需要确认;单工具覆盖
-// (cfg.ToolPermissions)优先于全局模式。confirmed 表示该调用 id 是否已被用户确认。
-func DecidePermissionArgs(tool *Tool, args json.RawMessage, cfg Config, confirmed bool) (bool, string) {
-	if tool.IsReadOnly(args) {
-		return true, ""
-	}
-	if tool.NoConfirm {
-		return true, ""
-	}
-	if tool.AlwaysAsk {
-		if confirmed {
-			return true, ""
-		}
-		return false, "always"
-	}
-	mode := cfg.PermissionMode
-	if pv, ok := cfg.ToolPermissions[tool.Name]; ok {
-		mode = pv // 单工具覆盖(仅 auto/ask)
-	}
-	switch mode {
-	case "yolo":
-		return true, ""
-	case "ask":
-		if confirmed {
-			return true, ""
-		}
-		return false, "ask"
-	default: // auto
-		return true, ""
-	}
-}
-
 // toolRoundFingerprint 计算一轮工具调用的指纹(工具名+参数哈希),用于循环检测。
 func toolRoundFingerprint(calls []ToolCall) string {
 	if len(calls) == 0 {
@@ -883,15 +847,12 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount, 0, 0, true)
 				continue
 			}
-			// 权限(confirmed 由 ToolAskConfirmed 消费一次,后续判断复用同一结果)
-			ws := Workspace(actx)
-			confirmed := host.ToolAskConfirmed(callId)
-			allowed, why := DecidePermissionArgs(tool, argsRaw, cfg, confirmed)
-			// 工作区外写入:任何权限模式下都要用户确认一次
-			// (对话开启「自动批准」时,前端会自动应答该确认条)
-			outsideTarget := host.OutsideWriteTarget(toolName, argsRaw, ws)
-			if outsideTarget != "" && !confirmed {
-				allowed, why = false, "outside"
+			allowed, why, outsideTarget := toolPermission(host, tool, argsRaw, cfg, Workspace(actx))
+			critical := strings.HasPrefix(why, "critical:")
+			denied := "用户拒绝了该工具调用"
+			hardBlock := critical && cfg.PermissionMode != "yolo"
+			if hardBlock {
+				denied = "极危操作已拒绝：" + strings.TrimPrefix(why, "critical:") + "。仅 YOLO 模式可由用户单次授权，不得绕过。"
 			}
 			delivery := (gate != nil || review != nil) && deliveryOperation(toolName, cfg.ShellName, argsRaw)
 			if delivery && (review != nil || (gate != nil && !gate.released && !gate.delivering && gate.hasDelivery())) {
@@ -899,11 +860,7 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 				messages = append(messages, map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": "Loop 尚未放行交付，交付操作仅由主 Agent 获准后执行，勿绕过。"})
 				continue
 			}
-			if delivery && (allowed || why == "ask" || why == "always" || why == "outside") {
-				allowed = host.AskTool(ctx, StreamEvent{ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId}, "loop_delivery", toolName+" "+tc.Function.Arguments)
-				why = "delivery"
-			}
-			if !allowed && (why == "ask" || why == "always" || why == "outside") {
+			if !allowed && !hardBlock {
 				host.Emit(StreamEvent{Kind: "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId,
 					CallId: callId, Tool: toolName, ToolLabel: host.ToolLabel(toolName), Args: tc.Function.Arguments, Round: round})
 				allowed = host.AskTool(ctx, StreamEvent{
@@ -911,13 +868,17 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 					Kind:             "tool_begin", ConvId: req.ConvId, RequestId: req.RequestId, CallId: callId,
 				}, toolName, tc.Function.Arguments)
 			}
+			// 交付审批是独立条件，不能替代工具权限。
+			if delivery && allowed {
+				allowed = host.AskTool(ctx, StreamEvent{ConvId: req.ConvId, RequestId: req.RequestId, PermissionReason: "delivery", CallId: callId + "-delivery"}, "loop_delivery", toolName+" "+tc.Function.Arguments)
+			}
 			if !allowed {
 				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,
-					CallId: callId, Tool: toolName, Error: "用户拒绝"})
+					CallId: callId, Tool: toolName, Error: denied})
 				messages = append(messages, map[string]any{
-					"role": "tool", "tool_call_id": tc.ID, "content": "错误:用户拒绝了该工具调用",
+					"role": "tool", "tool_call_id": tc.ID, "content": "错误:" + denied,
 				})
-				roundResults = append(roundResults, "错误:用户拒绝")
+				roundResults = append(roundResults, "错误:"+denied)
 				roundAskMs += time.Since(toolStart).Milliseconds()
 				ctxLogToolCall(req.ConvId, req.RequestId, round, toolName, argHash, dupCount,
 					time.Since(toolStart).Milliseconds(), 0, true)
@@ -943,7 +904,10 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			var callFiles []Attachment
 			toolCtx = context.WithValue(toolCtx, AttachFilesKey, &callFiles)
 			// 工作区外写入已获用户确认:标记放行,写工具据此跳过工作区归属校验
-			if outsideTarget != "" {
+			if critical {
+				toolCtx = context.WithValue(toolCtx, criticalApproval{}, string(argsRaw))
+			}
+			if outsideTarget != "" && !tool.IsReadOnly(argsRaw) {
 				toolCtx = context.WithValue(toolCtx, OutsideWriteKey, true)
 			}
 			execStart := time.Now()

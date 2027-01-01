@@ -58,9 +58,9 @@ func TestCollabHostInteractiveDegraded(t *testing.T) {
 	if _, err := h.AskForm(context.Background(), "cl-2", "r", "c", "{}"); err == nil {
 		t.Fatal("协同 agent 应无法向用户发表单")
 	}
-	// 越界写不弹确认条(交给工具自身的归属校验失败)
-	if got := h.OutsideWriteTarget("write", json.RawMessage(`{"path":"C:/x.txt"}`), "C:/ws"); got != "" {
-		t.Fatalf("协同 agent 不应触发越界确认: %q", got)
+	// 走同一越界检查，AskTool 无法获得用户同意时拒绝。
+	if got := h.OutsideWriteTarget("write", json.RawMessage(`{"path":"../x.txt"}`), t.TempDir()); got == "" {
+		t.Fatal("协同 agent 必须检查越界")
 	}
 }
 

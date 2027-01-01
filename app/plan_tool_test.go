@@ -47,14 +47,14 @@ func parsedPlanOnDisk(t *testing.T, ws string) PlanSnapshot {
 	return snap
 }
 
-// 工具属性:get 只读、写操作不走确认条(应用元数据),schema 合法。
+// 工具属性:get 只读、写操作按权限确认,schema 合法。
 func TestPlanToolRegistration(t *testing.T) {
 	tool := findBuiltinTool("plan")
 	if tool == nil {
 		t.Fatal("缺少内置工具 plan")
 	}
-	if !tool.NoConfirm {
-		t.Error("plan 工具应 NoConfirm:目标固定为工作区 plan.md,不应让用户逐次确认")
+	if tool.NoConfirm {
+		t.Error("plan 写入不得跳过确认")
 	}
 	if !tool.ReadOnlyByArgs(json.RawMessage(`{"action":"get"}`)) {
 		t.Error("action=get 应判定为只读")

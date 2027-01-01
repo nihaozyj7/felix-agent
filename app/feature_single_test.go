@@ -494,11 +494,6 @@ func TestPermissionDecideModes(t *testing.T) {
 	if ok, why := a.permissionDecide(wr, Settings{PermissionMode: "ask"}, "c1"); ok || why != "ask" {
 		t.Fatalf("ask 写工具应为 ask, ok=%v why=%q", ok, why)
 	}
-	// 已确认的 callId 放行
-	a.toolAskMap["c2"] = &toolAskEntry{ch: make(chan bool, 1)}
-	if ok, _ := a.permissionDecide(wr, Settings{PermissionMode: "ask"}, "c2"); !ok {
-		t.Fatal("已确认的 ask 未放行")
-	}
 }
 
 // ask 确认流:tool_ask 事件 → AnswerToolAsk(true/false) 对应放行/拒绝
@@ -527,18 +522,19 @@ func TestToolAskFlow(t *testing.T) {
 			mu.Lock()
 			e := gotAsk
 			mu.Unlock()
-			if e != nil && e.CallId == callId {
+			if e != nil && strings.HasPrefix(e.CallId, callId+":") {
 				return e
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
 		return nil
 	}
-	if waitAsk("call-1") == nil {
+	ask1 := waitAsk("call-1")
+	if ask1 == nil {
 		t.Fatal("未收到 tool_ask 事件")
 	}
 	// 允许
-	a.AnswerToolAsk("call-1", true)
+	a.AnswerToolAsk(ask1.CallId, true)
 	if !<-done {
 		t.Fatal("允许后应返回 true")
 	}
@@ -547,10 +543,11 @@ func TestToolAskFlow(t *testing.T) {
 		allowed := a.requestToolAsk(ctx, StreamEvent{ConvId: "c", RequestId: "r", CallId: "call-2"}, "write", "{}")
 		done <- allowed
 	}()
-	if waitAsk("call-2") == nil {
+	ask2 := waitAsk("call-2")
+	if ask2 == nil {
 		t.Fatal("未收到第二次 tool_ask 事件")
 	}
-	a.AnswerToolAsk("call-2", false)
+	a.AnswerToolAsk(ask2.CallId, false)
 	if <-done {
 		t.Fatal("拒绝后应返回 false")
 	}

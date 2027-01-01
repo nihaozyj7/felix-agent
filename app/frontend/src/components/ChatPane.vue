@@ -63,11 +63,9 @@ const props = defineProps<{
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 取任意模型的思考能力(输入区级联下拉预览各模型档位用) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
-  /** 自动批准开关(仅当前对话,透传给输入区) */
+  /** Loop 验收开关(仅当前对话,透传给输入区) */
   loopMode: boolean;
   onLoopChange: (on: boolean) => void;
-  autoApprove: boolean;
-  onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   /** 排队待发送的消息(在输入区上方以列表展示) */
@@ -114,12 +112,8 @@ const props = defineProps<{
   onAnswerToolAsk: (callId: string, allow: boolean) => void;
   /** ask_user 表单提问(输入框上方悬浮面板) */
   formAsk: FormAsk | null;
-  /** 表单自动跳过剩余秒数(0 = 不显示倒计时,透传给表单面板) */
-  formCountdown: number;
   onAnswerForm: (callId: string, answers: string) => void;
   onCancelForm: (callId: string, answers: string) => void;
-  /** 用户在表单里开始操作 → 停止该表单的自动跳过计时 */
-  onFormInteract: (callId: string) => void;
   onRegenerate: (convId: string, msgId: string) => void;
   /** 回退到此回复(截断其后对话 + 工作区代码回到该版本) */
   onRevertHere: (convId: string, msgId: string) => void;
@@ -349,10 +343,8 @@ defineExpose({ jumpToMsg, focusComposer });
     <ToolAskBar :ask="toolAsk" :on-answer="onAnswerToolAsk" />
     <FormPanel
       :form="formAsk"
-      :countdown="formCountdown"
       :on-answer="onAnswerForm"
       :on-cancel="onCancelForm"
-      :on-interact="onFormInteract"
     />
     <SendQueue
       :queued="queued"
@@ -375,8 +367,6 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-thinking-change="onThinkingChange"
       :on-load-caps="onLoadCaps"
       :loop-mode="loopMode" :on-loop-change="onLoopChange"
-      :auto-approve="autoApprove"
-      :on-auto-approve-change="onAutoApproveChange"
       :on-send="onSend"
       :on-stop="onStop"
       :on-attach="onAttach"

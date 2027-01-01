@@ -182,7 +182,7 @@ func TestCascadeConversationWriteCommitRevert(t *testing.T) {
 	if p := a.CreateWorkspace(conv); p == "" {
 		t.Fatal("无工作区")
 	}
-	writeAppConfig(t, a, srv.URL, nil)
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.PermissionMode = "auto" })
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	a.StartStream(StreamRequest{Prompt: "帮我写个 notes", ConvId: conv, RequestId: "req-full", Model: "mock-model"})
@@ -433,7 +433,7 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	a := newTestApp(t)
 	conv := "conv-mem"
 	a.CreateWorkspace(conv)
-	writeAppConfig(t, a, srv.URL, nil)
+	writeAppConfig(t, a, srv.URL, func(c *Settings) { c.PermissionMode = "auto" })
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	a.StartStream(StreamRequest{Prompt: "记住偏好", ConvId: conv, RequestId: "req-mem", Model: "mock-model"})
@@ -451,8 +451,7 @@ func TestCascadeMemoryViaAgent(t *testing.T) {
 	}
 }
 
-// 命令工具不再逐次询问:连最严格的 ask 模式下也直接执行,不弹确认条
-func TestCascadeRunCommandNoConfirm(t *testing.T) {
+func TestCascadeRunCommandConfirm(t *testing.T) {
 	isolateAppData(t)
 	rounds := [][]string{
 		{
@@ -471,14 +470,16 @@ func TestCascadeRunCommandNoConfirm(t *testing.T) {
 	collector := newEvCollector()
 	a.emitHook = collector.hook()
 	go a.StartStream(StreamRequest{Prompt: "执行命令", ConvId: conv, RequestId: "req-cmd", Model: "mock-model"})
+	ask := collector.waitKind("tool_ask", 5*time.Second)
+	if ask == nil || ask.PermissionReason != "shell" {
+		t.Fatalf("缺少命令风险确认: %+v", ask)
+	}
+	a.AnswerToolAsk(ask.CallId, true)
 	if !collector.waitEnded(5 * time.Second) {
 		t.Fatal("流未结束")
 	}
 	var got string
 	for _, ev := range collector.events() {
-		if ev.Kind == "tool_ask" {
-			t.Fatalf("命令工具不应弹确认条,却收到 %+v", ev)
-		}
 		if ev.Kind == "tool_result" && ev.Tool == shellToolName() {
 			got = ev.Result
 		}

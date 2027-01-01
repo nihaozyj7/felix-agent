@@ -360,13 +360,9 @@ func (h *collabHost) SystemContext(ws string) string {
 
 func (h *collabHost) HTTPClient() *http.Client { return h.app.HTTPClient() }
 
-// ToolAskConfirmed 协同 agent 没有任何「已确认」的工具调用。
-func (h *collabHost) ToolAskConfirmed(callId string) bool { return false }
-
-// OutsideWriteTarget 返回空串:协同 agent 不做工作区外写入确认,
-// 越界写会由写工具自己的归属校验直接失败(无人值守不留悬空确认条)。
+// 与主对话使用同一边界；无人值守时 AskTool 拒绝授权。
 func (h *collabHost) OutsideWriteTarget(tool string, args json.RawMessage, ws string) string {
-	return ""
+	return outsideWriteTarget(tool, args, ws)
 }
 
 func (h *collabHost) ToolLabel(name string) string { return h.app.ToolLabel(name) }

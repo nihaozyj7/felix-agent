@@ -43,11 +43,9 @@ const props = defineProps<{
   onThinkingChange: (level: ThinkingLevel) => void;
   /** 取任意模型的思考能力(级联下拉预览各模型档位用;与当前模型同源缓存) */
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
-  /** 自动批准开关(仅当前对话):勾选后自动同意所有审批项,AI 提问 5 分钟后自动跳过 */
+  /** Loop 验收开关(仅当前对话) */
   loopMode: boolean;
   onLoopChange: (on: boolean) => void;
-  autoApprove: boolean;
-  onAutoApproveChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   /** 附件按钮菜单(files=任意文件/图片,folder=选文件夹):
@@ -1085,7 +1083,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     </div>
   </div>
   <!-- 输入面板:正文与底部按钮同处一个圆角面板内(参照 ChatGPT / Claude 的 composer)。
-       下排从左到右:添加附件、自动批准 …… 右对齐:模型与思考程度(级联)、发送。
+       下排从左到右:添加附件、验收 …… 右对齐:模型与思考程度(级联)、发送。
        圆角与聊天气泡一致(.bubble 的 rounded-lg),面板不再比气泡更圆。 -->
   <div
     ref="boxRef"
@@ -1103,7 +1101,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
-         左组=附件/自动批准,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
+         左组=附件/验收,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
          对话导航不在本条内:它挪到消息区右侧的位置指示器顶部(见 ChatNavRail.vue)。 -->
     <div class="flex flex-wrap items-center gap-1 text-[11px] tracking-[0.02em] text-text-secondary">
       <div class="flex min-w-0 items-center gap-1">
@@ -1140,21 +1138,6 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           </button>
         </div>
       </div>
-      <label
-        class="inline-flex flex-none items-center gap-1.5 h-6 px-1.75 rounded border cursor-pointer select-none text-[11px] tracking-[0.02em] transition-colors"
-        :class="autoApprove ? 'border-status text-status' : 'border-border text-text hover:bg-hover-overlay hover:text-text'"
-        :title="autoApprove ? '已开启(仅当前对话):自动同意所有审批项,AI 提问 5 分钟后自动跳过。点击取消' : '开启后自动同意所有审批项(工具授权自动允许、循环检测自动继续),AI 提问 5 分钟后自动跳过(仅当前对话)'"
-      >
-        <input
-          type="checkbox"
-          class="flex-none w-3 h-3 m-0 cursor-pointer"
-          style="accent-color: var(--status)"
-          :checked="autoApprove"
-          @change="onAutoApproveChange(($event.target as HTMLInputElement).checked)"
-          aria-label="自动批准"
-        />
-        自动批准
-      </label>
       <div class="inline-flex flex-none h-6 items-center rounded-ctrl border"
         :class="loopMode ? 'border-status text-status' : 'border-border text-text'">
         <label class="inline-flex h-full items-center gap-1.5 px-1.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"

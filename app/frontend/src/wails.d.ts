@@ -125,6 +125,9 @@ export interface WailsStreamEvent {
   tool?: string;
   loopReport?: string;
   args?: string;
+  /** tool_ask:本次需要确认的原因(空/缺省 = 普通确认)。取值:
+   *  `critical:<具体原因>` / `shell` / `external` / `outside` / `outsideRead` / `ask` / `always` */
+  permissionReason?: string;
   toolLabel?: string;
   result?: string;
   round?: number;

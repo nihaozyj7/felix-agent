@@ -72,7 +72,6 @@ func init() {
 	registerTool(&Tool{
 		Name:      shellToolName(),
 		ReadOnly:  false,
-		NoConfirm: true, // 永不询问:极危命令由 command_policy.go 的黑名单在工具内硬拦
 		NoTimeout: true, // 自带超时(最长 30 分钟),引擎不再额外套 300s
 		Schema: json.RawMessage(fmt.Sprintf(`{
 			"type": "object",
@@ -177,37 +176,119 @@ func resolveWritePath(ctx context.Context, p string) (full string, err error) {
 }
 
 // outsideWriteTarget 判断需要「工作区外授权」的工具调用目标(供引擎在执行前强制确认)。
+// 覆盖写工具(write/edit)与全部内置读文件工具(ls/read/grep/show_files/view_image/ocr);
+// 路径参数按各工具实际使用的解析口径(resolveInWorkspace)解析,相对路径锚定工作区。
 // 返回越界目标的绝对路径;空串表示不涉及 / 未越界 / 无工作区。
 func outsideWriteTarget(tool string, args json.RawMessage, ws string) string {
 	ws = strings.TrimSpace(ws)
 	if ws == "" {
 		return ""
 	}
-	var p struct {
-		Path string `json:"path"`
+	writeTool := tool == "write" || tool == "edit"
+	// ls / grep 的路径参数留空表示工作区根目录(与各自实现一致),不能当成「没有目标」跳过:
+	// 根目录里的链接同样会被递归读穿。
+	dirTool := tool == "ls" || tool == "grep"
+	for _, raw := range outsideTargetPaths(tool, args) {
+		if strings.TrimSpace(raw) == "" {
+			if !dirTool {
+				continue
+			}
+			raw = "."
+		}
+		full := cleanToolPath(ws, raw)
+		if writeTool {
+			// 与 secureWriteTarget 同一套判定:词法越界或经 symlink 穿透到工作区外都算越界,
+			// 否则会出现「词法在工作区内、实际写穿到外面」却弹出不了确认条的死角。
+			if targetEscapesWorkspace(ws, full) {
+				return full
+			}
+			continue
+		}
+		if hit := readTargetOutside(ws, full); hit != "" {
+			return hit
+		}
 	}
+	return ""
+}
+
+// outsideTargetPaths 从工具参数里取出所有路径类参数(与各工具的 schema 字段名一致):
+// write/edit/read/ocr/ls 用 path,grep 用 dir,show_files 用 files(多路径),
+// view_image 用 path + 兼容旧版的 paths(多路径)。写工具只取 path,口径不变。
+func outsideTargetPaths(tool string, args json.RawMessage) []string {
 	switch tool {
-	case "write", "edit":
-	default:
+	case "write", "edit", "read", "ocr", "ls":
+		var p struct {
+			Path string `json:"path"`
+		}
+		if json.Unmarshal(args, &p) != nil {
+			return nil
+		}
+		return []string{p.Path}
+	case "grep":
+		var p struct {
+			Dir string `json:"dir"`
+		}
+		if json.Unmarshal(args, &p) != nil {
+			return nil
+		}
+		return []string{p.Dir}
+	case "show_files":
+		var p struct {
+			Files []string `json:"files"`
+		}
+		if json.Unmarshal(args, &p) != nil {
+			return nil
+		}
+		return p.Files
+	case "view_image":
+		var p struct {
+			Path  string   `json:"path"`
+			Paths []string `json:"paths"`
+		}
+		if json.Unmarshal(args, &p) != nil {
+			return nil
+		}
+		return append([]string{p.Path}, p.Paths...)
+	}
+	return nil
+}
+
+// cleanToolPath 按 resolveInWorkspace 的口径把路径参数解析成绝对路径:
+// 去掉首尾空白,相对路径锚定工作区,绝对路径原样规范化。空路径返回空串。
+func cleanToolPath(ws, p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
 		return ""
 	}
-	if err := json.Unmarshal(args, &p); err != nil {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(ws, filepath.Clean(p))
+}
+
+// readTargetOutside 判断读文件工具的目标是否实际逃逸工作区,返回越界目标(空串表示未越界)。
+// 与写工具不同,读工具没有「目标本身是符号链接就拒绝」的兜底,所以目标存在时必须展开
+// 目标自身(symlink / junction)按真实路径判断——只看父级祖先会把指向工作区外的链接漏掉。
+func readTargetOutside(ws, full string) string {
+	ws = filepath.Clean(ws)
+	if !pathInWorkspace(ws, full) {
+		return full
+	}
+	if _, err := os.Lstat(full); err == nil {
+		real, rerr := resolveRealPath(full)
+		if rerr != nil {
+			return full // fail-closed:解析不出来就交给用户确认,不静默放行
+		}
+		if !realPathInWorkspace(ws, real) {
+			return full
+		}
 		return ""
 	}
-	pth := strings.TrimSpace(p.Path)
-	if pth == "" {
-		return ""
+	// 目标不存在:按最近已存在祖先解析,与 targetEscapesWorkspace 同口径
+	if targetEscapesWorkspace(ws, full) {
+		return full
 	}
-	full := filepath.Clean(pth)
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(ws, full)
-	}
-	// 与 secureWriteTarget 同一套判定:词法越界或经 symlink 穿透到工作区外都算越界,
-	// 否则会出现「词法在工作区内、实际写穿到外面」却弹出不了确认条的死角。
-	if !targetEscapesWorkspace(ws, full) {
-		return ""
-	}
-	return full
+	return ""
 }
 
 // Attachment 附件(定义迁移至 felix/agent 包,此处保留别名便于现有代码兼容)

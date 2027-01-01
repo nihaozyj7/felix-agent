@@ -19,7 +19,6 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { useConversations } from './composables/useConversations';
-import { useFormAutoSkip } from './composables/useFormAutoSkip';
 import { useSearch } from './composables/useSearch';
 import { useStreamRequest } from './composables/useStreamRequest';
 import { useSendQueue } from './composables/useSendQueue';
@@ -33,7 +32,7 @@ import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { writeThemeMirror } from './utils/theme';
 import { uid } from './utils/ids';
-import { applyToolLabelSets, toolLabel } from './utils/toolNames';
+import { applyToolLabelSets } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
 import { baseNameOf, isTempWorkspace } from './utils/workspace';
@@ -109,14 +108,14 @@ const modelForConv = (convId: string | null | undefined): string => {
   return def;
 };
 /** 当前是否处于「新会话还没真正建出对话」(启动默认新会话:activeId 为空或已失效)。
- *  这种状态下用户改模型/思考强度/自动批准只记在 pendingConv 里,等首条消息发出、
+ *  这种状态下用户改模型/思考强度只记在 pendingConv 里,等首条消息发出、
  *  对话真正创建时一并带上:不能为了记住一次下拉选择就凭空造出一条空对话
  *  (那还会让输入区的 draftKey 从 '' 变成新 id,把用户刚打进去的半句话清空)。 */
 const pendingNewConv = (): boolean => {
   const id = chat.value.activeId;
   return !id || !chat.value.conversations.some((c) => c.id === id);
 };
-/** 待建新会话上已选好的属性(model/thinking/autoApprove;仅 pendingNewConv() 时有效) */
+/** 待建新会话上已选好的属性(model/thinking;仅 pendingNewConv() 时有效) */
 const pendingConv = ref<Partial<Conversation>>({});
 /** 建出对话时取走 pendingConv 并清空(并进 makeConv 的 extra) */
 const takePendingConv = (): Partial<Conversation> => {
@@ -305,11 +304,6 @@ const activeFormAsk = computed<FormAsk | null>(() =>
   activeId.value ? formAsks.value[activeId.value] ?? null : null
 );
 
-/** 当前对话表单的自动跳过剩余秒数(0 = 未开启倒计时,表单面板不显示倒计时) */
-const activeFormCountdown = computed(() =>
-  activeFormAsk.value ? formCountdowns.value[activeFormAsk.value.callId] ?? 0 : 0
-);
-
 /* 后台任务(命令工具 background:true 的长驻进程):状态栏的指示器与任务列表共用这一份轮询 */
 const {
   tasks: bgTasks,
@@ -345,7 +339,7 @@ const pruneThumbsForActiveConv = (): void => {
  * 压缩运行态不清:压缩按对话隔离保存在 compactRuns 里,切走也继续在跑(状态栏照常显示)。 */
 watch(activeId, (id, oldId) => {
   clearConvDone(id || '');
-  /* 激活的是真实对话了:待建新会话期间攒下的选择(model/thinking/autoApprove)作废,
+  /* 激活的是真实对话了:待建新会话期间攒下的选择(model/thinking)作废,
    * 不带去别的对话(真对话有它自己的字段) */
   if (!pendingNewConv() && Object.keys(pendingConv.value).length) pendingConv.value = {};
   /* 输入区附件按对话隔离:R32 —— 切走时把当前附件存进旧对话,切回时恢复目标对话的草稿。
@@ -473,18 +467,6 @@ async function loadThinkingCaps(name: string): Promise<void> {
   if (model.value === name) thinkingCaps.value = res;
 }
 watch(model, (m) => void loadThinkingCaps(m), { immediate: true });
-
-/** 当前对话是否开启「自动批准」(仅当前对话生效,切换对话各自独立)。
- *  待建新会话读 pendingConv;没选过时与 makeConv 一致,取设置里的「自动批准模式」默认值 */
-const activeAutoApprove = computed(() =>
-  pendingNewConv()
-    ? pendingConv.value.autoApprove ?? settings.value.autoApproveDefault === true
-    : !!active.value?.autoApprove
-);
-
-/** 查询指定对话的「自动批准」开关(流式事件按事件所属对话判断,可能与当前激活对话不同) */
-const convAutoApprove = (convId: string): boolean =>
-  !!chat.value.conversations.find((c) => c.id === convId)?.autoApprove;
 
 /* 模型下拉选项 = 设置中的模型列表(过滤空项,避免空白选项):定义见上方「模型(对话级)」 */
 
@@ -762,8 +744,6 @@ const {
     /* 该对话的输入区附件草稿一并丢弃(对话都没了,没有可恢复的去处) */
     dropAttachDraft(convId);
   },
-  /* 「自动批准模式」开启时,新建对话默认勾选输入区的「自动批准」 */
-  autoApproveByDefault: () => settings.value.autoApproveDefault === true,
 });
 
 function removeAsk<T extends { callId: string }>(asks: Ref<Record<string, T>>, callId: string) {
@@ -774,16 +754,12 @@ function removeAsk<T extends { callId: string }>(asks: Ref<Record<string, T>>, c
   asks.value = next;
 }
 const removeToolAskByCallId = (callId: string) => removeAsk(toolAsks, callId);
-const removeFormAskByCallId = (callId: string) => {
-  stopFormAutoSkip(callId);
-  removeAsk(formAsks, callId);
-};
+const removeFormAskByCallId = (callId: string) => removeAsk(formAsks, callId);
 
 /** 清除指定对话的待确认工具调用与表单(流式停止/异常结束时调用) */
 const clearConvAsks = (convId: string) => {
   const pendingForm = formAsks.value[convId];
   if (!toolAsks.value[convId] && !pendingForm) return;
-  if (pendingForm) stopFormAutoSkip(pendingForm.callId);
   const t = { ...toolAsks.value };
   delete t[convId];
   toolAsks.value = t;
@@ -792,22 +768,6 @@ const clearConvAsks = (convId: string) => {
   formAsks.value = f;
 };
 
-
-/* ---------- 自动批准:AI 提问倒计时自动跳过(逻辑见 composables/useFormAutoSkip) ---------- */
-const { formCountdowns, stopFormAutoSkip, stopAllFormAutoSkips, startFormAutoSkip } = useFormAutoSkip({
-  formAsks,
-  /* 到期:提示后自动提交空答案,模型按「未获得回答」继续 */
-  onTimeout: (callId) => {
-    toastMsg('自动批准:AI 提问超时,已自动跳过');
-    answerForm(callId, '');
-  },
-});
-
-/* 用户在表单里开始操作(点击选项/输入文字/按键)→ 停止该表单的自动跳过计时:
- * 已在填写就不该再被倒计时跳过,避免填到一半被打断(未在计时则不提示) */
-const onFormInteract = (callId: string) => {
-  if (stopFormAutoSkip(callId)) toastMsg('已开始填写,自动跳过已取消');
-};
 
 
 /* ---------- 搜索(悬浮层,逻辑见 composables/useSearch) ---------- */
@@ -832,17 +792,13 @@ const { searchOpen, searchQuery, searchScope, searchHits, jumpToSearchHit } = us
 const onAskEvent = (ev: WailsStreamEvent, convId: string) => {
   switch (ev.kind) {
     case 'tool_ask':
-      /* agent:写操作需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
-       * 该对话开启「自动批准」时不弹确认条,直接回「允许一次」。 */
-      if (ev.tool !== 'loop_delivery' && convAutoApprove(ev.convId || convId)) {
-        window.go?.main?.App?.AnswerToolAsk(ev.callId || '', true).catch(() => undefined);
-        toastMsg(`自动批准:已同意${toolLabel(ev.tool || '')}`);
-        return;
-      }
+      /* agent:工具调用需要用户确认(Go 端阻塞等待 AnswerToolAsk)。按对话隔离存储。
+       * 需要的风险原因(permissionReason)一并带上,由授权卡片按等级展示;
+       * 前端不做任何自动应答——审批必须由用户本人决定。 */
       if (ev.convId) {
         toolAsks.value = {
           ...toolAsks.value,
-          [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '' },
+          [ev.convId]: { callId: ev.callId || '', tool: ev.tool || '', args: ev.args || '', reason: ev.permissionReason || '' },
         };
       }
       /* 授权请求提示音(开关开启时) */
@@ -864,20 +820,13 @@ const onAskEvent = (ev: WailsStreamEvent, convId: string) => {
           [ev.convId]: { callId: ev.callId || '', title: parsed.title, questions: parsed.questions || [] },
         };
       }
-      /* 问卷提问提示音(开关开启时) */
+      /* 表单提问提示音(开关开启时) */
       if (settings.value.notifySound) playFormSound(settings.value.notifySoundStyle, settings.value.notifyVolume);
-      /* 该对话开启「自动批准」→ 启动 5 分钟倒计时,到期自动跳过 */
-      if (ev.convId && convAutoApprove(ev.convId)) startFormAutoSkip(ev.callId || '');
       return;
     }
     case 'loop_detected': {
-      /* 工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop)。
-       * 该对话开启「自动批准」时自动选择「继续」。 */
-      if (convAutoApprove(ev.convId || convId)) {
-        window.go?.main?.App?.AnswerLoop(ev.requestId, true);
-        toastMsg('自动批准:循环检测确认已自动继续');
-        return;
-      }
+      /* agent:工具调用疑似陷入循环:弹窗让用户决定继续或结束(Go 端阻塞等待 AnswerLoop)。
+       * 不做任何自动应答——是否继续必须由用户本人决定。 */
       const cont = window.confirm(
         '检测到工具调用可能陷入循环(相同的工具反复调用)。\n\n确定(继续) — 继续执行\n取消(结束) — 结束本次对话'
       );
@@ -1068,7 +1017,7 @@ const sendMessage = (raw: string) => {
   if (!text) return;
 
   /* 待建新会话(pendingNewConv)→ 首条消息这一刻才真正建出对话,并带上期间改好的
-   * 模型/思考强度/自动批准(见 pendingConv) */
+   * 模型/思考强度(见 pendingConv) */
   let convId = pendingNewConv() ? '' : (activeId.value as string);
   if (!convId) {
     const id = uid();
@@ -1243,10 +1192,7 @@ const changeThinking = (level: ThinkingLevel) => {
   toastMsg(`该对话思考强度已设为:${label}`);
 };
 
-/* ---------- 自动批准(仅当前对话) ---------- */
-/** 切换当前对话的「自动批准」开关:勾选后自动同意所有审批项(工具授权自动允许、
- *  循环检测自动继续),AI 提问则进入 5 分钟倒计时后自动跳过。
- *  与思考强度一致:仅写入当前对话,不影响其他对话;未真正创建会话时记进 pendingConv。 */
+/* ---------- 验收(Loop)开关(仅当前对话) ---------- */
 import { loopPresets, loopPresetKey } from './loopPresets';
 provide(loopPresetKey, {
   current: computed(() => loopPresets.find(p => p.level === settings.value.loopLevel)?.name ?? ''),
@@ -1257,24 +1203,6 @@ provide(loopPresetKey, {
 const changeLoopMode = (loopMode: boolean) => {
   if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
   else if (activeId.value) patchConv(activeId.value, { loopMode });
-};
-const changeAutoApprove = (on: boolean) => {
-  if (pendingNewConv()) {
-    pendingConv.value = { ...pendingConv.value, autoApprove: on };
-    toastMsg(on ? '新对话已开启自动批准:审批项自动同意,AI 提问 5 分钟后自动跳过' : '新对话已关闭自动批准');
-    return;
-  }
-  const convId = activeId.value as string;
-  patchConv(convId, { autoApprove: on });
-  /* 关闭时终止所有进行中的表单自动跳过倒计时(恢复手动填写);
-   * 开启时若当前已有待填写表单,立即开始 5 分钟倒计时 */
-  if (on) {
-    const pending = formAsks.value[convId];
-    if (pending) startFormAutoSkip(pending.callId);
-  } else {
-    stopAllFormAutoSkips();
-  }
-  toastMsg(on ? '该对话已开启自动批准:审批项自动同意,AI 提问 5 分钟后自动跳过' : '该对话已关闭自动批准');
 };
 
 /* ---------- 工具权限确认(ask 模式) ---------- */
@@ -1416,8 +1344,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onConfirmEsc);
   window.removeEventListener('dragover', preventFileNav);
   window.removeEventListener('drop', preventFileNav);
-  /* 应用卸载:清掉表单自动跳过倒计时(避免离开后的定时器泄漏) */
-  stopAllFormAutoSkips();
 });
 
 /* ---------- 侧栏拖拽 ---------- */
@@ -1608,8 +1534,6 @@ const toggleTheme = () =>
       :on-load-caps="fetchThinkingCaps"
       :loop-mode="!!(pendingNewConv() ? pendingConv.loopMode : active?.loopMode)"
       :on-loop-change="changeLoopMode"
-      :auto-approve="activeAutoApprove"
-      :on-auto-approve-change="changeAutoApprove"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"
       :queued="activeId ? queuedFor(activeId) : []"
@@ -1634,8 +1558,6 @@ const toggleTheme = () =>
       :tool-ask="activeToolAsk"
       :on-answer-tool-ask="answerToolAsk"
       :form-ask="activeFormAsk"
-      :form-countdown="activeFormCountdown"
-      :on-form-interact="onFormInteract"
       :on-answer-form="answerForm"
       :on-cancel-form="cancelForm"
       :on-regenerate="regenerate"

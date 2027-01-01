@@ -69,7 +69,7 @@ func prefetchReadOnly(host Host, actx context.Context, prefix, requestId string,
 			argsRaw = json.RawMessage("{}")
 		}
 		// 权限不是「直接放行」就不预取(确认流程必须在主循环里走)
-		if allowed, _ := DecidePermissionArgs(tool, argsRaw, cfg, false); !allowed {
+		if allowed, _, _ := toolPermission(host, tool, argsRaw, cfg, Workspace(actx)); !allowed {
 			break
 		}
 		idx := offset + i

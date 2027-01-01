@@ -539,12 +539,9 @@ export interface Conversation {
   /** 当前对话使用的模型(undefined = 跟随设置中的「默认模型」)。
    *  模型选择是对话级的:在某个对话里切换模型只改这一个对话,不影响其他对话。 */
   model?: string;
-  /** 自动批准(仅当前对话):勾选后自动同意所有审批项——工具授权自动「允许一次」、
-   *  循环检测自动「继续」;AI 提问(ask_user)在 5 分钟倒计时后自动跳过,
-   *  但用户一旦在表单里操作(点击/输入/按键)就立刻停止该表单的倒计时。
-   *  undefined/false = 关闭(手动确认)。随 UI 状态索引持久化。 */
+
+  /** Loop 验收开关(仅当前对话):开启后验收 Agent 可按对话权限调用工具;随 UI 状态索引持久化 */
   loopMode?: boolean;
-  autoApprove?: boolean;
   /** 对话级累计 token 用量(每次请求结束累加,状态栏显示) */
   usage?: ConversationUsage;
   /** 置顶:在历史栏顶部「置顶」分区显示(随 UI 状态索引持久化) */
@@ -620,8 +617,9 @@ export interface Settings {
   /** 关闭性能埋点(关闭后不再记录慢操作/掉帧/长任务,见 utils/perfProbe.ts) */
   disablePerfLog: boolean;
   /* ---- agent 能力(对话自身即 agent) ---- */
-  permissionMode: 'auto' | 'ask' | 'yolo'; // 工具权限模式
-  toolPermissions: Record<string, 'auto' | 'ask'>; // 单工具权限覆盖(工具名 → auto/ask)
+  permissionMode: 'auto' | 'ask' | 'yolo'; // 权限模式三档:ask 工作区只读 / auto 工作区读写 / yolo 当前用户权限
+  /** 单工具仅可收紧为 ask，auto 跟随全局 */
+  toolPermissions: Record<string, 'auto' | 'ask'>;
   disabledTools: string[]; // 禁用的工具名(内置名或 mcp__server__tool 全名)
   /** 是否启用内置 OCR 工具(默认关闭;启用需下载推理引擎与模型,软件默认不打包) */
   ocrEnabled: boolean;
@@ -642,7 +640,7 @@ export interface Settings {
   notifySoundStyle: SoundStyle;
   /** 提示音响度(百分比 20~150,100 = 标准):混在其他声音里听不清时可调大 */
   notifyVolume: number;
-  /** 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响) */
+  /** 遗留字段:自动批准已整体移除,后端保留以保证旧 settings.json 往返不丢键;前端不再读写 */
   autoApproveDefault: boolean;
   /** 平滑流式输出:AI 正文逐字符连续播放;关闭后回到「按整句/短时分批揭示」的旧节奏 */
   smoothStream: boolean;

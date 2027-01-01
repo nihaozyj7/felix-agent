@@ -120,7 +120,7 @@ type Settings struct {
 	DrawBaseURL string `json:"drawBaseURL"` // 绘图服务地址(空 = 默认网关 https://console-wiregpt.originraft.com)
 	DrawAPIKey  string `json:"drawAPIKey"`  // 绘图密钥(DPAPI 加密落盘,独立于对话/搜索密钥;空 = 不启用绘图工具)
 
-	// 自动批准模式:开启后新建的对话默认勾选输入区的「自动批准」(已存在的对话不受影响)
+	// 仅兼容旧设置，授权不再自动应答
 	AutoApproveDefault bool `json:"autoApproveDefault"`
 
 	// 保留空分组:开启后,分组模式下某项目组的最后一个对话被删除时该组不消失,
@@ -176,7 +176,7 @@ func defaultSettings() Settings {
 		Models:            []string{},
 		VisionModels:      []string{},
 		CodeCollapsed:     true,
-		PermissionMode:    "auto", // 默认工具自动执行(仅限工作区内写入)
+		PermissionMode:    "ask", // 默认仅工作区只读
 		ToolPermissions:   map[string]string{},
 		DisabledTools:     []string{},
 		OCREnabled:        false, // OCR 默认关闭,且需另行下载引擎与模型
@@ -227,9 +227,9 @@ func migrateLegacyToolNames(cfg *Settings) {
 func normalizeAgentSettings(cfg *Settings) {
 	migrateLegacyToolNames(cfg)
 	switch cfg.PermissionMode {
-	case "ask", "yolo":
+	case "auto", "yolo":
 	default:
-		cfg.PermissionMode = "auto"
+		cfg.PermissionMode = "ask"
 	}
 	if cfg.ToolPermissions == nil {
 		cfg.ToolPermissions = map[string]string{}

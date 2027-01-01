@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   compressThreshold: 70,
   disableCtxLog: false,
   disablePerfLog: false,
-  permissionMode: 'auto',
+  permissionMode: 'ask',
   toolPermissions: {},
   disabledTools: [],
   ocrEnabled: false,
@@ -63,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifySound: false,
   notifySoundStyle: 'classic',
   notifyVolume: 100,
+  /* 遗留字段:自动批准已整体移除(前端不再读写,后端保留字段保证旧 settings.json 往返不丢键) */
   autoApproveDefault: false,
   smoothStream: true,
   keepEmptyGroups: false,
@@ -146,7 +147,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
     base.compressThreshold = 70;
   }
   /* agent 能力字段(对话自身即 agent,无独立 agent 定义) */
-  if (base.permissionMode !== 'ask' && base.permissionMode !== 'yolo') base.permissionMode = 'auto';
+  if (base.permissionMode !== 'auto' && base.permissionMode !== 'yolo') base.permissionMode = 'ask';
   if (!base.toolPermissions) base.toolPermissions = {};
   if (!base.disabledTools) base.disabledTools = [];
   if (typeof base.ocrEnabled !== 'boolean') base.ocrEnabled = false;

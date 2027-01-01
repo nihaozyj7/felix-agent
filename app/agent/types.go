@@ -97,7 +97,7 @@ type Usage struct {
 
 // StreamEvent 流式对话过程中推送给前端的事件。
 type StreamEvent struct {
-	PermissionReason string `json:"-"`    // 仅宿主授权时使用
+	PermissionReason string `json:"permissionReason,omitempty"`
 	Kind             string `json:"kind"` // "start" | "think_begin" | "think_delta" | "think_end" | "text_begin" | "text_delta" | "text_end" | "arg_delta" | "tool_begin" | "tool_progress" | "tool_result" | "tool_ask" | "tool_form" | "usage" | "loop_detected" | "context_compacted" | "rollback" | "model_retry" | "model_switched" | "done" | "error"
 	Seq              uint64 `json:"seq"`  // 事件全局序号(发射方统一分配,单调递增)
 	// 段事件字段:think/text 段用 SegId 标识,增量统一走 Delta(think_delta / text_delta)
@@ -177,9 +177,7 @@ type Tool struct {
 	Description string `json:"description"`
 	ReadOnly    bool   `json:"readOnly"`  // 只读工具默认放行
 	AlwaysAsk   bool   `json:"alwaysAsk"` // 危险工具:任何权限模式下都必须用户确认一次
-	// NoConfirm 永不询问用户(任何权限模式下都直接放行):工具自己已内置风控,
-	// 或风险由宿主在工具内部硬拦。命令执行工具用它——命令权限只保留宿主侧的
-	// 极危黑名单硬拦截,不再逐次弹确认条。
+	// NoConfirm 仅保留给宿主内部免询问工具，不覆盖强制授权。
 	NoConfirm bool `json:"noConfirm"`
 	// NoTimeout 工具自己控制超时(如命令执行工具最长 30 分钟、ask_user 等用户填写),
 	// 引擎不再额外套 agentToolTime 的 300s 硬超时。

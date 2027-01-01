@@ -157,8 +157,8 @@ func TestOutsideWorkspaceWrite(t *testing.T) {
 	if v := outsideWriteTarget("edit", mk(map[string]string{"path": outside}), ws); v != outside {
 		t.Errorf("edit 工作区外应判越界,got %q", v)
 	}
-	if v := outsideWriteTarget("read", mk(map[string]string{"path": outside}), ws); v != "" {
-		t.Errorf("只读工具不应判越界,got %q", v)
+	if v := outsideWriteTarget("read", mk(map[string]string{"path": outside}), ws); v != outside {
+		t.Errorf("只读工具也应判越界,got %q", v)
 	}
 	if v := outsideWriteTarget("write", mk(map[string]string{"path": outside}), ""); v != "" {
 		t.Errorf("无工作区时不应判越界,got %q", v)
@@ -322,10 +322,8 @@ func TestRunCommandRequiredArgs(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "command") {
 		t.Fatalf("expected command error, got %v", err)
 	}
-	// 权限标记:不再逐次询问(危险命令交给工具内部的极危黑名单),
-	// 且自带超时(引擎不再额外套 300s)
-	if !tool.NoConfirm || tool.AlwaysAsk || !tool.NoTimeout {
-		t.Fatal("命令工具应标记 NoConfirm/NoTimeout,且不再是 AlwaysAsk")
+	if tool.NoConfirm || !tool.NoTimeout {
+		t.Fatal("命令必须经过权限决策并自行控制超时")
 	}
 }
 
@@ -396,18 +394,12 @@ func TestRunCommandChineseOutput(t *testing.T) {
 	}
 }
 
-// 命令工具不再逐次询问:任何权限模式下都直接放行(危险命令由工具内部的
-// 极危黑名单拒绝),不再出现确认条。
-func TestRunCommandNoConfirmAlwaysAllowed(t *testing.T) {
+func TestRunCommandMode(t *testing.T) {
 	tool := findBuiltinTool(shellToolName())
-	if tool == nil || !tool.NoConfirm {
-		t.Fatal("命令执行工具应为 NoConfirm")
-	}
-	a := &App{toolAskMap: map[string]*toolAskEntry{}}
 	for _, mode := range []string{"ask", "auto", "yolo"} {
-		allowed, why := a.permissionDecide(tool, Settings{PermissionMode: mode}, "call-"+mode)
-		if !allowed {
-			t.Fatalf("%s 模式应直接放行,got allowed=%v why=%q", mode, allowed, why)
+		allowed, why := (&App{}).permissionDecide(tool, Settings{PermissionMode: mode}, "call")
+		if allowed != (mode == "yolo") || (!allowed && why != "shell") {
+			t.Fatalf("%s: %v %q", mode, allowed, why)
 		}
 	}
 }

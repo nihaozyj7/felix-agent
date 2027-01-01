@@ -706,6 +706,16 @@ func (h *acpHost) askTool(ctx context.Context, ev StreamEvent, toolName, args st
 		Kind:          acpToolKind(toolName),
 		Status:        acp.ToolStatusPending,
 	}
+	switch reason := ev.PermissionReason; {
+	case strings.HasPrefix(reason, "critical:"):
+		tc.Title = "【极危：" + strings.TrimPrefix(reason, "critical:") + "】" + tc.Title
+	case reason == "shell" || reason == "external" || reason == "outside":
+		tc.Title = "【高危：工作区外访问或执行】" + tc.Title
+	case reason == "outsideRead":
+		tc.Title = "【读取工作区外】" + tc.Title
+	default:
+		tc.Title = "【需授权】" + tc.Title
+	}
 	if raw, ok := acpRawJSON(args); ok {
 		tc.RawInput = raw
 	}

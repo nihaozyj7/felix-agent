@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 设置 →「工具」子页:统一审批、协同 Agent 上限、内置工具逐个开关与权限、OCR 引擎下载。
+ * 设置 →「工具」子页:权限模式(三档)、协同 Agent 上限、内置工具逐个开关、OCR 引擎下载。
  * 字段修改经 `useSettingsChange` 交回设置弹层落盘(本页不持有草稿);
  * OCR 状态轮询只服务本页,随本页挂载/卸载启停。
+ * 单工具只可收紧，不能绕开全局限制。
  */
 import { type Component, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { OCRStatus, Settings } from '../types';
@@ -10,6 +11,7 @@ import { COLLAB_MAX_AGENTS_CEILING } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import { CheckIcon, FolderIcon, ForkIcon, ImageIcon, SparkIcon, ToolIcon } from './icons';
 import { shellToolName, toolLabel } from '../utils/toolNames';
+import { PERMISSION_MODES, permissionModeInfo } from '../utils/permission';
 import { useSettingsChange, type SettingsCommit } from '../composables/useSettingsChange';
 
 const props = defineProps<{
@@ -19,15 +21,15 @@ const props = defineProps<{
 
 const { set, setInput } = useSettingsChange(props);
 
-/* ---- 内置工具清单(设置界面开关用;readOnly 只影响权限下拉是否可用) ---- */
-/* 命令执行工具的实时工具名 = 本机 shell 名(pwsh/powershell/cmd/sh):权限与禁用
- * 开关都按工具名存,写死旧名 run_command 会导致设置对它不生效 */
+/** 当前权限模式的文案说明(权限三档的口径只在 utils/permission 一处) */
+const modeInfo = computed(() => permissionModeInfo(props.draft.permissionMode));
+
+/* ---- 内置工具清单(设置界面开关用) ---- */
+/* 命令执行工具的实时工具名 = 本机 shell 名(pwsh/powershell/cmd/sh):禁用
+ * 开关按工具名存,写死旧名 run_command 会导致设置对它不生效 */
 interface ToolSetting {
   name: string;
   desc: string;
-  readOnly?: boolean;
-  alwaysAsk?: boolean;
-  alwaysAuto?: boolean;
 }
 
 interface ToolGroup {
@@ -41,18 +43,18 @@ const toolGroups = computed<ToolGroup[]>(() => [
   {
     title: '文件与检索', icon: FolderIcon,
     tools: [
-      { name: 'ls', desc: '列出目录内容，支持递归、文件名、路径和类型过滤和分页', readOnly: true },
-      { name: 'read', desc: '分段读取文本文件，支持指定行号和超长行续读', readOnly: true },
-      { name: 'grep', desc: '搜索纯文本或正则表达式，支持上下文、文件过滤和命中统计', readOnly: true },
+      { name: 'ls', desc: '列出目录内容，支持递归、文件名、路径和类型过滤和分页' },
+      { name: 'read', desc: '分段读取文本文件，支持指定行号和超长行续读' },
+      { name: 'grep', desc: '搜索纯文本或正则表达式，支持上下文、文件过滤和命中统计' },
       { name: 'write', desc: '创建或整体覆盖文件，工作区外写入需确认' },
       { name: 'edit', desc: '按原文精确替换，支持同文件批量编辑，工作区外修改需确认' },
-      { name: 'show_files', desc: '展示交付文件，支持预览、打开、另存和定位', readOnly: true },
+      { name: 'show_files', desc: '展示交付文件，支持预览、打开、另存和定位' },
     ],
   },
   {
     title: '命令与后台任务', icon: ToolIcon,
     tools: [
-      { name: shellToolName(), desc: '执行命令，可在后台运行。极危命令由本地黑名单拒绝，其余不再逐次确认', alwaysAuto: true },
+      { name: shellToolName(), desc: '执行命令，可在后台运行。无操作系统隔离：「只读」「工作区」下逐次确认，「YOLO」下直接执行，极危命令仅在 YOLO 下单次确认' },
       { name: 'background', desc: '读取输出、等待或终止后台任务，仅终止任务需要确认' },
     ],
   },
@@ -60,14 +62,14 @@ const toolGroups = computed<ToolGroup[]>(() => [
     title: '记忆与技能', icon: SparkIcon,
     tools: [
       { name: 'memory', desc: '读写工作区或全局的长期记忆' },
-      { name: 'use_skill', desc: '加载技能正文', readOnly: true },
+      { name: 'use_skill', desc: '加载技能正文' },
     ],
   },
   {
     title: '网页与图片', icon: ImageIcon,
     tools: [
-      { name: 'web_fetch', desc: '抓取网页并转为 Markdown，必要时用浏览器渲染', readOnly: true },
-      { name: 'view_image', desc: '查看图片内容，当前模型不支持图片时由读图模型代看', readOnly: true },
+      { name: 'web_fetch', desc: '抓取网页并转为 Markdown，必要时用浏览器渲染' },
+      { name: 'view_image', desc: '查看图片内容，当前模型不支持图片时由读图模型代看' },
     ],
     includeOcr: true,
   },
@@ -82,7 +84,15 @@ const collabMaxClamped = computed(() => {
   return Math.min(COLLAB_MAX_AGENTS_CEILING, Math.max(0, n));
 });
 
-/* ---- 工具开关与权限覆盖 ---- */
+/* ---- 工具开关 ---- */
+
+const askable = computed(() => new Set(['write', 'edit', 'background', 'memory', 'web_fetch', shellToolName()]));
+const setAsk = (name: string, checked: boolean) => {
+  const next = { ...props.draft.toolPermissions };
+  if (checked) next[name] = 'ask';
+  else delete next[name];
+  set('toolPermissions', next);
+};
 
 const toggleTool = (name: string, on: boolean) => {
   const disabled = on
@@ -91,12 +101,6 @@ const toggleTool = (name: string, on: boolean) => {
       ? props.draft.disabledTools
       : [...props.draft.disabledTools, name];
   void props.onChange({ ...props.draft, disabledTools: disabled }, 'now');
-};
-
-/** 单工具权限覆盖(auto/ask;清除时回退全局) */
-const setToolPerm = (name: string, v: 'auto' | 'ask') => {
-  const perms = { ...props.draft.toolPermissions, [name]: v };
-  void props.onChange({ ...props.draft, toolPermissions: perms }, 'now');
 };
 
 /* ---- OCR 工具(默认关闭;启用后按需下载推理引擎与模型,下载中轮询进度) ---- */
@@ -152,26 +156,26 @@ const toggleOcr = (on: boolean): void => {
 
 <template>
   <div class="settings-page">
-    <SettingsGroup title="工具审批" :icon="CheckIcon">
+    <SettingsGroup title="权限模式" :icon="CheckIcon">
       <div class="setting-row">
-        <div class="setting-label">统一审批<small>设置默认授权方式，部分工具可在下方单独调整</small></div>
-        <div class="seg" role="radiogroup" aria-label="统一审批模式">
-          <button type="button" title="询问:每次工具调用都先确认" :class="{ on: draft.permissionMode === 'ask' }" @click="set('permissionMode', 'ask')">询问</button>
-          <button type="button" title="自动:写操作在工作区内直接执行" :class="{ on: draft.permissionMode === 'auto' }" @click="set('permissionMode', 'auto')">自动</button>
-          <button type="button" :class="{ on: draft.permissionMode === 'yolo' }" @click="set('permissionMode', 'yolo')">YOLO</button>
+        <div class="setting-label">
+          默认权限<small>{{ modeInfo.detail }}</small>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="权限模式">
+          <button
+            v-for="m in PERMISSION_MODES"
+            :key="m.value"
+            type="button"
+            :title="m.detail"
+            :class="{ on: draft.permissionMode === m.value }"
+            @click="set('permissionMode', m.value)"
+          >{{ m.label }}</button>
         </div>
       </div>
       <div class="setting-row">
-        <div class="setting-label">自动批准模式<small>新对话默认开启输入区的「自动批准」，不影响已有对话</small></div>
-        <label class="switch" :title="draft.autoApproveDefault ? '点击关闭' : '点击开启'">
-          <input
-            type="checkbox"
-            :checked="draft.autoApproveDefault"
-            @change="set('autoApproveDefault', ($event.target as HTMLInputElement).checked)"
-            aria-label="自动批准模式"
-          />
-          <span></span>
-        </label>
+        <div class="setting-label">
+          极危操作<small>格式化磁盘、清空系统目录等不可恢复的操作：「只读」「工作区」下直接拒绝，「YOLO」下需单次确认。命令、网页访问与 MCP 工具没有操作系统隔离，「YOLO」之外一律逐次确认。</small>
+        </div>
       </div>
     </SettingsGroup>
     <SettingsGroup title="协同 Agent" :icon="ForkIcon">
@@ -213,17 +217,10 @@ const toggleOcr = (on: boolean): void => {
           </span>
           <span class="tool-desc">{{ t.desc }}</span>
         </div>
-        <select
-          class="qs-input perm"
-          :value="t.alwaysAuto ? 'auto' : t.alwaysAsk ? 'ask' : draft.toolPermissions[t.name] || 'auto'"
-          :disabled="!!t.readOnly || !!t.alwaysAsk || !!t.alwaysAuto"
-          :title="t.readOnly ? '只读工具默认放行' : t.alwaysAuto ? '该工具不再逐次确认(极危命令由本地黑名单直接拒绝),此设置不生效' : t.alwaysAsk ? 'yolo 下低危命令放行,高危命令仍需确认;其余模式一律确认' : '自动允许 / 询问'"
-          :aria-label="`${t.name} 权限`"
-          @change="setToolPerm(t.name, ($event.target as HTMLSelectElement).value as 'auto' | 'ask')"
-        >
-          <option value="auto">自动允许</option>
-          <option value="ask">询问</option>
-        </select>
+        <label v-if="askable.has(t.name)" class="flex items-center gap-1 text-xs text-text-secondary whitespace-nowrap" title="只收紧权限，取消后跟随全局模式">
+          <input type="checkbox" :checked="draft.toolPermissions[t.name] === 'ask'" @change="setAsk(t.name, ($event.target as HTMLInputElement).checked)" />
+          {{ t.name === 'background' ? '终止时询问' : '始终询问' }}
+        </label>
         <label class="switch" :title="!draft.disabledTools.includes(t.name) ? '点击停用' : '点击启用'">
           <input type="checkbox" :checked="!draft.disabledTools.includes(t.name)" @change="toggleTool(t.name, ($event.target as HTMLInputElement).checked)" :aria-label="`启用 ${t.name}`" />
           <span></span>

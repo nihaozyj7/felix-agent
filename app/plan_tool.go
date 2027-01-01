@@ -66,9 +66,6 @@ func init() {
 			}
 			return strings.EqualFold(strings.TrimSpace(p.Action), "get")
 		},
-		// 目标固定是当前对话工作区的 plan.md,不接受路径参数,也不该在 ask 模式下
-		// 让用户为每条勾选确认一次——它和应用自己的记忆文件同类。
-		NoConfirm: true,
 		Schema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -113,6 +110,9 @@ func handlePlanTool(ctx context.Context, args json.RawMessage) (string, error) {
 		return "", fmt.Errorf("当前对话无工作区,无法维护任务清单")
 	}
 	path := filepath.Join(ws, planFile)
+	if targetEscapesWorkspace(ws, path) {
+		return "", fmt.Errorf("任务清单不能指向工作区外")
+	}
 
 	planToolMu.Lock()
 	defer planToolMu.Unlock()
