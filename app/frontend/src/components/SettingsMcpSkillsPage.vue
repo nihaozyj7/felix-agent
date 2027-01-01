@@ -479,8 +479,7 @@ defineExpose({ handleEsc });
         </p>
       </div>
 
-      <div class="mcp-list">
-        <div v-if="!draft.mcpServers.length" class="mcp-empty">暂无其他 MCP 服务器</div>
+      <div v-if="draft.mcpServers.length" class="mcp-list">
         <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
           <span
             class="mcp-status"
@@ -511,7 +510,6 @@ defineExpose({ handleEsc });
           </div>
         </div>
       </div>
-      <p class="hint">新增服务器后立即连接。开启后，该服务器的工具将对模型可见。</p>
     </SettingsGroup>
     <SettingsGroup title="技能目录" :icon="FolderIcon">
       <template #actions>
