@@ -8,7 +8,7 @@ import team from '../assets/felix-team.webp';
 import think from '../assets/avatar-think.webp';
 import typing from '../assets/avatar-type.webp';
 
-/** 头像和回到最新回复的入口共用状态。工具只查活动段，不把上一轮已完成的动作带过来。 */
+/** 回到最新回复的入口状态。工具只查活动段，不把上一轮已完成的动作带过来。 */
 export function felixActivity(segments: Seg[], waiting?: 'approval' | 'form' | null) {
   if (waiting) return { face: ask, label: waiting === 'approval' ? '等你确认' : '等你填写' };
   const active = runningSegment(segments);

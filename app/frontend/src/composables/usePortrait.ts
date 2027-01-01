@@ -17,6 +17,7 @@ export function usePortrait(root: Ref<HTMLElement | null>, animated: Ref<boolean
     let frame = 0, rest = 0, eyelids = 0, input = 0;
     let lastActivity = performance.now();
     let x = 0, y = 0;
+    let hasPointer = false;
     const look = (dx: number, dy: number) => {
       el.style.setProperty('--look-x', `${dx * .56}%`);
       el.style.setProperty('--look-y', `${dy * .26}%`);
@@ -58,12 +59,14 @@ export function usePortrait(root: Ref<HTMLElement | null>, animated: Ref<boolean
     };
     const point = (e: PointerEvent) => {
       wake();
-      if (e.pointerType === 'touch' || typing.value) return;
+      if (e.pointerType === 'touch') return;
+      hasPointer = true;
       x = e.clientX;
       y = e.clientY;
-      if (!frame) frame = requestAnimationFrame(aim);
+      if (!typing.value && !frame) frame = requestAnimationFrame(aim);
     };
     const center = () => {
+      hasPointer = false;
       cancelAnimationFrame(frame);
       frame = 0;
       look(0, 0);
@@ -74,7 +77,11 @@ export function usePortrait(root: Ref<HTMLElement | null>, animated: Ref<boolean
       typing.value = true;
       look(-.45, 1);
       window.clearTimeout(input);
-      input = window.setTimeout(() => { typing.value = false; center(); }, 1050);
+      input = window.setTimeout(() => {
+        typing.value = false;
+        if (hasPointer) aim();
+        else center();
+      }, 1050);
     };
     const controller = new AbortController();
     const options = { signal: controller.signal, passive: true, capture: true };

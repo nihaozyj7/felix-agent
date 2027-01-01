@@ -166,7 +166,7 @@ export function pickLiveThink(
   return hasVisibleText(seg.text) ? seg : undefined;
 }
 
-/** 同一时间可能有多个工具运行，状态行和头像都以最后一个活动段为准。 */
+/** 同一时间可能有多个工具运行，状态行和回到底部按钮都以最后一个活动段为准。 */
 export function runningSegment(list: Seg[]): Seg | undefined {
   for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i];
