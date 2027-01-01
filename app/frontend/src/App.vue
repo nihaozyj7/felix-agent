@@ -1319,7 +1319,6 @@ const recentProjects = computed(() => {
     if (!path || isTempWorkspace(path, workspaceRoot.value)) continue;
     const key = normPath(path);
     if (!paths.has(key)) paths.set(key, path);
-    if (paths.size === 3) break;
   }
   return [...paths.values()];
 });
