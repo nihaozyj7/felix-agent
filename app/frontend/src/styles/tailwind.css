@@ -915,6 +915,24 @@
   }
 
 
+  /* ---- 输入区纯图标按钮(添加附件) ----
+   * 与本排的胶囊控件同高同描边(24px / rounded-ctrl / border-border),只放图标;
+   * 静息文字色跟体排一致(放射状面板里的主文字),hover 加底色并把描边混一点主色,
+   * 与顶栏 .pane-btn 的悬停口径一致。 */
+  .composer-icon-btn {
+    @apply flex-none inline-flex items-center justify-center w-6 h-6 rounded-ctrl border border-border text-text;
+    transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .composer-icon-btn:hover {
+    @apply bg-hover-overlay;
+    border-color: color-mix(in srgb, var(--status) 40%, var(--border));
+  }
+  .composer-icon-btn:active { @apply bg-hover-overlay-strong; }
+  .composer-icon-btn.is-open {
+    @apply bg-hover-overlay;
+    border-color: var(--status);
+  }
+
   /* ---- 输入区按钮(发送 / 排队发送 / 停止 三态共用同一个位置)的呼吸光晕 ----
    * 回复进行中显示的那个按钮(停止 / 排队发送)处在"正在干活"的状态,用 1.7s 的光晕呼吸做提示,
    * 与气泡里「思考中 / 等待响应」的呼吸点同一语义节奏。只做 box-shadow 与 opacity,

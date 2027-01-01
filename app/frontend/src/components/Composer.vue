@@ -1106,12 +1106,12 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
          左组=附件/权限/验收,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
          对话导航不在本条内:它挪到消息区右侧的位置指示器顶部(见 ChatNavRail.vue)。 -->
-    <div class="flex flex-wrap items-center gap-1 text-[11px] tracking-[0.02em] text-text-secondary">
-      <div class="flex min-w-0 items-center gap-1">
+    <div class="flex flex-wrap items-center gap-2 text-[11px] tracking-[0.02em] text-text-secondary">
+      <div class="flex min-w-0 items-center gap-2">
       <div ref="attachWrapRef" class="relative flex-none">
         <button
-          class="flex-none w-6 h-6 rounded-md border flex items-center justify-center transition-colors hover:bg-hover-overlay hover:text-text"
-          :class="attachMenu ? 'border-text-secondary bg-hover-overlay text-text' : 'border-border text-text'"
+          class="composer-icon-btn"
+          :class="{ 'is-open': attachMenu }"
           title="添加附件:图片 / 任意文件,或文件夹"
           aria-label="添加附件"
           aria-haspopup="menu"
@@ -1171,7 +1171,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         </select>
       </div>
       </div>
-      <div class="ml-auto flex min-w-0 items-center gap-1">
+      <div class="ml-auto flex min-w-0 items-center gap-2">
       <!-- 模型与思考程度:级联合并成一个控件(见 ModelPicker.vue)。
            左列点模型 = 切模型并取该模型默认(第二档)思考程度;右列选具体档位。 -->
       <ModelPicker

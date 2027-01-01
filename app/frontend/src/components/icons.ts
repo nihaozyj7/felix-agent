@@ -131,9 +131,11 @@ export const UserIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width':
   h('circle', { cx: 12, cy: 7, r: 4 }),
 ]);
 
-/** 附件(回形针) */
-export const AttachIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width': 2.7 }, [
-  h('path', { d: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48' }),
+/** 附件(回形针)
+ * 只画两圈(去掉了原路径末尾半径 2 的内环):16px 下三圈的回形针笔画互相粘连,
+ * 缩略图里糊成一个实心块。14px 下两圈之间的空隙约 3px,回形针轮廓才看得清。 */
+export const AttachIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 3.09 }, [
+  h('path', { d: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19' }),
 ]);
 
 /** 发送(纸飞机) */export const SendIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 3.09 }, [
