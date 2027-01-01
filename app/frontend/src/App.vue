@@ -3,7 +3,6 @@
 import { provide, ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
 import {
   refreshMCP, fetchModels, listSkills, defaultSkillDir, browseFolder, openSkillDir,
-  listPrompts, savePrompt, resetPrompt, previewPrompt, exportPrompts,
 } from './utils/settingsHost';
 import { useMessageReplay } from './composables/useMessageReplay';
 import { useGlobalShortcuts } from './composables/useGlobalShortcuts';
@@ -1367,14 +1366,6 @@ const { workspaceOpeners, activeOpener, loadWorkspaceOpeners, openWorkspaceWith,
     onWorkspaceOpened: (convId, path) => patchConv(convId, { workspace: path }),
   });
 
-/** 提示词片段目录(%AppData%\Felix\prompts):设置面板展示与「打开目录」用 */
-const promptDir = ref('');
-const loadPromptDir = async (): Promise<void> => {
-  const go = window.go;
-  if (!go?.main?.App?.PromptDir) return;
-  promptDir.value = await go.main.App.PromptDir();
-};
-loadPromptDir();
 
 useGlobalShortcuts({
   toggleSidebar: () => setSidebarCollapsed((v) => !v),
@@ -1703,12 +1694,6 @@ const toggleTheme = () =>
     :onDefaultSkillDir="defaultSkillDir"
     :onBrowseFolder="browseFolder"
     :onOpenDir="openSkillDir"
-    :onListPrompts="listPrompts"
-    :onSavePrompt="savePrompt"
-    :onResetPrompt="resetPrompt"
-    :onPreviewPrompt="previewPrompt"
-    :onExportPrompts="exportPrompts"
-    :promptDir="promptDir"
      :onToggleMobileWeb="(enabled) => UpdateMobileWeb(enabled)"
     :onMobileWebStatus="GetMobileWebStatus"
     :onRetryMobileWebFirewall="RetryMobileWebFirewall"

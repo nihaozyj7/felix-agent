@@ -18,7 +18,7 @@ func TestEnsureBuiltinSkillsCreates(t *testing.T) {
 		front string
 		keys  []string
 	}{
-		{"felix-help", "name: felix-help", []string{"MCP 与技能", "SKILL.md", "工具审批"}},
+		{"felix-help", "name: felix-help", []string{"MCP 服务器", "SKILL.md", "工具审批"}},
 		{"new-project", "name: new-project", []string{"决策顺序", "骨架", "plan 工具"}},
 		{"existing-project", "name: existing-project", []string{"探索顺序", "影响面", "plan 工具"}},
 	} {

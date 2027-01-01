@@ -136,6 +136,9 @@ func skillTextHash(s string) string {
 // skillTextHash 追加到对应切片(旧的在前),否则老用户本机那份会永远停在旧版。
 // 取摘要的办法见内置技能相关测试(会打印当前正文摘要)。
 var builtinSkillLegacyHashes = map[string][]string{
+	"felix-help": {
+		"3f3c415b47aa5f37496b744d033dcffd591cfb15c1fdefd6fc9cf483acf559c8",
+	},
 	// 两个技能各登记 1 份历史摘要:「精简内置技能，按任务影响面探索和验证」(59414f6) 之前那一版。
 	// 现在这两份是首次落地以来的第 2 版,之后再改正文就把当前版摘要追加在后面。
 	"new-project": {

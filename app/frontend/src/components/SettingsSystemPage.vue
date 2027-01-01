@@ -6,7 +6,7 @@
 import { ref } from 'vue';
 import type { MobileWebStatus, Settings } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
-import { PhoneIcon, SpeedIcon } from './icons';
+import { FileIcon, PhoneIcon, SpeedIcon } from './icons';
 import { useSettingsChange, type SettingsCommit } from '../composables/useSettingsChange';
 import { copyText } from '../utils/clipboard';
 import { errText } from '../utils/format';
@@ -74,6 +74,19 @@ const openPerfLogDir = async () => {
   const dir = await app.PerfLogDir().catch(() => '');
   if (dir) await app.OpenExternal(dir).catch(() => undefined);
 };
+const creatingPrompts = ref(false);
+const createPrompts = async () => {
+  const app = window.go?.main?.App;
+  if (!app?.CreateCustomPrompts) return props.showToast('请在桌面版中创建提示词文件', false);
+  creatingPrompts.value = true;
+  try {
+    const dir = await app.CreateCustomPrompts();
+    const error = await app.OpenExternal(dir);
+    if (error) throw new Error(error);
+    props.showToast('请用文本编辑器打开 default.md', true);
+  } catch (e) { props.showToast(errText(e), false); }
+  finally { creatingPrompts.value = false; }
+};
 </script>
 
 <template>
@@ -121,6 +134,18 @@ const openPerfLogDir = async () => {
           <input type="checkbox" :checked="!draft.disableCtxLog" @change="set('disableCtxLog', !($event.target as HTMLInputElement).checked)" aria-label="上下文埋点" />
           <span></span>
         </label>
+      </div>
+    </SettingsGroup>
+
+    <SettingsGroup title="高级设置" :icon="FileIcon">
+      <div class="setting-row">
+        <div class="setting-label">系统提示词
+          <small>仅建议熟悉模板语法的用户修改。首次创建 default.md 并打开目录，已有文件不会被覆盖。</small>
+          <small>文件中的片段会覆盖内置版本。删除对应片段可恢复默认，修改后请重启 Felix。</small>
+        </div>
+        <div class="setting-ctrl">
+          <button type="button" class="btn-outline" :disabled="creatingPrompts" @click="createPrompts">创建自定义提示词</button>
+        </div>
       </div>
     </SettingsGroup>
   </div>

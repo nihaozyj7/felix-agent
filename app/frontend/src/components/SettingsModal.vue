@@ -7,9 +7,9 @@
  * `onChange`(见 composables/useSettingsChange),修改一律交回本组件落盘。
  */
 import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
-import type { MobileWebStatus, MCPStatus, PromptInfo, Settings, Skill } from '../types';
+import type { MobileWebStatus, MCPStatus, Settings, Skill } from '../types';
 import {
-  BotIcon, ChatBubbleIcon, CloseIcon, FileIcon, LayersIcon, SettingsIcon, SparkIcon, ToolIcon,
+  BotIcon, CloseIcon, LayersIcon, SettingsIcon, ToolIcon,
 } from './icons';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import type { SettingsChangeMode } from '../composables/useSettingsChange';
@@ -18,7 +18,6 @@ import SettingsChatPage from './SettingsChatPage.vue';
 import SettingsModelsPage from './SettingsModelsPage.vue';
 import SettingsToolsPage from './SettingsToolsPage.vue';
 import SettingsMcpSkillsPage from './SettingsMcpSkillsPage.vue';
-import SettingsPromptsPage from './SettingsPromptsPage.vue';
 import SettingsSystemPage from './SettingsSystemPage.vue';
 
 const props = defineProps<{
@@ -38,18 +37,6 @@ const props = defineProps<{
   onBrowseFolder: () => Promise<string | null>;
   /** 技能:在系统资源管理器中打开目录 */
   onOpenDir: (path: string) => void;
-  /** 提示词:列出全部可编辑片段 */
-  onListPrompts: () => Promise<PromptInfo[]>;
-  /** 提示词:保存覆盖 */
-  onSavePrompt: (key: string, text: string) => Promise<void>;
-  /** 提示词:重置为出厂默认 */
-  onResetPrompt: (key: string) => Promise<void>;
-  /** 提示词:样例变量渲染预览 */
-  onPreviewPrompt: (key: string, text: string) => Promise<string>;
-  /** 提示词:导出整份文件(返回路径) */
-  onExportPrompts: () => Promise<string>;
-  /** 提示词:文件所在目录(展示 + 打开) */
-  promptDir: string;
   onToggleMobileWeb: (enabled: boolean) => Promise<MobileWebStatus>;
   /** 手机局域网访问:当前状态(候选链接 + 防火墙提示);服务未开启时 urls 为空 */
   onMobileWebStatus: () => Promise<MobileWebStatus>;
@@ -60,11 +47,8 @@ const props = defineProps<{
 /** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
   { key: 'basic', label: '通用', icon: SettingsIcon },
-  { key: 'chat', label: '对话', icon: ChatBubbleIcon },
   { key: 'models', label: '模型', icon: BotIcon },
   { key: 'tools', label: '工具', icon: ToolIcon },
-  { key: 'mcpskills', label: 'MCP 与技能', icon: SparkIcon },
-  { key: 'prompts', label: '提示词', icon: FileIcon },
   { key: 'system', label: '系统', icon: LayersIcon },
 ] as const;
 type SetTabKey = (typeof SET_TABS)[number]['key'];
@@ -163,7 +147,7 @@ const selectTab = (key: SetTabKey) => {
   loadedTabs.value[key] = true;
   /* 切到 MCP/SKILLS 页时补一次技能扫描:定时比对已不再无条件扫盘(见 useSettingsScan
    * 的 skillsActive),不留「技能页打开着却看到旧列表」 */
-  if (key === 'mcpskills') void scan.scanSkillsQuiet();
+  if (key === 'tools') void scan.scanSkillsQuiet();
   void nextTick(() => {
     if (contentEl.value) contentEl.value.scrollTop = 0;
   });
@@ -188,7 +172,7 @@ const scan = useSettingsScan({
   onRefreshMCP: () => props.onRefreshMCP(),
   onListSkills: () => props.onListSkills(),
   onDefaultSkillDir: () => props.onDefaultSkillDir(),
-  skillsActive: () => activeTab.value === 'mcpskills',
+  skillsActive: () => activeTab.value === 'tools',
 });
 const { mcpStatus, mcpError, skills, defaultSkillDir, skillError, startAutoScan, stopAutoScan } = scan;
 
@@ -292,9 +276,9 @@ onBeforeUnmount(() => {
             :on-change="applySettingsChange"
           />
 
-          <SettingsChatPage
-            v-if="loadedTabs.chat"
-            v-show="activeTab === 'chat'"
+          <SettingsChatPage class="mt-3"
+            v-if="loadedTabs.basic"
+            v-show="activeTab === 'basic'"
             :draft="draft"
             :on-change="applySettingsChange"
           />
@@ -316,8 +300,8 @@ onBeforeUnmount(() => {
           />
 
           <SettingsMcpSkillsPage
-            v-if="loadedTabs.mcpskills"
-            v-show="activeTab === 'mcpskills'"
+            class="mt-3"            v-if="loadedTabs.tools"
+            v-show="activeTab === 'tools'"
             ref="mcpPageRef"
             :draft="draft"
             :on-change="applySettingsChange"
@@ -332,18 +316,6 @@ onBeforeUnmount(() => {
             :on-scan-skills="scan.scanSkillsQuiet"
             :on-browse-folder="onBrowseFolder"
             :on-open-dir="onOpenDir"
-          />
-
-          <SettingsPromptsPage
-            v-if="loadedTabs.prompts"
-            v-show="activeTab === 'prompts'"
-            :on-list="onListPrompts"
-            :on-save="onSavePrompt"
-            :on-reset="onResetPrompt"
-            :on-preview="onPreviewPrompt"
-            :on-export="onExportPrompts"
-            :on-open-dir="onOpenDir"
-            :prompt-dir="promptDir"
           />
 
           <SettingsSystemPage
