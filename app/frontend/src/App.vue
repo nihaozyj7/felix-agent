@@ -1026,8 +1026,8 @@ const sendMessage = (raw: string) => {
     const conv = makeConv(id, takePendingConv());
     convId = id;
     setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
   }
+  if (!active.value?.workspace) ensureConvWorkspace(convId);
 
   /* 附件随消息一起入队/发送,输入区立即清空 */
   const images = pickedImages.value;
@@ -1257,7 +1257,6 @@ const ensureActiveConv = (): string => {
   if (pendingNewConv()) {
     const id = uid();
     setChat((s) => ({ conversations: [makeConv(id, takePendingConv()), ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
     pendingDraftTakeover.value = id;
     return id;
   }
@@ -1310,6 +1309,22 @@ const saveBatchFolder = async (group: string, paths: string[]): Promise<void> =>
 };
 
 
+const handleWorkspaceClick = async () => {
+  if (active.value?.workspace) return openWorkspaceInExplorer();
+  const api = window.go?.main?.App;
+  if (!api?.PickFolder) return toastMsg('当前环境不支持选择工作区');
+  const before = activeId.value;
+  try {
+    const dir = await api.PickFolder();
+    if (!dir || before !== activeId.value || active.value?.workspace) return;
+    const id = ensureActiveConv();
+    const workspace = await api.ReuseWorkspacePath(id, dir);
+    if (workspace) patchConv(id, { workspace });
+    else toastMsg('工作区登记失败');
+  } catch {
+    toastMsg('选择工作区失败');
+  }
+};
 /* ---------- 打开工作区(逻辑见 composables/useWorkspaceOpeners) ---------- */
 const { workspaceOpeners, activeOpener, loadWorkspaceOpeners, openWorkspaceWith, openWorkspaceInExplorer } =
   useWorkspaceOpeners({
@@ -1624,7 +1639,7 @@ const toggleTheme = () =>
     :collab-total="collabTotal"
     :collab-wait="collabWait"
     :collab-usage="collabUsage"
-    :on-open-workspace="openWorkspaceInExplorer"
+    :on-open-workspace="handleWorkspaceClick"
   />
   <Toast :message="toast" :seq="toastSeq" />
 

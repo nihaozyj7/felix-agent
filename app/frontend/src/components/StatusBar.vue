@@ -255,16 +255,14 @@ const collabTitle = computed(() => {
 <template>
   <!-- 不画上边框:状态栏底色(--sidebar)与上方对话区(--pane)本身有色差,分界靠底色差 + 对话区圆角自然形成 -->
   <footer class="h-[33px] p-[5px] flex-none flex items-center gap-1 bg-sidebar text-[11px] text-text-secondary select-none relative z-30">
-    <!-- 左区:工作区路径 -->
-    <div class="flex items-center gap-1 min-w-0">
+    <div class="flex items-center gap-1 min-w-0" :class="{ 'order-last': !workspace }">
       <button
-        class="sb-btn max-w-[min(300px,26vw)] overflow-hidden text-ellipsis cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text active:bg-hover-overlay-strong disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-text-secondary disabled:active:bg-transparent max-[760px]:hidden"
-        :title="workspace ? `打开工作区: ${workspace}` : '尚未创建工作区'"
-        :disabled="!workspace"
+        class="sb-btn max-w-[min(300px,26vw)] overflow-hidden text-ellipsis cursor-pointer transition-colors hover:bg-hover-overlay hover:text-text active:bg-hover-overlay-strong disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-text-secondary disabled:active:bg-transparent" :class="{ 'max-[760px]:hidden': workspace }"
+        :title="workspace ? `打开工作区: ${workspace}` : '选择工作区'"
         @click="onOpenWorkspace"
       >
         <FolderIcon />
-        <span class="num mono sb-t">{{ workspace ? shortPath(workspace) : '无工作区' }}</span>
+        <span class="num mono sb-t">{{ workspace ? shortPath(workspace) : '选择工作区' }}</span>
       </button>
     </div>
 

@@ -67,7 +67,6 @@ export function useConversations(opts: UseConversationsOptions) {
     const id = uid();
     const conv = makeConv(id);
     opts.setChat((s) => ({ conversations: [conv, ...s.conversations], activeId: id }));
-    ensureConvWorkspace(id);
     opts.onAfterNew();
   };
 
