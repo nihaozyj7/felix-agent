@@ -12,7 +12,9 @@ import laptop from '../assets/avatar-laptop.webp';
 import done from '../assets/avatar-done.webp';
 import error from '../assets/avatar-err.webp';
 
-export const returnToLatest = { face: laptop, label: '回到底部' };
+export type FelixActivity = { face: string; label: string };
+export const idleFace = laptop;
+export const returnToLatest = { face: idleFace, label: '回到底部' };
 
 /** 先看真实执行段，播放追赶时才用视图补上还没播完的正文。 */
 export function felixActivity(msg: ChatMessage, waiting?: 'approval' | 'form' | null) {

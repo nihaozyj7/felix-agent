@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, inject, watch, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { mascotWaitingKey } from '../composables/useMascot';
+import { felixActivity, felixResult } from '../utils/felixActivity';
 import FelixActivityDock from './FelixActivityDock.vue';
 import type { ChatMessage } from '../types';
 import MessageItem from './MessageItem.vue';
@@ -75,6 +77,20 @@ let holdFrames = 0;
 /* 是否位于底部:用于显示「滚动到底部」悬浮按钮 */
 const atBottom = ref(true);
 const lastMessage = computed(() => props.messages[props.messages.length - 1]);
+
+// 头像与返回按钮共用一份状态；上翻时尾消息可能被虚拟列表卸载，收尾计时留在列表层。
+const waiting = inject(mascotWaitingKey, null);
+const running = computed(() => lastMessage.value?.role === 'ai' && !!lastMessage.value.streaming);
+const result = ref<ReturnType<typeof felixResult> | null>(null);
+watch([() => props.convId, () => lastMessage.value?.id, running], ([conv, id, live], [prevConv, prevId, wasLive]) => {
+  result.value = conv === prevConv && id === prevId && wasLive && !live ? felixResult(lastMessage.value) : null;
+});
+watch([result, atBottom], ([finished, bottom], _, onCleanup) => {
+  if (!bottom || !finished) return;
+  const timer = window.setTimeout(() => { result.value = null; }, 2800);
+  onCleanup(() => window.clearTimeout(timer));
+});
+const activity = computed(() => running.value ? felixActivity(lastMessage.value, waiting?.value) : result.value);
 
 /* 注:模板仍接收 streaming(父组件用于别的判断),但「是否跟随」不再依赖它,
  * 完全由视口向上位移 / wheel / touchmove 这些明确的用户意图决定。 */
@@ -820,6 +836,7 @@ watch(
           :key="m.id"
           :conv-id="convId"
           :msg="m"
+          :activity="m === lastMessage ? activity : null"
           :can-resume="m.id === resumeMsgId"
           :enter-anim="enterIds.has(m.id)"
           :stream-rate="streamRate"
@@ -844,10 +861,8 @@ watch(
       </div>
     </div>
     <FelixActivityDock
-      v-if="lastMessage"
-      :key="`${convId}:${lastMessage.id}`"
-      :message="lastMessage"
-      :at-bottom="atBottom"
+      v-if="lastMessage && !atBottom"
+      :activity="activity"
       @jump="smoothScrollToBottom"
     />
   </div>

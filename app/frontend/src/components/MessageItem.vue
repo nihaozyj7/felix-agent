@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, inject, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
-import { mascotWaitingKey } from '../composables/useMascot';
+import { mascotWaitingKey, useMascot } from '../composables/useMascot';
+import { type FelixActivity, idleFace } from '../utils/felixActivity';
 import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
@@ -56,6 +57,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
 const props = defineProps<{
   convId: string;
   msg: ChatMessage;
+  activity: FelixActivity | null;
   /** 流式回复的渲染播放速率(字符/秒) */
   streamRate: number;
   /** 当前回复的实时输出速率(token/秒,最近一分钟窗口平均;0 = 不显示) */
@@ -414,6 +416,7 @@ const showWorkHint = computed(() => {
   const segs = dataSegs.value;
   return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && hasVisibleText(s.text));
 });
+const { visible: showMascot, animated } = useMascot();
 const pending = inject(mascotWaitingKey, null);
 const waiting = computed(() => props.msg.streaming ? pending?.value : undefined);
 const hintText = computed(() => {
@@ -682,8 +685,8 @@ onBeforeUnmount(() => {
 <template>
   <!-- 用户消息 -->
   <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="flex-none w-7 h-7 rounded-full flex items-center justify-center mt-0.5 bg-status text-white">
-      <UserIcon />
+    <div class="user-face flex-none size-9 rounded-full flex items-center justify-center mt-0.5" role="img" aria-label="用户">
+      <UserIcon aria-hidden="true" />
     </div>
     <div class="max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
       <div v-if="msg.images && msg.images.length" class="msg-thumbs">
@@ -737,7 +740,11 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
+    <div v-if="showMascot" class="sticky top-1 size-12 shrink-0 self-start select-none" :title="activity ? `Felix · ${activity.label}` : 'Felix'">
+      <img :key="activity?.face ?? idleFace" :src="activity?.face ?? idleFace" alt="Felix" draggable="false"
+        class="size-full object-contain" :class="{ 'face-change': animated && activity }" />
+    </div>
+    <div v-else class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
@@ -874,7 +881,11 @@ onBeforeUnmount(() => {
         <!-- 操作行:与正文同属自适应宽度列,它决定了列的宽度下限(按钮单行排开不换行);
          * 不在正文宽度内再撑开,耗时统计因此紧贴气泡右缘 -->
         <div class="flex items-center gap-2 px-1">
-          <span class="text-[10px] tracking-[0.02em] text-text-secondary px-1">Felix · {{ msg.time }}</span>
+          <!-- 状态与时间共用固定宽度，切换动作时不挤动操作按钮和气泡。 -->
+          <span class="w-[7.2em] shrink-0 whitespace-nowrap text-[10px] tracking-[0.02em] text-text-secondary px-1" :title="`Felix · ${msg.time}`">
+            <span v-if="activity" class="text-link" role="status">{{ activity.label }}</span>
+            <template v-else>Felix · {{ msg.time }}</template>
+          </span>
           <div class="flex flex-wrap items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <ActButton :label="copied ? '已复制' : '复制'" :title="copied ? '已复制' : '复制'" :on-click="handleCopy">
               <CheckIcon v-if="copied" />
@@ -920,3 +931,9 @@ onBeforeUnmount(() => {
   <!-- 气泡右键菜单:与气泡下方操作按钮一一对应,复用同一批回调 -->
   <ContextMenu :open="ctxOpen" :x="ctxX" :y="ctxY" :items="ctxItems" @close="ctxOpen = false" />
 </template>
+
+<style scoped>
+.user-face { background: var(--user-face); color: var(--user-face-ink); }
+.face-change { transform-origin: bottom; animation: settle .26s var(--ease-out-soft); }
+@keyframes settle { from { transform: scale(.9); } }
+</style>

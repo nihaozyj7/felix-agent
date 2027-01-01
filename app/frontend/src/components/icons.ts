@@ -125,10 +125,10 @@ export const TrashIcon = makeIcon(16, 16, '0 0 24 24', { ...base, 'stroke-width'
   h('path', { d: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }),
 ]);
 
-/** 用户头像(人形) */
-export const UserIcon = makeIcon(14, 14, '0 0 24 24', { ...base, 'stroke-width': 3.09 }, [
-  h('path', { d: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2' }),
-  h('circle', { cx: 12, cy: 7, r: 4 }),
+/** 用户头像：圆形底色即脸部轮廓 */
+export const UserIcon = makeIcon(24, 24, '0 0 24 24', { ...base, 'stroke-width': 1.8 }, [
+  h('path', { d: 'M8 7v3m8-3v3', 'stroke-width': 2.4 }),
+  h('path', { d: 'M5.5 14c2.6 6 10.4 6 13 0' }),
 ]);
 
 /** 附件(回形针)

@@ -3,6 +3,9 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --titlebar-h: 42px;
+  /* 用户笑脸沿用品牌金色与深墨色，两种主题通用。 */
+  --user-face: #ffcf52;
+  --user-face-ink: #34303b;
   /* 自定义标题栏高度(含 1px 下边框;内部 32px 控件垂直居中):全屏遮罩从标题栏下方开始,不遮挡窗口控制按钮。
    * 改这里必须同步 TopBar.vue 的 header 高度(h-[42px]),否则遮罩会盖住或露出标题栏。 */
   /* 配色:中性近黑底 + 半透明白描边(描边用 alpha 而非固定灰,叠在任何底色上都不会显脏) */
