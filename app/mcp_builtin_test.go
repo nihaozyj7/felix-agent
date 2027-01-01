@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"felix/builtinmcp"
+	"felix/drawmcp"
 )
 
 /* ================= 内置 MCP(DeepSeek 网页搜索)接入测试 ================= */
@@ -66,7 +67,7 @@ func TestMergeBuiltinServers(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		got := mergeBuiltinServers(c.cfg)
+		got := mergeConfiguredServers(c.cfg)
 		if len(got) != c.wantLen {
 			t.Errorf("%s: 数量 = %d,期望 %d(%+v)", c.name, len(got), c.wantLen, got)
 			continue
@@ -217,7 +218,7 @@ func builtinConn(a *App) *mcpConn {
 /* ================= 内置 MCP(AI 绘图)接入测试 ================= */
 
 // drawToolName 内置绘图工具的全名
-func drawToolName() string { return mcpToolName(builtinmcp.DrawName, "draw") }
+func drawToolName() string { return mcpToolName(drawmcp.DrawName, "draw") }
 
 // testDrawPNG 生成一张 w×h 的纯色 PNG(测试用最小合法图片)
 func testDrawPNG(t *testing.T, w, h int) []byte {
@@ -239,26 +240,26 @@ func testDrawPNG(t *testing.T, w, h int) []byte {
 func TestMergeBuiltinServersDrawNeedsKey(t *testing.T) {
 	hasDraw := func(list []MCPServerConfig) bool {
 		for _, sc := range list {
-			if sc.Name == builtinmcp.DrawName {
+			if sc.Name == drawmcp.DrawName {
 				return true
 			}
 		}
 		return false
 	}
-	if hasDraw(mergeBuiltinServers(defaultSettings())) {
+	if hasDraw(mergeConfiguredServers(defaultSettings())) {
 		t.Error("未填绘图密钥时不应接入绘图 server")
 	}
 	cfg := defaultSettings()
 	cfg.DrawAPIKey = "sk-draw"
-	if !hasDraw(mergeBuiltinServers(cfg)) {
+	if !hasDraw(mergeConfiguredServers(cfg)) {
 		t.Error("填了绘图密钥后应接入绘图 server")
 	}
-	if hasDraw(mergeBuiltinServers(Settings{DrawAPIKey: "   "})) {
+	if hasDraw(mergeConfiguredServers(Settings{DrawAPIKey: "   "})) {
 		t.Error("空白密钥不应接入绘图 server")
 	}
 	// 用户已自行配同名 server → 不重复添加
-	cfg.MCPServers = []MCPServerConfig{{Name: builtinmcp.DrawName, Type: "http", URL: "http://x", Enabled: true}}
-	if n := len(mergeBuiltinServers(cfg)); n != 2 { // 用户的同名 server 占位 + 内置搜索
+	cfg.MCPServers = []MCPServerConfig{{Name: drawmcp.DrawName, Type: "http", URL: "http://x", Enabled: true}}
+	if n := len(mergeConfiguredServers(cfg)); n != 2 { // 用户的同名 server 占位 + 内置搜索
 		t.Errorf("同名去重后数量 = %d,期望 2", n)
 	}
 }
@@ -281,7 +282,7 @@ func TestBuiltinDrawEndToEnd(t *testing.T) {
 
 	var ds *MCPStatus
 	for _, st := range a.RefreshMCP() {
-		if st.Name == builtinmcp.DrawName {
+		if st.Name == drawmcp.DrawName {
 			s := st
 			ds = &s
 		}
@@ -304,10 +305,10 @@ func TestBuiltinDrawEndToEnd(t *testing.T) {
 	if !foundSchema {
 		t.Error("mcpToolSchemas 未包含绘图工具")
 	}
-	if !isBuiltinMCPTool(drawToolName()) {
-		t.Error("isBuiltinMCPTool 应识别绘图工具")
+	if isBuiltinMCPTool(drawToolName()) {
+		t.Error("isBuiltinMCPTool 不应将绘图归为内置")
 	}
-	if got := mcpCallTimeout(builtinmcp.DrawName); got <= 5*time.Minute {
+	if got := mcpCallTimeout(drawmcp.DrawName); got <= 5*time.Minute {
 		t.Errorf("绘图调用超时应大于 5 分钟,实际 %v", got)
 	}
 

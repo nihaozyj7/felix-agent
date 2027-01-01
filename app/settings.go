@@ -115,7 +115,7 @@ type Settings struct {
 	SearchAPIKey         string `json:"searchAPIKey"`         // 搜索密钥(DPAPI 加密落盘,可与对话密钥不同)
 	DisableBuiltinSearch bool   `json:"disableBuiltinSearch"` // 关闭内置「DeepSeek 网页搜索」
 
-	/* ---- 内置 MCP:AI 绘图(OpenAI 兼容 images 接口,填了密钥才接入) ---- */
+	/* ---- 第三方 MCP:AI 绘图(OpenAI 兼容 images 接口,填了密钥才接入) ---- */
 	DrawBaseURL string `json:"drawBaseURL"` // 绘图服务地址(空 = 默认网关 https://console-wiregpt.originraft.com)
 	DrawAPIKey  string `json:"drawAPIKey"`  // 绘图密钥(DPAPI 加密落盘,独立于对话/搜索密钥;空 = 不启用绘图工具)
 

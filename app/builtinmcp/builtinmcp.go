@@ -7,8 +7,6 @@
 package builtinmcp
 
 import (
-	"context"
-
 	"github.com/mark3labs/mcp-go/server"
 )
 
@@ -22,13 +20,6 @@ const Version = "0.1.0"
 type Config struct {
 	BaseURL string // 搜索服务地址(空 = 使用各 server 的默认地址)
 	APIKey  string // 搜索密钥(空 = 报错提示用户去设置)
-	// DrawBaseURL / DrawAPIKey 绘图服务(OpenAI 兼容 images 接口)。
-	// 绘图密钥为空时宿主根本不会接入 DrawName 这个 server(设置界面填了密钥才启用)。
-	DrawBaseURL string
-	DrawAPIKey  string
-	// DrawOutDir 返回本次绘图结果要保存的目录(宿主传当前对话工作区的 drawings/);
-	// nil 或返回空串 = 拿不到工作区,工具报错
-	DrawOutDir func(ctx context.Context) string
 }
 
 // ConfigFunc 返回当前配置的取值函数
@@ -44,7 +35,6 @@ type Spec struct {
 // 内置 server 名(工具全名 = mcp__<Name>__<tool>)
 const (
 	DeepSeekName = "deepseek" // DeepSeek 网页搜索
-	// DrawName(AI 绘图)定义在 draw.go
 )
 
 // Specs 返回全部内置 server 的描述(顺序稳定)
@@ -55,11 +45,6 @@ func Specs() []Spec {
 			Title:       "DeepSeek 网页搜索",
 			Description: "DeepSeek 官方搜索接口,按 query 返回标题/链接/摘要",
 		},
-		{
-			Name:        DrawName,
-			Title:       "AI 绘图",
-			Description: "OpenAI 兼容 images 接口:文生图与参考图编辑,需在设置里填写绘图密钥",
-		},
 	}
 }
 
@@ -69,8 +54,6 @@ func Build(name string, cfg ConfigFunc) (*server.MCPServer, bool) {
 	switch name {
 	case DeepSeekName:
 		return newDeepSeekServer(cfg), true
-	case DrawName:
-		return newDrawServer(cfg), true
 	}
 	return nil, false
 }

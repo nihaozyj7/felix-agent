@@ -19,6 +19,7 @@ import (
 
 	"felix/agent"
 	"felix/builtinmcp"
+	"felix/drawmcp"
 	"felix/webdoc"
 )
 
@@ -82,6 +83,12 @@ func NewApp() *App {
 		collab:      newCollabManager(),
 	}
 	a.engine = agent.NewEngine(a)
+	a.mcp.draw = func() *server.MCPServer {
+		return drawmcp.NewServer(func() drawmcp.Config {
+			cfg := a.loadSettings()
+			return drawmcp.Config{DrawBaseURL: cfg.DrawBaseURL, DrawAPIKey: cfg.DrawAPIKey, DrawOutDir: drawOutDir}
+		})
+	}
 	a.mcp.builtin = a.builtinMCPServer
 	return a
 }
@@ -93,8 +100,6 @@ func (a *App) builtinMCPServer(name string) (*server.MCPServer, bool) {
 		cfg := a.loadSettings()
 		return builtinmcp.Config{
 			BaseURL: cfg.SearchBaseURL, APIKey: cfg.SearchAPIKey,
-			DrawBaseURL: cfg.DrawBaseURL, DrawAPIKey: cfg.DrawAPIKey,
-			DrawOutDir: drawOutDir,
 		}
 	})
 }
@@ -156,9 +161,9 @@ func (a *App) startup(ctx context.Context) {
 
 // startMCPOnStartup 启动时连接 MCP server。
 // 不能只按「用户启用了几个 server」决定是否调用:内置 DeepSeek 搜索不登记在
-// settings.json 的 mcpServers 里(见 mergeBuiltinServers),默认配置下用户 server
+// settings.json 的 mcpServers 里(见 mergeConfiguredServers),默认配置下用户 server
 // 数就是 0,只看数量会让内置搜索永不连接,工具 schema 里也看不到它。
-// RefreshMCP 内部已按 mergeBuiltinServers 取并集,且幂等;全禁用时不会发起任何
+// RefreshMCP 内部已按 mergeConfiguredServers 取并集,且幂等;全禁用时不会发起任何
 // 连接(只是空转),某个 server 连不上也只会留下一条 error 状态,故无条件调用。
 func (a *App) startMCPOnStartup() {
 	a.RefreshMCP()

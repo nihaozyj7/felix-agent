@@ -1,4 +1,4 @@
-package builtinmcp
+package drawmcp
 
 import (
 	"bytes"
@@ -39,7 +39,7 @@ import (
  */
 
 const (
-	// DrawName 内置绘图 MCP server 名(工具全名 mcp__draw__draw)
+	// DrawName MCP 服务器 → AI 绘图 MCP server 名(工具全名 mcp__draw__draw)
 	DrawName = "draw"
 
 	drawDefaultBase  = "https://console-wiregpt.originraft.com" // 默认服务地址(WireGPT 工作台同款网关)
@@ -117,9 +117,9 @@ type drawRequest struct {
 	Mask       string
 }
 
-// newDrawServer 构造 AI 绘图 MCP server(单工具 draw,文生图与编辑共用一个入口)
-func newDrawServer(cfg ConfigFunc) *server.MCPServer {
-	s := server.NewMCPServer(DrawName, Version, server.WithToolCapabilities(true))
+// NewServer 构造 AI 绘图 MCP server(单工具 draw,文生图与编辑共用一个入口)
+func NewServer(cfg ConfigFunc) *server.MCPServer {
+	s := server.NewMCPServer(DrawName, "0.1.0", server.WithToolCapabilities(true))
 
 	tool := mcp.NewTool("draw",
 		mcp.WithTitleAnnotation("AI 绘图"),
@@ -201,7 +201,7 @@ func runDraw(ctx context.Context, cfg ConfigFunc, req mcp.CallToolRequest) (*mcp
 	}
 	apiKey := strings.TrimSpace(c.DrawAPIKey)
 	if apiKey == "" {
-		return mcp.NewToolResultError("未配置绘图密钥:请在 设置 → MCP 与技能 → 内置绘图 中填写绘图密钥"), nil
+		return mcp.NewToolResultError("未配置绘图密钥:请在 设置 → MCP 与技能 → MCP 服务器 → AI 绘图 中填写绘图密钥"), nil
 	}
 	base := strings.TrimRight(strings.TrimSpace(c.DrawBaseURL), "/")
 	if base == "" {
@@ -697,7 +697,7 @@ func drawErrorMessage(status int, raw []byte, base string) string {
 	var hint string
 	switch {
 	case status == http.StatusUnauthorized:
-		hint = "绘图密钥缺失或无效,请到 设置 → MCP 与技能 → 内置绘图 检查密钥"
+		hint = "绘图密钥缺失或无效,请到 设置 → MCP 与技能 → MCP 服务器 → AI 绘图 检查密钥"
 	case status == http.StatusPaymentRequired:
 		hint = "绘图账户余额不足,请先充值"
 	case status == http.StatusForbidden:
@@ -897,4 +897,58 @@ func containsString(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+type Config struct {
+	// DrawBaseURL / DrawAPIKey 绘图服务(OpenAI 兼容 images 接口)。
+	// 绘图密钥为空时宿主根本不会接入 DrawName 这个 server(设置界面填了密钥才启用)。
+	DrawBaseURL string
+	DrawAPIKey  string
+	// DrawOutDir 返回本次绘图结果要保存的目录(宿主传当前对话工作区的 drawings/);
+	// nil 或返回空串 = 拿不到工作区,工具报错
+	DrawOutDir func(ctx context.Context) string
+}
+type ConfigFunc func() Config
+
+// argString 读取字符串参数(非字符串类型按空处理)
+func argString(args map[string]any, key string) string {
+	if v, ok := args[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// argInt 读取整数参数(JSON 数字反序列化为 float64),缺失或类型不符时用默认值
+func argInt(args map[string]any, key string, def int) int {
+	switch v := args[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return int(n)
+		}
+	}
+	return def
+}
+
+type apiErrorBody struct {
+	Error struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+		Code    string `json:"code"`
+	} `json:"error"`
+}
+
+// truncateRunes 按字符(而非字节)截断,避免切碎多字节字符
+func truncateRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

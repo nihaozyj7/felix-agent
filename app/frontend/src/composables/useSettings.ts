@@ -161,7 +161,7 @@ export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Se
   /* 内置 MCP(DeepSeek 网页搜索):密钥兜底为空串,开关兜底为布尔 */
   if (typeof base.searchAPIKey !== 'string') base.searchAPIKey = '';
   if (typeof base.disableBuiltinSearch !== 'boolean') base.disableBuiltinSearch = false;
-  /* 内置 MCP(AI 绘图):密钥与地址兜底为空串 */
+  /* 第三方 MCP(AI 绘图):密钥与地址兜底为空串 */
   if (typeof base.drawBaseURL !== 'string') base.drawBaseURL = '';
   if (typeof base.drawAPIKey !== 'string') base.drawAPIKey = '';
   /* 上下文埋点:默认开启(零值 false = 未关闭) */

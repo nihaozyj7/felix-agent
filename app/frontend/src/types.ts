@@ -630,7 +630,7 @@ export interface Settings {
   /* ---- 内置 MCP:DeepSeek 网页搜索(进程内运行,按次计费) ---- */
   searchAPIKey: string; // 搜索用密钥(独立于对话密钥;服务地址固定为 DeepSeek 官方)
   disableBuiltinSearch: boolean; // 关闭内置「DeepSeek 网页搜索」
-  /* ---- 内置 MCP:AI 绘图(进程内运行,OpenAI 兼容 images 接口) ---- */
+  /* ---- 第三方 MCP:AI 绘图(进程内运行,OpenAI 兼容 images 接口) ---- */
   drawBaseURL: string; // 绘图服务地址(空 = 默认网关)
   drawAPIKey: string; // 绘图密钥(独立于对话/搜索密钥;空 = 不启用绘图工具)
   /** 提示音开关:授权请求/问卷提问/任务完成时播放不同提示音 */

@@ -20,6 +20,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"felix/builtinmcp"
+	"felix/drawmcp"
 )
 
 /* ================= MCP:模型接入外部能力(接入入口,不内置任何 server) =================
@@ -92,6 +93,7 @@ type mcpManager struct {
 
 	// builtin 构造内置 server(由 App 注入,工具调用时读取最新设置得到密钥);
 	// nil 表示不提供内置能力
+	draw    func() *server.MCPServer
 	builtin func(name string) (*server.MCPServer, bool)
 
 	autoOnce sync.Once
@@ -130,10 +132,10 @@ func (m *mcpManager) releaseConnect(name string) {
 
 /* ---------------- 连接 / 重连 ---------------- */
 
-// mergeBuiltinServers 把启用中的内置 server 合并进用户配置列表。
+// mergeConfiguredServers 把启用中的搜索和第三方绘图服务 合并进用户配置列表。
 // 内置 server 不在 settings.json 的 mcpServers 里登记(避免被用户删除/编辑),
 // 但参与连接、状态汇总与工具暴露;用户若自行配了同名 server 则不重复添加。
-func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
+func mergeConfiguredServers(cfg Settings) []MCPServerConfig {
 	out := make([]MCPServerConfig, 0, len(cfg.MCPServers)+2)
 	out = append(out, cfg.MCPServers...)
 	has := func(name string) bool {
@@ -148,8 +150,8 @@ func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
 		out = append(out, MCPServerConfig{Name: builtinmcp.DeepSeekName, Type: "builtin", Enabled: true})
 	}
 	// AI 绘图:设置里填了绘图密钥才接入(密钥就是开关,清空即停用)
-	if strings.TrimSpace(cfg.DrawAPIKey) != "" && !has(builtinmcp.DrawName) {
-		out = append(out, MCPServerConfig{Name: builtinmcp.DrawName, Type: "builtin", Enabled: true})
+	if strings.TrimSpace(cfg.DrawAPIKey) != "" && !has(drawmcp.DrawName) {
+		out = append(out, MCPServerConfig{Name: drawmcp.DrawName, Type: "images", Enabled: true})
 	}
 	return out
 }
@@ -159,7 +161,7 @@ func mergeBuiltinServers(cfg Settings) []MCPServerConfig {
 // 这是连接/状态/工具 schema 三处的唯一取数口径 —— 少一处,客户端下发的 server
 // 就会被 RefreshMCP 的「清理已删除 server」逻辑当成幽灵关掉。
 func (a *App) mcpServers() []MCPServerConfig {
-	out := mergeBuiltinServers(a.loadSettings())
+	out := mergeConfiguredServers(a.loadSettings())
 	seen := make(map[string]bool, len(out))
 	for _, sc := range out {
 		if name := strings.TrimSpace(sc.Name); name != "" {
@@ -607,6 +609,12 @@ func (m *mcpManager) connectServer(parent context.Context, sc MCPServerConfig) *
 	var c client.MCPClient
 	var err error
 	switch strings.ToLower(sc.Type) {
+	case "images":
+		if sc.Name != drawmcp.DrawName || m.draw == nil {
+			err = fmt.Errorf("绘图 MCP 不可用")
+		} else {
+			c, err = client.NewInProcessClient(m.draw())
+		}
 	case "builtin":
 		/* 内置 server:本进程内直接构造 mcp-go server,用 in-process client 连接。
 		 * 与外部 server 走同一套握手/工具列表/调用链路,因此权限、状态、工具命名
@@ -826,8 +834,7 @@ func isMCPTool(name string) bool {
 // 内置工具的输出已是摘要化文本(体积受 server 侧限制),需全文回填给模型,
 // 否则会被落盘成预览、模型还得多读一次文件反而更费 token。
 func isBuiltinMCPTool(name string) bool {
-	return strings.HasPrefix(name, "mcp__"+builtinmcp.DeepSeekName+"__") ||
-		strings.HasPrefix(name, "mcp__"+builtinmcp.DrawName+"__")
+	return strings.HasPrefix(name, "mcp__"+builtinmcp.DeepSeekName+"__")
 }
 
 // mcpToolReadOnly 查询 MCP 工具是否标记只读
@@ -854,7 +861,7 @@ func (a *App) mcpToolReadOnly(name string) bool {
 // mcpCallTimeout 单次 MCP 工具调用的超时:普通工具 5 分钟;
 // 内置绘图(4K 大图 + 多张)慢得多,给 15 分钟,否则请求还在跑就被本地 ctx 取消了。
 func mcpCallTimeout(server string) time.Duration {
-	if server == builtinmcp.DrawName {
+	if server == drawmcp.DrawName {
 		return 15 * time.Minute
 	}
 	return 5 * time.Minute

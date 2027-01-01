@@ -1,4 +1,4 @@
-package builtinmcp
+package drawmcp
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
-/* ================= AI 绘图内置 MCP 测试 ================= */
+/* ================= AI 绘图第三方 MCP 测试 ================= */
 
 // testPNG 生成一张 w×h 的纯色 PNG(测试用最小合法图片)
 func testPNG(t *testing.T, w, h int) []byte {
@@ -43,28 +43,6 @@ func testPNG(t *testing.T, w, h int) []byte {
 // newDrawRequest 构造一次 draw 工具调用
 func newDrawRequest(args map[string]any) mcp.CallToolRequest {
 	return mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "draw", Arguments: args}}
-}
-
-func TestDrawSpecRegistered(t *testing.T) {
-	specs := Specs()
-	var found bool
-	for _, s := range specs {
-		if s.Name == DrawName {
-			found = true
-			if s.Title == "" || s.Description == "" {
-				t.Errorf("绘图 spec 缺 title/description: %+v", s)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("Specs 未包含内置绘图 server: %+v", specs)
-	}
-	if !IsBuiltin(DrawName) {
-		t.Error("IsBuiltin 未识别 draw")
-	}
-	if _, ok := Build(DrawName, nil); !ok {
-		t.Error("Build(draw) 失败")
-	}
 }
 
 // TestDrawGenerateB64 文生图:b64 响应直接落盘,结果里给出绝对路径与尺寸
@@ -433,12 +411,9 @@ func TestDrawInProcessEndToEnd(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	srvMCP, ok := Build(DrawName, func() Config {
+	srvMCP := NewServer(func() Config {
 		return Config{DrawBaseURL: srv.URL, DrawAPIKey: "k", DrawOutDir: func(context.Context) string { return dir }}
 	})
-	if !ok {
-		t.Fatal("Build 失败")
-	}
 	c, err := client.NewInProcessClient(srvMCP)
 	if err != nil {
 		t.Fatalf("创建进程内 client 失败: %v", err)
@@ -475,4 +450,18 @@ func TestDrawInProcessEndToEnd(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("应落盘 1 张图,实际 %d", len(entries))
 	}
+}
+
+func toolText(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	if res == nil {
+		t.Fatal("结果为空")
+	}
+	var sb strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(mcp.TextContent); ok {
+			sb.WriteString(tc.Text)
+		}
+	}
+	return sb.String()
 }

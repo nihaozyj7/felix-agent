@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 设置 →「MCP 与技能」子页:内置网页搜索、内置绘图、MCP 服务器(增删改 + 编辑弹层)、
+ * 设置 →「MCP 与技能」子页:内置网页搜索、第三方绘图、MCP 服务器(增删改 + 编辑弹层)、
  * 技能目录与已扫描技能。
  *
  * 草稿由设置弹层持有:所有修改经 onChange 交回(now 立即落盘 / debounce 去抖);
@@ -11,7 +11,7 @@ import { computed, ref } from 'vue';
 import type { MCPServer, MCPStatus, Settings, Skill } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import {
-  EyeIcon, EyeOffIcon, FolderIcon, ImageIcon, LayersIcon, SearchIcon, SparkIcon, XSmallIcon,
+  EyeIcon, EyeOffIcon, FolderIcon, LayersIcon, SearchIcon, SparkIcon, XSmallIcon,
 } from './icons';
 import type { SettingsCommit } from '../composables/useSettingsChange';
 
@@ -242,25 +242,26 @@ const updateBuiltinSearchField = (value: string) => {
   void props.onChange({ ...props.draft, searchAPIKey: v }, 'debounce');
 };
 
-/* ---- 内置 MCP server:AI 绘图(进程内运行;没填密钥时后端不会接入该 server) ---- */
+/* ---- 第三方 MCP server:AI 绘图(进程内运行;没填密钥时后端不会接入该 server) ---- */
 
-/** 内置绘图 server 名(工具全名 mcp__draw__draw,与 Go 端 builtinmcp.DrawName 一致) */
-const BUILTIN_DRAW_NAME = 'draw';
+/** 第三方绘图 server 名(工具全名 mcp__draw__draw,与 Go 端 drawmcp.DrawName 一致) */
+const DRAW_NAME = 'draw';
 const showDrawKey = ref(false);
-/** 密钥非空 = 启用(绘图密钥就是开关,与 Go 端 mergeBuiltinServers 同口径) */
-const builtinDrawOn = computed(() => !!props.draft.drawAPIKey.trim());
-const builtinDrawStatus = computed<MCPStatus | null>(
-  () => mcpList.value.find((x) => x.name === BUILTIN_DRAW_NAME) || null,
+/** 密钥非空 = 启用(绘图密钥就是开关,与 Go 端 mergeConfiguredServers 同口径) */
+const showDraw = computed(() => !props.draft.mcpServers.some(s => s.name.trim() === DRAW_NAME));
+const drawOn = computed(() => !!props.draft.drawAPIKey.trim());
+const drawStatus = computed<MCPStatus | null>(
+  () => mcpList.value.find((x) => x.name === DRAW_NAME) || null,
 );
-const builtinDrawStatusClass = computed(() => {
-  if (!builtinDrawOn.value) return 'idle';
-  const st = builtinDrawStatus.value;
+const drawStatusClass = computed(() => {
+  if (!drawOn.value) return 'idle';
+  const st = drawStatus.value;
   if (!st) return 'idle';
   return st.status === 'connected' ? 'ok' : st.status === 'error' ? 'err' : 'idle';
 });
-const builtinDrawStatusText = computed(() => {
-  if (!builtinDrawOn.value) return '未配置密钥（填写后自动启用）';
-  const st = builtinDrawStatus.value;
+const drawStatusText = computed(() => {
+  if (!drawOn.value) return '未配置密钥（填写后自动启用）';
+  const st = drawStatus.value;
   if (!st) return '未连接（保存后自动连接）';
   if (st.status === 'connected') return `已连接 · ${st.toolCount} 个工具`;
   if (st.status === 'error') return st.error || '连接失败';
@@ -268,7 +269,7 @@ const builtinDrawStatusText = computed(() => {
 });
 
 /** 绘图密钥 / 服务地址:一次交互改完才落盘;密钥变了要重连(它决定绘图 server 是否接入) */
-const updateBuiltinDrawField = async (field: 'drawAPIKey' | 'drawBaseURL', value: string) => {
+const updateDrawField = async (field: 'drawAPIKey' | 'drawBaseURL', value: string) => {
   const v = value.trim();
   if (props.draft[field] === v) return;
   await commitNow({ ...props.draft, [field]: v });
@@ -280,7 +281,7 @@ const connectedCount = computed(
   () =>
     props.draft.mcpServers.filter(
       (s) => s.enabled && mcpList.value.some((x) => x.name === s.name && x.status === 'connected')
-    ).length
+    ).length + Number(showDraw.value && drawOn.value && drawStatus.value?.status === 'connected')
 );
 
 /* ---- 技能目录与技能开关 ---- */
@@ -396,16 +397,22 @@ defineExpose({ handleEsc });
         </p>
       </div>
     </SettingsGroup>
-    <SettingsGroup title="内置绘图" :icon="ImageIcon">
-      <div class="mcp-builtin">
+    <SettingsGroup title="MCP 服务器" :icon="LayersIcon" :note="`已连接 ${connectedCount} / ${draft.mcpServers.length + Number(showDraw && drawOn)}`">
+      <template #actions>
+        <button class="btn-outline" @click="openNewMCP">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.09" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14" /></svg>
+          添加服务器
+        </button>
+      </template>
+      <div v-if="showDraw" class="mcp-builtin">
         <div class="mcp-row">
-          <span class="mcp-status" :class="builtinDrawStatusClass" :title="builtinDrawStatusText"></span>
+          <span class="mcp-status" :class="drawStatusClass" :title="drawStatusText"></span>
           <div class="mcp-main">
             <span class="mcp-name">
               AI 绘图
-              <span class="mcp-tag">内置</span>
+              <span class="mcp-tag">第三方</span>
             </span>
-            <span class="mcp-sub">{{ builtinDrawStatusText }}</span>
+            <span class="mcp-sub">{{ drawStatusText }}</span>
           </div>
           <span v-if="mcpBusy" class="mcp-busy" title="正在按最新设置连接…">
             <span class="proc-spin"></span>
@@ -427,7 +434,7 @@ defineExpose({ handleEsc });
                   placeholder="sk-…"
                   spellcheck="false"
                   autocomplete="off"
-                  @change="updateBuiltinDrawField('drawAPIKey', ($event.target as HTMLInputElement).value)"
+                  @change="updateDrawField('drawAPIKey', ($event.target as HTMLInputElement).value)"
                 />
                 <button
                   class="icon-btn"
@@ -454,7 +461,7 @@ defineExpose({ handleEsc });
                 placeholder="https://console-wiregpt.originraft.com"
                 spellcheck="false"
                 autocomplete="off"
-                @change="updateBuiltinDrawField('drawBaseURL', ($event.target as HTMLInputElement).value)"
+                @change="updateDrawField('drawBaseURL', ($event.target as HTMLInputElement).value)"
               />
             </div>
           </div>
@@ -463,16 +470,9 @@ defineExpose({ handleEsc });
           密钥与对话密钥、搜索密钥互相独立；填了密钥才启用（清空即停用）。工具 <span class="mono">mcp__draw__draw</span> 支持文生图与参考图编辑，按绘图服务的实际用量计费；生成的图片保存在当前对话工作区的 <span class="mono">drawings</span> 目录。
         </p>
       </div>
-    </SettingsGroup>
-    <SettingsGroup title="MCP 服务器" :icon="LayersIcon" :note="`已连接 ${connectedCount} / ${draft.mcpServers.length}`">
-      <template #actions>
-        <button class="btn-outline" @click="openNewMCP">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.09" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14" /></svg>
-          {{ draft.mcpServers.length ? '添加服务器' : '创建第一个' }}
-        </button>
-      </template>
+
       <div class="mcp-list">
-        <div v-if="!draft.mcpServers.length" class="mcp-empty">尚未配置 MCP 服务器</div>
+        <div v-if="!draft.mcpServers.length" class="mcp-empty">暂无其他 MCP 服务器</div>
         <div v-for="s in draft.mcpServers" :key="s.name" class="mcp-row">
           <span
             class="mcp-status"
