@@ -496,11 +496,9 @@
 
   .nav-rail-btn {
     @apply flex-none w-6 h-6 flex items-center justify-center rounded text-text-secondary;
-    /* 按钮浮在刻度串正上方(不参与居中计算,否则整串会被它顶低)。
-     * 水平方向让按钮中心落在刻度串的竖直中轴线上(串宽 18px → 中心距右缘 9px,
-     * 按钮宽 24px 故 right = 9 - 12 = -3px),按钮与刻度才算同一根轴。 */
+    /* 按图标可见笔画的右端对齐刻度：补偿按钮单侧 5px 留白和 SVG 内约 1px 留白。 */
     position: absolute;
-    right: -3px;
+    right: -6px;
     bottom: calc(100% + 8px);
     transition: background-color 0.15s var(--ease-out-soft), color 0.15s var(--ease-out-soft);
   }
