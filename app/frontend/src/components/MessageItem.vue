@@ -700,17 +700,17 @@ onBeforeUnmount(() => {
   </div>
 
   <!-- AI 消息 -->
-  <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div v-if="!showMascot" class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
+  <div v-else class="group flex max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
      *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
      *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
-    <div class="flex-1 min-w-0 flex flex-col gap-1" :class="{ 'with-peek': showMascot }">
+    <div class="with-peek flex-1 min-w-0 flex flex-col gap-1">
       <!-- 在变形容器外搭住气泡上沿，展开时不会被裁切，长回复随气泡滚出，不遮正文。 -->
       <span v-if="showMascot" role="img" aria-label="Felix" class="felix-peek"
         :style="{ backgroundPosition: `${frame % 3 * 50}% ${Math.floor(frame / 3) * 50}%` }" />
+      <div v-else class="absolute top-0 left-3 size-7 pointer-events-none"><LogoMark /></div>
       <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
       <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:

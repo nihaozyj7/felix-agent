@@ -12,7 +12,7 @@
  * 刻度上方一个导航按钮,点开右侧的对话记录抽屉(见 ChatNavDrawer.vue)。
  *
  * 布局上它是**绝对定位浮层**(见 tailwind.css 的 .nav-rail):不占消息区的宽度,
- * 否则消息区的滚动条会被挤到列表内缘;正文右侧的让位由 MessageList 滚动容器的 pr 补。
+ * 否则消息区的滚动条会被挤到列表内缘;刻度列位于 MessageList 的对称留白内。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { ChatMessage } from '../types';

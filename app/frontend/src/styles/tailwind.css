@@ -465,7 +465,7 @@
     /* 绝对定位浮在消息区右缘:它是消息区的浮层元信息,不能占布局宽度——
      * 一旦作为 flex 子项占位,消息区的滚动条就被挤到列表内缘(看着像长在中间)。
      * right:4px 让出滚动条自身宽度,滚动条才能在最右缘被 hover 显形、被拖拽拖动。
-     * 消息区被这 32px 盖住的部分由 MessageList 滚动容器的 pr-[54px] 补回,正文右缘位置不变。 */
+     * 整列放在 MessageList 的对称边距内，不另挤占正文宽度。 */
     @apply absolute top-0 bottom-0 select-none flex flex-col justify-end items-end;
     right: 4px;
     /* 宽度要容得下 24px 的导航按钮(它比 18px 的刻度串宽,居中后会向左侧溢出),
