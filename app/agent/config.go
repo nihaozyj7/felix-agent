@@ -20,7 +20,8 @@ type Config struct {
 	// CompressThreshold 上下文压缩阈值(%),占比达到后触发压缩。
 	CompressThreshold float64
 	// PermissionMode 工具权限模式:"auto" | "ask" | "yolo"。
-	PermissionMode string
+	PermissionMode    string
+	CurrentPermission func() string // 每次工具判定前获取对话实时权限
 	// ToolPermissions 单工具权限覆盖:工具名 → "auto" | "ask"。
 	ToolPermissions map[string]string
 	// DisabledTools 禁用的工具名列表(内置名或 mcp__server__tool 全名)。

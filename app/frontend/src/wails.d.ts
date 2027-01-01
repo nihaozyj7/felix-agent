@@ -34,6 +34,7 @@ export interface WailsChatMessage {
 }
 
 export interface WailsStreamRequest {
+  permissionMode?: 'ask' | 'auto' | 'yolo';
   loopMode?: boolean;
   loopTask?: string;
   loopCheckpoint?: string;
@@ -697,6 +698,7 @@ declare global {
           AnswerForm: (callId: string, answers: string) => Promise<void>;
     AnswerLoop: (requestId: string, continueLoop: boolean) => Promise<void>;
     /** 记录该对话当前使用的模型(切换模型后,正在跑的工具循环下一轮即改用新模型) */
+    SetConversationPermission: (convId: string, mode: string) => Promise<void>;
     SetConversationModel: (convId: string, model: string) => Promise<void>;
     /** 记录该对话当前的思考强度(协同 agent「跟随主对话思考强度」时由后端读取) */
     SetConversationThinking: (convId: string, level: string) => Promise<void>;

@@ -799,6 +799,9 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			if ctx.Err() != nil || (review != nil && review.shouldStop()) {
 				return
 			}
+			if cfg.CurrentPermission != nil {
+				cfg.PermissionMode = cfg.CurrentPermission()
+			}
 			// 只预取「从当前调用开始、连续的一段」只读调用:前面的写/命令
 			// 已经按顺序执行完,不会让后面的 read 抢到它前面。
 			if _, ok := prefetched[idx]; !ok && parallelSafeTool(tc.Function.Name) {
@@ -871,6 +874,11 @@ func (e *Engine) runWith(host Host, req StreamRequest, cfg Config, ws string, ba
 			// 交付审批是独立条件，不能替代工具权限。
 			if delivery && allowed {
 				allowed = host.AskTool(ctx, StreamEvent{ConvId: req.ConvId, RequestId: req.RequestId, PermissionReason: "delivery", CallId: callId + "-delivery"}, "loop_delivery", toolName+" "+tc.Function.Arguments)
+			}
+			// 等待用户确认期间可能已退出 YOLO，旧授权不能放行极危操作。
+			if allowed && critical && cfg.CurrentPermission != nil && cfg.CurrentPermission() != "yolo" {
+				allowed = false
+				denied = "已退出 YOLO，极危操作已拒绝"
 			}
 			if !allowed {
 				host.Emit(StreamEvent{Kind: "tool_result", ConvId: req.ConvId, RequestId: req.RequestId,

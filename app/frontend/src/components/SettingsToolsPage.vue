@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 设置 →「工具」子页:权限模式(三档)、协同 Agent 上限、内置工具逐个开关、OCR 引擎下载。
+ * 设置 →「工具」子页:协同 Agent 上限、内置工具逐个开关、OCR 引擎下载。
  * 字段修改经 `useSettingsChange` 交回设置弹层落盘(本页不持有草稿);
  * OCR 状态轮询只服务本页,随本页挂载/卸载启停。
  * 单工具只可收紧，不能绕开全局限制。
@@ -9,9 +9,8 @@ import { type Component, computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { OCRStatus, Settings } from '../types';
 import { COLLAB_MAX_AGENTS_CEILING } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
-import { CheckIcon, FolderIcon, ForkIcon, ImageIcon, SparkIcon, ToolIcon } from './icons';
+import { FolderIcon, ForkIcon, ImageIcon, SparkIcon, ToolIcon } from './icons';
 import { shellToolName, toolLabel } from '../utils/toolNames';
-import { PERMISSION_MODES, permissionModeInfo } from '../utils/permission';
 import { useSettingsChange, type SettingsCommit } from '../composables/useSettingsChange';
 
 const props = defineProps<{
@@ -20,9 +19,6 @@ const props = defineProps<{
 }>();
 
 const { set, setInput } = useSettingsChange(props);
-
-/** 当前权限模式的文案说明(权限三档的口径只在 utils/permission 一处) */
-const modeInfo = computed(() => permissionModeInfo(props.draft.permissionMode));
 
 /* ---- 内置工具清单(设置界面开关用) ---- */
 /* 命令执行工具的实时工具名 = 本机 shell 名(pwsh/powershell/cmd/sh):禁用
@@ -156,28 +152,6 @@ const toggleOcr = (on: boolean): void => {
 
 <template>
   <div class="settings-page">
-    <SettingsGroup title="权限模式" :icon="CheckIcon">
-      <div class="setting-row">
-        <div class="setting-label">
-          默认权限<small>{{ modeInfo.detail }}</small>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="权限模式">
-          <button
-            v-for="m in PERMISSION_MODES"
-            :key="m.value"
-            type="button"
-            :title="m.detail"
-            :class="{ on: draft.permissionMode === m.value }"
-            @click="set('permissionMode', m.value)"
-          >{{ m.label }}</button>
-        </div>
-      </div>
-      <div class="setting-row">
-        <div class="setting-label">
-          极危操作<small>格式化磁盘、清空系统目录等不可恢复的操作：「只读」「工作区」下直接拒绝，「YOLO」下需单次确认。命令、网页访问与 MCP 工具没有操作系统隔离，「YOLO」之外一律逐次确认。</small>
-        </div>
-      </div>
-    </SettingsGroup>
     <SettingsGroup title="协同 Agent" :icon="ForkIcon">
       <div class="setting-row">
         <div class="setting-label">

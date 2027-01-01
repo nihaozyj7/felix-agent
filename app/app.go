@@ -59,8 +59,9 @@ type App struct {
 	// 事件发射钩子(测试注入;为空走 Wails runtime)
 	emitHook func(StreamEvent)
 	// 对话当前模型(运行中切换:前端下拉切换后写入,引擎每轮读取,见 stream_model.go)
-	convModelMu sync.Mutex
-	convModel   map[string]string
+	convPermissions sync.Map // 对话 ID → 当前权限，主对话与协同共用
+	convModelMu     sync.Mutex
+	convModel       map[string]string
 	// 对话当前思考强度(仅内存:协同 agent「跟随主对话思考强度」时读它,见 stream_model.go)
 	convThinkingMu sync.Mutex
 	convThinking   map[string]string

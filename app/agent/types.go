@@ -31,6 +31,7 @@ type ChatMsg struct {
 
 // StreamRequest 一次流式对话请求(前端发起;含模型与上下文预算、摘要复用信息)。
 type StreamRequest struct {
+	PermissionMode string    `json:"permissionMode,omitempty"`
 	LoopTask       string    `json:"loopTask,omitempty"`
 	LoopCheckpoint string    `json:"loopCheckpoint,omitempty"`
 	LoopOriginal   string    `json:"loopOriginal,omitempty"`

@@ -526,6 +526,7 @@ export interface ShortcutConfig {
 }
 
 export interface Conversation {
+  permissionMode?: Settings['permissionMode'];
   id: string;
   title: string;
   group: GroupName;

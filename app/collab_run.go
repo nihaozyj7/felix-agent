@@ -541,7 +541,7 @@ func (a *App) collabRun(mainConv string, v collabAgentView, prompt string, cfg S
 		History:   collabHistory(v.Turns),
 		Thinking:  thinking,
 	}
-	a.engine.RunWith(host, req, cfg.agentConfig(), ws, baseURL, apiKey, model)
+	a.engine.RunWith(host, req, a.conversationConfig(cfg, mainConv), ws, baseURL, apiKey, model)
 
 	host.mu.Lock()
 	answer, errText := host.answer, host.err

@@ -163,6 +163,11 @@ func (a *App) StartStream(req StreamRequest) {
 	}
 
 	// 恢复对话时下拉框没有切换事件,协同启动也需要读到本次真实选择。
+	mode := req.PermissionMode
+	if mode == "" {
+		mode = cfg.PermissionMode
+	}
+	a.SetConversationPermission(req.ConvId, mode)
 	a.SetConversationModel(req.ConvId, model)
 	// 思考强度同理:协同 agent「跟随主对话的思考强度」时要在后端读到它(见 collab_run.go)
 	a.SetConversationThinking(req.ConvId, req.Thinking)

@@ -16,6 +16,7 @@ import { perfMark } from '../utils/perfProbe';
  */
 
 export interface UseConversationsOptions {
+  defaultPermission: () => NonNullable<Conversation['permissionMode']>;
   /** 会话状态 */
   chat: ShallowRef<ChatState>;
   /** 会话状态更新器(useChatStore 提供,内部负责 debounce 持久化) */
@@ -52,6 +53,7 @@ export function useConversations(opts: UseConversationsOptions) {
   /** 构造一个对话对象(工作区异步登记;对话自身即 agent,无独立 agent) */
   const makeConv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
     id,
+    permissionMode: opts.defaultPermission(),
     title: '新对话',
     group: '今天',
     time: nowTime(),

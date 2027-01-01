@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PERMISSION_MODES, permissionModeInfo, type PermissionMode } from '../utils/permission';
 import { loopPresets, loopPresetKey } from '../loopPresets';
 import { inject, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { type AttachMode, type ThinkingCaps, type ThinkingLevel, type PastedImage, type PickedFile, type PickedImage, type HintItem, type WorkspaceFileList } from '../types';
@@ -45,6 +46,8 @@ const props = defineProps<{
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** Loop 验收开关(仅当前对话) */
   loopMode: boolean;
+  permissionMode: PermissionMode;
+  onPermissionChange: (mode: PermissionMode) => void;
   onLoopChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
@@ -1101,7 +1104,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
       <span class="absolute right-1.5 top-1.5 text-[10px] tracking-[0.02em] text-text-secondary pointer-events-none whitespace-nowrap bg-[linear-gradient(90deg,transparent_0%,var(--sidebar)_45%)] pl-3.5 transition-opacity" :class="text ? 'opacity-0' : 'opacity-100'">{{ hintText }}</span>
     </div>
     <!-- 下排工具条:按钮一律无边框小控件,视觉上收进面板里(不再各自套一张卡片)。
-         左组=附件/验收,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
+         左组=附件/权限/验收,右组=模型与思考程度(级联)/发送;空间不足时右组整体换到第二行并右对齐。
          对话导航不在本条内:它挪到消息区右侧的位置指示器顶部(见 ChatNavRail.vue)。 -->
     <div class="flex flex-wrap items-center gap-1 text-[11px] tracking-[0.02em] text-text-secondary">
       <div class="flex min-w-0 items-center gap-1">
@@ -1138,6 +1141,19 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
           </button>
         </div>
       </div>
+      <label class="inline-flex flex-none h-6 items-center pl-1.5 rounded-ctrl border border-border hover:bg-hover-overlay"
+        :class="{ 'text-success': permissionMode === 'ask', 'text-status': permissionMode === 'auto', 'text-error': permissionMode === 'yolo' }"
+        :title="`当前对话 · ${permissionModeInfo(permissionMode).detail}。切换不影响已启动的操作。`">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M12 3 3 6v6q0 6 9 10 9-4 9-10V6Z" />
+        </svg>
+        <select aria-label="当前对话权限" class="h-full bg-transparent px-1 cursor-pointer rounded-ctrl"
+          :value="permissionMode" @change="onPermissionChange(permissionModeInfo(($event.target as HTMLSelectElement).value).value)">
+          <option v-for="m in PERMISSION_MODES" :key="m.value" :value="m.value" :title="m.detail" class="bg-default text-text">
+            {{ m.value === 'yolo' ? '完全权限 (YOLO)' : m.label }}
+          </option>
+        </select>
+      </label>
       <div class="inline-flex flex-none h-6 items-center rounded-ctrl border"
         :class="loopMode ? 'border-status text-status' : 'border-border text-text'">
         <label class="inline-flex h-full items-center gap-1.5 px-1.75 cursor-pointer select-none rounded-l-ctrl hover:bg-hover-overlay"

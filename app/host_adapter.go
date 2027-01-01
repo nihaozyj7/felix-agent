@@ -326,7 +326,7 @@ func (a *App) runAgent(req StreamRequest, cfg Settings, baseURL, apiKey, model s
 	// 四类附件的路径清单统一前置到 prompt 最前面(图片/视频的说明也从「后置」改为「前置」)
 	attachAttachmentPrefix(&req)
 	ws, _ := workspaceFor(req.ConvId)
-	config := cfg.agentConfig()
+	config := a.conversationConfig(cfg, req.ConvId)
 	if req.LoopMode && req.LoopTask != "" {
 		config.LoopPersist = func(data []byte) error { return writeLoop(req.ConvId, data) }
 	}

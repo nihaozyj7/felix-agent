@@ -688,6 +688,7 @@ export function useStreamRequest(opts: UseStreamRequestOptions) {
         loopGuides: resumeMsg?.guides?.map(g => g.key || g.text),
         loopCheckpoint: resumeMsg?.segments?.reduce<string | undefined>((last, s) =>
           s.type === 'tool' && s.tool === 'loop_verify' && s.loopReport ? s.loopReport : last, undefined),
+        permissionMode: chat.value.conversations.find(c => c.id === convId)?.permissionMode ?? settings.value.permissionMode,
         loopMode: !!chat.value.conversations.find((c) => c.id === convId)?.loopMode,
         prompt,
         history,

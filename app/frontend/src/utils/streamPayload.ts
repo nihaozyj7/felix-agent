@@ -46,6 +46,7 @@ export function buildAiPlaceholder(id: string, time: string, startedAt: number):
 }
 
 export interface BuildStreamPayloadArgs {
+  permissionMode?: 'ask' | 'auto' | 'yolo';
   loopMode?: boolean;
   loopTask?: string;
   loopCheckpoint?: string;
@@ -68,6 +69,7 @@ export interface BuildStreamPayloadArgs {
 /** StartStream 的请求载荷:附件与压缩摘要一次性摊平,调用点不再拼对象 */
 export function buildStreamPayload(a: BuildStreamPayloadArgs) {
   return {
+    permissionMode: a.permissionMode,
     loopMode: a.loopMode,
     loopTask: a.loopTask,
     loopCheckpoint: a.loopCheckpoint,

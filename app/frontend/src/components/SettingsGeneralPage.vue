@@ -7,7 +7,8 @@ import { computed, onMounted, ref } from 'vue';
 import type { Settings } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import FontPicker from './FontPicker.vue';
-import { BellIcon, CodeIcon, MoonIcon, SunIcon } from './icons';
+import { PERMISSION_MODES, permissionModeInfo } from '../utils/permission';
+import { CheckIcon, BellIcon, CodeIcon, MoonIcon, SunIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import type { SoundStyle } from '../utils/notification';
 import { useSettingsChange, type SettingsCommit } from '../composables/useSettingsChange';
@@ -18,6 +19,9 @@ const props = defineProps<{
 }>();
 
 const { set, setInput } = useSettingsChange(props);
+
+/** 当前权限模式的文案说明(权限三档的口径只在 utils/permission 一处) */
+const modeInfo = computed(() => permissionModeInfo(props.draft.permissionMode));
 
 /* ---- 外观选项 ---- */
 const UI_FONT_OPTIONS = [12, 13, 14, 15, 16];
@@ -113,6 +117,30 @@ const shortcuts = computed(() => {
             :width="200"
             @update:modelValue="set('fontFamily', $event)"
           />
+        </div>
+      </div>
+    </SettingsGroup>
+    <SettingsGroup title="新对话默认权限" :icon="CheckIcon">
+      <div class="setting-row">
+        <div class="setting-label">
+          权限模式<small>仅影响新建对话。{{ modeInfo.detail }}</small>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="权限模式">
+          <button
+            v-for="m in PERMISSION_MODES"
+            :key="m.value"
+            type="button"
+            role="radio"
+            :aria-checked="draft.permissionMode === m.value"
+            :title="m.detail"
+            :class="{ on: draft.permissionMode === m.value }"
+            @click="set('permissionMode', m.value)"
+          >{{ m.label }}</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">
+          极危操作<small>格式化磁盘、清空系统目录等不可恢复的操作：「只读」「工作区」下直接拒绝，「YOLO」下需单次确认。命令、网页访问与 MCP 工具没有操作系统隔离，「YOLO」之外一律逐次确认。</small>
         </div>
       </div>
     </SettingsGroup>

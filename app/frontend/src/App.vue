@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /* 根组件:装配界面与会话状态,分派宿主事件和流式请求。 */
+import { permissionModeInfo, type PermissionMode } from './utils/permission';
 import { provide, ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick, defineAsyncComponent, type Ref } from 'vue';
 import {
   refreshMCP, fetchModels, listSkills, defaultSkillDir, browseFolder, openSkillDir,
@@ -729,6 +730,7 @@ const {
   toWailsMsg,
   toHistory,
 } = useConversations({
+  defaultPermission: () => settings.value.permissionMode,
   chat,
   setChat,
   onNotify: (msg) => toastMsg(msg),
@@ -1200,6 +1202,28 @@ provide(loopPresetKey, {
     void persistSettings({ ...settings.value, loopLevel: level, loopRounds });
   },
 });
+// 旧对话只在首次恢复时继承默认值，后续修改设置不改变已有授权。
+watch([chatRestored, settingsLoaded], ([restored, loaded]) => {
+  if (!restored || !loaded) return;
+  const mode = settings.value.permissionMode;
+  if (conversations.value.some(c => !c.permissionMode)) {
+    setChat(s => ({ ...s, conversations: s.conversations.map(c =>
+      c.permissionMode ? c : { ...c, permissionMode: mode }) }));
+  }
+}, { immediate: true });
+const currentPermission = computed(() => permissionModeInfo(
+  (active.value ?? pendingConv.value).permissionMode ?? settings.value.permissionMode
+).value);
+const changePermission = (permissionMode: PermissionMode) => {
+  if (!active.value) {
+    pendingConv.value = { ...pendingConv.value, permissionMode };
+    return;
+  }
+  const id = active.value.id;
+  patchConv(id, { permissionMode });
+  window.go?.main?.App?.SetConversationPermission?.(id, permissionMode)
+    .catch(() => toastMsg('未能同步权限，如有运行中的任务请先停止'));
+};
 const changeLoopMode = (loopMode: boolean) => {
   if (pendingNewConv()) pendingConv.value = { ...pendingConv.value, loopMode };
   else if (activeId.value) patchConv(activeId.value, { loopMode });
@@ -1533,6 +1557,7 @@ const toggleTheme = () =>
       :on-thinking-change="changeThinking"
       :on-load-caps="fetchThinkingCaps"
       :loop-mode="!!(pendingNewConv() ? pendingConv.loopMode : active?.loopMode)"
+      :permission-mode="currentPermission" :on-permission-change="changePermission"
       :on-loop-change="changeLoopMode"
       :on-send="sendMessage"
       :on-stop="() => { if (activeId) stopConvStream(activeId); }"

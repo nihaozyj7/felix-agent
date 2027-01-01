@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { type PermissionMode } from '../utils/permission';
 import { provide, ref, watch } from 'vue';
 import type { AttachMode, ChatMessage, CompactRunState, PastedImage, PickedFile, PickedImage, QueuedSend, ThinkingCaps, ThinkingLevel } from '../types';
 import {
@@ -65,6 +66,8 @@ const props = defineProps<{
   onLoadCaps?: (name: string) => Promise<ThinkingCaps | null>;
   /** Loop 验收开关(仅当前对话,透传给输入区) */
   loopMode: boolean;
+  permissionMode: PermissionMode;
+  onPermissionChange: (mode: PermissionMode) => void;
   onLoopChange: (on: boolean) => void;
   onSend: (text: string) => void;
   onStop: () => void;
@@ -366,6 +369,7 @@ defineExpose({ jumpToMsg, focusComposer });
       :on-model-change="onModelChange"
       :on-thinking-change="onThinkingChange"
       :on-load-caps="onLoadCaps"
+      :permission-mode="permissionMode" :on-permission-change="onPermissionChange"
       :loop-mode="loopMode" :on-loop-change="onLoopChange"
       :on-send="onSend"
       :on-stop="onStop"
