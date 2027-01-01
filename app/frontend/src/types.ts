@@ -591,6 +591,8 @@ export interface Settings {
   loopModel: string;
   theme: 'dark' | 'light';
   mascotMode: 'dynamic' | 'static' | 'off';
+  userAvatar: string;
+  avatarImage: string;
   fontFamily: string;
   /** 启动时打开新对话还是恢复上次关闭时的对话 */
   startMode: 'new' | 'last';

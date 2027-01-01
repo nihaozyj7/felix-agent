@@ -32,6 +32,7 @@ import { useUiDialogs } from './composables/useUiDialogs';
 import { normalizeSettings, useSettings } from './composables/useSettings';
 import { fontCss } from './utils/fonts';
 import { mascotModeKey } from './composables/useMascot';
+import { userAvatarKey } from './utils/userAvatar';
 import { writeThemeMirror } from './utils/theme';
 import { uid } from './utils/ids';
 import { applyToolLabelSets } from './utils/toolNames';
@@ -94,6 +95,7 @@ const { settings, settingsOpen, settingsLoaded, persistSettings } = useSettings(
   onSaveError: (msg) => toastMsg(msg),
 });
 provide(mascotModeKey, computed(() => settingsLoaded.value ? settings.value.mascotMode : 'off'));
+provide(userAvatarKey, computed(() => settings.value.userAvatar === 'custom' ? settings.value.avatarImage : settings.value.userAvatar));
 
 /* ---------- 模型(对话级) ----------
  * 模型选择只属于当前对话:每个对话各自记住自己用的模型(Conversation.model),

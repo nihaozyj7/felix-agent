@@ -3,6 +3,7 @@ import { normalizeThinking, COLLAB_MAX_AGENTS_CEILING, type Settings } from '../
 import { SOUND_STYLES } from '../utils/notification';
 import type { ModelContexts } from '../utils/context';
 import { readThemeMirror, writeThemeMirror } from '../utils/theme';
+import { avatarPresets, isAvatarImage } from '../utils/userAvatar';
 
 /**
  * 设置状态与持久化 composable(从 App.vue 抽出的第 1 块):
@@ -36,6 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
   loopModel: '',
   theme: 'dark',
   mascotMode: 'dynamic',
+  userAvatar: 'smile',
+  avatarImage: '',
   fontFamily: 'system',
   startMode: 'new',
   uiFontSize: 14,
@@ -77,6 +80,10 @@ export const DEFAULT_SETTINGS: Settings = {
 export function normalizeSettings(cfg: Partial<Settings> | null | undefined): Settings {
   const base: Settings = { ...DEFAULT_SETTINGS, ...(cfg || {}) };
   if (base.mascotMode !== 'static' && base.mascotMode !== 'off') base.mascotMode = 'dynamic';
+  if (!isAvatarImage(base.avatarImage)) base.avatarImage = '';
+  if (base.userAvatar === 'custom' ? !base.avatarImage : !avatarPresets.some(p => p.id === base.userAvatar)) {
+    base.userAvatar = DEFAULT_SETTINGS.userAvatar;
+  }
   if (!base.models) base.models = [];
   /* 过滤空/空白模型名:历史数据或异常写入可能残留空字符串,导致下拉框出现空白选项 */
   base.models = base.models.filter((m) => typeof m === 'string' && m.trim() !== '');

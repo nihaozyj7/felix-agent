@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, inject, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { mascotWaitingKey, useMascot } from '../composables/useMascot';
-import { type FelixActivity, idleFace } from '../utils/felixActivity';
+import { type FelixActivity, peekFrame } from '../utils/felixActivity';
+import UserAvatar from './UserAvatar.vue';
 import type { AttachmentBatch, ChatMessage, GuideNote, ProcessStep, Seg } from '../types';
 import { copyText } from '../utils/clipboard';
 import { animateSizeFrom, bubbleBox, captureSize, growHeight, shrinkHeight } from '../utils/layoutMorph';
@@ -24,7 +25,6 @@ import {
   StepChevronIcon,
   StopIcon,
   TrashIcon,
-  UserIcon,
 } from './icons';
 import { workHint } from '../utils/workHint';
 import LoopPanel from './LoopPanel.vue';
@@ -417,6 +417,7 @@ const showWorkHint = computed(() => {
   return blockHasTool(segs) && !segs.some(s => (s.type === 'think' || s.type === 'text') && hasVisibleText(s.text));
 });
 const { visible: showMascot, animated } = useMascot();
+const frame = computed(() => peekFrame(props.activity));
 const pending = inject(mascotWaitingKey, null);
 const waiting = computed(() => props.msg.streaming ? pending?.value : undefined);
 const hintText = computed(() => {
@@ -685,9 +686,7 @@ onBeforeUnmount(() => {
 <template>
   <!-- 用户消息 -->
   <div v-if="msg.role === 'user'" class="group flex flex-row-reverse gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div class="user-face flex-none size-9 rounded-full flex items-center justify-center mt-0.5" role="img" aria-label="用户">
-      <UserIcon aria-hidden="true" />
-    </div>
+    <UserAvatar class="mt-0.5" role="img" aria-label="用户" />
     <div class="max-w-[90%] min-w-0 flex flex-col gap-1 items-end">
       <div v-if="msg.images && msg.images.length" class="msg-thumbs">
         <button
@@ -740,17 +739,17 @@ onBeforeUnmount(() => {
 
   <!-- AI 消息 -->
   <div v-else class="group flex gap-2.5 max-w-full" :class="{ 'animate-[msg-in_0.2s_ease]': enterAnim }" :id="`msg-${msg.id}`" :data-mid="msg.id" @contextmenu="onBubbleContextMenu">
-    <div v-if="showMascot" class="sticky top-1 size-12 shrink-0 self-start select-none" :title="activity ? `Felix · ${activity.label}` : 'Felix'">
-      <img :key="activity?.face ?? idleFace" :src="activity?.face ?? idleFace" alt="Felix" draggable="false"
-        class="size-full object-contain" :class="{ 'face-change': animated && activity }" />
-    </div>
-    <div v-else class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
+    <div v-if="!showMascot" class="mt-0.5 size-7 shrink-0"><LogoMark /></div>
     <!-- 内容列:本身不限宽,正文气泡与操作行同属这一列,宽度自适应内容(w-fit):
      *  - 下限 = 操作行(时间戳 + 6 个带字按钮 + 耗时统计)的自然宽。操作行与正文是
      *    同一 flex 列的兄弟块,fit-content 取两者 max-content 的较大值,按钮永远单行不换行;
      *  - 上限 = 90%(max-w-[90%]),长正文/宽表格仍能占满 90%。
      *  即「不是固定 90% 宽」,短回复收窄到刚好包住按钮行,长回复才顶到 90%。 -->
-    <div class="flex-1 min-w-0 flex flex-col gap-1">
+    <div class="flex-1 min-w-0 flex flex-col gap-1" :class="{ 'with-peek': showMascot }">
+      <!-- 在变形容器外搭住气泡上沿，展开时不会被裁切，长回复随气泡滚出，不遮正文。 -->
+      <span v-if="showMascot" :key="frame" role="img" aria-label="Felix" class="felix-peek"
+        :class="{ 'face-change': animated && activity }"
+        :style="{ backgroundPosition: `${frame % 3 * 50}% ${Math.floor(frame / 3) * 50}%` }" />
       <!-- layout-morph:气泡列的宽度由内容 fit-content 撑开,展开/收起时宽度只能在这一层按像素过渡 -->
       <div class="w-fit max-w-[90%] min-w-0 flex flex-col gap-1.5 layout-morph">
         <!-- 回复卡片:一个 AI 回复 = 一张卡片,内容按「正文」切块排列:
@@ -933,7 +932,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.user-face { background: var(--user-face); color: var(--user-face-ink); }
+.with-peek { position: relative; padding-top: 34px; }
+.felix-peek {
+  position: absolute;
+  z-index: 1;
+  left: 12px;
+  top: -8px;
+  width: 64px;
+  height: 48px;
+  background: url('../assets/felix-peek.webp') no-repeat;
+  background-size: 300% 300%;
+  pointer-events: none;
+}
 .face-change { transform-origin: bottom; animation: settle .26s var(--ease-out-soft); }
 @keyframes settle { from { transform: scale(.9); } }
 </style>

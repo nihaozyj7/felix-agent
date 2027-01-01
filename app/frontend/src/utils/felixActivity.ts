@@ -14,6 +14,14 @@ import error from '../assets/avatar-err.webp';
 
 export type FelixActivity = { face: string; label: string };
 export const idleFace = laptop;
+
+// 气泡上的趴姿与返回按钮共用活动判断。按精灵表行序：日常、思考、敲键盘、阅读、查找、协同、询问、完成、中断。
+const peekFrames = new Map<string, number>([
+  [laptop, 0], [think, 1], [typing, 2], [notes, 3], [pack, 3], [search, 4], [team, 5], [ask, 6], [done, 7], [error, 8],
+]);
+export function peekFrame(activity: FelixActivity | null) {
+  return peekFrames.get(activity?.face ?? idleFace) ?? 0;
+}
 export const returnToLatest = { face: idleFace, label: '回到底部' };
 
 /** 先看真实执行段，播放追赶时才用视图补上还没播完的正文。 */

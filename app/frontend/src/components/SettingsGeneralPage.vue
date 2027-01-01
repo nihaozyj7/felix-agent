@@ -7,6 +7,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { Settings } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import FontPicker from './FontPicker.vue';
+import UserAvatarPicker from './UserAvatarPicker.vue';
 import { BellIcon, CodeIcon, MoonIcon, SunIcon } from './icons';
 import { SOUND_STYLES, previewSound } from '../utils/notification';
 import type { SoundStyle } from '../utils/notification';
@@ -87,6 +88,7 @@ const shortcuts = computed(() => {
           </div>
         </div>
       </div>
+      <UserAvatarPicker :draft="draft" :onChange="onChange" />
       <div class="setting-row">
         <div class="setting-label">
           界面字号
