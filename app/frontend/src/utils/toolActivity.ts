@@ -22,7 +22,7 @@ export function toolActivity(s: Tool, label: string) {
     const a = JSON.parse(s.args || '{}') ?? {};
     const file = fileTools.has(s.tool);
     const agents = Array.isArray(a.agents) ? a.agents.join(', ') : undefined;
-    const main = file ? a.path : s.tool === 'ls' ? a.filter || a.path || (pending ? '' : '.')
+    const main = file ? a.path ?? s.previewPath : s.tool === 'ls' ? a.filter || a.path || (pending ? '' : '.')
       : a.command ?? a.pattern ?? a.query ?? a.url ?? a.agent ?? agents ?? a.task_id ?? a.skill ?? a.path;
     hint = typeof main === 'string' ? main : file ? '' : toolArgsSummary(s.args, 120);
     target = file ? hint.split(/[\\/]/).pop() || hint : oneLine(hint);

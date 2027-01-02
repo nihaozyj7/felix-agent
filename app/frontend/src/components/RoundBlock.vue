@@ -23,9 +23,7 @@ type ToolSeg = Extract<Seg, { type: 'tool' }>;
 type ThinkSeg = Extract<Seg, { type: 'think' }>;
 
 /**
- * 单轮回复块:一轮 = 「正文(完整 markdown)」+ 一条工具调用概览行。
- *
- * 概览显示当前动作，下面依次列出最近一批调用；点概览展开本块全部记录。
+ * 单轮回复块:正文 + 最近一批调用。流式时点行首拐角展开记录，结束后改用概览行。
  *
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
@@ -306,10 +304,8 @@ const batch = computed(() => {
 // 只显示当前动作，不把命令正文或编辑内容带到摘要中。
 const interrupted = computed(() => toolSegs.value.some(s => s.status === 'interrupted'));
 const activity = computed(() => {
-  if (!props.streaming) return '';
-  // 实时列表里已经高亮了具体动作；只有展开历史后才在标题里复述。
+  if (!props.streaming || !open.value) return '';
   const active = batch.value.filter(s => s.status === 'running');
-  if (active.length && !open.value) return '';
   if (active.length > 1) return `正在执行 ${active.length} 项操作`;
   const s = active[0];
   if (!s) {
@@ -329,6 +325,9 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
+// 正常流式状态下，行首拐角代替独立标题；异常时保留醒目的历史入口。
+const useHistoryCorner = computed(() => props.streaming && !failedCount.value && !interrupted.value);
+
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
 const runningSeg = computed(() => runningSegment(props.segs));
@@ -343,7 +342,7 @@ const state = computed<ProcessState>(() => {
 });
 
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
- * 本块已有工具调用时一律由工具调用条自己表达执行态(运行行高光 + 思考中/等待响应文案),
+ * 本块已有工具调用时由工具列表自己表达执行态(运行行高光),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
  * 其余情况(还没有任何内容可看)必须给出一行状态,否则气泡内容区会整片空白。 */
 const showStatus = computed(() => {
@@ -491,9 +490,9 @@ onBeforeUnmount(detachStick);
       {{ workHint }}
     </div>
 
-    <!-- 当前活动与调用总数；展开后按时间顺序查看完整过程。 -->
+    <!-- 流式时不在实时列表上方重复显示标题。历史中有异常时保留提示入口。 -->
     <div
-      v-if="showTools"
+      v-if="showTools && (open || !useHistoryCorner)"
       ref="rowRef"
       class="round-tools"
       :class="{ open, 'is-stuck': stuck }"
@@ -518,7 +517,8 @@ onBeforeUnmount(detachStick);
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 
-    <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :batch="batch" :streaming="streaming" />
+    <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :batch="batch"
+      :streaming="streaming" :history-entry="useHistoryCorner" @history="toggle" />
 
     <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
     <div v-if="showStatus" class="round-status">

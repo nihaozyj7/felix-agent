@@ -284,7 +284,7 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
                 ...s,
                 tool: ev.tool || s.tool,
                 ...(ev.toolLabel ? { label: ev.toolLabel } : {}),
-                ...(ev.args ? { args: ev.args } : {}),
+                ...(ev.args ? { args: ev.args, previewPath: undefined } : {}),
                 ...(ev.round !== undefined ? { round: ev.round } : {}),
               }
             : s
@@ -305,6 +305,12 @@ export function applyStreamEvent(model: ReplyStreamModel, ev: WailsStreamEvent):
       });
     }
     case 'tool_progress': {
+      // 路径预览不写入 args / result：续写时仍须区分参数生成中与真正执行中。
+      if (ev.previewPath) {
+        return updateSeg(model, toolSegIdOf(ev), (s) =>
+          s.type === 'tool' && s.status === 'running' && !s.args ? { ...s, previewPath: ev.previewPath } : s
+        );
+      }
       /* 进度不终结工具段(压缩子 agent 可能跑几分钟):只把「最新在做的事」写进
        * result 与 progress,卡片保持 running。 */
       const segId = toolSegIdOf(ev);

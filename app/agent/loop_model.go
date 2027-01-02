@@ -145,7 +145,7 @@ func (p *modelCallPhase) run() (*Resp, modelCallOutcome) {
 		}
 		traceCtx := withModelTrace(p.ctx, p.req, p.round, attempt, p.model, attStart)
 		lastThinkMs := int64(-1)
-		resp, err = StreamLLM(traceCtx, p.host.HTTPClient(), p.baseURL, p.apiKey, p.model, p.system, p.messages, p.tools, p.thinking, p.maxOutputTokens, p.round, attempt, StreamIdleTime,
+		resp, err = streamLLM(traceCtx, p.host.HTTPClient(), p.baseURL, p.apiKey, p.model, p.system, p.messages, p.tools, p.thinking, p.maxOutputTokens, p.round, attempt, StreamIdleTime,
 			// 思考段:段 id 变化即新段(think_begin + 首个增量),其余为增量
 			func(segId, delta string) {
 				markFirstResp()
@@ -199,6 +199,11 @@ func (p *modelCallPhase) run() (*Resp, modelCallOutcome) {
 				if argPending >= argFlushChars || time.Since(argLastAt) >= argFlushEvery {
 					flushArgs()
 				}
+			},
+			// 长编辑只发一次路径预览，不把未完成的参数当成执行期 tool_begin。
+			func(index int, name, path string) {
+				p.host.Emit(StreamEvent{Kind: "tool_progress", ConvId: p.req.ConvId, RequestId: p.req.RequestId,
+					CallId: fmt.Sprintf("%s-%d-%d", p.callPrefix, p.round, index), Tool: name, PreviewPath: path, Round: p.round})
 			},
 		)
 		flushArgs()

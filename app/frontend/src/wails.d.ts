@@ -83,7 +83,7 @@ export interface WailsStreamEvent {
     | 'text_end'
     | 'arg_delta' // 模型输出的工具参数字符数(前端只用来算实时速度,不进段模型)
     | 'tool_begin'
-    | 'tool_progress' // 工具执行中途进度(压缩子 agent 的虚拟卡片用),不终结工具段
+    | 'tool_progress' // 流式文件路径预览或压缩进度，不终结工具段
     | 'tool_result'
     | 'tool_ask'
     | 'tool_form'
@@ -126,6 +126,7 @@ export interface WailsStreamEvent {
   tool?: string;
   loopReport?: string;
   args?: string;
+  previewPath?: string; // tool_progress: 先于完整参数到达的文件路径
   /** tool_ask:本次需要确认的原因(空/缺省 = 普通确认)。取值:
    *  `critical:<具体原因>` / `shell` / `external` / `outside` / `outsideRead` / `ask` / `always` */
   permissionReason?: string;

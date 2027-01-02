@@ -635,6 +635,17 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
 	onTextDelta func(segId, delta string), onToolStart func(index int, name string),
 	onArgDelta func(chars int)) (*Resp, error) {
+	return streamLLM(ctx, client, baseURL, apiKey, model, system, messages, tools, thinking, maxOutput,
+		round, attempt, idleTimeout, onThinkDelta, onThinkEnd, onTextDelta, onToolStart, onArgDelta, nil)
+}
+
+// 对话循环额外订阅文件路径预览；不改变 StreamLLM 的公共回调契约。
+func streamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model, system string,
+	messages []map[string]any, tools []map[string]any, thinking string, maxOutput int, round, attempt int,
+	idleTimeout time.Duration,
+	onThinkDelta func(segId, delta string), onThinkEnd func(segId string),
+	onTextDelta func(segId, delta string), onToolStart func(index int, name string),
+	onArgDelta func(chars int), onToolPath func(index int, name, path string)) (*Resp, error) {
 
 	body := map[string]any{
 		"model":    model,
@@ -702,6 +713,7 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 	type tcAcc struct {
 		ID, Name string
 		Args     strings.Builder
+		preview  pathPreview
 	}
 	tcMap := map[int]*tcAcc{}
 
@@ -892,6 +904,11 @@ func StreamLLM(ctx context.Context, client *http.Client, baseURL, apiKey, model,
 					}
 				}
 				acc.Args.WriteString(tc.Function.Arguments)
+				if onToolPath != nil && (acc.Name == "edit" || acc.Name == "write") {
+					if path := acc.preview.scan(acc.Args.String()); path != "" {
+						onToolPath(tc.Index, acc.Name, path)
+					}
+				}
 				/* 工具参数增量同样算「模型输出」:前端据它把这段算进速度分子,
 				 * 否则模型在写一个大文件的参数时速度读数会一路掉到 0(实测症状是闪烁)。 */
 				if onArgDelta != nil && tc.Function.Arguments != "" {

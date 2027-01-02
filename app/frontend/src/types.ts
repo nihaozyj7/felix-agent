@@ -134,6 +134,8 @@ export type Seg =
       label?: string;
       loopReport?: string;
       args?: string;
+      /** 流式预览，不代表已收到完整参数或已开始执行。 */
+      previewPath?: string;
       status: 'running' | 'done' | 'error' | 'denied' | 'interrupted';
       result?: string;
       /** 压缩卡片的实时进度(仅 tool === 'compact_context') */

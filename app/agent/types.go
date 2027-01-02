@@ -123,6 +123,7 @@ type StreamEvent struct {
 	ToolLabel   string       `json:"toolLabel,omitempty"` // MCP 工具可读原名(server / tool),供前端显示
 	LoopReport  string       `json:"loopReport,omitempty"`
 	Args        string       `json:"args,omitempty"`        // 工具参数(JSON 字符串)
+	PreviewPath string       `json:"previewPath,omitempty"` // tool_progress:生成参数时提前展示的文件路径，不作执行依据
 	Result      string       `json:"result,omitempty"`      // 工具执行结果
 	Round       int          `json:"round,omitempty"`       // 工具循环轮次
 	Attachments []Attachment `json:"attachments,omitempty"` // 工具结果附件(如 show_files / 变更文件展示)

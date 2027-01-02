@@ -122,7 +122,11 @@ const previewText = computed(() =>
  * 参数解析不出来时才回落到工具中文名。折叠着的工具条仍是纯工具名,不受影响。
  * 展开区只展示原始参数与结果——标题已经把参数讲清楚了,不再重复一段可读描述。
  */
-const titleParts = computed(() => describeToolCall(props.seg.tool, props.seg.args)?.title ?? []);
+const titleParts = computed(() => {
+  const { tool, args, previewPath } = props.seg;
+  const displayArgs = args || (previewPath ? JSON.stringify({ path: previewPath }) : undefined);
+  return describeToolCall(tool, displayArgs)?.title ?? [];
+});
 
 /** 结果是否被气泡截断(完整输出已落盘,可按 resultPath 取回) */
 const resultTruncated = computed(
@@ -222,7 +226,8 @@ async function openReadFile() {
       </div>
     </template>
     <div v-if="!showArgs && !showResult && !showFiles && !readPath" class="tool-empty">
-      {{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}
+      <template v-if="seg.previewPath && !seg.args">{{ seg.previewPath }} · {{ seg.status === 'running' ? '接收参数…' : '参数未收完' }}</template>
+      <template v-else>{{ seg.status === 'running' ? '正在执行…' : '无输入输出' }}</template>
     </div>
   </StepCard>
 </template>
