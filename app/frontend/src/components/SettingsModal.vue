@@ -9,12 +9,11 @@
 import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
 import type { MobileWebStatus, MCPStatus, Settings, Skill } from '../types';
 import {
-  BotIcon, ChatBubbleIcon, CloseIcon, SparkIcon, ForkIcon, LayersIcon, SettingsIcon, ToolIcon,
+  BotIcon, CloseIcon, SparkIcon, ForkIcon, LayersIcon, SettingsIcon, ToolIcon,
 } from './icons';
 import { useSettingsScan } from '../composables/useSettingsScan';
 import type { SettingsChangeMode } from '../composables/useSettingsChange';
 import SettingsGeneralPage from './SettingsGeneralPage.vue';
-import SettingsChatPage from './SettingsChatPage.vue';
 import SettingsModelsPage from './SettingsModelsPage.vue';
 import SettingsToolsPage from './SettingsToolsPage.vue';
 import SettingsMcpSkillsPage from './SettingsMcpSkillsPage.vue';
@@ -47,7 +46,6 @@ const props = defineProps<{
 /** 设置分区(顶部标签页:每个标签页独立内容,互斥显示) */
 const SET_TABS = [
   { key: 'basic', label: '通用', icon: SettingsIcon },
-  { key: 'chat', label: '对话', icon: ChatBubbleIcon },
   { key: 'models', label: '模型', icon: BotIcon },
   { key: 'tools', label: '工具', icon: ToolIcon },
   { key: 'mcp', label: 'MCP', icon: ForkIcon },
@@ -275,13 +273,6 @@ onBeforeUnmount(() => {
           <SettingsGeneralPage
             v-if="loadedTabs.basic"
             v-show="activeTab === 'basic'"
-            :draft="draft"
-            :on-change="applySettingsChange"
-          />
-
-          <SettingsChatPage
-            v-if="loadedTabs.chat"
-            v-show="activeTab === 'chat'"
             :draft="draft"
             :on-change="applySettingsChange"
           />
