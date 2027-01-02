@@ -291,17 +291,22 @@ const toggle = () => {
   else void expandDetail();
 };
 
-/** 工具条:按调用先后顺序逐条列出工具名(最早在左、最新在右),运行中的那条带下划线 + 主色 shimmer。
- * 一行能放下多少就显示多少,真放不下时更早的才被挤出左侧(点开详情才逐条展开)。 */
-const stripItems = computed(() =>
-  toolSegs.value.map((s) => ({
-    key: s.id,
-    name: s.label || toolLabel(s.tool),
-    running: s.status === 'running',
-    failed: s.status === 'error' || s.status === 'denied',
-  }))
-);
-
+// 只显示当前动作，不把命令正文或编辑内容带到摘要中。
+const interrupted = computed(() => toolSegs.value.some(s => s.status === 'interrupted'));
+const activity = computed(() => {
+  const active = toolSegs.value.filter(s => s.status === 'running');
+  if (active.length > 1) return `正在执行 ${active.length} 项操作`;
+  const s = active[0];
+  if (!s) return liveState.value === 'thinking' ? '思考中' : liveState.value ? '等待响应' : '';
+  const label = s.label || toolLabel(s.tool);
+  if (['read', 'edit', 'write'].includes(s.tool) && s.args) {
+    try {
+      const path = JSON.parse(s.args)?.path;
+      if (typeof path === 'string' && path) return `正在${label} ${path.split(/[\\/]/).pop()}`;
+    } catch { /* 流式参数未完整时仅显示动作 */ }
+  }
+  return `正在${label}`;
+});
 /** 概览行只在本块真的有工具调用时出现:没有工具调用就连这一行都不显示 */
 const showTools = computed(() => toolSegs.value.length > 0);
 
@@ -310,14 +315,7 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-/** 概览行右侧 meta(只显示工具调用数与失败数,不显示耗时——
- * 时间信息统一由气泡右下角外侧的 .reply-elapsed 承担) */
-const metaText = computed(() => {
-  if (toolSegs.value.length === 0) return '';
-  const parts = [`${toolSegs.value.length} 个工具调用`];
-  if (failedCount.value > 0) parts.push(`${failedCount.value} 个失败`);
-  return parts.join(' · ');
-});
+
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
@@ -397,16 +395,9 @@ const detailSteps = computed<ProcessStep[]>(() => {
   return out;
 });
 
-/* ---------- 工具调用条的插入 / 挤出动画 ---------- */
+
 const rowRef = ref<HTMLElement | null>(null);
-const stripRef = ref<HTMLElement | null>(null);
-/** 放不下、正在(或已经)收起的调用 key */
-const hiddenKeys = ref<Set<string>>(new Set());
-const chipEls = new Map<string, HTMLElement>();
-const setChipEl = (key: string, el: any) => {
-  if (el) chipEls.set(key, el as HTMLElement);
-  else chipEls.delete(key);
-};
+
 
 /* ---------- 吸顶态 ----------
  * 展开后详情可能很长,工具行会黏在滚动容器顶部(见 tailwind.css 的 .round-tools.open)。
@@ -461,101 +452,7 @@ watch(open, (v) => {
   });
 });
 
-/** 工具条里第一个可见的调用(行首不应带分隔逗号) */
-const firstVisibleKey = computed(() => {
-  for (const t of stripItems.value) if (!hiddenKeys.value.has(t.key)) return t.key;
-  return '';
-});
-
-// 隐藏项仍参与轨道的自然宽度计算,避免气泡随隐藏数量反复收缩。
-function layoutStrip() {
-  const strip = stripRef.value;
-  if (!strip) return;
-  let available = strip.getBoundingClientRect().width;
-  const hidden = new Set<string>();
-  const items = stripItems.value;
-  const gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    const el = chipEls.get(items[i].key);
-    if (!el) continue;
-    const width = el.getBoundingClientRect().width + (i < items.length - 1 ? gap : 0);
-    if (width > available && i !== items.length - 1) {
-      for (; i >= 0; i--) hidden.add(items[i].key);
-      break;
-    }
-    available -= width;
-  }
-  // 保留隐藏项的自然宽度，将整项取舍后的余量移到统计前。
-  rowRef.value?.style.setProperty('--tool-slack', `${Math.max(0, available)}px`);
-  if (hidden.size !== hiddenKeys.value.size || [...hidden].some(k => !hiddenKeys.value.has(k))) {
-    hiddenKeys.value = hidden;
-  }
-}
-
-// FLIP 以文字起点为锚点。连续调用时取上一次动画的当前帧,不排队。
-const ease = 'cubic-bezier(.22,1,.36,1)';
-function positions() {
-  const left = stripRef.value?.getBoundingClientRect().left ?? 0;
-  const result = new Map<string, number>();
-  for (const [key, el] of chipEls) {
-    if (!hiddenKeys.value.has(key)) result.set(key, el.getBoundingClientRect().left - left);
-  }
-  return result;
-}
-
-watch([() => JSON.stringify(stripItems.value.map(t => [t.key, t.name])), liveState, metaText], async () => {
-  const animate = props.streaming && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const before = animate ? positions() : null;
-  const first = !rowRef.value;
-  await nextTick();
-  layoutStrip();
-  await nextTick();
-  const strip = stripRef.value;
-  if (!strip || !before) return;
-  if (first && rowRef.value) {
-    const row = rowRef.value;
-    row.animate([{ height: '0px', opacity: 0, transform: 'translateY(4px)' },
-      { height: `${row.offsetHeight}px`, opacity: 1, transform: 'none' }], { duration: 220, easing: ease });
-  }
-  for (const el of chipEls.values()) el.getAnimations().forEach(a => a.cancel());
-  const left = strip.getBoundingClientRect().left;
-  let order = 0;
-  let exiting = false;
-  for (const { key } of stripItems.value) {
-    const el = chipEls.get(key);
-    if (!el) continue;
-    const old = before.get(key);
-    const x = el.getBoundingClientRect().left - left;
-    if (hiddenKeys.value.has(key)) {
-      if (old === undefined) continue;
-      exiting = true;
-      el.animate([{ visibility: 'visible', transform: `translateX(${old - x}px)`, opacity: 1 },
-        { visibility: 'visible', transform: 'none', opacity: 0 }], { duration: 220, easing: ease });
-    } else if (old === undefined) {
-      el.animate([{ transform: 'translateX(12px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-        { duration: 280, delay: Math.min(150, order++ * 45), fill: 'backwards', easing: ease });
-    } else if (Math.abs(old - x) > 0.1) {
-      el.animate([{ transform: `translateX(${old - x}px)` }, { transform: 'none' }], { duration: 300, easing: ease });
-    }
-  }
-  if (exiting) strip.animate([{ '--edge': '0px' }, { '--edge': '32px', offset: 0.35 }, { '--edge': '0px' }], 340);
-});
-
-let ro: ResizeObserver | null = null;
-watch(stripRef, strip => {
-  ro?.disconnect();
-  if (!strip) return;
-  ro = new ResizeObserver(layoutStrip);
-  ro.observe(strip);
-  layoutStrip();
-}, { flush: 'post' });
-
-onBeforeUnmount(() => {
-  ro?.disconnect();
-  ro = null;
-  detachStick();
-  chipEls.clear();
-});
+onBeforeUnmount(detachStick);
 </script>
 
 <template>
@@ -594,52 +491,29 @@ onBeforeUnmount(() => {
       {{ workHint }}
     </div>
 
-    <!-- 工具调用概览行:一行装下本块(两段正文之间)的全部工具调用,最早在左、最新在右;
-         工具条一行装得下多少条就显示多少条,放不下的更早调用才收起。整行可点开/收起本块详情。
-         只要本块有工具调用就显示——包括「本轮还没有正文」的流式阶段:否则工具行被隐藏、
-         执行态行又只在有进行中的段时出现,两者同时缺席时气泡内容区会瞬间变空。
-         本块没有工具调用时整行不出现。 -->
+    <!-- 当前活动与调用总数；展开后按时间顺序查看完整过程。 -->
     <div
       v-if="showTools"
       ref="rowRef"
       class="round-tools"
       :class="{ open, 'is-stuck': stuck }"
       role="button"
+      :aria-expanded="open"
       tabindex="0"
       @click="toggle"
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <span class="round-tools-icon"><ToolIcon /></span>
-      <span
-        ref="stripRef"
-        class="round-tool-strip"
-
-      >
-        <span
-          v-for="t in stripItems"
-          :key="t.key"
-          :ref="(el) => setChipEl(t.key, el)"
-          class="round-tool-chip"
-          :class="{
-            running: t.running,
-            stripped: hiddenKeys.has(t.key),
-            failed: t.failed,
-            'first-visible': t.key === firstVisibleKey,
-          }"
-          :title="t.name"
-        >
-          <span class="chip-label">{{ t.name }}</span>
-        </span>
+      <span class="round-tools-icon" aria-hidden="true">
+        <ToolIcon v-if="activity" />
+        <span v-else>{{ failedCount || interrupted ? '!' : '✓' }}</span>
       </span>
-      <!-- 实时执行态:思考中 / 等待响应——与工具名一样用中点分隔,靠主色 + shimmer 扫光表达
-           (加载图形一律不加:三点跳动 / 转圈在工具条里与工具名争抢注意力) -->
-      <span v-if="liveState" class="round-tools-live" :class="{ 'no-sep': !firstVisibleKey }">
-        <span class="round-tools-live-text">{{ liveState === 'thinking' ? '思考中' : '等待响应' }}</span>
+      <span v-if="activity" class="round-tools-live-text truncate min-w-0" style="flex: 0 1 auto" :title="activity">{{ activity }}</span>
+      <span class="shrink-0 whitespace-nowrap tabular-nums" :class="{ 'opacity-70': activity }">
+        {{ activity ? '· ' : '' }}{{ toolSegs.length }} 次调用
       </span>
-      <span class="round-tools-meta">
-        <span v-if="metaText">{{ metaText }}</span>
-      </span>
+      <span v-if="failedCount" class="shrink-0 text-error">· {{ failedCount }} 次失败</span>
+      <span v-if="interrupted" class="shrink-0">· 已中断</span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 

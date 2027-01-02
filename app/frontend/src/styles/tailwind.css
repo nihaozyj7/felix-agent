@@ -1256,6 +1256,12 @@
    * 看上去比灯泡靠左 4px(用户反馈「没对齐」)。内边距只推图标,盒子宽度不变,
    * 仅内容宽少 4px(工具条右对齐,少显示哪一枚由 layoutStrip 现算)。 */
   .round-block > .round-tools { padding-left: 4px; }
+  .round-block > .round-tools:not(.open) { width: fit-content; max-width: 100%; }
+  .round-block > .round-detail > .process-steps {
+    margin-left: 10px;
+    padding-left: 12px;
+    border-left: 1px solid var(--border);
+  }
   .round-tools:hover {
     @apply bg-hover-overlay;
     color: var(--text);
