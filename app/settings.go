@@ -61,8 +61,7 @@ type Settings struct {
 	LoopModel     string `json:"loopModel"`     // 空值跟随当前对话模型
 	Theme         string `json:"theme"`         // "dark" | "light"
 	MascotMode    string `json:"mascotMode"`    // 角色形象：dynamic / static / off
-	UserAvatar    string `json:"userAvatar"`    // 用户头像预设名或 custom
-	AvatarImage   string `json:"avatarImage"`   // 本地裁剪的 WebP 缩略图，切换预设时保留
+	UserAvatar    string `json:"userAvatar"`    // 用户头像预设名
 	FontFamily    string `json:"fontFamily"`    // 字体(系统已安装字体名,空 = 跟随系统)
 	CodeCollapsed bool   `json:"codeCollapsed"` // 代码块默认折叠
 	// 启动模式:"new" = 打开新对话(默认) | "last" = 恢复上次关闭时的对话。
@@ -268,10 +267,7 @@ func normalizeDisplaySettings(cfg *Settings) {
 	if cfg.MascotMode != "static" && cfg.MascotMode != "off" {
 		cfg.MascotMode = "dynamic"
 	}
-	if len(cfg.AvatarImage) > 64*1024 || !strings.HasPrefix(cfg.AvatarImage, "data:image/webp;base64,") {
-		cfg.AvatarImage = ""
-	}
-	if cfg.UserAvatar == "" || (cfg.UserAvatar == "custom" && cfg.AvatarImage == "") {
+	if cfg.UserAvatar == "" || cfg.UserAvatar == "custom" {
 		cfg.UserAvatar = "smile"
 	}
 	if cfg.UIFontSize < 12 || cfg.UIFontSize > 20 {

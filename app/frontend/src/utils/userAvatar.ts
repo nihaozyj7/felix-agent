@@ -10,8 +10,3 @@ export const avatarPresets = [
   { id: 'sleep', name: '香芋瞌睡' },
   { id: 'bear', name: '焦糖小熊' },
 ] as const;
-
-// 头像不接受文件路径或外部 URL，只展示本地裁剪生成的缩略图。
-export function isAvatarImage(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 64 * 1024 && value.startsWith('data:image/webp;base64,');
-}

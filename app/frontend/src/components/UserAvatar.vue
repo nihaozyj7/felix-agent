@@ -1,21 +1,17 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
-import { isAvatarImage, userAvatarKey } from '../utils/userAvatar';
+import { computed, inject } from 'vue';
+import { userAvatarKey } from '../utils/userAvatar';
 import { UserIcon } from './icons';
 
 const props = defineProps<{ face?: string; perched?: boolean }>();
 const current = inject(userAvatarKey, null);
-const failed = ref(false);
 const face = computed(() => props.face ?? current?.value ?? 'smile');
-const photo = computed(() => isAvatarImage(face.value) && !failed.value);
-watch(face, () => { failed.value = false; });
 </script>
 
 <template>
   <span class="user-face flex-none overflow-hidden flex items-center justify-center"
-    :class="perched ? 'perched' : 'size-9 rounded-full'" :data-preset="photo || failed ? undefined : face">
-    <img v-if="photo" class="size-full object-cover" :src="face" alt="" draggable="false" @error="failed = true" />
-    <UserIcon v-else-if="face === 'smile' || failed" />
+    :class="perched ? 'perched' : 'size-9 rounded-full'" :data-preset="face">
+    <UserIcon v-if="face === 'smile'" />
     <svg v-else viewBox="0 0 36 36" class="size-full" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <g v-if="face === 'cat'">
         <path d="M8 14l1-6 5 3m8 0 5-3 1 6M12 17v2m12-2v2M18 21q-2 5-5 2m5-2q2 5 5 2M6 20l2 .5M30 20l-2 .5M6 24l2-.5m22 .5-2-.5" />
@@ -50,7 +46,7 @@ watch(face, () => { failed.value = false; });
 [data-preset="sleep"] { background: var(--user-sleep); }
 [data-preset="bear"] { background: var(--user-bear); }
 
-/* 只让轮廓在气泡上摊开，五官和照片保持等比。 */
+/* 只让轮廓在气泡上摊开，五官保持等比。 */
 .perched {
   width: 40px;
   height: 35px; /* 比气泡上方的留白多 1px，避免缩放时接触面露缝。 */
