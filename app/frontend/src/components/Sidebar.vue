@@ -406,10 +406,9 @@ const expandGroup = (g: ProjectGroup) => {
       <template v-if="mode === 'list'">
         <div v-for="g in timeGroups" :key="g.name" class="mt-3.5 first:mt-1.5">
           <!-- 字号/行距与分组模式的组头统一(12.5px + pb-1),两种模式来回切时组头不跳字号。
-               仅当本组只有「今天」时不画组头:今天是最常见的默认情况,列表顶部不设标题更清爽,
-               也不会因为一个永远存在的「今天」把真正需要区分的「昨天/更早」挤到视线之外。 -->
+               置顶也算独立分组，只有整个列表仅含「今天」时才省略标题。 -->
           <div
-            v-if="g.name !== '今天'"
+            v-if="g.name !== '今天' || timeGroups.length > 1 || pinnedConvs.length > 0"
             class="flex items-center justify-between px-2 pb-1 text-[12.5px] tracking-[0.02em] text-text-secondary"
           >
             <span>{{ g.name }}</span>
