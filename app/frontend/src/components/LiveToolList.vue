@@ -1,29 +1,35 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from 'vue';
 import type { Seg } from '../types';
-import { toolLabel } from '../utils/toolNames';
-import { toolArgsSummary } from '../utils/toolArgs';
-import { formatDuration } from '../utils/duration';
-import { FileIcon, EditIcon, EyeIcon, SearchIcon, FolderIcon, CodeIcon, ClockIcon, ToolIcon } from './icons';
+import { canonicalTool, toolLabel } from '../utils/toolNames';
+import { toolActivity } from '../utils/toolActivity';
+import { toolDuration } from '../utils/duration';
+import { FileIcon, EditIcon, ImageIcon, SearchIcon, FolderIcon, CodeIcon, ClockIcon, ToolIcon } from './icons';
 import ToolStep from './ToolStep.vue';
 
 type Tool = Extract<Seg, { type: 'tool' }>;
-const props = defineProps<{ tools: Tool[]; streaming: boolean }>();
-// 只认已经出现的工具段，下一请求的思考、等待都不清空上一批结果。
-const batch = computed(() => {
-  const a = props.tools;
-  let i = a.length - 1;
-  while (i > 0 && (a[i-1].round ?? 0) === (a[i].round ?? 0)) i--;
-  return a.slice(i);
-});
+const props = defineProps<{ tools: Tool[]; batch: Tool[]; streaming: boolean }>();
+const icons: Record<string, typeof ToolIcon> = {
+  read: FileIcon, edit: EditIcon, write: EditIcon, view_image: ImageIcon, ocr: ImageIcon,
+  grep: SearchIcon, glob: SearchIcon, ls: FolderIcon, run_command: CodeIcon,
+  agent_wait: ClockIcon, background: ClockIcon, mcp__deepseek__search: SearchIcon,
+};
+
+// 只保留主动展开的旧调用，直到用户关闭或该段被回滚。
 const selected = ref<string>();
-const pinned = computed(() => props.tools.find(s => s.id === selected.value));
+const pinned = computed(() => selected.value ? props.tools.find(s => s.id === selected.value) : undefined);
 watch(pinned, s => { if (!s) selected.value = undefined; });
 const visible = computed(() => {
-  const list = props.streaming || batch.value.some(s => ['interrupted','error','denied'].includes(s.status)) ? batch.value : [];
+  const list = props.streaming || props.batch.some(s => ['interrupted', 'error', 'denied'].includes(s.status))
+    ? props.batch : [];
   const keep = pinned.value;
   return keep && !list.includes(keep) ? [keep, ...list] : list;
 });
+const rows = computed(() => visible.value.map(s => ({
+  s, icon: icons[canonicalTool(s.tool)] || ToolIcon,
+  ...toolActivity(s, s.label || toolLabel(s.tool)),
+})));
+
 const now = ref(Date.now());
 watchEffect(clean => {
   if (!visible.value.some(s => s.status === 'running')) return;
@@ -32,64 +38,56 @@ watchEffect(clean => {
   clean(() => clearInterval(timer));
 });
 function duration(s: Tool) {
-  if (s.status === 'running') return s.ts ? `${Math.max(0, Math.floor((now.value-s.ts)/1000))}s` : '执行中';
-  const ms = s.durMs;
-  return ms == null ? '' : ms < 1000 ? `${ms}ms` : ms < 60000 ? `${(ms/1000).toFixed(1)}s` : formatDuration(ms);
+  const running = s.status === 'running';
+  return toolDuration(running && s.ts ? now.value - s.ts : s.durMs, running);
 }
-const icons: Record<string, typeof ToolIcon> = { read: FileIcon, edit: EditIcon, write: EditIcon, view_image: EyeIcon, grep: SearchIcon, ls: FolderIcon, pwsh: CodeIcon, agent_wait: ClockIcon, background: ClockIcon };
-const lines = (v: string) => v ? v.replace(/\n$/, '').split('\n').length : 0;
-function describe(s: Tool) {
-  let target = '', hint = '', meta = '', plus = 0, minus = 0;
-  try {
-    const a = JSON.parse(s.args || '{}') ?? {};
-    const file = ['read','edit','write','view_image','ocr'].includes(s.tool);
-    const main = file ? a.path : a.command ?? a.pattern ?? a.query ?? a.url ?? a.agent ?? a.task_id ?? a.skill ?? a.path;
-    hint = typeof main === 'string' ? main : file ? '' : toolArgsSummary(s.args, 120);
-    target = file ? hint.split(/[\\/]/).pop() || hint : hint;
-    if (s.tool === 'read' && (a.start_line || a.end_line)) meta = `${a.start_line || 1}–${a.end_line || '末尾'} 行`;
-    if (s.status === 'done') {
-      const result = s.result || '';
-      if (s.tool === 'edit') {
-        const edits = a.edits ?? [a];
-        const count = result.match(/已替换 (\d+) 处/);
-        if (Array.isArray(edits) && edits.every(e => typeof e?.old === 'string' && typeof e.new === 'string' && !e.replace_all)) {
-          for (const e of edits) { plus += lines(e.new); minus += lines(e.old); }
-        } else if (count) meta = `${count[1]} 处替换`;
-      } else if (s.tool === 'write' && typeof a.content === 'string') meta = `写入 ${lines(a.content)} 行`;
-      else if (s.tool === 'grep') meta = result.match(/\d+ (?:处匹配|条匹配|个匹配|条命中)/)?.[0] || '';
-      else if (s.tool === 'read' && !meta && result && !s.resultPath) meta = `返回 ${lines(result)} 行`;
-    }
-  } catch { /* 流式参数尚未完整 */ }
-  const status = s.status === 'error' ? '失败' : s.status === 'denied' ? '已拒绝' : s.status === 'interrupted' ? '已中断' : '';
-  return { s, icon: icons[s.tool] || ToolIcon, name: s.label || toolLabel(s.tool), target, hint, meta, plus, minus, status };
-}
-const rows = computed(() => visible.value.map(describe));
 </script>
 
 <template>
-  <div v-if="rows.length" class="ml-2.5 border-l border-border pl-2 min-w-0 text-text-secondary text-xs">
+  <TransitionGroup v-if="rows.length" tag="div" name="batch" class="min-w-0 text-text-secondary text-xs">
     <div v-for="r in rows" :key="r.s.id" class="live-row">
-      <button class="flex w-full h-7 items-center gap-2 px-1.5 rounded-ctrl hover:bg-hover-overlay cursor-pointer tabular-nums text-left"
-        :aria-expanded="selected === r.s.id" :title="r.hint" @click="selected = selected === r.s.id ? undefined : r.s.id">
-        <svg v-if="r.s.status === 'running'" class="w-3.5 h-3.5 shrink-0 animate-spin" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="27 11" /></svg>
-        <component v-else :is="r.icon" class="w-3.5 h-3.5 shrink-0" />
-        <span class="truncate max-w-1/3 min-w-12">{{ r.name }}</span>
-        <span class="truncate flex-1 text-text text-[13px]">{{ r.target }}</span>
-        <span v-if="r.status" class="text-error shrink-0">{{ r.status }}</span>
-        <span v-else-if="r.plus || r.minus" class="shrink-0" title="替换片段行数（包括上下文，非 Git 净变更）">
-          <span class="text-success">+{{ r.plus }}</span> <span class="text-error">−{{ r.minus }}</span>
-        </span>
-        <span v-else class="truncate max-w-1/3">{{ r.meta }}</span>
-        <span class="min-w-12 shrink-0 text-right opacity-75">{{ duration(r.s) }}</span>
-      </button>
-      <ToolStep v-if="selected === r.s.id" :seg="r.s" compact headless />
+      <div class="min-w-0 min-h-0">
+        <button type="button"
+          class="live-action relative flex w-fit max-w-full h-8 items-center gap-2.5 pl-[25px] pr-2 rounded-ctrl hover:bg-hover-overlay cursor-pointer tabular-nums text-left whitespace-nowrap"
+          :class="{ running: r.s.status === 'running' }" :aria-expanded="selected === r.s.id"
+          :title="r.hint" @click="selected = selected === r.s.id ? undefined : r.s.id">
+          <component :is="r.icon" class="size-[15px] shrink-0" />
+          <span class="shrink-0 truncate max-w-[min(9em,23%)] text-[13px]" :title="r.label">{{ r.name }}</span>
+          <span v-if="r.target" class="truncate max-w-[20em] text-text text-sm" dir="auto">{{ r.target }}</span>
+          <span v-else-if="r.pending" class="w-16 h-2 rounded-xs bg-active-bg" aria-label="正在接收参数" />
+          <span v-if="r.status" class="text-error shrink-0">{{ r.status }}</span>
+          <span v-else-if="r.diff" class="shrink-0" title="本次编辑新增和删除的行数">
+            <span class="text-success">+{{ r.diff.added }}</span> <span class="text-error">−{{ r.diff.removed }}</span>
+          </span>
+          <span v-else-if="r.meta" class="shrink-0 truncate max-w-[32%]" :title="r.meta">{{ r.meta }}</span>
+          <span v-if="r.s.status === 'running' || r.s.durMs != null" class="shrink-0" :class="{ 'text-text-secondary/80': r.s.status !== 'running' }">{{ duration(r.s) }}</span>
+        </button>
+        <ToolStep v-if="selected === r.s.id" :seg="r.s" compact headless />
+      </div>
     </div>
-  </div>
+  </TransitionGroup>
 </template>
 
 <style scoped>
-@media (prefers-reduced-motion: no-preference) {
-  .live-row { animation: reveal 150ms ease-out; }
-  @keyframes reveal { from { opacity: 0; } }
+.live-action.running {
+  color: var(--status);
+  background-image: linear-gradient(90deg, var(--active-bg), transparent);
 }
+.live-action.running::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  width: 2px;
+  height: 17px;
+  border-radius: var(--xs-radius);
+  background: currentColor;
+}
+/* 新旧行同时伸缩，整体高度随两批行数之差连续变化。已打开的行复用原节点。 */
+.live-row { display: grid; grid-template-rows: 1fr; }
+.batch-enter-active, .batch-leave-active {
+  overflow: clip;
+  transition: grid-template-rows 200ms var(--ease-out-soft), opacity 160ms ease;
+}
+.batch-leave-active { pointer-events: none; }
+.batch-enter-from, .batch-leave-to { grid-template-rows: 0fr; opacity: 0; }
 </style>

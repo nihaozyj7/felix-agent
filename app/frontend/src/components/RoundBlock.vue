@@ -12,7 +12,7 @@ import {
   growHeight,
   shrinkHeight,
 } from '../utils/layoutMorph';
-import { StepChevronIcon, ToolIcon } from './icons';
+import { AlertIcon, CheckIcon, StepChevronIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
@@ -25,9 +25,7 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
 /**
  * 单轮回复块:一轮 = 「正文(完整 markdown)」+ 一条工具调用概览行。
  *
- * 预期形态(概览行把本块所有工具调用按时间顺序挤在一行,更早的会被挤出左侧):
- *   开始功能 A:打开对话提速。
- *                 读取文件,搜索文本,编辑文件    5 个工具调用
+ * 概览显示当前动作，下面依次列出最近一批调用；点概览展开本块全部记录。
  *
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
@@ -292,14 +290,25 @@ const toggle = () => {
   else void expandDetail();
 };
 
+// 以实际出现的工具段为界，等待下一次响应或思考时不清空上一批结果。
+const batch = computed(() => {
+  const tools = toolSegs.value;
+  let i = tools.length - 1;
+  while (i > 0 && (tools[i - 1].round ?? 0) === (tools[i].round ?? 0)) i--;
+  return tools.slice(i);
+});
+
 // 只显示当前动作，不把命令正文或编辑内容带到摘要中。
 const interrupted = computed(() => toolSegs.value.some(s => s.status === 'interrupted'));
 const activity = computed(() => {
-  const active = toolSegs.value.filter(s => s.status === 'running');
+  if (!props.streaming) return '';
+  const active = batch.value.filter(s => s.status === 'running');
   if (active.length > 1) return `正在执行 ${active.length} 项操作`;
   const s = active[0];
   if (!s) return liveState.value === 'thinking' ? '思考中' : liveState.value ? '等待响应' : '';
-  return '正在执行工具';
+  const label = s.label || toolLabel(s.tool);
+  return /^(读取|编辑|写入|搜索|执行|列出|读图|等待|加载|压缩|派出|重试|向你|展示)/.test(label)
+    ? `正在${label}` : `正在调用 ${label}`;
 });
 /** 概览行只在本块真的有工具调用时出现:没有工具调用就连这一行都不显示 */
 const showTools = computed(() => toolSegs.value.length > 0);
@@ -308,8 +317,6 @@ const showTools = computed(() => toolSegs.value.length > 0);
 const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
-
-
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
@@ -498,20 +505,23 @@ onBeforeUnmount(detachStick);
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <span class="round-tools-icon" aria-hidden="true">
-        <ToolIcon v-if="activity" />
-        <span v-else>{{ failedCount || interrupted ? '!' : '✓' }}</span>
+      <span class="round-tools-icon flex items-center justify-center" aria-hidden="true">
+        <span v-if="activity" class="size-[7px] rounded-full bg-status" />
+        <AlertIcon v-else-if="failedCount || interrupted" :class="{ 'text-error': failedCount }" />
+        <CheckIcon v-else />
       </span>
-      <span v-if="activity" class="round-tools-live-text truncate min-w-0" style="flex: 0 1 auto" :title="activity">{{ activity }}</span>
-      <span class="shrink-0 whitespace-nowrap tabular-nums" :class="{ 'opacity-70': activity }">
-        {{ activity ? '· ' : '' }}{{ toolSegs.length }} 次调用
-      </span>
+      <template v-if="activity">
+        <span class="round-tools-live-text truncate" :title="activity">{{ activity }}</span>
+        <span class="ml-1 shrink-0 tabular-nums">本轮 {{ batch.length }} 次</span>
+        <span class="truncate" :title="`本块共 ${toolSegs.length} 次调用`">· {{ open ? '收起记录' : '全部记录' }}</span>
+      </template>
+      <span v-else class="shrink-0 tabular-nums">{{ toolSegs.length }} 次调用</span>
       <span v-if="failedCount" class="shrink-0 text-error">· {{ failedCount }} 次失败</span>
       <span v-if="interrupted" class="shrink-0">· 已中断</span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 
-    <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :streaming="streaming" />
+    <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :batch="batch" :streaming="streaming" />
 
     <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
     <div v-if="showStatus" class="round-status">

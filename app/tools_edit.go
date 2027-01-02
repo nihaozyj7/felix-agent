@@ -8,6 +8,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sergi/go-diff/diffmatchpatch"
 )
 
 func registerEditTool() {
@@ -74,23 +78,51 @@ func handleEdit(ctx context.Context, args json.RawMessage) (string, error) {
 		if bytes.IndexByte(data, 0) >= 0 {
 			return nil, "", fmt.Errorf("%s 包含 NUL,拒绝编辑二进制文件", p.Path)
 		}
-		out, stats, err := applyEdits(string(data), p.Edits)
+		before := string(data)
+		out, stats, err := applyEdits(before, p.Edits)
 		if err != nil {
 			return nil, "", err
 		}
 		if stats.loose && !p.AllowTrailingSpace {
 			return nil, "", fmt.Errorf("仅按行尾空白宽松匹配到候选,未修改文件;请核对原文或显式传 allow_trailing_space:true")
 		}
-		if out == string(data) {
+		if out == before {
 			return nil, "", fmt.Errorf("替换后内容未变化,未写入")
 		}
 		msg := fmt.Sprintf("%s: 已替换 %d 处", p.Path, stats.replaced)
+		msg += editLineSummary(before, out)
 		msg += " (原文第 " + strings.Join(stats.lines, "、") + " 行)"
 		if stats.loose {
 			msg += "(已按行尾空白宽松匹配,请复核)"
 		}
 		return []byte(out), msg, nil
 	})
+}
+
+// 按整份文件比较，每个不同的行编码成一个符文；同一行的多处替换只算一次。
+// 统计只用于展示，限制工作量，超预算时只返回已有的替换次数。
+func editLineSummary(before, after string) string {
+	if strings.Count(before, "\n")+strings.Count(after, "\n") > 100_000 {
+		return ""
+	}
+	dmp := diffmatchpatch.New()
+	dmp.DiffTimeout = 40 * time.Millisecond
+	a, b, _ := dmp.DiffLinesToRunes(before, after)
+	start := time.Now()
+	diffs := dmp.DiffMainRunes(a, b, false)
+	if time.Since(start) >= dmp.DiffTimeout {
+		return ""
+	}
+	var added, removed int
+	for _, d := range diffs {
+		switch d.Type {
+		case diffmatchpatch.DiffInsert:
+			added += utf8.RuneCountInString(d.Text)
+		case diffmatchpatch.DiffDelete:
+			removed += utf8.RuneCountInString(d.Text)
+		}
+	}
+	return fmt.Sprintf(" (行变更 +%d -%d)", added, removed)
 }
 
 // editView 只用作搜索。offset 记录每个搜索边界在原文中的字节位置,确保

@@ -1,3 +1,12 @@
+/** 工具活动行的短耗时。运行中首秒保留状态，完成后才显示毫秒。 */
+export function toolDuration(ms: number | undefined, running: boolean): string {
+  if (running && (!ms || ms < 1000)) return '执行中';
+  if (ms == null || ms < 0) return '';
+  if (ms < 1000) return ms ? `${ms} ms` : '<1 ms';
+  if (ms < 60000) return `${running ? Math.floor(ms / 1000) : (ms / 1000).toFixed(1)} s`;
+  return formatDuration(ms);
+}
+
 /**
  * 耗时文本格式化(单位自适应)
  *
