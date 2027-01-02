@@ -572,6 +572,7 @@ onBeforeUnmount(() => {
           v-for="b in bodySegs"
           :key="b.id"
           :seg="b"
+          :hide-cursor="showTools"
           :pk="`rb-${b.id}`"
           plain
           :conv-id="convId"

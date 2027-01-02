@@ -11,12 +11,14 @@ const props = defineProps<{
   convId?: string;
   /** 嵌在「回复卡片」内:不要自带气泡外壳(背景/边框/内边距由卡片提供) */
   plain?: boolean;
+  hideCursor?: boolean;
 }>();
 
 /** 最终答案正文(最后一段正文 / 当前轮正文)。
  * 外层「回复卡片」提供背景与内边距时传 plain(去掉自带气泡外壳);
  * 过程弹层里仍用自带外壳的气泡。 */
 const streaming = computed(() => props.seg.open);
+const showCursor = computed(() => streaming.value && !props.hideCursor);
 const blocks = computed(() => chatBlocks(props.seg.text));
 
 /* ---------- 超长正文折叠 ----------
@@ -91,11 +93,11 @@ function toggleFold(): void {
         <MdBlocks v-else
         :html="b.html()"
         :streaming="streaming"
-        :cursor-at-end="streaming && bi === shown.length - 1"
+        :cursor-at-end="showCursor && bi === shown.length - 1"
         :conv-id="convId"
       />
       </template>
-      <span v-if="streaming && blocks.length === 0" class="stream-cursor" />
+      <span v-if="showCursor && blocks.length === 0" class="stream-cursor" />
       <!-- 超长正文的折叠条:说明还剩多少没展开,一键展开/收起(内容不删) -->
       <div v-if="foldable" class="fold-bar">
         <button type="button" class="fold-toggle" @click="toggleFold">
