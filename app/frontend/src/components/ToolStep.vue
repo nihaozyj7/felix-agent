@@ -20,6 +20,7 @@ const props = defineProps<{
   seg: ToolSeg;
   /** 紧凑时间线行(执行过程折叠块内) */
   compact?: boolean;
+  headless?: boolean;
 }>();
 
 /** 工具调用用时格式化 */
@@ -161,7 +162,7 @@ async function openReadFile() {
 </script>
 
 <template>
-  <StepCard class-name="tool" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
+  <StepCard class-name="tool" :headless="headless" :compact="compact" :open="open" :on-toggle="() => (open = !open)">
     <template #icon><ToolIcon /></template>
     <template #label>
       <span v-if="titleParts.length" class="tool-title">

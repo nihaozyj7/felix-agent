@@ -16,6 +16,7 @@ import { StepChevronIcon, ToolIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
+import LiveToolList from './LiveToolList.vue';
 import ToolStep from './ToolStep.vue';
 
 type ToolSeg = Extract<Seg, { type: 'tool' }>;
@@ -298,14 +299,7 @@ const activity = computed(() => {
   if (active.length > 1) return `正在执行 ${active.length} 项操作`;
   const s = active[0];
   if (!s) return liveState.value === 'thinking' ? '思考中' : liveState.value ? '等待响应' : '';
-  const label = s.label || toolLabel(s.tool);
-  if (['read', 'edit', 'write'].includes(s.tool) && s.args) {
-    try {
-      const path = JSON.parse(s.args)?.path;
-      if (typeof path === 'string' && path) return `正在${label} ${path.split(/[\\/]/).pop()}`;
-    } catch { /* 流式参数未完整时仅显示动作 */ }
-  }
-  return `正在${label}`;
+  return '正在执行工具';
 });
 /** 概览行只在本块真的有工具调用时出现:没有工具调用就连这一行都不显示 */
 const showTools = computed(() => toolSegs.value.length > 0);
@@ -516,6 +510,8 @@ onBeforeUnmount(detachStick);
       <span v-if="interrupted" class="shrink-0">· 已中断</span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
+
+    <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :streaming="streaming" />
 
     <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
     <div v-if="showStatus" class="round-status">
