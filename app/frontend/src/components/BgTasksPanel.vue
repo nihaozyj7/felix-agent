@@ -108,7 +108,7 @@ const headScene = computed<'err' | 'type' | 'done' | null>(() => {
       >
         <span
           class="flex-none mt-0.5 text-[10px] leading-4 rounded px-1.5"
-          :class="t.running ? 'text-success bg-[rgba(30,142,90,0.15)]' : 'text-text-secondary bg-hover-overlay'"
+          :class="t.running ? 'text-success bg-success/15' : 'text-text-secondary bg-hover-overlay'"
         >{{ t.running ? '运行中' : '已退出' }}</span>
         <div class="flex-1 min-w-0">
           <div class="text-xs text-text font-mono truncate" :title="t.command">{{ t.command }}</div>

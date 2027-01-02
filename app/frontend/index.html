@@ -27,20 +27,20 @@
      * 而首页本来没有要等的内容,骨架只存活一两百毫秒就消失,观感就是一次闪动的故障。
      * 骨架的职责只是让窗口一出现就有正确的底部分层,不承担任何「加载中」语义。 */
     html, body { margin: 0; padding: 0; height: 100%; }
-    body, #root { background: #1A1B1F; }
-    [data-theme="light"] body, [data-theme="light"] #root { background: #F0F2F5; }
+    body, #root { background: #212129; }
+    [data-theme="light"] body, [data-theme="light"] #root { background: #F0EFF3; }
     #boot-skeleton {
       position: fixed; inset: 0; display: flex; flex-direction: column;
-      background: #1A1B1F; font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+      background: #212129; font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
     }
-    [data-theme="light"] #boot-skeleton { background: #F0F2F5; }
-    .sk-top { height: 42px; flex: none; background: #1A1B1F; }
+    [data-theme="light"] #boot-skeleton { background: #F0EFF3; }
+    .sk-top { height: 42px; flex: none; background: #212129; }
     .sk-main { flex: 1; display: flex; min-height: 0; gap: 8px; padding: 0 8px 8px; }
-    .sk-side { width: 280px; flex: none; background: #1A1B1F; border-radius: 12px; }
-    .sk-pane { flex: 1; min-width: 0; background: #111215; border-radius: 12px; }
-    /* 浅色主题照抄 theme.css 的明度镜像:外围/侧栏 #F0F2F5、对话容器 #FFFFFF */
-    [data-theme="light"] .sk-top, [data-theme="light"] .sk-side { background: #F0F2F5; }
-    [data-theme="light"] .sk-pane { background: #FFFFFF; }
+    .sk-side { width: 280px; flex: none; background: #212129; border-radius: 12px; }
+    .sk-pane { flex: 1; min-width: 0; background: #17171D; border-radius: 12px; }
+    /* 浅色主题照抄 theme.css 的明度镜像:外围/侧栏 #F0EFF3、对话容器 #FFFEFA */
+    [data-theme="light"] .sk-top, [data-theme="light"] .sk-side { background: #F0EFF3; }
+    [data-theme="light"] .sk-pane { background: #FFFEFA; }
   </style>
 </head>
 

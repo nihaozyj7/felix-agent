@@ -94,7 +94,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           <div class="flex items-center gap-1.5 mb-0.5 min-w-0">
             <span
               class="flex-none text-[10px] leading-4 rounded px-1.5"
-              :class="h.role === 'user' ? 'text-status bg-[rgba(0,122,204,0.15)]' : 'text-success bg-[rgba(30,142,90,0.15)]'"
+              :class="h.role === 'user' ? 'text-status bg-active-bg' : 'text-success bg-success/15'"
             >{{ h.role === 'user' ? '我' : 'AI' }}</span>
             <span class="text-xs text-text-secondary whitespace-nowrap overflow-hidden text-ellipsis">{{ h.convTitle }}</span>
           </div>

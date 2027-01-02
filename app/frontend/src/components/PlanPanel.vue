@@ -54,7 +54,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
       <span class="num mono text-[11px] text-text-secondary">{{ plan.done }}/{{ plan.tasks.length }}</span>
       <span
         v-if="allDone"
-        class="text-[10px] leading-4 px-1.5 rounded text-success bg-[rgba(30,142,90,0.15)]"
+        class="text-[10px] leading-4 px-1.5 rounded text-success bg-success/15"
       >全部完成</span>
       <div class="flex-1"></div>
       <button

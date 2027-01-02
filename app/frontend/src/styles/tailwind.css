@@ -21,6 +21,9 @@
   --color-text-secondary: var(--text-secondary);
   --color-text-button-hover: var(--text-button-hover);
   --color-status: var(--status);
+  --color-gold: var(--gold);
+  --color-on-gold: var(--on-gold);
+  --color-user-bubble: var(--user-bubble);
   --color-button-hover: var(--button-hover);
   --color-default: var(--default);
   --color-accent: var(--accent);
@@ -76,14 +79,14 @@
    * 若保持行内流,按钮被同行内容挤压时文字会折行到第二行、图标独自留在首行(错位);
    * whitespace-nowrap 让按钮整块不折行,flex-none 防止在 flex 行里被压窄 */
   .btn-solid {
-    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-white rounded-ctrl px-3.5 py-1.5 text-xs;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-on-gold rounded-ctrl px-3.5 py-1.5 text-xs;
     border: none;
-    background-color: var(--status);
+    background-color: var(--gold);
     background-image: var(--accent-grad);
-    box-shadow: 0 3px 12px color-mix(in srgb, var(--status) 30%, transparent);
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--active-border) 30%, transparent);
     transition: filter 0.15s, box-shadow 0.15s;
   }
-  .btn-solid:hover { filter: brightness(1.06); box-shadow: 0 5px 16px color-mix(in srgb, var(--status) 40%, transparent); }
+  .btn-solid:hover { filter: brightness(1.06); box-shadow: 0 5px 16px color-mix(in srgb, var(--active-border) 40%, transparent); }
   .btn-solid:disabled { @apply opacity-50 cursor-not-allowed; filter: none; box-shadow: none; }
   .btn-ghost {
     @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap bg-hover-overlay text-text rounded px-3.5 py-1.5 text-xs;
@@ -98,11 +101,11 @@
   .btn-outline:hover { @apply bg-hover-overlay; }
   .btn-outline:disabled { @apply opacity-50 cursor-not-allowed; }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-white rounded-ctrl px-3.5 py-1.5 text-[12.5px] cursor-pointer;
+    @apply inline-flex items-center justify-center gap-1.5 flex-none whitespace-nowrap text-on-gold rounded-ctrl px-3.5 py-1.5 text-[12.5px] cursor-pointer;
     border: 1px solid transparent;
-    background-color: var(--accent);
+    background-color: var(--gold);
     background-image: var(--accent-grad);
-    box-shadow: 0 3px 12px color-mix(in srgb, var(--status) 30%, transparent);
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--active-border) 30%, transparent);
   }
   .btn-primary:hover { filter: brightness(1.06); }
   .btn-danger {
@@ -137,12 +140,12 @@
     transition: transform 0.18s var(--ease-out-soft, ease), background-color 0.18s ease;
   }
   .switch input:checked + span {
-    background-color: var(--status);
+    background-color: var(--gold);
     background-image: var(--accent-grad);
   }
   .switch input:checked + span::after {
     transform: translateX(14px);
-    background: #fff;
+    background: var(--on-gold);
   }
 
   /* ---- 输入控件 ---- */
@@ -182,12 +185,12 @@
   }
   .seg button:hover { @apply text-text bg-hover-overlay; }
   .seg button.on {
-    @apply text-white font-semibold;
-    background-color: var(--status);
+    @apply text-on-gold font-semibold;
+    background-color: var(--gold);
     background-image: var(--accent-grad);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--status) 32%, transparent);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--active-border) 32%, transparent);
   }
-  .seg button.on:hover { @apply text-white; filter: brightness(1.06); }
+  .seg button.on:hover { @apply text-on-gold; filter: brightness(1.06); }
 
   /* ---- 弹窗骨架 ---- */
   .overlay {
@@ -201,11 +204,11 @@
     -webkit-backdrop-filter: blur(6px);
     animation: overlay-in 0.25s ease;
   }
-  /* 深色遮罩压到 0.74:设置弹窗的底(--pane #111215)与主界面外围(#1A1B1F)只差一档,
+  /* 深色遮罩压到 0.74:设置弹窗的底(--pane)与主界面外围只差一档,
    * 遮罩太浅时弹窗会「沉」进背景;压低背景才衬得出弹窗是浮起来的 */
   [data-theme="dark"] .overlay { background: rgba(6, 7, 9, 0.74); }
   /* 浅色遮罩不能套用深色那档黑:白底压到 62% 会把整屏糊成灰板 */
-  [data-theme="light"] .overlay { background: rgba(15, 23, 42, 0.28); }
+  [data-theme="light"] .overlay { background: rgba(43, 38, 54, 0.28); }
   .dialog {
     @apply w-[500px] max-w-[92vw] max-h-[80vh] bg-bg border border-border rounded-modal flex flex-col;
     box-shadow: var(--shadow-pop);
@@ -404,8 +407,7 @@
      只有真在跑时才出现,所以用实色主色圆点:一眼看出「有活没干完」 */
   .bg-task-badge {
     @apply ml-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[10px] leading-[15px]
-      text-center font-semibold text-white;
-    background: var(--status);
+      text-center font-semibold bg-gold text-on-gold;
   }
 
   /* ---- 「打开工作区」拆分按钮 ----
@@ -574,7 +576,7 @@
     overflow-wrap: anywhere;
   }
   .bubble.user {
-    @apply bg-status text-white;
+    @apply bg-user-bubble text-text;
     border-bottom-right-radius: 4px;
   }
   .bubble.ai {
@@ -2371,7 +2373,7 @@
   .sidebar-resizer.is-dragging .sidebar-resizer-line { @apply bg-status; }
 
   /* 右侧对话主区容器:只有「圆角 + 底色 + 裁剪」三件事。
-   * 分界线完全来自 --pane(#111215) 与外围 --bg(#1A1B1F) 的色差 ——
+   * 分界线完全来自 --pane 与外围 --bg 的色差 ——
    * 不画描边、不加投影、不留缝隙,加任何一样都会变成两块拼贴而不是一块面板。
    * overflow-hidden 必须保留:消息列表滚动时内容会顶到矩形四角,把圆角吃掉。
    * 只有左侧两角是圆角:容器右缘就是窗口边缘,右上的弧与右下外露的 --bg 角落
@@ -2495,7 +2497,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background-color: var(--status);
+  background-color: var(--gold);
   background-image: var(--accent-grad);
   border: none;
   cursor: pointer;
@@ -2513,15 +2515,15 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* 发送按钮:主色渐变 + 主色投影,与 .btn-solid / .switch 同一套强调语言 */
 .send-btn {
-  background-color: var(--status);
+  background-color: var(--gold);
   background-image: var(--accent-grad);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--status) 38%, transparent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--active-border) 38%, transparent);
 }
 .send-btn:hover:not(:disabled) {
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--status) 48%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--active-border) 48%, transparent);
 }
 /* 无内容可发时退回中性底:一个发亮的发送键在空输入框旁边会误导「可以点了」。
- * 图标也要跟着退成次级色 —— 白图标压在浅灰底(浅色主题的 --default)上等于消失 */
+ * 图标也要跟着退成次级色 —— 禁用态不再使用金底专用的墨色前景 */
 .send-btn:disabled {
   background-image: none;
   background-color: var(--default);
@@ -2541,7 +2543,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* 输入面板聚焦:主色描边 + 3px 淡晕 + 抬升投影。三件一起给,
  * 光晕是"面板活了"的主要来源,只改边框色在深色底上几乎看不出来。 */
 .composer-focus:focus-within {
-  border-color: color-mix(in srgb, var(--status) 55%, var(--border));
+  border-color: color-mix(in srgb, var(--active-border) 65%, var(--border));
   box-shadow: var(--focus-ring), 0 6px 24px rgba(0, 0, 0, 0.18);
 }
 

@@ -1211,7 +1211,7 @@ const ctxItems = computed<ContextMenuItem[]>(() => [
         </button>
         <button
           v-else
-          class="send-btn flex-none w-7 h-7 rounded-md text-white flex items-center justify-center transition-[opacity,scale,box-shadow] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="send-btn flex-none w-7 h-7 rounded-md text-on-gold flex items-center justify-center transition-[opacity,scale,box-shadow] hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           :class="{ 'composer-busy composer-busy-send': streaming }"
           :aria-label="streaming ? '排队发送' : '发送消息'"
           :title="streaming ? '排队发送:本轮回复全部结束后自动发送这条消息' : '发送'"

@@ -569,7 +569,7 @@ onBeforeUnmount(() => {
                   >
                     <span
                       v-if="compressing && runQuality === 'quality'"
-                      class="flex-none w-3 h-3 rounded-full border-2 border-white/40 border-t-white animate-spin"
+                      class="flex-none w-3 h-3 rounded-full border-2 border-on-gold/40 border-t-on-gold animate-spin"
                       aria-hidden="true"
                     ></span>
                     <span>{{ compressing && runQuality === 'quality' ? '压缩中…' : '保留质量' }}</span>

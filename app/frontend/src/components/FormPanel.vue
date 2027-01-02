@@ -1046,13 +1046,12 @@ onUnmounted(() => {
   border-color: var(--active-border);
 }
 .ask-btn.primary {
-  border-color: var(--status);
-  background: var(--status);
-  color: #fff;
+  border-color: var(--active-border);
+  background: var(--gold);
+  color: var(--on-gold);
 }
 .ask-btn.primary:hover {
   opacity: 0.9;
-  background: var(--status);
 }
 .ask-extra-q .q-title {
   font-weight: 500;

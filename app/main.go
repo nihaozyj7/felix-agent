@@ -82,12 +82,12 @@ func main() {
 	}
 }
 
-// windowBackground 返回窗口底色:取值与 theme.css 的 --bg 一致(深色 #1A1B1F、
-// 浅色 #F0F2F5)。它只在 WebView2 画出第一帧之前可见,所以必须跟当前主题同色,
+// windowBackground 返回窗口底色:取值与 theme.css 的 --bg 一致(深色 #212129、
+// 浅色 #F0EFF3)。它只在 WebView2 画出第一帧之前可见,所以必须跟当前主题同色,
 // 否则浅色主题启动时会先看到一块深色窗口。
 func windowBackground(theme string) *options.RGBA {
 	if theme == "light" {
-		return &options.RGBA{R: 0xF0, G: 0xF2, B: 0xF5, A: 255}
+		return &options.RGBA{R: 0xF0, G: 0xEF, B: 0xF3, A: 255}
 	}
-	return &options.RGBA{R: 0x1A, G: 0x1B, B: 0x1F, A: 255}
+	return &options.RGBA{R: 0x21, G: 0x21, B: 0x29, A: 255}
 }

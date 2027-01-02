@@ -92,7 +92,7 @@ const close = () => window.runtime?.Quit();
   letter-spacing: 0.01em;
 }
 .brand-text {
-  background-image: linear-gradient(135deg, var(--status) 0%, #74d4ff 52%, var(--text) 100%);
+  background-image: linear-gradient(135deg, var(--status) 0%, var(--link) 52%, var(--text) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;

@@ -8,11 +8,11 @@ import "testing"
 func TestWindowBackgroundFollowsTheme(t *testing.T) {
 	dark := windowBackground("dark")
 	light := windowBackground("light")
-	if dark.R != 0x1A || dark.G != 0x1B || dark.B != 0x1F || dark.A != 255 {
-		t.Errorf("深色底色应为 theme.css 的 --bg #1A1B1F,实际 %+v", dark)
+	if dark.R != 0x21 || dark.G != 0x21 || dark.B != 0x29 || dark.A != 255 {
+		t.Errorf("深色底色应为 theme.css 的 --bg #212129,实际 %+v", dark)
 	}
-	if light.R != 0xF0 || light.G != 0xF2 || light.B != 0xF5 || light.A != 255 {
-		t.Errorf("浅色底色应为 theme.css 的 --bg #F0F2F5,实际 %+v", light)
+	if light.R != 0xF0 || light.G != 0xEF || light.B != 0xF3 || light.A != 255 {
+		t.Errorf("浅色底色应为 theme.css 的 --bg #F0EFF3,实际 %+v", light)
 	}
 	// 未设置/非法值按深色处理(与 normalizeSettings 的兜底一致)
 	if got := windowBackground(""); got.R != dark.R {

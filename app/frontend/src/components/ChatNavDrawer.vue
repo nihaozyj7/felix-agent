@@ -56,7 +56,7 @@ const previewOf = (m: ChatMessage): string => messageText(m);
         >
           <span
             class="flex-none mt-px text-[10px] leading-4 rounded px-1.5"
-            :class="m.role === 'user' ? 'text-status bg-[rgba(0,122,204,0.15)]' : 'text-success bg-[rgba(30,142,90,0.15)]'"
+            :class="m.role === 'user' ? 'text-status bg-active-bg' : 'text-success bg-success/15'"
           >{{ m.role === 'user' ? '我' : 'AI' }}</span>
           <span class="text-xs leading-normal text-text line-clamp-2 break-words">
             {{ previewOf(m) || (m.role === 'user' ? '(空)' : '(空回复)') }}

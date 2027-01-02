@@ -507,7 +507,7 @@ onBeforeUnmount(() => {
             @keydown.enter.prevent="void send(a)"
           />
           <button
-            class="flex-none w-7 h-7 rounded-ctrl flex items-center justify-center bg-status text-white disabled:opacity-40"
+            class="flex-none w-7 h-7 rounded-ctrl flex items-center justify-center bg-gold text-on-gold disabled:opacity-40"
             :disabled="!(drafts[a.id] || '').trim()"
             title="发送"
             aria-label="发送消息"

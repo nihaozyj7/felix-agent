@@ -14,45 +14,43 @@
   --user-cream: #fff1d9;
   /* 自定义标题栏高度(含 1px 下边框;内部 32px 控件垂直居中):全屏遮罩从标题栏下方开始,不遮挡窗口控制按钮。
    * 改这里必须同步 TopBar.vue 的 header 高度(h-[42px]),否则遮罩会盖住或露出标题栏。 */
-  /* 配色:中性近黑底 + 半透明白描边(描边用 alpha 而非固定灰,叠在任何底色上都不会显脏) */
-  /* 外围底色(标题栏/侧栏/对话容器四角之外)与 --sidebar 同为 #1A1B1F;
-   * 右侧对话容器用 --pane 的 #111215,深一档,色差本身就是分界线 */
-  --bg: #1A1B1F;
-  --sidebar: #1A1B1F;
-  --border: rgba(255, 255, 255, 0.09);
-  /* 主文字刻意压到 #D3D7DE 而不是近白:暗底上 #E8EAEE 级别的亮度会让整屏发刺
-   * (长段落阅读 10 分钟以上明显)。对比度仍有 ~12:1,远超 WCAG AA 的 4.5:1,
-   * 可读性靠字号与字重,不靠把字刷白。 */
-  --text: #D3D7DE;
-  --text-secondary: #9AA1AD;
-  --text-button-hover: #F2F4F7;
-  --status: #41A3F0;
-  --button-hover: #24262B;
-  --default: #24262B;
-  --accent: rgba(65, 163, 240, 0.92);
-  --active-border: #41A3F0;
-  --active-bg: rgba(65, 163, 240, 0.15);
-  --active-bg-hover: rgba(65, 163, 240, 0.22);
-  --link: #74B4FF;
-  --error: #F2707A;
-  --success: #3FB984;
-  --warning: #E8A33D;
-  /* 上下文占比达压缩阈值等警示色 */
-  --warning-soft: rgba(232, 163, 61, 0.18);
-  --hover-overlay: rgba(255, 255, 255, 0.06);
-  --hover-overlay-strong: rgba(255, 255, 255, 0.12);
-  --scrollbar-thumb: #3A3D45;
-  --scrollbar-thumb-hover: #4E525C;
+  /* Felix 的银发、炭墨外套与蜂蜜金配饰。大面积阅读区用低饱和底色，亮金留给操作。 */
+  --bg: #212129;
+  --sidebar: var(--bg);
+  --pane: #17171D;
+  --border: rgba(234, 231, 247, 0.12);
+  --text: #DFDDE6;
+  --text-secondary: #AEABB9;
+  --text-button-hover: #FFFBF3;
+  --button-hover: #30303A;
+  --default: #2C2C36;
+  /* --status 用于文字和图标；--gold 是实心控件的底色，始终搭配墨色前景。 */
+  --status: #FFD16A;
+  --gold: #FFCF52;
+  --on-gold: #302633;
+  --accent: var(--status);
+  --active-border: var(--gold);
+  --active-bg: rgba(255, 207, 82, 0.14);
+  --active-bg-hover: rgba(255, 207, 82, 0.21);
+  --user-bubble: #403527;
+  --link: #FFDA8B;
+  --error: #FF858E;
+  --success: #77D4AC;
+  --warning: #FF9C68;
+  --warning-soft: rgba(255, 156, 104, 0.16);
+  --hover-overlay: rgba(238, 235, 253, 0.07);
+  --hover-overlay-strong: rgba(238, 235, 253, 0.12);
+  --scrollbar-thumb: #454451;
+  --scrollbar-thumb-hover: #605F6F;
   --scrollbar-track: transparent;
-  --weak-card: rgba(127, 127, 127, 0.08);
-  --msg-time: rgba(255, 255, 255, 0.72);
-  --stat-in: #41A3F0;
-  --stat-out: #3FB984;
-  /* 状态栏上下文迷你进度条:轨道 + 阈值刻度 */
-  --progress-track: rgba(127, 127, 127, 0.22);
-  --tick: rgba(255, 255, 255, 0.7);
-  --bg-soft: rgba(128, 128, 128, 0.07);
-  /* ---- 形状与光影(两套主题共用,light 只覆盖 --glow 与 --shadow-pop)----
+  --weak-card: rgba(197, 194, 223, 0.075);
+  --msg-time: var(--text-secondary);
+  --stat-in: var(--status);
+  --stat-out: var(--success);
+  --progress-track: rgba(202, 198, 219, 0.18);
+  --tick: var(--text);
+  --bg-soft: var(--weak-card);
+  /* ---- 形状与光影----
    * 圆角规范:**只有四档**,按「元素体量」定档,不按个人手感写 px。
    *   小件  --xs-radius    4px   徽章/标签/行内代码/进度条/小图标块(≤24px 的碎件)
    *   控件  --ctrl-radius  8px   按钮/输入框/下拉/菜单项/行 hover 底
@@ -66,19 +64,12 @@
   --card-radius: 12px;
   --modal-radius: 12px;
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
-  /* 右侧对话主区容器的底色:比外围 --bg 深一档(#111215),容器自带圆角,
-   * 圆角外侧露出 --bg 即是自然分界线。不要配投影/缝隙/描边。 */
-  --pane: #111215;
-  /* 强调色渐变:主按钮/开关/进度条统一用「状态色 → 状态色混紫」的 135° 渐变。
-   * 单色填充会让整屏偏灰,这层渐变是当前视觉与旧版的观感差异关键点。 */
-  --accent-grad: linear-gradient(135deg, var(--status), color-mix(in srgb, var(--status) 70%, #7C5CFF));
-  /* 输入类控件的聚焦环:3px 主色淡晕,替代「只把边框变蓝」的旧反馈 */
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--status) 14%, transparent);
-  /* 主区柔光:两团极淡的径向光晕让大块底色有层次。坐标用 px 而不是百分比,
-   * 窗口拉大时光晕不跟着拉伸成一片灰雾 */
+  /* 主按钮、开关和进度条共用蜂蜜金渐变。 */
+  --accent-grad: linear-gradient(135deg, #FFE48C, var(--gold) 48%, #FFB332);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--active-border) 16%, transparent);
   --glow:
-    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--status) 8%, transparent), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(120, 90, 240, 0.06), transparent 55%);
+    radial-gradient(1200px 600px at 80% -10%, rgba(255, 207, 82, 0.055), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgba(188, 184, 224, 0.06), transparent 55%);
   /* 动效缓动曲线(与主题无关,light 主题继承此值):
    * 「前快后极缓」——起手迅速离开静止、末段极慢贴住终点,观感是"滑进去就位"而不是"匀速停住"。
    * 气泡里所有位移/尺寸过渡(工具名滑入、挤出收起、展开折叠、箭头旋转)统一用它,
@@ -86,59 +77,36 @@
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-theme="light"] {  color-scheme: light;
-  /* 浅色是深色的**明度镜像**:两者的相对关系一一对应,只是明暗方向反过来。
-   *   外围(标题栏/侧栏/状态栏)  深色 #1A1B1F ←→ 浅色 #F0F2F5
-   *   右侧对话容器               深色 #111215(比外围暗一档) ←→ 浅色 #FFFFFF(比外围亮一档)
-   *   控件/代码等「下沉」面       深色 #24262B(比外围亮)     ←→ 浅色 #E4E8EF(比外围暗)
-   * 也就是:对话容器与外围永远是「两个不同层次」,状态栏因为是 bg-sidebar,
-   * 会跟着外围那一侧、自动与容器拉开一档(深色亮于容器,浅色暗于容器)。
-   * 早先浅色的 --sidebar 与 --pane 都是 #FFFFFF,状态栏与容器同色糊在一起、
-   * 顶栏也看不出与对话区的分界——那才是「浅色不对劲」的根因。
-   * 外围/容器这组色差由深色的 ΔL≈5.5 反推(浅色差 3 以内圆角就看不出轮廓了),
-   * 所以外围压到 #F0F2F5 而不是更亮的 #F5F6F8。
-   * 描边只作补充层次(不再承担分界),压到 #DCE1EA:太淡(#E6E8ED)在浅灰底上看不见。 */
-  --bg: #F0F2F5;
-  --sidebar: #F0F2F5;
-  --border: #DCE1EA;
-  --text: #1B1D21;
-  --text-secondary: #68707C;
-  --text-button-hover: #1B1D21;
-  --status: #2563EB;
-  --button-hover: #E9ECF1;
-  /* 控件/代码/输入框底:必须比 --bg 与 --pane 都暗一档,否则设置在 bg-bg 弹窗里的输入框
-   * 会与弹窗底糊成一片(浅色最容易犯的错);深色同一位置是 #24262B(比外围亮)。 */
-  --default: #E4E8EF;
-  --accent: rgba(37, 99, 235, 0.92);
-  --active-border: #2563EB;
-  --active-bg: rgba(37, 99, 235, 0.10);
-  --active-bg-hover: rgba(37, 99, 235, 0.16);
-  --link: #2563EB;
-  --error: #D13438;
-  --success: #1E8E5A;
-  --warning: #B25E09;
-  --warning-soft: rgba(178, 94, 9, 0.14);
-  --hover-overlay: rgba(15, 23, 42, 0.06);
-  --hover-overlay-strong: rgba(15, 23, 42, 0.10);
-  --scrollbar-thumb: #C2C7D0;
-  --scrollbar-thumb-hover: #A8AEBA;
-  --scrollbar-track: transparent;
-  /* 弱卡片底(气泡/设置里的行卡片):偏蓝的实色叠色而不是纯灰,
-   * 灰叠灰在 #F5F6F8 上会发浊,与 --border 撞成同一种「脏灰」。 */
-  --weak-card: rgba(100, 116, 139, 0.07);
-  --msg-time: rgba(0, 0, 0, 0.55);
-  --stat-in: #2563EB;
-  --stat-out: #1E8E5A;
-  /* 状态栏上下文迷你进度条:轨道 + 阈值刻度 */
-  --progress-track: rgba(15, 23, 42, 0.14);
-  --tick: rgba(15, 23, 42, 0.55);
-  --bg-soft: rgba(100, 116, 139, 0.07);
-  /* 浅色下投影要轻:深色大投影在白底上会显得脏 */
-  --shadow-pop: 0 12px 40px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08);
-  --pane: #FFFFFF;
-  /* 浅色只留一缕主色光晕,紫色光晕在白底上会显出灰斑 */
-  --glow:
-    radial-gradient(1200px 600px at 80% -10%, rgba(37, 99, 235, 0.06), transparent 60%);
+[data-theme="light"] {
+  color-scheme: light;
+  /* 明度镜像：银灰外围比暖白对话区暗一档，控件再压暗一档；小字用深琥珀而非亮金。 */
+  --bg: #F0EFF3;
+  --pane: #FFFEFA;
+  --border: #DAD8E0;
+  --text: #2C2934;
+  --text-secondary: #666270;
+  --text-button-hover: #1E1B25;
+  --button-hover: #E8E6ED;
+  --default: #E5E3EA;
+  --status: #805000;
+  --active-border: #C58611;
+  --active-bg: rgba(255, 194, 46, 0.23);
+  --active-bg-hover: rgba(255, 194, 46, 0.33);
+  --user-bubble: #FFF0C6;
+  --link: #885000;
+  --error: #B33045;
+  --success: #196947;
+  --warning: #A44218;
+  --warning-soft: rgba(218, 87, 28, 0.12);
+  --hover-overlay: rgba(49, 43, 67, 0.06);
+  --hover-overlay-strong: rgba(49, 43, 67, 0.10);
+  --scrollbar-thumb: #C5C2CE;
+  --scrollbar-thumb-hover: #A6A2B2;
+  --weak-card: rgba(103, 94, 142, 0.065);
+  --progress-track: rgba(49, 43, 67, 0.14);
+  --tick: rgba(49, 43, 67, 0.65);
+  --shadow-pop: 0 12px 40px rgba(49, 43, 67, 0.13), 0 2px 8px rgba(49, 43, 67, 0.08);
+  --glow: radial-gradient(1200px 600px at 80% -10%, rgba(255, 207, 82, 0.09), transparent 60%);
 }
 
 /* ============ 基础 ============ */
@@ -331,7 +299,7 @@ body {
 
 /* 流式中的气泡边框呼吸 */
 .bubble.ai.streaming {
-  border-color: rgba(0, 122, 204, 0.35);
+  border-color: color-mix(in srgb, var(--active-border) 40%, transparent);
 }
 
 /* ============ Markdown 增强(标题/分割线/加粗/斜体/链接/表格) ============ */
@@ -497,7 +465,7 @@ body {
   padding: 2px 12px;
   margin: 8px 0;
   color: var(--text-secondary);
-  background: rgba(0, 122, 204, 0.06);
+  background: color-mix(in srgb, var(--gold) 9%, transparent);
   border-radius: 0 var(--xs-radius) var(--xs-radius) 0;
 }
 

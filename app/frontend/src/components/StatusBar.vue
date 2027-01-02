@@ -457,7 +457,7 @@ const collabTitle = computed(() => {
       <div v-if="showRun" class="relative flex items-center">
         <button
           ref="runBtnEl"
-          class="h-[17px] px-2.5 rounded-full bg-status text-white text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums cursor-pointer"
+          class="h-[17px] px-2.5 rounded-full bg-gold text-on-gold text-[11px] font-semibold flex items-center gap-1 tracking-[0.02em] tabular-nums cursor-pointer"
           :class="runRunning ? '' : 'opacity-70'"
           :title="runTitle"
           aria-label="压缩进度"
