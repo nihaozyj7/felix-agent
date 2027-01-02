@@ -271,8 +271,10 @@ const batch = computed(() => {
 // 只显示当前动作，不把命令正文或编辑内容带到摘要中。
 const interrupted = computed(() => toolSegs.value.some(s => s.status === 'interrupted'));
 const activity = computed(() => {
-  if (!props.streaming || !open.value) return '';
+  if (!props.streaming || liveThink.value || cursorId.value) return '';
   const active = batch.value.filter(s => s.status === 'running');
+  if (active.length && !open.value) return '';
+
   if (active.length > 1) return `正在执行 ${active.length} 项操作`;
   const s = active[0];
   if (!s) {
@@ -291,8 +293,18 @@ const failedCount = computed(
   () => toolSegs.value.filter((s) => s.status === 'error' || s.status === 'denied').length
 );
 
-// 正常流式状态下，行首拐角代替独立标题；异常时保留醒目的历史入口。
-const useHistoryCorner = computed(() => props.streaming && !failedCount.value && !interrupted.value);
+// 只给多轮历史添加分组，不改变工具顺序。
+const roundHeaders = computed(() => {
+  const headers = new Map<number, string>();
+  const tools = toolSegs.value;
+  for (let start = 0; start < tools.length;) {
+    let end = start + 1;
+    while (end < tools.length && (tools[end].round ?? 0) === (tools[start].round ?? 0)) end++;
+    if (start || end < tools.length) headers.set(start, `第 ${headers.size + 1} 轮 · ${end - start} 次调用`);
+    start = end;
+  }
+  return headers;
+});
 
 /* ---------- 本轮进行中的状态行(尚未有正文时显示) ---------- */
 /** 本轮最后仍在进行的段 */
@@ -449,9 +461,9 @@ onBeforeUnmount(detachStick);
     </div>
     <ThinkingStep v-else-if="liveThink" :key="liveThink.id" :text="liveThink.text" :streaming="true" after-body />
 
-    <!-- 流式时不在实时列表上方重复显示标题。历史中有异常时保留提示入口。 -->
+    <!-- 常驻树根负责切换实时列表与完整历史。 -->
     <div
-      v-if="showTools && (open || !useHistoryCorner)"
+      v-if="showTools"
       ref="rowRef"
       class="round-tools"
       :class="{ open, 'is-stuck': stuck }"
@@ -468,16 +480,15 @@ onBeforeUnmount(detachStick);
         <AlertIcon v-else-if="failedCount || interrupted" :class="{ 'text-error': failedCount }" />
         <CheckIcon v-else />
       </span>
-      <span v-if="streaming && !open && batch.length < toolSegs.length" class="truncate tabular-nums">本轮 {{ batch.length }} 次 · 共 {{ toolSegs.length }} 次调用</span>
-      <span v-else class="truncate tabular-nums">{{ toolSegs.length }} 次调用</span>
+      <span class="truncate tabular-nums">{{ toolSegs.length }} 次调用</span>
+      <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
       <span v-if="activity" class="tool-highlight round-tools-live-text truncate" :title="activity">{{ activity }}</span>
       <span v-if="failedCount" class="shrink-0 text-error">· {{ failedCount }} 次失败</span>
       <span v-if="interrupted" class="shrink-0">· 已中断</span>
-      <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />
     </div>
 
     <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :batch="batch"
-      :streaming="streaming" :history-entry="useHistoryCorner" @history="toggle" />
+      :streaming="streaming" />
 
     <!-- 展开区:仅工具调用详情(未展开时完全不挂载)。
          收起时先播过渡(高度收拢 + 子项倒序淡出),动画结束才拆掉 DOM,两个方向的高度变化都是连续的。 -->
@@ -488,7 +499,10 @@ onBeforeUnmount(detachStick);
       :class="{ closing: detailClosing }"
     >
       <div class="process-steps">
-        <ToolStep v-for="s in toolSegs" :key="s.id" :seg="s" compact />
+        <template v-for="(s, i) in toolSegs" :key="s.id">
+          <div v-if="roundHeaders.has(i)" class="py-1 text-xs text-text-secondary tabular-nums">{{ roundHeaders.get(i) }}</div>
+          <ToolStep :seg="s" compact />
+        </template>
       </div>
     </div>
   </div>

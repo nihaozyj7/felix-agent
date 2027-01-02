@@ -1237,7 +1237,7 @@
   }
   /* 工具条只占内容宽，图标与上方思考灯泡居中对齐。 */
   .round-block > .round-tools {
-    @apply w-fit max-w-full pl-1 pr-1.5 text-xs leading-[17px] whitespace-nowrap;
+    @apply w-fit max-w-full pl-[3.5px] pr-1.5 text-[13px] leading-[17px] whitespace-nowrap;
   }
   .round-block > .round-tools .round-tools-live-text {
     @apply ml-1 text-[13px] font-medium leading-[17px];

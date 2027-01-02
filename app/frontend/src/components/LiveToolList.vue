@@ -4,13 +4,11 @@ import type { Seg } from '../types';
 import { canonicalTool, toolLabel } from '../utils/toolNames';
 import { toolActivity } from '../utils/toolActivity';
 import { toolDuration } from '../utils/duration';
-import { FileIcon, EditIcon, ImageIcon, SearchIcon, FolderIcon, CodeIcon, ClockIcon, ToolIcon, StepChevronIcon } from './icons';
+import { FileIcon, EditIcon, ImageIcon, SearchIcon, FolderIcon, CodeIcon, ClockIcon, ToolIcon } from './icons';
 import ToolStep from './ToolStep.vue';
 
 type Tool = Extract<Seg, { type: 'tool' }>;
-const props = defineProps<{ tools: Tool[]; batch: Tool[]; streaming: boolean; historyEntry: boolean }>();
-const emit = defineEmits<{ history: [] }>();
-const historyTitle = computed(() => `查看全部 ${props.tools.length} 次调用记录`);
+const props = defineProps<{ tools: Tool[]; batch: Tool[]; streaming: boolean }>();
 const icons: Record<string, typeof ToolIcon> = {
   read: FileIcon, edit: EditIcon, write: EditIcon, view_image: ImageIcon, ocr: ImageIcon,
   grep: SearchIcon, glob: SearchIcon, ls: FolderIcon, run_command: CodeIcon,
@@ -51,10 +49,6 @@ function duration(s: Tool, pending: boolean) {
   <TransitionGroup v-if="rows.length" tag="div" name="batch" class="min-w-0 text-text-secondary text-xs">
     <div v-for="(r, i) in rows" :key="r.s.id" class="live-row" :class="{ branch: i < rows.length - 1 }">
       <div class="min-w-0 min-h-0 pl-5">
-        <button v-if="i === 0 && historyEntry" type="button" class="history-entry absolute left-0 top-0 w-5 h-7 flex items-center justify-center cursor-pointer rounded-xs hover:bg-hover-overlay hover:text-text"
-          :title="historyTitle" :aria-label="historyTitle" aria-expanded="false" @click="emit('history')">
-          <StepChevronIcon class="size-3.5 -rotate-90" />
-        </button>
         <button type="button"
           class="live-action flex w-fit max-w-full h-7 items-center gap-2 pl-1 pr-2 rounded-ctrl hover:bg-hover-overlay cursor-pointer tabular-nums text-left whitespace-nowrap"
           :class="{ running: r.s.status === 'running' }" :aria-expanded="selected === r.s.id"
@@ -102,10 +96,6 @@ function duration(s: Tool, pending: boolean) {
   border-bottom-left-radius: var(--xs-radius);
 }
 .live-row.branch::after { top: 10px; bottom: 0; }
-.history-entry svg { opacity: 0; }
-.history-entry:is(:hover, :focus-visible) svg { opacity: 1; }
-.live-row:has(.history-entry:is(:hover, :focus-visible))::before { visibility: hidden; }
-.live-row:has(.history-entry:is(:hover, :focus-visible))::after { top: 24px; }
 .batch-enter-active, .batch-leave-active {
   overflow: clip;
   transition: grid-template-rows 200ms var(--ease-out-soft), opacity 160ms ease;
