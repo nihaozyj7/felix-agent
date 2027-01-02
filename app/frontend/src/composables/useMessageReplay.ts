@@ -1,4 +1,6 @@
-import type { ChatMessage, Conversation, PickedFile, PickedImage } from '../types';
+import type { ChatMessage, Conversation } from '../types';
+import type { SendPromptOptions } from './useStreamRequest';
+import { compactedForHistory } from '../utils/historyCompaction';
 import type { WailsChatMessage } from '../wails.d';
 import { resumeHistory } from '../utils/resumeHistory';
 
@@ -9,23 +11,16 @@ interface ReplayActions {
   truncate: (id: string, end: number) => void;
   toHistory: (messages: ChatMessage[]) => WailsChatMessage[];
   toastMsg: (text: string) => void;
-  sendPrompt: (id: string, text: string, options: {
-    appendUser: false;
-    isFirst: false;
-    history: WailsChatMessage[];
-    images: PickedImage[];
-    files: PickedFile[];
-    resumeMsgId?: string;
-    loopOriginal?: string;
-  }) => void;
+  sendPrompt: (id: string, text: string, options: SendPromptOptions) => void;
 }
 
 /** 重答从用户消息发起,重生成和继续从 AI 气泡发起。只有继续保留原气泡和工具往返。 */
 export function useMessageReplay(actions: ReplayActions) {
   const replay = (mode: ReplayMode, id: string, messageId: string) => {
     actions.stopConvStream(id);
-    const messages = actions.findConversation(id)?.messages;
-    if (!messages) return;
+    const conv = actions.findConversation(id);
+    if (!conv) return;
+    const { messages } = conv;
     const index = messages.findIndex((m) => m.id === messageId);
     if (index < 0) return;
     const resume = mode === 'continue';
@@ -50,6 +45,8 @@ export function useMessageReplay(actions: ReplayActions) {
     const prompt = user.text || '';
     if (!resume && !prompt) return;
     const history = actions.toHistory(prefix);
+    // 续写重建的工具往返不属于原始历史,不能用它们凑足摘要覆盖条数。
+    const compacted = compactedForHistory(conv.compacted, history.length);
     if (resume) {
       history.push(...resumeHistory(messages[index]));
       actions.toastMsg('已重发被中断的那次请求,已完成的步骤保留');
@@ -61,6 +58,7 @@ export function useMessageReplay(actions: ReplayActions) {
       appendUser: false,
       isFirst: false,
       history,
+      ...(compacted ? { compacted } : {}),
       images: (user.images || []).map(({ path, name }) => ({ path, name, dataUri: '', error: '' })),
       files: (user.files || []).map(({ path, name, isDir }) => ({ path, name, isDir: !!isDir })),
       ...(resume ? { resumeMsgId: messageId, loopOriginal: user.text } : {}),

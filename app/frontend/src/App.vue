@@ -20,6 +20,7 @@ import type { FormAsk } from './components/FormPanel.vue';
 import { useChatStore } from './composables/useChatStore';
 import { useLocalStorage } from './composables/useLocalStorage';
 import { useConversations } from './composables/useConversations';
+import { compactedForHistory, sameHistoryPrefix } from './utils/historyCompaction';
 import { useSearch } from './composables/useSearch';
 import { useStreamRequest } from './composables/useStreamRequest';
 import { useSendQueue } from './composables/useSendQueue';
@@ -43,7 +44,6 @@ import { playAuthSound, playFormSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
 import type {
-  ChatMessage,
   CollabUsage,
   CompactRunState,
   Conversation,
@@ -729,9 +729,9 @@ const {
   openFolder,
   truncateMessages,
   deleteMsg,
+  editMsgText,
   patchMsg,
   accumulateUsage,
-  toWailsMsg,
   toHistory,
 } = useConversations({
   defaultPermission: () => settings.value.permissionMode,
@@ -876,20 +876,17 @@ const {
 /** 组装「当前实际上下文」载荷:手动压缩与上下文查看共用同一份口径,
  *  两处若各拼一套,面板显示的东西和压缩真正处理的东西就会不一致。
  *  历史里已被压缩掉的部分由 compactedCount 跳过,后端只处理剩下的部分。 */
-const contextPayload = (convId: string, conv: { messages: ChatMessage[]; compacted?: { summary: string; count: number } }) => {
+const contextPayload = (convId: string, conv: Conversation) => {
   const history = toHistory(conv.messages);
-  const prev =
-    conv.compacted && conv.compacted.count > 0
-      ? { summary: conv.compacted.summary || '', count: Math.min(conv.compacted.count, history.length) }
-      : { summary: '', count: 0 };
+  const prev = compactedForHistory(conv.compacted, history.length);
   /* 按传入的 convId 取模型,不用「当前激活对话」的 model.value:口径统一成按对话取,
    * 将来在别的对话上调用时不会串 */
   const m = modelForConv(convId);
   return {
     convId,
     history,
-    compactedSummary: prev.summary,
-    compactedCount: prev.count,
+    compactedSummary: prev?.summary || '',
+    compactedCount: prev?.count || 0,
     model: m,
     maxContextTokens: resolveContextLimit(m, settings.value.modelContexts),
   };
@@ -943,7 +940,12 @@ const compressContext = async (quality: 'quality' | 'max') => {
     throw e;
   }
   /* 覆盖条数累加:下次发送时后端按这个数字跳过已压段,与自动压缩完全同一口径 */
-  patchConv(convId, { compacted: { summary: res.summary, count: payload.compactedCount + res.coveredCount } });
+  const count = payload.compactedCount + res.coveredCount;
+  const current = conversations.value.find((c) => c.id === convId);
+  if (!current || !sameHistoryPrefix(conv.messages, current.messages, count)) {
+    throw new Error('压缩期间历史消息已变化，未应用本次摘要，请重新压缩');
+  }
+  patchConv(convId, { compacted: { summary: res.summary, count } });
   return res;
 };
 
@@ -1010,10 +1012,7 @@ const dispatchSend = (convId: string, text: string, images: PickedImage[], files
    * 截断只由后端 buildAgentMessages 做一次,避免双重截断丢历史。
    * 判定看 count 而非 summary:摘要生成失败时 count 依然有效(该段历史已丢弃)。 */
   const history = toHistory(prev?.messages || []);
-  const compacted =
-    prev?.compacted && prev.compacted.count > 0
-      ? { summary: prev.compacted.summary || '', count: Math.min(prev.compacted.count, history.length) }
-      : undefined;
+  const compacted = compactedForHistory(prev?.compacted, history.length);
   sendPrompt(convId, text, { appendUser: true, history, isFirst: !prev || prev.messages.length === 0, compacted, images, files });
 };
 
@@ -1142,15 +1141,6 @@ const doRevertToMsg = async () => {
   }
   truncateMessages(p.convId, idx + 1);
   toastMsg(codeOk ? `已回退到此回复(对话 + 工作区代码${codeInfo})` : '已回退对话到此回复(该回复没有对应的代码版本)');
-};
-
-/** 编辑消息文本(段模型:重建为单一正文段,保留其他字段) */
-const editMsgText = (convId: string, msgId: string, text: string) => {
-  patchMsg(convId, msgId, {
-    text,
-    blocks: undefined,
-    segments: [{ type: 'text', id: 'text-edited', text, open: false }],
-  });
 };
 
 // 编辑会话放在根组件，虚拟滚动卸载消息时保留草稿。

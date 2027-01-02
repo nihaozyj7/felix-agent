@@ -4,6 +4,7 @@ import type { ChatMessage, Conversation } from '../types';
 import type { WailsChatMessage, WailsUsage, WailsWorkspaceDeleteImpact } from '../wails.d';
 import { messageText } from '../utils/messageText';
 import { condenseConclusion } from '../utils/historyCondense';
+import { inHistory, sameHistoryPrefix } from '../utils/historyCompaction';
 import { nowTime, uid } from '../utils/ids';
 import { perfMark } from '../utils/perfProbe';
 
@@ -193,17 +194,28 @@ export function useConversations(opts: UseConversationsOptions) {
 
   /* ---------- 消息补丁辅助 ---------- */
 
-  /** 消息集合变化后的会话更新:compacted 覆盖条数口径失效需清空 */
+  /** 只在已压缩的历史发生变化时清空摘要。流式逐帧补丁不走这里。 */
   const changeMessages = (id: string, update: (items: ChatMessage[]) => ChatMessage[]) => {
     opts.setChat((s) => ({
       ...s,
-      conversations: s.conversations.map((c) =>
-        c.id === id ? { ...c, messages: update(c.messages), compacted: undefined } : c
-      ),
+      conversations: s.conversations.map((c) => {
+        if (c.id !== id) return c;
+        const messages = update(c.messages);
+        const compacted = c.compacted && sameHistoryPrefix(c.messages, messages, c.compacted.count)
+          ? c.compacted : undefined;
+        return { ...c, messages, compacted };
+      }),
     }));
   };
   const truncateMessages = (id: string, end: number) => changeMessages(id, (items) => items.slice(0, end));
   const deleteMsg = (id: string, msgId: string) => changeMessages(id, (items) => items.filter((m) => m.id !== msgId));
+
+  const editMsgText = (id: string, msgId: string, text: string) => changeMessages(id, (items) =>
+    items.map((m): ChatMessage => m.id !== msgId || messageText(m) === text ? m : {
+      ...m, text, blocks: undefined,
+      segments: [{ type: 'text', id: 'text-edited', text, open: false }],
+    })
+  );
 
   const patchMsg = (convId: string, msgId: string, patch: Partial<ChatMessage>) => {
     opts.setChat((s) => {
@@ -276,7 +288,7 @@ export function useConversations(opts: UseConversationsOptions) {
    *  内容层面:上一轮(最后一条用户提问起)原样,更早的 AI 气泡只留结论
    *  (见 utils/historyCondense 的 condenseConclusion)。过滤与条数口径不变,只改 content。 */
   const toHistory = (msgs: ChatMessage[]): WailsChatMessage[] => {
-    const kept = msgs.filter((m) => m.inContext !== false && Boolean(messageText(m) || (m.role === 'user' && (m.files?.length || m.images?.length))));
+    const kept = msgs.filter(inHistory);
     const keepFrom = recentKeepFrom(kept);
     return kept.map((m, i) => (i >= keepFrom ? toWailsMsg(m) : toCondensedMsg(m)));
   };
@@ -299,6 +311,7 @@ export function useConversations(opts: UseConversationsOptions) {
     openFolder,
     truncateMessages,
     deleteMsg,
+    editMsgText,
     patchMsg,
     accumulateUsage,
     toWailsMsg,

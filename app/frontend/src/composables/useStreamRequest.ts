@@ -20,6 +20,7 @@ import { playDoneSound } from '../utils/notification';
 import { outputLimitFor, resolveContextLimit } from '../utils/context';
 import { replyElapsedMs } from '../utils/duration';
 import { messagesForDisk } from '../utils/diskMessages';
+import { sameHistoryPrefix } from '../utils/historyCompaction';
 import { nowTime, short, uid } from '../utils/ids';
 import { perfMark } from '../utils/perfProbe';
 import type { WailsChatMessage, WailsStreamEvent, WailsUsage } from '../wails.d';
@@ -212,7 +213,8 @@ export function useStreamRequest(opts: UseStreamRequestOptions) {
       return;
     }
     /* 最后活动时刻(历史栏分组按它倒序):发一轮消息就刷新,不必等 done */
-    patchConv(convId, { updatedAt: Date.now() });
+    // 继续会改写原气泡。若摘要已覆盖到该气泡,本次不能复用,后续也不能再用。
+    patchConv(convId, { updatedAt: Date.now(), ...(resumeMsgId && !compacted ? { compacted: undefined } : {}) });
     /* 当前对话的思考强度:对话未手动设置过时跟随「新对话默认思考强度」 */
     const convTh = normalizeThinking(chat.value.conversations.find((c) => c.id === convId)?.thinking);
     const thinking = convTh ?? settings.value.defaultThinking;
@@ -275,7 +277,8 @@ export function useStreamRequest(opts: UseStreamRequestOptions) {
 
     /* 显式告知消息列表:把这条 AI 气泡对齐到视口顶部(回复自上而下生长) */
     requestAlign(aiMsgId);
-    if (chat.value.conversations.find(c => c.id === convId)?.loopMode) void flushNow({ force: true });
+    const requestConv = chat.value.conversations.find(c => c.id === convId);
+    if (requestConv?.loopMode) void flushNow({ force: true });
 
     const requestId = uid();
     /* 本次请求使用的模型 = **目标对话自己的**模型,不是当前激活对话的:
@@ -626,9 +629,11 @@ export function useStreamRequest(opts: UseStreamRequestOptions) {
             /* 同一任务内可能多次压缩:摘要为空(生成失败 / 仅清理工具结果)时的回退
              * 必须取对话当前已生效的摘要,不能用请求开始时的 compacted 快照 ——
              * 否则上一次压缩刚写回的摘要会被更旧的版本盖掉(过期摘要回退)。 */
-            const latest = chat.value.conversations.find((c) => c.id === convId)?.compacted?.summary;
+            const current = chat.value.conversations.find((c) => c.id === convId);
+            // 流式期间仍可编辑或删除消息,不能用旧请求的压缩结果覆盖变更后的历史。
+            if (!requestConv || !current || !sameHistoryPrefix(requestConv.messages, current.messages, compactedCount)) break;
             patchConv(convId, {
-              compacted: { summary: ev.summary || latest || '', count: compactedCount },
+              compacted: { summary: ev.summary || current.compacted?.summary || '', count: compactedCount },
             });
           }
           break;
