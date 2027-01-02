@@ -29,6 +29,7 @@ const props = defineProps<{
   mode: HistoryMode;
   /** 临时工作区根目录(%AppData%\Felix\workspace),用于区分临时工作区与用户打开的文件夹;空 = 未知 */
   workspaceRoot?: string;
+  groupCreated?: Record<string, number>;
   /** 保留空分组(设置项):开启后项目组的对话被删空时该组仍保留,可手动移除 */
   keepEmptyGroups?: boolean;
   /** 设置是否已从后端加载完成。加载完成前 keepEmptyGroups 只是默认值 false,
@@ -118,7 +119,7 @@ const layoutStructure = computed<SidebarLayout>(() => {
     ids: convs.filter((c) => !c.pinned && c.group === g).map((c) => c.id),
   })).filter((x) => x.ids.length > 0);
 
-  /* 分组模式:按工作区归类成「项目」,组内/组间都按最新活动时刻倒序 */
+  /* 分组模式:按工作区归类成「项目」,组内按最新活动时刻倒序 */
   const byId = new Map(convs.map((c) => [c.id, c]));
   const map = new Map<string, ProjectGroupBase>();
   for (const c of convs) {
@@ -141,15 +142,7 @@ const layoutStructure = computed<SidebarLayout>(() => {
       return convSortKey(b) - convSortKey(a) || idCreatedAt(ib) - idCreatedAt(ia);
     });
   }
-  const newestOf = (g: ProjectGroupBase) => {
-    if (!g.ids.length) return 0;
-    const c = byId.get(g.ids[0]);
-    return c ? convSortKey(c) : 0;
-  };
-  const groups = [...map.values()].sort((a, b) => {
-    if (a.temp !== b.temp) return a.temp ? -1 : 1;
-    return newestOf(b) - newestOf(a);
-  });
+  const groups = [...map.values()];
   layoutCache = { pinned, timeGroups, groups };
   return layoutCache;
 });
@@ -247,22 +240,23 @@ const removeEmptyGroup = (g: ProjectGroup) => {
 };
 
 const projectGroups = computed<ProjectGroup[]>(() => {
-  const real = layoutStructure.value.groups.map((g) => ({
+  const real: ProjectGroup[] = layoutStructure.value.groups.map((g) => ({
     key: g.key,
     title: g.title,
     path: g.path,
     temp: g.temp,
     items: g.ids.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c),
   }));
-  if (!props.keepEmptyGroups || !keptGroups.value.length) return real;
-  const have = new Set(real.map((g) => g.key));
-  /* 空分组排在所有有对话的组之后:它们没有「最近活动时刻」可参与排序 */
-  return [
-    ...real,
-    ...keptGroups.value
-      .filter((g) => !have.has(g.key))
-      .map((g) => ({ key: g.key, title: g.title, path: g.path, temp: false, items: [] as Conversation[] })),
-  ];
+  if (props.keepEmptyGroups) {
+    const have = new Set(real.map(g => g.key));
+    for (const g of keptGroups.value) {
+      if (!have.has(g.key)) real.push({ ...g, temp: false, items: [] });
+    }
+  }
+  // 临时对话仍固定在前，保留的空项目与普通项目一起排序。
+  const times = props.groupCreated ?? {};
+  return real.sort((a, b) => Number(b.temp) - Number(a.temp)
+    || (times[b.key] ?? 0) - (times[a.key] ?? 0) || a.key.localeCompare(b.key));
 });
 
 /** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */

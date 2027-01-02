@@ -1287,9 +1287,39 @@ const saveBatchFolder = async (group: string, paths: string[]): Promise<void> =>
 };
 
 
+// 访问记录与分组创建时间分开保存：打开旧对话只更新欢迎页。
+const [recentPaths, setRecentPaths] = useLocalStorage<string[]>('wrc-recent-workspaces', []);
+watch([workspaceRoot, activeId, () => active.value?.workspace], ([root, , path]) => {
+  if (!root || !path || isTempWorkspace(path, root) || recentPaths.value[0] === path) return;
+  const key = normPath(path);
+  setRecentPaths([path, ...recentPaths.value.filter(p => normPath(p) !== key)].slice(0, 30));
+}, { immediate: true });
+
+// 侧栏收起时也要记录。只在对话或归属改变时扫描，删除不回退时间。
+const [groupCreated, setGroupCreated] = useLocalStorage<Record<string, number>>('wrc-group-latest-created', {});
+watch([workspaceRoot, () => JSON.stringify(conversations.value.map(c => [c.id, c.workspace]))], ([root]) => {
+  if (!root) return;
+  let next: Record<string, number> | undefined;
+  for (const c of conversations.value) {
+    const path = c.workspace || '';
+    if (isTempWorkspace(path, root)) continue;
+    const key = normPath(path);
+    const created = Number(/^id-(\d+)/.exec(c.id)?.[1] ?? 0);
+    if (created > ((next ?? groupCreated.value)[key] ?? 0)) {
+      next ??= { ...groupCreated.value };
+      next[key] = created;
+    }
+  }
+  if (next) setGroupCreated(next);
+}, { immediate: true });
+
 const recentProjects = computed(() => {
   if (!workspaceRoot.value) return [];
   const paths = new Map<string, string>();
+  for (const path of recentPaths.value) {
+    if (!isTempWorkspace(path, workspaceRoot.value)) paths.set(normPath(path), path);
+  }
+  // 旧版未记录访问历史，用现存对话补齐。
   for (const c of [...conversations.value].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))) {
     const path = c.workspace;
     if (!path || isTempWorkspace(path, workspaceRoot.value)) continue;
@@ -1507,6 +1537,7 @@ const toggleTheme = () =>
   <div class="relative flex-1 flex min-h-0">
     <template v-if="!sidebarCollapsed">
       <Sidebar
+        :group-created="groupCreated"
         :conversations="conversations"
         :active-id="activeId"
         :waitingIds="waitingConvIds"
