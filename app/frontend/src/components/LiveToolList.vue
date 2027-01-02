@@ -37,9 +37,11 @@ watchEffect(clean => {
   const timer = window.setInterval(() => now.value = Date.now(), 1000);
   clean(() => clearInterval(timer));
 });
-function duration(s: Tool) {
+function duration(s: Tool, pending: boolean) {
   const running = s.status === 'running';
-  return toolDuration(running && s.ts ? now.value - s.ts : s.durMs, running);
+  const ms = running && s.ts ? now.value - s.ts : s.durMs;
+  // 接收参数期间不重复提示「执行中」，超过一秒仍显示计时。
+  return pending && (!ms || ms < 1000) ? '' : toolDuration(ms, running);
 }
 </script>
 
@@ -48,19 +50,21 @@ function duration(s: Tool) {
     <div v-for="r in rows" :key="r.s.id" class="live-row">
       <div class="min-w-0 min-h-0">
         <button type="button"
-          class="live-action relative flex w-fit max-w-full h-8 items-center gap-2.5 pl-[25px] pr-2 rounded-ctrl hover:bg-hover-overlay cursor-pointer tabular-nums text-left whitespace-nowrap"
+          class="live-action flex w-fit max-w-full h-7 items-center gap-2 pl-6 pr-2 rounded-ctrl hover:bg-hover-overlay cursor-pointer tabular-nums text-left whitespace-nowrap"
           :class="{ running: r.s.status === 'running' }" :aria-expanded="selected === r.s.id"
           :title="r.hint" @click="selected = selected === r.s.id ? undefined : r.s.id">
-          <component :is="r.icon" class="size-[15px] shrink-0" />
-          <span class="shrink-0 truncate max-w-[min(9em,23%)] text-[13px]" :title="r.label">{{ r.name }}</span>
-          <span v-if="r.target" class="truncate max-w-[20em] text-text text-sm" dir="auto">{{ r.target }}</span>
-          <span v-else-if="r.pending" class="w-16 h-2 rounded-xs bg-active-bg" aria-label="正在接收参数" />
+          <component :is="r.icon" class="size-3.5 shrink-0 stroke-[3.09]" />
+          <span class="flex items-center min-w-0 gap-2 overflow-hidden text-[13px]" :class="{ 'tool-highlight': r.s.status === 'running' }">
+            <span class="shrink-0 truncate max-w-[min(9em,100%)]" :title="r.label">{{ r.name }}</span>
+            <span v-if="r.target" class="live-target truncate max-w-[20em]" dir="auto">{{ r.target }}</span>
+            <span v-else-if="r.pending" class="truncate">接收参数…</span>
+          </span>
           <span v-if="r.status" class="text-error shrink-0">{{ r.status }}</span>
           <span v-else-if="r.diff" class="shrink-0" title="本次编辑新增和删除的行数">
             <span class="text-success">+{{ r.diff.added }}</span> <span class="text-error">−{{ r.diff.removed }}</span>
           </span>
           <span v-else-if="r.meta" class="shrink-0 truncate max-w-[32%]" :title="r.meta">{{ r.meta }}</span>
-          <span v-if="r.s.status === 'running' || r.s.durMs != null" class="shrink-0" :class="{ 'text-text-secondary/80': r.s.status !== 'running' }">{{ duration(r.s) }}</span>
+          <span class="live-time shrink-0 empty:hidden">{{ duration(r.s, r.pending) }}</span>
         </button>
         <ToolStep v-if="selected === r.s.id" :seg="r.s" compact headless />
       </div>
@@ -69,19 +73,11 @@ function duration(s: Tool) {
 </template>
 
 <style scoped>
-.live-action.running {
-  color: var(--status);
-  background-image: linear-gradient(90deg, var(--active-bg), transparent);
-}
-.live-action.running::before {
-  content: '';
-  position: absolute;
-  left: 10px;
-  width: 2px;
-  height: 17px;
-  border-radius: var(--xs-radius);
-  background: currentColor;
-}
+.live-action:not(.running) .live-target { color: var(--text); }
+.live-action.running { color: var(--status); }
+.live-time { font-size: 11px; }
+.live-action:not(.running) .live-time { color: color-mix(in srgb, var(--text-secondary) 85%, transparent); }
+.live-time::before { content: '·'; margin-right: 8px; }
 /* 新旧行同时伸缩，整体高度随两批行数之差连续变化。已打开的行复用原节点。 */
 .live-row { display: grid; grid-template-rows: 1fr; }
 .batch-enter-active, .batch-leave-active {

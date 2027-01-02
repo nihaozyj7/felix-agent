@@ -1210,15 +1210,6 @@
   .round-work-hint {
     @apply self-start text-sm text-text-secondary select-none;
   }
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    .round-work-hint {
-      background: linear-gradient(90deg, var(--text-secondary) 42%, var(--text) 50%, var(--text-secondary) 58%);
-      background-size: 200% 100%;
-      background-clip: text;
-      color: transparent;
-      animation: tool-text-shimmer 2.8s linear infinite;
-    }
-  }
   .round-body-main {
     @apply block min-w-0;
   }
@@ -1244,13 +1235,12 @@
     @apply flex items-center gap-1.5 min-w-0 py-1 rounded-md text-[11.5px] text-text-secondary select-none cursor-pointer;
     transition: background 150ms var(--ease-out-soft), color 150ms var(--ease-out-soft);
   }
-  /* 工具条只占内容宽，状态点与上方思考灯泡居中对齐。 */
+  /* 工具条只占内容宽，图标与上方思考灯泡居中对齐。 */
   .round-block > .round-tools {
     @apply w-fit max-w-full pl-1 pr-1.5 text-xs leading-[17px] whitespace-nowrap;
   }
   .round-block > .round-tools .round-tools-live-text {
-    @apply text-sm font-medium leading-[17px];
-    flex: 0 1 auto;
+    @apply ml-1 text-[13px] font-medium leading-[17px];
   }
   .round-block > .round-detail > .process-steps {
     margin-left: 10px;
@@ -1331,54 +1321,20 @@
    * (垂直中心比工具名低 1px),墨迹也比 14px 时更靠右不对称。 */
   .round-tools-icon { @apply w-3.5 h-3.5 flex-none opacity-80; stroke-width: 3.09; }
   .round-tools-icon svg { width: 14px; height: 14px; stroke-width: 3.09; }
-  .round-tool-strip {
-    @apply flex items-center justify-end overflow-hidden whitespace-nowrap min-w-0;
-    column-gap: 16px;
-    mask-image: linear-gradient(to right, transparent, black var(--edge));
-  }
-  .round-tool-chip,
-  .round-tool-strip + .round-tools-live {
-    position: relative;
-    right: var(--tool-slack, 0px);
-  }
-  .round-tool-chip {
-    @apply flex-none;
-    max-width: min(12em, 100%);
-  }
-  .chip-label {
-    @apply block truncate;
-    transition: color 260ms ease;
-  }
-  .round-tool-chip.failed .chip-label { color: var(--error); }
-  .round-tool-chip.stripped { visibility: hidden; }
-  .round-tool-chip::before {
-    content: '·';
-    position: absolute;
-    right: 100%;
-    width: 16px;
-    text-align: center;
-    opacity: .4;
-  }
-  .round-tool-chip.running .chip-label,
-  .round-tools-live-text {
-    background-image: linear-gradient(
-      90deg,
-      var(--status) 0%,
-      var(--status) 46%,
-      color-mix(in srgb, var(--status) 20%, #ffffff) 50%,
-      var(--status) 54%,
-      var(--status) 100%
-    );
-    /* 背景做成两倍宽:亮带之外的时间仍是实色主色,文字不会闪烁或半透明。
-     * 必须 repeat-x:no-repeat 时背景图一旦移出元素边界,露出的那一段没有底色,
-     * 而字色已被设为透明 → 文字会整段凭空消失(实测深色主题下「思考中」只剩半个字)。
-     * 重复的接缝两端都是实色主色,看不出拼接。 */
-    background-size: 200% 100%;
-    background-repeat: repeat-x;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: tool-text-shimmer 1.6s linear infinite;
+  /* 一条光带扫过动作与对象，不给整行铺底；高对比度和减少动态效果时保留实色。 */
+  .tool-highlight { color: var(--status); }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .tool-highlight {
+      background-image: linear-gradient(90deg, var(--status) 41%, var(--text-button-hover) 50%, var(--status) 59%);
+      background-size: 200% 100%;
+      background-repeat: repeat-x;
+      background-clip: text;
+      color: transparent;
+      animation: tool-text-shimmer 1.8s linear infinite;
+    }
+    [data-theme="light"] .tool-highlight {
+      background-image: linear-gradient(90deg, var(--status) 41%, var(--active-border) 50%, var(--status) 59%);
+    }
   }
 
   /* 减少动效时过程折叠 / 块内详情都直接切换(不淡入淡出;收起的高度过渡同时失效,
@@ -1395,41 +1351,6 @@
       transition: none;
     }
   }
-  /* 用户偏好减少动效时退回纯主色静态文字(不能只停动画:停在某一帧会留下半截渐变) */
-  @media (prefers-reduced-motion: reduce) {
-    .round-tool-chip.running .chip-label,
-    .round-tools-live-text {
-      animation: none;
-      background-image: none;
-      -webkit-background-clip: border-box;
-      background-clip: border-box;
-      color: var(--status);
-    }
-  }
-  /* 可见的首项和已收起的条目都不带前导中点。 */
-  .round-tool-chip.first-visible::before,
-  .round-tool-chip.stripped::before {
-    content: none;
-  }
-  /* 工具调用条尾部的实时执行态(思考中 / 等待响应):跟随工具条之后,不占整行。
-   * 文案主色高亮 + shimmer 扫光(与运行中的工具名同一套语言,一眼区分「已成灰的那些」),
-   * 不带任何加载图形。 */
-  .round-tools-live {
-    @apply flex-none inline-flex items-center text-[10.5px] whitespace-nowrap;
-    color: var(--status);
-    /* 行盒高固定为字号:文字的垂直中心可预期(不受祖先 line-height 影响) */
-    line-height: 1;
-    margin-left: -6px;
-  }
-  .round-tools-live.no-sep { margin-left: 0; }
-  .round-tools-live::before {
-    content: '·';
-    width: 16px;
-    text-align: center;
-    opacity: .4;
-  }
-  .round-tools-live.no-sep::before { content: none; }
-  .round-tools-live-text { @apply flex-none; }
   .round-tools-meta {
     @apply truncate text-[10.5px] opacity-80 tabular-nums whitespace-nowrap;
   }
@@ -2437,11 +2358,10 @@
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(-4px); }
 }
-@property --edge { syntax: "<length>"; inherits: false; initial-value: 0px; }
-/* 运行态文字的 shimmer 光带(由 .round-tool-chip.running / .round-tools-live-text 引用)
+/* 运行态文字的 shimmer 光带(工具活动、等待与思考共用)
  * 背景宽 200%、亮带居中,背景位置从 120% 走到 -20%:两端亮带都停在文字盒之外,
  * 循环回转时不会闪一下;全程 linear,读作"持续在处理"。
- * 1.6s 里亮带只掠过一次,之后回到纯主色 —— 是「间歇扫光」而不是一直高亮。 */
+ * 每次循环里亮带只掠过一次,之后回到纯主色。 */
 @keyframes tool-text-shimmer {
   from { background-position: 120% 0; }
   to { background-position: -20% 0; }

@@ -12,7 +12,7 @@ import {
   growHeight,
   shrinkHeight,
 } from '../utils/layoutMorph';
-import { AlertIcon, CheckIcon, StepChevronIcon } from './icons';
+import { AlertIcon, CheckIcon, StepChevronIcon, ToolIcon } from './icons';
 import FinalAnswer from './FinalAnswer.vue';
 import ProcessStatus from './ProcessStatus.vue';
 import ThinkingStep from './ThinkingStep.vue';
@@ -59,6 +59,11 @@ const props = defineProps<{
 
 /** 正文段(一轮通常一段;多段时按段序依次渲染) */
 const bodySegs = computed(() => props.bodySegs);
+// 播放视图的 open 包含尚未播完的旧段，光标只跟随数据层末尾的正文。
+const cursorId = computed(() => {
+  const last = props.segs[props.segs.length - 1];
+  return props.streaming && last?.type === 'text' ? last.id : undefined;
+});
 /** 思考段(数据层:整段文本,用于「已结束的思考」合并成一枚灯泡)。
  *  只算有可见内容的段:模型常以 U+200B 之类不可见字符作空思考占位,
  *  trim() 判不掉,会把空思考计进段数、渲染成空灯泡。 */
@@ -302,10 +307,16 @@ const batch = computed(() => {
 const interrupted = computed(() => toolSegs.value.some(s => s.status === 'interrupted'));
 const activity = computed(() => {
   if (!props.streaming) return '';
+  // 实时列表里已经高亮了具体动作；只有展开历史后才在标题里复述。
   const active = batch.value.filter(s => s.status === 'running');
+  if (active.length && !open.value) return '';
   if (active.length > 1) return `正在执行 ${active.length} 项操作`;
   const s = active[0];
-  if (!s) return liveState.value === 'thinking' ? '思考中' : liveState.value ? '等待响应' : '';
+  if (!s) {
+    const last = props.segs[props.segs.length - 1];
+    if (last?.type === 'think' && last.open) return '思考中';
+    return last?.type === 'text' && last.open ? '' : '等待响应';
+  }
   const label = s.label || toolLabel(s.tool);
   return /^(读取|编辑|写入|搜索|执行|列出|读图|等待|加载|压缩|派出|重试|向你|展示)/.test(label)
     ? `正在${label}` : `正在调用 ${label}`;
@@ -331,21 +342,8 @@ const state = computed<ProcessState>(() => {
   return 'output';
 });
 
-/** 工具调用条尾部的实时执行态(流式中才有),让用户知道模型此刻在等什么:
- *  - thinking:最后活动的段是思考段 → 模型正在思考
- *  - waiting :没有任何段在进行(段都闭合、新段还没到) → 正在等待下一次响应
- *  - null    :工具执行中(工具条自身那条带下划线)或正文正在输出(正文有流式光标),都不需要额外提示 */
-const liveState = computed<'thinking' | 'waiting' | null>(() => {
-  if (!props.streaming) return null;
-  if (props.segs.length === 0) return 'waiting';
-  const s = runningSeg.value;
-  if (!s) return 'waiting';
-  if (s.type === 'think') return 'thinking';
-  return null;
-});
-
 /** 执行态行(等待 / 思考中 / 工具执行中 / 输出中)是否显示:
- * 本块已有工具调用时一律由工具调用条自己表达执行态(运行中下划线 + 思考中/等待响应文案),
+ * 本块已有工具调用时一律由工具调用条自己表达执行态(运行行高光 + 思考中/等待响应文案),
  * 不再额外占一行;本块已有正文时正文本身就在流式增长,也不需要;
  * 其余情况(还没有任何内容可看)必须给出一行状态,否则气泡内容区会整片空白。 */
 const showStatus = computed(() => {
@@ -471,6 +469,7 @@ onBeforeUnmount(detachStick);
           :key="b.id"
           :seg="b"
           :pk="`rb-${b.id}`"
+          :show-cursor="cursorId === b.id"
           plain
           :conv-id="convId"
         />
@@ -500,22 +499,20 @@ onBeforeUnmount(detachStick);
       :class="{ open, 'is-stuck': stuck }"
       role="button"
       :aria-expanded="open"
+      :title="open ? '收起调用记录' : '查看全部调用记录'"
       tabindex="0"
       @click="toggle"
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
       <span class="round-tools-icon flex items-center justify-center" aria-hidden="true">
-        <span v-if="activity" class="size-[7px] rounded-full bg-status" />
+        <ToolIcon v-if="streaming" />
         <AlertIcon v-else-if="failedCount || interrupted" :class="{ 'text-error': failedCount }" />
         <CheckIcon v-else />
       </span>
-      <template v-if="activity">
-        <span class="round-tools-live-text truncate" :title="activity">{{ activity }}</span>
-        <span class="ml-1 shrink-0 tabular-nums">本轮 {{ batch.length }} 次</span>
-        <span class="truncate" :title="`本块共 ${toolSegs.length} 次调用`">· {{ open ? '收起记录' : '全部记录' }}</span>
-      </template>
-      <span v-else class="shrink-0 tabular-nums">{{ toolSegs.length }} 次调用</span>
+      <span v-if="streaming && !open && batch.length < toolSegs.length" class="truncate tabular-nums">本轮 {{ batch.length }} 次 · 共 {{ toolSegs.length }} 次调用</span>
+      <span v-else class="truncate tabular-nums">{{ toolSegs.length }} 次调用</span>
+      <span v-if="activity" class="tool-highlight round-tools-live-text truncate" :title="activity">{{ activity }}</span>
       <span v-if="failedCount" class="shrink-0 text-error">· {{ failedCount }} 次失败</span>
       <span v-if="interrupted" class="shrink-0">· 已中断</span>
       <StepChevronIcon class="round-tools-chevron" :class="{ 'is-open': open }" />

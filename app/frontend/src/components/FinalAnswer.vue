@@ -7,6 +7,8 @@ import { PhotoGroup, MdBlocks, useFileActions } from '../fileViewer';
 const props = defineProps<{
   seg: Extract<Seg, { type: 'text' }>;
   pk: string;
+  /** 播放视图可能还在追赶正文，但工具已经开始，此时不再绘制光标。 */
+  showCursor: boolean;
   /** 对话 id:正文里写的本地图片路径要按它解析工作区(见 MdBlocks 的 LocalImage) */
   convId?: string;
   /** 嵌在「回复卡片」内:不要自带气泡外壳(背景/边框/内边距由卡片提供) */
@@ -17,6 +19,7 @@ const props = defineProps<{
  * 外层「回复卡片」提供背景与内边距时传 plain(去掉自带气泡外壳);
  * 过程弹层里仍用自带外壳的气泡。 */
 const streaming = computed(() => props.seg.open);
+const cursor = computed(() => props.showCursor && streaming.value);
 const blocks = computed(() => chatBlocks(props.seg.text));
 
 /* ---------- 超长正文折叠 ----------
@@ -89,13 +92,13 @@ function toggleFold(): void {
       <template v-for="(b, bi) in shown" :key="bi">
         <PhotoGroup :key="convId" v-if="b.photos" :photos="b.photos" :conv-id="convId" :pending="streaming && bi === shown.length - 1" @open="preview(bi, $event)" @path="actions.preview($event)" />
         <MdBlocks v-else
-        :html="b.html()"
-        :streaming="streaming"
-        :cursor-at-end="streaming && bi === shown.length - 1"
-        :conv-id="convId"
-      />
+          :html="b.html()"
+          :streaming="streaming"
+          :cursor-at-end="cursor && bi === shown.length - 1"
+          :conv-id="convId"
+        />
       </template>
-      <span v-if="streaming && blocks.length === 0" class="stream-cursor" />
+      <span v-if="cursor && blocks.length === 0" class="stream-cursor" />
       <!-- 超长正文的折叠条:说明还剩多少没展开,一键展开/收起(内容不删) -->
       <div v-if="foldable" class="fold-bar">
         <button type="button" class="fold-toggle" @click="toggleFold">
