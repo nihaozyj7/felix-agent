@@ -128,7 +128,7 @@ func (s *mobileWebServer) start(a *App, token string, preferredPort int) (int, e
 			return
 		}
 		if !auth(r) {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			http.Error(w, "访问链接不完整或已失效，请在电脑端 Felix 的设置 → 系统中重新扫码。", http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

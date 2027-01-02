@@ -2092,16 +2092,13 @@
   .setting-ctrl.wide { @apply flex-1 max-w-[340px] min-w-0; }
   .setting-ctrl.wide .qs-input { @apply flex-1 min-w-0; }
   .setting-ctrl .field-err { border-color: var(--error) !important; }
-  /* 手机局域网访问链接:长串口令要能换行,不能把设置行撑破 */
+  .setting-ctrl.mobile-web-actions { @apply min-w-0 max-w-[62%]; }
+  .mobile-web-actions button { @apply shrink-0; }
   .mobile-web-url {
-    @apply font-mono text-text-secondary rounded-xs px-2 py-1 max-w-[300px];
+    @apply min-w-0 truncate font-mono text-text-secondary rounded-xs px-2 py-1 max-w-[300px];
     font-size: 0.85em;
-    overflow-wrap: anywhere;
     user-select: all;
   }
-  /* 备用地址:多条时竖着排,右对齐贴齐主行 */
-  .setting-ctrl.mobile-web-alt { @apply flex-col items-end gap-1; }
-  .mobile-web-alt-row { @apply flex items-center gap-2; }
   .slider-val { @apply font-mono text-text-secondary w-9 text-right; font-size: 0.85em; }
   .slider-val-wide { @apply w-auto min-w-[44px]; }
   /* 协同 agent 上限滑杆:0(关闭)~满档逐档刻度,刻度标签按档位定位到滑块中心(两端各让 9px = 半个滑块宽) */
@@ -2553,6 +2550,3 @@ input[type="range"]::-webkit-slider-thumb {
 .ctx-bar-ok {
   background-image: var(--accent-grad);
 }
-
-
-

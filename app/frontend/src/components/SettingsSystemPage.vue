@@ -4,6 +4,8 @@
  * 手机访问的开关走宿主回调(要起/停服务并换口令),状态展示只在打开本页时拉取一次。
  */
 import { ref } from 'vue';
+import QrcodeVue from 'qrcode.vue';
+const qrLink = ref('');
 import type { MobileWebStatus, Settings } from '../types';
 import SettingsGroup from './SettingsGroup.vue';
 import { FileIcon, PhoneIcon, SpeedIcon } from './icons';
@@ -29,6 +31,7 @@ const { set } = useSettingsChange(props);
 const mobileWebURLs = ref<string[]>([]);
 const mobileWebWarning = ref('');
 function applyMobileWebStatus(st: MobileWebStatus) {
+  qrLink.value = '';
   mobileWebURLs.value = st.urls ?? [];
   mobileWebWarning.value = st.warning ?? '';
 }
@@ -45,7 +48,8 @@ async function toggleMobileWeb() {
      * (拆成两次 set 会让「已开启 + 旧口令」短暂落盘) */
     const link = enabled ? st.urls[0] || '' : '';
     const token = link ? new URL(link).searchParams.get('token') || '' : '';
-    const next = { ...props.draft, mobileWebEnabled: enabled, mobileWebToken: token };
+    const next = { ...props.draft, mobileWebEnabled: enabled, mobileWebToken: token,
+      mobileWebPort: link ? Number(new URL(link).port || 80) : props.draft.mobileWebPort };
     await props.onChange(next, 'now');
     applyMobileWebStatus(enabled ? st : { urls: [], warning: '' });
   } catch (e) { props.showToast(errText(e), false); }
@@ -96,22 +100,20 @@ const createPrompts = async () => {
         <div class="setting-label">手机局域网访问<small>开启后，同一局域网内的设备可访问对话。请勿分享带口令的链接。</small></div>
         <div class="setting-ctrl"><button type="button" class="btn-outline" @click="toggleMobileWeb">{{ draft.mobileWebEnabled ? '关闭服务' : '开启服务' }}</button></div>
       </div>
-      <div v-if="draft.mobileWebEnabled" class="setting-row">
-        <div class="setting-label">手机访问链接<small>关闭服务后再开启会更换口令</small></div>
-        <div class="setting-ctrl">
-          <code class="mobile-web-url">{{ mobileWebURLs[0] || '' }}</code>
-          <button type="button" class="btn-outline small" :disabled="!mobileWebURLs.length" @click="copyMobileWebURL(0)">复制</button>
-        </div>
-      </div>
-      <div v-if="draft.mobileWebEnabled && mobileWebURLs.length > 1" class="setting-row">
-        <div class="setting-label">备用地址<small>首选地址无法打开时，可尝试其他网卡的地址</small></div>
-        <div class="setting-ctrl mobile-web-alt">
-          <div v-for="(u, i) in mobileWebURLs.slice(1)" :key="u" class="mobile-web-alt-row">
-            <code class="mobile-web-url">{{ u }}</code>
-            <button type="button" class="btn-outline small" @click="copyMobileWebURL(i + 1)">复制</button>
+      <template v-if="draft.mobileWebEnabled">
+        <div v-for="(link, i) in mobileWebURLs" :key="link" class="setting-row">
+          <div class="setting-label">{{ i ? '备用地址' : '手机访问链接' }}<small>{{ i ? '首选地址无法打开时尝试' : '关闭后再开启会更换口令' }}</small></div>
+          <div class="setting-ctrl mobile-web-actions">
+            <code class="mobile-web-url">{{ link }}</code>
+            <button type="button" class="btn-outline small" @click="copyMobileWebURL(i)">复制</button>
+            <button type="button" class="btn-outline small" :aria-expanded="qrLink === link" @click="qrLink = qrLink === link ? '' : link">{{ qrLink === link ? '收起' : '扫码' }}</button>
           </div>
         </div>
-      </div>
+        <div v-if="qrLink" class="flex flex-col items-center gap-2 py-3 text-text-secondary">
+          <QrcodeVue :value="qrLink" :size="192" :margin="4" render-as="svg" />
+          <span>手机连接同一局域网，扫码后用系统浏览器打开。请勿分享二维码。</span>
+        </div>
+      </template>
       <div v-if="draft.mobileWebEnabled && mobileWebWarning" class="setting-row">
         <div class="setting-label">防火墙<small class="text-error">{{ mobileWebWarning }}</small></div>
         <div class="setting-ctrl"><button type="button" class="btn-outline small" @click="retryMobileWebFirewall">重新放行</button></div>
