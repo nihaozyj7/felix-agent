@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import type { ProcessState, ProcessStep, Seg } from '../types';
+import type { ProcessState, Seg } from '../types';
 import { SHOW_FILES_TOOL, pickLiveThink, runningSegment } from '../streamModel';
 import { hasVisibleText } from '../utils/visibleText';
 import { toolLabel } from '../utils/toolNames';
@@ -28,13 +28,8 @@ type ThinkSeg = Extract<Seg, { type: 'think' }>;
  * 本块没有工具调用时,概览行整行都不显示(不显示「N 段思考」之类的占位);正文行与
  * 概览行也都不显示耗时/tok/s——实时总耗时由气泡右下角外侧的统一位置承担。
  *
- * 思考过程:正在思考时展开的卡片落在气泡最下方,思考结束即收成正文前的一枚灯泡,
- * 它浮在正文首行左侧、与正文第一行同排(点开在原位展开全文);点击工具调用条所在行
- * → 在该轮下方内联展开本块过程详情(思考段 + 工具调用,按发生顺序逐条;思考段默认收起成一行头部)。
- * 块尾那张思考卡片只在折叠态出现:展开后详情区已经按发生顺序排好,再挂一份会把时间
- * 顺序打乱(夹在工具条与详情区之间)。
- * 展开区用 v-if 挂载、detailSteps 是懒求值的 computed,未展开时不渲染也不构建
- * 任何步骤节点——多轮长对话的气泡渲染压力主要来自这些隐藏步骤。
+ * 实时思考单独放在工具区上方。已结束的首段思考收成灯泡，其余段落独立折叠。
+ * 工具记录只在展开时挂载，不控制思考的展示或收起。
  */
 const props = defineProps<{
   /** 本轮正文段(播放视图:分批播放时文本按播放进度截断) */
@@ -62,7 +57,7 @@ const cursorId = computed(() => {
   const last = props.segs[props.segs.length - 1];
   return props.streaming && last?.type === 'text' ? last.id : undefined;
 });
-/** 思考段(数据层:整段文本,用于「已结束的思考」合并成一枚灯泡)。
+/** 思考段(数据层:整段文本)。
  *  只算有可见内容的段:模型常以 U+200B 之类不可见字符作空思考占位,
  *  trim() 判不掉,会把空思考计进段数、渲染成空灯泡。 */
 const thinkSegs = computed<ThinkSeg[]>(() =>
@@ -76,13 +71,6 @@ const thinkViewSegs = computed<ThinkSeg[]>(() =>
   (props.thinkView ?? []).filter((s): s is ThinkSeg => s.type === 'think')
 );
 
-/* ---------- 思考过程:进行中就地展开,结束后收成一枚灯泡 ----------
- * 时间顺序永远是「思考 → 正文 → 工具调用」(模型串行执行),所以思考在气泡里只有一个稳定位置:
- *  - 正在思考(流式中最后一段思考还开着):展开的卡片落在气泡最下方——此刻它就是最新发生的动作,
- *    跟着它往下长,时间顺序一眼可读;
- *  - 思考结束(开始吐正文):卡片自动收起,变成本块正文首行左侧的一枚灯泡图标——它浮动在
- *    首行左侧、与正文第一行同排,不额外占一行(点开才在原位展开全文)。
- * 一块通常只有一段正文,块内的多段思考合并成同一枚灯泡,不让气泡被一列灯泡切碎。 */
 /** 正在思考的那一段(思考结束或回复结束即变空)。
  *  判定收口在 streamModel.pickLiveThink:「本块数据层里最后到达的段就是这段思考」,
  *  正文取播放视图的截断文本(逐字流入)。只按播放视图的 open 判断会让上一段思考的卡片
@@ -90,36 +78,17 @@ const thinkViewSegs = computed<ThinkSeg[]>(() =>
 const liveThink = computed<ThinkSeg | undefined>(() =>
   props.streaming ? pickLiveThink(props.segs, thinkViewSegs.value) : undefined
 );
-/** 已结束的思考:合并成一份文本,交给正文前的那枚灯泡。
- *  按 id(而不是对象引用)排除进行中的那段——它来自播放视图,与数据层不是同一个对象。 */
-const doneThinkText = computed(() =>
-  thinkSegs.value
-    .filter((s) => s.id !== liveThink.value?.id)
-    .map((s) => s.text.trim())
-    .filter(Boolean)
-    .join('\n\n')
-);
-/** 正文本块没有正文时,顶在正文位置的那段思考摘要:**只取本块第一段已结束的思考**。
- *
- *  不能沿用 doneThinkText(全部已结束思考拼接):本块会把「没有正文的轮次」并在一起
- *  (见 MessageItem 的切块规则),于是块里常有「思考 → 工具 → 思考 → 工具 …」好几段思考。
- *  全拼进来时,顶上那行摘要里塞的是所有轮次的推理(几万字),而工具条展开详情里这些思考
- *  又逐条列着 —— 读起来就是「工具调用栏里的思考被追加到顶上那一段里」。
- *  它顶替的是正文的位置,代表的是「想完就去调工具」的那一次推理,只该显示自己。 */
-const previewThinkText = computed(() => {
-  const live = liveThink.value?.id;
-  for (const s of thinkSegs.value) {
-    if (s.id === live) continue;
-    const text = s.text.trim();
-    if (text) return text;
-  }
-  return '';
-});
+// 无正文的多个轮次可能共用一块。首段仍用灯泡，其余思考按段查看，不拼接到首段。
+const finishedThoughts = computed(() => thinkSegs.value.filter(s => s.id !== liveThink.value?.id));
+const firstThought = computed(() => finishedThoughts.value[0]);
+const moreThoughtsOpen = ref(false);
+watch(() => firstThought.value?.id, () => { moreThoughtsOpen.value = false; });
+
 /** 工具段(不含 show_files:展示附件由气泡尾部统一渲染) */
 const toolSegs = computed(() =>
   props.segs.filter((s): s is ToolSeg => s.type === 'tool' && s.tool !== SHOW_FILES_TOOL)
 );
-/** 是否有可展开的过程内容(详情区 = 思考段 + 工具调用;入口是工具条,所以仍按工具段判断) */
+/** 是否有可展开的调用记录 */
 const hasDetail = computed(() => toolSegs.value.length > 0);
 
 /** 展开状态(默认收起;收起时不渲染步骤树) */
@@ -213,13 +182,13 @@ const closingThinkText = ref('');
 const thinkWrapRef = ref<HTMLElement | null>(null);
 /** 收拢总时长:与详情区收起同一档 */
 const THINK_CLOSE_MS = 260;
-/** 收拢代际:新思考开始 / 展开详情 / 卸载时递增,让旧的收尾回调失效 */
+/** 收拢代际:新思考开始 / 卸载时递增,让旧的收尾回调失效 */
 let thinkCloseSeq = 0;
 /** 收拢兜底定时器:高度过渡的回调万一没来(过渡期间元素被替换/中断),
  *  卡片会永久停在「进行中」形态(无头部可点、收不起来),这里到点强制收尾 */
 let thinkCloseFallback = 0;
 
-/** 立刻结束进行中的收拢(展开详情、卸载时用):作废旧回调并还原内联样式 */
+/** 立刻结束进行中的收拢(新思考开始时用):作废旧回调并还原内联样式 */
 function endThinkClose() {
   if (!thinkClosing.value) return;
   thinkCloseSeq++;
@@ -255,7 +224,7 @@ watch(liveThink, (now, prev) => {
   void nextTick().then(() => {
     if (seq !== thinkCloseSeq) return;
     const wrap = thinkWrapRef.value;
-    /* 收拢期间详情区打开了(closing 分支不渲染),或者本块已切到别的形态:直接收尾 */
+    /* 本块已切到别的形态:直接收尾 */
     if (!wrap) {
       window.clearTimeout(thinkCloseFallback);
       thinkClosing.value = false;
@@ -283,8 +252,6 @@ watch(liveThink, (now, prev) => {
 const toggle = () => {
   /* 收起过渡进行中(260ms)内不再接受点击:此刻高度已被脚本钉住,重开会与过渡打架 */
   if (!hasDetail.value || detailClosing.value) return;
-  /* 思考收拢途中点开详情:卡片马上要让位给时间线,先把它收尾掉,免得两套过渡打架 */
-  endThinkClose();
   /* 切换前先让外层滚动容器锁住当前滚动位置(事件名与 MessageList 约定一致)。
    * 详情一次插入可达上千 px,不锁的话浏览器滚动锚定与列表的「跟随底部 / 高度补测校正」
    * 会把视口挪走——表现为「点开详情后视口跳到中间」,而不是「从工具条下方往下展开」。 */
@@ -310,8 +277,7 @@ const activity = computed(() => {
   const s = active[0];
   if (!s) {
     const last = props.segs[props.segs.length - 1];
-    if (last?.type === 'think' && last.open) return '思考中';
-    return last?.type === 'text' && last.open ? '' : '等待响应';
+    return last && last.type !== 'tool' && last.open ? '' : '等待响应';
   }
   const label = s.label || toolLabel(s.tool);
   return /^(读取|编辑|写入|搜索|执行|列出|读图|等待|加载|压缩|派出|重试|向你|展示)/.test(label)
@@ -365,34 +331,6 @@ const runningIdx = computed(() => {
   if (!r || r.type !== 'tool') return -1;
   return toolSegs.value.findIndex((s) => s.id === r.id);
 });
-
-/* ---------- 展开区:本轮完整过程(懒求值:未展开时不会被访问) ---------- */
-const detailSteps = computed<ProcessStep[]>(() => {
-  const list = props.segs;
-  const out: ProcessStep[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const s = list[i];
-    /* 思考段逐条列出、但默认收起成一行头部:折叠态的灯泡只给「立刻想看」,
-     * 翻记录时在这里点开看全文——详情区是时间线,十几段思考全铺开会把工具调用挤散 */
-    if (s.type === 'think') {
-      /* 空思考(含只用零宽字符占位的)不列入时间线 */
-      if (!hasVisibleText(s.text)) continue;
-      out.push({
-        key: `think-${s.id}`,
-        comp: ThinkingStep,
-        props: { text: s.text, streaming: false, detail: true, compact: true },
-      });
-      continue;
-    }
-    /* 正文已在卡片正文区渲染;展示附件由气泡尾部渲染 */
-    if (s.type === 'text') continue;
-    if (s.tool === SHOW_FILES_TOOL) continue;
-    /* 工具逐条展示(与上方工具条一一对应,顺序一致):点开某条看它的参数与结果 */
-    out.push({ key: `tool-${s.id}`, comp: ToolStep, props: { seg: s, compact: true } });
-  }
-  return out;
-});
-
 
 const rowRef = ref<HTMLElement | null>(null);
 
@@ -455,13 +393,9 @@ onBeforeUnmount(detachStick);
 
 <template>
   <div ref="rootRef" class="round-block">
-    <!-- 正文行:完整 markdown 正文(行尾不再挂耗时/速率统计,实时耗时改在气泡右下角外侧显示)。
-         本块已结束的思考收成一枚灯泡,就放在正文行内部:它浮在首行左侧、与正文第一行同排
-         (不单独占一行,正文其余行仍顶格,与工具条对齐);点开则在原位展开全文。
-         块里还没有正文时(正文尚未开始)灯泡暂落块尾——那些推理紧挨着工具调用发生,
-         放到工具条上方会把时间顺序倒过来;正文一出现它就回到正文之前。 -->
+    <!-- 第一段已完成的思考：有正文时只留灯泡，无正文时附一行预览。 -->
     <div v-if="bodySegs.length" class="round-body-row">
-      <ThinkingStep v-if="doneThinkText" :text="doneThinkText" :streaming="false" />
+      <ThinkingStep v-if="firstThought" :key="firstThought.id" :text="firstThought.text.trim()" :streaming="false" />
       <div class="round-body-main">
         <FinalAnswer
           v-for="b in bodySegs"
@@ -475,20 +409,45 @@ onBeforeUnmount(detachStick);
       </div>
     </div>
 
-    <!-- 本块没有正文、但思考已经结束(模型想完直接调工具):把思考收成「灯泡 + 一行截断正文」
-         顶在正文的位置——工具条在上、思考摘要在下,读起来就是「先想了这些,再去调工具」;
-         点开原位展开全文。这是首轮回复最常见的形态,灯泡若落在工具条下方会离它所解释的
-         内容太远,顺序也反了。 -->
-    <div
-      v-else-if="previewThinkText && !open && !detailClosing"
-      class="round-body-row round-think-preview-row"
-    >
-      <ThinkingStep :text="previewThinkText" :streaming="false" preview />
+    <div v-else-if="firstThought" class="round-body-row round-think-preview-row">
+      <ThinkingStep :key="firstThought.id" :text="firstThought.text.trim()" :streaming="false" preview />
     </div>
 
     <div v-else-if="workHint && showTools && !liveThink" class="round-work-hint" role="status">
       {{ workHint }}
     </div>
+
+    <div v-if="finishedThoughts.length > 1" class="round-thought-history min-w-0">
+      <button type="button" class="flex items-center gap-1 px-1 py-0.5 text-xs text-text-secondary hover:text-text rounded-ctrl hover:bg-hover-overlay cursor-pointer"
+        :aria-expanded="moreThoughtsOpen" @click="moreThoughtsOpen = !moreThoughtsOpen">
+        <StepChevronIcon class="size-3.5" :class="{ '-rotate-90': !moreThoughtsOpen }" />
+        另 {{ finishedThoughts.length - 1 }} 段思考
+      </button>
+      <div v-if="moreThoughtsOpen" class="process-steps">
+        <ThinkingStep v-for="s in finishedThoughts.slice(1)" :key="s.id" :text="s.text" :streaming="false" detail compact />
+      </div>
+    </div>
+
+    <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
+    <div v-if="showStatus" class="round-status">
+      <ProcessStatus
+        :state="effState"
+        :tools="toolNames"
+        :running-idx="runningIdx"
+        :tool-calls="toolSegs.length"
+        :rounds="thinkSegs.length"
+        :failed="failedCount"
+        :elapsed="elapsed"
+        :tok-rate="tokRate"
+        :on-open="hasDetail ? toggle : undefined"
+      />
+    </div>
+
+    <!-- 实时思考与收拢动画始终在工具列表上方，展开调用记录也不移动或卸载卡片。 -->
+    <div v-if="thinkClosing" ref="thinkWrapRef" class="round-think-closing">
+      <ThinkingStep :text="closingThinkText" :streaming="true" after-body />
+    </div>
+    <ThinkingStep v-else-if="liveThink" :key="liveThink.id" :text="liveThink.text" :streaming="true" after-body />
 
     <!-- 流式时不在实时列表上方重复显示标题。历史中有异常时保留提示入口。 -->
     <div
@@ -520,35 +479,7 @@ onBeforeUnmount(detachStick);
     <LiveToolList v-if="showTools && !open && !detailClosing" :tools="toolSegs" :batch="batch"
       :streaming="streaming" :history-entry="useHistoryCorner" @history="toggle" />
 
-    <!-- 执行态行:等待响应 / 思考中 / 工具执行中 / 输出中(本块没有工具行可承载执行态时) -->
-    <div v-if="showStatus" class="round-status">
-      <ProcessStatus
-        :state="effState"
-        :tools="toolNames"
-        :running-idx="runningIdx"
-        :tool-calls="toolSegs.length"
-        :rounds="thinkSegs.length"
-        :failed="failedCount"
-        :elapsed="elapsed"
-        :tok-rate="tokRate"
-        :on-open="hasDetail ? toggle : undefined"
-      />
-    </div>
-
-    <!-- 块尾的思考(气泡最下方——此刻它是最新发生的动作,时间顺序思考 → 正文 → 工具依次往下长):
-         正在思考时是展开的卡片,已结束且本块还没有正文时是那枚灯泡。
-         工具条展开时整块不渲染:展开区里已经按发生顺序把思考与工具交替排在正确位置,
-         这里再挂一份就成了「工具条 → 思考卡片 → 展开区」,时间顺序全乱;
-         折叠态没别的地方可放,才落在这里。 -->
-    <template v-if="!open && !detailClosing">
-      <!-- 思考刚结束:卡片留住一帧,高度按当时尺寸收到 0,播完才卸载(见脚本 thinkClosing) -->
-      <div v-if="thinkClosing" ref="thinkWrapRef" class="round-think-closing">
-        <ThinkingStep :text="closingThinkText" :streaming="true" after-body />
-      </div>
-      <ThinkingStep v-else-if="liveThink" :text="liveThink.text" :streaming="true" after-body />
-    </template>
-
-    <!-- 展开区:思考段 + 工具调用详情(未展开时完全不挂载)。
+    <!-- 展开区:仅工具调用详情(未展开时完全不挂载)。
          收起时先播过渡(高度收拢 + 子项倒序淡出),动画结束才拆掉 DOM,两个方向的高度变化都是连续的。 -->
     <div
       v-if="open || detailClosing"
@@ -557,7 +488,7 @@ onBeforeUnmount(detachStick);
       :class="{ closing: detailClosing }"
     >
       <div class="process-steps">
-        <component v-for="st in detailSteps" :key="st.key" :is="st.comp" v-bind="st.props" />
+        <ToolStep v-for="s in toolSegs" :key="s.id" :seg="s" compact />
       </div>
     </div>
   </div>

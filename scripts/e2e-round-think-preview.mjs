@@ -12,7 +12,7 @@
  *
  * 断言:
  *   1) 预览行里只有第一段思考(FIRST 标记在、SECOND 标记不在);
- *   2) 工具条展开的详情里两段思考都在(各是独立一条,不是被合并成一条);
+ *   2) 思考与工具分开展示，两段思考可在工具区上方分别打开;
  *   3) 拼接后的字数不再出现在预览行(字数 meta 等于第一段自己的字数档位)。
  *
  * 隔离手段同其它 e2e 脚本:APPDATA 指到临时目录、模型指向脚本内置的假 OpenAI 服务、
@@ -101,17 +101,22 @@ const injectJS = `(async () => {
     toolW: toolSvg ? toolSvg.getBoundingClientRect().width : null,
   }));
 
-  /* 展开工具条 → 详情区里的思考条数(每段思考一条,不是合并成一条) */
-  [...document.querySelectorAll('.round-tools:not(.process-fold)')].forEach((r) => r.click());
-  await sleep(700);
-  const detailThinks = [...document.querySelectorAll('.round-detail .round-think')].map((el) => norm(el.innerText));
-  LOG('detail ' + JSON.stringify({ count: detailThinks.length, text: detailThinks }));
-
-  /* 再点开每条思考看全文,确认两段标记确实分别落在两条里 */
-  const heads = [...document.querySelectorAll('.round-detail .round-think .step-head')];
-  for (const h of heads) { h.click(); await sleep(120); }
+  /* 思考与工具分开：展开工具记录时，已打开的思考仍应保留在上方。 */
+  document.querySelector('.round-think-preview-row .think-bulb')?.click();
+  document.querySelector('.round-thought-history > button')?.click();
   await sleep(400);
-  const fulls = [...document.querySelectorAll('.round-detail .round-think .thought-text')].map((el) => norm(el.innerText));
+  document.querySelector('.round-thought-history .step-head')?.click();
+  const toolRow = document.querySelector('.round-tools:not(.process-fold)');
+  toolRow?.click();
+  await sleep(700);
+  const detail = document.querySelector('.round-detail');
+  const thoughts = [...document.querySelectorAll('.round-block .thought-text')];
+  LOG('detail ' + JSON.stringify({
+    opened: !!detail,
+    mixed: !!detail?.querySelector('.round-think'),
+    above: thoughts.every(el => toolRow && el.getBoundingClientRect().bottom <= toolRow.getBoundingClientRect().top + 1),
+  }));
+  const fulls = thoughts.map(el => norm(el.innerText));
   LOG('full ' + JSON.stringify({
     count: fulls.length,
     first: fulls.filter((t) => t.includes('${FIRST_MARK}')).length,
@@ -202,9 +207,9 @@ try {
     failures.push(`工具条图标的内层 svg 应为 14px(与图标槽同宽),实际 ${align.toolW}: ${alignLine}`);
   }
 
-  const detailLine = await waitFor((l) => l.startsWith('detail '), '详情区思考条');
+  const detailLine = await waitFor((l) => l.startsWith('detail '), '思考与调用记录分区');
   const detail = JSON.parse(detailLine.slice('detail '.length));
-  if (detail.count !== 2) failures.push(`详情区应逐条列出 2 段思考,实际 ${detail.count}: ${detailLine}`);
+  if (!detail.opened || detail.mixed || !detail.above) failures.push(`思考应独立位于调用记录上方: ${detailLine}`);
 
   const fullLine = await waitFor((l) => l.startsWith('full '), '展开后的思考全文');
   const full = JSON.parse(fullLine.slice('full '.length));

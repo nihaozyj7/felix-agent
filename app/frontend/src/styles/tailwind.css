@@ -1402,15 +1402,6 @@
    * 思考卡片的黏住区间早已结束、标题行随包含块滚出,全页扫描证实二者从不重叠。
    * 用类而非 :has:状态类由 MessageItem 直接绑定,不依赖引擎版本。 */
   .ai-reply-body.fold-open .round-think > .step.open > .step-head { top: 36px; }
-  /* 详情时间线里的思考行展开后头部同样吸顶(上面 .round-think > .step 那套通用规则),
-   * 但它上方还压着一条同样吸顶的块内工具行(z-index 3 > 2),不让位就会被工具行整条
-   * 盖住——这就是「工具调用模块内部的思考过程看不见吸顶折叠条」的根因(实测头部
-   * 停在 top 28.9px、工具行占 28~53px,整条被压在背后)。
-   * 让位高度 = 工具行盒高约 25px + 其 ::before 下扩 3px + 2px 缝 ≈ 30px;
-   * 过程折叠入口展开时工具行自己又让位吸顶于 36px,再叠上去取 66px。
-   * 两条都比通用规则特异性更高、且写在它之后,只作用于 .round-detail 之内。 */
-  .round-detail .round-think > .step.open > .step-head { top: 30px; }
-  .ai-reply-body.fold-open .round-detail .round-think > .step.open > .step-head { top: 66px; }
   @media (prefers-reduced-motion: reduce) {
     .round-think > .step { animation: none; }
   }
@@ -1449,7 +1440,7 @@
   .ai-reply-body > .round-block:first-child > .round-body-row:first-child > .round-think.is-bulb:not(.is-after) {
     margin-top: calc(0.875 * var(--bubble-font-size, 14px) - 10px);
   }
-  /* 正在思考(卡片落在气泡最下方):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
+  /* 正在思考(卡片位于工具区之前):间距留在它自己的上方,下方不再留白,避免把气泡撑高 */
   .round-think.is-after { margin-top: 6px; margin-bottom: 0; }
   /* 思考结束的收拢期间:卡片先留住一帧,高度由脚本收到 0(见 RoundBlock 的 thinkClosing)。
    * flow-root 让卡片自己的上外边距留在盒子内部 —— 收拢时会切到 overflow:hidden,
@@ -1593,7 +1584,7 @@
     pointer-events: none;
   }
 
-  /* ---- 块内展开区的时间线(点工具调用条展开思考与工具详情) ---- */
+  /* ---- 块内展开区的时间线(点工具调用条展开工具详情) ---- */
   .process-steps {
     @apply flex flex-col gap-0.5 relative;
     padding-left: 9px;
