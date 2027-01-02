@@ -22,3 +22,7 @@ export const isTempWorkspace = (ws: string, workspaceRoot?: string): boolean => 
   const key = normPath(w);
   return key === root || key.startsWith(root + '\\');
 };
+
+/** 欢迎页与侧栏共用历史最新对话创建时间，同毫秒按规范路径稳定排序。 */
+export const compareWorkspaceKeys = (a: string, b: string, times: Record<string, number>) =>
+  (times[b] ?? 0) - (times[a] ?? 0) || a.localeCompare(b);

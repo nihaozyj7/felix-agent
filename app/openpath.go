@@ -82,13 +82,22 @@ func (a *App) InspectPath(path string) PathInspect {
 // 只做 os.Stat、不读内容:一批展示附件可能有几十个,逐个走 InspectPath 会连带读文本头。
 // 返回值与入参一一对应;空路径/探测失败一律按「不存在」。
 func (a *App) PathsExist(paths []string) []bool {
+	return pathsExist(paths, false)
+}
+
+// WorkspaceDirsExist 排除已删除或被同名文件替代的工作区。
+func (a *App) WorkspaceDirsExist(paths []string) []bool {
+	return pathsExist(paths, true)
+}
+
+func pathsExist(paths []string, dirsOnly bool) []bool {
 	out := make([]bool, len(paths))
 	for i, p := range paths {
 		p = strings.Trim(strings.TrimSpace(p), `"`)
 		if p == "" {
 			continue
 		}
-		if _, err := os.Stat(p); err == nil {
+		if info, err := os.Stat(p); err == nil && (!dirsOnly || info.IsDir()) {
 			out[i] = true
 		}
 	}

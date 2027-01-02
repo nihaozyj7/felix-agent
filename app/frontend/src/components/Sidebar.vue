@@ -4,7 +4,7 @@ import type { CSSProperties } from 'vue';
 import type { Conversation, HistoryMode } from '../types';
 import { GROUP_ORDER } from '../types';
 import { flushPendingWrites, useLocalStorage } from '../composables/useLocalStorage';
-import { baseNameOf, isTempWorkspace, normPath } from '../utils/workspace';
+import { baseNameOf, compareWorkspaceKeys, isTempWorkspace, normPath } from '../utils/workspace';
 import {
   ChatBubbleIcon,
   ChevronDownIcon,
@@ -256,7 +256,7 @@ const projectGroups = computed<ProjectGroup[]>(() => {
   // 临时对话仍固定在前，保留的空项目与普通项目一起排序。
   const times = props.groupCreated ?? {};
   return real.sort((a, b) => Number(b.temp) - Number(a.temp)
-    || (times[b.key] ?? 0) - (times[a.key] ?? 0) || a.key.localeCompare(b.key));
+    || compareWorkspaceKeys(a.key, b.key, times));
 });
 
 /** 分组模式下各项目组的折叠状态(存组 key,临时组统一用 '__temp');默认全部展开 */

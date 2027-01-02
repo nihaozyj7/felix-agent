@@ -57,11 +57,11 @@ watch([recentRow, () => props.recent], ([row], _, onCleanup) => {
     <div v-if="visible && !workspace && recent.length" class="foot text-xs text-text-secondary">
       <div class="flex items-center gap-2">
         <span class="shrink-0 mr-1">最近使用</span>
-        <div ref="recentRow" class="flex min-w-0 flex-1 gap-2 overflow-clip">
+        <div ref="recentRow" class="flex min-w-0 flex-1 gap-4 overflow-clip">
           <button v-for="(path, i) in recent" :key="path" :class="{ invisible: i >= visibleCount }"
-                  class="inline-flex max-w-[min(15em,100%)] shrink-0 items-center gap-1.5 rounded-ctrl bg-weak-card px-2.5 py-1.5 text-text transition-colors hover:bg-active-bg hover:text-link"
+                  class="inline-flex max-w-[min(15em,100%)] shrink-0 items-center gap-1.5 cursor-pointer bg-transparent py-1.5 transition-colors hover:text-link focus-visible:text-link"
                   :title="path" @click="$emit('choose', path)">
-            <FolderIcon class="size-3.5 shrink-0 text-text-secondary" />
+            <FolderIcon class="size-3.5 shrink-0" />
             <span class="truncate">{{ baseNameOf(path) }}</span>
           </button>
         </div>

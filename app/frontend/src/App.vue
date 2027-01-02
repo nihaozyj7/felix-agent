@@ -39,7 +39,7 @@ import { uid } from './utils/ids';
 import { applyToolLabelSets } from './utils/toolNames';
 import { resolveContextLimit } from './utils/context';
 import { replyElapsedMs } from './utils/duration';
-import { baseNameOf, isTempWorkspace, normPath } from './utils/workspace';
+import { baseNameOf, compareWorkspaceKeys, isTempWorkspace, normPath } from './utils/workspace';
 import { playAuthSound, playFormSound } from './utils/notification';
 import { perfMark, startPerfProbe } from './utils/perfProbe';
 
@@ -1287,13 +1287,8 @@ const saveBatchFolder = async (group: string, paths: string[]): Promise<void> =>
 };
 
 
-// 访问记录与分组创建时间分开保存：打开旧对话只更新欢迎页。
-const [recentPaths, setRecentPaths] = useLocalStorage<string[]>('wrc-recent-workspaces', []);
-watch([workspaceRoot, activeId, () => active.value?.workspace], ([root, , path]) => {
-  if (!root || !path || isTempWorkspace(path, root) || recentPaths.value[0] === path) return;
-  const key = normPath(path);
-  setRecentPaths([path, ...recentPaths.value.filter(p => normPath(p) !== key)].slice(0, 30));
-}, { immediate: true });
+// 旧版访问列表只用于恢复路径原始大小写，不参与排序。
+const [recentPaths] = useLocalStorage<string[]>('wrc-recent-workspaces', []);
 
 // 侧栏收起时也要记录。只在对话或归属改变时扫描，删除不回退时间。
 const [groupCreated, setGroupCreated] = useLocalStorage<Record<string, number>>('wrc-group-latest-created', {});
@@ -1313,21 +1308,26 @@ watch([workspaceRoot, () => JSON.stringify(conversations.value.map(c => [c.id, c
   if (next) setGroupCreated(next);
 }, { immediate: true });
 
-const recentProjects = computed(() => {
-  if (!workspaceRoot.value) return [];
+const recentProjects = ref<string[]>([]);
+watch([groupCreated, workspaceRoot, activeId, () => active.value?.workspace], async ([times, root, , workspace], _, onCleanup) => {
+  if (!root || workspace) return;
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  recentProjects.value = [];
   const paths = new Map<string, string>();
-  for (const path of recentPaths.value) {
-    if (!isTempWorkspace(path, workspaceRoot.value)) paths.set(normPath(path), path);
+  // 历史键在移除分组后仍保留；盘符根目录规范化时丢掉的反斜杠需补回。
+  for (const key of Object.keys(times)) paths.set(key, /^[a-z]:$/i.test(key) ? key + '\\' : key);
+  for (const path of recentPaths.value) paths.set(normPath(path), path);
+  for (const c of conversations.value) {
+    if (c.workspace) paths.set(normPath(c.workspace), c.workspace);
   }
-  // 旧版未记录访问历史，用现存对话补齐。
-  for (const c of [...conversations.value].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))) {
-    const path = c.workspace;
-    if (!path || isTempWorkspace(path, workspaceRoot.value)) continue;
-    const key = normPath(path);
-    if (!paths.has(key)) paths.set(key, path);
-  }
-  return [...paths.values()];
-});
+  const candidates = [...paths.keys()].filter(key => !isTempWorkspace(key, root))
+    .sort((a, b) => compareWorkspaceKeys(a, b, times)).map(key => paths.get(key)!);
+  const api = window.go?.main?.App;
+  if (!api || !candidates.length) return;
+  const valid = await api.WorkspaceDirsExist(candidates).catch(() => []);
+  if (!stale) recentProjects.value = candidates.filter((_, i) => valid[i]);
+}, { immediate: true });
 
 const handleWorkspaceClick = () => chooseWorkspace();
 const chooseWorkspace = async (recentPath?: string) => {
