@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"felix/perfmon"
 )
@@ -136,7 +137,14 @@ func uiStateWrite(path string, data []byte) error {
 // 目录不存在/为空时返回空 map(视为首次启动,不报错);
 // 单个文件损坏只跳过该键,不影响其它键。
 func (a *App) UIStateLoad() UIStateSnapshot {
+	start := time.Now()
 	values := map[string]string{}
+	var bytesRead int64
+	defer func() {
+		perfmon.Emit("uistate.load", map[string]any{
+			"ms": time.Since(start).Milliseconds(), "bytes": bytesRead, "keys": len(values),
+		})
+	}()
 	dir, err := uiStateDir()
 	if err != nil {
 		return UIStateSnapshot{Values: values, Error: err.Error()}
@@ -153,6 +161,7 @@ func (a *App) UIStateLoad() UIStateSnapshot {
 		if err != nil {
 			continue
 		}
+		bytesRead += int64(len(raw))
 		var e uiStateEntry
 		if err := json.Unmarshal(raw, &e); err != nil || e.Key == "" {
 			continue

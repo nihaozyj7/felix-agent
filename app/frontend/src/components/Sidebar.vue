@@ -17,6 +17,7 @@ import {
   WorkspaceBoardIcon,
 } from './icons';
 import SidebarConvItem from './SidebarConvItem.vue';
+import SidebarHistoryPage from './SidebarHistoryPage.vue';
 
 const props = defineProps<{
   conversations: Conversation[];
@@ -147,12 +148,21 @@ const layoutStructure = computed<SidebarLayout>(() => {
   return layoutCache;
 });
 
-const timeGroups = computed(() =>
-  layoutStructure.value.timeGroups.map((g) => ({
-    name: g.name,
-    items: g.ids.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c),
-  }))
-);
+// 只对稳定的分组索引分页，流式替换对话对象时不重新分片。首屏和当前对话所在页直接挂载。
+const HISTORY_PAGE_SIZE = 50;
+const timeGroups = computed(() => {
+  let offset = 0;
+  return layoutStructure.value.timeGroups.map((g) => {
+    const pages = [];
+    for (let i = 0; i < g.ids.length; i += HISTORY_PAGE_SIZE) {
+      const ids = g.ids.slice(i, i + HISTORY_PAGE_SIZE);
+      pages.push({ ids, eager: offset < HISTORY_PAGE_SIZE || (!!props.activeId && ids.includes(props.activeId)) });
+      offset += ids.length;
+    }
+    return { name: g.name, pages };
+  });
+});
+const pageItems = (ids: string[]) => ids.map((id) => convById.value.get(id)!);
 
 const pinnedConvs = computed(() =>
   layoutStructure.value.pinned.map((id) => convById.value.get(id)).filter((c): c is Conversation => !!c)
@@ -413,20 +423,22 @@ const expandGroup = (g: ProjectGroup) => {
           >
             <span>{{ g.name }}</span>
           </div>
-          <SidebarConvItem
-            v-for="c in g.items"
-            :key="c.id"
-            :conv="c"
-            :active="c.id === activeId"
-            :waiting="waitingIds?.has(c.id)"
-            :done="doneIds?.has(c.id)"
-            :on-select="onSelect"
-            :on-delete="onDelete"
-            :on-rename="onRename"
-            :on-pin="onPin"
-            :promotable="isTempConv(c)"
-            :on-promote="onPromote"
-          />
+          <SidebarHistoryPage v-for="(page, i) in g.pages" :key="i" :count="page.ids.length" :eager="page.eager">
+            <SidebarConvItem
+              v-for="c in pageItems(page.ids)"
+              :key="c.id"
+              :conv="c"
+              :active="c.id === activeId"
+              :waiting="waitingIds?.has(c.id)"
+              :done="doneIds?.has(c.id)"
+              :on-select="onSelect"
+              :on-delete="onDelete"
+              :on-rename="onRename"
+              :on-pin="onPin"
+              :promotable="isTempConv(c)"
+              :on-promote="onPromote"
+            />
+          </SidebarHistoryPage>
         </div>
       </template>
       <!-- 分组模式:按项目(工作区)归类,临时对话组置顶;组可折叠 -->

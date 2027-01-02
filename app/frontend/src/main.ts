@@ -3,6 +3,7 @@ import App from './App.vue';
 import './styles/tailwind.css';
 import './styles/theme.css';
 import { initUIStore } from './utils/uiStore';
+import { recordStartup } from './utils/perfProbe';
 import { vDismiss } from './directives/overlayDismiss';
 
 /**
@@ -12,6 +13,7 @@ import { vDismiss } from './directives/overlayDismiss';
  * (后端不可用时回退 localStorage),因此不会卡住启动。
  */
 async function bootstrap(): Promise<void> {
+  const start = performance.now();
   try {
     await initUIStore();
   } catch {
@@ -19,8 +21,10 @@ async function bootstrap(): Promise<void> {
   }
   /* 挂载前移除首屏骨架(index.html 里的静态外壳):Vue 的 mount 只往里追加节点,
    * 不清理容器原有内容,骨架不清掉会和真实界面叠在一起 */
+  const storeReady = performance.now();
   document.getElementById('boot-skeleton')?.remove();
   createApp(App).directive('dismiss', vDismiss).mount('#root');
+  recordStartup(start, storeReady, performance.now());
 }
 
 void bootstrap();

@@ -87,6 +87,12 @@ try {
   if (u3.length > 2) fail(`新消息到底走了多帧动画(${u3.length} 个不同位置),自动跟随应瞬时完成`);
   if (Math.abs(last3.top - (after3.height - after3.client)) > 4) fail('追加消息后没有落到底部');
 
+  console.log('场景 3b:上翻后收到新消息不抢阅读位置');
+  await page.evaluate('window.__probe.scrollToRatio(0)');
+  await page.waitForFunction(() => window.__probe.snapshot().btn);
+  const reading = await page.evaluate('window.__probe.append(350)');
+  if (reading.some((f) => f.top > 4)) fail('上翻阅读历史时追加消息把视口拉走了');
+
   /* ---------- 场景 4:滚轮上滑可以打断平滑跳转 ---------- */
   console.log('场景 4:滚轮打断');
   await page.evaluate('window.__probe.scrollToRatio(1)');

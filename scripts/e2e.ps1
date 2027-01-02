@@ -87,6 +87,7 @@ $catalog = @(
   @{ n = 'workspace-resync'; g = 'verify'; exe = 'verify'; note = '' }
 
   # ---- delivery:只认 build/bin/felix.exe ----
+  @{ n = 'sidebar-history'; g = 'delivery'; exe = 'felix'; note = '千条历史切换、按页加载、激活项与启动采样' }
   @{ n = 'settings-tabs'; g = 'delivery'; exe = 'felix'; note = '设置七页懒加载、切回与弹窗重开' }
   @{ n = 'guidance'; g = 'delivery'; exe = 'felix'; note = '默认中途停止;要测自然结束加 -ScriptArgs ''--complete''' }
   @{ n = 'kill-recovery'; g = 'delivery'; exe = 'felix'; note = '中途 taskkill 强杀再重启;可用环境变量 FELIX_E2E_EXE 换产物' }

@@ -5,13 +5,14 @@ import (
 	"embed"
 	"log"
 	"os"
+	"time"
 
 	"felix/ctxlog"
+	"felix/perfmon"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
-	"time"
 )
 
 //go:embed all:frontend/dist
@@ -24,6 +25,7 @@ func main() {
 		os.Exit(runACPAgent())
 	}
 
+	started := time.Now()
 	app := NewApp()
 
 	err := wails.Run(&options.App{
@@ -49,7 +51,10 @@ func main() {
 			EnableFileDrop: true,
 		},
 		OnStartup: func(ctx context.Context) {
+			// Windows 下 Wails 在嵌入 WebView2 后回调；先取时刻，等日志开关初始化再写。
+			webviewMs := time.Since(started).Milliseconds()
 			app.startup(ctx)
+			perfmon.Emit("startup", map[string]any{"mainTs": started.UnixMilli(), "webviewMs": webviewMs})
 			restoreWindowState() // 恢复上次关闭时的窗口位置/尺寸
 		},
 		OnBeforeClose: func(ctx context.Context) bool {

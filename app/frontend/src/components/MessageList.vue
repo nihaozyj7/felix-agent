@@ -640,7 +640,8 @@ const handleScroll = () => {
   syncViewport();
   /* 锁定期内视口若离开了锁定位置,说明是用户自己滚的:立刻解锁,把控制权交还用户 */
   if (holdTop !== null && Math.abs(el.scrollTop - holdTop) > 2) releaseHold();
-  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  const bottomGap = el.scrollHeight - el.scrollTop - el.clientHeight;
+  const nearBottom = bottomGap < 60;
   /* 平滑跳转进行中不翻转「是否在底部」:飞到一半时 nearBottom 还是 false,
    * 「滚动到底部」按钮会先闪出来、落到底又消失。落点由 smoothScrollTo 收尾时补一次。 */
   if (!smoothActive) atBottom.value = nearBottom;
@@ -652,7 +653,9 @@ const handleScroll = () => {
    * 旧实现只在「还有消息在流式」时才据此取消跟随,于是回复结束后的普通对话里
    * 往上拖会被一直判定为「仍在跟随」,随后任何内容尺寸变化(高度补测、图片载入、
    * 渲染窗口回填)都会把视口吸回底部,表现为「一往上翻就被弹回去」。 */
-  if (el.scrollTop < prevTop - 1) {
+  // 虚拟窗口补测后内容可能变矮，浏览器会把 scrollTop 夹回新的底部。
+  // 贴着底边的被动回退不是上翻，否则下一条消息会停在旧底部。
+  if (el.scrollTop < prevTop - 1 && bottomGap > 1) {
     follow = false;
     return;
   }
@@ -792,20 +795,19 @@ watch(
   }
 );
 
-/* 消息数组变长有两种来源,必须分开处理:
+/* 消息数组变长时区分发送对齐、首次恢复和普通追加:
  *  1) 用户发送(user 消息 + AI 占位同批加入)→ 由 alignTarget 显式信号负责对齐顶部;
- *  2) 历史对话后台异步加载(整个对话一次性注入)→ 直接滚到底,看最新内容。
+ *  2) 历史对话后台异步加载(整个对话一次性注入)→ 直接滚到底,看最新内容；
+ *  3) 普通追加 → 仅跟随时滚到底，不打断阅读。
  * 旧实现用「变长且含 user 消息」区分,对来源 2 同样成立,于是打开未加载完的历史对话
  * 会被对齐到第 2 条消息(第一条 AI 回复),表现就是「打开没到底」。 */
 watch(
-  () => props.messages,
-  (msgs, old) => {
-    const oldLen = old ? old.length : 0;
-    if (msgs.length <= oldLen) return;
-    /* 本次新增里包含待对齐的 AI 消息 → 交给下面的 alignTarget watch 处理 */
+  () => props.messages.length,
+  (len, oldLen) => {
+    // 监听长度兼容原地追加。首次载入历史直接到底；已上翻的用户保留阅读位置。
+    if (len <= oldLen || (oldLen > 0 && !follow)) return;
     const alignId = props.alignTarget?.id;
-    const added = msgs.slice(oldLen);
-    if (alignId && added.some((m) => m.id === alignId)) return;
+    if (alignId && props.messages.slice(oldLen).some((m) => m.id === alignId)) return;
     scrollToBottom();
   },
   { flush: 'post' }

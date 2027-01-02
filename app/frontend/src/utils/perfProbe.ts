@@ -34,7 +34,7 @@
  */
 
 /** 事件类型 */
-export type PerfKind = 'longtask' | 'loopLag' | 'lowfps' | 'snapshot';
+export type PerfKind = 'longtask' | 'loopLag' | 'lowfps' | 'snapshot' | 'startup';
 
 /** 上报的界面状态快照 */
 export interface PerfProbeContext {
@@ -146,6 +146,21 @@ function push(kind: PerfKind, fields: PerfEvent): void {
   queue.push({ kind, uiTs: now, ...contextFields(), ...heapFields(), ...fields });
 }
 
+/** 一次性采样，复用现有批量上报。时间原点是页面导航，不是 Go 进程启动。 */
+export function recordStartup(start: number, storeReady: number, mounted: number): void {
+  requestAnimationFrame(() => {
+    const input = document.querySelector('.composer-focus textarea:enabled:not([readonly])');
+    const inputReadyMs = input ? Math.round(performance.now()) : undefined;
+    push('startup', {
+      navigationTs: Math.round(performance.timeOrigin),
+      bootstrapAtMs: Math.round(start),
+      initUIStoreMs: Math.round(storeReady - start),
+      mountMs: Math.round(mounted - storeReady),
+      inputReadyMs,
+    });
+  });
+}
+
 /** 立即把队列发给宿主(失败静默,不影响界面) */
 async function flushNow(): Promise<void> {
   if (flushing || queue.length === 0) return;
@@ -158,6 +173,12 @@ async function flushNow(): Promise<void> {
   queue = [];
   flushing = true;
   try {
+    // WebView2 的 paint 条目可能晚于挂载后第二帧才可读，等批量上报再取。
+    const startup = batch.find(e => e.kind === 'startup');
+    if (startup) {
+      const fcp = performance.getEntriesByName('first-contentful-paint', 'paint')[0];
+      if (fcp) startup.fcpMs = Math.round(fcp.startTime);
+    }
     await app.PerfReport(JSON.stringify(batch));
   } catch {
     /* 埋点失败不打扰用户 */
