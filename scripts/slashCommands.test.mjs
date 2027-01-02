@@ -16,14 +16,14 @@ test('输入框按命令前缀分别选出初始化和更新的 AGENTS.md 消息
   assert.equal(prompts.size, 2);
 });
 
-test('两条命令插入同一份完整的 system 前缀编写约束，保留各自的缺文件处理方向', () => {
+test('两条命令插入同一份工作区编写约束，不暴露宿主注入机制，保留各自的缺文件处理方向', () => {
   const init = filterSlashCommands('init')[0].prompt;
   const update = filterSlashCommands('update')[0].prompt;
-  const shared = init.split(/\n\n/).find(block => block.includes('system'));
+  const shared = init.split(/\n\n/)[1];
   assert.ok(shared);
-  assert.deepEqual(update.split(/\n\n/).filter(block => block.includes('system')), [shared]);
+  assert.equal(update.split(/\n\n/)[1], shared);
   assert.ok(shared.split('\n').filter(line => line.startsWith('- ')).length > 1);
-  for (const prompt of [init, update]) assert.doesNotMatch(prompt, /\$\{[^}]+\}/);
+  for (const prompt of [init, update]) assert.doesNotMatch(prompt, /\$\{[^}]+\}|system\s*prompt|system 提示词|前缀缓存|稳定前缀/i);
   assert.match(init, /\/update\b/);
   assert.match(update, /\/init\b/);
 });
