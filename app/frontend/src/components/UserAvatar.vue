@@ -6,12 +6,15 @@ import { UserIcon } from './icons';
 const props = defineProps<{ face?: string; perched?: boolean }>();
 const current = inject(userAvatarKey, null);
 const face = computed(() => props.face ?? current?.value ?? 'smile');
+const illustrations = import.meta.glob<string>('../assets/user-avatars/*.webp', { eager: true, import: 'default' });
+const illustration = computed(() => illustrations[`../assets/user-avatars/${face.value}.webp`]);
 </script>
 
 <template>
   <span class="user-face flex-none overflow-hidden flex items-center justify-center"
     :class="perched ? 'perched' : 'size-9 rounded-full'" :data-preset="face">
-    <UserIcon v-if="face === 'smile'" />
+    <img v-if="illustration" :src="illustration" alt="" draggable="false" class="size-full object-cover" />
+    <UserIcon v-else-if="face === 'smile'" />
     <svg v-else viewBox="0 0 36 36" class="size-full" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <g v-if="face === 'cat'">
         <path d="M8 14l1-6 5 3m8 0 5-3 1 6M12 17v2m12-2v2M18 21q-2 5-5 2m5-2q2 5 5 2M6 20l2 .5M30 20l-2 .5M6 24l2-.5m22 .5-2-.5" />

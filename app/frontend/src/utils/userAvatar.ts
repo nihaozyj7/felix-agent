@@ -9,4 +9,10 @@ export const avatarPresets = [
   { id: 'cool', name: '蓝莓墨镜' },
   { id: 'sleep', name: '香芋瞌睡' },
   { id: 'bear', name: '焦糖小熊' },
+  { id: 'frog', name: '像素青蛙' },
+  { id: 'panda', name: '毛绒小熊猫' },
+  { id: 'fuji', name: '富士日出' },
+  { id: 'manga', name: '黑白漫像' },
+  { id: 'orbit', name: '霓虹宇航员' },
+  { id: 'daisy', name: '剪纸雏菊' },
 ] as const;
